@@ -27,10 +27,16 @@ export interface EventMapSnapshot {
   readonly templateId: string; readonly templateVersionId: string; readonly name: string;
   readonly createdAt: string; readonly numbering: NumberingRule; readonly units: readonly BoothUnit[];
 }
+/** Exact parsed input values for one immutable row in the local v1 import format. */
+export interface DemoImportSourceRow {
+  readonly ref: string; readonly boothCode: string; readonly itemName: string;
+  readonly quantityRequested: number; readonly maxUnitPriceJpy: number | null; readonly note?: string;
+}
 export interface PurchaseRequest {
   readonly id: string; readonly eventId: string; readonly eventMapId: string; readonly hallId: string;
   readonly boothCode: string; readonly itemName: string; readonly quantityRequested: number;
   readonly maxUnitPriceJpy: number | null; readonly note: string; readonly createdAt: string;
+  readonly importSource?: DemoImportSourceRow;
 }
 export type ExecutionStatus = 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
 export type ResultStatus = 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';

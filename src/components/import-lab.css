@@ -1,0 +1,111 @@
+.import-workbench {
+  --import-ink: #2c493c;
+  --import-muted: #647366;
+}
+.import-scope {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 17px 23px;
+  margin-bottom: 20px;
+  background: #edf3e7;
+  border: 1px solid #dce6d3;
+  border-radius: 12px;
+}
+.import-map-icon, .import-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  background: #e0ebd5;
+  border-radius: 12px;
+  color: #527247;
+}
+.import-kicker, .import-step {
+  color: #627658;
+  font-size: 10px;
+  letter-spacing: .12em;
+  font-weight: 600;
+}
+.import-scope h2 { margin: 3px 0; font-size: 16px; }
+.import-scope p, .import-hint, .import-counts, .import-footnote {
+  font-size: 12px;
+  color: var(--import-muted);
+}
+.import-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.import-panel { min-width: 0; }
+.import-panel h2 { font-size: 21px; margin: 8px 0 9px; color: var(--import-ink); }
+.import-actions { display: flex; gap: 9px; flex-wrap: wrap; margin: 18px 0; }
+.import-field-label {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-size: 12px;
+  color: var(--import-ink);
+}
+.import-field-label span, .import-result-head small { font-size: 10px; color: var(--import-muted); }
+.import-json {
+  display: block;
+  width: 100%;
+  height: 220px;
+  min-height: 130px;
+  margin-top: 7px;
+  resize: vertical;
+  padding: 12px 14px;
+  line-height: 1.65;
+  background: #f9fbf6;
+  border: 1px solid #dce4d8;
+  border-radius: 8px;
+  color: #345441;
+  font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  tab-size: 2;
+}
+.import-json::placeholder { color: #708273; }
+.import-json:focus-visible, .import-guide summary:focus-visible { outline: 3px solid #9fc77e; outline-offset: 3px; }
+.import-guide { margin: 7px 0 15px; font-size: 12px; color: var(--import-muted); }
+.import-guide summary { padding: 9px 0; cursor: pointer; color: #4a6955; }
+.import-guide dl { margin: 0; padding: 0 0 6px; }
+.import-guide dl > div { margin: 7px 0; }
+.import-guide dt { font: 11px/1.6 ui-monospace, monospace; color: var(--import-ink); overflow-wrap: anywhere; }
+.import-guide dd { margin: 2px 0; font-size: 11px; line-height: 1.7; }
+.import-empty, .import-complete { margin-top: 20px; padding: 30px 18px; text-align: center; border-radius: 9px; }
+.import-empty { background: #f8faf6; border: 1px dashed #d9e3d4; }
+.import-empty-icon { margin: 0 auto; background: #edf3e7; }
+.import-empty h3, .import-complete h3 { margin: 13px 0 6px; font-size: 15px; }
+.import-empty p, .import-complete p, .import-replay p { color: var(--import-muted); font-size: 12px; }
+.import-complete { background: #edf5e7; color: #496d39; }
+.import-complete button { margin-top: 18px; }
+.import-counts { margin: 12px 0; }
+.import-rows { list-style: none; padding: 0; margin: 0 0 16px; max-height: 545px; overflow-y: auto; }
+.import-result { padding: 14px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.import-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.import-result h3 { margin: 6px 0; font-size: 15px; }
+.import-result p { font-size: 12px; color: #3b5441; line-height: 1.8; }
+.import-result p > span { margin-right: 4px; color: var(--import-muted); }
+.import-result .import-row-message { margin-top: 6px; color: var(--import-muted); font-size: 11px; }
+.import-badge { border-radius: 5px; padding: 3px 7px; font-size: 10px; color: #7e5027; background: #fff1e1; }
+.import-badge.ready { background: #e8f3e3; color: #48693b; }
+.import-badge.unchanged { background: #eff1ec; color: #586654; }
+.import-alert { margin: 12px 0; padding: 10px 13px; border-radius: 7px; background: #fff2e5; color: #825327; font-size: 12px; overflow-wrap: anywhere; }
+.import-alert .text-button, .import-replay .text-button { min-height: 38px; }
+.import-footnote { margin-top: 19px; }
+@media (max-width: 930px) {
+  .import-columns { grid-template-columns: minmax(0, 1fr); }
+  .import-rows { max-height: none; }
+}
+@media (max-width: 640px) {
+  .import-scope { align-items: flex-start; padding: 15px; gap: 10px; }
+  .import-map-icon { width: 35px; height: 35px; }
+  .import-panel h2 { font-size: 18px; }
+  .import-json { font-size: 16px; height: 180px; }
+  .import-hint, .import-empty p, .import-complete p { font-size: 12px; }
+}

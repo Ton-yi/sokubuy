@@ -1,4 +1,4 @@
-import { assertDomain, frozenCopy, integer, nonempty, timestamp } from './common.ts';
+import { assertDomain, DomainError, frozenCopy, integer, nonempty, timestamp } from './common.ts';
 import type { BoothCell, BoothCodeContext, BoothUnit, EventMapSnapshot, MapTemplateDraft, NumberingRule, PublishedMapTemplate, Rect } from './types.ts';
 
 const normalize = (text: string): string => text.normalize('NFKC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-').replace(/\s/gu, '');
@@ -81,6 +81,17 @@ export function findBooth(map: EventMapSnapshot, input: string, context: { event
   assertDomain(map.id === context.eventMapId && map.hallId === context.hallId, 'MAP_SCOPE_MISMATCH', '必须使用本活动地图和展厅上下文匹配摊位。');
   const code = normalizeBoothCode(input, { ...map.numbering, prefix: context.prefix, suffix: context.suffix });
   return map.units.find(unit => unit.code === code);
+}
+/** For imports that supply a complete label inside an already scoped event map. */
+export function matchBoothLabel(map: EventMapSnapshot, input: string): BoothUnit | undefined {
+  const parts = /^([A-Za-zぁ-ゖァ-ヺー]+)-?\d+([a-z]?)$/u.exec(normalize(input));
+  if (!parts) return undefined;
+  try {
+    return findBooth(map, input, { eventMapId: map.id, hallId: map.hallId, prefix: parts[1], suffix: parts[2] });
+  } catch (error) {
+    if (error instanceof DomainError && (error.code === 'BOOTH_CODE_MISMATCH' || error.code === 'INVALID_INTEGER')) return undefined;
+    throw error;
+  }
 }
 /** Rectangles use half-open right/bottom edges, so a split seam belongs to exactly one unit. */
 export function hitTestBooth(map: EventMapSnapshot, point: { x: number; y: number }): BoothUnit | undefined {

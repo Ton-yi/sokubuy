@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { applyCommand, type Actor, type Command, type WorkbenchState } from '../domain/index.ts';
+import { commitDemoImport } from '../domain/demo-import.ts';
 import { createDemoState } from '../data/demo.ts';
 
 interface DemoRow { id: string; state: WorkbenchState; updatedAt: string }
@@ -17,6 +18,19 @@ export async function commitDemo(command: Command, actor: Actor): Promise<Workbe
     const current = (await workbench.get('demo'))?.state ?? createDemoState();
     const { state } = applyCommand(current, command, actor);
     await workbench.put({ id: 'demo', state: structuredClone(state), updatedAt: new Date().toISOString() });
+    return state;
+  });
+}
+
+/** Confirm against the latest revision and persist all new requests and tasks in one write. */
+export async function saveDemoImport(input: string, expectedRevision: number): Promise<WorkbenchState> {
+  return database.transaction('rw', workbench, async () => {
+    const current = (await workbench.get('demo'))?.state ?? createDemoState();
+    const updatedAt = new Date().toISOString();
+    const state = commitDemoImport(current, input, expectedRevision, updatedAt);
+    if (state !== current) {
+      await workbench.put({ id: 'demo', state: structuredClone(state), updatedAt });
+    }
     return state;
   });
 }
