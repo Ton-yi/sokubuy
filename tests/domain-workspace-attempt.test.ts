@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, workspaceAttemptKey, type WorkspaceAttempt } from '../src/lib/workspace-attempt.ts';
+
+const project = 'abcdefghijklmnopqrst';
+const otherProject = 'tsrqponmlkjihgfedcba';
+const attempt: WorkspaceAttempt = {
+  id: '20000000-0000-4000-8000-000000000001', userId: '10000000-0000-4000-8000-000000000001',
+  input: { teamName: '跑摊组', eventName: '冬季即売会', displayName: '同一' },
+};
+const otherUser = '10000000-0000-4000-8000-000000000002';
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+}
+
+test('a pending workspace operation restores the same ID and input only in its project and account', () => {
+  const storage = memoryStorage();
+  saveWorkspaceAttempt(storage, project, attempt);
+  assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), attempt);
+  assert.equal(readWorkspaceAttempt(storage, otherProject, attempt.userId), null);
+  assert.equal(readWorkspaceAttempt(storage, project, otherUser), null);
+  const changed = { ...attempt, id: '20000000-0000-4000-8000-000000000002', input: { ...attempt.input, teamName: '另一个组' } };
+  saveWorkspaceAttempt(storage, project, changed);
+  clearWorkspaceAttempt(storage, project, attempt);
+  assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), changed);
+  clearWorkspaceAttempt(storage, project, changed);
+  assert.equal(readWorkspaceAttempt(storage, project, attempt.userId), null);
+});
+
+test('corrupted, future-version, or cross-account saved operations remain unavailable for replay', () => {
+  const storage = memoryStorage();
+  for (const invalid of ['{broken', JSON.stringify({ schemaVersion: 2, attempt }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, userId: otherUser } }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, input: { ...attempt.input, displayName: '' } } })]) {
+    storage.setItem(workspaceAttemptKey(project, attempt.userId), invalid);
+    assert.throws(() => readWorkspaceAttempt(storage, project, attempt.userId));
+  }
+});
+
+test('storage failures propagate before a workspace operation can be sent', () => {
+  const storage = { ...memoryStorage(), setItem: () => { throw new Error('unavailable'); } };
+  assert.throws(() => saveWorkspaceAttempt(storage, project, attempt));
+});

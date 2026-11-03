@@ -1,6 +1,6 @@
 # 数据库基线与服务契约
 
-**状态：设计基线已写入并通过本地 PostgreSQL/WASM 检查；线上数据库、认证、HTTP API 与外部主系统均未接通。**
+**v0.1.3 状态 · 基线和团队引导已部署到独立 staging PostgreSQL 17。数据库权限与事务已验证，真实账号邮件流程、地图购买 API 和外部主系统仍待接入。**
 
 本项目的主系统是未来由用户提供的另一套软件。当前独立建立数据模型与运行环境；现有文件没有任何主系统地址、凭据或表依赖。
 
@@ -115,7 +115,7 @@ SQL 在最终确认时进一步要求每条原始需求都有当前有效购买�
 - 团队 owner/admin 可读本团队活动；普通成员需要有效活动成员关系。
 - runner/viewer 能读取加入活动的日常操作数据；导入完整输入和结算数据只供管理者读取。
 - 停用团队成员或活动成员会使后续查询失去访问权限，不依赖用户可改的 JWT user_metadata。
-- 内部 helper 全部是 SECURITY INVOKER，位于不公开的 private schema，固定空 search_path，并显式控制执行权限；没有 SECURITY DEFINER。
+- schema.sql 的内部 helper 均为 SECURITY INVOKER。bootstrap.sql 为首次建立 owner 添加一个私有 SECURITY DEFINER helper，验证永久登录账号、固定空 search_path 并显式收紧执行权限。公开 RPC wrapper 使用 SECURITY INVOKER；浏览器没有业务表直接写权限。
 - service_role 仅授予服务器，绝不能放进前端配置或浏览器包。它绕过 RLS，所以服务器每次命令仍必须核验当前成员、角色和实体归属。
 
 这遵循 [Supabase RLS 文档](https://supabase.com/docs/guides/database/postgres/row-level-security)对 exposed schema、授权和成员策略的要求。[PostgreSQL 17 行级安全说明](https://www.postgresql.org/docs/17/ddl-rowsecurity.html)明确表所有者和 BYPASSRLS 角色通常绕过策略；因此本地超级用户插入种子数据不能代替 authenticated 角色测试。
@@ -189,3 +189,9 @@ v0.1.2 实际运行结果为 **50 项检查通过**。覆盖 RLS 开启、无 SE
 没有声称完成：真实 Supabase Auth 验证、托管数据库部署、PostgreSQL 17 环境验证、两个数据库会话的并发测试、负载测试、服务端完整权限矩阵、HTTP 路径、文件导入 API、自动同步、外部主系统联动。
 
 准备接入独立 Supabase 时，先复核 [Supabase changelog](https://supabase.com/changelog) 与 [Data API 安全说明](https://supabase.com/docs/guides/api/securing-your-api)，验证 private 不在 exposed schemas，运行目标环境安全顾问与授权测试，再由 Supabase CLI 正式生成迁移。本文件从未虚构一个已经执行过的迁移编号。
+
+## v0.1.3 团队引导
+
+部署顺序为 schema.sql、bootstrap.sql。后者新增私有 bootstrap_receipts 表和 create_team_and_event 入口。私有表启用 RLS、明确拒绝客户端策略且不授予客户端访问。原 public 业务表仍为 18 张。
+
+运行 npm run test:bootstrap 可检查本地身份替身下的 30 个场景。database/verify-bootstrap.sql 在真实数据库事务内建立临时测试记录，验证完成后全部回滚。真实 Auth、SMTP 和多连接竞争需要单独验收。
