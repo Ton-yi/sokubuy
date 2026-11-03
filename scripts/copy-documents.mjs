@@ -1,0 +1,9 @@
+import { mkdir, copyFile } from 'node:fs/promises';
+const output=new URL('../public/documents/',import.meta.url);
+await mkdir(output,{recursive:true});
+for(const name of ['architecture.md','database.md','roadmap.md','source-notes.md','implementation-status.md','workbench-preview.jpg']){
+  await copyFile(new URL('../docs/'+name,import.meta.url),new URL(name,output));
+}
+await copyFile(new URL('../api/openapi.json',import.meta.url),new URL('openapi.json',output));
+await copyFile(new URL('../database/schema.sql',import.meta.url),new URL('schema.sql',output));
+console.log('Project documentation prepared for the private workbench.');

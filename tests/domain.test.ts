@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyCommand, buildBoothCode, createEventMapSnapshot, createExportEnvelope, createPurchaseRecord,
+  DomainError, findBooth, generateBoothUnits, hitTestBooth, normalizeBoothCode, publishTemplate, validateJpy,
+} from '../src/domain/index.ts';
+import type { Actor, Command, WorkbenchState } from '../src/domain/index.ts';
+import { createDemoState, DEMO_ACTORS, DEMO_TEMPLATE } from '../src/data/demo.ts';
+
+const NOW = '2026-11-03T04:00:00.000Z';
+type Body<C> = C extends Command ? Omit<C, 'opId' | 'expectedVersion'> : never;
+function run(state: WorkbenchState, body: Body<Command>, actor: Actor = DEMO_ACTORS.leader): WorkbenchState {
+  return applyCommand(state, { ...body, opId: `op-${state.revision + 1}`, expectedVersion: state.revision } as Command, actor).state;
+}
+function record(state: WorkbenchState, taskIndex = 0): WorkbenchState {
+  const request = state.requests[taskIndex];
+  return run(state, { type: 'record_purchase', taskId: state.tasks[taskIndex].id, recordId: `record-${state.revision + 1}`, quantity: request.quantityRequested, unitPriceJpy: request.maxUnitPriceJpy ?? 0, result: 'purchased', occurredAt: NOW });
+}
+function allRecorded(): WorkbenchState { let state = createDemoState(); for (let i = 0; i < state.tasks.length; i++) state = record(state, i); return state; }
+function expectCode(code: string) { return (error: unknown): boolean => error instanceof DomainError && error.code === code; }
+
+test('Japanese numbering normalizes width, whitespace, and common hyphens with explicit context', () => {
+  const context = { prefix: 'A', suffix: 'a', format: 'hyphenated' as const, numberWidth: 2 };
+  assert.equal(normalizeBoothCode(' Ａ ― １ ａ ', context), 'A-01a');
+  assert.equal(normalizeBoothCode('A\t-\n01a', context), 'A-01a');
+  assert.equal(normalizeBoothCode('ﾍ-１b', { ...context, prefix: 'ヘ', suffix: 'b' }), 'ヘ-01b');
+  assert.equal(buildBoothCode({ prefix: 'あ', number: 1, suffix: 'a' }, { format: 'compact', numberWidth: 2 }), 'あ01a');
+  assert.equal(buildBoothCode({ prefix: 'A', number: 0 }, { format: 'hyphenated', numberWidth: 2 }), 'A-00');
+  assert.equal(normalizeBoothCode('アー-1', { prefix: 'アー', format: 'hyphenated', numberWidth: 2 }), 'アー-01');
+});
+
+test('numbering never conflates case, kana type, suffix, format, or another padding context', () => {
+  const context = { prefix: 'A', suffix: 'a', format: 'hyphenated' as const, numberWidth: 2 };
+  for (const input of ['a-01a', 'A-01A', 'A-01b', 'A01a', 'A-001a', 'A-01', 'AB-01a']) {
+    assert.throws(() => normalizeBoothCode(input, context), expectCode('BOOTH_CODE_MISMATCH'));
+  }
+  assert.throws(() => normalizeBoothCode('ヘ-01', { prefix: 'へ', format: 'hyphenated', numberWidth: 2 }), expectCode('BOOTH_CODE_MISMATCH'));
+  assert.throws(() => normalizeBoothCode('A-9007199254740993a', context), expectCode('INVALID_INTEGER'));
+  const units = generateBoothUnits([
+    { id: 'upper', prefix: 'A', number: 1, split: 'single', geometry: { x: 0, y: 0, width: .1, height: .1 } },
+    { id: 'lower', prefix: 'a', number: 1, split: 'single', geometry: { x: .2, y: 0, width: .1, height: .1 } },
+    { id: 'hiragana', prefix: 'へ', number: 1, split: 'single', geometry: { x: .4, y: 0, width: .1, height: .1 } },
+    { id: 'katakana', prefix: 'ヘ', number: 1, split: 'single', geometry: { x: .6, y: 0, width: .1, height: .1 } },
+  ], { format: 'hyphenated', numberWidth: 2 });
+  assert.deepEqual(units.map(u => u.code), ['A-01', 'a-01', 'へ-01', 'ヘ-01']);
+});
+
+test('booth lookup requires both event map and hall scope', () => {
+  const { map } = createDemoState();
+  assert.equal(findBooth(map, 'Ａ-１a', { eventMapId: map.id, hallId: map.hallId, prefix: 'A', suffix: 'a' })?.code, 'A-01a');
+  assert.throws(() => findBooth(map, 'A-01a', { eventMapId: 'another-map', hallId: map.hallId, prefix: 'A', suffix: 'a' }), expectCode('MAP_SCOPE_MISMATCH'));
+  assert.throws(() => findBooth(map, 'A-01a', { eventMapId: map.id, hallId: 'another-hall', prefix: 'A', suffix: 'a' }), expectCode('MAP_SCOPE_MISMATCH'));
+});
+
+test('double cells produce distinct hit areas; shared boundary hits only one unit', () => {
+  const { map } = createDemoState();
+  const left = map.units.find(unit => unit.code === 'A-01a')!;
+  const right = map.units.find(unit => unit.code === 'A-01b')!;
+  assert.equal(left.hitArea.width, .15);
+  assert.equal(right.hitArea.x, .25);
+  assert.equal(hitTestBooth(map, { x: .2, y: .3 })?.code, 'A-01a');
+  assert.equal(hitTestBooth(map, { x: .25, y: .3 })?.code, 'A-01b');
+  assert.equal(hitTestBooth(map, { x: .2, y: .65 })?.code, 'B-03a');
+  assert.equal(hitTestBooth(map, { x: .2, y: .75 })?.code, 'B-03b');
+  assert.equal(hitTestBooth(map, { x: .9, y: .9 }), undefined);
+});
+
+test('publish validates duplicate booth codes and invalid, overlapping, or out-of-bounds geometry', () => {
+  const first = DEMO_TEMPLATE.cells[0];
+  assert.throws(() => generateBoothUnits([first, { ...first, id: 'another-cell', geometry: { x: .5, y: .6, width: .3, height: .2 } }], DEMO_TEMPLATE.numbering), expectCode('DUPLICATE_BOOTH_CODE'));
+  assert.throws(() => generateBoothUnits([first, { ...first, id: 'overlap', number: 2 }], DEMO_TEMPLATE.numbering), expectCode('OVERLAPPING_CELLS'));
+  for (const geometry of [{ x: NaN, y: 0, width: .2, height: .2 }, { x: .9, y: 0, width: .2, height: .2 }, { x: 0, y: 0, width: 0, height: .2 }]) {
+    assert.throws(() => generateBoothUnits([{ ...first, geometry }], DEMO_TEMPLATE.numbering), expectCode('INVALID_GEOMETRY'));
+  }
+});
+
+test('published templates and event maps are independent, deeply frozen snapshots', () => {
+  const draft = { ...DEMO_TEMPLATE, cells: DEMO_TEMPLATE.cells.map(cell => ({ ...cell, geometry: { ...cell.geometry } })) };
+  const published = publishTemplate(draft, { versionId: 'v1', publishedAt: NOW });
+  const map = createEventMapSnapshot(published, { id: 'map-1', eventId: 'event-1', createdAt: NOW });
+  draft.cells[0].geometry.x = .5;
+  draft.cells[0].number = 99;
+  assert.equal(published.cells[0].geometry.x, .1);
+  assert.equal(map.units[0].code, 'A-01a');
+  assert.notEqual(map.units, published.units);
+  assert.ok(Object.isFrozen(published.cells[0].geometry));
+  assert.ok(Object.isFrozen(map.units[0].hitArea));
+  assert.throws(() => Object.assign(map.units[0], { code: 'tampered' }), TypeError);
+});
+
+test('JPY is exact safe-integer money; invalid numbers and arithmetic overflow are rejected', () => {
+  for (const value of [-1, .1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => validateJpy(value), expectCode('INVALID_INTEGER'));
+  assert.equal(validateJpy(0), 0);
+  const request = createDemoState().requests[0];
+  assert.throws(() => createPurchaseRecord(request, { id: 'bad', taskId: 'task-1', quantity: 2, unitPriceJpy: Number.MAX_SAFE_INTEGER, result: 'purchased', reason: '金额测试', recordedBy: 'leader', recordedAt: NOW, revision: 1 }), expectCode('INVALID_INTEGER'));
+});
+
+test('partial and excess purchases require explicit reasons and preserve original demands', () => {
+  let state = createDemoState(); const original = state.requests[0];
+  const partial = { type: 'record_purchase' as const, taskId: 'task-1', recordId: 'partial', quantity: 1, unitPriceJpy: 1500, result: 'partial' as const, occurredAt: NOW };
+  assert.throws(() => run(state, partial), expectCode('INVALID_TEXT'));
+  state = run(state, { ...partial, reason: '会场只剩一册' });
+  assert.deepEqual(state.requests[0], original);
+  assert.equal(state.requests[0].quantityRequested, 2);
+  assert.equal(state.records[0].totalJpy, 1500);
+  assert.deepEqual(state.tasks[0].exceptionFlags, ['partial_purchase']);
+  assert.equal(state.tasks[0].executionStatus, 'done');
+  assert.equal(state.tasks[0].resultStatus, 'partial');
+  const extra = { ...partial, recordId: 'extra', quantity: 3, result: 'purchased' as const };
+  assert.throws(() => run(state, extra), expectCode('INVALID_TEXT'));
+  state = run(state, { ...extra, reason: '领队确认追加一册' });
+  assert.equal(state.records.length, 2);
+  assert.equal(state.records[0].quantity, 1);
+  assert.deepEqual(state.records[1].exceptionFlags, ['over_purchase']);
+});
+
+test('execution status does not pretend that a purchase result has been recorded', () => {
+  let state = createDemoState();
+  state = run(state, { type: 'claim_task', taskId: 'task-1', online: true }, DEMO_ACTORS.runner);
+  state = run(state, { type: 'set_task_status', taskId: 'task-1', status: 'queuing' }, DEMO_ACTORS.runner);
+  assert.equal(state.tasks[0].executionStatus, 'queuing');
+  assert.equal(state.tasks[0].resultStatus, 'not_recorded');
+  assert.equal(state.records.length, 0);
+});
+
+test('same operation is applied exactly once and a changed payload cannot reuse its ID', () => {
+  const initial = createDemoState();
+  const command: Command = { type: 'claim_task', taskId: 'task-1', online: true, opId: 'one-op', expectedVersion: 0 };
+  const first = applyCommand(initial, command, DEMO_ACTORS.runner);
+  const second = applyCommand(first.state, { expectedVersion: 0, online: true, taskId: 'task-1', opId: 'one-op', type: 'claim_task' }, DEMO_ACTORS.runner);
+  assert.equal(second.duplicate, true);
+  assert.equal(second.state, first.state);
+  assert.equal(second.state.revision, 1);
+  assert.equal(second.state.operations.length, 1);
+  assert.equal(initial.tasks[0].assignedTo, null);
+  assert.throws(() => applyCommand(first.state, { ...command, taskId: 'task-2' }, DEMO_ACTORS.runner), expectCode('OP_ID_REUSED'));
+  assert.throws(() => applyCommand(first.state, command, DEMO_ACTORS.otherRunner), expectCode('OP_ID_REUSED'));
+});
+
+test('purchase command retry appends no extra record even after another operation', () => {
+  const initial = createDemoState();
+  const command: Command = { type: 'record_purchase', taskId: 'task-1', recordId: 'receipt-1', quantity: 2, unitPriceJpy: 1500, result: 'purchased', occurredAt: NOW, opId: 'buy-once', expectedVersion: 0 };
+  const first = applyCommand(initial, command, DEMO_ACTORS.leader).state;
+  const updated = record(first, 1);
+  const retried = applyCommand(updated, command, DEMO_ACTORS.leader);
+  assert.equal(retried.duplicate, true);
+  assert.equal(retried.state.records.length, 2);
+  assert.equal(retried.state.revision, 2);
+  assert.throws(() => applyCommand(updated, { ...command, quantity: 1, result: 'partial', reason: 'retry changed' }, DEMO_ACTORS.leader), expectCode('OP_ID_REUSED'));
+});
+
+test('stale revisions, offline claims, other event actors, and unowned tasks are rejected', () => {
+  const initial = createDemoState();
+  assert.throws(() => run(initial, { type: 'claim_task', taskId: 'task-1', online: false }, DEMO_ACTORS.runner), expectCode('ONLINE_REQUIRED'));
+  assert.throws(() => run(initial, { type: 'claim_task', taskId: 'task-1', online: true }, { ...DEMO_ACTORS.runner, eventId: 'other-event' }), expectCode('FORBIDDEN'));
+  assert.throws(() => run(initial, { type: 'set_task_status', taskId: 'task-1', status: 'buying' }, DEMO_ACTORS.runner), expectCode('FORBIDDEN'));
+  const state = run(initial, { type: 'claim_task', taskId: 'task-1', online: true }, DEMO_ACTORS.runner);
+  assert.throws(() => applyCommand(state, { type: 'claim_task', taskId: 'task-2', online: true, opId: 'old', expectedVersion: 0 }, DEMO_ACTORS.otherRunner), expectCode('VERSION_CONFLICT'));
+  assert.throws(() => run(state, { type: 'claim_task', taskId: 'task-1', online: true }, DEMO_ACTORS.otherRunner), expectCode('ALREADY_CLAIMED'));
+  assert.throws(() => run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'bad', quantity: 2, unitPriceJpy: 1500, result: 'purchased', occurredAt: NOW }, DEMO_ACTORS.otherRunner), expectCode('FORBIDDEN'));
+  assert.throws(() => run(state, { type: 'create_settlement', settlementId: 'bad', occurredAt: NOW }, DEMO_ACTORS.runner), expectCode('FORBIDDEN'));
+});
+
+test('settlement snapshots copy all three layers and are finalized immutably', () => {
+  let state = allRecorded();
+  const before = state;
+  state = run(state, { type: 'create_settlement', settlementId: 's1', occurredAt: NOW });
+  const draft = state.settlements[0];
+  assert.equal(draft.totalJpy, 6500);
+  assert.notEqual(draft.lines[0].request, state.requests[0]);
+  assert.ok(Object.isFrozen(draft.lines[0].record));
+  state = run(state, { type: 'finalize_settlement', settlementId: 's1', occurredAt: NOW });
+  assert.equal(draft.status, 'draft');
+  assert.equal(before.settlements.length, 0);
+  assert.equal(state.settlements[0].status, 'finalized');
+  assert.equal(state.settlements[0].finalizedBy, DEMO_ACTORS.leader.id);
+  assert.throws(() => record(state), expectCode('SETTLEMENT_FROZEN'));
+  assert.throws(() => run(state, { type: 'create_settlement', settlementId: 'after-final', occurredAt: NOW }), expectCode('SETTLEMENT_FROZEN'));
+  assert.throws(() => run(state, { type: 'finalize_settlement', settlementId: 's1', occurredAt: NOW }), expectCode('SETTLEMENT_FROZEN'));
+});
+
+test('finalization rejects an incomplete or stale snapshot instead of silently changing totals', () => {
+  let partial = record(createDemoState());
+  partial = run(partial, { type: 'create_settlement', settlementId: 'incomplete', occurredAt: NOW });
+  assert.throws(() => run(partial, { type: 'finalize_settlement', settlementId: 'incomplete', occurredAt: NOW }), expectCode('INCOMPLETE_SETTLEMENT'));
+  let state = allRecorded();
+  state = run(state, { type: 'create_settlement', settlementId: 'old', occurredAt: NOW });
+  state = run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'corrected', quantity: 2, unitPriceJpy: 1400, result: 'purchased', occurredAt: NOW });
+  assert.equal(state.settlements[0].totalJpy, 6500);
+  assert.throws(() => run(state, { type: 'finalize_settlement', settlementId: 'old', occurredAt: NOW }), expectCode('STALE_SETTLEMENT'));
+  state = run(state, { type: 'create_settlement', settlementId: 'new', occurredAt: NOW });
+  state = run(state, { type: 'finalize_settlement', settlementId: 'new', occurredAt: NOW });
+  assert.equal(state.settlements[1].totalJpy, 6300);
+});
+
+test('exports carry explicit schema version and local-demo provenance without claiming external compatibility', () => {
+  const state = allRecorded(), exported = createExportEnvelope(state, NOW);
+  assert.equal(exported.schema_version, 1);
+  assert.equal(exported.source, 'local-demo');
+  assert.equal(exported.event_id, 'event-demo');
+  assert.notEqual(exported.payload.purchase_records, state.records);
+  assert.equal(JSON.parse(JSON.stringify(exported)).payload.purchase_records.length, 3);
+  assert.ok(Object.isFrozen(exported.payload.event_map.units));
+});

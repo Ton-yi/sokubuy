@@ -1,0 +1,89 @@
+import { assertDomain, frozenCopy, integer, nonempty, timestamp } from './common.ts';
+import type { BoothCell, BoothCodeContext, BoothUnit, EventMapSnapshot, MapTemplateDraft, NumberingRule, PublishedMapTemplate, Rect } from './types.ts';
+
+const normalize = (text: string): string => text.normalize('NFKC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-').replace(/\s/gu, '');
+function ruleValid(rule: NumberingRule): void {
+  assertDomain(rule.format === 'hyphenated' || rule.format === 'compact', 'INVALID_NUMBERING', '不支持的编号拼接规则。');
+  integer(rule.numberWidth, '编号补零位数', 1);
+  assertDomain(rule.numberWidth <= 8, 'INVALID_NUMBERING', '编号补零位数最多为 8。');
+}
+function prefixValid(prefix: string): string {
+  const value = normalize(nonempty(prefix, '摊位前缀'));
+  assertDomain(/^[A-Za-z\u3041-\u3096\u30A1-\u30FA\u30FC]+$/u.test(value), 'INVALID_PREFIX', '前缀只支持大小写英文字母、平假名和片假名。');
+  return value;
+}
+function suffixValid(suffix: string): string {
+  const value = normalize(suffix);
+  assertDomain(/^[a-z]?$/.test(value), 'INVALID_SUFFIX', '后缀必须为空或一个小写英文字母。');
+  return value;
+}
+export function buildBoothCode(parts: { prefix: string; number: number; suffix?: string }, rule: NumberingRule): string {
+  ruleValid(rule);
+  const prefix = prefixValid(parts.prefix), suffix = suffixValid(parts.suffix ?? '');
+  integer(parts.number, '摊位数字');
+  return `${prefix}${rule.format === 'hyphenated' ? '-' : ''}${String(parts.number).padStart(rule.numberWidth, '0')}${suffix}`;
+}
+/** Normalizes only within an explicit prefix/suffix/format. Case and kana type remain distinct. */
+export function normalizeBoothCode(input: string, context: BoothCodeContext): string {
+  ruleValid(context);
+  const prefix = prefixValid(context.prefix), suffix = suffixValid(context.suffix ?? '');
+  const value = normalize(nonempty(input, '摊位号'));
+  const stem = `${prefix}${context.format === 'hyphenated' ? '-' : ''}`;
+  assertDomain(value.startsWith(stem) && (!suffix || value.endsWith(suffix)), 'BOOTH_CODE_MISMATCH', '摊位号不符合当前前缀、后缀或拼接规则。');
+  const digits = value.slice(stem.length, suffix ? -suffix.length : undefined);
+  assertDomain(/^\d+$/.test(digits), 'BOOTH_CODE_MISMATCH', '摊位数字不符合当前上下文。');
+  const number = integer(Number(digits), '摊位数字');
+  const canonicalDigits = String(number).padStart(context.numberWidth, '0');
+  assertDomain(digits === String(number) || digits === canonicalDigits, 'BOOTH_CODE_MISMATCH', '补零方式不符合当前编号规则。');
+  return buildBoothCode({ prefix, number, suffix }, context);
+}
+function validateRect(rect: Rect): void {
+  const values = [rect.x, rect.y, rect.width, rect.height];
+  assertDomain(values.every(Number.isFinite) && rect.x >= 0 && rect.y >= 0 && rect.width > 0 && rect.height > 0 && rect.x + rect.width <= 1 + 1e-9 && rect.y + rect.height <= 1 + 1e-9, 'INVALID_GEOMETRY', '摊位坐标必须是归一化画布内的有效矩形。');
+}
+function overlaps(a: Rect, b: Rect): boolean {
+  return Math.max(a.x, b.x) < Math.min(a.x + a.width, b.x + b.width) - 1e-9 && Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height) - 1e-9;
+}
+export function generateBoothUnits(cells: readonly BoothCell[], rule: NumberingRule): readonly BoothUnit[] {
+  ruleValid(rule);
+  const units: BoothUnit[] = [], ids = new Set<string>(), codes = new Set<string>();
+  cells.forEach((cell, index) => {
+    nonempty(cell.id, '格子 ID'); validateRect(cell.geometry);
+    assertDomain(!ids.has(cell.id), 'DUPLICATE_CELL', '格子 ID 重复。'); ids.add(cell.id);
+    assertDomain(!cells.slice(0, index).some(other => overlaps(cell.geometry, other.geometry)), 'OVERLAPPING_CELLS', '摊位格子不能重叠。');
+    assertDomain(cell.split === 'single' || cell.split === 'double', 'INVALID_SPLIT', '摊位分割类型无效。');
+    assertDomain(cell.split !== 'double' || cell.splitDirection === 'vertical' || cell.splitDirection === 'horizontal', 'INVALID_SPLIT', '双格型必须明确选择分割方向。');
+    const suffixes = cell.split === 'double' ? ['a', 'b'] : [''];
+    suffixes.forEach((suffix, part) => {
+      const code = buildBoothCode({ prefix: cell.prefix, number: cell.number, suffix }, rule);
+      assertDomain(!codes.has(code), 'DUPLICATE_BOOTH_CODE', `摊位号重复：${code}`); codes.add(code);
+      const g = cell.geometry;
+      const hitArea = cell.split === 'single' ? { ...g } : cell.splitDirection === 'vertical'
+        ? { x: g.x + part * g.width / 2, y: g.y, width: g.width / 2, height: g.height }
+        : { x: g.x, y: g.y + part * g.height / 2, width: g.width, height: g.height / 2 };
+      units.push({ id: `${cell.id}:${suffix || 'single'}`, cellId: cell.id, prefix: prefixValid(cell.prefix), number: cell.number, suffix, code, hitArea });
+    });
+  });
+  return frozenCopy(units);
+}
+export function publishTemplate(draft: MapTemplateDraft, options: { versionId: string; publishedAt: string }): PublishedMapTemplate {
+  nonempty(draft.id, '模板 ID'); nonempty(draft.name, '模板名称'); nonempty(draft.hallId, '展厅 ID');
+  nonempty(options.versionId, '版本 ID'); integer(draft.revision, '模板修订', 1); timestamp(options.publishedAt);
+  assertDomain(draft.cells.length > 0, 'EMPTY_TEMPLATE', '模板至少需要一个摊位格子。');
+  return frozenCopy({ ...draft, ...options, kind: 'published' as const, units: generateBoothUnits(draft.cells, draft.numbering) });
+}
+export function createEventMapSnapshot(template: PublishedMapTemplate, options: { id: string; eventId: string; createdAt: string }): EventMapSnapshot {
+  nonempty(options.id, '活动地图 ID'); nonempty(options.eventId, '活动 ID'); timestamp(options.createdAt);
+  assertDomain(template.kind === 'published', 'UNPUBLISHED_TEMPLATE', '活动地图只能使用已发布模板。');
+  return frozenCopy({ ...options, hallId: template.hallId, templateId: template.id, templateVersionId: template.versionId, name: template.name, numbering: template.numbering, units: template.units });
+}
+export function findBooth(map: EventMapSnapshot, input: string, context: { eventMapId: string; hallId: string; prefix: string; suffix?: string }): BoothUnit | undefined {
+  assertDomain(map.id === context.eventMapId && map.hallId === context.hallId, 'MAP_SCOPE_MISMATCH', '必须使用本活动地图和展厅上下文匹配摊位。');
+  const code = normalizeBoothCode(input, { ...map.numbering, prefix: context.prefix, suffix: context.suffix });
+  return map.units.find(unit => unit.code === code);
+}
+/** Rectangles use half-open right/bottom edges, so a split seam belongs to exactly one unit. */
+export function hitTestBooth(map: EventMapSnapshot, point: { x: number; y: number }): BoothUnit | undefined {
+  assertDomain(Number.isFinite(point.x) && Number.isFinite(point.y), 'INVALID_GEOMETRY', '点击坐标无效。');
+  return map.units.find(({ hitArea: g }) => point.x >= g.x && point.y >= g.y && point.x < g.x + g.width && point.y < g.y + g.height);
+}

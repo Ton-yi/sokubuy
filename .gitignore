@@ -1,0 +1,11 @@
+node_modules/
+/public/documents/
+dist/
+.env
+.env.*
+!.env.example
+.sites-runtime/
+.wrangler/
+coverage/
+*.log
+artifacts/

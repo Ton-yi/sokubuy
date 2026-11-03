@@ -1,0 +1,2287 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "StallRun planned service contract",
+    "version": "0.1.0-design",
+    "description": "All endpoints are PLANNED and unavailable. The current project is an isolated local foundation demo. No external main system is connected. IDs here are server UUIDs; local demo identifiers/revisions are not interchangeable wire values."
+  },
+  "servers": [
+    {
+      "url": "https://stallrun-api.invalid",
+      "description": "Reserved non-operational placeholder; not a deployment."
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "x-implementation-status": "planned",
+  "paths": {
+    "/v1/teams/{teamId}/events/{eventId}/imports/preview": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "previewImport",
+        "summary": "Validate a generic import without creating tasks",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Manager only. Save an expiring preview; normalize with selected map/hall context while preserving letter case and kana type. Existing identity with identical content is unchanged; changed content is a conflict, never overwritten.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "201": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportPreviewRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/teams/{teamId}/events/{eventId}/imports/{previewId}/commit": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "previewId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "commitImport",
+        "summary": "Commit a saved valid import atomically",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Manager only. Idempotency lookup before stale-version validation. Lock event, verify preview expiry/version/hash and identities, create requests/tasks, mark batch committed, append one event change and receipt, then commit.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportCommit"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/teams/{teamId}/events/{eventId}/snapshot": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getSnapshot",
+        "summary": "Read a consistent authorized event snapshot",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Use REPEATABLE READ read-only transaction. Read event last_revision and all whitelisted projections inside this snapshot. Never use a timestamp as the synchronization cursor.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/teams/{teamId}/events/{eventId}/changes": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getChanges",
+        "summary": "Read commit-ordered event invalidations",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Cursor is scoped to this event. Query revision > after ordered ASC. A changeset is one accepted command and is never split. A cursor older than retained history returns 410 CURSOR_EXPIRED; client reloads snapshot.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "History no longer retained; fetch a new snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$",
+              "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            }
+          }
+        ]
+      }
+    },
+    "/v1/teams/{teamId}/events/{eventId}/commands": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "executeCommand",
+        "summary": "Apply one authenticated idempotent command",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Server computes canonical payload SHA-256 including actor/path/command. Event row lock is held to commit; task mutations use expectedTaskVersion. Same opId+actor+hash replays stored response, mismatch is 409. Runner may change only their assigned task; leaders can manage the event. No client-supplied role/actor is accepted. Offline queues replay in order and stop for user resolution on conflict.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/teams/{teamId}/events/{eventId}/operations/{opId}": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "opId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getOperationReceipt",
+        "summary": "Resolve an uncertain command outcome",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Actor or event manager only. A network timeout does not imply failure; query receipt or retry identical opId. Recheck active membership before returning a stored result.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/teams/{teamId}/events/{eventId}/settlements/{settlementId}/export": {
+      "parameters": [
+        {
+          "name": "teamId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "eventId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "settlementId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "exportSettlement",
+        "summary": "Export a finalized immutable generic settlement",
+        "description": "PLANNED CONTRACT ONLY. No server implementation is deployed. Manager only. Finalized versions only. The resulting file is independent of any future main-system adapter. Never export mutable operational totals as a finalized version.",
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Planned successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementExport"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "source_request_id,quantity_purchased,unit_price_minor,amount_minor,currency\n"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shape or unsafe numeric input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid/expired authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified user lacks current membership or required role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found within authorized team/event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, claim, idempotency, immutable-state, or import conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business validation failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry with the same opId.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "default": "json"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Future Supabase session verified by trusted server verification; user_metadata is never authorization. The service key stays server-side."
+      }
+    },
+    "schemas": {
+      "Uuid": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "Cursor": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$",
+        "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+      },
+      "TaskVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "JpyMinor": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+      },
+      "Quantity": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "UNAUTHENTICATED",
+              "FORBIDDEN",
+              "NOT_FOUND",
+              "VALIDATION_FAILED",
+              "TASK_VERSION_CONFLICT",
+              "EVENT_VERSION_CONFLICT",
+              "ALREADY_CLAIMED",
+              "IDEMPOTENCY_KEY_REUSED",
+              "PREVIEW_EXPIRED",
+              "IMPORT_IDENTITY_CONFLICT",
+              "CURRENT_RECORD_CONFLICT",
+              "SETTLEMENT_INCOMPLETE",
+              "SETTLEMENT_FROZEN",
+              "CURSOR_EXPIRED",
+              "RATE_LIMITED"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "opId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currentTaskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "currentEventRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "Rect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "width": {
+            "type": "number",
+            "maximum": 1,
+            "exclusiveMinimum": 0
+          },
+          "height": {
+            "type": "number",
+            "maximum": 1,
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "description": "Normalized rectangle; width/height > 0 and x+width, y+height <= 1 are additionally validated. Half-open right/bottom hit-test edges."
+      },
+      "ExternalIdentity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sourceSystem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "externalRequestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "sourceSystem",
+          "externalRequestId"
+        ],
+        "description": "Optional opaque pair supplied by a future adapter. Does not imply a connection to any main system."
+      },
+      "ImportRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "externalIdentity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eventMapId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hallId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "boothCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "prefix": {
+            "type": "string",
+            "pattern": "^[A-Za-zぁ-ゖァ-ヺー]+$"
+          },
+          "suffix": {
+            "type": "string",
+            "pattern": "^[a-z]?$"
+          },
+          "itemName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "quantityRequested": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "maxUnitPriceMinor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "itemImageUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "eventMapId",
+          "hallId",
+          "boothCode",
+          "prefix",
+          "suffix",
+          "itemName",
+          "quantityRequested",
+          "maxUnitPriceMinor",
+          "priority",
+          "note"
+        ]
+      },
+      "ImportPreviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "adapterKey": {
+            "const": "generic-json-v1"
+          },
+          "expectedEventRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "rows": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2000,
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            }
+          }
+        },
+        "required": [
+          "adapterKey",
+          "expectedEventRevision",
+          "rows"
+        ],
+        "description": "Only an explicitly submitted generic JSON import is planned. No external account, webhook, or live software integration is included."
+      },
+      "ImportPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "basedOnRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "payloadHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "canCommit": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "rowIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "valid",
+                    "unmatched",
+                    "duplicate_unchanged",
+                    "invalid",
+                    "identity_conflict"
+                  ]
+                },
+                "normalizedBoothCode": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "messages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                }
+              },
+              "required": [
+                "rowIndex",
+                "status",
+                "normalizedBoothCode",
+                "messages"
+              ]
+            }
+          }
+        },
+        "required": [
+          "previewId",
+          "expiresAt",
+          "basedOnRevision",
+          "payloadHash",
+          "canCommit",
+          "rows"
+        ]
+      },
+      "ImportCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedEventRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          }
+        },
+        "required": [
+          "opId",
+          "expectedEventRevision"
+        ],
+        "description": "Server loads the saved preview; never accept new row payload during commit. Invalid rows fail atomically; no silent partial import."
+      },
+      "Change": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entity": {
+            "type": "string",
+            "enum": [
+              "event",
+              "event_map",
+              "source_request",
+              "task",
+              "purchase_record",
+              "settlement",
+              "membership"
+            ]
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "upsert",
+              "delete"
+            ]
+          }
+        },
+        "required": [
+          "entity",
+          "entityId",
+          "action"
+        ],
+        "description": "Only safe invalidation references, no raw import data or private settlement rows in shared event_changes."
+      },
+      "ChangeBatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandType": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "opId",
+          "commandType",
+          "changes"
+        ]
+      },
+      "ChangePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromCursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "nextCursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "highWaterCursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "batches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeBatch"
+            }
+          }
+        },
+        "required": [
+          "eventId",
+          "fromCursor",
+          "nextCursor",
+          "highWaterCursor",
+          "hasMore",
+          "batches"
+        ],
+        "description": "An operation is never split between pages. v1 clients reload a consistent snapshot after invalidation; change references alone are not a complete state replica."
+      },
+      "CommandResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "outcome": {
+            "const": "accepted"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "taskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "settlementId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "opId",
+          "outcome",
+          "revision",
+          "duplicate",
+          "changed"
+        ]
+      },
+      "OperationReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "response": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommandResponse"
+              },
+              {
+                "$ref": "#/components/schemas/Error"
+              }
+            ]
+          }
+        },
+        "required": [
+          "opId",
+          "outcome",
+          "revision",
+          "response"
+        ],
+        "description": "Visible to the actor or an event manager after current membership authorization. Retry with identical opId/path/payload/actor replays the stored outcome."
+      },
+      "SourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventBoothId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "itemName": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "quantityRequested": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "maxUnitPriceMinor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "const": "JPY"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "id",
+          "eventId",
+          "eventBoothId",
+          "itemName",
+          "quantityRequested",
+          "maxUnitPriceMinor",
+          "currency",
+          "priority",
+          "note"
+        ],
+        "description": "Browser-safe projection. raw_payload and external identities are omitted."
+      },
+      "Task": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceRequestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventBoothId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assignedTo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "executionStatus": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "en_route",
+              "queuing",
+              "buying",
+              "done"
+            ]
+          },
+          "resultStatus": {
+            "type": "string",
+            "enum": [
+              "not_recorded",
+              "purchased",
+              "partial",
+              "unavailable",
+              "cancelled"
+            ]
+          },
+          "exceptionFlags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "partial_purchase",
+                "over_purchase",
+                "price_exceeds_limit"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "sourceRequestId",
+          "eventBoothId",
+          "assignedTo",
+          "version",
+          "executionStatus",
+          "resultStatus",
+          "exceptionFlags"
+        ],
+        "description": "P0 is one task per source request. assignedTo=null means unclaimed; assigned is the initial execution state. UI may group tasks by booth."
+      },
+      "PurchaseRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceRequestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+          },
+          "currency": {
+            "const": "JPY"
+          },
+          "resultStatus": {
+            "type": "string",
+            "enum": [
+              "purchased",
+              "partial",
+              "unavailable",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "supersedesRecordId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recordedBy": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "taskId",
+          "sourceRequestId",
+          "quantity",
+          "unitPriceMinor",
+          "amountMinor",
+          "currency",
+          "resultStatus",
+          "reason",
+          "note",
+          "supersedesRecordId",
+          "recordedBy",
+          "recordedAt"
+        ],
+        "description": "A complete result observation, NOT an additive purchase delta. Exactly one non-branching correction chain per request; the chain tip is current."
+      },
+      "BoothUnit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cellId": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "suffix": {
+            "type": "string",
+            "pattern": "^[a-z]?$"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "hitArea": {
+            "$ref": "#/components/schemas/Rect"
+          }
+        },
+        "required": [
+          "id",
+          "cellId",
+          "suffix",
+          "code",
+          "hitArea"
+        ]
+      },
+      "EventMap": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hallId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "templateVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoothUnit"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "hallId",
+          "templateVersionId",
+          "name",
+          "units"
+        ],
+        "description": "Immutable version copy; all BoothUnit rows are inserted atomically with the map."
+      },
+      "SettlementSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "finalized"
+            ]
+          },
+          "totalMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+          },
+          "currency": {
+            "const": "JPY"
+          },
+          "snapshotHash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "status",
+          "totalMinor",
+          "currency",
+          "snapshotHash"
+        ]
+      },
+      "Snapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "maps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventMap"
+            }
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRequest"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            }
+          },
+          "purchaseRecords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseRecord"
+            }
+          },
+          "settlements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettlementSummary"
+            }
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "eventId",
+          "cursor",
+          "maps",
+          "requests",
+          "tasks",
+          "purchaseRecords",
+          "settlements"
+        ],
+        "description": "All data and cursor come from the same REPEATABLE READ transaction. Settlements are manager-only and empty for runners/viewers; no raw imports are included."
+      },
+      "SettlementExport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "kind": {
+            "const": "stallrun.settlement"
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "settlementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "settlementVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "snapshotHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "currency": {
+            "const": "JPY"
+          },
+          "totalMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+          },
+          "finalizedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sourceRequestId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "purchaseRecordId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "externalIdentity": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ExternalIdentity"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "itemName": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "quantityRequested": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000
+                },
+                "quantityPurchased": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000
+                },
+                "unitPriceMinor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+                },
+                "amountMinor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+                },
+                "resultStatus": {
+                  "type": "string",
+                  "enum": [
+                    "purchased",
+                    "partial",
+                    "unavailable",
+                    "cancelled"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "sourceRequestId",
+                "purchaseRecordId",
+                "externalIdentity",
+                "itemName",
+                "quantityRequested",
+                "quantityPurchased",
+                "unitPriceMinor",
+                "amountMinor",
+                "resultStatus",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "kind",
+          "eventId",
+          "settlementId",
+          "settlementVersion",
+          "snapshotHash",
+          "currency",
+          "totalMinor",
+          "finalizedAt",
+          "rows"
+        ],
+        "description": "Generic frozen export contract. It does not send data to another software product. JSON is canonical; CSV is a human-readable projection with formula-leading strings escaped."
+      },
+      "ClaimTaskCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "claim_task"
+          },
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedTaskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "type",
+          "opId",
+          "taskId",
+          "expectedTaskVersion"
+        ],
+        "description": "Online confirmation only. Server derives actor from verified auth. CAS also requires assigned_to IS NULL. A disconnected local action cannot claim ownership."
+      },
+      "SetTaskStatusCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "set_task_status"
+          },
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedTaskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "en_route",
+              "queuing",
+              "buying"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "opId",
+          "taskId",
+          "expectedTaskVersion",
+          "status"
+        ],
+        "description": "Current assignee or event manager. done is only derived from an accepted result command."
+      },
+      "RecordPurchaseCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "record_purchase"
+          },
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedTaskVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "supersedesRecordId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+          },
+          "resultStatus": {
+            "type": "string",
+            "enum": [
+              "purchased",
+              "partial",
+              "unavailable",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "deviceOccurredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "opId",
+          "taskId",
+          "recordId",
+          "expectedTaskVersion",
+          "supersedesRecordId",
+          "quantity",
+          "unitPriceMinor",
+          "resultStatus",
+          "reason",
+          "note",
+          "deviceOccurredAt"
+        ],
+        "description": "Complete latest result. First record must set supersedesRecordId=null; later corrections must name the current record. Partial, over-purchase, or price-over-limit requires reason. Unavailable/cancelled requires quantity=price=0. Device time never orders sync. P0 rejects new records after any finalized event settlement; no reopen command is available."
+      },
+      "CreateSettlementCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "create_settlement"
+          },
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "settlementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedEventRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          }
+        },
+        "required": [
+          "type",
+          "opId",
+          "settlementId",
+          "expectedEventRevision"
+        ],
+        "description": "Manager only; take exactly the current record for every request, with request/value snapshots. A draft is not exported as final."
+      },
+      "FinalizeSettlementCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "finalize_settlement"
+          },
+          "opId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "settlementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedEventRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Decimal per-event revision. Never convert blindly to a JavaScript number."
+          },
+          "expectedSnapshotHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "type",
+          "opId",
+          "settlementId",
+          "expectedEventRevision",
+          "expectedSnapshotHash"
+        ],
+        "description": "Manager only and online. Lock event then draft, revalidate completeness/current records/hash; recompute integer total, freeze version+lines, append changeset+receipt in one transaction. P0 then rejects further purchase records. A future audited reopen workflow is not part of this contract."
+      },
+      "Command": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ClaimTaskCommand"
+          },
+          {
+            "$ref": "#/components/schemas/SetTaskStatusCommand"
+          },
+          {
+            "$ref": "#/components/schemas/RecordPurchaseCommand"
+          },
+          {
+            "$ref": "#/components/schemas/CreateSettlementCommand"
+          },
+          {
+            "$ref": "#/components/schemas/FinalizeSettlementCommand"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "claim_task": "#/components/schemas/ClaimTaskCommand",
+            "set_task_status": "#/components/schemas/SetTaskStatusCommand",
+            "record_purchase": "#/components/schemas/RecordPurchaseCommand",
+            "create_settlement": "#/components/schemas/CreateSettlementCommand",
+            "finalize_settlement": "#/components/schemas/FinalizeSettlementCommand"
+          }
+        }
+      }
+    }
+  }
+}
