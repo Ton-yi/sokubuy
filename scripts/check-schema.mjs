@@ -103,10 +103,28 @@ try {
   const purchase = (id,quantity,price,result='purchased',reason=null,supersedes=null,event=ea,task=uid(801),request=uid(701),actor=runner) =>
     q('insert into public.purchase_records(id,team_id,event_id,task_id,source_request_id,quantity,unit_price_minor,result_status,recorded_by,exception_reason,supersedes_record_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
       [uid(id),A,event,task,request,quantity,price,result,actor,reason,supersedes]);
-  await rejects('partial result requires reason', () => purchase(901,1,100,'partial'));
-  await rejects('over purchase requires reason', () => purchase(901,3,100));
-  await rejects('price above limit requires reason', () => purchase(901,2,600));
-  await rejects('unavailable result must have zero price', () => purchase(901,0,100,'unavailable'));
+  for (const [name, quantity, price, selectedResult, expectedResult] of [
+    ['partial result accepts an omitted reason', 1, 100, 'partial', 'partial'],
+    ['over purchase accepts an omitted reason', 3, 100, 'purchased', 'purchased'],
+    ['price above limit accepts an omitted reason', 2, 600, 'purchased', 'purchased'],
+    ['quantity determines the result when a selected status differs', 1, 100, 'purchased', 'partial'],
+    ['zero quantity normalizes to unavailable and retains the entered price', 0, 100, 'purchased', 'unavailable'],
+    ['zero quantity preserves an explicitly selected cancellation', 0, 100, 'cancelled', 'cancelled'],
+  ]) {
+    await db.exec('begin');
+    try {
+      await purchase(901, quantity, price, selectedResult);
+      const row = (await q('select quantity,unit_price_minor,result_status,exception_reason,amount_minor from public.purchase_records where id=$1', [uid(901)])).rows[0];
+      assert.equal(row.quantity, quantity);
+      assert.equal(Number(row.unit_price_minor), price);
+      assert.equal(row.result_status, expectedResult);
+      assert.equal(row.exception_reason, null);
+      assert.equal(Number(row.amount_minor), quantity * price);
+    } finally {
+      await db.exec('rollback');
+    }
+    pass(name);
+  }
   await rejects('money total cannot exceed safe integer', () => purchase(901,2,9007199254740991,'purchased','exception'), ['23514','22003']);
   await purchase(901,2,100);
   assert.equal(Number((await q('select amount_minor from public.purchase_records where id=$1',[uid(901)])).rows[0].amount_minor),200);

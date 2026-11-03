@@ -209,9 +209,8 @@ create table public.purchase_records (
     references public.purchase_records(team_id,event_id,id,source_request_id),
   foreign key (team_id,recorded_by) references public.team_members(team_id,user_id),
   check (supersedes_record_id is null or supersedes_record_id <> id),
-  check ((result_status in ('unavailable','cancelled') and quantity=0 and unit_price_minor=0) or
-         (result_status in ('purchased','partial') and quantity>0)),
-  check (result_status <> 'partial' or exception_reason is not null)
+  check ((result_status in ('unavailable','cancelled') and quantity=0) or
+         (result_status in ('purchased','partial') and quantity>0))
 );
 create index purchase_records_task on public.purchase_records(team_id,event_id,task_id,recorded_at);
 create index purchase_records_request on public.purchase_records(team_id,event_id,source_request_id);
@@ -375,7 +374,7 @@ $$;
 create trigger source_request_immutable before update or delete on public.source_requests for each row execute function private.guard_source_request();
 create function private.validate_purchase() returns trigger
 language plpgsql security invoker set search_path = '' as $$
-declare q integer; price_limit bigint;
+declare q integer;
 begin
   -- Same event lock as the command protocol serializes aggregate validation.
   perform 1 from public.events e where e.team_id=new.team_id and e.id=new.event_id for update;
@@ -395,14 +394,16 @@ begin
       raise exception 'correction predecessor is not the current result' using errcode='23514';
     end if;
   end if;
-  select r.quantity_requested,r.max_unit_price_minor into q,price_limit from public.source_requests r
+  select r.quantity_requested into q from public.source_requests r
     where r.team_id=new.team_id and r.event_id=new.event_id and r.id=new.source_request_id;
-  if new.result_status in ('purchased','partial') and
-    ((new.quantity < q and new.result_status<>'partial') or (new.quantity >= q and new.result_status<>'purchased')) then
-    raise exception 'result status does not match requested quantity' using errcode='23514';
-  end if;
-  if (new.quantity > q or new.unit_price_minor > price_limit) and new.exception_reason is null then
-    raise exception 'over purchase or price above limit requires an explicit reason' using errcode='23514';
+  new.exception_reason := nullif(btrim(new.exception_reason), '');
+  if new.result_status in ('purchased','partial','unavailable','cancelled') then
+    new.result_status := case
+      when new.quantity=0 and new.result_status='cancelled' then 'cancelled'
+      when new.quantity=0 then 'unavailable'
+      when new.quantity < q then 'partial'
+      else 'purchased'
+    end;
   end if;
   return new;
 end;

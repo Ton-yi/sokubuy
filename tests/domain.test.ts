@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyCommand, buildBoothCode, createEventMapSnapshot, createExportEnvelope, createPurchaseRecord,
+  applyCommand, buildBoothCode, comparePurchaseDifferences, createEventMapSnapshot, createExportEnvelope, createPurchaseRecord,
   DomainError, findBooth, generateBoothUnits, hitTestBooth, normalizeBoothCode, publishTemplate, validateJpy,
 } from '../src/domain/index.ts';
 import type { Actor, Command, WorkbenchState } from '../src/domain/index.ts';
@@ -95,23 +95,63 @@ test('JPY is exact safe-integer money; invalid numbers and arithmetic overflow a
   assert.throws(() => createPurchaseRecord(request, { id: 'bad', taskId: 'task-1', quantity: 2, unitPriceJpy: Number.MAX_SAFE_INTEGER, result: 'purchased', reason: '金额测试', recordedBy: 'leader', recordedAt: NOW, revision: 1 }), expectCode('INVALID_INTEGER'));
 });
 
-test('partial and excess purchases require explicit reasons and preserve original demands', () => {
-  let state = createDemoState(); const original = state.requests[0];
-  const partial = { type: 'record_purchase' as const, taskId: 'task-1', recordId: 'partial', quantity: 1, unitPriceJpy: 1500, result: 'partial' as const, occurredAt: NOW };
-  assert.throws(() => run(state, partial), expectCode('INVALID_TEXT'));
-  state = run(state, { ...partial, reason: '会场只剩一册' });
+test('quantity and budget differences save without a reason and outcomes follow the actual quantity', () => {
+  let state = createDemoState();
+  const original = state.requests[0];
+  state = run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'partial', quantity: 1,
+    unitPriceJpy: 1600, result: 'purchased', occurredAt: NOW });
+  const partial = state.records[0];
   assert.deepEqual(state.requests[0], original);
-  assert.equal(state.requests[0].quantityRequested, 2);
-  assert.equal(state.records[0].totalJpy, 1500);
-  assert.deepEqual(state.tasks[0].exceptionFlags, ['partial_purchase']);
+  assert.equal(partial.reason, null);
+  assert.equal(partial.result, 'partial');
+  assert.equal(partial.totalJpy, 1600);
+  assert.deepEqual(partial.exceptionFlags, ['partial_purchase', 'price_exceeds_limit']);
   assert.equal(state.tasks[0].executionStatus, 'done');
   assert.equal(state.tasks[0].resultStatus, 'partial');
-  const extra = { ...partial, recordId: 'extra', quantity: 3, result: 'purchased' as const };
-  assert.throws(() => run(state, extra), expectCode('INVALID_TEXT'));
-  state = run(state, { ...extra, reason: '领队确认追加一册' });
+  state = run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'extra', quantity: 3,
+    unitPriceJpy: 1400, result: 'partial', reason: '   ', occurredAt: NOW });
   assert.equal(state.records.length, 2);
   assert.equal(state.records[0].quantity, 1);
+  assert.equal(state.records[1].reason, null);
+  assert.equal(state.records[1].result, 'purchased');
   assert.deepEqual(state.records[1].exceptionFlags, ['over_purchase']);
+  assert.deepEqual(comparePurchaseDifferences(original, state.records[1]), {
+    requestId: original.id, status: 'recorded', requestedQuantity: 2, actualQuantity: 3, quantityDelta: 1,
+    maxUnitPriceJpy: 1500, actualUnitPriceJpy: 1400, unitPriceOverLimitJpy: 0,
+    budgetReferenceTotalJpy: 3000, budgetReferenceOverflow: false, actualTotalJpy: 4200,
+    exceptionFlags: ['over_purchase'],
+  });
+});
+
+test('zero purchased quantities save without rewriting the entered price and retain explicit cancellation', () => {
+  const request = createDemoState().requests[0];
+  const input = { id: 'zero', taskId: 'task-1', quantity: 0, unitPriceJpy: 1600,
+    recordedBy: 'leader', recordedAt: NOW, revision: 1 };
+  for (const selected of ['purchased', 'partial', 'unavailable', 'cancelled'] as const) {
+    const record = createPurchaseRecord(request, { ...input, result: selected });
+    assert.equal(record.result, selected === 'cancelled' ? 'cancelled' : 'unavailable');
+    assert.equal(record.quantity, 0);
+    assert.equal(record.unitPriceJpy, 1600);
+    assert.equal(record.totalJpy, 0);
+    assert.deepEqual(record.exceptionFlags, ['partial_purchase']);
+    assert.equal(comparePurchaseDifferences(request, record).unitPriceOverLimitJpy, null);
+  }
+  assert.equal(createPurchaseRecord(request, { ...input, quantity: 2, result: 'unavailable' }).result, 'purchased');
+});
+
+test('differences distinguish unrecorded quantities, unknown budgets, and safe budget references', () => {
+  const request = createDemoState().requests[0];
+  const pending = comparePurchaseDifferences(request);
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.actualQuantity, null);
+  assert.equal(pending.quantityDelta, null);
+  assert.equal(pending.actualTotalJpy, null);
+  assert.equal(pending.budgetReferenceTotalJpy, 3000);
+  assert.deepEqual(pending.exceptionFlags, []);
+  assert.equal(comparePurchaseDifferences({ ...request, maxUnitPriceJpy: null }).budgetReferenceTotalJpy, null);
+  const large = comparePurchaseDifferences({ ...request, maxUnitPriceJpy: Number.MAX_SAFE_INTEGER });
+  assert.equal(large.budgetReferenceOverflow, true);
+  assert.equal(large.budgetReferenceTotalJpy, null);
 });
 
 test('execution status does not pretend that a purchase result has been recorded', () => {

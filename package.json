@@ -1,9 +1,11 @@
 {
   "name": "stallrun",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "prebuild": "node scripts/copy-documents.mjs",
@@ -15,6 +17,7 @@
     "check": "npm run typecheck && npm run test && npm run test:schema"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.118.0",
     "dexie": "4.4.7",
     "lucide-react": "1.31.0",
     "react": "19.2.6",

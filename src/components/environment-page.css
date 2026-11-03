@@ -1,0 +1,40 @@
+.environment-page { --environment-muted: #6f7e6e; }
+.environment-state { display: flex; align-items: center; gap: 18px; margin-bottom: 22px; background: #edf3e7; }
+.environment-icon { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; border-radius: 13px; color: #527747; background: #e1edd5; }
+.environment-state h2 { font-size: 20px; margin: 8px 0; }
+.environment-state p, .environment-page .environment-empty p, .environment-next p, .environment-local-note { font-size: 12px; color: var(--environment-muted); }
+.environment-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 20px; }
+.environment-columns h2, .environment-next h2 { font-size: 20px; margin: 11px 0 20px; }
+.environment-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 26px 16px; border: 1px dashed #dce6d5; background: #fafcf7; border-radius: 10px; color: #819b6b; min-height: 170px; }
+.environment-empty h3 { font-size: 15px; margin: 15px 0 7px; color: #506d43; }
+.environment-empty p { max-width: 340px; }
+.environment-auth-tabs { display: flex; border-bottom: 1px solid #e5ebdf; gap: 15px; margin-bottom: 20px; }
+.environment-auth-tabs button { min-height: 44px; background: transparent; color: #899780; padding: 8px 13px; border-bottom: 2px solid transparent; }
+.environment-auth-tabs button.selected { border-bottom-color: #5d854c; color: #395c33; }
+.environment-auth-form { display: grid; gap: 17px; }
+.environment-auth-form p { font-size: 11px; color: var(--environment-muted); }
+.environment-auth-form .primary { justify-self: start; }
+.environment-user { display: flex; align-items: center; gap: 12px; padding: 20px 0; color: #577d44; }
+.environment-user strong { font-size: 14px; font-weight: 500; }
+.environment-user p { color: var(--environment-muted); font-size: 12px; overflow-wrap: anywhere; }
+.environment-user > div { min-width: 0; }
+.environment-loading { font-size: 12px; color: var(--environment-muted); padding: 24px 0; }
+.environment-error, .environment-message { font-size: 12px; line-height: 1.7; padding: 11px 13px; border-radius: 7px; margin-top: 18px; overflow-wrap: anywhere; }
+.environment-error { color: #906437; background: #fff2e5; }
+.environment-message { color: #537b3e; background: #edf5e6; }
+.environment-section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #7b9367; }
+.environment-activity-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--environment-muted); font-size: 11px; margin: 0 0 10px; }
+.environment-event-list { margin: 0; padding: 0; list-style: none; }
+.environment-event-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0; border-top: 1px solid #e5ebdf; }
+.environment-event-list li > div { min-width: 0; }
+.environment-event-list strong { display: block; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.environment-event-list small { display: block; font-size: 11px; margin-top: 7px; color: var(--environment-muted); }
+.environment-next { margin-top: 22px; }
+.environment-next ol { padding: 0; margin: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.environment-next li { display: flex; gap: 13px; align-items: flex-start; }
+.environment-next li > span, .environment-next li > svg { color: #7e9c63; font-size: 11px; min-width: 20px; margin-top: 3px; }
+.environment-next strong { font-size: 14px; font-weight: 500; }
+.environment-next p { margin-top: 8px; }
+.environment-local-note { margin-top: 18px; }
+@media(max-width:900px) { .environment-columns { grid-template-columns: minmax(0, 1fr); } }
+@media(max-width:640px) { .environment-state { align-items: flex-start; gap: 12px; } .environment-icon { width: 38px; height: 38px; } .environment-state h2 { font-size: 18px; } .environment-next ol { grid-template-columns: minmax(0, 1fr); gap: 21px; } .environment-columns h2, .environment-next h2 { font-size: 18px; } .environment-auth-form input { font-size: 16px; } }

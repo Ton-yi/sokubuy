@@ -55,6 +55,14 @@ export interface PurchaseRecord {
   readonly recordedBy: string; readonly recordedAt: string; readonly revision: number;
   readonly exceptionFlags: readonly ExceptionFlag[];
 }
+export interface PurchaseDifferences {
+  readonly requestId: string; readonly status: 'pending' | 'recorded';
+  readonly requestedQuantity: number; readonly actualQuantity: number | null; readonly quantityDelta: number | null;
+  readonly maxUnitPriceJpy: number | null; readonly actualUnitPriceJpy: number | null;
+  readonly unitPriceOverLimitJpy: number | null;
+  readonly budgetReferenceTotalJpy: number | null; readonly budgetReferenceOverflow: boolean;
+  readonly actualTotalJpy: number | null; readonly exceptionFlags: readonly ExceptionFlag[];
+}
 export interface SettlementLine {
   readonly requestId: string; readonly recordId: string;
   readonly request: PurchaseRequest; readonly record: PurchaseRecord;

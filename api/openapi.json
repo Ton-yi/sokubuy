@@ -2184,11 +2184,10 @@
           "quantity",
           "unitPriceMinor",
           "resultStatus",
-          "reason",
           "note",
           "deviceOccurredAt"
         ],
-        "description": "Complete latest result. First record must set supersedesRecordId=null; later corrections must name the current record. Partial, over-purchase, or price-over-limit requires reason. Unavailable/cancelled requires quantity=price=0. Device time never orders sync. P0 rejects new records after any finalized event settlement; no reopen command is available."
+        "description": "Complete latest result. First record must set supersedesRecordId=null; later corrections must name the current record. Quantity determines partial or purchased status. Zero quantity preserves cancelled, otherwise becomes unavailable, and may retain an entered unit price with zero total. Differences from requested quantity or price ceiling are displayed for review. Reason is optional. Device time never orders sync. P0 rejects new records after any finalized event settlement; no reopen command is available."
       },
       "CreateSettlementCommand": {
         "type": "object",

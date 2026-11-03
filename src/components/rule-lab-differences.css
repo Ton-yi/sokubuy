@@ -1,0 +1,44 @@
+.fact-request, .fact-outcome {
+  padding: 11px 13px;
+  border-radius: 7px;
+  background: #f2f6ec;
+  color: #4d6647;
+  font-size: 12px;
+}
+.fact-outcome { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.fact-outcome strong { margin-left: 5px; }
+.fact-zero-actions { display: flex; gap: 6px; }
+.fact-zero-actions button {
+  min-height: 36px;
+  border: 1px solid #d4dfcc;
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: white;
+  color: #3d5842;
+  font-size: 11px;
+}
+.fact-zero-actions button[aria-pressed="true"] { background: #dceacd; border-color: #92ad7b; }
+.fact-list { display: grid; gap: 10px; margin-bottom: 19px; }
+.fact-list-scroll { max-height: 62vh; overflow-y: auto; }
+.fact-row { padding: 16px 18px; border: 1px solid #e0e6dc; border-radius: 9px; }
+.fact-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; }
+.fact-heading > span { font: 12px ui-monospace,monospace; color: #587047; }
+.fact-heading h3 { flex: 1; min-width: 100px; overflow-wrap: anywhere; font-size: 15px; }
+.fact-heading small { background: #edf2e6; color: #526743; padding: 3px 7px; border-radius: 4px; font-size: 10px; }
+.fact-ref, .fact-reason, .fact-settlement-help { color: #606c60; font-size: 12px; overflow-wrap: anywhere; }
+.fact-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin: 13px 0 0; }
+.fact-metrics > div { min-width: 0; }
+.fact-metrics dt { font-size: 11px; color: #64735e; }
+.fact-metrics dd { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.fact-metrics dd span { font-size: 10px; color: #63705f; }
+.fact-metrics .fact-match, .fact-metrics .fact-flag { display: inline-block; font-size: 11px; }
+.fact-match { color: #516b45; }
+.fact-flag { color: #885225; background: #fff1e0; border-radius: 5px; padding: 2px 7px; }
+.fact-reason, .fact-settlement-help:has(p) { margin-top: 10px; }
+@media(max-width:640px) {
+  .fact-row { padding: 13px 12px; }
+  .fact-metrics { gap: 7px; }
+  .fact-metrics dd { font-size: 12px; }
+  .fact-metrics dd span { display: block; }
+  .fact-zero-actions button { min-height: 42px; }
+}
