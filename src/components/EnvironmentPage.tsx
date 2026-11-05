@@ -242,7 +242,8 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if (mapEditorLocked.current && verifiedUserId.current && session?.user.id === verifiedUserId.current &&
+      if ((mapEditorLocked.current || venueFormOpen.current || childBusy.current.venue) &&
+        verifiedUserId.current && session?.user.id === verifiedUserId.current &&
         (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
       authVersion.current += 1;
