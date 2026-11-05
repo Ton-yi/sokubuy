@@ -1,0 +1,8 @@
+.map-draft-panel { margin-top: 18px; }
+.map-draft-panel > summary { cursor: pointer; min-height: 44px; padding: 12px 0; font-weight: 700; }
+.map-draft-workbench { border-top: 1px solid #dce6d5; padding-top: 12px; }
+.map-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.map-draft-actions button { min-height: 44px; }
+.map-draft-actions [aria-pressed="true"] { color: #fff; background: #234a3f; border-color: #234a3f; }
+.map-draft-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.map-draft-picker:empty { display: none; }

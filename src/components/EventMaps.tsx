@@ -86,7 +86,7 @@ export default function EventMaps({ client, teamId, eventId }: Props) {
       </dl>
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>这场活动暂无地图</h3><p>活动关联地图后，可在这里按展厅查看对应版本和摊位。</p>
+      <MapPin size={22} /><h3>这场活动暂无已发布地图</h3><p>活动关联地图后，可在这里按展厅查看对应版本和摊位。</p>
     </div>)}
   </section>;
 }

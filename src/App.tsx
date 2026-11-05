@@ -25,7 +25,7 @@ const models = [
 const stages = [
   { n: '01', title: '基础与独立测试库', tag: '已建立', done: true, text: '领域演练、18 张业务表、行级权限与团队引导已部署；邮箱回调配置已核验。', items: ['日本摊位编号与地图快照', '本机导入及原需求差异对照', '东京 staging 与受控创建事务'] },
   { n: '02', title: '团队与活动工作区', tag: 'M1 · 协作已接入', done: false, text: '团队可创建活动、邀请成员并管理活动角色，真实账号协作待试用。', items: ['团队与活动选择、已有团队新增活动', '成员名册、邀请加入、角色与撤销', '两个账号的隔离与恢复验收'] },
-  { n: '03', title: '地图与云端需求', tag: 'M2 · 地图查看框架', done: false, text: '活动工作区可查看已发布的地图快照。建图与云端需求导入分步接入。', items: ['矩形单格／双格与展厅上下文', '云端预览、重复检查与确认导入', '未知摊位核对、保留原始需求'] },
+  { n: '03', title: '地图与云端需求', tag: 'M2 · 模板与活动草稿', done: false, text: '网页制作模板，导入后逐摊调整活动副本。正式快照发布与云端需求导入分步接入。', items: ['矩形单格／双格与展厅上下文', '云端预览、重复检查与确认导入', '未知摊位核对、保留原始需求'] },
   { n: '04', title: '在线购买协作', tag: 'M3 · 待开发', done: false, text: '手机领取、记录购买与更正，实时核对负责人和实际差异。', items: ['原子领取与批量冲突处理', '数量和价格差异允许保存', '操作回执、重试与一致快照'] },
   { n: '05', title: '弱网与 PWA', tag: 'M4 · 安装已接入', done: false, text: '手机可从主屏幕独立启动。弱网同步按活动数据接入进度继续验证。', items: ['主屏幕安装与独立窗口', '草稿与待发送操作原子保存', '重连、账号分区缓存与真机弱网'] },
   { n: '06', title: '结算与小规模试用', tag: 'M5 · 待开发', done: false, text: '复核原需求与实际结果，生成可追溯的固定结算版本。', items: ['在线冻结、更正与迟到记录', '固定 JSON／CSV 与备份恢复', '两台手机完成一场脱敏演练'] },
@@ -34,7 +34,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.9</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.10</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -91,7 +91,7 @@ export default function App(){
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.9</div>
+          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.10</div>
           <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>

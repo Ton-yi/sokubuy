@@ -9,6 +9,7 @@ import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSele
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import EventMembers from './EventMembers.tsx';
 import EventMaps from './EventMaps.tsx';
+import MapDraftWorkbench from './MapDraftWorkbench.tsx';
 import InvitationJoin from './InvitationJoin.tsx';
 import LoginPage from './LoginPage.tsx';
 import InstallApp from './InstallApp.tsx';
@@ -76,6 +77,8 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
   const [membersBusy, setMembersBusy] = useState(false);
   const [joinBusy, setJoinBusy] = useState(false);
   const childBusy = useRef({ members: false, join: false });
+  const mapEditorOpen = useRef(false);
+  const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
   const onMembersBusy = useCallback((value: boolean) => { childBusy.current.members = value; setMembersBusy(value); }, []);
   const onJoinBusy = useCallback((value: boolean) => { childBusy.current.join = value; setJoinBusy(value); }, []);
 
@@ -107,7 +110,8 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
   }, []);
 
   useEffect(() => {
-    const refresh = () => { if (verifiedUserId.current && !mutation.current && !childBusy.current.members && !childBusy.current.join && document.visibilityState === 'visible') setReload(value => value + 1); };
+    // The operating-system file picker temporarily moves focus away from the editor.
+    const refresh = () => { if (verifiedUserId.current && !mutation.current && !childBusy.current.members && !childBusy.current.join && !mapEditorOpen.current && document.visibilityState === 'visible') setReload(value => value + 1); };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
@@ -571,6 +575,8 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
     </div>
     {!loading && !readError && user && client && selectedTeam && selectedEvent && cloudConfig.status === 'configured' && <>
       <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} />
+      {(selectedTeam.role === 'owner' || selectedTeam.role === 'admin' || selectedEvent.role === 'lead') &&
+        <MapDraftWorkbench key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} eventId={selectedEvent.id} eventName={selectedEvent.name} onOpenChange={onMapEditorOpen} />}
       <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />
     </>}
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>
