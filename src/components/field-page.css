@@ -17,5 +17,8 @@
 @media(prefers-reduced-motion:reduce) { .field-sheet { animation:none; }.field-progress i,.field-booth rect { transition:none; } }
 
 .field-sheet-grip { touch-action:none;cursor:grab; }
+.field-saved-notice { position:fixed;bottom:calc(82px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:calc(100% - 32px);max-width:488px;z-index:9;pointer-events:none; }
+.field-saved-notice p { display:flex;align-items:center;justify-content:center;gap:8px;margin:0;padding:13px 16px;background:#315c44;color:#fff;border-radius:12px;box-shadow:0 4px 18px #203c3029;font-size:13px; }
+.field-saved-notice svg { flex-shrink:0; }
 .field-sheet-grip:active { cursor:grabbing; }
 .field-task-section,.field-differences,.field-progress,.field-map-legend,.field-map-help,.field-bottom-nav { touch-action:pan-y; }

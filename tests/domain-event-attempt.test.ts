@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { canClearRejectedEventAttempt, clearEventAttempt, eventAttemptKey, readEventAttempt, saveEventAttempt, type EventAttempt } from '../src/lib/event-attempt.ts';
+
+const project = 'abcdefghijklmnopqrst';
+const otherProject = 'tsrqponmlkjihgfedcba';
+const user = '10000000-0000-4000-8000-000000000001';
+const otherUser = '10000000-0000-4000-8000-000000000002';
+const attempt: EventAttempt = {
+  id: '20000000-0000-4000-8000-000000000001', userId: user,
+  input: { teamId: '30000000-0000-4000-8000-000000000001', eventName: '冬季即売会' },
+};
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+}
+
+test('event creation retries preserve the operation and exact input within its project and account', () => {
+  const storage = memoryStorage();
+  saveEventAttempt(storage, project, attempt);
+  saveEventAttempt(storage, project, structuredClone(attempt));
+  assert.deepEqual(readEventAttempt(storage, project, user), attempt);
+  assert.equal(readEventAttempt(storage, otherProject, user), null);
+  assert.equal(readEventAttempt(storage, project, otherUser), null);
+});
+
+test('a pending event creation cannot be replaced by another operation or changed payload', () => {
+  const storage = memoryStorage();
+  saveEventAttempt(storage, project, attempt);
+  for (const changed of [
+    { ...attempt, id: '20000000-0000-4000-8000-000000000002' },
+    { ...attempt, input: { ...attempt.input, eventName: '夏季即売会' } },
+    { ...attempt, input: { ...attempt.input, teamId: '30000000-0000-4000-8000-000000000002' } },
+  ]) {
+    assert.throws(() => saveEventAttempt(storage, project, changed), /上次活动/);
+    assert.deepEqual(readEventAttempt(storage, project, user), attempt);
+  }
+});
+
+test('clearing a stale completed operation never removes a newer event creation', () => {
+  const storage = memoryStorage();
+  saveEventAttempt(storage, project, attempt);
+  clearEventAttempt(storage, project, attempt);
+  assert.equal(readEventAttempt(storage, project, user), null);
+  const next = { ...attempt, id: '20000000-0000-4000-8000-000000000002' };
+  saveEventAttempt(storage, project, next);
+  clearEventAttempt(storage, project, attempt);
+  assert.deepEqual(readEventAttempt(storage, project, user), next);
+});
+
+test('corrupted, future-version and cross-account event attempts cannot be replayed', () => {
+  const storage = memoryStorage();
+  for (const saved of [
+    '{broken',
+    JSON.stringify({ schemaVersion: 2, attempt }),
+    JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, userId: otherUser } }),
+    JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, id: 'bad-operation' } }),
+    JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, input: { ...attempt.input, teamId: 'bad-team' } } }),
+    JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, input: { ...attempt.input, eventName: ' ' } } }),
+  ]) {
+    storage.setItem(eventAttemptKey(project, user), saved);
+    assert.throws(() => readEventAttempt(storage, project, user));
+  }
+});
+
+test('storage failures prevent an event attempt from being treated as saved', () => {
+  const storage = { ...memoryStorage(), setItem: () => { throw new Error('storage unavailable'); } };
+  assert.throws(() => saveEventAttempt(storage, project, attempt), /storage unavailable/);
+  assert.equal(readEventAttempt(storage, project, user), null);
+});
+
+
+test('a rejected replay preserves recovery evidence and only a definite first rejection can clear an attempt', () => {
+  for (const code of ['42501', '22023', '22P02', '42883', 'PGRST202', 'PGRST301']) {
+    assert.equal(canClearRejectedEventAttempt(true, 403, code), false);
+    assert.equal(canClearRejectedEventAttempt(false, 400, code), true);
+  }
+  for (const status of [0, 408, 429, 500, 503]) {
+    assert.equal(canClearRejectedEventAttempt(false, status, 'PGRST003'), false);
+  }
+  assert.equal(canClearRejectedEventAttempt(false, 408, 'unknown'), false);
+  assert.equal(canClearRejectedEventAttempt(false, 403, 'unknown'), false);
+  assert.equal(canClearRejectedEventAttempt(false, 500, '42501'), false);
+});

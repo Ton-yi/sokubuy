@@ -49,7 +49,7 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
     return () => {
       document.body.style.overflow = overflow;
       document.removeEventListener('keydown', keydown);
-      if ((previous instanceof HTMLElement || previous instanceof SVGElement) && previous.isConnected) previous.focus();
+      if ((previous instanceof HTMLElement || previous instanceof SVGElement) && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
   return <div className="field-backdrop" onClick={close}>
@@ -77,6 +77,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [savedMessage, setSavedMessage] = useState('');
   const pending = useRef(false);
   const mounted = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
@@ -85,6 +86,12 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   const tabScroll = useRef<Record<Tab, number>>({ map: 0, tasks: 0, differences: 0 });
 
   useLayoutEffect(() => { window.scrollTo({ top: tabScroll.current[tab] }); }, [tab]);
+
+  useEffect(() => {
+    if (!savedMessage) return;
+    const timer = setTimeout(() => setSavedMessage(''), 5000);
+    return () => clearTimeout(timer);
+  }, [savedMessage]);
 
   useEffect(() => {
     mounted.current = true;
@@ -138,7 +145,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   function openBooth(code: string, id?: string, opener?: HTMLElement | SVGElement) {
     sheetOpener.current = opener ?? (document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null);
     const booth = boothsByCode.get(code);
-    setBoothCode(code); setMessage(''); setError('');
+    setBoothCode(code); setMessage(''); setSavedMessage(''); setError('');
     const row = booth?.requests.find(item => item.id === id) ?? booth?.requests[0];
     if (row) initialize(row); else setRequestId(null);
   }
@@ -183,8 +190,11 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
       if (input.type === 'record_purchase' && request && savedDraft) {
         const saved = findFieldRecords(next).get(request.id);
         setDrafts(current => ({ ...current, [request.id]: { value: savedDraft, initial: JSON.stringify(savedDraft), recordId: saved?.id ?? null } }));
+        setSavedMessage(`${request.boothCode} · ${record ? '已保存更正' : '已保存'}${input.quantity > 0 && input.unitPriceJpy === null ? ' · 单价待补' : ''}`);
+        setBoothCode(null);
+      } else {
+        setMessage('已领取，可以记录现场结果。');
       }
-      setMessage(input.type === 'claim_task' ? '已领取，可以记录现场结果。' : '已保存到此设备。');
     } catch (cause) {
       if (!mounted.current) return;
       setError((cause instanceof Error ? cause.message : '暂时无法保存。') + ' 当前输入已保留。');
@@ -238,6 +248,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
         </> : <div className="field-empty"><MapPin size={28} /><h2>{error ? '暂时无法打开演练' : '正在读取本机数据…'}</h2><p>{error || '需求和已保存的记录会一同恢复。'}</p></div>}
       </main>
       <nav className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
+      <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
     {boothCode !== null && <Sheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
       {selectedBooth?.requests.length ? <>

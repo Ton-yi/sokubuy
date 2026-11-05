@@ -1,0 +1,43 @@
+export interface EventInput { teamId: string; eventName: string }
+export interface EventAttempt { id: string; userId: string; input: EventInput }
+interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function eventAttemptKey(projectRef: string, userId: string): string {
+  if (!/^[a-z0-9]{20}$/.test(projectRef) || !uuid.test(userId)) throw new Error('创建进度的账号范围无效。');
+  return `stallrun-event-attempt.v1:${projectRef}:${userId}`;
+}
+function checked(value: unknown, userId: string): EventAttempt {
+  const attempt = value as Partial<EventAttempt> | null;
+  if (!attempt || typeof attempt.id !== 'string' || !uuid.test(attempt.id) || attempt.userId !== userId ||
+    !attempt.input || typeof attempt.input.teamId !== 'string' || !uuid.test(attempt.input.teamId) ||
+    typeof attempt.input.eventName !== 'string' || !attempt.input.eventName.trim() || attempt.input.eventName.length > 200) {
+    throw new Error('活动创建进度无法恢复。');
+  }
+  return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName } };
+}
+export function readEventAttempt(storage: StorageLike, projectRef: string, userId: string): EventAttempt | null {
+  const raw = storage.getItem(eventAttemptKey(projectRef, userId));
+  if (raw === null) return null;
+  const saved = JSON.parse(raw);
+  if (saved?.schemaVersion !== 1) throw new Error('活动创建进度无法恢复。');
+  return checked(saved.attempt, userId);
+}
+export function saveEventAttempt(storage: StorageLike, projectRef: string, attempt: EventAttempt): void {
+  const value = checked(attempt, attempt.userId);
+  const previous = readEventAttempt(storage, projectRef, attempt.userId);
+  if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName)) {
+    throw new Error('请先核对上次活动的创建结果。');
+  }
+  storage.setItem(eventAttemptKey(projectRef, attempt.userId), JSON.stringify({ schemaVersion: 1, attempt: value }));
+}
+export function clearEventAttempt(storage: StorageLike, projectRef: string, attempt: EventAttempt): void {
+  const current = readEventAttempt(storage, projectRef, attempt.userId);
+  if (current?.id === attempt.id) storage.removeItem(eventAttemptKey(projectRef, attempt.userId));
+}
+
+// A replay may refer to a committed request whose response was lost. Its rejection
+// never proves the original creation failed, even if access has since been revoked.
+export function canClearRejectedEventAttempt(isReplay: boolean, status: number, code: string): boolean {
+  return !isReplay && status >= 400 && status < 500 &&
+    ['42501', '22023', '22P02', '42883', 'PGRST202', 'PGRST301', 'PGRST302'].includes(code);
+}

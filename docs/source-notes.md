@@ -94,7 +94,7 @@
 
 ## 5. 项目事实与尚未证明的事项
 
-独立 Sites 项目 ID 为 appgprj_6ae95b50c78c81918487fd5219f83c93，站点为 https://stallrun.itsuchabeautifulday.chatgpt.site/。源码由该项目的仓库管理；当前现场预览为 v0.1.5、云端基线为 v0.1.3，发布结果以交付记录为准。自定义域名 `s.bbeday.cc` 已绑定、等待用户配置 Cloudflare DNS；Supabase 已保存核验 `https://s.bbeday.cc/` 回调，域名步骤见 [域名配置](domain-setup.md)。独立 staging 已部署，production、真实账号完整验收、云端购买同步、真实活动测试和主系统自动对接尚未完成。
+独立 Sites 项目 ID 为 appgprj_6ae95b50c78c81918487fd5219f83c93，站点为 https://stallrun.itsuchabeautifulday.chatgpt.site/。源码由该项目的仓库管理；当前应用为 v0.1.6、云端 v0.1.3 加独立工作区增量，发布结果以交付记录为准。用户本轮确认保存成功应自动收起，并同意推进下一切片；因此新增团队／活动选择与已有团队新建活动。自定义域名 `s.bbeday.cc` 已绑定、等待用户配置 Cloudflare DNS；Supabase 已保存核验 `https://s.bbeday.cc/` 回调，域名步骤见 [域名配置](domain-setup.md)。独立 staging 已部署，production、真实账号完整验收、云端购买同步、真实活动测试和主系统自动对接尚未完成。
 
 架构文件中的 ER、流程、协议和权限表为实现目标；本地领域演练与 SQL 校验的实际覆盖范围以源文件及测试记录为准。SQL 将团队 owner／admin／member 与活动 lead／runner／viewer 分层，本地 leader／runner 仅为模拟角色。不能用演示 actor 的角色验证代替服务端授权，也不能用单进程本地 revision 代替生产环境可靠同步日志。
 

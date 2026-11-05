@@ -1,8 +1,10 @@
 # 数据库基线与服务契约
 
-本地代码／契约基线：v0.1.5 · 已部署托管数据库基线：v0.1.3 · 文档更新：2026-11-05（日本时间）。
+本地代码／契约基线：v0.1.6 · 已部署托管数据库：v0.1.3 加活动工作区增量 · 文档更新：2026-11-05（日本时间）。
 
 **v0.1.3 基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。v0.1.5 的可空实际单价只修改本地基线、演练和规划契约，尚未向远端执行增量迁移。云端购买入口实现前须审查并部署兼容迁移，不能对已有库重放 schema.sql。**
+
+v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有创建回执。该增量兼容远端 v0.1.3，没有修改采购价格字段。
 
 邮箱回调已配置并重载核对；真实账号邮件／会话端到端验收待完成。数据库角色模拟与回滚检查已通过，地图、购买、同步 API 和外部主系统仍待实现。
 
@@ -14,9 +16,11 @@
 |---|---|---|
 | `database/schema.sql` | 新独立数据库的 PostgreSQL 17 基线源文件 | 本地 v0.1.5 已允许实际单价为空；远端仍为 v0.1.3，尚未迁移；源文件本身不是 Supabase CLI 迁移 |
 | `database/bootstrap.sql` | 创建团队与首场活动的受控 RPC、私有幂等回执 | 已部署至 staging；独立于七条规划 HTTP 路径 |
-| `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.5-design 已描述可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
+| `database/workspace.sql` | 已有团队创建活动的独立受控 RPC 与私有幂等回执 | v0.1.6 已部署；只允许 active owner/admin，原子建立活动及本人 lead |
+| `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.6-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
 | `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
+| `scripts/check-workspace.mjs` / `database/verify-workspace.sql` | 新增活动的本地检查／托管事务回滚核验 | 35 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
 | `src/domain/*` | 当前浏览器演练的纯 TypeScript 业务规则 | 本地可用；不等于服务端鉴权或并发事务 |
 
 运行本地数据库检查：
@@ -40,10 +44,11 @@ npm run test:schema
 | 20261103054335 | stallrun_initial_baseline_v013 |
 | 20261103054506 | stallrun_team_event_bootstrap_v013 |
 | 20261103055813 | stallrun_bootstrap_receipt_policy_v013 |
+| 20261105042610 | stallrun_team_event_workspace_v016 |
 
 这些是远端实际记录，不是本地 schema.sql 文件名，也不代表已经建立 Supabase CLI 的本地迁移目录。下一次结构改动先对齐迁移历史，再生成可审查的增量迁移，不在已有库上重复执行一次性基线。
 
-v0.1.5 尚无已执行的远端迁移编号。本次只在临时 PGlite 数据库验证可空单价、金额及冻结约束，不改变现有 staging 数据和授权。
+v0.1.5 的可空价差异仍没有远端迁移。v0.1.6 的工作区增量已部署，`verify-workspace.sql` 在托管 PostgreSQL 中验证 owner/admin 创建、原请求重放、改内容拒绝、直接写表拒绝、事务回滚、跨团队隔离及撤销后拒绝；全部临时记录回滚。核验后 auth.users、teams、events、event_creation_receipts 均为 0 行，18 张 public 业务表仍启用 RLS；security advisors 无提示。此处行数仅为该次核验后的观测。
 
 ## 2. 18 张表的职责
 
@@ -152,7 +157,7 @@ SQL 在最终确认时进一步要求每条原始需求都有当前有效购买�
 - 团队 owner/admin 可读本团队活动；普通成员需要有效活动成员关系。
 - runner/viewer 能读取加入活动的日常操作数据；导入完整输入和结算数据只供管理者读取。
 - 停用团队成员或活动成员会使后续查询失去访问权限，不依赖用户可改的 JWT user_metadata。
-- schema.sql 的内部 helper 均为 SECURITY INVOKER。bootstrap.sql 为首次建立 owner 添加一个私有 SECURITY DEFINER helper，验证永久登录账号、固定空 search_path 并显式收紧执行权限。公开 RPC wrapper 使用 SECURITY INVOKER；浏览器没有业务表直接写权限。
+- schema.sql 的内部 helper 均为 SECURITY INVOKER。bootstrap.sql 与 workspace.sql 各自添加窄范围私有 SECURITY DEFINER 命令，验证永久登录账号、固定空 search_path 并显式收紧执行权限。公开 RPC wrapper 使用 SECURITY INVOKER；浏览器没有业务表直接写权限。workspace 创建及重放持有当前 team_members 授权行锁，重放还锁定本人有效 lead 行，直到提交。
 - service_role 仅授予服务器，绝不能放进前端配置或浏览器包。它绕过 RLS，所以服务器每次命令仍必须核验当前成员、角色和实体归属。
 
 这遵循 [Supabase RLS 文档](https://supabase.com/docs/guides/database/postgres/row-level-security)对 exposed schema、授权和成员策略的要求。[PostgreSQL 17 行级安全说明](https://www.postgresql.org/docs/17/ddl-rowsecurity.html)明确表所有者和 BYPASSRLS 角色通常绕过策略；因此本地超级用户插入种子数据不能代替 authenticated 角色测试。
@@ -205,7 +210,7 @@ RETURNING id, version;
 
 ## 8. OpenAPI 路径概览
 
-下列七条路径共用前缀 `/v1/teams/{teamId}/events/{eventId}`，**全部为 planned**。已部署的 `create_team_and_event` 是 Supabase 直接 RPC，不属于这些 HTTP 路径；M1 的成员和独立创建活动服务也须另行补充契约。
+下列七条路径共用前缀 `/v1/teams/{teamId}/events/{eventId}`，**全部为 planned**。已部署的 `create_team_and_event` 和 `create_team_event` 是 Supabase 直接 RPC，不属于这些 HTTP 路径；M1 的成员邀请及管理服务仍待补充。
 
 | 方法与后缀 | 契约作用 |
 |---|---|
