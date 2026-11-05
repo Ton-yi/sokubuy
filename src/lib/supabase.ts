@@ -21,3 +21,14 @@ export function getSupabaseClient(): SupabaseClient | null {
   });
   return client;
 }
+
+export async function readGoogleProviderStatus(signal?: AbortSignal): Promise<boolean> {
+  if (cloudConfig.status !== 'configured') return false;
+  const response = await fetch(new URL('/auth/v1/settings', cloudConfig.url), {
+    headers: { apikey: cloudConfig.publishableKey }, cache: 'no-store', signal,
+  });
+  if (!response.ok) throw new Error('暂时无法核对 Google 登录状态。');
+  const settings = await response.json();
+  if (typeof settings.external?.google !== 'boolean') throw new Error('无法识别 Google 登录配置。');
+  return settings.external.google;
+}

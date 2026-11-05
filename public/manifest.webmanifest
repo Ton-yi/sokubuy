@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "StallRun 跑摊协作",
+  "short_name": "StallRun",
+  "description": "面向即売会的活动、清单与跑摊协作工具。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f3",
+  "theme_color": "#1f463d",
+  "icons": [
+    { "src": "/icons/stallrun-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/stallrun-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/stallrun-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

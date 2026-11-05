@@ -1,6 +1,21 @@
 # StallRun 环境接入与开发顺序
 
-应用版本 0.1.7，远端基于 0.1.3 加独立工作区与成员协作增量；文档核对日期 2026-11-05，日本时间。本轮迁移与核验结果见 [交付状态](implementation-status.md)。
+应用版本 0.1.8，远端基于 0.1.3 加独立工作区与成员协作增量；文档核对日期 2026-11-05，日本时间。本轮迁移与核验结果见 [交付状态](implementation-status.md)。
+## 公开试用与 Google 登录
+
+站点根路径是独立登录入口。邮箱验证和 Google 的 PKCE 回调都返回发起登录的来源。Supabase 回调允许列表已有 `https://s.bbeday.cc/` 及原 Sites 根地址。邀请凭据留在原标签页，完成登录后再由受邀者确认。更换站点来源时，浏览器会话与本机演练按来源分别保存。
+
+StallRun 的 Google Web OAuth 客户端配置如下。
+
+| Google Auth Platform 字段 | 值 |
+| --- | --- |
+| 应用类型 | Web application |
+| 授权 JavaScript 来源 | `https://s.bbeday.cc` |
+| 授权重定向 URI | `https://muatxhjhpynhkpogkbog.supabase.co/auth/v1/callback` |
+
+将 Client ID 与 Client Secret 直接保存在 [Supabase 的 StallRun Google 提供方设置](https://supabase.com/dashboard/project/muatxhjhpynhkpogkbog/auth/providers?provider=Google)。2026-11-05 检查时提供方仍待启用，现有邮箱账户可登录。默认邮箱发信服务只支持项目团队的地址，外部用户测试优先启用 Google。配置步骤参考 [Supabase Google 登录](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) 和 [SMTP 说明](https://supabase.com/docs/guides/auth/auth-smtp)。
+
+手机通过 Safari 或 Chrome 添加到主屏幕，从 StallRun 图标启动。manifest 使用 standalone 模式，Service Worker 仅提供断网提示。活动和账号操作使用实时网络请求。
 
 ## 已落地的工程环境
 
@@ -18,7 +33,7 @@
 
 1. 项目已在用户现有组织 Tongyi butsuryuu 创建，项目引用 muatxhjhpynhkpogkbog。区域为东京，PostgreSQL 17.11。Sites 站点当前接入这个 staging。
 2. v0.1.3 的数据库基线与 `database/bootstrap.sql` 已部署。真实实例运行 `database/verify-bootstrap.sql`，验证权限与原子创建后回滚全部临时数据。当前 `database/schema.sql` 还包含后续可空购买价格的目标设计，不能重新运行到已有实例；活动创建使用独立 `database/workspace.sql`，本轮成员协作使用独立 `database/members.sql` 增量，兼容现有库且不改变远端购买价格语义。迁移和安全 advisors 最终结果以本轮交付状态记录。
-3. 2026-11-05 已登录 Supabase 控制台，Site URL 保持 `https://stallrun.itsuchabeautifulday.chatgpt.site/`，回调允许列表保留原地址并增加精确地址 `https://s.bbeday.cc/`，保存后重新加载确认生效。新域名已绑定站点，DNS 和证书尚待验证，详见 [域名配置](domain-setup.md)。首次采用邮箱密码与邮箱确认；注册邮件与确认跳转仍在真实友测前验收。
+3. Supabase 回调允许列表包含原站点和 `https://s.bbeday.cc/`，详见 [域名配置](domain-setup.md)。真实 Google 授权、注册邮件和确认跳转待友测验收。
 4. .env.staging 保存可公开的项目 URL、publishable key 和 staging 环境名，开发与构建命令默认读取。可用被 Git 忽略的 .env.local 做本机覆盖。Vite 会在构建时编译公开配置，修改后需要重新构建并发布。
 5. 用两个测试账号完成注册、确认邮箱、登录、刷新恢复、退出与跨团队读取验证。会话按项目与环境分别存储。本机演练中的示例记录继续只供本机演练。
 
@@ -26,7 +41,7 @@
 
 浏览器只接收公开 URL 与 publishable key。配置解析会拒绝 service-role、secret key、HTTP 地址、带账号密码或路径参数的 URL。公开配置存在仅代表可以发起连接，成功读取后才显示已连接。网络或数据库权限错误应显示对应状态。
 
-Sites 私有访问限制与 StallRun Auth 独立。测试者先要具备站点访问权限，再用 StallRun 账号加入团队；邀请链接不改变站点受众。当前不扩大站点受众，活动邀请由邀请者手动复制分享，不自动发送邮件。
+公开站点提供登录与本机演练。团队和活动数据须由已登录账号按成员权限访问。活动邀请由邀请者手动复制分享，受邀者登录后确认加入。
 
 ### 已部署迁移
 
@@ -45,7 +60,7 @@ Sites 私有访问限制与 StallRun Auth 独立。测试者先要具备站点�
 
 按 [开发执行计划](development-plan.md) 执行。M1 本轮推进活动名册、单次邀请与接受、活动角色变更、撤销与明确恢复。随后收尾真实账号／双设备流程与团队权限管理；M1 尚未整体验收完成。邀请链接由邀请者手动分享，自动邀请邮件后置。
 
-后续顺序为 M2 活动地图快照与需求云导入 → M3 在线任务、购买记录和差异／草稿 → M4 PWA 与弱网恢复 → M5 最终结算、更正、导出与小规模试用。完整地图编辑器不作为首条协作流程的前置条件。
+主屏幕安装提前交付。后续顺序为 M2 活动地图快照与需求云导入 → M3 在线任务、购买记录和差异／草稿 → M4 弱网恢复 → M5 最终结算、更正、导出与小规模试用。完整地图编辑器不作为首条协作流程的前置条件。
 
 浏览器通过 RLS 读取团队、活动及本人成员角色，通过 `create_team_and_event` 创建自己的团队与首场活动。既有 `create_team_event` 用于已有团队新增活动，不能由普通成员创建或自行提升权限。两个创建命令分别维护按账号隔离的私有操作回执；本轮成员命令也通过受控 RPC 与私有回执执行，业务表没有向浏览器开放直接写权限。地图、任务和购买命令仍待实现，实时提示在基本在线闭环验收后接入。
 

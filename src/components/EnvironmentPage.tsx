@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Check, ChevronDown, Cloud, Database, LogIn, LogOut, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { ChevronDown, Cloud, LogOut, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type WorkspaceInput as SetupInput, type WorkspaceAttempt as SetupAttempt } from '../lib/workspace-attempt.ts';
@@ -9,6 +9,8 @@ import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSele
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import EventMembers from './EventMembers.tsx';
 import InvitationJoin from './InvitationJoin.tsx';
+import LoginPage from './LoginPage.tsx';
+import InstallApp from './InstallApp.tsx';
 import './environment-page.css';
 
 const teamRoles = { owner: '拥有者', admin: '管理员', member: '成员' };
@@ -20,16 +22,29 @@ const eventLabels: Record<string, string> = {
   draft: '准备中', prepared: '已准备', active: '进行中', settling: '核对中', closed: '已结束', archived: '已归档',
 };
 
-export default function EnvironmentPage() {
+function readAuthReturn() {
+  const query = new URLSearchParams(window.location.search);
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  const error = query.get('error') ?? fragment.get('error');
+  return { present: query.has('code') || error !== null, declined: error === 'access_denied' };
+}
+
+function clearAuthReturn() {
+  const url = new URL(window.location.href);
+  for (const key of ['code', 'error', 'error_code', 'error_description']) url.searchParams.delete(key);
+  if (new URLSearchParams(url.hash.slice(1)).has('error')) url.hash = '#login';
+  window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+}
+
+export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void }) {
+  const [authReturn] = useState(readAuthReturn);
+  const pendingAuthReturn = useRef(authReturn.present);
   const [client] = useState(getSupabaseClient);
   const [user, setUser] = useState<User | null>(null);
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(Boolean(client));
   const [submitting, setSubmitting] = useState(false);
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
@@ -91,7 +106,7 @@ export default function EnvironmentPage() {
   }, []);
 
   useEffect(() => {
-    const refresh = () => { if (!mutation.current && !childBusy.current.members && !childBusy.current.join && document.visibilityState === 'visible') setReload(value => value + 1); };
+    const refresh = () => { if (verifiedUserId.current && !mutation.current && !childBusy.current.members && !childBusy.current.join && document.visibilityState === 'visible') setReload(value => value + 1); };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
@@ -110,8 +125,17 @@ export default function EnvironmentPage() {
       try {
         const result = await client!.auth.getUser();
         if (!current()) return;
+        const wasAuthReturn = pendingAuthReturn.current;
+        if (wasAuthReturn) {
+          pendingAuthReturn.current = false;
+          clearAuthReturn();
+        }
         if (result.error) {
-          if (result.error.name !== 'AuthSessionMissingError') setError('暂时无法确认登录状态，请重试。');
+          if (wasAuthReturn) {
+            setError(authReturn.declined ? '登录已取消，可以重新选择登录方式。' : '验证未完成，请在发起登录的浏览器或应用中重新登录。');
+          } else if (result.error.name !== 'AuthSessionMissingError') {
+            setError('暂时无法确认登录状态，请重试。');
+          }
           verifiedUserId.current = null;
           setUser(null);
           return;
@@ -240,42 +264,6 @@ export default function EnvironmentPage() {
       subscription.unsubscribe();
     };
   }, [client, reload]);
-
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!client || submitting || childBusy.current.members || childBusy.current.join) return;
-    setSubmitting(true);
-    setError('');
-    setMessage('');
-    try {
-      if (mode === 'login') {
-        const result = await client.auth.signInWithPassword({ email: email.trim(), password });
-        if (!mounted.current) return;
-        if (result.error) {
-          setError('登录未成功，请确认邮箱、密码及邮箱验证状态。');
-          return;
-        }
-        setPassword('');
-        setMessage('已登录，正在读取账号的活动。');
-      } else {
-        const result = await client.auth.signUp({
-          email: email.trim(), password,
-          options: { emailRedirectTo: window.location.origin + window.location.pathname },
-        });
-        if (!mounted.current) return;
-        if (result.error) {
-          setError('暂时无法注册，请检查邮箱和密码，或稍后重试。');
-          return;
-        }
-        setPassword('');
-        setMessage(result.data.session ? '账号已建立，正在读取活动。' : '若该邮箱可以注册，将收到确认邮件。请在此浏览器完成邮箱确认后登录。');
-      }
-    } catch {
-      if (mounted.current) setError('暂时无法连接云端，请检查网络后重试。');
-    } finally {
-      if (mounted.current) setSubmitting(false);
-    }
-  }
 
   async function signOut() {
     if (!client || submitting || creating || eventCreating || mutation.current || childBusy.current.members || childBusy.current.join) return;
@@ -504,7 +492,16 @@ export default function EnvironmentPage() {
     setReload(value => value + 1);
   }
 
-  return <div className="environment-page">
+  const invitation = <>
+    {inviteNotice && <p className="environment-error" role="alert">{inviteNotice}</p>}
+    {client && cloudConfig.status === 'configured' && <InvitationJoin key={user?.id ?? 'signed-out'} client={client} projectRef={cloudConfig.projectRef} userId={user?.id ?? null} token={inviteToken} onJoined={joinedActivity} onDismiss={dismissInvitation} onBusyChange={onJoinBusy} />}
+  </>;
+  if (!user && (!loading || !setupUserId.current)) {
+    return <LoginPage client={client} loading={loading} restoreError={error} notice={message}
+      invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo} />;
+  }
+
+  return renderWorkspace(<div className="environment-page">
     <div className="page-heading">
       <span className="eyebrow">ACCOUNT & ENVIRONMENT</span>
       <h1>账号与环境</h1>
@@ -517,29 +514,17 @@ export default function EnvironmentPage() {
         <p>{cloudConfig.status === 'configured' ? '登录后选择活动，查看成员；有管理权限时可创建邀请和调整角色。' : '账号入口与独立配置已准备，连接云数据库后即可进行登录和隔离验证。'}</p>
       </div>
     </section>
-    {inviteNotice && <p className="environment-error" role="alert">{inviteNotice}</p>}
-    {client && cloudConfig.status === 'configured' && <InvitationJoin key={user?.id ?? 'signed-out'} client={client} projectRef={cloudConfig.projectRef} userId={user?.id ?? null} token={inviteToken} onJoined={joinedActivity} onDismiss={dismissInvitation} onBusyChange={onJoinBusy} />}
+    {invitation}
     <div className="environment-columns">
       <section className="panel environment-account">
         <span className="eyebrow">01 / ACCOUNT</span><h2>StallRun 账号</h2>
-        {!client ? <div className="environment-empty"><Database size={28} /><h3>等待独立云环境</h3><p>环境接通后，这里将提供邮箱注册、登录与活动入口。</p></div> : loading ? <p className="environment-loading" role="status">正在确认登录状态…</p> : user ? <>
+        {loading || !user ? <p className="environment-loading" role="status">正在确认登录状态…</p> : <>
           <div className="environment-user"><ShieldCheck size={21} /><div><strong>已确认登录</strong><p>{user.email ?? '已登录账号'}</p></div></div>
-          <button className="secondary" disabled={busy} onClick={signOut}><LogOut size={15} />退出云账号</button>
-        </> : <>
-          <div className="environment-auth-tabs" aria-label="账号操作">
-            <button disabled={submitting} className={mode === 'login' ? 'selected' : ''} aria-pressed={mode === 'login'} onClick={() => { setMode('login'); setPassword(''); setError(''); setMessage(''); }}>登录</button>
-            <button disabled={submitting} className={mode === 'register' ? 'selected' : ''} aria-pressed={mode === 'register'} onClick={() => { setMode('register'); setPassword(''); setError(''); setMessage(''); }}>注册</button>
-          </div>
-          <form onSubmit={submit} className="environment-auth-form">
-            <label>邮箱<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} disabled={submitting} /></label>
-            <label>密码<input type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} required minLength={mode === 'register' ? 8 : undefined} value={password} onChange={event => setPassword(event.target.value)} disabled={submitting} /></label>
-            {mode === 'register' && <p>密码至少 8 位。注册后请查看邮箱中的确认邮件。</p>}
-            <button className="primary" disabled={submitting}><LogIn size={16} />{submitting ? '正在处理…' : mode === 'register' ? '创建账号' : '登录账号'}</button>
-          </form>
+          <button className="secondary" disabled={busy} onClick={signOut}><LogOut size={15} />退出账号</button>
+          <InstallApp />
         </>}
         {error && <p className="environment-error" role="alert">{error}</p>}
         {message && <p className="environment-message" role="status">{message}</p>}
-        {client && !loading && !user && error && <button className="text-button" onClick={() => setReload(value => value + 1)}><RefreshCw size={14} />重新确认登录状态</button>}
       </section>
       <section className="panel environment-activities">
         <div className="environment-section-title"><div><span className="eyebrow">02 / WORKSPACE</span><h2>云端团队与活动</h2></div><Users size={22} /></div>
@@ -584,11 +569,6 @@ export default function EnvironmentPage() {
       </section>
     </div>
     {!loading && !readError && user && client && selectedTeam && selectedEvent && cloudConfig.status === 'configured' && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
-    <section className="panel environment-next">
-      <span className="eyebrow">NEXT DEVELOPMENT</span><h2>接下来逐步打通现场流程</h2>
-      <ol><li><Check size={15} /><div><strong>账号入口已接入</strong><p>邮箱回调配置已核验；真实邮件、会话恢复和退出仍需逐项验收。</p></div></li><li><Check size={15} /><div><strong>团队引导已部署</strong><p>受控创建团队与首场活动，数据库权限和事务检查已通过。</p></div></li><li><span>03</span><div><strong>团队与活动工作区</strong><p>选择活动后，可查看成员、生成邀请、调整活动角色或撤销访问。</p></div></li><li><span>04</span><div><strong>后续：云端现场流程</strong><p>接下来准备活动地图与云端需求，随后接在线购买、弱网恢复与结算。</p></div></li></ol>
-      <a className="text-button" href="/documents/development-plan.md" download>下载开发执行计划</a>
-    </section>
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>
-  </div>;
+  </div>);
 }
