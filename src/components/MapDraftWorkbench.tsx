@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { loadTemplateLocations } from '../lib/event-maps.ts';
+import { loadTemplateHalls, type HallRow } from '../lib/event-maps.ts';
+import type { Venue } from '../lib/venues.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, saveMapDraft, type MapDraft } from '../lib/map-drafts.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
@@ -18,6 +19,8 @@ type Props = {
   eventName?: string;
   client?: SupabaseClient;
   teamId?: string;
+  venues?: readonly Pick<Venue, 'id' | 'name'>[];
+  allowLocalVenue: boolean;
   onOpenChange: (open: boolean) => void;
   onEditLockChange?: (locked: boolean) => void;
 };
@@ -32,13 +35,13 @@ function newEdit(file: MapTemplateFile, location?: TemplateLocation, image?: Tem
   return { id: operationId(), file, revision: 0, location, image, dirty: false };
 }
 
-export default function MapDraftWorkbench({ scope, eventId, eventName, client, teamId, onOpenChange, onEditLockChange }: Props) {
+export default function MapDraftWorkbench({ scope, eventId, eventName, client, teamId, venues, allowLocalVenue, onOpenChange, onEditLockChange }: Props) {
   const [opened, setOpened] = useState(false);
   const [mode, setMode] = useState<Target>('template');
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [location, setLocation] = useState<TemplateLocation | null>(null);
-  const [locations, setLocations] = useState<Awaited<ReturnType<typeof loadTemplateLocations>>>();
+  const [halls, setHalls] = useState<HallRow[]>();
   const [locationError, setLocationError] = useState(false);
   const [editingCell, setEditingCell] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,8 +74,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   useEffect(() => {
     if (!opened || !client || !teamId) return;
     const request = new AbortController();
-    void loadTemplateLocations(client, teamId, request.signal).then(result => {
-      if (!request.signal.aborted) setLocations(result);
+    void loadTemplateHalls(client, teamId, request.signal).then(result => {
+      if (!request.signal.aborted) setHalls(result);
     }).catch(() => {
       if (!request.signal.aborted) setLocationError(true);
     });
@@ -202,7 +205,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     onOpenChange(open);
     if (open) setOpened(true);
   }}>
-    <summary>会场管理与地图模板</summary>
+    <summary>地图模板与活动草稿</summary>
     <div className="map-draft-workbench">
       {eventId && <div className="map-draft-actions" aria-label="编辑目标">
         <button type="button" className="secondary" aria-pressed={mode === 'template'} disabled={!drafts || locked} onClick={() => switchMode('template')}>模板制作</button>
@@ -210,8 +213,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       </div>}
       {drafts && <>
         <p className="event-map-note">{mode === 'template' ? '选择会场和展厅，新建地图模板后上传底图。' : '导入模板可为本场活动保留独立副本。'} 地图草稿与上传的底图保存在此浏览器。</p>
-        <TemplateVenuePicker scope={scope} value={location} onChange={chooseLocation} disabled={locked} venues={locations?.venues} halls={locations?.halls} />
-        {locationError && <p className="event-map-note">暂时无法读取团队的云端会场，可继续使用本浏览器的会场。</p>}
+        <TemplateVenuePicker scope={scope} value={location} onChange={chooseLocation} disabled={locked} venues={venues} halls={halls} allowLocalVenue={allowLocalVenue} />
+        {locationError && <p className="event-map-note">暂时无法读取云端展厅，可继续使用本浏览器的展厅。</p>}
         {drafts[mode].length > 0 && <div className="environment-workspace-picker map-draft-picker">
           <label>已保存草稿<select value={saved?.id ?? ''} disabled={locked} onChange={event => openDraft(drafts[mode].find(draft => draft.id === event.target.value))}>
             <option value="" disabled>选择已保存草稿</option>

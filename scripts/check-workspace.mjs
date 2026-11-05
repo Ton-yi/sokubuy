@@ -181,6 +181,9 @@ try {
   await rejects('receipts cannot be deleted', () => query('delete from private.event_creation_receipts'), '23514');
   assert.deepEqual(await counts(), { events: 4, members: 4, receipts: 2 });
   pass('all rejected operations leave only the two intended new events and receipts');
+  await db.exec(await readFile(new URL('../database/venues.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../database/verify-venues.sql', import.meta.url), 'utf8'));
+  pass('venue creation, replay, validation, membership privileges and event history');
   console.log('\n' + checks + ' workspace checks passed. No cloud database was used.');
 } finally {
   await db.close();

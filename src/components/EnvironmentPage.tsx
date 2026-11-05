@@ -9,7 +9,7 @@ import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSele
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import EventMembers from './EventMembers.tsx';
 import EventMaps from './EventMaps.tsx';
-import MapDraftWorkbench from './MapDraftWorkbench.tsx';
+import TeamVenueWorkspace from './TeamVenueWorkspace.tsx';
 import InvitationJoin from './InvitationJoin.tsx';
 import LoginPage from './LoginPage.tsx';
 import InstallApp from './InstallApp.tsx';
@@ -76,18 +76,26 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const [inviteNotice, setInviteNotice] = useState('');
   const [membersBusy, setMembersBusy] = useState(false);
   const [joinBusy, setJoinBusy] = useState(false);
-  const childBusy = useRef({ members: false, join: false });
+  const [venueBusy, setVenueBusy] = useState(false);
+  const childBusy = useRef({ members: false, join: false, venue: false });
+  const venueFormOpen = useRef(false);
   const mapEditorOpen = useRef(false);
   const mapEditorLocked = useRef(false);
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
+  const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
   const onMapEditorLock = useCallback((locked: boolean) => {
     mapEditorLocked.current = locked;
     setMapDraftLocked(locked);
-    onMapDraftLockChange(locked);
+    onMapDraftLockChange(locked || childBusy.current.venue);
   }, [onMapDraftLockChange]);
   const onMembersBusy = useCallback((value: boolean) => { childBusy.current.members = value; setMembersBusy(value); }, []);
   const onJoinBusy = useCallback((value: boolean) => { childBusy.current.join = value; setJoinBusy(value); }, []);
+  const onVenueBusy = useCallback((value: boolean) => {
+    childBusy.current.venue = value;
+    setVenueBusy(value);
+    onMapDraftLockChange(value || mapEditorLocked.current);
+  }, [onMapDraftLockChange]);
 
   useEffect(() => {
     if (cloudConfig.status !== 'configured') return;
@@ -118,7 +126,12 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
 
   useEffect(() => {
     // The operating-system file picker temporarily moves focus away from the editor.
-    const refresh = () => { if (verifiedUserId.current && !mutation.current && !childBusy.current.members && !childBusy.current.join && !mapEditorOpen.current && !mapEditorLocked.current && document.visibilityState === 'visible') setReload(value => value + 1); };
+    const refresh = () => {
+      if (verifiedUserId.current && !mutation.current && !Object.values(childBusy.current).some(Boolean)
+        && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && document.visibilityState === 'visible') {
+        setReload(value => value + 1);
+      }
+    };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
@@ -392,10 +405,10 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const selectedEvent = events.find(activity => activity.id === selection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const busy = submitting || creating || eventCreating || membersBusy || joinBusy || mapDraftLocked;
+  const busy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked;
 
   function chooseWorkspace(value: WorkspaceSelection | null) {
-    if (mapEditorLocked.current) return;
+    if (mapEditorLocked.current || childBusy.current.venue) return;
     const authorized = authorizeWorkspaceSelection(value, teams, events);
     setSelection(authorized);
     if (user) retainedSelection.current = { userId: user.id, value: authorized };
@@ -551,6 +564,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
               <label>活动<select aria-label="选择活动" value={selectedEvent?.id ?? ''} disabled={busy || !selectedTeam} onChange={event => selectedTeam && chooseWorkspace({ teamId: selectedTeam.id, eventId: event.target.value || null })}><option value="">{selectedTeam ? selectedEvents.length ? '选择活动' : '这个团队暂无可访问的活动' : '先选择团队'}</option>{selectedEvents.map(activity => <option key={activity.id} value={activity.id}>{activity.name} · {eventLabels[activity.status] ?? activity.status}</option>)}</select></label>
             </div>
             {mapDraftLocked && <p className="environment-message" role="status">完成当前地图编辑并保存草稿后，可切换团队、活动或页面。</p>}
+            {!selectedTeam && <p className="environment-local-note">选择团队后，就可以查看会场资料或创建会场。</p>}
             {selectedTeam && <div className="environment-current-workspace" aria-label="当前工作区">
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
@@ -585,9 +599,10 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
       </section>
     </div>
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
+      <TeamVenueWorkspace key={`${user.id}:${selectedTeam.id}`} client={client} team={selectedTeam} activity={selectedEvent}
+        scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
+        onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />
       {selectedEvent && <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} />}
-      {(selectedTeam.role === 'owner' || selectedTeam.role === 'admin' || selectedEvent?.role === 'lead') &&
-        <MapDraftWorkbench key={`${user.id}:${selectedTeam.id}:${selectedEvent?.id ?? 'templates'}`} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent?.id} eventName={selectedEvent?.name} onOpenChange={onMapEditorOpen} onEditLockChange={onMapEditorLock} />}
       {selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     </>}
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>

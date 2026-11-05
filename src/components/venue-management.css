@@ -1,0 +1,33 @@
+.venue-management { margin-top: 24px; scroll-margin-top: 18px; }
+.venue-management-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.venue-management h2 { display: flex; align-items: center; gap: 9px; font-size: 20px; }
+.venue-management h2 svg { color: #60804f; }
+.venue-management-heading p { margin-top: 6px; overflow-wrap: anywhere; }
+.venue-management-heading button { flex-shrink: 0; gap: 7px; }
+.venue-muted { color: var(--environment-muted, #6f7e6e); font-size: 13px; }
+.venue-form { display: grid; gap: 16px; margin-top: 18px; padding: 17px; border: 1px solid #dce6d5; border-radius: 10px; background: #fafcf7; }
+.venue-form-row, .venue-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.venue-form textarea { min-height: 88px; padding: 10px 12px; resize: vertical; border: 1px solid #dce3d9; border-radius: 8px; background: #fbfcfa; color: #274336; }
+.venue-form textarea:focus-visible { outline: 3px solid #9fc77e; outline-offset: 3px; }
+.venue-form .environment-error { margin-top: 0; }
+.venue-empty { margin-top: 17px; padding: 14px 16px; border: 1px dashed #dce6d5; border-radius: 9px; background: #fafcf7; font-size: 13px; }
+.venue-loading { margin-top: 16px; }
+.venue-list-picker { max-width: 430px; margin-top: 18px; }
+.venue-details { margin-top: 15px; overflow-wrap: anywhere; }
+.venue-details > div { padding: 14px 16px; background: #fafcf7; border: 1px solid #e5ebdf; border-radius: 9px; }
+.venue-details h3 { margin-bottom: 10px; font-size: 15px; }
+.venue-details dl, .venue-details dd { margin: 0; }
+.venue-details dt { color: var(--environment-muted, #6f7e6e); font-size: 12px; }
+.venue-details dd { margin: 4px 0 10px; font-size: 13px; }
+.venue-details dd:last-child { margin-bottom: 0; }
+.venue-description { white-space: pre-wrap; }
+.venue-history-list { margin: 0; padding: 0; list-style: none; }
+.venue-history-list li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 8px 0; border-top: 1px solid #e5ebdf; font-size: 13px; }
+.venue-history-list strong { font-weight: 500; }
+.venue-history-list span { color: var(--environment-muted, #6f7e6e); font-size: 12px; }
+@media(max-width:640px) {
+  .venue-management h2 { font-size: 18px; }
+  .venue-management-heading .primary { padding-inline: 12px; }
+  .venue-form-row, .venue-details { grid-template-columns: minmax(0, 1fr); }
+  .venue-form input, .venue-form textarea, .venue-list-picker select { font-size: 16px; }
+}

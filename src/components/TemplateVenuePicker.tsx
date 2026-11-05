@@ -14,6 +14,7 @@ type Props = {
   disabled: boolean;
   venues?: readonly Venue[];
   halls?: readonly Hall[];
+  allowLocalVenue: boolean;
 };
 
 const db = new Dexie('stallrun-venue-catalogue');
@@ -30,7 +31,7 @@ async function saveEntry(scope: string, name: string, venue_id: string | null): 
   });
 }
 
-export default function TemplateVenuePicker({ scope, value, onChange, disabled, venues = [], halls = [] }: Props) {
+export default function TemplateVenuePicker({ scope, value, onChange, disabled, venues = [], halls = [], allowLocalVenue }: Props) {
   const [local, setLocal] = useState<{ scope: string; rows: Entry[] } | null>(null);
   const [venueId, setVenueId] = useState(value?.venueId ?? '');
   const [adding, setAdding] = useState<'venue' | 'hall' | null>(null);
@@ -121,7 +122,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
       <label>会场<select value={venue?.id ?? ''} disabled={blocked} onChange={event => {
         setVenueId(event.currentTarget.value); setAdding(null); onChange(null);
       }}><option value="">选择会场</option>{[...venueOptions.values()].map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-      <button type="button" className="secondary" disabled={blocked || local?.scope !== scope} onClick={() => openForm('venue')}>添加会场</button>
+      {allowLocalVenue && <button type="button" className="secondary" disabled={blocked || local?.scope !== scope} onClick={() => openForm('venue')}>添加本机会场</button>}
     </div>
     {venue && <div className="template-venue-row">
       <label>展厅<select value={value?.hallId ?? ''} disabled={blocked} onChange={event => {
