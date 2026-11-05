@@ -3,8 +3,8 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "StallRun planned service contract",
-    "version": "0.1.0-design",
-    "description": "All endpoints are PLANNED and unavailable. The current project is an isolated local foundation demo. No external main system is connected. IDs here are server UUIDs; local demo identifiers/revisions are not interchangeable wire values."
+    "version": "0.1.5-design",
+    "description": "All seven endpoints remain PLANNED and unavailable. LOCAL v0.1.5 contract permits an unknown actual unit price as null; the deployed staging database remains at v0.1.3 until a reviewed incremental migration is applied. The project has local field UI and a separate deployed team bootstrap RPC. No external main system is connected. IDs here are server UUIDs; local demo identifiers/revisions are not interchangeable wire values."
   },
   "servers": [
     {
@@ -1637,16 +1637,22 @@
             "maximum": 1000000
           },
           "unitPriceMinor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+            "description": "Actual unit price in integer JPY minor units, or null when unknown. Explicit 0 means free and is distinct from null. A source budget ceiling retains its separate meaning."
           },
           "amountMinor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+            "description": "Actual total in integer JPY minor units. Quantity 0 always yields 0; positive quantity with unknown unit price yields null. Unknown is never converted to zero."
           },
           "currency": {
             "const": "JPY"
@@ -1710,7 +1716,70 @@
           "recordedBy",
           "recordedAt"
         ],
-        "description": "A complete result observation, NOT an additive purchase delta. Exactly one non-branching correction chain per request; the chain tip is current."
+        "description": "A complete result observation, NOT an additive purchase delta. Exactly one non-branching correction chain per request; the chain tip is current.",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "quantity": {
+                  "const": 0
+                }
+              },
+              "required": [
+                "quantity"
+              ]
+            },
+            "then": {
+              "properties": {
+                "amountMinor": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "quantity": {
+                  "minimum": 1
+                },
+                "unitPriceMinor": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "quantity",
+                "unitPriceMinor"
+              ]
+            },
+            "then": {
+              "properties": {
+                "amountMinor": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "unitPriceMinor": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "unitPriceMinor"
+              ]
+            },
+            "then": {
+              "properties": {
+                "amountMinor": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        ]
       },
       "BoothUnit": {
         "type": "object",
@@ -1800,10 +1869,13 @@
             ]
           },
           "totalMinor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+            "description": "Draft total in integer JPY minor units, or null if any positive purchase has an unknown price/amount (or the draft has not been calculated yet). Finalized settlements always have an exact non-null integer total; null is never summed as zero."
           },
           "currency": {
             "const": "JPY"
@@ -1827,6 +1899,27 @@
           "totalMinor",
           "currency",
           "snapshotHash"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "finalized"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "totalMinor": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
         ]
       },
       "Snapshot": {
@@ -1966,16 +2059,19 @@
                   "maximum": 1000000
                 },
                 "unitPriceMinor": {
-                  "type": "integer",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+                  "description": "Finalized row actual unit price in integer JPY minor units. Null is permitted only for zero-quantity rows; explicit 0 means free."
                 },
                 "amountMinor": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+                  "description": "Exact integer JPY total from the finalized line. Zero quantity yields 0 even if unitPriceMinor=null. Positive unpriced purchases cannot occur in a finalized export."
                 },
                 "resultStatus": {
                   "type": "string",
@@ -2009,6 +2105,27 @@
                 "amountMinor",
                 "resultStatus",
                 "reason"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "quantityPurchased": {
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "quantityPurchased"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "unitPriceMinor": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
               ]
             }
           }
@@ -2133,10 +2250,13 @@
             "maximum": 1000000
           },
           "unitPriceMinor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Integer JPY minor units; 1 unit = 1 yen. Floating point amounts are forbidden."
+            "description": "Actual unit price in integer JPY minor units, or null when unknown. Explicit 0 means free and is distinct from null. A source budget ceiling retains its separate meaning. Omission is normalized to null before idempotency hashing."
           },
           "resultStatus": {
             "type": "string",
@@ -2182,12 +2302,11 @@
           "expectedTaskVersion",
           "supersedesRecordId",
           "quantity",
-          "unitPriceMinor",
           "resultStatus",
           "note",
           "deviceOccurredAt"
         ],
-        "description": "Complete latest result. First record must set supersedesRecordId=null; later corrections must name the current record. Quantity determines partial or purchased status. Zero quantity preserves cancelled, otherwise becomes unavailable, and may retain an entered unit price with zero total. Differences from requested quantity or price ceiling are displayed for review. Reason is optional. Device time never orders sync. P0 rejects new records after any finalized event settlement; no reopen command is available."
+        "description": "Complete latest result. First record must set supersedesRecordId=null; later corrections must name the current record. Actual unit price is optional: omitted or null means unknown, while explicit 0 means free. Positive unpriced purchases save normally with amountMinor=null; zero quantity has amountMinor=0 even with a null price. Quantity determines partial or purchased status. Zero quantity preserves cancelled, otherwise becomes unavailable. Differences from requested quantity or price ceiling are displayed for review. Reason is optional. Device time never orders sync. P0 rejects new records after any finalized event settlement; no reopen command is available. LOCAL v0.1.5 contract only; a staging migration is still pending."
       },
       "CreateSettlementCommand": {
         "type": "object",
@@ -2216,7 +2335,7 @@
           "settlementId",
           "expectedEventRevision"
         ],
-        "description": "Manager only; take exactly the current record for every request, with request/value snapshots. A draft is not exported as final."
+        "description": "Manager only; take exactly the current record for every request, with request/value snapshots. Any positive purchase with an unknown price/amount makes totalMinor=null; do not coalesce missing amounts to zero. A draft is not exported as final."
       },
       "FinalizeSettlementCommand": {
         "type": "object",
@@ -2250,7 +2369,7 @@
           "expectedEventRevision",
           "expectedSnapshotHash"
         ],
-        "description": "Manager only and online. Lock event then draft, revalidate completeness/current records/hash; recompute integer total, freeze version+lines, append changeset+receipt in one transaction. P0 then rejects further purchase records. A future audited reopen workflow is not part of this contract."
+        "description": "Manager only and online. Lock event then draft, revalidate completeness/current records/hash; recompute integer total, freeze version+lines, append changeset+receipt in one transaction. P0 then rejects further purchase records. A future audited reopen workflow is not part of this contract. Finalization additionally requires every positive-quantity purchase line to have a known unit price and amount. Zero-quantity lines may retain unitPriceMinor=null and have amountMinor=0. Server recomputes the exact non-null total; purchase recording remains available before price confirmation."
       },
       "Command": {
         "oneOf": [

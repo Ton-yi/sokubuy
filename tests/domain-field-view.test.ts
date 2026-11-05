@@ -86,18 +86,23 @@ test('same booth codes in another map, hall or event never join the current boot
   assert.equal(booths.reduce((sum, booth) => sum + booth.tasks.length, 0), state.tasks.length);
 });
 
-test('purchase drafts never turn a budget into an actual price and preserve zero/cancelled results', () => {
+test('purchase drafts prefill the configured reference and preserve explicit unpriced and cancelled results', () => {
   const request = createDemoState().requests[0];
-  assert.deepEqual(purchaseDraft(request), { quantity: '2', price: '', reason: '', zeroResult: 'unavailable' });
+  assert.deepEqual(purchaseDraft(request), { quantity: '2', price: '1500', reason: '', zeroResult: 'unavailable' });
+  assert.equal(purchaseDraft({ ...request, maxUnitPriceJpy: null }).price, '');
+  assert.equal(purchaseDraft({ ...request, maxUnitPriceJpy: 0 }).price, '0');
+  const unpriced = createPurchaseRecord(request, { id: 'unpriced', taskId: 'task-1', quantity: 2, unitPriceJpy: null,
+    result: 'purchased', recordedBy: 'member-leader', recordedAt: NOW, revision: 1 });
+  assert.equal(purchaseDraft(request, unpriced).price, '');
   const record = createPurchaseRecord(request, { id: 'cancelled', taskId: 'task-1', quantity: 0, unitPriceJpy: 1800,
     result: 'cancelled', reason: '现场取消', recordedBy: 'member-leader', recordedAt: NOW, revision: 1 });
   assert.deepEqual(purchaseDraft(request, record), { quantity: '0', price: '1800', reason: '现场取消', zeroResult: 'cancelled' });
 });
 
-test('positive purchases require an actual price; zero quantity distinguishes blank from invalid prices', () => {
-  assert.throws(() => parseFieldPurchase(draft({ price: '  ' }), 2), /请填写实际单价/);
-  assert.deepEqual(parseFieldPurchase(draft({ quantity: '0', price: '' }), 2), { quantity: 0, unitPriceJpy: 0, result: 'unavailable' });
-  assert.deepEqual(parseFieldPurchase(draft({ quantity: '0', price: ' ', zeroResult: 'cancelled' }), 2), { quantity: 0, unitPriceJpy: 0, result: 'cancelled' });
+test('blank prices save as unknown for positive or zero quantity and remain distinct from zero', () => {
+  assert.deepEqual(parseFieldPurchase(draft({ price: '  ' }), 2), { quantity: 2, unitPriceJpy: null, result: 'purchased' });
+  assert.deepEqual(parseFieldPurchase(draft({ quantity: '0', price: '' }), 2), { quantity: 0, unitPriceJpy: null, result: 'unavailable' });
+  assert.deepEqual(parseFieldPurchase(draft({ quantity: '0', price: ' ', zeroResult: 'cancelled' }), 2), { quantity: 0, unitPriceJpy: null, result: 'cancelled' });
   assert.deepEqual(parseFieldPurchase(draft({ quantity: '0', price: '1800' }), 2), { quantity: 0, unitPriceJpy: 1800, result: 'unavailable' });
   assert.throws(() => parseFieldPurchase(draft({ quantity: '0', price: '-1' }), 2), /非负整数/);
   assert.deepEqual(parseFieldPurchase(draft({ price: '0' }), 2), { quantity: 2, unitPriceJpy: 0, result: 'purchased' });

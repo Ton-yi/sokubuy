@@ -49,11 +49,12 @@ export function buildFieldBooths(state: WorkbenchState, filter: 'all' | 'pending
   });
 }
 
-/** A budget ceiling is never assumed to be the actual price paid. */
+/** The configured reference is an editable starting value, not a measured price. */
 export function purchaseDraft(request: PurchaseRequest, record?: PurchaseRecord): FieldDraft {
   return {
     quantity: String(record?.quantity ?? request.quantityRequested),
-    price: record ? String(record.unitPriceJpy) : '',
+    price: record ? record.unitPriceJpy === null ? '' : String(record.unitPriceJpy)
+      : request.maxUnitPriceJpy === null ? '' : String(request.maxUnitPriceJpy),
     reason: record?.reason ?? '',
     zeroResult: record?.result === 'cancelled' ? 'cancelled' : 'unavailable',
   };
@@ -68,14 +69,14 @@ function draftInteger(value: string, label: string): number {
   return parsed;
 }
 
-export function parseFieldPurchase(draft: FieldDraft, requestedQuantity: number): { quantity: number; unitPriceJpy: number; result: RecordedResult } {
+export function parseFieldPurchase(draft: FieldDraft, requestedQuantity: number): { quantity: number; unitPriceJpy: number | null; result: RecordedResult } {
   if (!Number.isSafeInteger(requestedQuantity) || requestedQuantity < 1) {
     throw new DomainError('INVALID_INTEGER', '原始需求数量无效，请重新载入。');
   }
   const quantity = draftInteger(draft.quantity, '实际购买数量');
   const price = draft.price.normalize('NFKC').trim();
-  const unitPriceJpy = quantity === 0 && !price ? 0 : draftInteger(price, '实际单价');
-  if (!Number.isSafeInteger(quantity * unitPriceJpy)) {
+  const unitPriceJpy = price ? draftInteger(price, '实际单价') : null;
+  if (unitPriceJpy !== null && !Number.isSafeInteger(quantity * unitPriceJpy)) {
     throw new DomainError('INVALID_INTEGER', '购买合计超出可安全保存的范围，请检查数量和单价。');
   }
   return { quantity, unitPriceJpy, result: derivePurchaseResult(quantity, requestedQuantity, draft.zeroResult) };

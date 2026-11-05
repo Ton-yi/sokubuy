@@ -1,6 +1,6 @@
 # StallRun 环境接入与开发顺序
 
-应用版本 0.1.3；文档核对日期 2026-11-05，日本时间。
+应用版本 0.1.5，远端数据库基线 0.1.3；文档核对日期 2026-11-05，日本时间。
 
 ## 已落地的工程环境
 
@@ -18,7 +18,7 @@
 
 1. 项目已在用户现有组织 Tongyi butsuryuu 创建，项目引用 muatxhjhpynhkpogkbog。区域为东京，PostgreSQL 17.11。Sites 站点当前接入这个 staging。
 2. database/schema.sql 与 database/bootstrap.sql 已部署。真实实例运行 database/verify-bootstrap.sql，验证权限与原子创建后回滚全部临时数据。安全 advisors 最终结果以本轮交付状态记录。
-3. 2026-11-05 已登录 Supabase 控制台，将 Site URL 与回调允许列表设为精确地址 `https://stallrun.itsuchabeautifulday.chatgpt.site/`，保存后重新加载确认生效。首次采用邮箱密码与邮箱确认；注册邮件与确认跳转仍在真实友测前验收。
+3. 2026-11-05 已登录 Supabase 控制台，Site URL 保持 `https://stallrun.itsuchabeautifulday.chatgpt.site/`，回调允许列表保留原地址并增加精确地址 `https://s.bbeday.cc/`，保存后重新加载确认生效。新域名已绑定站点，DNS 和证书尚待验证，详见 [域名配置](domain-setup.md)。首次采用邮箱密码与邮箱确认；注册邮件与确认跳转仍在真实友测前验收。
 4. .env.staging 保存可公开的项目 URL、publishable key 和 staging 环境名，开发与构建命令默认读取。可用被 Git 忽略的 .env.local 做本机覆盖。Vite 会在构建时编译公开配置，修改后需要重新构建并发布。
 5. 用两个测试账号完成注册、确认邮箱、登录、刷新恢复、退出与跨团队读取验证。会话按项目与环境分别存储。本机演练中的示例记录继续只供本机演练。
 

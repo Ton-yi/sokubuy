@@ -139,6 +139,31 @@ test('zero purchased quantities save without rewriting the entered price and ret
   assert.equal(createPurchaseRecord(request, { ...input, quantity: 2, result: 'unavailable' }).result, 'purchased');
 });
 
+test('unpriced purchases preserve quantity facts without inventing a zero price or budget comparison', () => {
+  const request = createDemoState().requests[0];
+  const input = { id: 'unpriced', taskId: 'task-1', quantity: 3, unitPriceJpy: null,
+    recordedBy: 'leader', recordedAt: NOW, revision: 1, result: 'purchased' as const };
+  const record = createPurchaseRecord(request, input);
+  assert.equal(record.unitPriceJpy, null);
+  assert.equal(record.totalJpy, null);
+  assert.equal(record.quantity, 3);
+  assert.deepEqual(record.exceptionFlags, ['over_purchase']);
+  const differences = comparePurchaseDifferences(request, record);
+  assert.equal(differences.status, 'recorded');
+  assert.equal(differences.actualQuantity, 3);
+  assert.equal(differences.quantityDelta, 1);
+  assert.equal(differences.actualUnitPriceJpy, null);
+  assert.equal(differences.actualTotalJpy, null);
+  assert.equal(differences.unitPriceOverLimitJpy, null);
+  const free = createPurchaseRecord(request, { ...input, id: 'free', unitPriceJpy: 0 });
+  assert.equal(free.unitPriceJpy, 0);
+  assert.equal(free.totalJpy, 0);
+  assert.equal(comparePurchaseDifferences(request, free).unitPriceOverLimitJpy, 0);
+  const unavailable = createPurchaseRecord(request, { ...input, id: 'unavailable', quantity: 0, result: 'unavailable' });
+  assert.equal(unavailable.unitPriceJpy, null);
+  assert.equal(unavailable.totalJpy, 0);
+});
+
 test('differences distinguish unrecorded quantities, unknown budgets, and safe budget references', () => {
   const request = createDemoState().requests[0];
   const pending = comparePurchaseDifferences(request);
@@ -231,6 +256,45 @@ test('finalization rejects an incomplete or stale snapshot instead of silently c
   state = run(state, { type: 'create_settlement', settlementId: 'new', occurredAt: NOW });
   state = run(state, { type: 'finalize_settlement', settlementId: 'new', occurredAt: NOW });
   assert.equal(state.settlements[1].totalJpy, 6300);
+});
+
+test('mixed priced and unpriced results create a pending-price draft and can be corrected before freezing', () => {
+  let state = allRecorded();
+  state = run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'pending-price', quantity: 2,
+    unitPriceJpy: null, result: 'purchased', occurredAt: NOW });
+  assert.equal(state.tasks[0].resultStatus, 'purchased');
+  assert.equal(state.records.at(-1)?.totalJpy, null);
+  state = run(state, { type: 'create_settlement', settlementId: 'unpriced-draft', occurredAt: NOW });
+  assert.equal(state.settlements[0].totalJpy, null);
+  assert.equal(state.settlements[0].lines.length, 3);
+  assert.throws(() => run(state, { type: 'finalize_settlement', settlementId: 'unpriced-draft', occurredAt: NOW }), expectCode('UNPRICED_SETTLEMENT'));
+  const exported = JSON.parse(JSON.stringify(createExportEnvelope(state, NOW)));
+  assert.equal(exported.payload.purchase_records.at(-1).unitPriceJpy, null);
+  assert.equal(exported.payload.purchase_records.at(-1).totalJpy, null);
+  assert.equal(exported.payload.settlement_snapshots[0].totalJpy, null);
+
+  state = run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'priced-correction', quantity: 2,
+    unitPriceJpy: 1400, result: 'purchased', occurredAt: NOW });
+  assert.equal(state.records.find(record => record.id === 'pending-price')?.unitPriceJpy, null);
+  assert.equal(state.settlements[0].totalJpy, null);
+  assert.throws(() => run(state, { type: 'finalize_settlement', settlementId: 'unpriced-draft', occurredAt: NOW }), expectCode('STALE_SETTLEMENT'));
+  state = run(state, { type: 'create_settlement', settlementId: 'priced-draft', occurredAt: NOW });
+  assert.equal(state.settlements[1].totalJpy, 6300);
+  state = run(state, { type: 'finalize_settlement', settlementId: 'priced-draft', occurredAt: NOW });
+  assert.equal(state.settlements[1].status, 'finalized');
+});
+
+test('zero quantities with unknown prices have a known zero total and can be finalized', () => {
+  let state = createDemoState();
+  for (const task of state.tasks) {
+    state = run(state, { type: 'record_purchase', taskId: task.id, recordId: `unavailable-${task.id}`, quantity: 0,
+      unitPriceJpy: null, result: 'unavailable', occurredAt: NOW });
+  }
+  state = run(state, { type: 'create_settlement', settlementId: 'zero-draft', occurredAt: NOW });
+  assert.equal(state.settlements[0].totalJpy, 0);
+  assert.ok(state.settlements[0].lines.every(line => line.record.unitPriceJpy === null && line.record.totalJpy === 0));
+  state = run(state, { type: 'finalize_settlement', settlementId: 'zero-draft', occurredAt: NOW });
+  assert.equal(state.settlements[0].status, 'finalized');
 });
 
 test('exports carry explicit schema version and local-demo provenance without claiming external compatibility', () => {

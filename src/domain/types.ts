@@ -50,7 +50,7 @@ export interface PurchaseTask {
 }
 export interface PurchaseRecord {
   readonly id: string; readonly requestId: string; readonly taskId: string;
-  readonly quantity: number; readonly unitPriceJpy: number; readonly totalJpy: number;
+  readonly quantity: number; readonly unitPriceJpy: number | null; readonly totalJpy: number | null;
   readonly result: RecordedResult; readonly reason: string | null; readonly note: string;
   readonly recordedBy: string; readonly recordedAt: string; readonly revision: number;
   readonly exceptionFlags: readonly ExceptionFlag[];
@@ -71,7 +71,7 @@ export interface SettlementSnapshot {
   readonly id: string; readonly status: 'draft' | 'finalized'; readonly eventId: string;
   readonly createdBy: string; readonly createdAt: string;
   readonly finalizedBy: string | null; readonly finalizedAt: string | null;
-  readonly lines: readonly SettlementLine[]; readonly totalJpy: number;
+  readonly lines: readonly SettlementLine[]; readonly totalJpy: number | null;
 }
 export interface AppliedOperation {
   readonly opId: string; readonly fingerprint: string; readonly revision: number; readonly actorId: string;
@@ -87,7 +87,7 @@ export type Command =
   | (CommandBase & { readonly type: 'claim_task'; readonly taskId: string; readonly online: boolean })
   | (CommandBase & { readonly type: 'set_task_status'; readonly taskId: string; readonly status: Exclude<ExecutionStatus, 'done'> })
   | (CommandBase & { readonly type: 'record_purchase'; readonly taskId: string; readonly recordId: string;
-      readonly quantity: number; readonly unitPriceJpy: number; readonly result: RecordedResult;
+      readonly quantity: number; readonly unitPriceJpy: number | null; readonly result: RecordedResult;
       readonly reason?: string; readonly note?: string; readonly occurredAt: string })
   | (CommandBase & { readonly type: 'create_settlement'; readonly settlementId: string; readonly occurredAt: string })
   | (CommandBase & { readonly type: 'finalize_settlement'; readonly settlementId: string; readonly occurredAt: string });

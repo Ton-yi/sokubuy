@@ -125,6 +125,55 @@ try {
     }
     pass(name);
   }
+  // LOCAL v0.1.5 optional-price checks. Each scenario rolls back before the
+  // original known-price baseline checks continue below.
+  const optionalDraft = () => q('insert into public.settlement_versions(id,team_id,event_id,version,based_on_revision) values ($1,$2,$3,1,0)',[uid(1099),A,ea]);
+  const optionalLine = record => q('insert into public.settlement_lines(id,team_id,event_id,settlement_version_id,purchase_record_id,source_request_id,quantity,unit_price_minor) values ($1,$2,$3,$4,$5,$6,999,999)',[uid(1199),A,ea,uid(1099),uid(record),uid(701)]);
+  const optionalFinalize = () => q("update public.settlement_versions set status='finalized',finalized_by=$1,finalized_at=now(),snapshot_hash=$2,total_minor=999 where id=$3",[alice,hash,uid(1099)]);
+  await db.exec('begin');
+  await purchase(901,2,null);
+  const unpriced = (await q('select unit_price_minor,amount_minor from public.purchase_records where id=$1',[uid(901)])).rows[0];
+  assert.equal(unpriced.unit_price_minor,null); assert.equal(unpriced.amount_minor,null);
+  pass('positive purchase with an unknown price saves as null, never zero');
+  await optionalDraft(); await optionalLine(901);
+  const unknownLine = (await q('select quantity,unit_price_minor,amount_minor from public.settlement_lines where id=$1',[uid(1199)])).rows[0];
+  assert.equal(unknownLine.quantity,2); assert.equal(unknownLine.unit_price_minor,null); assert.equal(unknownLine.amount_minor,null);
+  assert.equal((await q('select total_minor from public.settlement_versions where id=$1',[uid(1099)])).rows[0].total_minor,null);
+  pass('settlement draft preserves unknown record values despite supplied replacement values');
+  await rejects('unknown positive amount cannot be finalized or silently summed as zero',optionalFinalize);
+
+  await db.exec('begin');
+  try {
+    await purchase(901,2,null);
+    await purchase(902,2,0,'purchased',null,uid(901));
+    const prices = (await q('select unit_price_minor,amount_minor from public.purchase_records order by id')).rows;
+    assert.equal(prices[0].unit_price_minor,null); assert.equal(prices[0].amount_minor,null);
+    assert.equal(Number(prices[1].unit_price_minor),0); assert.equal(Number(prices[1].amount_minor),0);
+    pass('unknown-to-free correction preserves null history and an explicit zero current price');
+    await optionalDraft(); await optionalLine(902); await optionalFinalize();
+    const finalized = (await q('select status,total_minor from public.settlement_versions where id=$1',[uid(1099)])).rows[0];
+    assert.equal(finalized.status,'finalized'); assert.equal(Number(finalized.total_minor),0);
+    pass('an explicitly free positive purchase can finalize with a recomputed zero total');
+  } finally { await db.exec('rollback'); }
+
+  await db.exec('begin');
+  try {
+    await purchase(901,0,null,'unavailable');
+    const zero = (await q('select unit_price_minor,amount_minor from public.purchase_records where id=$1',[uid(901)])).rows[0];
+    assert.equal(zero.unit_price_minor,null); assert.equal(Number(zero.amount_minor),0);
+    await optionalDraft(); await optionalLine(901); await optionalFinalize();
+    assert.equal(Number((await q('select total_minor from public.settlement_versions where id=$1',[uid(1099)])).rows[0].total_minor),0);
+    pass('zero quantity may retain an unknown price and finalizes as an exact zero amount');
+  } finally { await db.exec('rollback'); }
+
+  await db.exec('begin');
+  await purchase(901,2,100);
+  await purchase(902,2,null,'purchased',null,uid(901));
+  const unknownCorrection = (await q('select unit_price_minor,amount_minor from public.purchase_records where id=$1',[uid(902)])).rows[0];
+  assert.equal(unknownCorrection.unit_price_minor,null); assert.equal(unknownCorrection.amount_minor,null);
+  await optionalDraft(); await optionalLine(902);
+  await rejects('known-to-unknown correction remains a valid purchase but prevents final freezing',optionalFinalize);
+
   await rejects('money total cannot exceed safe integer', () => purchase(901,2,9007199254740991,'purchased','exception'), ['23514','22003']);
   await purchase(901,2,100);
   assert.equal(Number((await q('select amount_minor from public.purchase_records where id=$1',[uid(901)])).rows[0].amount_minor),200);

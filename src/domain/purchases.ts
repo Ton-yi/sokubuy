@@ -10,7 +10,7 @@ export function createPurchaseRequest(input: PurchaseRequest): PurchaseRequest {
   return frozenCopy(input);
 }
 export interface RecordInput {
-  readonly id: string; readonly taskId: string; readonly quantity: number; readonly unitPriceJpy: number;
+  readonly id: string; readonly taskId: string; readonly quantity: number; readonly unitPriceJpy: number | null;
   readonly result: RecordedResult; readonly reason?: string; readonly note?: string;
   readonly recordedBy: string; readonly recordedAt: string; readonly revision: number;
 }
@@ -29,7 +29,7 @@ export function comparePurchaseDifferences(request: PurchaseRequest, record?: Pu
   if (record) {
     if (record.quantity < request.quantityRequested) exceptionFlags.push('partial_purchase');
     if (record.quantity > request.quantityRequested) exceptionFlags.push('over_purchase');
-    if (record.quantity > 0 && request.maxUnitPriceJpy !== null && record.unitPriceJpy > request.maxUnitPriceJpy) exceptionFlags.push('price_exceeds_limit');
+    if (record.quantity > 0 && request.maxUnitPriceJpy !== null && record.unitPriceJpy !== null && record.unitPriceJpy > request.maxUnitPriceJpy) exceptionFlags.push('price_exceeds_limit');
   }
   return frozenCopy({
     requestId: request.id,
@@ -39,7 +39,7 @@ export function comparePurchaseDifferences(request: PurchaseRequest, record?: Pu
     quantityDelta: record ? record.quantity - request.quantityRequested : null,
     maxUnitPriceJpy: request.maxUnitPriceJpy,
     actualUnitPriceJpy: record?.unitPriceJpy ?? null,
-    unitPriceOverLimitJpy: record && record.quantity > 0 && request.maxUnitPriceJpy !== null
+    unitPriceOverLimitJpy: record && record.quantity > 0 && request.maxUnitPriceJpy !== null && record.unitPriceJpy !== null
       ? Math.max(0, record.unitPriceJpy - request.maxUnitPriceJpy) : null,
     budgetReferenceTotalJpy: budgetReferenceOverflow ? null : reference,
     budgetReferenceOverflow,
@@ -51,8 +51,9 @@ export function comparePurchaseDifferences(request: PurchaseRequest, record?: Pu
 export function createPurchaseRecord(request: PurchaseRequest, input: RecordInput): PurchaseRecord {
   nonempty(input.id, '记录 ID'); nonempty(input.taskId, '任务 ID'); nonempty(input.recordedBy, '操作人 ID');
   integer(input.quantity, '实际购买数量'); integer(input.revision, '记录修订', 1);
-  validateJpy(input.unitPriceJpy); timestamp(input.recordedAt);
-  const totalJpy = validateJpy(input.quantity * input.unitPriceJpy);
+  if (input.unitPriceJpy !== null) validateJpy(input.unitPriceJpy);
+  timestamp(input.recordedAt);
+  const totalJpy = input.quantity === 0 ? 0 : input.unitPriceJpy === null ? null : validateJpy(input.quantity * input.unitPriceJpy);
   assertDomain(['purchased', 'partial', 'unavailable', 'cancelled'].includes(input.result), 'INVALID_RESULT', '购买结果无效。');
   const result = derivePurchaseResult(input.quantity, request.quantityRequested, input.result);
   assertDomain(input.reason === undefined || typeof input.reason === 'string', 'INVALID_TEXT', '原因必须为文字。');

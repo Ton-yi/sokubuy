@@ -57,7 +57,8 @@ export function applyCommand(state: WorkbenchState, command: Command, actor: Act
       assertDomain(request, 'REQUEST_NOT_FOUND', '结算所需的原始需求不存在。');
       return { requestId: request.id, recordId: record.id, request: frozenCopy(request), record: frozenCopy(record) };
     });
-    const snapshot: SettlementSnapshot = { id: command.settlementId, status: 'draft', eventId: state.eventId, createdBy: actor.id, createdAt: command.occurredAt, finalizedBy: null, finalizedAt: null, lines, totalJpy: validateJpy(lines.reduce((sum, line) => validateJpy(sum + line.record.totalJpy), 0)) };
+    const totalJpy = lines.reduce<number | null>((sum, line) => sum === null || line.record.totalJpy === null ? null : validateJpy(sum + line.record.totalJpy), 0);
+    const snapshot: SettlementSnapshot = { id: command.settlementId, status: 'draft', eventId: state.eventId, createdBy: actor.id, createdAt: command.occurredAt, finalizedBy: null, finalizedAt: null, lines, totalJpy };
     next = { ...state, settlements: [...state.settlements, snapshot] };
   } else if (command.type === 'finalize_settlement') {
     leaderOnly(actor); timestamp(command.occurredAt);
@@ -67,6 +68,7 @@ export function applyCommand(state: WorkbenchState, command: Command, actor: Act
     assertDomain(!state.settlements.some(item => item.status === 'finalized'), 'SETTLEMENT_FROZEN', '本活动已有最终结算；更正须走未来独立调整流程。');
     assertDomain(state.tasks.every(task => task.resultStatus !== 'not_recorded') && snapshot.lines.length === state.requests.length, 'INCOMPLETE_SETTLEMENT', '仍有需求没有购买结果，不能最终结算。');
     assertDomain(canonicalPayload(snapshot.lines.map(line => line.recordId).sort()) === canonicalPayload(latestRecordIds(state)), 'STALE_SETTLEMENT', '购买记录已更新，请创建新结算快照后确认。');
+    assertDomain(snapshot.totalJpy !== null && snapshot.lines.every(line => line.record.totalJpy !== null), 'UNPRICED_SETTLEMENT', '仍有购买记录待补单价，可以保存草稿，补齐后再确认结算。');
     next = { ...state, settlements: state.settlements.map(item => item.id === snapshot.id ? { ...item, status: 'finalized', finalizedBy: actor.id, finalizedAt: command.occurredAt } : item) };
   } else {
     throw new DomainError('UNKNOWN_COMMAND', '不支持的操作类型。');

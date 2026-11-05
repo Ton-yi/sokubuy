@@ -1,4 +1,6 @@
 -- StallRun design baseline, PostgreSQL 17 target. NOT a Supabase CLI migration.
+-- LOCAL v0.1.5 differs from deployed v0.1.3 staging: nullable actual prices.
+-- Existing databases require a reviewed incremental migration, never this file.
 -- Apply once to a NEW, isolated database after review. Requires Supabase auth.users,
 -- auth.uid(), anon/authenticated/service_role roles. Test doubles live in tests only.
 -- No connection to, migration of, or dependency on any existing main system.
@@ -191,8 +193,11 @@ create table public.purchase_records (
   id uuid primary key default gen_random_uuid(), team_id uuid not null, event_id uuid not null,
   task_id uuid not null, source_request_id uuid not null,
   quantity integer not null check (quantity between 0 and 1000000),
-  unit_price_minor bigint not null check (unit_price_minor between 0 and 9007199254740991),
-  amount_minor bigint generated always as (quantity::bigint * unit_price_minor) stored
+  -- LOCAL v0.1.5 baseline: null means unknown, while 0 is an explicitly free item.
+  -- The deployed v0.1.3 staging schema requires a reviewed incremental migration.
+  unit_price_minor bigint check (unit_price_minor between 0 and 9007199254740991),
+  amount_minor bigint generated always as (case when quantity=0 then 0
+    when unit_price_minor is null then null else quantity::bigint * unit_price_minor end) stored
     check (amount_minor between 0 and 9007199254740991),
   currency text not null default 'JPY' check (currency='JPY'),
   result_status text not null check (result_status in ('purchased','partial','unavailable','cancelled')),
@@ -224,7 +229,7 @@ create table public.settlement_versions (
   version integer not null check (version > 0),
   status text not null default 'draft' check (status in ('draft','finalized')),
   based_on_revision bigint not null check (based_on_revision >= 0),
-  total_minor bigint not null default 0 check (total_minor between 0 and 9007199254740991),
+  total_minor bigint check (total_minor between 0 and 9007199254740991),
   currency text not null default 'JPY' check (currency='JPY'),
   snapshot_hash text check (snapshot_hash ~ '^[0-9a-f]{64}$'),
   finalized_by uuid, finalized_at timestamptz, created_at timestamptz not null default now(),
@@ -232,14 +237,15 @@ create table public.settlement_versions (
   foreign key (team_id,event_id) references public.events(team_id,id),
   foreign key (team_id,finalized_by) references public.team_members(team_id,user_id),
   check ((status='draft' and finalized_at is null and finalized_by is null) or
-         (status='finalized' and finalized_at is not null and finalized_by is not null and snapshot_hash is not null))
+         (status='finalized' and finalized_at is not null and finalized_by is not null and snapshot_hash is not null and total_minor is not null))
 );
 create table public.settlement_lines (
   id uuid primary key default gen_random_uuid(), team_id uuid not null, event_id uuid not null,
   settlement_version_id uuid not null, purchase_record_id uuid not null, source_request_id uuid not null,
   quantity integer not null default 0 check (quantity between 0 and 1000000),
-  unit_price_minor bigint not null default 0 check (unit_price_minor between 0 and 9007199254740991),
-  amount_minor bigint generated always as (quantity::bigint * unit_price_minor) stored
+  unit_price_minor bigint check (unit_price_minor between 0 and 9007199254740991),
+  amount_minor bigint generated always as (case when quantity=0 then 0
+    when unit_price_minor is null then null else quantity::bigint * unit_price_minor end) stored
     check (amount_minor between 0 and 9007199254740991),
   request_snapshot jsonb not null default '{}'::jsonb check (jsonb_typeof(request_snapshot)='object'),
   unique (team_id,event_id,settlement_version_id,purchase_record_id),
@@ -456,6 +462,11 @@ begin
   if new.status='finalized' then
     -- The same lock used by validate_purchase closes the finalize-vs-record race.
     perform 1 from public.events e where e.team_id=new.team_id and e.id=new.event_id for update;
+    if exists (select 1 from public.settlement_lines l where l.team_id=new.team_id
+      and l.event_id=new.event_id and l.settlement_version_id=new.id
+      and l.quantity>0 and (l.unit_price_minor is null or l.amount_minor is null)) then
+      raise exception 'positive purchase amounts must be confirmed before finalization' using errcode='23514';
+    end if;
     select coalesce(sum(l.amount_minor),0),count(*) into calculated_total,line_count
       from public.settlement_lines l where l.team_id=new.team_id and l.event_id=new.event_id and l.settlement_version_id=new.id;
     if line_count=0 then raise exception 'cannot finalize an empty settlement' using errcode='23514'; end if;

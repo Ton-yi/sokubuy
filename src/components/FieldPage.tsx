@@ -6,6 +6,7 @@ import { type Command, type PurchaseRecord, type PurchaseRequest, type Workbench
 import { commitDemo, loadDemo } from '../lib/demo-store.ts';
 import { buildFieldBooths, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
 import { operationId } from '../lib/id.ts';
+import { useSwipe } from './useSwipe.ts';
 import './field-page.css';
 
 type Tab = 'map' | 'tasks' | 'differences';
@@ -13,7 +14,7 @@ type Draft = ReturnType<typeof purchaseDraft>;
 type DraftEntry = { value: Draft; initial: string; recordId: string | null };
 type CommandInput = Command extends infer C ? C extends Command ? Omit<C, 'opId' | 'expectedVersion'> : never : never;
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-const money = (amount: number) => yen.format(amount);
+const money = (amount: number | null) => amount === null ? '待补价' : yen.format(amount);
 const resultLabels = { not_recorded: '待记录', purchased: '全部买到', partial: '部分买到', unavailable: '无货', cancelled: '已取消' };
 const executionLabels = { assigned: '已领取', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已记录' };
 const dirty = (entry: DraftEntry) => JSON.stringify(entry.value) !== entry.initial;
@@ -25,6 +26,12 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
   const panel = useRef<HTMLElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
+  const dismissSwipe = useSwipe({
+    axis: 'vertical',
+    captureOnStart: true,
+    onSwipe: direction => { if (direction === 'down') closeRef.current(); },
+    onOffset: ({ y }) => { if (panel.current) panel.current.style.transform = `translateY(${Math.max(0, Math.min(y, 360))}px)`; },
+  });
   useEffect(() => {
     const previous = restoreTo ?? document.activeElement;
     const overflow = document.body.style.overflow;
@@ -47,8 +54,10 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
   }, []);
   return <div className="field-backdrop" onClick={close}>
     <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby="field-sheet-title" onClick={event => event.stopPropagation()}>
-      <div className="field-sheet-handle" />
-      <header><div><small>摊位详情</small><h2 id="field-sheet-title">{title}</h2></div><button className="field-icon-button" onClick={close} aria-label="关闭摊位详情"><X size={21} /></button></header>
+      <div className="field-sheet-grip" {...dismissSwipe}>
+        <div className="field-sheet-handle" />
+        <header><div><small>摊位详情 · 下滑收起</small><h2 id="field-sheet-title">{title}</h2></div><button data-no-swipe className="field-icon-button" onClick={close} aria-label="关闭摊位详情"><X size={21} /></button></header>
+      </div>
       {children}
     </section>
   </div>;
@@ -108,6 +117,15 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   const other = Boolean(task?.assignedTo && !mine);
   const stale = Boolean(entry && (record?.id ?? null) !== entry.recordId);
   const zeroQuantity = Boolean(entry && /^0+$/.test(entry.value.quantity.normalize('NFKC').trim()));
+  const viewSwipe = useSwipe({
+    axis: 'horizontal',
+    ignoreSelector: '.field-map-viewport,.field-map-tools,.field-filters',
+    onSwipe: direction => {
+      const tabs: Tab[] = ['map', 'tasks', 'differences'];
+      const next = tabs[tabs.indexOf(tab) + (direction === 'left' ? 1 : -1)];
+      if (next) chooseTab(next);
+    },
+  });
   let parsed: ReturnType<typeof parseFieldPurchase> | null = null;
   if (entry && request) { try { parsed = parseFieldPurchase(entry.value, request.quantityRequested); } catch { /* Incomplete inputs remain editable. */ } }
 
@@ -192,7 +210,7 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
   return <div className="field-page">
     <div className="field-frame" inert={boothCode !== null}>
       <header className="field-topbar"><button className="field-icon-button" aria-label="返回工作台" onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>本机演练</span></h1><p>{state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />仅此设备</span></header>
-      <main className="field-main">
+      <main className="field-main" {...viewSwipe}>
         {state ? <>
           <div className="field-progress"><span><strong>{records.size}</strong> / {state.requests.length} 项已记录</span><span aria-live="polite">{draftCount ? `${draftCount} 项输入尚未保存` : frozen ? '已结算冻结' : '实际数量与价格均可调整'}</span><div><i style={{ width: `${state.requests.length ? records.size / state.requests.length * 100 : 0}%` }} /></div></div>
           <section className="field-map-section" aria-label="活动地图" hidden={tab !== 'map'}>
@@ -210,16 +228,16 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
               </svg>
             </div>
             <div className="field-map-legend"><span><i className="pending" />待记录</span><span><i className="mine" />我在处理</span><span><i className="recorded" />已记录</span><span><i className="empty" />无需求</span></div>
-            <p className="field-map-help">点击摊位查看需求 · 放大后可拖动浏览</p>
+            <p className="field-map-help">拖动浏览地图 · 左右滑动底栏切换视图</p>
           </section><section className="field-task-section" hidden={tab !== 'tasks'}>
             <label className="field-search"><Search size={18} /><input aria-label="搜索摊位或商品" placeholder="搜索摊位或商品" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <div className="field-filters" aria-label="筛选需求">{([['all', '全部'], ['pending', '待记录'], ['recorded', '已记录']] as const).map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
             <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, undefined, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求 · 原需 {Number.isSafeInteger(booth.quantity) ? `${booth.quantity} 件` : '超出可显示范围'}<ChevronRight size={18} /></p></button>)}</div>
             {!booths.some(booth => booth.requests.length) && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
-          </section><section className="field-differences" hidden={tab !== 'differences'}><div className="field-section-heading"><h2>原需求与现场结果</h2><p>未记录的需求会保留在这里。</p></div>{state.requests.map(row => { const actual = records.get(row.id); const delta = actual ? actual.quantity - row.quantityRequested : null; const over = actual && actual.quantity > 0 && row.maxUnitPriceJpy !== null ? Math.max(0, actual.unitPriceJpy - row.maxUnitPriceJpy) : 0; return <button className="field-difference-card" key={row.id} onClick={event => openBooth(row.boothCode, row.id, event.currentTarget)}><div><strong>{row.boothCode}</strong><span>{actual ? resultLabels[actual.result] : '尚未记录'}</span></div><h3>{row.itemName}</h3><dl><div><dt>原需求</dt><dd>{row.quantityRequested} 件<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div><div><dt>实际记录</dt><dd>{actual ? `${actual.quantity} 件` : '—'}<span>{actual ? `${money(actual.unitPriceJpy)} / 件` : '等待录入'}</span></dd></div></dl>{actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `${delta! < 0 ? '少' : '多'} ${Math.abs(delta!)} 件`}{over > 0 ? ` · 每件超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}</button>; })}</section>
+          </section><section className="field-differences" hidden={tab !== 'differences'}><div className="field-section-heading"><h2>原需求与现场结果</h2><p>未记录的需求会保留在这里。</p></div>{state.requests.map(row => { const actual = records.get(row.id); const delta = actual ? actual.quantity - row.quantityRequested : null; const over = actual && actual.quantity > 0 && actual.unitPriceJpy !== null && row.maxUnitPriceJpy !== null ? Math.max(0, actual.unitPriceJpy - row.maxUnitPriceJpy) : 0; return <button className="field-difference-card" key={row.id} onClick={event => openBooth(row.boothCode, row.id, event.currentTarget)}><div><strong>{row.boothCode}</strong><span>{actual ? resultLabels[actual.result] : '尚未记录'}</span></div><h3>{row.itemName}</h3><dl><div><dt>原需求</dt><dd>{row.quantityRequested} 件<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div><div><dt>实际记录</dt><dd>{actual ? `${actual.quantity} 件` : '—'}<span>{actual ? actual.unitPriceJpy === null ? '单价待补' : `${money(actual.unitPriceJpy)} / 件` : '等待录入'}</span></dd></div></dl>{actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `${delta! < 0 ? '少' : '多'} ${Math.abs(delta!)} 件`}{over > 0 ? ` · 每件超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}</button>; })}</section>
         </> : <div className="field-empty"><MapPin size={28} /><h2>{error ? '暂时无法打开演练' : '正在读取本机数据…'}</h2><p>{error || '需求和已保存的记录会一同恢复。'}</p></div>}
       </main>
-      <nav className="field-bottom-nav" aria-label="现场导航">{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
+      <nav className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
     </div>
     {boothCode !== null && <Sheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
       {selectedBooth?.requests.length ? <>
@@ -232,11 +250,11 @@ export default function FieldPage({ onBack }: { onBack: () => void }) {
             {stale && <div className="field-notice">这项记录已在其他页面更新。当前输入已保留。<button type="button" onClick={loadLatest} disabled={busy}>载入最新记录</button></div>}
             <fieldset disabled={busy || frozen || other}>
               <div className="field-quick-actions"><button type="button" onClick={() => edit({ quantity: String(request.quantityRequested) })}>全部数量</button><button type="button" onClick={() => edit({ quantity: '0', zeroResult: 'unavailable' })} aria-pressed={zeroQuantity && entry.value.zeroResult === 'unavailable'}>无货</button><button type="button" onClick={() => edit({ quantity: '0', zeroResult: 'cancelled' })} aria-pressed={zeroQuantity && entry.value.zeroResult === 'cancelled'}>记为取消</button></div>
-              <div className="field-entry-grid"><label>实际数量<div className="field-stepper"><button type="button" aria-label="减少购买数量" onClick={() => stepQuantity(-1)}><Minus size={18} /></button><input aria-label="实际购买数量" inputMode="numeric" pattern="[0-9０-９]*" value={entry.value.quantity} onChange={event => edit({ quantity: event.target.value })} required /><button type="button" aria-label="增加购买数量" onClick={() => stepQuantity(1)}><Plus size={18} /></button></div></label><label>实际单价 / 日元<div className="field-price"><span>¥</span><input aria-label="实际单价" inputMode="numeric" pattern="[0-9０-９]*" placeholder={zeroQuantity ? '可留空' : '填写单价'} value={entry.value.price} onChange={event => edit({ price: event.target.value })} required={!zeroQuantity} /></div></label></div>
+              <div className="field-entry-grid"><label>实际数量<div className="field-stepper"><button type="button" aria-label="减少购买数量" onClick={() => stepQuantity(-1)}><Minus size={18} /></button><input aria-label="实际购买数量" inputMode="numeric" pattern="[0-9０-９]*" value={entry.value.quantity} onChange={event => edit({ quantity: event.target.value })} required /><button type="button" aria-label="增加购买数量" onClick={() => stepQuantity(1)}><Plus size={18} /></button></div></label><label>实际单价 / 日元（选填）<div className="field-price"><span>¥</span><input aria-label="实际单价" inputMode="numeric" pattern="[0-9０-９]*" placeholder="可留空" value={entry.value.price} onChange={event => edit({ price: event.target.value })}  /></div></label></div>
               <label className="field-reason">现场说明（选填）<input value={entry.value.reason} onChange={event => edit({ reason: event.target.value })} placeholder="限购、价格变化，或其他备注" maxLength={500} /></label>
             </fieldset>
-            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)} 件`}{parsed.quantity > 0 && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 每件超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
-            <div className="field-save-area"><button type="submit" className="field-primary" disabled={busy || frozen || other || stale || Boolean(record && !dirty(entry))}>{busy ? '正在保存…' : frozen ? '已结算冻结' : record && !dirty(entry) ? '已保存' : record ? '保存更正记录' : '保存现场记录'}<Check size={19} /></button><small>差异可直接保存，说明选填 · 仅保存在此设备</small></div>
+            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity === 0 ? 0 : parsed.unitPriceJpy === null ? null : parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)} 件`}{parsed.quantity > 0 && parsed.unitPriceJpy !== null && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 每件超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
+            <div className="field-save-area"><button type="submit" className="field-primary" disabled={busy || frozen || other || stale || Boolean(record && !dirty(entry))}>{busy ? '正在保存…' : frozen ? '已结算冻结' : record && !dirty(entry) ? '已保存' : record ? '保存更正记录' : '保存现场记录'}<Check size={19} /></button><small>单价与说明均可留空 · 仅保存在此设备</small></div>
           </form>}
           <div className="field-feedback" aria-live="polite">{error && <p className="field-error" role="alert">{error}</p>}{message && <p className="field-success" role="status"><CheckCircle2 size={17} />{message}</p>}</div>
         </div>}
