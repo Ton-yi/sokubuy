@@ -31,6 +31,15 @@ test('an empty portable template is valid and carries its numbering rule', () =>
   assert.deepEqual(parseMapTemplateFile(serializeMapTemplateFile(empty)), empty);
 });
 
+test('legacy padding round-trips and minimum width never truncates a booth number', () => {
+  const legacy = { ...template, numbering: { ...template.numbering, numberWidth: 8 } };
+  const imported = parseMapTemplateFile(serializeMapTemplateFile(legacy));
+  assert.equal(generateBoothUnits(imported.cells, imported.numbering)[0].code, 'A-00000001');
+
+  const cells = [{ ...template.cells[0], number: 1234 }];
+  assert.equal(generateBoothUnits(cells, { ...template.numbering, numberWidth: 3 })[0].code, 'A-1234');
+});
+
 test('portable files reject unsupported versions, cloud IDs, or nonrectangular geometry', () => {
   const cell = template.cells[0];
   for (const value of [

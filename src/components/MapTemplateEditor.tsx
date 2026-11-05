@@ -117,7 +117,10 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange }:
       })}><option value="hyphenated">带连字符（A-01）</option><option value="compact">直接拼接（A01）</option></select></label>
       <label>数字最少位数<select value={value.numbering.numberWidth} onChange={event => onChange({
         ...value, numbering: { ...value.numbering, numberWidth: Number(event.currentTarget.value) },
-      })}>{Array.from({ length: 8 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}</select></label>
+      })}>
+        {value.numbering.numberWidth > 3 && <option value={value.numbering.numberWidth} disabled>旧模板 · {value.numbering.numberWidth} 位</option>}
+        {[1, 2, 3].map(width => <option key={width} value={width}>{width}</option>)}
+      </select></label>
     </div>
     <div className="map-editor-layout">
       {preview.units.length ? <svg className="map-editor-preview" viewBox="0 0 1 1" role="img" aria-label="摊位格子预览">
