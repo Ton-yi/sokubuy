@@ -47,6 +47,8 @@
 
 后续用户要求以保存现场事实和最终差异对照为主：少买、超买、超预算允许保存，说明选填。该原则已进入本机演练，并作为 [开发执行计划](development-plan.md) 中云端购买流程的共同验收项。
 
+2026-11-05 用户进一步指定，后续一段时间继续参照本设计文档；第一个 Twitter 链接 [Tanchiky 的地图操作演示](https://x.com/tanchiky/status/1982052561575456855) 是界面操作方向参考。已重新阅读主页面并查看视频中可见的编号地图、浮动操作、标记与路线。具体采用范围见 [现场交互设计](interaction-design.md)。每步交付以用户可操作的结果 review，代码结构与验证由开发者负责。
+
 ## 3. 从原稿到本架构的关键整理
 
 | 原始意图／提案 | 当前落实方式 | 原因与待实现边界 |
@@ -88,7 +90,7 @@
 
 ## 5. 项目事实与尚未证明的事项
 
-独立 Sites 项目 ID 为 appgprj_6ae95b50c78c81918487fd5219f83c93，应用 v0.1.3 已发布至 https://stallrun.itsuchabeautifulday.chatgpt.site/。源码由该项目的仓库管理；独立 staging 已部署，production、真实账号完整验收、云端购买同步、真实活动测试和主系统自动对接尚未完成。
+独立 Sites 项目 ID 为 appgprj_6ae95b50c78c81918487fd5219f83c93，站点为 https://stallrun.itsuchabeautifulday.chatgpt.site/。源码由该项目的仓库管理；当前现场预览为 v0.1.4、云端基线为 v0.1.3，发布结果以交付记录为准。独立 staging 已部署，production、真实账号完整验收、云端购买同步、真实活动测试和主系统自动对接尚未完成。
 
 架构文件中的 ER、流程、协议和权限表为实现目标；本地领域演练与 SQL 校验的实际覆盖范围以源文件及测试记录为准。SQL 将团队 owner／admin／member 与活动 lead／runner／viewer 分层，本地 leader／runner 仅为模拟角色。不能用演示 actor 的角色验证代替服务端授权，也不能用单进程本地 revision 代替生产环境可靠同步日志。
 

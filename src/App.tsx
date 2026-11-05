@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, BookOpen, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, Database, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
 import RuleLab from './components/RuleLab.tsx';
 import ImportLab from './components/ImportLab.tsx';
 import EnvironmentPage from './components/EnvironmentPage.tsx';
+const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'roadmap';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'roadmap' | 'field';
 const navigation = [
   { id: 'overview' as Page, label: '项目概览', icon: LayoutDashboard },
   { id: 'model' as Page, label: '底层模型', icon: Boxes },
@@ -33,7 +34,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FOUNDATION · 0.1.3</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('model')}>查看底层模型 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.4</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -52,6 +53,7 @@ function ModelPage() {
 function RoadmapPage(){return <><div className="page-heading"><span className="eyebrow">BUILD IN STAGES · 2026.11.05</span><h1>每个阶段，都能验证。</h1><p>下一步完成团队与活动工作区，再逐段接入真实现场流程。</p></div><div className="roadmap">{stages.map(s=><section key={s.n} className={'stage '+(s.done?'current':'')}><span className="stage-number">{s.n}</span><div className="stage-content"><div className="stage-title"><h2>{s.title}</h2><span className="pill">{s.tag}</span></div><p>{s.text}</p><ul>{s.items.map(i=><li key={i}>{s.done?<Check size={15}/>:<span className="tiny-circle"/>}{i}</li>)}</ul></div></section>)}</div><div className="scope-note"><ShieldCheck size={20}/><p>独立 staging 已部署，真实账号流程仍需逐项验收。数量和价格差异允许记录，最终清楚对照。外部主系统资料到位后另做适配。</p></div><a className="primary link-button" href="/documents/development-plan.md" download>下载开发执行计划 <ArrowUpRight size={16}/></a><a className="text-button" href="/documents/roadmap.md" download>查看完整范围与验收 <ArrowUpRight size={16}/></a></>}
 
 function pageFromHash(): Page {
+  if (window.location.hash === '#field') return 'field';
   return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';
 }
 
@@ -70,5 +72,6 @@ export default function App(){
     setSelectedRef(ref);
     window.location.hash = next;
   }
-  return <div className="app-shell"><aside className="sidebar"><a className="brand" href="#" onClick={e=>{e.preventDefault();navigate('overview')}}><img src="/icon.svg" alt=""/><span>StallRun<small>跑摊协作系统</small></span></a><div className="sidebar-label">项目工作台</div><nav aria-label="主导航">{navigation.map(n=><button key={n.id} className={page===n.id?'nav-item active':'nav-item'} onClick={()=>navigate(n.id)} aria-current={page===n.id?'page':undefined}><n.icon size={19}/><span>{n.label}</span>{page===n.id&&<span className="nav-dot"/>}</button>)}</nav><div className="sidebar-bottom"><div className="version-badge"><span className="status-dot"/> 基础架构 v0.1.3</div><p>为移动中的购买，<br/>建立安定的秩序。</p><a href="https://b.bbeday.cc/mw2tVN5AHXXzcs" target="_blank" rel="noreferrer">查看原始需求 <ArrowUpRight size={14}/></a></div></aside><main><header className="topbar"><div className="breadcrumb">StallRun <ChevronRight size={13}/><span>{navigation.find(n=>n.id===page)?.label}</span></div><span className="top-status"><span/> 独立开发项目</span></header><div className="main-content">{page==='overview'?<Overview navigate={navigate}/>:page==='model'?<ModelPage/>:page==='import'?<ImportLab openTasks={ref=>navigate('lab', ref)}/>:page==='lab'?<RuleLab selectedRef={selectedRef}/>:page==='environment'?<EnvironmentPage/>:<RoadmapPage/>}<footer><span>StallRun / スタラン</span><span>架构基线 · 2026.11.03</span></footer></div></main></div>
+  if (page === 'field') return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}><FieldPage onBack={() => navigate('overview')} /></Suspense>;
+  return <div className="app-shell"><aside className="sidebar"><a className="brand" href="#" onClick={e=>{e.preventDefault();navigate('overview')}}><img src="/icon.svg" alt=""/><span>StallRun<small>跑摊协作系统</small></span></a><div className="sidebar-label">项目工作台</div><nav aria-label="主导航">{navigation.map(n=><button key={n.id} className={page===n.id?'nav-item active':'nav-item'} onClick={()=>navigate(n.id)} aria-current={page===n.id?'page':undefined}><n.icon size={19}/><span>{n.label}</span>{page===n.id&&<span className="nav-dot"/>}</button>)}</nav><div className="sidebar-bottom"><div className="version-badge"><span className="status-dot"/> 基础架构 v0.1.4</div><p>为移动中的购买，<br/>建立安定的秩序。</p><a href="https://b.bbeday.cc/mw2tVN5AHXXzcs" target="_blank" rel="noreferrer">查看原始需求 <ArrowUpRight size={14}/></a></div></aside><main><header className="topbar"><div className="breadcrumb">StallRun <ChevronRight size={13}/><span>{navigation.find(n=>n.id===page)?.label}</span></div><span className="top-status"><span/> 独立开发项目</span></header><div className="main-content">{page==='overview'?<Overview navigate={navigate}/>:page==='model'?<ModelPage/>:page==='import'?<ImportLab openTasks={ref=>navigate('lab', ref)}/>:page==='lab'?<RuleLab selectedRef={selectedRef}/>:page==='environment'?<EnvironmentPage/>:<RoadmapPage/>}<footer><span>StallRun / スタラン</span><span>架构基线 · 2026.11.03</span></footer></div></main></div>
 }
