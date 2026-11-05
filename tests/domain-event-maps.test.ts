@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createClient } from '@supabase/supabase-js';
+import { loadEventBooths, loadEventMaps } from '../src/lib/event-maps.ts';
+
+function reply(rows: unknown[], total: number) {
+  return Response.json(rows, { headers: { 'content-range': `*/${total}` } });
+}
+
+function clientWith(fetch: typeof globalThis.fetch) {
+  return createClient('https://example.test', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch },
+  });
+}
+
+test('map metadata is scoped to the chosen activity and omits template contents', async () => {
+  const client = clientWith(async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, '/rest/v1/event_maps');
+    assert.equal(url.searchParams.get('team_id'), 'eq.team');
+    assert.equal(url.searchParams.get('event_id'), 'eq.event');
+    assert.equal(url.searchParams.get('select'), 'id,name,hall:halls(name,venue:venues(name)),template:template_versions(version)');
+    assert.equal(init?.method, 'GET');
+    return reply([], 0);
+  });
+  assert.deepEqual(await loadEventMaps(client, 'team', 'event', new AbortController().signal), []);
+});
+
+test('booth reads include the map ID on every page, even under a server row cap', async () => {
+  const rows = ['A-01a', 'A-01b'].map((code, i) => ({ id: `booth-${i}`, code, geometry: { x: i / 2, y: 0, width: 0.5, height: 1 } }));
+  const offsets: number[] = [];
+  const client = clientWith(async input => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, '/rest/v1/event_booths');
+    assert.equal(url.searchParams.get('team_id'), 'eq.team');
+    assert.equal(url.searchParams.get('event_id'), 'eq.event');
+    assert.equal(url.searchParams.get('event_map_id'), 'eq.map');
+    const offset = Number(url.searchParams.get('offset'));
+    offsets.push(offset);
+    return reply(rows.slice(offset, offset + 1), rows.length);
+  });
+  assert.deepEqual(await loadEventBooths(client, 'team', 'event', 'map', new AbortController().signal), rows);
+  assert.deepEqual(offsets, [0, 1]);
+});
+
+test('a changing authorized row count discards the partial map response', async () => {
+  const client = clientWith(async input => new URL(String(input)).searchParams.get('offset') === '0'
+    ? reply([{ id: 'one', name: '地图' }], 2) : reply([], 0));
+  await assert.rejects(loadEventMaps(client, 'team', 'event', new AbortController().signal), /地图清单有变化/);
+});
