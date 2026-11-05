@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyCommand, buildBoothCode, comparePurchaseDifferences, createEventMapSnapshot, createExportEnvelope, createPurchaseRecord,
+  applyCommand, boothHitPolygon, boothLabelPoint, buildBoothCode, comparePurchaseDifferences, createEventMapSnapshot, createExportEnvelope, createPurchaseRecord,
   DomainError, findBooth, generateBoothUnits, hitTestBooth, normalizeBoothCode, publishTemplate, validateJpy,
 } from '../src/domain/index.ts';
 import type { Actor, Command, WorkbenchState } from '../src/domain/index.ts';
@@ -63,6 +63,40 @@ test('double cells produce distinct hit areas; shared boundary hits only one uni
   assert.equal(hitTestBooth(map, { x: .2, y: .65 })?.code, 'B-03a');
   assert.equal(hitTestBooth(map, { x: .2, y: .75 })?.code, 'B-03b');
   assert.equal(hitTestBooth(map, { x: .9, y: .9 }), undefined);
+});
+
+test('all eight double-cell placements preserve booth identity and have exclusive hit areas', () => {
+  const placements = [
+    { direction: 'vertical', first: { x: .25, y: .375 }, second: { x: .5, y: .375 } },
+    { direction: 'horizontal', first: { x: .375, y: .3125 }, second: { x: .375, y: .4375 } },
+    { direction: 'diagonal', first: { x: .25, y: .4375 }, second: { x: .5, y: .3125 } },
+    { direction: 'anti-diagonal', first: { x: .5, y: .4375 }, second: { x: .25, y: .3125 } },
+  ] as const;
+  for (const { direction, first, second } of placements) {
+    for (const reversed of [false, true]) {
+      const cell = {
+        id: 'double-cell', prefix: 'A', number: 1, split: 'double' as const,
+        splitDirection: direction, splitReversed: reversed,
+        geometry: { x: .125, y: .25, width: .5, height: .25 },
+      };
+      const template = publishTemplate({ ...DEMO_TEMPLATE, cells: [cell] }, { versionId: 'v1', publishedAt: NOW });
+      const map = createEventMapSnapshot(template, { id: 'split-map', eventId: 'event-1', createdAt: NOW });
+      assert.deepEqual(map.units.map(unit => [unit.id, unit.code]), [['double-cell:a', 'A-01a'], ['double-cell:b', 'A-01b']]);
+
+      const firstCode = reversed ? 'A-01b' : 'A-01a';
+      const secondCode = reversed ? 'A-01a' : 'A-01b';
+      const hits = (point: { x: number; y: number }) => map.units.filter(unit => hitTestBooth({ ...map, units: [unit] }, point)).map(unit => unit.code);
+      assert.deepEqual(hits(first), [firstCode]);
+      assert.deepEqual(hits(second), [secondCode]);
+      assert.deepEqual(hits({ x: .375, y: .375 }), [secondCode]);
+      assert.deepEqual(hits({ x: .625, y: .375 }), []);
+
+      for (const unit of map.units) {
+        assert.equal(boothHitPolygon(unit.hitArea)?.length, direction.endsWith('diagonal') ? 3 : undefined);
+        assert.deepEqual(hits(boothLabelPoint(unit.hitArea)), [unit.code]);
+      }
+    }
+  }
 });
 
 test('publish validates duplicate booth codes and invalid, overlapping, or out-of-bounds geometry', () => {

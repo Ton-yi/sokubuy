@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MapPin, RefreshCw } from 'lucide-react';
+import { boothHitPolygon, boothLabelPoint } from '../domain/booths.ts';
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
 import './event-maps.css';
 
@@ -33,11 +34,17 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   const canPreview = booths.rows.every(({ geometry }) => !geometry.rotation);
   return <>
     {canPreview ? <svg className="event-map-preview" viewBox="0 0 1 1" role="img" aria-label={`${mapName}摊位格子预览`}>
-      {booths.rows.map(({ id, code, geometry: { x, y, width, height } }) => <g key={id}>
-        <rect x={x} y={y} width={width} height={height} vectorEffect="non-scaling-stroke" />
-        <text x={x + width / 2} y={y + height / 2} fontSize={Math.min(.024, width / (code.length + 1), height * .45)}
-          textAnchor="middle" dominantBaseline="central">{code}</text>
-      </g>)}
+      {booths.rows.map(({ id, code, geometry }) => {
+        const { x, y, width, height } = geometry;
+        const polygon = boothHitPolygon(geometry);
+        const label = boothLabelPoint(geometry);
+        return <g key={id}>
+          {polygon ? <polygon points={polygon.map(point => `${point.x},${point.y}`).join(' ')} vectorEffect="non-scaling-stroke" />
+            : <rect x={x} y={y} width={width} height={height} vectorEffect="non-scaling-stroke" />}
+          <text x={label.x} y={label.y} fontSize={Math.min(.024, width / (code.length + 1), height * .45)}
+            textAnchor="middle" dominantBaseline="central">{code}</text>
+        </g>;
+      })}
     </svg> : <p className="event-map-note">这张地图包含旋转的摊位，请查看下方编号。</p>}
     <details className="event-map-booths">
       <summary>摊位编号（{booths.rows.length}）</summary>

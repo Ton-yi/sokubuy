@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Rect } from '../domain/types.ts';
+import type { BoothHitArea } from '../domain/types.ts';
 
 export type EventMapRow = {
   id: string;
@@ -8,7 +8,9 @@ export type EventMapRow = {
   template: { version: number } | null;
 };
 
-export type EventBoothRow = { id: string; code: string; geometry: Rect & { rotation?: number } };
+export type EventBoothRow = { id: string; code: string; geometry: BoothHitArea & { rotation?: number } };
+type VenueRow = { id: string; name: string };
+type HallRow = { id: string; name: string; venue_id: string };
 
 async function readMapRows<Row>(
   page: (from: number, to: number) => PromiseLike<{ data: Row[] | null; count: number | null; error: unknown }>,
@@ -33,6 +35,16 @@ export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: s
     .eq('team_id', teamId).eq('event_id', eventId)
     .order('name').order('id').range(from, to).abortSignal(signal)
     .overrideTypes<EventMapRow[], { merge: false }>());
+}
+
+export async function loadTemplateLocations(client: SupabaseClient, teamId: string, signal: AbortSignal) {
+  const [venues, halls] = await Promise.all([
+    readMapRows((from, to) => client.from('venues').select('id,name', { count: 'exact' }).eq('team_id', teamId)
+      .order('name').order('id').range(from, to).abortSignal(signal).overrideTypes<VenueRow[], { merge: false }>()),
+    readMapRows((from, to) => client.from('halls').select('id,name,venue_id', { count: 'exact' }).eq('team_id', teamId)
+      .order('name').order('id').range(from, to).abortSignal(signal).overrideTypes<HallRow[], { merge: false }>()),
+  ]);
+  return { venues, halls };
 }
 
 export function loadEventBooths(client: SupabaseClient, teamId: string, eventId: string, eventMapId: string, signal: AbortSignal): Promise<EventBoothRow[]> {

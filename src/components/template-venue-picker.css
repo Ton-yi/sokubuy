@@ -1,0 +1,8 @@
+.template-venue-picker { gap: 10px; margin: 12px 0; }
+.template-venue-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.template-venue-row label { min-width: 0; }
+.template-venue-row button, .template-venue-form button { min-height: 44px; }
+.template-venue-form { display: grid; gap: 10px; padding: 12px; border: 1px solid #dce6d5; border-radius: 8px; }
+.template-venue-form input { display: block; width: 100%; margin-top: 6px; min-height: 44px; }
+.template-venue-picker .environment-error { margin-top: 0; }
+@media(max-width: 640px) { .template-venue-form input { font-size: 16px; } }

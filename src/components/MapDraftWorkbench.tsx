@@ -1,55 +1,90 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { MAP_TEMPLATE_FILE_FORMAT, parseMapTemplateFile, serializeMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { loadTemplateLocations } from '../lib/event-maps.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, saveMapDraft, type MapDraft } from '../lib/map-drafts.ts';
+import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import MapTemplateEditor from './MapTemplateEditor.tsx';
+import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-draft-workbench.css';
 
 type Target = 'template' | 'activity';
 type Drafts = Record<Target, MapDraft[]>;
-type Edit = { id: string; file: MapTemplateFile; revision: number; dirty: boolean };
-type Props = { scope: string; eventId: string; eventName: string; onOpenChange: (open: boolean) => void };
-const maxFileBytes = 2 * 1024 * 1024;
-
-const newTemplate = (): MapTemplateFile => ({
-  format: MAP_TEMPLATE_FILE_FORMAT, name: '未命名地图模板', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [],
-});
+type Edit = Omit<MapDraft, 'scope'> & { dirty: boolean };
+type Props = {
+  scope: string;
+  eventId?: string;
+  eventName?: string;
+  client?: SupabaseClient;
+  teamId?: string;
+  onOpenChange: (open: boolean) => void;
+  onEditLockChange?: (locked: boolean) => void;
+};
 
 function editSaved(draft: MapDraft | undefined): Edit | null {
-  return draft ? { id: draft.id, file: draft.file, revision: draft.revision, dirty: false } : null;
+  if (!draft) return null;
+  const { id, file, revision, location, image } = draft;
+  return { id, file, revision, location, image, dirty: false };
 }
 
-function newEdit(file: MapTemplateFile, dirty = true): Edit {
-  return { id: operationId(), file, revision: 0, dirty };
+function newEdit(file: MapTemplateFile, location?: TemplateLocation, image?: TemplateImage): Edit {
+  return { id: operationId(), file, revision: 0, location, image, dirty: false };
 }
 
-export default function MapDraftWorkbench({ scope, eventId, eventName, onOpenChange }: Props) {
+export default function MapDraftWorkbench({ scope, eventId, eventName, client, teamId, onOpenChange, onEditLockChange }: Props) {
   const [opened, setOpened] = useState(false);
   const [mode, setMode] = useState<Target>('template');
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [location, setLocation] = useState<TemplateLocation | null>(null);
+  const [locations, setLocations] = useState<Awaited<ReturnType<typeof loadTemplateLocations>>>();
+  const [locationError, setLocationError] = useState(false);
   const [editingCell, setEditingCell] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const fileInput = useRef<HTMLInputElement>(null);
+  const templateInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const includeImage = useRef(false);
   const templateScope = `${scope}:template`;
-  const activityScope = `${scope}:event:${eventId}`;
+  const activityScope = eventId ? `${scope}:event:${eventId}` : null;
+  const imageBlob = edit?.image?.blob;
+  const [imagePreview, setImagePreview] = useState<{ blob: Blob; url: string }>();
 
   useEffect(() => () => onOpenChange(false), [onOpenChange]);
 
   useEffect(() => {
     if (!opened) return;
     let active = true;
-    void Promise.all([readMapDrafts(templateScope), readMapDrafts(activityScope)]).then(([template, activity]) => {
+    void Promise.all([readMapDrafts(templateScope), activityScope ? readMapDrafts(activityScope) : []]).then(([template, activity]) => {
       if (!active) return;
       setDrafts({ template, activity });
-      setEdit(editSaved(template[0]) ?? newEdit(newTemplate(), false));
+      setEdit(editSaved(template[0]));
+      setLocation(template[0]?.location ?? null);
     }).catch(() => {
       if (active) setError('暂时无法读取此浏览器中的地图草稿，请刷新页面后重试。');
     });
     return () => { active = false; };
   }, [opened, templateScope, activityScope]);
+
+  useEffect(() => {
+    if (!opened || !client || !teamId) return;
+    const request = new AbortController();
+    void loadTemplateLocations(client, teamId, request.signal).then(result => {
+      if (!request.signal.aborted) setLocations(result);
+    }).catch(() => {
+      if (!request.signal.aborted) setLocationError(true);
+    });
+    return () => request.abort();
+  }, [opened, client, teamId]);
+
+  useEffect(() => {
+    if (!imageBlob) return;
+    const url = URL.createObjectURL(imageBlob);
+    setImagePreview({ blob: imageBlob, url });
+    return () => URL.revokeObjectURL(url);
+  }, [imageBlob]);
 
   const dirty = Boolean(edit?.dirty);
   useEffect(() => {
@@ -59,11 +94,34 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, onOpenCha
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty, editingCell]);
   const locked = busy || dirty || editingCell;
+  useEffect(() => {
+    onEditLockChange?.(locked);
+    return () => onEditLockChange?.(false);
+  }, [locked, onEditLockChange]);
+
+  function openDraft(draft: MapDraft | undefined) {
+    setEdit(editSaved(draft));
+    setLocation(draft?.location ?? null);
+    setError('');
+    setNotice('');
+  }
 
   function switchMode(next: Target) {
-    if (!drafts || locked) return;
+    if (!drafts || locked || next === mode) return;
     setMode(next);
-    setEdit(editSaved(drafts[next][0]) ?? (next === 'template' ? newEdit(newTemplate(), false) : null));
+    const draft = drafts[next][0];
+    if (draft) openDraft(draft);
+    else {
+      setEdit(null);
+      setError('');
+      setNotice('');
+    }
+  }
+
+  function chooseLocation(next: TemplateLocation | null) {
+    setLocation(next);
+    if (!edit || next?.hallId === edit.location?.hallId) return;
+    setEdit(editSaved(drafts?.[mode].find(draft => draft.location?.hallId === next?.hallId)));
     setError('');
     setNotice('');
   }
@@ -71,42 +129,62 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, onOpenCha
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
-    if (!file || locked) return;
+    if (!file || locked || (mode === 'template' && !location)) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      if (file.size > maxFileBytes) throw new Error('请选择 2 MiB 以内的模板文件。');
-      setEdit(newEdit(parseMapTemplateFile(await file.text())));
-      setNotice(mode === 'activity' ? '已导入为本场活动的独立草稿，可以调整摊位编号。' : '已导入模板，可以继续编辑摊位。');
+      const imported = await readTemplateImport(file, includeImage.current);
+      setEdit({ ...newEdit(imported.template, location ?? undefined, imported.image), dirty: true });
+      setNotice(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
     } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导入。'); }
     finally { setBusy(false); }
   }
 
-  function exportFile() {
-    if (!edit) return;
+  async function attachImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || !edit || busy || editingCell) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const image = await readTemplateImage(file);
+      const background = { name: image.name, width: image.width, height: image.height, opacity: edit.file.background?.opacity ?? 1 };
+      setEdit({ ...edit, file: { ...edit.file, background }, image, dirty: true });
+      setNotice(edit.file.cells.length ? '已载入底图，请在画布上核对格子位置。' : '已载入底图，可在图上绘制摊位。');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '底图暂时无法读取。'); }
+    finally { setBusy(false); }
+  }
+
+  async function exportFile(withImage: boolean) {
+    if (!edit || busy || (withImage && !edit.image)) return;
+    setBusy(true);
     setError('');
     try {
-      const blob = new Blob([serializeMapTemplateFile(edit.file)], { type: 'application/json' });
-      if (blob.size > maxFileBytes) throw new Error('模板超过 2 MiB，请拆成较小的地图再导出。');
+      const blob = await createTemplateDownload(edit.file, withImage ? edit.image : undefined);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${edit.file.name.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 100)}.stallrun-map.json`;
+      const name = edit.file.name.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 100);
+      link.download = `${name}${withImage ? '.stallrun-map-with-image.json' : '.stallrun-map.json'}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导出。'); }
+    finally { setBusy(false); }
   }
 
   async function persist(apply: boolean) {
     if (!edit || busy || editingCell || !drafts) return;
+    const target = apply ? 'activity' : mode;
+    const targetScope = target === 'template' ? templateScope : activityScope;
+    if (!targetScope) return;
     setBusy(true);
     setError('');
     setNotice('');
-    const target = apply ? 'activity' : mode;
-    const { id, revision, file } = apply ? newEdit(edit.file) : edit;
+    const { id, revision, file, location: draftLocation, image } = apply ? newEdit(edit.file, edit.location, edit.image) : edit;
     try {
-      const saved = await saveMapDraft(target === 'template' ? templateScope : activityScope, id, revision, file);
+      const saved = await saveMapDraft(targetScope, id, revision, file, { location: draftLocation, image });
       setDrafts(current => current && { ...current, [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id)] });
       setMode(target);
       setEdit(editSaved(saved));
@@ -116,46 +194,73 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, onOpenCha
   }
 
   const saved = drafts?.[mode].find(draft => draft.id === edit?.id);
+  const canImport = mode === 'activity' || Boolean(location);
+  const background = edit?.file.background;
+  const previewUrl = imageBlob && imagePreview?.blob === imageBlob ? imagePreview.url : undefined;
   return <details className="panel map-draft-panel" onToggle={event => {
     const open = event.currentTarget.open;
     onOpenChange(open);
     if (open) setOpened(true);
   }}>
-    <summary>制作模板与准备活动地图</summary>
+    <summary>会场管理与地图模板</summary>
     <div className="map-draft-workbench">
-    <p className="event-map-note">活动先导入模板，再为这一场调整摊位。完成修改后，点「保存草稿」存入此浏览器。</p>
-    <div className="map-draft-actions" aria-label="编辑目标">
-      <button type="button" className="secondary" aria-pressed={mode === 'template'} disabled={!drafts || locked} onClick={() => switchMode('template')}>模板制作</button>
-      <button type="button" className="secondary" aria-pressed={mode === 'activity'} disabled={!drafts || locked} onClick={() => switchMode('activity')}>本场活动草稿</button>
-    </div>
-    {drafts && <>
-      <div className="environment-workspace-picker map-draft-picker">
-        {drafts[mode].length > 0 && <label>已保存草稿<select value={saved?.id ?? ''} disabled={locked} onChange={event => {
-          setEdit(editSaved(drafts[mode].find(draft => draft.id === event.target.value))); setError(''); setNotice('');
-        }}><option value="" disabled>选择已保存草稿</option>{drafts[mode].map(draft => <option key={draft.id} value={draft.id}>{draft.file.name}</option>)}</select></label>}
-      </div>
-      <div className="map-draft-actions">
-        {mode === 'template' && <button type="button" className="secondary" disabled={locked} onClick={() => { setEdit(newEdit(newTemplate(), false)); setNotice(''); setError(''); }}>新建空白模板</button>}
-        <button type="button" className="secondary" disabled={locked} onClick={() => fileInput.current?.click()}>{mode === 'activity' ? '导入模板到本场活动' : '导入模板文件'}</button>
-        <input type="file" accept=".json,application/json" ref={fileInput} hidden onChange={event => void importFile(event)} />
-      </div>
-      {edit ? <>
-        <fieldset className="map-draft-fields" disabled={busy}>
-          <MapTemplateEditor key={edit.id} value={edit.file} onChange={file => setEdit({ ...edit, file, dirty: true })} onCellEditChange={setEditingCell} />
-        </fieldset>
+      {eventId && <div className="map-draft-actions" aria-label="编辑目标">
+        <button type="button" className="secondary" aria-pressed={mode === 'template'} disabled={!drafts || locked} onClick={() => switchMode('template')}>模板制作</button>
+        <button type="button" className="secondary" aria-pressed={mode === 'activity'} disabled={!drafts || locked} onClick={() => switchMode('activity')}>本场活动草稿</button>
+      </div>}
+      {drafts && <>
+        <p className="event-map-note">{mode === 'template' ? '选择会场和展厅，新建地图模板后上传底图。' : '导入模板可为本场活动保留独立副本。'} 地图草稿与上传的底图保存在此浏览器。</p>
+        <TemplateVenuePicker scope={scope} value={location} onChange={chooseLocation} disabled={locked} venues={locations?.venues} halls={locations?.halls} />
+        {locationError && <p className="event-map-note">暂时无法读取团队的云端会场，可继续使用本浏览器的会场。</p>}
+        {drafts[mode].length > 0 && <div className="environment-workspace-picker map-draft-picker">
+          <label>已保存草稿<select value={saved?.id ?? ''} disabled={locked} onChange={event => openDraft(drafts[mode].find(draft => draft.id === event.target.value))}>
+            <option value="" disabled>选择已保存草稿</option>
+            {drafts[mode].map(draft => <option key={draft.id} value={draft.id}>{draft.location ? `${draft.location.hallName} · ` : ''}{draft.file.name}</option>)}
+          </select></label>
+        </div>}
         <div className="map-draft-actions">
-          <button type="button" className="primary" disabled={busy || editingCell || (!dirty && edit.revision > 0)} onClick={() => void persist(false)}>保存草稿</button>
-          <button type="button" className="secondary" disabled={busy || editingCell} onClick={exportFile}>导出结构化文件</button>
-          {mode === 'template' && <button type="button" className="secondary" disabled={locked || !edit.file.cells.length} onClick={() => void persist(true)}>套用到本场活动</button>}
-          {dirty && <button type="button" className="text-button" disabled={busy || editingCell} onClick={() => {
-            setEdit(editSaved(saved) ?? (mode === 'template' ? newEdit(newTemplate(), false) : null)); setError(''); setNotice('');
-          }}>放弃未保存修改</button>}
+          {mode === 'template' && <button type="button" className="secondary" disabled={locked || !location} onClick={() => {
+            if (!location) return;
+            setEdit(newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name: `${location.hallName}摊位模板`, numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] }, location));
+            setError(''); setNotice('');
+          }}>新建地图模板</button>}
+          {[false, true].map(withImage => <button key={String(withImage)} type="button" className="secondary" disabled={locked || !canImport} onClick={() => {
+            includeImage.current = withImage;
+            templateInput.current?.click();
+          }}>导入（{withImage ? '带底图' : '无底图'}）</button>)}
+          <input type="file" accept=".json,application/json" ref={templateInput} hidden onChange={event => void importFile(event)} />
         </div>
-      </> : <p className="event-map-note">先导入结构化模板，即可编辑本场活动的摊位。</p>}
-    </>}
-    {!drafts && !error && <p className="environment-loading" role="status">正在读取地图草稿…</p>}
-    {error && <p className="environment-error" role="alert">{error}</p>}
-    {notice && <p className="environment-message" role="status">{notice}</p>}
+        {edit ? <>
+          <fieldset className="map-draft-fields" disabled={busy}>
+            <div className="map-draft-background">
+              <button type="button" className="secondary" disabled={editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? '更换底图' : '上传底图'}</button>
+              <input type="file" accept="image/png,image/jpeg,image/webp" ref={imageInput} hidden onChange={event => void attachImage(event)} />
+              {background && <span className="event-map-note">{background.name}{edit.image ? '' : ' · 可上传原图恢复底图'}</span>}
+              {edit.image && background && <label>底图透明度 <output>{Math.round(background.opacity * 100)}%</output>
+                <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={editingCell} onChange={event => {
+                  setEdit({ ...edit, file: { ...edit.file, background: { ...background, opacity: Number(event.currentTarget.value) / 100 } }, dirty: true });
+                }} />
+              </label>}
+            </div>
+            <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy}
+              background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
+              onChange={file => setEdit({ ...edit, file, dirty: true })} onCellEditChange={setEditingCell} />
+          </fieldset>
+          <div className="map-draft-actions">
+            <button type="button" className="primary" disabled={busy || editingCell || (!dirty && edit.revision > 0)} onClick={() => void persist(false)}>保存草稿</button>
+            <button type="button" className="secondary" disabled={busy || editingCell} onClick={() => void exportFile(false)}>导出（无底图）</button>
+            <button type="button" className="secondary" disabled={busy || editingCell || !edit.image} onClick={() => void exportFile(true)}>导出（带底图）</button>
+            {mode === 'template' && eventId && <button type="button" className="secondary" disabled={locked || !edit.file.cells.length} onClick={() => void persist(true)}>套用到本场活动</button>}
+            {dirty && <button type="button" className="text-button" disabled={busy || editingCell} onClick={() => {
+              openDraft(saved);
+              if (!saved) setLocation(location);
+            }}>放弃未保存修改</button>}
+          </div>
+        </> : <p className="event-map-note">{mode === 'template' ? '选定展厅后，可新建模板或导入已有文件。' : '导入模板或从模板制作页套用。'}</p>}
+      </>}
+      {opened && !drafts && !error && <p className="environment-loading" role="status">正在读取地图草稿…</p>}
+      {error && <p className="environment-error" role="alert">{error}</p>}
+      {notice && <p className="environment-message" role="status">{notice}</p>}
     </div>
   </details>;
 }

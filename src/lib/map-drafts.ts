@@ -1,7 +1,12 @@
 import Dexie, { type Table } from 'dexie';
 import { parseMapTemplateFile, serializeMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import type { TemplateImage } from './map-template-package.ts';
 
-type StoredDraft = { scope: string; id: string; revision: number; content: string };
+type DraftDetails = {
+  location?: { venueId: string; venueName: string; hallId: string; hallName: string };
+  image?: TemplateImage;
+};
+type StoredDraft = DraftDetails & { scope: string; id: string; revision: number; content: string };
 export type MapDraft = Omit<StoredDraft, 'content'> & { file: MapTemplateFile };
 
 const db = new Dexie('stallrun-map-drafts');
@@ -13,9 +18,9 @@ export async function readMapDrafts(scope: string): Promise<MapDraft[]> {
   return rows.map(({ content, ...row }) => ({ ...row, file: parseMapTemplateFile(content) }));
 }
 
-export async function saveMapDraft(scope: string, id: string, revision: number, file: MapTemplateFile): Promise<MapDraft> {
+export async function saveMapDraft(scope: string, id: string, revision: number, file: MapTemplateFile, details: DraftDetails = {}): Promise<MapDraft> {
   const content = serializeMapTemplateFile(file);
-  const next = { scope, id, revision: revision + 1 };
+  const next = { scope, id, revision: revision + 1, ...details };
   await db.transaction('rw', drafts, async () => {
     const previous = await drafts.get([scope, id]);
     if ((previous?.revision ?? 0) !== revision) throw new Error('这份草稿已在另一页面更新。请先导出当前修改，再重新打开草稿。');

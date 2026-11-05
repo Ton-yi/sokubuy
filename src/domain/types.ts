@@ -2,17 +2,23 @@
 export type Role = 'leader' | 'runner';
 export interface Actor { readonly id: string; readonly eventId: string; readonly role: Role }
 export interface Rect { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export type DiagonalDirection = 'diagonal' | 'anti-diagonal';
+export interface BoothHitArea extends Rect {
+  readonly diagonal?: { readonly direction: DiagonalDirection; readonly part: 0 | 1 };
+}
 export interface NumberingRule { readonly format: 'hyphenated' | 'compact'; readonly numberWidth: number }
 export interface BoothCodeContext extends NumberingRule { readonly prefix: string; readonly suffix?: string }
 export interface BoothCell {
   readonly id: string; readonly prefix: string; readonly number: number;
   readonly split: 'single' | 'double';
-  /** vertical divides left/right; horizontal divides top/bottom. Unit a is left/top. */
-  readonly splitDirection?: 'vertical' | 'horizontal'; readonly geometry: Rect;
+  /** Legacy direction names follow the divider line: vertical divides left/right. */
+  readonly splitDirection?: 'vertical' | 'horizontal' | DiagonalDirection;
+  readonly splitReversed?: boolean;
+  readonly geometry: Rect;
 }
 export interface BoothUnit {
   readonly id: string; readonly cellId: string; readonly prefix: string;
-  readonly number: number; readonly suffix: string; readonly code: string; readonly hitArea: Rect;
+  readonly number: number; readonly suffix: string; readonly code: string; readonly hitArea: BoothHitArea;
 }
 export interface MapTemplateDraft {
   readonly id: string; readonly name: string; readonly hallId: string; readonly revision: number;

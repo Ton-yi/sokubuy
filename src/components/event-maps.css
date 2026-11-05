@@ -40,7 +40,7 @@
   border: 1px solid #dce6d5;
   border-radius: 10px;
 }
-.event-map-preview rect {
+.event-map-preview rect, .event-map-preview polygon {
   fill: #dcead1;
   stroke: #71915e;
   stroke-width: 1px;

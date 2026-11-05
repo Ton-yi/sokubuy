@@ -3,8 +3,12 @@ import { assertDomain, DomainError } from './common.ts';
 import type { MapTemplateDraft } from './types.ts';
 
 export const MAP_TEMPLATE_FILE_FORMAT = 'stallrun.map-template.v1';
+export type MapTemplateBackground = {
+  readonly name: string; readonly width: number; readonly height: number; readonly opacity: number;
+};
 export type MapTemplateFile = Pick<MapTemplateDraft, 'name' | 'numbering' | 'cells'> & {
   readonly format: typeof MAP_TEMPLATE_FILE_FORMAT;
+  readonly background?: MapTemplateBackground;
 };
 
 const INVALID_FILE = 'INVALID_MAP_TEMPLATE_FILE';
@@ -21,20 +25,35 @@ function validateText(value: unknown, limit: number, label: string): void {
     !/[\u0000-\u001f\u007f]/u.test(value), INVALID_FILE, `${label}须为 1 至 ${limit} 字，不能包含控制字符。`);
 }
 
+export function validMapImageSize(width: unknown, height: unknown): boolean {
+  return typeof width === 'number' && typeof height === 'number' && Number.isSafeInteger(width) && Number.isSafeInteger(height) &&
+    width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 32 * 1024 * 1024;
+}
+
 export function validateMapTemplateFile(value: unknown): asserts value is MapTemplateFile {
-  const document = readObject(value, ['format', 'name', 'numbering', 'cells'], '地图模板');
+  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background'], '地图模板');
   assertDomain(document.format === MAP_TEMPLATE_FILE_FORMAT, INVALID_FILE, '请选择 StallRun 的地图模板 JSON 文件。');
   validateText(document.name, 200, '模板名称');
+
+  if (document.background !== undefined) {
+    const background = readObject(document.background, ['name', 'width', 'height', 'opacity'], '底图信息');
+    validateText(background.name, 200, '底图名称');
+    assertDomain(validMapImageSize(background.width, background.height), INVALID_FILE, '底图尺寸无效或超过支持范围。');
+    assertDomain(typeof background.opacity === 'number' && background.opacity >= 0 && background.opacity <= 1,
+      INVALID_FILE, '底图透明度须为 0 至 1 的数字。');
+  }
 
   const rule = readObject(document.numbering, ['format', 'numberWidth'], '编号规则');
   assertDomain(typeof rule.numberWidth === 'number', INVALID_FILE, '编号补零位数须为数字。');
   assertDomain(Array.isArray(document.cells), INVALID_FILE, '摊位格子须为 JSON 数组。');
   for (const [index, row] of document.cells.entries()) {
     const label = `第 ${index + 1} 个格子`;
-    const cell = readObject(row, ['id', 'prefix', 'number', 'split', 'splitDirection', 'geometry'], label);
+    const cell = readObject(row, ['id', 'prefix', 'number', 'split', 'splitDirection', 'splitReversed', 'geometry'], label);
     validateText(cell.id, 100, `${label} ID`);
     assertDomain(typeof cell.prefix === 'string' && typeof cell.number === 'number', INVALID_FILE, `${label}须填写前缀和数字编号。`);
     assertDomain(cell.split !== 'single' || cell.splitDirection === undefined, INVALID_FILE, `${label}为单格，无须填写分割方向。`);
+    assertDomain(cell.splitReversed === undefined || (cell.split === 'double' && typeof cell.splitReversed === 'boolean'),
+      INVALID_FILE, `${label}的双格顺序无效。`);
     const { x, y, width, height } = readObject(cell.geometry, ['x', 'y', 'width', 'height'], `${label}坐标`);
     assertDomain([x, y, width, height].every(n => typeof n === 'number' && n >= 0 && n <= 1),
       INVALID_FILE, `${label}的坐标及尺寸须为 0 至 1 的数字。`);
@@ -57,14 +76,15 @@ export function parseMapTemplateFile(text: string): MapTemplateFile {
 
 export function serializeMapTemplateFile(value: MapTemplateFile): string {
   validateMapTemplateFile(value);
-  const { name, numbering, cells } = value;
+  const { name, numbering, cells, background } = value;
   const portable = {
     format: MAP_TEMPLATE_FILE_FORMAT,
     name,
     numbering: { format: numbering.format, numberWidth: numbering.numberWidth },
-    cells: cells.map(({ id, prefix, number, split, splitDirection, geometry: { x, y, width, height } }) => ({
-      id, prefix, number, split, splitDirection, geometry: { x, y, width, height },
+    cells: cells.map(({ id, prefix, number, split, splitDirection, splitReversed, geometry: { x, y, width, height } }) => ({
+      id, prefix, number, split, splitDirection, splitReversed, geometry: { x, y, width, height },
     })),
+    background: background && { name: background.name, width: background.width, height: background.height, opacity: background.opacity },
   };
   return JSON.stringify(portable, null, 2) + '\n';
 }

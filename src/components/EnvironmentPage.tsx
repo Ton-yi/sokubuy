@@ -38,7 +38,7 @@ function clearAuthReturn() {
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
-export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void }) {
+export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange }: { renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void }) {
   const [authReturn] = useState(readAuthReturn);
   const pendingAuthReturn = useRef(authReturn.present);
   const [client] = useState(getSupabaseClient);
@@ -78,7 +78,14 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
   const [joinBusy, setJoinBusy] = useState(false);
   const childBusy = useRef({ members: false, join: false });
   const mapEditorOpen = useRef(false);
+  const mapEditorLocked = useRef(false);
+  const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
+  const onMapEditorLock = useCallback((locked: boolean) => {
+    mapEditorLocked.current = locked;
+    setMapDraftLocked(locked);
+    onMapDraftLockChange(locked);
+  }, [onMapDraftLockChange]);
   const onMembersBusy = useCallback((value: boolean) => { childBusy.current.members = value; setMembersBusy(value); }, []);
   const onJoinBusy = useCallback((value: boolean) => { childBusy.current.join = value; setJoinBusy(value); }, []);
 
@@ -111,7 +118,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
 
   useEffect(() => {
     // The operating-system file picker temporarily moves focus away from the editor.
-    const refresh = () => { if (verifiedUserId.current && !mutation.current && !childBusy.current.members && !childBusy.current.join && !mapEditorOpen.current && document.visibilityState === 'visible') setReload(value => value + 1); };
+    const refresh = () => { if (verifiedUserId.current && !mutation.current && !childBusy.current.members && !childBusy.current.join && !mapEditorOpen.current && !mapEditorLocked.current && document.visibilityState === 'visible') setReload(value => value + 1); };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
@@ -220,8 +227,10 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
     setTeams([]);
     setEvents([]);
     setSelection(null);
-    const { data: { subscription } } = client.auth.onAuthStateChange(event => {
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
+      if (mapEditorLocked.current && verifiedUserId.current && session?.user.id === verifiedUserId.current &&
+        (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
       authVersion.current += 1;
       verifiedUserId.current = null;
@@ -271,7 +280,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
   }, [client, reload]);
 
   async function signOut() {
-    if (!client || submitting || creating || eventCreating || mutation.current || childBusy.current.members || childBusy.current.join) return;
+    if (!client || busy || mutation.current) return;
     setSubmitting(true);
     setError('');
     setMessage('');
@@ -295,7 +304,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
   }
 
   async function createWorkspace(retry?: SetupAttempt) {
-    if (!client || !user || creating || eventCreating || submitting || mutation.current || childBusy.current.members || childBusy.current.join) return;
+    if (!client || !user || busy || mutation.current) return;
     if (uncertainAttempt && !retry) { setSetupError('请先核对上次提交的结果，再创建其他团队。'); return; }
     const input = retry?.input ?? {
       teamName: setupInput.teamName.trim(), eventName: setupInput.eventName.trim(), displayName: setupInput.displayName.trim(),
@@ -383,9 +392,10 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
   const selectedEvent = events.find(activity => activity.id === selection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const busy = submitting || creating || eventCreating || membersBusy || joinBusy;
+  const busy = submitting || creating || eventCreating || membersBusy || joinBusy || mapDraftLocked;
 
   function chooseWorkspace(value: WorkspaceSelection | null) {
+    if (mapEditorLocked.current) return;
     const authorized = authorizeWorkspaceSelection(value, teams, events);
     setSelection(authorized);
     if (user) retainedSelection.current = { userId: user.id, value: authorized };
@@ -540,6 +550,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
               <label>团队<select aria-label="选择团队" value={selection?.teamId ?? ''} disabled={busy} onChange={event => chooseWorkspace(event.target.value ? { teamId: event.target.value, eventId: null } : null)}><option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {teamRoles[team.role]}</option>)}</select></label>
               <label>活动<select aria-label="选择活动" value={selectedEvent?.id ?? ''} disabled={busy || !selectedTeam} onChange={event => selectedTeam && chooseWorkspace({ teamId: selectedTeam.id, eventId: event.target.value || null })}><option value="">{selectedTeam ? selectedEvents.length ? '选择活动' : '这个团队暂无可访问的活动' : '先选择团队'}</option>{selectedEvents.map(activity => <option key={activity.id} value={activity.id}>{activity.name} · {eventLabels[activity.status] ?? activity.status}</option>)}</select></label>
             </div>
+            {mapDraftLocked && <p className="environment-message" role="status">完成当前地图编辑并保存草稿后，可切换团队、活动或页面。</p>}
             {selectedTeam && <div className="environment-current-workspace" aria-label="当前工作区">
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
@@ -573,11 +584,11 @@ export default function EnvironmentPage({ renderWorkspace, onDemo }: { renderWor
         </> : <div className="environment-empty"><Users size={28} /><h3>{client ? '登录后查看活动' : '活动将在云端独立保存'}</h3><p>团队成员关系决定可访问的活动及操作权限。</p></div>}
       </section>
     </div>
-    {!loading && !readError && user && client && selectedTeam && selectedEvent && cloudConfig.status === 'configured' && <>
-      <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} />
-      {(selectedTeam.role === 'owner' || selectedTeam.role === 'admin' || selectedEvent.role === 'lead') &&
-        <MapDraftWorkbench key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} eventId={selectedEvent.id} eventName={selectedEvent.name} onOpenChange={onMapEditorOpen} />}
-      <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />
+    {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
+      {selectedEvent && <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} />}
+      {(selectedTeam.role === 'owner' || selectedTeam.role === 'admin' || selectedEvent?.role === 'lead') &&
+        <MapDraftWorkbench key={`${user.id}:${selectedTeam.id}:${selectedEvent?.id ?? 'templates'}`} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent?.id} eventName={selectedEvent?.name} onOpenChange={onMapEditorOpen} onEditLockChange={onMapEditorLock} />}
+      {selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     </>}
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>
   </div>);
