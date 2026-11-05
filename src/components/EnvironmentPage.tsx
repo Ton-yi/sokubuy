@@ -343,7 +343,8 @@ export default function EnvironmentPage() {
     </div>
     <section className="panel environment-next">
       <span className="eyebrow">NEXT DEVELOPMENT</span><h2>接下来逐步打通现场流程</h2>
-      <ol><li><Check size={15} /><div><strong>账号与环境入口</strong><p>独立配置、邮箱登录注册、会话恢复与活动读取。</p></div></li><li><Check size={15} /><div><strong>团队与首场活动</strong><p>通过一次云端操作建立团队、自己的成员身份与首场活动。</p></div></li><li><span>03</span><div><strong>成员邀请、地图与需求</strong><p>邀请协作成员，保存活动地图，预览并导入原始清单。</p></div></li><li><span>04</span><div><strong>两台设备完成一次购买</strong><p>领取、现场记录、差异核对与结算，验证重试和断网恢复。</p></div></li></ol>
+      <ol><li><Check size={15} /><div><strong>账号入口已接入</strong><p>邮箱回调配置已核验；真实邮件、会话恢复和退出仍需逐项验收。</p></div></li><li><Check size={15} /><div><strong>团队引导已部署</strong><p>受控创建团队与首场活动，数据库权限和事务检查已通过。</p></div></li><li><span>03</span><div><strong>下一步：团队与活动工作区</strong><p>选择活动、在已有团队新增活动，并接入成员邀请、角色与撤销。</p></div></li><li><span>04</span><div><strong>后续：云端现场流程</strong><p>地图与需求、在线购买、弱网恢复，再完成正式结算与手机试用。</p></div></li></ol>
+      <a className="text-button" href="/documents/development-plan.md" download>下载开发执行计划</a>
     </section>
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>
   </div>;

@@ -4,7 +4,7 @@
 
 ## 当前交付 · 基础工作台 v0.1.3
 
-本仓库是可继续开发的底座：架构文档、数据库设计基线、规划中的 API 契约、已测试的纯 TypeScript 领域规则，以及本机规则演练工作台。**已接入独立 staging 数据库。真实账号登录与邮箱确认待验收，地图和购买的多人同步待开发。**
+本仓库是可继续开发的底座：架构文档、数据库设计基线、规划中的 API 契约、已测试的纯 TypeScript 领域规则，以及本机规则演练工作台。**独立 staging、18 张业务表、RLS 与团队创建 RPC 已接入；邮箱回调配置已验证保存。真实账号流程仍待端到端验收，地图和购买的多人同步待开发。**
 
 外部主系统是用户之后会提供的另一套软件。其数据格式、认证方式和接口尚未定义；当前仅预留版本化适配层，不与任何已有项目实际联动。
 
@@ -19,6 +19,7 @@
 - 基础工作台与浏览器 IndexedDB 本机演练持久化。
 - 独立的待发送队列存储适配器（不包含网络传输和服务器确认）。
 - PostgreSQL 数据库基线、RLS/权限边界和规划中的 OpenAPI 契约。
+- 云端邮箱账号入口、团队与活动读取，以及受控创建团队与首场活动；实现状态与验收证据见 [当前交付状态](docs/implementation-status.md)。
 
 ### 试用需求导入
 
@@ -28,11 +29,15 @@
 
 ### 环境接入
 
-新增「账号与环境」入口，支持检查配置与准备独立 Supabase 登录。首次采用邮箱密码登录与邮箱确认。当前部署已配置独立 StallRun 测试实例，邮箱确认回调和真实登录仍需验收，具体步骤和开发顺序见 [环境接入](docs/environment.md)。
+「账号与环境」采用邮箱密码登录与邮箱确认。2026-11-05 已验证独立测试实例正常，并通过控制台保存、重新加载确认本站的精确回调地址。注册邮件、确认跳转、登录恢复与退出仍需真实账号验收，详见 [环境接入](docs/environment.md)。
+
+Sites 的私有访问限制与 StallRun 自身的邮箱账号是两层独立入口。获得应用账号或成员邀请不会自动获得 Sites 访问权限；当前不扩大站点访问范围。
 
 ### 尚未实现
 
-真实登录验收、地图与购买命令 API、真实多人任务领取、联网同步、PWA Service Worker、可视化地图编辑、外部系统适配、生产备份与监控。
+真实账号端到端验收、团队／活动工作区、成员加入与角色管理、已有团队新增活动、地图与购买命令 API、真实多人任务领取、联网同步、PWA Service Worker、可视化地图编辑、外部系统适配、生产备份与监控。
+
+下一开发切片是团队／活动工作区与成员协作；地图先采用固定快照和规范导入。完整分期、依赖和验收标准见 [开发执行计划](docs/development-plan.md)。
 
 ## 启动
 
@@ -53,7 +58,7 @@ npm run test:bootstrap
 npm run build
 ```
 
-`test:schema` 使用 PGlite 执行 PostgreSQL 基线及数据库约束测试。它不能替代未来真实托管 PostgreSQL、Auth、Storage、Realtime 和多连接并发验证。
+`test:schema` 使用 PGlite 执行 PostgreSQL 基线及数据库约束测试。托管 PostgreSQL 17 的权限与团队创建事务另有验证记录；本机检查不能替代真实 Auth、Storage、Realtime 和多连接并发验证。
 
 ## 项目结构
 
@@ -65,7 +70,7 @@ npm run build
 | `src/lib/outbox.ts` | 将来同步操作的本地队列存储 |
 | `src/components/` | 项目规则演练界面 |
 | `database/` | PostgreSQL 结构基线及数据库设计约束 |
-| `api/` | 规划中的版本化 API 契约；当前不存在在线端点 |
+| `api/` | 规划中的版本化 HTTP API 契约；已部署的团队创建 RPC 另见环境文档 |
 | `docs/` | 架构、数据库、阶段验收与来源说明 |
 | `tests/` | 领域规则与数据约束验证 |
 
@@ -73,22 +78,23 @@ npm run build
 
 - 前端：React + TypeScript + Vite；未来接入 PWA。
 - 本机：IndexedDB / Dexie；将来保存活动快照和 outbox。
-- 云端：独立 Supabase 项目，目标 PostgreSQL 17，东京区域；Auth / Storage / Realtime 作为基础服务。
+- 云端：独立 Supabase 项目，staging 已采用 PostgreSQL 17.11、东京区域；Storage / Realtime 随后接入。
 - 写操作：可信服务端验证会员资格和角色，关键命令在数据库事务中执行。
 - 数据权限：RLS + 显式 GRANT；客户端无权直接修改关键业务表。
 - 同步：唯一操作 ID、期望版本、服务端幂等回执与按活动生成的可靠增量修订。
 - 托管：当前采用 Sites 私有工作台；标准静态构建，可迁移到其他兼容托管。
 
-`.env.example` 仅展示将来需要的前端公开配置。不得把 service-role、数据库密码或其他服务端密钥放入 VITE_ 环境变量。
+`.env.example` 展示前端公开配置格式，当前 staging 配置独立管理。不得把 service-role、数据库密码或其他服务端密钥放入 VITE_ 环境变量。
 
 ## 文档
 
 - [架构与业务规则](docs/architecture.md)
 - [数据库基线说明](docs/database.md)
 - [开发阶段与验收](docs/roadmap.md)
+- [开发执行计划](docs/development-plan.md)
 - [环境接入与开发顺序](docs/environment.md)
 - [原始需求与覆盖范围](docs/source-notes.md)
 - [本轮实现与验证状态](docs/implementation-status.md)
 - [接口契约（规划）](api/openapi.json)
 
-基础方案日期：2026-11-03（日本时间）。
+基础方案日期：2026-11-03；文档核对日期：2026-11-05（日本时间）。应用版本仍为 v0.1.3。

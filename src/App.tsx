@@ -22,10 +22,12 @@ const models = [
 ];
 
 const stages = [
-  { n: '01', title: '确立基础', tag: '当前版本', done: true, text: '独立代码项目、领域模型、数据库基线、接口契约、关键规则测试。', items: ['日本摊位编号与地图快照', '本机需求导入与重复检查', '原需求与现场差异对照'] },
-  { n: '02', title: '打通一条现场流程', tag: '下一阶段', done: false, text: '活动 → 地图 → 需求 → 领取 → 购买 → 结算，完成一场小规模演练。', items: ['独立数据库与登录', '活动地图编辑与服务端导入', '手机任务列表与购买录入'] },
-  { n: '03', title: '多人和弱网试用', tag: '试用前完成', done: false, text: '用两台设备和真实弱网环境验证协作与恢复。', items: ['服务端命令事务与重连同步', '冲突处理与离线暂存', '权限、备份与现场验收'] },
-  { n: '04', title: '扩展与系统对接', tag: '后续', done: false, text: '确认外部主系统后实现适配，再扩展现场辅助能力。', items: ['通用契约映射到实际主系统', '路线、消息与支援', '更多地图规则与原生能力'] },
+  { n: '01', title: '基础与独立测试库', tag: '已建立', done: true, text: '领域演练、18 张业务表、行级权限与团队引导已部署；邮箱回调配置已核验。', items: ['日本摊位编号与地图快照', '本机导入及原需求差异对照', '东京 staging 与受控创建事务'] },
+  { n: '02', title: '团队与活动工作区', tag: 'M1 · 下一步', done: false, text: '收尾真实账号验收，让协作者进入同一场活动。', items: ['团队与活动选择、已有团队新增活动', '成员名册、邀请加入、角色与撤销', '两个账号的隔离与恢复验收'] },
+  { n: '03', title: '地图与云端需求', tag: 'M2 · 待开发', done: false, text: '先把最小地图快照与需求接入活动，再扩展编辑效率。', items: ['矩形单格／双格与展厅上下文', '云端预览、重复检查与确认导入', '未知摊位核对、保留原始需求'] },
+  { n: '04', title: '在线购买协作', tag: 'M3 · 待开发', done: false, text: '手机领取、记录购买与更正，实时核对负责人和实际差异。', items: ['原子领取与批量冲突处理', '数量和价格差异允许保存', '操作回执、重试与一致快照'] },
+  { n: '05', title: '弱网与 PWA', tag: 'M4 · 待开发', done: false, text: '先保存到设备，再恢复同步，让中断后的记录可以找回。', items: ['草稿与待发送操作原子保存', '重连、游标与账号分区缓存', '安装、必要资源缓存与真机弱网'] },
+  { n: '06', title: '结算与小规模试用', tag: 'M5 · 待开发', done: false, text: '复核原需求与实际结果，生成可追溯的固定结算版本。', items: ['在线冻结、更正与迟到记录', '固定 JSON／CSV 与备份恢复', '两台手机完成一场脱敏演练'] },
 ];
 
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
@@ -47,7 +49,7 @@ function ModelPage() {
   return <><div className="page-heading"><span className="eyebrow">DOMAIN MODEL</span><h1>先把边界划清楚。</h1><p>地图可以复用，活动独立运行，购买结果保留完整历史。</p></div><div className="model-layout"><div className="model-rail">{models.map((m,i)=><button key={m.code} className={selected===i?'selected':''} onClick={()=>setSelected(i)}><m.icon size={20}/><span><strong>{m.name}</strong><small>{m.code}</small></span><ChevronRight size={16}/></button>)}</div><section className="panel model-detail"><span className="eyebrow">0{selected+1} / {current.code}</span><h2>{current.name}</h2><p className="large-copy">{current.rule}</p><div className="entity-stack">{current.entities.map((e,i)=><div key={e}><span>0{i+1}</span><code>{e}</code><Layers3 size={16}/></div>)}</div><div className="rule-callout"><ShieldCheck size={20}/><p>{current.detail}</p></div></section></div><section className="panel records-panel"><h2>三层记录，相互关联</h2><div className="record-layers"><div><small>01 · 需求</small><h3>原来想买什么</h3><p>原始商品、数量、预算、备注。</p><code>SourceRequest</code></div><ArrowRight className="flow-arrow"/><div><small>02 · 现场</small><h3>实际发生了什么</h3><p>实际数量、价格、异常与更正。</p><code>PurchaseRecord</code></div><ArrowRight className="flow-arrow"/><div><small>03 · 结算</small><h3>最终确认了什么</h3><p>冻结版本、确认人、可重现的导出。</p><code>SettlementVersion</code></div></div></section><section className="panel boundary-panel"><div><h2>外部主系统：保留接口边界</h2><p>那套软件的信息尚未提供。当前仅定义版本化导入／导出格式，字段映射在对接阶段确定。</p></div><FileCode2 size={30}/></section></>;
 }
 
-function RoadmapPage(){return <><div className="page-heading"><span className="eyebrow">BUILD IN STAGES</span><h1>每个阶段，都能验证。</h1><p>先把基础规则跑通，再把它们连接到真实现场。</p></div><div className="roadmap">{stages.map(s=><section key={s.n} className={'stage '+(s.done?'current':'')}><span className="stage-number">{s.n}</span><div className="stage-content"><div className="stage-title"><h2>{s.title}</h2><span className="pill">{s.tag}</span></div><p>{s.text}</p><ul>{s.items.map(i=><li key={i}>{s.done?<Check size={15}/>:<span className="tiny-circle"/>}{i}</li>)}</ul></div></section>)}</div><div className="scope-note"><ShieldCheck size={20}/><p>当前未创建收费数据库实例。云端组织、费用与环境配置会在接入正式数据层时确定。</p></div><a className="primary link-button" href="/documents/roadmap.md" download>下载阶段与验收清单 <ArrowUpRight size={16}/></a></>}
+function RoadmapPage(){return <><div className="page-heading"><span className="eyebrow">BUILD IN STAGES · 2026.11.05</span><h1>每个阶段，都能验证。</h1><p>下一步完成团队与活动工作区，再逐段接入真实现场流程。</p></div><div className="roadmap">{stages.map(s=><section key={s.n} className={'stage '+(s.done?'current':'')}><span className="stage-number">{s.n}</span><div className="stage-content"><div className="stage-title"><h2>{s.title}</h2><span className="pill">{s.tag}</span></div><p>{s.text}</p><ul>{s.items.map(i=><li key={i}>{s.done?<Check size={15}/>:<span className="tiny-circle"/>}{i}</li>)}</ul></div></section>)}</div><div className="scope-note"><ShieldCheck size={20}/><p>独立 staging 已部署，真实账号流程仍需逐项验收。数量和价格差异允许记录，最终清楚对照。外部主系统资料到位后另做适配。</p></div><a className="primary link-button" href="/documents/development-plan.md" download>下载开发执行计划 <ArrowUpRight size={16}/></a><a className="text-button" href="/documents/roadmap.md" download>查看完整范围与验收 <ArrowUpRight size={16}/></a></>}
 
 function pageFromHash(): Page {
   return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';

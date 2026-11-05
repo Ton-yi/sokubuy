@@ -1,6 +1,8 @@
 # 数据库基线与服务契约
 
-**v0.1.3 状态 · 基线和团队引导已部署到独立 staging PostgreSQL 17。数据库权限与事务已验证，真实账号邮件流程、地图购买 API 和外部主系统仍待接入。**
+应用基线：v0.1.3 · 文档更新：2026-11-05（日本时间）。
+
+**基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。邮箱回调已配置并重载核对；真实账号邮件／会话端到端验收待完成。数据库角色模拟与回滚检查已通过，地图、购买、同步 API 和外部主系统仍待实现。**
 
 本项目的主系统是未来由用户提供的另一套软件。当前独立建立数据模型与运行环境；现有文件没有任何主系统地址、凭据或表依赖。
 
@@ -8,9 +10,11 @@
 
 | 文件 | 用途 | 当前状态 |
 |---|---|---|
-| `database/schema.sql` | 新独立数据库的一次性 PostgreSQL 17 目标 DDL | 可在本地验证；不是 Supabase CLI 迁移 |
+| `database/schema.sql` | 新独立数据库的 PostgreSQL 17 基线源文件 | 已部署至 staging，也可在本地检查；源文件本身不是 Supabase CLI 迁移 |
+| `database/bootstrap.sql` | 创建团队与首场活动的受控 RPC、私有幂等回执 | 已部署至 staging；独立于七条规划 HTTP 路径 |
 | `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 全部标记 planned；占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
+| `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
 | `src/domain/*` | 当前浏览器演练的纯 TypeScript 业务规则 | 本地可用；不等于服务端鉴权或并发事务 |
 
 运行本地数据库检查：
@@ -19,9 +23,23 @@
 npm run test:schema
 ```
 
-测试专用的 `auth.users`、`auth.uid()` 和角色替身只在检查脚本中创建。生产基线依赖未来独立 Supabase 实例提供真实的这些对象；不能把替身复制到线上。
+本地测试专用的 `auth.users`、`auth.uid()` 和角色替身只在检查脚本中创建。staging 基线使用 Supabase 提供的真实对象；不能把本地替身复制到线上。托管数据库角色验证在事务内临时建立测试用户与业务记录并模拟 authenticated 角色，结束后回滚，不创建真实登录会话。
 
-本次锁定 `@electric-sql/pglite 0.5.14`，运行时实际报告 **PostgreSQL 18.6**。DDL 使用 PostgreSQL 17 支持的语法，但“通过 PGlite”不等于“已经在真实 PostgreSQL 17 或托管 Supabase 验证”。上线前仍须在目标 PostgreSQL 17 环境重新执行并运行授权与并发集成测试。[PGlite 官方说明](https://pglite.dev/docs/)明确其单连接特性，所以本地脚本不能证明两个真实会话的竞争行为。
+本次锁定 `@electric-sql/pglite 0.5.14`，运行时实际报告 **PostgreSQL 18.6**。DDL 使用 PostgreSQL 17 支持的语法；独立 staging 已完成真实 PostgreSQL 17 部署及部分授权与回滚检查，但这与 PGlite 检查是两组证据。真实 Auth 和两个数据库连接竞争仍需单独验收。[PGlite 官方说明](https://pglite.dev/docs/)明确其单连接特性，所以本地脚本不能证明两个真实会话的竞争行为。
+
+### 已观测的 staging 部署
+
+2026-11-05 查询项目 muatxhjhpynhkpogkbog（stallrun-staging），状态 ACTIVE_HEALTHY，东京区域，PostgreSQL 17.11.0.011。18 张 public 业务表全部启用 RLS；private.bootstrap_receipts 存在。create_team_and_event(uuid,text,text,text) 对 authenticated 开放 EXECUTE，对 anon 拒绝。独立 production 尚未创建。
+
+托管数据库迁移历史已观测到：
+
+| 版本 | 名称 |
+| --- | --- |
+| 20261103054335 | stallrun_initial_baseline_v013 |
+| 20261103054506 | stallrun_team_event_bootstrap_v013 |
+| 20261103055813 | stallrun_bootstrap_receipt_policy_v013 |
+
+这些是远端实际记录，不是本地 schema.sql 文件名，也不代表已经建立 Supabase CLI 的本地迁移目录。下一次结构改动先对齐迁移历史，再生成可审查的增量迁移，不在已有库上重复执行一次性基线。
 
 ## 2. 18 张表的职责
 
@@ -77,6 +95,8 @@ BoothCell 是编辑器格子，可是单格或 a/b 双格；BoothUnit 是订单�
 
 输入中可含未来系统的原始字段，但 `raw_payload` 与外部身份列不向浏览器角色直接授予 SELECT。浏览器只看到白名单投影。导入批次的完整输入只允许事件管理者读取。
 
+M2 首个云导入入口按正整数需求数量、每批最多 200 行实现，与本机演练保持一致。schema.sql 允许 quantity_requested 为 0、import_batches 最多 2000 行属于数据库边界，不能据此宣称应用入口已支持。未知摊位保留原文并等待明确映射，同来源引用改内容不得静默覆盖原需求。现场购买数量或价格偏差则允许保存；不把原始数据映射校验扩展为超预算等业务阻断。
+
 ### 完整结果观察与更正链
 
 **P0 的购买记录表示“这条需求当前完整的实际结果”，不是增量数量。**
@@ -124,7 +144,7 @@ SQL 在最终确认时进一步要求每条原始需求都有当前有效购买�
 
 ## 6. 命令事务：幂等、CAS 与提交游标
 
-所有影响活动的服务器写入必须遵守同一个事务协议。它是服务端实现的验收标准；当前只有底层约束与本地检查，不存在已部署的命令处理服务。
+后续影响活动业务数据的服务器写入必须遵守同一个事务协议。它是服务端实现的验收标准；当前已部署的团队引导 RPC 使用独立私有回执，尚未部署地图、导入、领取、购买和结算的通用命令处理服务。不能把 bootstrap_receipts 与下述活动级 operation_receipts 混用。
 
 1. 验证会话并得到可信 user ID，开启短事务。
 2. 锁定 `events(team_id,id)` 行，事务结束前持有锁；以固定顺序检查并锁定需要的成员关系。
@@ -168,7 +188,7 @@ RETURNING id, version;
 
 ## 8. OpenAPI 路径概览
 
-所有路径共用前缀 `/v1/teams/{teamId}/events/{eventId}`，**全部为 planned**。
+下列七条路径共用前缀 `/v1/teams/{teamId}/events/{eventId}`，**全部为 planned**。已部署的 `create_team_and_event` 是 Supabase 直接 RPC，不属于这些 HTTP 路径；M1 的成员和独立创建活动服务也须另行补充契约。
 
 | 方法与后缀 | 契约作用 |
 |---|---|
@@ -182,16 +202,32 @@ RETURNING id, version;
 
 CSV 面向人阅读，未来实现必须处理以 =、+、-、@、Tab、CR 起始的文本单元格，防止表格公式执行。JSON 保存准确身份与值，是交换契约基准。导出不包含向另一软件自动发送的行为；未来需根据实际主系统文档另写适配器。
 
-## 9. 本次验证与剩余门槛
+## 9. 验证证据与剩余门槛
 
 v0.1.2 实际运行结果为 **50 项检查通过**。覆盖 RLS 开启、无 SECURITY DEFINER、authenticated 直接写入拒绝、原始 payload 隐藏、成员撤销、跨团队/活动外键、地图全量快照、整数金额、可选说明和自动整理购买结果、不可变购买记录及更正链、顺序执行的 CAS、回执/变更配对、失败计数回滚、结算冻结和行锁保护路径。定向回归覆盖最终结算后继续购买、更正链无根环与过时前驱、rejected 回执夹带变更、缺少结果的需求，以及结算遗漏当前结果。
 
-没有声称完成：真实 Supabase Auth 验证、托管数据库部署、PostgreSQL 17 环境验证、两个数据库会话的并发测试、负载测试、服务端完整权限矩阵、HTTP 路径、文件导入 API、自动同步、外部主系统联动。
+v0.1.3 后续已将基线和团队引导部署至托管 PostgreSQL 17，并在事务内模拟认证角色验证原子创建、相同请求重放、改负载拒绝、跨账号隔离、成员撤销和直接写表拒绝，最终回滚测试数据。2026-11-05 重新核对 18 张 public 表均启用 RLS、团队引导 RPC 的执行授权和远端迁移记录；邮箱回调也已保存并重载核对。
 
-准备接入独立 Supabase 时，先复核 [Supabase changelog](https://supabase.com/changelog) 与 [Data API 安全说明](https://supabase.com/docs/guides/api/securing-your-api)，验证 private 不在 exposed schemas，运行目标环境安全顾问与授权测试，再由 Supabase CLI 正式生成迁移。本文件从未虚构一个已经执行过的迁移编号。
+仍未验收或实现：真实 Supabase Auth 邮件／会话端到端流程、两个数据库会话的并发测试、负载测试、服务端完整权限矩阵、七条 HTTP 路径、文件导入 API、自动同步、私有资产流程和外部主系统联动。真实 PostgreSQL 上的模拟角色测试仍不能代替这些集成测试。
+
+后续增量结构或授权变更先复核 [Supabase changelog](https://supabase.com/changelog) 与 [Data API 安全说明](https://supabase.com/docs/guides/api/securing-your-api)，核实 private 不在 exposed schemas，运行目标环境安全顾问与授权测试，再按已观测的远端历史对齐并生成正式迁移。迁移版本只引用实际查询结果。
 
 ## v0.1.3 团队引导
 
 部署顺序为 schema.sql、bootstrap.sql。后者新增私有 bootstrap_receipts 表和 create_team_and_event 入口。私有表启用 RLS、明确拒绝客户端策略且不授予客户端访问。原 public 业务表仍为 18 张。
 
 运行 npm run test:bootstrap 可检查本地身份替身下的 30 个场景。database/verify-bootstrap.sql 在真实数据库事务内建立临时测试记录，验证完成后全部回滚。真实 Auth、SMTP 和多连接竞争需要单独验收。
+
+## 10. 后续开发中的数据库适配边界
+
+执行顺序、任务拆分和验收条件见 [开发执行计划](development-plan.md)。数据库工作按下列依赖推进：
+
+| 阶段 | 数据库／服务重点 | 需要保留的边界 |
+| --- | --- | --- |
+| M1 团队与活动空间 | 既有团队单独创建活动，成员名册、邀请／加入、角色和撤销 | 18 表尚无邀请实体；补充明确协议和迁移，保持当前成员关系为授权依据 |
+| M2 地图与云导入 | 矩形单／双格、不可变地图快照、受控导入预览与提交 | 多展厅同名摊位不混淆；正整数需求、首版最多 200 行；原始数据不可覆盖 |
+| M3 在线协作 | 领取、购买、更正、回执、快照与差异草稿 | 版本／游标用十进制字符串；更正引用当前链尾；数量／价格差异可保存 |
+| M4 弱网与 PWA | 草稿和 outbox 原子持久化、发送与回执恢复、变更游标 | 复用原 opId，保留本地输入，按真实账号隔离缓存；不离线确认新领取 |
+| M5 结算与试用 | 正式冻结、新版本更正、稳定 JSON／CSV 导出、恢复演练 | 旧冻结版不改写；上线前补齐更正流程，不承诺未知主系统已经接通 |
+
+M1 开始前对齐迁移来源，后续每个阶段只增加当前闭环必需的数据结构。外部主系统独立且未提供，不预先依赖它的用户库、字段名或业务 ID。
