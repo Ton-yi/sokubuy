@@ -1,10 +1,10 @@
 # 数据库基线与服务契约
 
-本地代码／契约基线：v0.1.6 · 已部署托管数据库：v0.1.3 加活动工作区增量 · 文档更新：2026-11-05（日本时间）。
+本地代码／契约基线：v0.1.7 · 已部署托管数据库：v0.1.3 加活动工作区与成员协作增量 · 文档更新：2026-11-05（日本时间）。
 
 **v0.1.3 基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。v0.1.5 的可空实际单价只修改本地基线、演练和规划契约，尚未向远端执行增量迁移。云端购买入口实现前须审查并部署兼容迁移，不能对已有库重放 schema.sql。**
 
-v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有创建回执。该增量兼容远端 v0.1.3，没有修改采购价格字段。
+v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有创建回执。v0.1.7 部署 `database/members.sql` 的活动成员与邀请命令，并在接受邀请等待队友写入后再次核对截止时间。两个增量都没有修改采购价格字段。
 
 邮箱回调已配置并重载核对；真实账号邮件／会话端到端验收待完成。数据库角色模拟与回滚检查已通过，地图、购买、同步 API 和外部主系统仍待实现。
 
@@ -17,10 +17,12 @@ v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有
 | `database/schema.sql` | 新独立数据库的 PostgreSQL 17 基线源文件 | 本地 v0.1.5 已允许实际单价为空；远端仍为 v0.1.3，尚未迁移；源文件本身不是 Supabase CLI 迁移 |
 | `database/bootstrap.sql` | 创建团队与首场活动的受控 RPC、私有幂等回执 | 已部署至 staging；独立于七条规划 HTTP 路径 |
 | `database/workspace.sql` | 已有团队创建活动的独立受控 RPC 与私有幂等回执 | v0.1.6 已部署；只允许 active owner/admin，原子建立活动及本人 lead |
-| `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.6-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
+| `database/members.sql` | 活动名册、邀请创建／接受／撤销、活动成员角色与状态；私有邀请及命令回执 | v0.1.7 已部署；最终接受函数含截止时间复查 |
+| `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.7-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
 | `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
 | `scripts/check-workspace.mjs` / `database/verify-workspace.sql` | 新增活动的本地检查／托管事务回滚核验 | 35 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
+| `scripts/check-members.mjs` / `database/verify-members.sql` | 活动成员的本地检查／托管事务回滚核验 | 81 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
 | `src/domain/*` | 当前浏览器演练的纯 TypeScript 业务规则 | 本地可用；不等于服务端鉴权或并发事务 |
 
 运行本地数据库检查：
@@ -45,10 +47,12 @@ npm run test:schema
 | 20261103054506 | stallrun_team_event_bootstrap_v013 |
 | 20261103055813 | stallrun_bootstrap_receipt_policy_v013 |
 | 20261105042610 | stallrun_team_event_workspace_v016 |
+| 20261105045718 | stallrun_event_members_invites_v017 |
+| 20261105050215 | stallrun_member_invitation_expiry_recheck_v017 |
 
 这些是远端实际记录，不是本地 schema.sql 文件名，也不代表已经建立 Supabase CLI 的本地迁移目录。下一次结构改动先对齐迁移历史，再生成可审查的增量迁移，不在已有库上重复执行一次性基线。
 
-v0.1.5 的可空价差异仍没有远端迁移。v0.1.6 的工作区增量已部署，`verify-workspace.sql` 在托管 PostgreSQL 中验证 owner/admin 创建、原请求重放、改内容拒绝、直接写表拒绝、事务回滚、跨团队隔离及撤销后拒绝；全部临时记录回滚。核验后 auth.users、teams、events、event_creation_receipts 均为 0 行，18 张 public 业务表仍启用 RLS；security advisors 无提示。此处行数仅为该次核验后的观测。
+v0.1.5 的可空价差异仍没有远端迁移。v0.1.6 的工作区增量通过 `verify-workspace.sql` 验证。v0.1.7 的成员协作与截止时间复查通过 `verify-members.sql` 核验；全部合成数据回滚。18 张 public 业务表保留 RLS，新增表均在 private，浏览器无直接写入权限。`members.sql` 记录最终定义：已有库以两条远端增量为准，新独立库应用最终定义一次。安全检查没有成员 SQL 权限提示；Auth 的泄露密码防护仍未启用，本轮未修改 Auth 设置。
 
 ## 2. 18 张表的职责
 
@@ -153,7 +157,7 @@ SQL 在最终确认时进一步要求每条原始需求都有当前有效购买�
 18 张表都启用了 RLS。浏览器 `anon` 角色没有应用表访问权限；`authenticated` 获得有限 SELECT 和成员过滤策略，没有关键表的 INSERT / UPDATE / DELETE 授权，也没有写入策略。
 
 - 团队与活动权限只读数据库里的可信成员关系。
-- 用户只能直接读取自己的有效 membership 行；完整成员名册应由未来服务器按权限投影。
+- 用户只能直接读取自己的有效 membership 行；`get_event_members` 单独按活动权限返回显示名、活动角色和状态，管理者可见撤销行及邀请状态，不返回邮箱、令牌或摘要。
 - 团队 owner/admin 可读本团队活动；普通成员需要有效活动成员关系。
 - runner/viewer 能读取加入活动的日常操作数据；导入完整输入和结算数据只供管理者读取。
 - 停用团队成员或活动成员会使后续查询失去访问权限，不依赖用户可改的 JWT user_metadata。
@@ -210,7 +214,7 @@ RETURNING id, version;
 
 ## 8. OpenAPI 路径概览
 
-下列七条路径共用前缀 `/v1/teams/{teamId}/events/{eventId}`，**全部为 planned**。已部署的 `create_team_and_event` 和 `create_team_event` 是 Supabase 直接 RPC，不属于这些 HTTP 路径；M1 的成员邀请及管理服务仍待补充。
+下列七条路径共用前缀 `/v1/teams/{teamId}/events/{eventId}`，**全部为 planned**。团队引导、活动创建及 v0.1.7 的五个成员／邀请命令是已部署的 Supabase 直接 RPC，不属于这些 HTTP 路径；调用契约见 [环境接入](environment.md#活动成员协作--v017-切片)。
 
 | 方法与后缀 | 契约作用 |
 |---|---|

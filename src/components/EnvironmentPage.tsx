@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Check, ChevronDown, Cloud, Database, LogIn, LogOut, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
@@ -6,6 +6,9 @@ import { operationId } from '../lib/id.ts';
 import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type WorkspaceInput as SetupInput, type WorkspaceAttempt as SetupAttempt } from '../lib/workspace-attempt.ts';
 import { canClearRejectedEventAttempt, clearEventAttempt, readEventAttempt, saveEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
 import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
+import EventMembers from './EventMembers.tsx';
+import InvitationJoin from './InvitationJoin.tsx';
 import './environment-page.css';
 
 const teamRoles = { owner: '拥有者', admin: '管理员', member: '成员' };
@@ -52,9 +55,43 @@ export default function EnvironmentPage() {
   const [eventMessage, setEventMessage] = useState('');
   const [pendingEvent, setPendingEvent] = useState<EventAttempt | null>(null);
   const retainedSelection = useRef<{ userId: string; value: WorkspaceSelection | null } | null>(null);
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [inviteNotice, setInviteNotice] = useState('');
+  const [membersBusy, setMembersBusy] = useState(false);
+  const [joinBusy, setJoinBusy] = useState(false);
+  const childBusy = useRef({ members: false, join: false });
+  const onMembersBusy = useCallback((value: boolean) => { childBusy.current.members = value; setMembersBusy(value); }, []);
+  const onJoinBusy = useCallback((value: boolean) => { childBusy.current.join = value; setJoinBusy(value); }, []);
 
   useEffect(() => {
-    const refresh = () => { if (!mutation.current && document.visibilityState === 'visible') setReload(value => value + 1); };
+    if (cloudConfig.status !== 'configured') return;
+    const projectRef = cloudConfig.projectRef;
+    function captureInvitation() {
+      const hash = window.location.hash;
+      const token = hash.startsWith('#join=') ? parseInvitationToken(hash) : null;
+      if (hash.startsWith('#join=') && !token) {
+        setInviteNotice('邀请链接格式不正确，请让对方重新复制完整链接。');
+        return;
+      }
+      if (token) setInviteToken(token);
+      try {
+        if (token) {
+          savePendingInviteToken(window.sessionStorage, projectRef, token);
+          // Keep invitation credentials out of navigation history after saving locally.
+          window.history.replaceState(null, '', window.location.pathname + window.location.search + '#environment');
+        } else setInviteToken(readPendingInviteToken(window.sessionStorage, projectRef));
+        setInviteNotice('');
+      } catch {
+        setInviteNotice(token ? '暂时无法保留邀请进度。请保留原链接，登录后再打开。' : '上次邀请暂时无法恢复，请重新打开原邀请链接。');
+      }
+    }
+    captureInvitation();
+    window.addEventListener('hashchange', captureInvitation);
+    return () => window.removeEventListener('hashchange', captureInvitation);
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => { if (!mutation.current && !childBusy.current.members && !childBusy.current.join && document.visibilityState === 'visible') setReload(value => value + 1); };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
@@ -160,6 +197,11 @@ export default function EnvironmentPage() {
       authVersion.current += 1;
       verifiedUserId.current = null;
       if (event === 'SIGNED_OUT') {
+        if (cloudConfig.status === 'configured') {
+          try { clearPendingInviteToken(window.sessionStorage, cloudConfig.projectRef); } catch { /* Clear the visible invitation even if storage is unavailable. */ }
+        }
+        setInviteToken(null);
+        setInviteNotice('');
         if (setupUserId.current && cloudConfig.status === 'configured') {
           try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, setupUserId.current, null); } catch { /* The view is cleared even if browser storage is unavailable. */ }
         }
@@ -201,7 +243,7 @@ export default function EnvironmentPage() {
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!client || submitting) return;
+    if (!client || submitting || childBusy.current.members || childBusy.current.join) return;
     setSubmitting(true);
     setError('');
     setMessage('');
@@ -236,7 +278,7 @@ export default function EnvironmentPage() {
   }
 
   async function signOut() {
-    if (!client || submitting || creating || eventCreating || mutation.current) return;
+    if (!client || submitting || creating || eventCreating || mutation.current || childBusy.current.members || childBusy.current.join) return;
     setSubmitting(true);
     setError('');
     setMessage('');
@@ -260,7 +302,7 @@ export default function EnvironmentPage() {
   }
 
   async function createWorkspace(retry?: SetupAttempt) {
-    if (!client || !user || creating || eventCreating || submitting || mutation.current) return;
+    if (!client || !user || creating || eventCreating || submitting || mutation.current || childBusy.current.members || childBusy.current.join) return;
     if (uncertainAttempt && !retry) { setSetupError('请先核对上次提交的结果，再创建其他团队。'); return; }
     const input = retry?.input ?? {
       teamName: setupInput.teamName.trim(), eventName: setupInput.eventName.trim(), displayName: setupInput.displayName.trim(),
@@ -348,7 +390,7 @@ export default function EnvironmentPage() {
   const selectedEvent = events.find(activity => activity.id === selection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const busy = submitting || creating || eventCreating;
+  const busy = submitting || creating || eventCreating || membersBusy || joinBusy;
 
   function chooseWorkspace(value: WorkspaceSelection | null) {
     const authorized = authorizeWorkspaceSelection(value, teams, events);
@@ -427,6 +469,41 @@ export default function EnvironmentPage() {
     }
   }
 
+  function dismissInvitation() {
+    setInviteNotice('');
+    if (cloudConfig.status === 'configured') {
+      try { clearPendingInviteToken(window.sessionStorage, cloudConfig.projectRef, inviteToken ?? undefined); }
+      catch { setInviteNotice('页面已收起邀请；浏览器暂时无法清除保存的邀请进度。'); }
+    }
+    setInviteToken(null);
+    if (window.location.hash.startsWith('#join=')) window.history.replaceState(null, '', window.location.pathname + window.location.search + '#environment');
+  }
+
+  function joinedActivity(teamId: string, eventId: string, acceptedToken: string) {
+    const userId = verifiedUserId.current;
+    if (!userId || cloudConfig.status !== 'configured') return;
+    const value = { teamId, eventId };
+    retainedSelection.current = { userId, value };
+    try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, value); }
+    catch { setSelectionMessage('已加入活动，本次选择有效；下次打开页面时请重新选择。'); }
+    if (inviteToken === acceptedToken) dismissInvitation();
+    setMessage('已加入活动，正在读取团队和成员。');
+    setReload(value => value + 1);
+  }
+
+  function memberAccessChanged() {
+    const userId = verifiedUserId.current;
+    const choice = retainedSelection.current?.userId === userId ? retainedSelection.current.value : null;
+    if (userId && choice && cloudConfig.status === 'configured') {
+      const value = { teamId: choice.teamId, eventId: null };
+      retainedSelection.current = { userId, value };
+      setSelection(value);
+      try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, value); } catch { /* Reauthorize before any restored selection is shown. */ }
+    }
+    setSelectionMessage('活动成员权限已变化，请重新选择有权访问的活动。');
+    setReload(value => value + 1);
+  }
+
   return <div className="environment-page">
     <div className="page-heading">
       <span className="eyebrow">ACCOUNT & ENVIRONMENT</span>
@@ -437,9 +514,11 @@ export default function EnvironmentPage() {
       <div className="environment-icon"><Cloud size={23} /></div>
       <div><span className="eyebrow">{cloudConfig.environment === 'production' ? 'PRODUCTION · 正式环境' : 'STAGING · 测试环境'}</span>
         <h2>{cloudConfig.status === 'configured' ? '云环境配置就绪' : cloudConfig.status === 'invalid' ? '环境配置待检查' : '云数据库待接通'}</h2>
-        <p>{cloudConfig.status === 'configured' ? '登录后选择团队和活动，也可以在你管理的团队中继续新增活动。' : '账号入口与独立配置已准备，连接云数据库后即可进行登录和隔离验证。'}</p>
+        <p>{cloudConfig.status === 'configured' ? '登录后选择活动，查看成员；有管理权限时可创建邀请和调整角色。' : '账号入口与独立配置已准备，连接云数据库后即可进行登录和隔离验证。'}</p>
       </div>
     </section>
+    {inviteNotice && <p className="environment-error" role="alert">{inviteNotice}</p>}
+    {client && cloudConfig.status === 'configured' && <InvitationJoin key={user?.id ?? 'signed-out'} client={client} projectRef={cloudConfig.projectRef} userId={user?.id ?? null} token={inviteToken} onJoined={joinedActivity} onDismiss={dismissInvitation} onBusyChange={onJoinBusy} />}
     <div className="environment-columns">
       <section className="panel environment-account">
         <span className="eyebrow">01 / ACCOUNT</span><h2>StallRun 账号</h2>
@@ -466,7 +545,7 @@ export default function EnvironmentPage() {
         <div className="environment-section-title"><div><span className="eyebrow">02 / WORKSPACE</span><h2>云端团队与活动</h2></div><Users size={22} /></div>
         {loading ? <p className="environment-loading" role="status">正在读取账号的活动…</p> : user ? <>
           <div className="environment-activity-actions"><span>{teams.length} 个团队 · {events.length} 场活动</span><button className="text-button" disabled={loading || busy} onClick={() => setReload(value => value + 1)}><RefreshCw size={14} />刷新</button></div>
-          {readError ? <p className="environment-error" role="alert">{readError}</p> : teams.length === 0 ? <div className="environment-empty"><h3>当前账号暂无团队</h3><p>从下方建立团队与首场活动，即可开始准备。成员邀请将在后续接入。</p></div> : <>
+          {readError ? <p className="environment-error" role="alert">{readError}</p> : teams.length === 0 ? <div className="environment-empty"><h3>当前账号暂无团队</h3><p>从下方建立团队与首场活动，或打开协作者发给你的活动邀请。</p></div> : <>
             <div className="environment-workspace-picker">
               <label>团队<select aria-label="选择团队" value={selection?.teamId ?? ''} disabled={busy} onChange={event => chooseWorkspace(event.target.value ? { teamId: event.target.value, eventId: null } : null)}><option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {teamRoles[team.role]}</option>)}</select></label>
               <label>活动<select aria-label="选择活动" value={selectedEvent?.id ?? ''} disabled={busy || !selectedTeam} onChange={event => selectedTeam && chooseWorkspace({ teamId: selectedTeam.id, eventId: event.target.value || null })}><option value="">{selectedTeam ? selectedEvents.length ? '选择活动' : '这个团队暂无可访问的活动' : '先选择团队'}</option>{selectedEvents.map(activity => <option key={activity.id} value={activity.id}>{activity.name} · {eventLabels[activity.status] ?? activity.status}</option>)}</select></label>
@@ -475,7 +554,7 @@ export default function EnvironmentPage() {
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
               <p>{selectedTeam.name} · 团队{teamRoles[selectedTeam.role]}{selectedEvent ? ` · ${selectedEvent.role ? eventRoles[selectedEvent.role] : '团队管理权限'}` : ''}</p>
-              {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>活动上下文已选定，刷新后会重新核对访问权限。地图、成员协作与云端采购将继续接入；现场预览仍使用本机演练。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
+              {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>在下方查看这场活动的成员和邀请。刷新后会重新核对访问权限。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
             </div>}
             {canCreateEvent && <button className="secondary environment-add-event" disabled={busy || Boolean(pendingEvent)} aria-expanded={eventOpen} aria-controls="team-event-form" onClick={() => { setEventOpen(value => !value); setEventError(''); }}><Plus size={15} />在这个团队新建活动<ChevronDown size={14} /></button>}
           </>}
@@ -504,9 +583,10 @@ export default function EnvironmentPage() {
         </> : <div className="environment-empty"><Users size={28} /><h3>{client ? '登录后查看活动' : '活动将在云端独立保存'}</h3><p>团队成员关系决定可访问的活动及操作权限。</p></div>}
       </section>
     </div>
+    {!loading && !readError && user && client && selectedTeam && selectedEvent && cloudConfig.status === 'configured' && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     <section className="panel environment-next">
       <span className="eyebrow">NEXT DEVELOPMENT</span><h2>接下来逐步打通现场流程</h2>
-      <ol><li><Check size={15} /><div><strong>账号入口已接入</strong><p>邮箱回调配置已核验；真实邮件、会话恢复和退出仍需逐项验收。</p></div></li><li><Check size={15} /><div><strong>团队引导已部署</strong><p>受控创建团队与首场活动，数据库权限和事务检查已通过。</p></div></li><li><span>03</span><div><strong>团队与活动工作区</strong><p>选择团队与活动、查看本人角色，并在已有团队新增活动。下一步接入成员邀请、名册和撤销。</p></div></li><li><span>04</span><div><strong>后续：云端现场流程</strong><p>地图与需求、在线购买、弱网恢复，再完成正式结算与手机试用。</p></div></li></ol>
+      <ol><li><Check size={15} /><div><strong>账号入口已接入</strong><p>邮箱回调配置已核验；真实邮件、会话恢复和退出仍需逐项验收。</p></div></li><li><Check size={15} /><div><strong>团队引导已部署</strong><p>受控创建团队与首场活动，数据库权限和事务检查已通过。</p></div></li><li><span>03</span><div><strong>团队与活动工作区</strong><p>选择活动后，可查看成员、生成邀请、调整活动角色或撤销访问。</p></div></li><li><span>04</span><div><strong>后续：云端现场流程</strong><p>接下来准备活动地图与云端需求，随后接在线购买、弱网恢复与结算。</p></div></li></ol>
       <a className="text-button" href="/documents/development-plan.md" download>下载开发执行计划</a>
     </section>
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>

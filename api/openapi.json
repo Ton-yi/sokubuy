@@ -3,8 +3,8 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "StallRun planned service contract",
-    "version": "0.1.6-design",
-    "description": "All seven endpoints remain PLANNED and unavailable. LOCAL v0.1.5 contract permits an unknown actual unit price as null; the deployed staging purchase schema remains at v0.1.3 until a reviewed incremental purchase migration is applied. The project has local field UI and separate deployed create_team_and_event and create_team_event RPCs for team bootstrap and existing-team event creation. No external main system is connected. IDs here are server UUIDs; local demo identifiers/revisions are not interchangeable wire values."
+    "version": "0.1.7-design",
+    "description": "All seven endpoints remain PLANNED and unavailable. LOCAL v0.1.5 contract permits an unknown actual unit price as null; the deployed staging purchase schema remains at v0.1.3 until a reviewed incremental purchase migration is applied. The project has local field UI and separate deployed create_team_and_event and create_team_event RPCs for team bootstrap and existing-team event creation, plus separate event roster, invitation and membership RPCs. No external main system is connected. IDs here are server UUIDs; local demo identifiers/revisions are not interchangeable wire values."
   },
   "servers": [
     {

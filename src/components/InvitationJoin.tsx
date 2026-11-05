@@ -1,0 +1,129 @@
+import { useEffect, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { Link, LogIn, Users } from 'lucide-react';
+import { operationId } from '../lib/id.ts';
+import { canClearMemberAttempt, clearMemberAttempt, clearPendingInviteToken, invokeMemberOperation, parseInvitationToken, readMemberAttempt, saveMemberAttempt, type MemberAttempt } from '../lib/member-operations.ts';
+import { EndMemberRecovery, inFlightMemberAttempts } from './EventMembers.tsx';
+import './event-members.css';
+
+interface Props {
+  client: SupabaseClient | null;
+  projectRef: string;
+  userId: string | null;
+  token: string | null;
+  onJoined: (teamId: string, eventId: string, acceptedToken: string) => void;
+  onDismiss: () => void;
+  onBusyChange?: (busy: boolean) => void;
+}
+
+export default function InvitationJoin({ client, projectRef, userId, token, onJoined, onDismiss, onBusyChange }: Props) {
+  const [displayName, setDisplayName] = useState('');
+  const [pending, setPending] = useState<MemberAttempt | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [cannotVerify, setCannotVerify] = useState<string | null>(null);
+  const generation = useRef(0);
+  const running = useRef(false);
+  const callbacks = useRef({ onJoined, onDismiss, onBusyChange });
+  callbacks.current = { onJoined, onDismiss, onBusyChange };
+  const incomingToken = token ? parseInvitationToken(token) : null;
+  const accountPending = pending?.userId === userId ? pending : null;
+  const acceptance = accountPending?.kind === 'accept_invitation' ? accountPending : null;
+  const effectiveToken = acceptance?.input.token ?? incomingToken;
+
+  useEffect(() => {
+    generation.current += 1;
+    running.current = false;
+    setBusy(false); setError(''); setMessage(''); setDisplayName(''); setPending(null); setBlocked(false); setCannotVerify(null);
+    if (userId) {
+      try {
+        const saved = readMemberAttempt(window.sessionStorage, projectRef, userId);
+        setPending(saved);
+        if (saved?.kind === 'accept_invitation') setDisplayName(saved.input.displayName);
+      } catch { setBlocked(true); setError('无法恢复上次加入进度。请恢复本站会话存储后再核对，避免重复提交。'); }
+    }
+    function restorePending() {
+      if (!userId || running.current) return;
+      try {
+        const saved = readMemberAttempt(window.sessionStorage, projectRef, userId);
+        setPending(saved); setBlocked(false); setError('');
+        if (saved?.kind === 'accept_invitation') setDisplayName(saved.input.displayName);
+      } catch { setBlocked(true); setError('无法恢复上次加入进度，请恢复本站会话存储后再试。'); }
+    }
+    window.addEventListener('stallrun-member-progress', restorePending);
+    return () => { generation.current += 1; window.removeEventListener('stallrun-member-progress', restorePending); callbacks.current.onBusyChange?.(false); };
+  }, [client, projectRef, userId, incomingToken]);
+
+  async function accept(event: React.FormEvent) {
+    event.preventDefault();
+    if (!client || !userId || !effectiveToken || running.current || blocked || (accountPending && !acceptance)) return;
+    const ticket = generation.current;
+    let attempt: Extract<MemberAttempt, { kind: 'accept_invitation' }>;
+    let replay = Boolean(acceptance);
+    try {
+      const previous = readMemberAttempt(window.sessionStorage, projectRef, userId);
+      if (previous && previous.kind !== 'accept_invitation') { setPending(previous); setError('请先核对活动成员区中的上次操作，再接受邀请。'); return; }
+      if (previous && acceptance && previous.id !== acceptance.id) { setPending(previous); setDisplayName(previous.input.displayName); setError('已恢复更新的加入进度，请按原内容核对。'); return; }
+      attempt = previous ?? acceptance ?? { id: operationId(), userId, kind: 'accept_invitation', input: { token: effectiveToken, displayName: displayName.trim() } };
+      if (attempt.userId !== userId || inFlightMemberAttempts.has(attempt.id)) return;
+      replay ||= Boolean(previous);
+      if (!attempt.input.displayName) { setError('请填写你在活动中使用的显示名。'); return; }
+      saveMemberAttempt(window.sessionStorage, projectRef, attempt);
+    } catch { setError('暂时无法保存加入进度。请允许本站使用会话存储后再试。'); return; }
+    running.current = true;
+    inFlightMemberAttempts.add(attempt.id);
+    setPending(attempt); setBusy(true); setError(''); setMessage(''); setCannotVerify(null); callbacks.current.onBusyChange?.(true);
+    window.dispatchEvent(new Event('stallrun-member-progress'));
+    try {
+      const result = await invokeMemberOperation(client, attempt);
+      if (ticket !== generation.current) return;
+      if (result.error) {
+        if (canClearMemberAttempt(replay, result.status, result.error.code)) { clearMemberAttempt(window.sessionStorage, projectRef, attempt); setPending(null); window.dispatchEvent(new Event('stallrun-member-progress')); }
+        if (replay && ['42501', '40001'].includes(result.error.code)) setCannotVerify(attempt.id);
+        setError(replay ? '加入结果仍待核对，请保留原内容重试。邀请或权限可能已经变化，可请邀请者核对成员状态。' : '暂时无法接受这条邀请。请确认尚未加入，并请邀请者核对链接是否过期、已撤销或已被使用。');
+        return;
+      }
+      const data = result.data;
+      if (!data || !('teamId' in data) || !('eventId' in data)) throw new Error('结果无法确认');
+      try { clearMemberAttempt(window.sessionStorage, projectRef, attempt); clearPendingInviteToken(window.sessionStorage, projectRef, attempt.input.token); setPending(null); window.dispatchEvent(new Event('stallrun-member-progress')); }
+      catch { setMessage('已加入活动，浏览器暂时无法清除进度；下次可核对同一次加入。'); }
+      setMessage('已加入活动，正在载入工作区。');
+      callbacks.current.onJoined(data.teamId, data.eventId, attempt.input.token);
+    } catch {
+      if (ticket === generation.current) setError('连接中断，加入结果尚未确认。原内容已保留，请重试核对。');
+    } finally {
+      inFlightMemberAttempts.delete(attempt.id);
+      window.dispatchEvent(new Event('stallrun-member-progress'));
+      if (ticket === generation.current) { running.current = false; setBusy(false); callbacks.current.onBusyChange?.(false); }
+    }
+  }
+
+  function endRecovery() {
+    if (!accountPending || !userId || running.current || inFlightMemberAttempts.has(accountPending.id) || (acceptance && cannotVerify !== acceptance.id)) return;
+    try {
+      clearMemberAttempt(window.sessionStorage, projectRef, accountPending);
+      if (acceptance) clearPendingInviteToken(window.sessionStorage, projectRef, acceptance.input.token);
+      setPending(readMemberAttempt(window.sessionStorage, projectRef, userId));
+      setCannotVerify(null); setError(''); setMessage('已结束本机核对。');
+      window.dispatchEvent(new Event('stallrun-member-progress'));
+      if (acceptance && incomingToken === acceptance.input.token) callbacks.current.onDismiss();
+    } catch { setError('暂时无法结束核对，请检查本站会话存储。'); }
+  }
+
+  if (!effectiveToken) return null;
+  return <section className="invitation-join panel" aria-label="接受活动邀请">
+    <span className="eyebrow"><Link size={14} />ACTIVITY INVITATION</span><h2><Users size={21} />有人邀请你加入活动</h2>
+    <p>先登录自己的 StallRun 账号，再确认接受。加入后会载入对应活动，你的现有团队权限不会被替换。</p>
+    {!client ? <p className="members-warning">账号服务暂时不可用，请稍后再打开邀请。</p> : !userId ? <div className="members-signin-note"><LogIn size={18} /><p>先在下方登录或注册。若需确认邮件，请在此浏览器完成，再回到这个标签页接受邀请。</p></div> : accountPending && !acceptance ? <div className="members-pending"><strong>还有一项成员操作等待核对</strong><p>请先在活动成员区核对上次操作；若原活动已无法访问，也可选择结束本机核对。</p><EndMemberRecovery key={accountPending.id} disabled={busy || blocked || inFlightMemberAttempts.has(accountPending.id)} onEnd={endRecovery} /></div> : <form className="invitation-join-form" onSubmit={accept}>
+      <label>你的显示名<input required autoComplete="nickname" maxLength={80} value={acceptance?.input.displayName ?? displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy || Boolean(acceptance) || blocked} placeholder="活动成员将看到这个名字" /></label>
+      {acceptance && <p className="members-warning">上次加入结果尚未确认。本次核对会沿用原邀请和显示名，不会重新加入一次。</p>}
+      <div className="members-actions"><button type="submit" className="primary" disabled={busy || blocked || Boolean(acceptance && inFlightMemberAttempts.has(acceptance.id))}>{busy ? '正在核对加入结果…' : acceptance ? '核对上次加入结果' : '接受邀请并加入'}</button>{!acceptance && <button type="button" className="text-button" disabled={busy} onClick={() => callbacks.current.onDismiss()}>暂不加入</button>}</div>
+      {acceptance && cannotVerify === acceptance.id && <EndMemberRecovery key={acceptance.id} disabled={busy || blocked || inFlightMemberAttempts.has(acceptance.id)} onEnd={endRecovery} />}
+    </form>}
+    {!userId && <button type="button" className="text-button" onClick={() => callbacks.current.onDismiss()}>收起邀请</button>}
+    {incomingToken && acceptance && incomingToken !== acceptance.input.token && <p className="members-subtle">另有一条新邀请，先核对上次加入结果后再处理。</p>}
+    {error && <p className="environment-error" role="alert">{error}</p>}{message && <p className="environment-message" role="status">{message}</p>}
+  </section>;
+}

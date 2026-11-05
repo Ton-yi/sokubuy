@@ -1,6 +1,6 @@
 {
   "name": "stallrun",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "type": "module",
   "engines": {
@@ -14,9 +14,10 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/domain*.test.ts",
     "test:schema": "node scripts/check-schema.mjs",
-    "check": "npm run typecheck && npm run test && npm run test:schema && npm run test:bootstrap && npm run test:workspace",
+    "check": "npm run typecheck && npm run test && npm run test:schema && npm run test:bootstrap && npm run test:workspace && npm run test:members",
     "test:bootstrap": "node scripts/check-bootstrap.mjs",
-    "test:workspace": "node scripts/check-workspace.mjs"
+    "test:workspace": "node scripts/check-workspace.mjs",
+    "test:members": "node scripts/check-members.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",
