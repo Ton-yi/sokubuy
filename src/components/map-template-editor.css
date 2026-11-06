@@ -21,7 +21,7 @@
   .map-editor-settings { grid-template-columns: minmax(0, 1fr); }
   .map-editor-shortcuts { display: block; }
 }
-.map-editor-preview[data-drawing="true"], .map-editor-preview[data-editing="true"] { touch-action: none; }
+.map-editor-preview[data-drawing="true"], .map-editor-preview[data-editing="true"], .map-editor-preview[data-select="true"] { touch-action: none; }
 .map-editor-preview[data-drawing="true"], .map-editor-preview[data-drawing="true"] .map-editor-selection { cursor: crosshair; }
 .map-editor-unit { fill: #dcead1; stroke: #71915e; stroke-width: 1px; }
 .map-editor-preview[data-background="true"] .map-editor-unit { fill-opacity: .65; }
@@ -29,7 +29,8 @@
 .map-editor-preview g[data-selected="true"] .map-editor-unit { fill: #c3dba6; stroke: var(--green); }
 .map-editor-preview g[data-clickable="true"] { cursor: pointer; }
 .map-editor-selection { fill: #93b47533; stroke: var(--green); stroke-width: 1.5px; stroke-dasharray: 4 3; cursor: move; }
-.map-editor-resize-handle { fill: var(--green); stroke: transparent; stroke-width: 15px; cursor: nwse-resize; }
+.map-editor-resize-handle { fill: transparent; pointer-events: all; cursor: nwse-resize; }
+.map-editor-marquee { fill: #7fadd339; stroke: #41799f; stroke-width: 1.25px; stroke-dasharray: 4 3; pointer-events: none; }
 .map-editor-canvas .secondary[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; }
 .map-editor-picker, .map-editor-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .map-editor-picker label { flex: 1 1 9rem; }
@@ -52,10 +53,12 @@
 .map-editor-artboard { fill: #fff; stroke: #c9d5cd; filter: drop-shadow(0 2px 5px #233b3020); }
 .map-editor-preview[data-picking="true"], .map-editor-preview[data-pan="true"] { touch-action: none; }
 .map-editor-preview[data-picking="true"] { cursor: crosshair; }
-.map-editor-preview[data-pan="true"] { cursor: grab; }
-.map-editor-preview[data-panning="true"] { cursor: grabbing; }
+.map-editor-preview[data-pan="true"], .map-editor-preview[data-pan="true"] :is(.map-editor-selection, .map-editor-resize-handle) { cursor: grab; }
+.map-editor-preview[data-panning="true"], .map-editor-preview[data-panning="true"] :is(.map-editor-selection, .map-editor-resize-handle) { cursor: grabbing; }
 .map-editor-preview g[data-batch-preview="true"] .map-editor-unit { fill: #e8d9fb; fill-opacity: .84; stroke: #8262ad; stroke-dasharray: 4 2; }
 .map-editor-preview g[data-batch-preview="true"] text { fill: #4b3567; }
+.map-editor-preview g[data-covered="true"] { opacity: 0; }
+.map-editor-preview g[data-covered="true"] .map-editor-unit { pointer-events: all; }
 .map-editor-actions .text-button { display: inline-flex; align-items: center; gap: 5px; }
 .map-editor-validation { margin-top: 14px; color: #38534a; font-size: 13px; }
 .map-editor-validation summary { padding: 8px 0; cursor: pointer; font-weight: 650; }

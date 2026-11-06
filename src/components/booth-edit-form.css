@@ -1,0 +1,31 @@
+.booth-edit-form {
+  display: grid; gap: 12px; min-width: 0; padding: 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #f7f9f4;
+}
+.booth-edit-form:focus { outline: none; }
+.booth-edit-geometry { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 4px 0 0; border: 0; }
+.booth-edit-geometry legend { margin: 0 0 3px; padding: 0; color: var(--muted); font-size: 11px; }
+.booth-edit-geometry-row { display: grid; grid-template-columns: 28px 55px minmax(0, 1fr); align-items: center; gap: 8px; }
+.map-template-editor .booth-edit-geometry-row label { color: #586d60; font-size: 12px; }
+.map-template-editor .booth-edit-geometry-row input:not([type="range"]) {
+  width: 100%; height: 29px; min-height: 29px; padding: 3px 5px;
+  border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right;
+}
+.map-template-editor .booth-edit-geometry-row input[type="range"] {
+  min-height: 27px; height: 27px; margin: 0; padding: 0; border: 0; background: transparent; accent-color: #4f775f;
+}
+.booth-edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.booth-edit-actions .text-button { min-height: 34px; padding: 4px 7px; }
+.booth-edit-delete {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  border-radius: 7px; color: #9b523c; background: transparent;
+}
+.booth-edit-delete:hover:not(:disabled), .booth-edit-delete-confirm-button { color: #9b4536; background: #f5e8df; }
+.booth-edit-delete-confirm { display: grid; gap: 6px; }
+.booth-edit-delete-confirm .map-editor-note { margin: 0; }
+@media (pointer: coarse) {
+  .map-template-editor .booth-edit-geometry-row input:not([type="range"]),
+  .map-template-editor .booth-edit-geometry-row input[type="range"] { min-height: 34px; }
+  .map-template-editor .booth-edit-geometry-row input:not([type="range"]) { font-size: 16px; }
+  .booth-edit-actions .text-button, .booth-edit-delete { min-width: 44px; min-height: 44px; }
+}

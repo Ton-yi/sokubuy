@@ -298,7 +298,7 @@ export default function MapWorkspaceShell({
             {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
             {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> 放弃未保存修改</button>}
             {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
-              <Save size={16} /> 自动保存 <small>{autoSave ? '每分钟开启' : '已关闭'}</small>
+              <Save size={16} /> 自动保存 <small>{autoSave ? '已开启' : '已关闭'}</small>
             </button>}
           </div>
           {navigationLocked && !busy && <p className="map-ws-empty">请先保存或取消当前更改，再返回地图管理。</p>}
@@ -383,6 +383,12 @@ export default function MapWorkspaceShell({
       <h3>键盘快捷键</h3>
       <dl>
         {tools?.items.filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
+        <div><dt>选取时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
+        <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
+        <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击</span></dd></div>
+        <div><dt>选取同前缀编号范围</dt><dd><kbd>Shift</kbd><span> + 点击</span></dd></div>
+        <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
+        <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>
         <div><dt>新建空白底图</dt><dd><kbd>Shift</kbd><span aria-hidden="true"> + </span><kbd>N</kbd></dd></div>
       </dl>
     </dialog>

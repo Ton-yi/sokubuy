@@ -45,18 +45,24 @@ function previewIds(cells: readonly BoothCell[]): (index: number) => string {
   return index => `matrix-preview-${nonce}-${index}`;
 }
 
-export default function MapBatchPanel({ value, onChange, disabled = false, onPreviewChange, matrixOrigin, onRequestMatrixOrigin }: {
+export default function MapBatchPanel({ value, onChange, disabled = false, onPreviewChange, matrixOrigin, onRequestMatrixOrigin,
+  selectedCellIds, onSelectedCellIdsChange }: {
   value: MapTemplateFile;
   onChange: (value: MapTemplateFile) => void;
   disabled?: boolean;
   onPreviewChange?: (cells: readonly BoothCell[]) => void;
   matrixOrigin?: Pick<Rect, 'x' | 'y'>;
   onRequestMatrixOrigin?: () => void;
+  selectedCellIds?: readonly string[];
+  onSelectedCellIdsChange?: (ids: readonly string[]) => void;
 }) {
-  const [mode, setMode] = useState<'matrix' | 'edit'>('matrix');
+  const [localMode, setMode] = useState<'matrix' | 'edit'>('matrix');
   const [matrix, setMatrix] = useState(() => matrixDefaults(value));
   const [matrixPaused, setMatrixPaused] = useState(false);
-  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const [localSelection, setLocalSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const canvasSelection = selectedCellIds !== undefined;
+  const mode = canvasSelection ? 'edit' : localMode;
+  const selection = useMemo(() => selectedCellIds ? new Set(selectedCellIds) : localSelection, [localSelection, selectedCellIds]);
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(60);
   const [visibleCodes, setVisibleCodes] = useState(100);
@@ -116,6 +122,11 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     setMatrixPaused(false);
   }
 
+  function changeSelection(next: ReadonlySet<string>) {
+    if (canvasSelection) onSelectedCellIdsChange?.([...next]);
+    else setLocalSelection(next);
+  }
+
   function applyBatch(event: FormEvent) {
     event.preventDefault();
     if (disabled || !preview?.plan || preview.error) return;
@@ -131,7 +142,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
         if (Number.isSafeInteger(next)) setMatrix(fields => ({ ...fields, startNumber: String(next) }));
         setMatrixPaused(true);
       } else {
-        setSelection(new Set());
+        changeSelection(new Set());
       }
     } catch (error) {
       setFailure(error instanceof Error ? error.message : '暂时无法应用这批摊位。');
@@ -139,21 +150,19 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
   }
 
   function selectCell(id: string, checked: boolean) {
-    setSelection(previous => {
-      const next = new Set(previous);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+    const next = new Set(selection);
+    if (checked) next.add(id);
+    else next.delete(id);
+    changeSelection(next);
   }
 
   const prefixExamples = [...new Set(value.cells.map(cell => cell.prefix))];
   const numberExample = buildBoothCode({ prefix: 'A', number: 1 }, value.numbering);
   return <section className="map-batch" aria-label="批量摊位">
-    <div className="map-batch-modes" aria-label="批量模式" role="group">
+    {!canvasSelection && <div className="map-batch-modes" aria-label="批量模式" role="group">
       <button type="button" className="secondary" aria-pressed={mode === 'matrix'} onClick={() => changeMode('matrix')}><Grid2X2 size={15} />矩阵生成</button>
       <button type="button" className="secondary" aria-pressed={mode === 'edit'} onClick={() => changeMode('edit')}><ListChecks size={15} />批量修改</button>
-    </div>
+    </div>}
     <datalist id={prefixList}>{prefixExamples.map(prefix => <option key={prefix} value={prefix} />)}</datalist>
     <form className="map-batch-form" aria-label={mode === 'matrix' ? '生成矩阵摊位' : '修改选中的摊位'} onSubmit={applyBatch}>
       {mode === 'matrix' ? <>
@@ -189,8 +198,8 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
           }} /></label>
           <div className="map-batch-selection-actions map-batch-wide">
             <span>已选 {selectedIds.length} 格</span>
-            <button type="button" className="text-button" disabled={!filteredChoices.length} onClick={() => setSelection(current => new Set([...current, ...filteredChoices.map(cell => cell.id)]))}>选取筛选结果</button>
-            <button type="button" className="text-button" disabled={!selectedIds.length} onClick={() => setSelection(new Set())}>清空</button>
+            <button type="button" className="text-button" disabled={!filteredChoices.length} onClick={() => changeSelection(new Set([...selection, ...filteredChoices.map(cell => cell.id)]))}>选取筛选结果</button>
+            <button type="button" className="text-button" disabled={!selectedIds.length} onClick={() => changeSelection(new Set())}>清空</button>
           </div>
           {filteredChoices.length ? <div className="map-batch-selection map-batch-wide">
             {filteredChoices.slice(0, visibleCount).map(cell => <label key={cell.id}>

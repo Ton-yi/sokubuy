@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Hand, LayoutGrid, MapPlus, MousePointer2, Plus, Settings2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -11,7 +11,7 @@ import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, 
   saveCloudMapDraft, CloudMapDraftConflict, type CloudMapDraft, type CloudMapScope } from '../lib/cloud-map-drafts.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
-import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorTool } from './MapTemplateEditor.tsx';
+import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-draft-workbench.css';
@@ -19,7 +19,10 @@ import './map-draft-workbench.css';
 type Target = 'template' | 'activity';
 type Draft = CloudMapDraft & { localOnly?: true };
 type Drafts = Record<Target, Draft[]>;
-type Edit = Omit<Draft, 'scope'> & { dirty: boolean };
+type Edit = Omit<Draft, 'scope'> & { dirty: boolean; liveDirty?: boolean };
+type EditSnapshot = Pick<MapTemplateFile, 'cells' | 'numbering'>;
+type EditHistory = { id: string; past: EditSnapshot[]; future: EditSnapshot[]; latest: EditSnapshot; group?: string };
+type SaveReason = 'manual' | 'interval' | 'booth';
 type CreateMode = 'blank' | 'image';
 type Props = {
   scope: string;
@@ -41,6 +44,8 @@ type Props = {
 const blankBackground = { name: '空白底图', width: 1600, height: 1000, opacity: 1 };
 const autosaveKey = 'stallrun.map-editor.autosave';
 const autosaveInterval = 60_000;
+const boothSyncDelay = 650;
+const historyLimit = 80;
 const tools = [
   { id: 'select', label: '选择与调整', Icon: MousePointer2 }, { id: 'pan', label: '平移画布', Icon: Hand },
   { id: 'draw', label: '在画布上画格子', Icon: MapPlus }, { id: 'add', label: '添加单个格子', Icon: Plus },
@@ -82,6 +87,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const [locationError, setLocationError] = useState(false);
   const [editingCell, setEditingCell] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [error, setError] = useState('');
   const [loadWarning, setLoadWarning] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -105,7 +112,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const publishInFlight = useRef(false);
   const saveInFlight = useRef(false);
   const autosaveBlocked = useRef(false);
-  const saveOnTimer = useRef<() => void>(() => {});
+  const failedLiveFile = useRef<MapTemplateFile | undefined>(undefined);
+  const history = useRef<EditHistory | undefined>(undefined);
   const versionRequest = useRef<AbortController>(undefined);
   const applicationAttempt = useRef<{ key: string; id: string }>(undefined);
   const templateInput = useRef<HTMLInputElement>(null);
@@ -210,13 +218,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }, [imageBlob]);
 
   const dirty = Boolean(edit?.dirty);
-  const locked = busy || dirty || editingCell;
+  const locked = busy || syncing || dirty || editingCell;
   const imageUnavailable = Boolean(imageHash && !edit?.image);
+  const saveOnTimer = useEffectEvent((reason: 'interval' | 'booth') => { void persist(false, reason); });
   useEffect(() => {
     if (!workspaceOpen || mode !== 'template' || !edit?.id || !autoSave) return;
-    const timer = window.setInterval(() => saveOnTimer.current(), autosaveInterval);
+    const timer = window.setInterval(() => saveOnTimer('interval'), autosaveInterval);
     return () => window.clearInterval(timer);
   }, [workspaceOpen, mode, edit?.id, autoSave]);
+  useEffect(() => {
+    if (!workspaceOpen || !edit?.liveDirty || (mode === 'template' && !autoSave) || busy || syncing || editingCell || dialog ||
+      autosaveBlocked.current || failedLiveFile.current === edit.file) return;
+    const timer = window.setTimeout(() => saveOnTimer('booth'), boothSyncDelay);
+    return () => window.clearTimeout(timer);
+  }, [workspaceOpen, mode, autoSave, edit?.id, edit?.file, edit?.liveDirty, busy, syncing, editingCell, dialog]);
   useEffect(() => { autosaveBlocked.current = false; }, [edit?.id, edit?.revision]);
   useEffect(() => {
     if (!dirty && !editingCell) return;
@@ -240,6 +255,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
 
   function openDraft(draft: Draft | undefined) {
     versionRequest.current?.abort();
+    resetHistory();
     setDialog(null);
     setEdit(editSaved(draft));
     setLocation(draft?.location ?? null);
@@ -258,8 +274,62 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     const enabled = !autoSave;
     setAutoSave(enabled);
     try { window.localStorage.setItem(autosaveKey, enabled ? 'on' : 'off'); } catch { /* This session still honors the toggle. */ }
-    notify(enabled ? '已开启自动保存，每分钟检查一次。' : '已关闭自动保存。');
+    notify(enabled ? '已开启自动保存，摊位改动会自动同步。' : '已关闭云端自动保存。');
   }
+
+  function resetHistory() {
+    history.current = undefined;
+    setHistoryRevision(revision => revision + 1);
+  }
+
+  function changeEditorFile(file: MapTemplateFile, change?: MapEditorChange) {
+    if (!edit || busy) return;
+    const journal: EditHistory = history.current?.id === edit.id ? history.current : {
+      id: edit.id, past: [], future: [], latest: edit.file,
+    };
+    const before = journal.latest;
+    if (file.cells !== before.cells || file.numbering !== before.numbering) {
+      if (!change?.historyGroup || journal.group !== change.historyGroup) {
+        if (journal.past.length >= historyLimit) journal.past.shift();
+        journal.past.push({ cells: before.cells, numbering: before.numbering });
+      }
+      journal.future.length = 0;
+      journal.latest = { cells: file.cells, numbering: file.numbering };
+      journal.group = change?.historyGroup;
+      history.current = journal;
+    }
+    setEdit(current => current?.id === edit.id ? { ...current, file, dirty: true, liveDirty: current.liveDirty || change?.kind === 'booth' } : current);
+  }
+
+  const onHistoryKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || (!event.ctrlKey && !event.metaKey) || event.altKey || !edit || busy || dialog ||
+      document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]')) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    const target = event.target instanceof Element ? event.target : null;
+    const liveForm = target?.closest('[data-live-booth-editor="valid"]');
+    if (!liveForm && (editingCell || target?.closest('input, select, textarea, [contenteditable]'))) return;
+    const journal = history.current;
+    if (!journal || journal.id !== edit.id) return;
+    const redo = key === 'y' || event.shiftKey;
+    const from = redo ? journal.future : journal.past;
+    const to = redo ? journal.past : journal.future;
+    const snapshot = from.pop();
+    if (!snapshot) return;
+    event.preventDefault();
+    to.push(journal.latest);
+    journal.latest = snapshot;
+    journal.group = undefined;
+    setEdit(current => current?.id === edit.id ? { ...current, file: { ...current.file, ...snapshot }, dirty: true, liveDirty: true } : current);
+    setHistoryRevision(revision => revision + 1);
+  });
+
+  useEffect(() => {
+    if (!workspaceOpen) return;
+    const keydown = (event: globalThis.KeyboardEvent) => onHistoryKey(event);
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, [workspaceOpen]);
 
   function switchMode(next: Target) {
     if (!drafts || locked || next === mode) return;
@@ -343,7 +413,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     const file = event.currentTarget.files?.[0];
     const action = imageAction.current;
     event.currentTarget.value = '';
-    if (!file || busy || editingCell || (action !== 'replace' && locked) || (action === 'replace' && !edit)) return;
+    if (!file || busy || syncing || editingCell || (action !== 'replace' && locked) || (action === 'replace' && !edit)) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -363,7 +433,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }
 
   async function exportFile(withImage: boolean) {
-    if (!edit || busy || (withImage && !edit.image)) return;
+    if (!edit || busy || syncing || (withImage && !edit.image)) return;
     setBusy(true);
     setError('');
     try {
@@ -379,10 +449,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     finally { setBusy(false); }
   }
 
-  async function persist(apply: boolean, automatic = false) {
+  async function persist(apply: boolean, reason: SaveReason = 'manual') {
     if (!edit || busy || editingCell || !drafts || saveInFlight.current || (apply && imageUnavailable)) return;
     if (!apply && !edit.dirty && !edit.localOnly) return;
-    if (automatic && (dialog || autosaveBlocked.current || !edit.dirty)) return;
+    if (reason !== 'manual' && (dialog || autosaveBlocked.current || !edit.dirty)) return;
+    const live = reason === 'booth' || (reason === 'interval' && Boolean(edit.liveDirty));
     const target = apply ? 'activity' : mode;
     const targetScope = cloudScopes[target];
     if (!targetScope) return;
@@ -393,7 +464,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       id = applicationAttempt.current.id;
     }
     saveInFlight.current = true;
-    setBusy(true);
+    if (live) setSyncing(true); else setBusy(true);
     setError('');
     try {
       const saved = await saveCloudMapDraft(client, targetScope, {
@@ -401,16 +472,30 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         imageHash: apply ? undefined : edit.imageHash,
       });
       if (apply) applicationAttempt.current = undefined;
+      failedLiveFile.current = undefined;
       setDrafts(current => current && { ...current, [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id)] });
-      setMode(target);
-      setEdit(editSaved({ ...saved, image: saved.image ?? edit.image }));
-      if (!automatic) notify(apply ? `已套用到「${eventName}」，可以单独调整和发布这场活动的地图。` : `版本 ${saved.revision} 已保存到云端。`);
+      if (apply) {
+        setMode(target);
+        setEdit(editSaved({ ...saved, image: saved.image ?? edit.image }));
+      } else {
+        setEdit(current => {
+          if (current?.id !== edit.id || current.revision !== edit.revision) return current;
+          const changed = current.file !== edit.file || current.location !== edit.location || current.imageHash !== edit.imageHash;
+          return { ...current, revision: saved.revision, savedAt: saved.savedAt, localOnly: undefined,
+            image: current.image ?? saved.image, imageHash: current.imageHash === edit.imageHash ? saved.imageHash : current.imageHash,
+            dirty: changed, liveDirty: changed && current.liveDirty };
+        });
+      }
+      if (reason === 'manual') notify(apply ? `已套用到「${eventName}」，可以单独调整和发布这场活动的地图。` : `版本 ${saved.revision} 已保存到云端。`);
     } catch (cause) {
       if (cause instanceof CloudMapDraftConflict) autosaveBlocked.current = true;
+      if (live) failedLiveFile.current = edit.file;
       setError(cause instanceof Error ? cause.message : '草稿暂时无法保存到云端，编辑内容仍在当前页面。');
-    } finally { saveInFlight.current = false; setBusy(false); }
+    } finally {
+      saveInFlight.current = false;
+      if (live) setSyncing(false); else setBusy(false);
+    }
   }
-  saveOnTimer.current = () => { void persist(false, true); };
 
   const saved = drafts?.[mode].find(draft => draft.id === edit?.id);
   const cloudVenue = edit?.location && venues?.some(venue => venue.id === edit.location?.venueId);
@@ -444,7 +529,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
 
   async function showVersions() {
     const selectedScope = cloudScopes[mode];
-    if (!saved || busy || editingCell || !selectedScope) return;
+    if (!saved || busy || syncing || editingCell || !selectedScope) return;
     versionRequest.current?.abort();
     const request = new AbortController();
     versionRequest.current = request;
@@ -465,6 +550,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
 
   function restoreVersion(version: Draft) {
     if (!edit || locked || version.id !== edit.id || (Boolean(version.localOnly) === Boolean(edit.localOnly) && version.revision >= edit.revision)) return;
+    resetHistory();
     setEdit({ ...edit, file: version.file, location: version.location, image: version.image, imageHash: version.imageHash, dirty: true });
     setLocation(version.location ?? null);
     setDialog(null);
@@ -479,6 +565,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }
 
   function retryCloudRead() {
+    resetHistory();
     setEdit(null);
     setLoadWarning('');
     setError('');
@@ -509,8 +596,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         const entry = switchableTemplates?.find(row => row.id === id);
         if (entry) { setMode(entry.target); openDraft(entry.draft); }
       }}
-      canRename={Boolean(edit && !busy && !editingCell)} onRenameTemplate={name => {
-        if (edit && !busy && !editingCell && name.trim() && name.trim() !== edit.file.name) {
+      canRename={Boolean(edit && !busy && !syncing && !editingCell)} onRenameTemplate={name => {
+        if (edit && !busy && !syncing && !editingCell && name.trim() && name.trim() !== edit.file.name) {
           setEdit({ ...edit, file: { ...edit.file, name: name.trim() }, dirty: true });
         }
       }}
@@ -531,9 +618,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         openDraft(saved);
         if (!saved) setLocation(previousLocation);
       } : undefined}
-      canSave={Boolean(drafts && edit && !busy && !editingCell && (dirty || edit.localOnly))} canPublish={canPublish || isPublished}
-      publishHint={publishHint} publishLabel={isPublished ? '现场演练' : undefined} navigationLocked={locked} busy={busy}
-      savedLabel={edit ? (busy && saveInFlight.current ? '保存中…' : dirty ? '未保存' : edit.localOnly ? '待同步' : `已保存 · 版本 ${edit.revision}`) : undefined}
+      canSave={Boolean(drafts && edit && !busy && !syncing && !editingCell && (dirty || edit.localOnly))} canPublish={canPublish || isPublished}
+      publishHint={publishHint} publishLabel={isPublished ? '现场演练' : undefined} navigationLocked={locked} busy={busy || syncing}
+      savedLabel={edit ? (saveInFlight.current ? '保存中…' : dirty ? '未保存' : edit.localOnly ? '待同步' : `已保存 · 版本 ${edit.revision}`) : undefined}
       notice={notice} noticeId={noticeId} error={error} members={members}
       zoom={{ percent: Math.round(zoom * 100), onIn: () => setZoom(value => Math.min(4, Math.round((value + .25) * 100) / 100)),
         onOut: () => setZoom(value => Math.max(.25, Math.round((value - .25) * 100) / 100)), onFit: fitCanvas }}
@@ -573,20 +660,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
           <button type="button" className="primary" disabled={!canPublish} onClick={() => void publish()}>{busy ? '正在发布…' : '确认发布'}</button>
         </WorkspaceDialog>}
       </>}>
-      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy} workspace tool={tool} onToolChange={setTool} zoom={zoom} fitKey={fitKey}
+      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy} workspace tool={tool} onToolChange={setTool} zoom={zoom} onZoomChange={setZoom} fitKey={fitKey} historyRevision={historyRevision}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
-          <button type="button" className="secondary" disabled={busy || editingCell} onClick={() => {
+          <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {
             setCreateLocation(location); setError(''); setDialog('location');
           }}>设置会场与展厅</button>
-          <button type="button" className="secondary" disabled={busy || editingCell} onClick={() => chooseImage('replace')}>{edit.image ? '更换底图' : '上传底图'}</button>
+          <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => chooseImage('replace')}>{edit.image ? '更换底图' : '上传底图'}</button>
           {edit.image && background && <label>底图透明度 <output>{Math.round(background.opacity * 100)}%</output>
             <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={busy || editingCell} onChange={event => {
               setEdit({ ...edit, file: { ...edit.file, background: { ...background, opacity: Number(event.currentTarget.value) / 100 } }, dirty: true });
             }} />
           </label>}
         </div>}
-        onChange={file => setEdit(current => current && { ...current, file, dirty: true })} onCellEditChange={setEditingCell} /> :
+        onChange={changeEditorFile} onCellEditChange={setEditingCell} /> :
         <div className="map-workspace-empty">
           <MapPlus size={28} /><h1>地图模板编辑器</h1>
           <p>{drafts ? '从已保存模板开始，或选择空白底图、上传图片来制作地图。' : error || '正在读取地图草稿…'}</p>
