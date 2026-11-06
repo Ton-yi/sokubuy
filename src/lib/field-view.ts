@@ -1,5 +1,19 @@
-import { derivePurchaseResult, DomainError, latestRecords } from '../domain/index.ts';
-import type { BoothUnit, PurchaseRecord, PurchaseRequest, PurchaseTask, RecordedResult, WorkbenchState } from '../domain/index.ts';
+import { commitDemoImport, DEMO_IMPORT_FORMAT, derivePurchaseResult, DomainError, latestRecords } from '../domain/index.ts';
+import type { BoothUnit, EventMapSnapshot, PurchaseRecord, PurchaseRequest, PurchaseTask, RecordedResult, WorkbenchState } from '../domain/index.ts';
+
+export function createFieldRehearsal(map: EventMapSnapshot): WorkbenchState {
+  return { schemaVersion: 1, revision: 0, eventId: map.eventId, map, requests: [], tasks: [], records: [], settlements: [], operations: [] };
+}
+
+/** Exercise the same booth matching path as a hand-authored rehearsal import. */
+export function addFieldRehearsalRequest(state: WorkbenchState, boothCode: string, createdAt: string): WorkbenchState {
+  return commitDemoImport(state, JSON.stringify({
+    format: DEMO_IMPORT_FORMAT,
+    eventMapId: state.map.id,
+    hallId: state.map.hallId,
+    rows: [{ ref: `rehearsal:${boothCode}`, boothCode, itemName: `演练商品 · ${boothCode}`, quantityRequested: 2, maxUnitPriceJpy: 1500 }],
+  }), state.revision, createdAt);
+}
 
 export interface FieldBooth {
   code: string;

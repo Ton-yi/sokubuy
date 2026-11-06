@@ -7,6 +7,7 @@ import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type
 import { canClearRejectedEventAttempt, clearEventAttempt, readEventAttempt, saveEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
 import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
+import type { EventMapLocation } from '../lib/event-maps.ts';
 import EventMembers from './EventMembers.tsx';
 import EventMaps from './EventMaps.tsx';
 import TeamVenueWorkspace from './TeamVenueWorkspace.tsx';
@@ -38,7 +39,10 @@ function clearAuthReturn() {
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
-export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange }: { renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void }) {
+export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange, onEventField }: {
+  renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void;
+  onEventField: (location: EventMapLocation) => void;
+}) {
   const [authReturn] = useState(readAuthReturn);
   const pendingAuthReturn = useRef(authReturn.present);
   const [client] = useState(getSupabaseClient);
@@ -82,6 +86,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const mapEditorOpen = useRef(false);
   const mapEditorLocked = useRef(false);
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
+  const [lastPublished, setLastPublished] = useState<{ eventId: string; mapId: string }>();
   const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
   const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
   const onMapEditorLock = useCallback((locked: boolean) => {
@@ -602,8 +607,11 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
       <TeamVenueWorkspace key={`${user.id}:${selectedTeam.id}`} client={client} team={selectedTeam} activity={selectedEvent}
         scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
+        publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
+        onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
         onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />
-      {selectedEvent && <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} />}
+      {selectedEvent && <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
+        publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
       {selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     </>}
     <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
-import { loadEventBooths, loadEventMaps } from '../src/lib/event-maps.ts';
+import { generateBoothUnits } from '../src/domain/booths.ts';
+import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
+import { eventFieldHash, eventFieldLocation, loadEventBooths, loadEventFieldMap, loadEventMaps, publishEventMap } from '../src/lib/event-maps.ts';
 
 function reply(rows: unknown[], total: number) {
   return Response.json(rows, { headers: { 'content-range': `*/${total}` } });
@@ -48,4 +50,64 @@ test('a changing authorized row count discards the partial map response', async 
   const client = clientWith(async input => new URL(String(input)).searchParams.get('offset') === '0'
     ? reply([{ id: 'one', name: '地图' }], 2) : reply([], 0));
   await assert.rejects(loadEventMaps(client, 'team', 'event', new AbortController().signal), /地图清单有变化/);
+});
+
+const scope = { teamId: '00000000-0000-4000-8000-000000000001', eventId: '00000000-0000-4000-8000-000000000002', mapId: '00000000-0000-4000-8000-000000000003' };
+const operationId = '00000000-0000-4000-8000-000000000004';
+const path = `${scope.teamId}/${scope.eventId}/${operationId}`;
+const file: MapTemplateFile = {
+  format: MAP_TEMPLATE_FILE_FORMAT, name: '东厅地图', numbering: { format: 'hyphenated', numberWidth: 2 },
+  background: { name: '会场.png', width: 800, height: 400, opacity: .75 },
+  cells: [{ id: 'cell', prefix: 'A', number: 1, split: 'double', splitDirection: 'diagonal', splitReversed: true,
+    geometry: { x: .1, y: .2, width: .4, height: .6 } }],
+};
+
+test('a duplicate private upload can resume the same publication request', async () => {
+  const requests: string[] = [];
+  const client = clientWith(async (input, init) => {
+    const url = new URL(String(input));
+    requests.push(url.pathname);
+    if (url.pathname.startsWith('/storage/v1/')) {
+      assert.equal(init?.method, 'POST');
+      return Response.json({ statusCode: '409', error: 'Duplicate', message: 'The resource already exists' }, { status: 409 });
+    }
+    const payload = JSON.parse(String(init?.body));
+    assert.equal(payload.p_operation_id, operationId);
+    assert.deepEqual(payload.p_background, { ...file.background, path });
+    assert.deepEqual(payload.p_cells, file.cells);
+    return Response.json({ id: scope.mapId, hall_id: 'hall', booth_count: 2, revision: '1' });
+  });
+  const published = await publishEventMap(client, { ...scope, operationId, file, location: { venueId: 'venue', hallId: 'hall', hallName: '东厅' },
+    image: { name: '会场.png', width: 800, height: 400, blob: new Blob(['image'], { type: 'image/png' }) } });
+  assert.equal(published.id, scope.mapId);
+  assert.deepEqual(requests, [`/storage/v1/object/stallrun-event-maps/${path}`, '/rest/v1/rpc/publish_event_map']);
+});
+
+test('field reads a private image and the exact stored booth IDs and reversed geometry for the requested activity', async () => {
+  assert.deepEqual(eventFieldLocation(eventFieldHash(scope)), scope);
+  const geometry = file.cells[0].geometry;
+  const client = clientWith(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.startsWith('/storage/v1/')) {
+      assert.equal(url.pathname, `/storage/v1/object/stallrun-event-maps/${path}`);
+      assert.equal(init?.cache, 'no-store');
+      return new Response('test image', { headers: { 'Content-Type': 'image/png' } });
+    }
+    assert.equal(url.searchParams.get('team_id'), `eq.${scope.teamId}`);
+    assert.equal(url.searchParams.get('event_id'), `eq.${scope.eventId}`);
+    if (url.pathname.endsWith('/event_maps')) {
+      assert.equal(url.searchParams.get('id'), `eq.${scope.mapId}`);
+      return Response.json([{ id: scope.mapId, hall_id: 'hall', name: file.name, created_at: '2026-11-06T01:00:00+00:00',
+        template_version_id: 'version', template: { template_id: 'template' }, event: { name: '测试活动' }, hall: { name: '东厅' },
+        schema_version: 1, rules: file.numbering, units: generateBoothUnits(file.cells, file.numbering), background: { ...file.background, path } }]);
+    }
+    assert.equal(url.searchParams.get('event_map_id'), `eq.${scope.mapId}`);
+    return reply([1, 0].map((part, index) => ({ id: `cloud-${part}`, code: index === 0 ? 'A-01a' : 'A-01b',
+      geometry: { ...geometry, diagonal: { direction: 'diagonal', part } } })), 2);
+  });
+  const result = await loadEventFieldMap(client, scope, new AbortController().signal);
+  assert.deepEqual(result.map.units.map(unit => [unit.id, unit.code, unit.hitArea.diagonal?.part]),
+    [['cloud-1', 'A-01a', 1], ['cloud-0', 'A-01b', 0]]);
+  assert.deepEqual(result.background, file.background);
+  assert.equal(await result.image?.text(), 'test image');
 });

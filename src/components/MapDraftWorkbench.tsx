@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { loadTemplateHalls, type HallRow } from '../lib/event-maps.ts';
+import { eventFieldHash, loadTemplateHalls, publishEventMap, type HallRow } from '../lib/event-maps.ts';
 import type { Venue } from '../lib/venues.ts';
 import { operationId } from '../lib/id.ts';
-import { readMapDrafts, saveMapDraft, type MapDraft } from '../lib/map-drafts.ts';
+import { readMapDrafts, reserveMapPublication, saveMapDraft, type MapDraft } from '../lib/map-drafts.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import MapTemplateEditor from './MapTemplateEditor.tsx';
 import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
@@ -23,6 +23,7 @@ type Props = {
   allowLocalVenue: boolean;
   onOpenChange: (open: boolean) => void;
   onEditLockChange?: (locked: boolean) => void;
+  onPublish: (eventId: string, mapId: string) => void;
 };
 
 function editSaved(draft: MapDraft | undefined): Edit | null {
@@ -35,7 +36,7 @@ function newEdit(file: MapTemplateFile, location?: TemplateLocation, image?: Tem
   return { id: operationId(), file, revision: 0, location, image, dirty: false };
 }
 
-export default function MapDraftWorkbench({ scope, eventId, eventName, client, teamId, venues, allowLocalVenue, onOpenChange, onEditLockChange }: Props) {
+export default function MapDraftWorkbench({ scope, eventId, eventName, client, teamId, venues, allowLocalVenue, onOpenChange, onEditLockChange, onPublish }: Props) {
   const [opened, setOpened] = useState(false);
   const [mode, setMode] = useState<Target>('template');
   const [drafts, setDrafts] = useState<Drafts | null>(null);
@@ -47,6 +48,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [published, setPublished] = useState<{ draftId: string; revision: number; mapId: string }>();
+  const publishInFlight = useRef(false);
   const templateInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const includeImage = useRef(false);
@@ -103,6 +108,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }, [locked, onEditLockChange]);
 
   function openDraft(draft: MapDraft | undefined) {
+    setPublishOpen(false);
     setEdit(editSaved(draft));
     setLocation(draft?.location ?? null);
     setError('');
@@ -115,6 +121,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     const draft = drafts[next][0];
     if (draft) openDraft(draft);
     else {
+      setPublishOpen(false);
       setEdit(null);
       setError('');
       setNotice('');
@@ -124,7 +131,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   function chooseLocation(next: TemplateLocation | null) {
     setLocation(next);
     if (!edit || next?.hallId === edit.location?.hallId) return;
+    if (!edit.location && next) {
+      setEdit({ ...edit, location: next, dirty: true });
+      setPublishOpen(false);
+      return;
+    }
     setEdit(editSaved(drafts?.[mode].find(draft => draft.location?.hallId === next?.hallId)));
+    setPublishOpen(false);
     setError('');
     setNotice('');
   }
@@ -138,6 +151,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     setNotice('');
     try {
       const imported = await readTemplateImport(file, includeImage.current);
+      setPublishOpen(false);
       setEdit({ ...newEdit(imported.template, location ?? undefined, imported.image), dirty: true });
       setNotice(imported.image ? '已导入模板和底图，可核对图上的摊位。' : '已导入模板，可继续编辑或选择底图。');
     } catch (cause) { setError(cause instanceof Error ? cause.message : '模板暂时无法导入。'); }
@@ -197,6 +211,33 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }
 
   const saved = drafts?.[mode].find(draft => draft.id === edit?.id);
+  const cloudVenue = edit?.location && venues?.some(venue => venue.id === edit.location?.venueId);
+  const isPublished = !dirty && published?.draftId === edit?.id && published?.revision === edit?.revision;
+  const canPublish = Boolean(!locked && saved && edit?.file.cells.length && cloudVenue && client && teamId && activityScope && eventId);
+
+  async function publish() {
+    if (!canPublish || !edit?.location || !activityScope || !eventId || !teamId || !client || publishInFlight.current) return;
+    publishInFlight.current = true;
+    setBusy(true);
+    setPublishing(true);
+    setError('');
+    setNotice('');
+    try {
+      const operationId = await reserveMapPublication(activityScope, edit.id, edit.revision);
+      const result = await publishEventMap(client, { teamId, eventId, operationId, location: edit.location, file: edit.file, image: edit.image });
+      setPublished({ draftId: edit.id, revision: edit.revision, mapId: result.id });
+      setPublishOpen(false);
+      setNotice(`已发布「${edit.location.hallName}」的地图，共 ${result.booth_count} 个摊位。`);
+      onPublish(eventId, result.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '发布结果暂未确认。请重试发布同一份草稿。');
+    } finally {
+      publishInFlight.current = false;
+      setPublishing(false);
+      setBusy(false);
+    }
+  }
+
   const canImport = mode === 'activity' || Boolean(location);
   const background = edit?.file.background;
   const previewUrl = imageBlob && imagePreview?.blob === imageBlob ? imagePreview.url : undefined;
@@ -259,6 +300,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
               if (!saved) setLocation(location);
             }}>放弃未保存修改</button>}
           </div>
+          {mode === 'activity' && eventId && teamId && <div className="map-publication">
+            {isPublished && published ? <a className="primary" href={eventFieldHash({ teamId, eventId, mapId: published.mapId })}>进入现场演练</a> : <>
+              <button type="button" className="secondary" aria-expanded={publishOpen} disabled={!canPublish}
+                onClick={() => setPublishOpen(value => !value)}>发布活动地图</button>
+              {!canPublish && !publishing && <p className="event-map-note">{!cloudVenue ? '请选择团队的云端会场及其展厅。' : '请至少添加一个摊位并保存活动草稿。'}</p>}
+              {publishOpen && <div>
+                <p>将「{edit.location?.hallName}」发布到「{eventName}」。每场活动的每个展厅可发布一份固定快照。{edit.image ? '底图会一并发布。' : '这份快照只有摊位编辑层。'}</p>
+                <div className="map-draft-actions">
+                  <button type="button" className="primary" disabled={!canPublish} onClick={() => void publish()}>{publishing ? '正在发布…' : '确认发布'}</button>
+                  <button type="button" className="text-button" disabled={publishing} onClick={() => setPublishOpen(false)}>收起</button>
+                </div>
+              </div>}
+            </>}
+          </div>}
         </> : <p className="event-map-note">{mode === 'template' ? '选定展厅后，可新建模板或导入已有文件。' : '导入模板或从模板制作页套用。'}</p>}
       </>}
       {opened && !drafts && !error && <p className="environment-loading" role="status">正在读取地图草稿…</p>}

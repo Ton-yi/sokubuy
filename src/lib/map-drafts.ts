@@ -1,13 +1,14 @@
 import Dexie, { type Table } from 'dexie';
 import { parseMapTemplateFile, serializeMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { TemplateImage } from './map-template-package.ts';
+import { operationId } from './id.ts';
 
 type DraftDetails = {
   location?: { venueId: string; venueName: string; hallId: string; hallName: string };
   image?: TemplateImage;
 };
-type StoredDraft = DraftDetails & { scope: string; id: string; revision: number; content: string };
-export type MapDraft = Omit<StoredDraft, 'content'> & { file: MapTemplateFile };
+type StoredDraft = DraftDetails & { scope: string; id: string; revision: number; content: string; publicationId?: string };
+export type MapDraft = Omit<StoredDraft, 'content' | 'publicationId'> & { file: MapTemplateFile };
 
 const db = new Dexie('stallrun-map-drafts');
 db.version(1).stores({ drafts: '[scope+id],scope' });
@@ -27,4 +28,15 @@ export async function saveMapDraft(scope: string, id: string, revision: number, 
     await drafts.put({ ...next, content });
   });
   return { ...next, file };
+}
+
+export function reserveMapPublication(scope: string, id: string, revision: number): Promise<string> {
+  return db.transaction('rw', drafts, async () => {
+    const draft = await drafts.get([scope, id]);
+    if (!draft || draft.revision !== revision) throw new Error('草稿已在另一页面更新，请重新打开后再发布。');
+    if (draft.publicationId) return draft.publicationId;
+    const publicationId = operationId();
+    await drafts.put({ ...draft, publicationId });
+    return publicationId;
+  });
 }

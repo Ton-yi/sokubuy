@@ -10,3 +10,6 @@
 .map-draft-background .secondary { min-height: 44px; }
 .map-draft-background label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .map-draft-background input[type="range"] { min-height: 44px; max-width: 100%; accent-color: #234a3f; }
+.map-publication { display: grid; justify-items: start; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.map-publication > div { padding: 12px 16px; border-radius: 8px; background: #f3f7ee; font-size: 13px; }
+.map-publication > div .map-draft-actions { margin-bottom: 0; }

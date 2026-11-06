@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { MapPin, RefreshCw } from 'lucide-react';
+import { MapPin, RefreshCw, Smartphone } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint } from '../domain/booths.ts';
-import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
+import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import './event-maps.css';
 
 interface Props {
@@ -53,7 +53,9 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   </>;
 }
 
-export default function EventMaps({ client, teamId, eventId }: Props) {
+export default function EventMaps({ client, teamId, eventId, publishedMapId, disabled, onEventField }: Props & {
+  publishedMapId?: string; disabled: boolean; onEventField: (location: EventMapLocation) => void;
+}) {
   const [maps, setMaps] = useState<ReadState<EventMapRow>>({ status: 'loading' });
   const [selectedId, setSelectedId] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -61,13 +63,14 @@ export default function EventMaps({ client, teamId, eventId }: Props) {
   useEffect(() => {
     const request = new AbortController();
     setMaps({ status: 'loading' });
+    if (publishedMapId) setSelectedId(publishedMapId);
     void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
       if (!request.signal.aborted) setMaps({ status: 'ready', rows });
     }).catch(() => {
       if (!request.signal.aborted) setMaps({ status: 'error' });
     });
     return () => request.abort();
-  }, [client, teamId, eventId, refresh]);
+  }, [client, teamId, eventId, refresh, publishedMapId]);
 
   const selected = maps.status === 'ready' ? maps.rows.find(map => map.id === selectedId) ?? maps.rows[0] : undefined;
   return <section className="panel event-maps" aria-label="活动地图">
@@ -91,9 +94,14 @@ export default function EventMaps({ client, teamId, eventId }: Props) {
         <div><dt>展厅</dt><dd>{selected.hall?.name ?? '暂不可读'}</dd></div>
         <div><dt>来源模板版本</dt><dd>{selected.template ? `v${selected.template.version}` : '暂不可读'}</dd></div>
       </dl>
+      <div className="map-draft-actions">
+        <button type="button" className="primary" disabled={disabled} onClick={() => onEventField({ teamId, eventId, mapId: selected.id })}>
+          <Smartphone size={16} />进入现场演练
+        </button>
+      </div>
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>这场活动暂无已发布地图</h3><p>活动关联地图后，可在这里按展厅查看对应版本和摊位。</p>
+      <MapPin size={22} /><h3>这场活动暂无已发布地图</h3><p>在「地图模板与活动草稿」中发布本场活动草稿后，可以在这里按展厅查看并进入现场演练。</p>
     </div>)}
   </section>;
 }

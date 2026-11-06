@@ -1,12 +1,12 @@
 # 数据库基线与服务契约
 
-本地代码／契约基线：v0.1.7 · 已部署托管数据库：v0.1.3 加活动工作区与成员协作增量 · 文档更新：2026-11-05（日本时间）。
+代码／契约基线 v0.1.14。托管数据库已部署团队引导、活动工作区、成员协作、会场管理与活动地图发布。更新于 2026-11-06（日本时间）。
 
 **v0.1.3 基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。v0.1.5 的可空实际单价只修改本地基线、演练和规划契约，尚未向远端执行增量迁移。云端购买入口实现前须审查并部署兼容迁移，不能对已有库重放 schema.sql。**
 
 v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有创建回执。v0.1.7 部署 `database/members.sql` 的活动成员与邀请命令，并在接受邀请等待队友写入后再次核对截止时间。两个增量都没有修改采购价格字段。
 
-邮箱回调已配置并重载核对；真实账号邮件／会话端到端验收待完成。数据库角色模拟与回滚检查已通过，地图、购买、同步 API 和外部主系统仍待实现。
+公开测试站已启用 Google 登录。地图发布和私有底图读取已通过本地与托管事务核验，真实登录会话的图片上传仍待验收。采购云端写入、同步 API 和外部主系统联动仍待开发。
 
 本项目的主系统是未来由用户提供的另一套软件。当前独立建立数据模型与运行环境；现有文件没有任何主系统地址、凭据或表依赖。
 
@@ -18,17 +18,21 @@ v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有
 | `database/bootstrap.sql` | 创建团队与首场活动的受控 RPC、私有幂等回执 | 已部署至 staging；独立于七条规划 HTTP 路径 |
 | `database/workspace.sql` | 已有团队创建活动的独立受控 RPC 与私有幂等回执 | v0.1.6 已部署；只允许 active owner/admin，原子建立活动及本人 lead |
 | `database/members.sql` | 活动名册、邀请创建／接受／撤销、活动成员角色与状态；私有邀请及命令回执 | v0.1.7 已部署；最终接受函数含截止时间复查 |
+| `database/venues.sql` | 会场资料和按活动权限读取会场履历 | 已部署至 staging |
+| `database/event-maps.sql` | 活动地图发布 RPC、私有底图和活动范围内的快照权限 | 已部署至 staging，依赖 members.sql 和 venues.sql |
 | `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.7-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
 | `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
 | `scripts/check-workspace.mjs` / `database/verify-workspace.sql` | 新增活动的本地检查／托管事务回滚核验 | 35 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
 | `scripts/check-members.mjs` / `database/verify-members.sql` | 活动成员的本地检查／托管事务回滚核验 | 81 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
+| `scripts/check-event-maps.mjs` / `database/verify-event-maps.sql` | 地图发布、摊位命中区域、权限和幂等核验 | 本地通过，含八种双格的 SQL 与 TypeScript 一致性验证。托管核验通过，临时数据已回滚 |
 | `src/domain/*` | 当前浏览器演练的纯 TypeScript 业务规则 | 本地可用；不等于服务端鉴权或并发事务 |
 
 运行本地数据库检查：
 
 ```sh
 npm run test:schema
+npm run test:event-maps
 ```
 
 本地测试专用的 `auth.users`、`auth.uid()` 和角色替身只在检查脚本中创建。staging 基线使用 Supabase 提供的真实对象；不能把本地替身复制到线上。托管数据库角色验证在事务内临时建立测试用户与业务记录并模拟 authenticated 角色，结束后回滚，不创建真实登录会话。
@@ -49,6 +53,8 @@ npm run test:schema
 | 20261105042610 | stallrun_team_event_workspace_v016 |
 | 20261105045718 | stallrun_event_members_invites_v017 |
 | 20261105050215 | stallrun_member_invitation_expiry_recheck_v017 |
+| 20261105143150 | team_venue_catalogue |
+| 20261106013755 | publish_activity_map_snapshots |
 
 这些是远端实际记录，不是本地 schema.sql 文件名，也不代表已经建立 Supabase CLI 的本地迁移目录。下一次结构改动先对齐迁移历史，再生成可审查的增量迁移，不在已有库上重复执行一次性基线。
 
@@ -63,8 +69,8 @@ v0.1.5 的可空价差异仍没有远端迁移。v0.1.6 的工作区增量通过
 | `events` | 即売会活动；团队归属；活动行上的 `last_revision` |
 | `event_members` | 可信活动成员关系；lead / runner / viewer；成员必须属于同一团队 |
 | `venues` | 会场，例如 Tokyo Big Sight |
-| `halls` | 会场下的展厅；复合外键不能跨团队挂载 |
-| `map_templates` | 展厅下可重复使用的模板身份 |
+| `halls` | 会场下的展厅。发布迁移确保同一会场内的展厅名称唯一 |
+| `map_templates` | 展厅下可重复使用的模板身份。活动草稿发布时建立仅该活动可读的模板身份 |
 | `template_versions` | 草稿与已发布版本；BoothCell、生成的 BoothUnit、编号规则和底图 JSON |
 | `event_maps` | 某个活动使用的已发布模板完整快照；创建后不能改写 |
 | `event_booths` | 活动实际匹配和点击的 BoothUnit；必须精确对应已发布快照 |
@@ -89,9 +95,15 @@ BoothCell 是编辑器格子，可是单格或 a/b 双格；BoothUnit 是订单�
 
 地图与其全部摊位单元必须在一个事务内创建：延迟到提交的约束检查单元总数，缺少任何单元就回滚。因此模板以后变化、应用重新加载、后续服务更新，都不会静默改变已经创建的活动地图。已创建的地图和摊位行不能更新或删除。
 
-坐标是归一化矩形：x、y 非负，width、height 为正且在画布范围内。应用层使用半开区间做点击判定，保证 a/b 分界只命中一个单元。模板发布前的前缀合法性、编号规范化、格子不重叠、生成单元不重复，仍由 `src/domain/booths.ts` 和未来服务端发布命令校验；SQL 不能仅靠一个 content_hash 字段替代这些规则。
+格子是归一化矩形，摊位点击区域可以是矩形或带斜线方向和分片标记的三角形。现场使用已存储的摊位编号和点击区域，沿用半开区间规则处理边界。发布命令在 SQL 端校验前缀、编号、重复与重叠，并根据格子和编号规则生成摊位。SHA-256 由数据库从快照生成。
 
-内容哈希字段在数据库验证为 64 位小写十六进制格式，实际 canonical JSON 编码与 SHA-256 计算属于未来可信服务端。不能把客户端传入的任意哈希当作内容已被验证。
+### 发布 RPC
+
+`publish_event_map` 接收团队、活动、操作 ID、会场与展厅、地图名称、格子、编号规则和底图元数据。活动处于 draft、prepared 或 active 时，活跃的团队拥有者、管理员和活动领队可以发布。每场活动的每个展厅可发布一份快照。同一会场、同名展厅会复用云端展厅 ID，其他活动仍各有自己的地图和摊位 ID。活动发布后会出现在会场履历中。
+
+客户端提交 1 至 5000 个格子，格子 JSON 最多 2 MiB。数据库在一个事务内生成并写入版本、地图、全部摊位、活动变更和回执。响应返回 `id`、`hall_id`、`booth_count` 及十进制字符串 `revision`。同一活动的相同操作 ID、操作者和内容可重放原响应，重试时仍会核对权限。会场不可用或底图未上传时返回 `23503`，展厅已有活动地图时返回 `23505`，输入或重放参数无效时返回 `22023`，权限或活动状态不符时返回 `42501`。
+
+地图快照保存 `schemaVersion`、`cells`、`units`、`rules`、`background`。底图文件先通过私有 `stallrun-event-maps` 存储桶上传，接受 PNG、JPEG 或 WebP，最多 8 MiB。数据库核对 `teamId/eventId/operationId` 路径、上传者、文件大小和 MIME 类型。只有活动管理者可以上传。发布前由上传者在仍有管理权限时核对，发布后由有权查看活动的成员读取。无底图文件时可以保留画布宽高，现场仍能读取摊位编辑层。
 
 ## 4. 原始需求、现场结果和结算
 
@@ -170,7 +182,7 @@ SQL 在最终确认时进一步要求每条原始需求都有当前有效购买�
 
 ## 6. 命令事务：幂等、CAS 与提交游标
 
-后续影响活动业务数据的服务器写入必须遵守同一个事务协议。它是服务端实现的验收标准；当前已部署的团队引导 RPC 使用独立私有回执，尚未部署地图、导入、领取、购买和结算的通用命令处理服务。不能把 bootstrap_receipts 与下述活动级 operation_receipts 混用。
+活动地图发布 RPC 使用下述活动级事务协议。团队引导 RPC 使用独立的私有回执。导入、领取、购买和结算的命令处理仍待实现。
 
 1. 验证会话并得到可信 user ID，开启短事务。
 2. 锁定 `events(team_id,id)` 行，事务结束前持有锁；以固定顺序检查并锁定需要的成员关系。
@@ -238,7 +250,7 @@ v0.1.2 实际运行结果为 **50 项检查通过**。覆盖 RLS 开启、无 SE
 
 v0.1.3 后续已将基线和团队引导部署至托管 PostgreSQL 17，并在事务内模拟认证角色验证原子创建、相同请求重放、改负载拒绝、跨账号隔离、成员撤销和直接写表拒绝，最终回滚测试数据。2026-11-05 重新核对 18 张 public 表均启用 RLS、团队引导 RPC 的执行授权和远端迁移记录；邮箱回调也已保存并重载核对。
 
-仍未验收或实现：真实 Supabase Auth 邮件／会话端到端流程、两个数据库会话的并发测试、负载测试、服务端完整权限矩阵、七条 HTTP 路径、文件导入 API、自动同步、私有资产流程和外部主系统联动。真实 PostgreSQL 上的模拟角色测试仍不能代替这些集成测试。
+地图发布的本地及托管事务检查覆盖原样重试、同展厅冲突、跨活动隔离、会场履历和底图访问权限。真实会话的文件上传和两个连接同时发布仍待验收。需求文件导入、七条规划 HTTP 路径、自动同步和外部主系统联动待实现。
 
 后续增量结构或授权变更先复核 [Supabase changelog](https://supabase.com/changelog) 与 [Data API 安全说明](https://supabase.com/docs/guides/api/securing-your-api)，核实 private 不在 exposed schemas，运行目标环境安全顾问与授权测试，再按已观测的远端历史对齐并生成正式迁移。迁移版本只引用实际查询结果。
 

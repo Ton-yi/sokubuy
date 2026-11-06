@@ -12,6 +12,7 @@ interface Props {
   onRetry: () => void;
   onCreate: (input: VenueInput) => Promise<Venue>;
   loadHistory: (id: string, signal: AbortSignal) => Promise<VenueHistoryEvent[]>;
+  historyRevision?: string;
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
   onOpenChange: (open: boolean) => void;
@@ -24,7 +25,7 @@ const eventLabels: Record<string, string> = {
 };
 const eventDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' });
 
-function VenueHistory({ venueId, loadHistory }: Pick<Props, 'loadHistory'> & { venueId: string }) {
+function VenueHistory({ venueId, loadHistory, historyRevision }: Pick<Props, 'loadHistory' | 'historyRevision'> & { venueId: string }) {
   const [history, setHistory] = useState<History>({ status: 'loading' });
   const [refresh, setRefresh] = useState(0);
 
@@ -36,7 +37,7 @@ function VenueHistory({ venueId, loadHistory }: Pick<Props, 'loadHistory'> & { v
       if (!request.signal.aborted) setHistory({ status: 'error' });
     });
     return () => request.abort();
-  }, [loadHistory, refresh, venueId]);
+  }, [loadHistory, refresh, venueId, historyRevision]);
 
   return <div className="venue-history">
     <h3>活动履历</h3>
@@ -57,7 +58,7 @@ function VenueHistory({ venueId, loadHistory }: Pick<Props, 'loadHistory'> & { v
   </div>;
 }
 
-export default function VenueManagement({ teamName, canCreate, venues, loadError, onRetry, onCreate, loadHistory, disabled, onBusyChange, onOpenChange }: Props) {
+export default function VenueManagement({ teamName, canCreate, venues, loadError, onRetry, onCreate, loadHistory, historyRevision, disabled, onBusyChange, onOpenChange }: Props) {
   const formId = useId();
   const headingId = useId();
   const [selectedId, setSelectedId] = useState('');
@@ -163,7 +164,7 @@ export default function VenueManagement({ teamName, canCreate, venues, loadError
             <dt>简介</dt><dd className="venue-description">{selected.description ?? '未填写'}</dd>
           </dl>
         </div>
-        <VenueHistory key={selected.id} venueId={selected.id} loadHistory={loadHistory} />
+        <VenueHistory key={selected.id} venueId={selected.id} loadHistory={loadHistory} historyRevision={historyRevision} />
       </div>
     </> : !loadError && (venues ? <div className="venue-empty">
       <p>这个团队还没有会场。</p>

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDemoState, DEMO_ACTORS } from '../src/data/demo.ts';
-import { applyCommand, createPurchaseRecord } from '../src/domain/index.ts';
+import { createDemoState, DEMO_ACTORS, DEMO_TEMPLATE } from '../src/data/demo.ts';
+import { applyCommand, createEventMapSnapshot, createPurchaseRecord, hitTestBooth, publishTemplate } from '../src/domain/index.ts';
 import { commitDemoImport } from '../src/domain/demo-import.ts';
-import { buildFieldBooths, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../src/lib/field-view.ts';
+import { addFieldRehearsalRequest, buildFieldBooths, createFieldRehearsal, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../src/lib/field-view.ts';
 import type { FieldDraft } from '../src/lib/field-view.ts';
 import type { WorkbenchState } from '../src/domain/types.ts';
 
@@ -84,6 +84,30 @@ test('same booth codes in another map, hall or event never join the current boot
   const booths = buildFieldBooths(scoped, 'all', '');
   assert.equal(booths.reduce((sum, booth) => sum + booth.requests.length, 0), state.requests.length);
   assert.equal(booths.reduce((sum, booth) => sum + booth.tasks.length, 0), state.tasks.length);
+});
+
+test('published diagonal booth clicks attach separate idempotent rehearsal requests and results to one snapshot', () => {
+  const template = publishTemplate({ ...DEMO_TEMPLATE, cells: [{ id: 'split', prefix: 'A', number: 1, split: 'double',
+    splitDirection: 'diagonal', splitReversed: true, geometry: { x: .1, y: .2, width: .6, height: .4 } }] },
+    { versionId: 'published-v1', publishedAt: NOW });
+  const map = createEventMapSnapshot(template, { id: 'published-east', eventId: 'event-first', createdAt: NOW });
+  const other = createFieldRehearsal(createEventMapSnapshot(template, { id: 'published-second', eventId: 'event-second', createdAt: NOW }));
+  const upper = hitTestBooth(map, { x: .55, y: .3 })!;
+  const lower = hitTestBooth(map, { x: .25, y: .5 })!;
+  assert.deepEqual([upper.code, lower.code], ['A-01a', 'A-01b']);
+  let state = addFieldRehearsalRequest(createFieldRehearsal(map), upper.code, NOW);
+  assert.equal(addFieldRehearsalRequest(state, upper.code, NOW), state);
+  state = addFieldRehearsalRequest(state, lower.code, NOW);
+  assert.deepEqual(state.requests.map(({ boothCode, eventMapId, hallId, eventId }) => [boothCode, eventMapId, hallId, eventId]),
+    [['A-01a', map.id, map.hallId, map.eventId], ['A-01b', map.id, map.hallId, map.eventId]]);
+  const taskId = state.tasks[0].id;
+  const actor = { ...DEMO_ACTORS.runner, eventId: map.eventId };
+  state = applyCommand(state, { type: 'claim_task', taskId, online: true, opId: 'claim', expectedVersion: state.revision }, actor).state;
+  state = applyCommand(state, { type: 'record_purchase', taskId, recordId: 'purchase', quantity: 1, unitPriceJpy: 1800,
+    result: 'partial', opId: 'buy', expectedVersion: state.revision, occurredAt: NOW }, actor).state;
+  assert.deepEqual(buildFieldBooths(state, 'all', '').map(({ code, recorded }) => [code, recorded]), [['A-01a', 1], ['A-01b', 0]]);
+  assert.ok(buildFieldBooths(other, 'all', '').every(booth => booth.requests.length === 0));
+  assert.throws(() => addFieldRehearsalRequest(state, 'A-01', NOW), { code: 'IMPORT_BLOCKED' });
 });
 
 test('purchase drafts prefill the configured reference and preserve explicit unpriced and cancelled results', () => {
