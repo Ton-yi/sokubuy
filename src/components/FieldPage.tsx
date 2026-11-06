@@ -6,6 +6,8 @@ import { type Command, type PurchaseRecord, type PurchaseRequest, type Workbench
 import { commitDemo, loadDemo, saveFieldRehearsalRequest, type ActivityRehearsal } from '../lib/demo-store.ts';
 import { buildFieldBooths, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
 import { operationId } from '../lib/id.ts';
+import type { EventMapRow } from '../lib/event-maps.ts';
+import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { useSwipe } from './useSwipe.ts';
 import './field-page.css';
@@ -16,10 +18,17 @@ type DraftEntry = { value: Draft; initial: string; recordId: string | null };
 type CommandInput = Command extends infer C ? C extends Command ? Omit<C, 'opId' | 'expectedVersion'> : never : never;
 export interface FieldActivity extends ActivityRehearsal {
   eventName: string;
+  venueName?: string;
   hallName: string;
   background?: FieldMapBackground;
 }
-type Props = { onBack: () => void; activity?: FieldActivity };
+type Props = {
+  onBack: () => void;
+  activity?: FieldActivity;
+  maps?: readonly EventMapRow[];
+  onMapChange?: (id: string) => void;
+  mapListNotice?: ReactNode;
+};
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 const money = (amount: number | null) => amount === null ? '待补价' : yen.format(amount);
 const resultLabels = { not_recorded: '待记录', purchased: '全部买到', partial: '部分买到', unavailable: '无货', cancelled: '已取消' };
@@ -75,7 +84,7 @@ export default function FieldPage(props: Props) {
   return <FieldWorkbench key={scope} scope={scope} {...props} />;
 }
 
-function FieldWorkbench({ onBack, activity, scope }: Props & { scope: string }) {
+function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNotice }: Props & { scope: string }) {
   const [state, setState] = useState<WorkbenchState | null>(null);
   const [tab, setTab] = useState<Tab>('map');
   const [query, setQuery] = useState('');
@@ -179,6 +188,10 @@ function FieldWorkbench({ onBack, activity, scope }: Props & { scope: string }) 
     if (pending.current || (hasDraft && !window.confirm('还有未保存的现场输入。确定离开现场界面吗？'))) return;
     onBack();
   }
+  function changeMap(id: string) {
+    if (pending.current || (hasDraft && !window.confirm('当前地图有未保存输入，切回时会恢复。确定切换地图吗？'))) return;
+    onMapChange?.(id);
+  }
   function edit(change: Partial<Draft>) {
     if (!request || !entry) return;
     setDrafts(current => ({ ...current, [request.id]: { ...current[request.id], value: { ...current[request.id].value, ...change } } }));
@@ -254,10 +267,14 @@ function FieldWorkbench({ onBack, activity, scope }: Props & { scope: string }) 
     <div className="field-frame" inert={boothCode !== null}>
       <header className="field-topbar"><button className="field-icon-button" aria-label={activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>本机演练</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />仅此设备</span></header>
       <main className="field-main" {...viewSwipe}>
+        {activity && maps && maps.length > 1 && <div className="field-map-picker">
+          <EventMapSelector maps={maps} selectedMapId={activity.map.id} disabled={busy} onChange={changeMap} />
+        </div>}
+        {mapListNotice}
         {state ? <>
           <div className="field-progress"><span><strong>{records.size}</strong> / {state.requests.length} 项已记录</span><span aria-live="polite">{draftCount ? `${draftCount} 项输入尚未保存` : frozen ? '已结算冻结' : '实际数量与价格均可调整'}</span><div><i style={{ width: `${state.requests.length ? records.size / state.requests.length * 100 : 0}%` }} /></div></div>
           <section className="field-map-section" aria-label="活动地图" hidden={tab !== 'map'}>
-            <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? `${activity.hallName} · 已发布` : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
+            <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? [activity.venueName, activity.hallName, '已发布'].filter(Boolean).join(' · ') : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
             <div className="field-map-viewport" ref={viewport}>
               <FieldMapCanvas map={state.map} zoom={zoom} published={Boolean(activity)} background={activity?.background}
                 tone={tone} requestCount={requestCount} open={openBooth} />

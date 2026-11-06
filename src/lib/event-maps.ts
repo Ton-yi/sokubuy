@@ -7,7 +7,7 @@ import type { TemplateImage } from './map-template-package.ts';
 export type EventMapRow = {
   id: string;
   name: string;
-  hall: { name: string; venue: { name: string } | null } | null;
+  hall: { id: string; name: string; venue: { id: string; name: string } | null } | null;
   template: { version: number } | null;
 };
 
@@ -41,7 +41,7 @@ const mapReadErrors = ['地图暂时无法读取。', '地图清单有变化，�
 
 export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal): Promise<EventMapRow[]> {
   return readCloudRows((from, to) => client.from('event_maps')
-    .select('id,name,hall:halls(name,venue:venues(name)),template:template_versions(version)', { count: 'exact' })
+    .select('id,name,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
     .eq('team_id', teamId).eq('event_id', eventId)
     .order('name').order('id').range(from, to).abortSignal(signal)
     .overrideTypes<EventMapRow[], { merge: false }>(), ...mapReadErrors);
@@ -93,7 +93,7 @@ export async function publishEventMap(client: SupabaseClient, input: PublishMapI
 
 type MapDetailRow = {
   id: string; hall_id: string; name: string; created_at: string; template_version_id: string;
-  hall: { name: string } | null;
+  hall: { name: string; venue: { name: string } | null } | null;
   event: { name: string } | null;
   template: { template_id: string } | null;
   schema_version: number;
@@ -104,7 +104,7 @@ type MapDetailRow = {
 
 export async function loadEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal) {
   const result = await client.from('event_maps')
-    .select('id,hall_id,name,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,hall:halls(name),event:events(name),template:template_versions(template_id)')
+    .select('id,hall_id,name,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
     .overrideTypes<MapDetailRow, { merge: false }>();
   if (result.error) throw new Error('活动地图暂时无法读取，请重试。');
@@ -138,5 +138,5 @@ export async function loadEventFieldMap(client: SupabaseClient, { teamId, eventI
     if (result.error || !result.data) throw new Error('已发布底图暂时无法读取，请重试。');
     image = result.data;
   }
-  return { map, eventName: row.event.name, hallName: row.hall.name, background, image };
+  return { map, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, image };
 }

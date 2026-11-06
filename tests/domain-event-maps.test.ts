@@ -22,7 +22,7 @@ test('map metadata is scoped to the chosen activity and omits template contents'
     assert.equal(url.pathname, '/rest/v1/event_maps');
     assert.equal(url.searchParams.get('team_id'), 'eq.team');
     assert.equal(url.searchParams.get('event_id'), 'eq.event');
-    assert.equal(url.searchParams.get('select'), 'id,name,hall:halls(name,venue:venues(name)),template:template_versions(version)');
+    assert.equal(url.searchParams.get('select'), 'id,name,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)');
     assert.equal(init?.method, 'GET');
     return reply([], 0);
   });
@@ -98,7 +98,7 @@ test('field reads a private image and the exact stored booth IDs and reversed ge
     if (url.pathname.endsWith('/event_maps')) {
       assert.equal(url.searchParams.get('id'), `eq.${scope.mapId}`);
       return Response.json([{ id: scope.mapId, hall_id: 'hall', name: file.name, created_at: '2026-11-06T01:00:00+00:00',
-        template_version_id: 'version', template: { template_id: 'template' }, event: { name: '测试活动' }, hall: { name: '东厅' },
+        template_version_id: 'version', template: { template_id: 'template' }, event: { name: '测试活动' }, hall: { name: '东厅', venue: { name: '测试会场' } },
         schema_version: 1, rules: file.numbering, units: generateBoothUnits(file.cells, file.numbering), background: { ...file.background, path } }]);
     }
     assert.equal(url.searchParams.get('event_map_id'), `eq.${scope.mapId}`);
@@ -109,5 +109,6 @@ test('field reads a private image and the exact stored booth IDs and reversed ge
   assert.deepEqual(result.map.units.map(unit => [unit.id, unit.code, unit.hitArea.diagonal?.part]),
     [['cloud-1', 'A-01a', 1], ['cloud-0', 'A-01b', 0]]);
   assert.deepEqual(result.background, file.background);
+  assert.equal(result.venueName, '测试会场');
   assert.equal(await result.image?.text(), 'test image');
 });

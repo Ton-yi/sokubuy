@@ -1,0 +1,36 @@
+.event-map-selector {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 10px 14px;
+  align-items: start;
+}
+.event-map-selector > :is(label, div) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--environment-muted, var(--field-muted, #657765));
+}
+.event-map-selector :is(select, strong) {
+  min-width: 0;
+  color: var(--environment-text, var(--field-ink, #2b4638));
+  font-size: 14px;
+}
+.event-map-selector select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: #fafcf7;
+  border: 1px solid var(--field-line, #dce6d5);
+  border-radius: 8px;
+}
+.event-map-selector strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media(max-width: 640px) {
+  .event-map-selector select { font-size: 16px; }
+}

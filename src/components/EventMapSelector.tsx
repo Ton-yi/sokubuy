@@ -1,0 +1,68 @@
+import type { EventMapRow } from '../lib/event-maps.ts';
+import './event-map-selector.css';
+
+interface Props {
+  maps: readonly EventMapRow[];
+  selectedMapId: string;
+  onChange: (mapId: string) => void;
+  disabled?: boolean;
+}
+
+type VenueGroup = { id: string; name: string; maps: EventMapRow[] };
+const order = new Intl.Collator('zh-CN', { numeric: true });
+const hallName = (map: EventMapRow) => map.hall?.name ?? map.name;
+
+function groupMaps(maps: readonly EventMapRow[]) {
+  const venues = new Map<string, VenueGroup>();
+  for (const map of maps) {
+    const venue = map.hall?.venue;
+    const id = venue?.id ?? '';
+    let group = venues.get(id);
+    if (!group) {
+      group = { id, name: venue?.name ?? '会场暂不可读', maps: [] };
+      venues.set(id, group);
+    }
+    group.maps.push(map);
+  }
+  for (const group of venues.values()) {
+    group.maps.sort((a, b) => order.compare(hallName(a), hallName(b)) || a.id.localeCompare(b.id));
+  }
+  return [...venues.values()].sort((a, b) => order.compare(a.name, b.name) || a.id.localeCompare(b.id));
+}
+
+export default function EventMapSelector({ maps, selectedMapId, onChange, disabled }: Props) {
+  const selected = maps.find(map => map.id === selectedMapId);
+  const venues = groupMaps(maps);
+  const venueName = (group: VenueGroup) => {
+    const matches = venues.filter(option => option.name === group.name);
+    return matches.length === 1 ? group.name : `${group.name}（${matches.indexOf(group) + 1}）`;
+  };
+  if (!selected) return <div className="event-map-selector">
+    <label>切换到可用地图
+      <select value="" disabled={disabled} onChange={event => onChange(event.currentTarget.value)}>
+        <option value="" disabled>选择会场和展厅</option>
+        {venues.map(group => <optgroup key={group.id} label={venueName(group)}>
+          {group.maps.map(map => <option key={map.id} value={map.id}>{hallName(map)}</option>)}
+        </optgroup>)}
+      </select>
+    </label>
+  </div>;
+  const venue = venues.find(group => group.id === (selected.hall?.venue?.id ?? ''));
+  if (!venue) return null;
+
+  return <div className="event-map-selector" role="group" aria-label="选择活动地图">
+    {venues.length > 1 ? <label>会场
+      <select value={venue.id} title={venueName(venue)} disabled={disabled} onChange={event => {
+        const next = venues.find(group => group.id === event.currentTarget.value);
+        if (next) onChange(next.maps[0].id);
+      }}>
+        {venues.map(group => <option key={group.id} value={group.id}>{venueName(group)}</option>)}
+      </select>
+    </label> : <div><span>会场</span><strong>{venue.name}</strong></div>}
+    {venue.maps.length > 1 ? <label>展厅
+      <select value={selected.id} title={hallName(selected)} disabled={disabled} onChange={event => onChange(event.currentTarget.value)}>
+        {venue.maps.map(map => <option key={map.id} value={map.id}>{hallName(map)}</option>)}
+      </select>
+    </label> : <div><span>展厅</span><strong>{hallName(selected)}</strong></div>}
+  </div>;
+}

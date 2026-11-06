@@ -16,6 +16,9 @@
   min-height: 130px;
   margin-top: 16px;
 }
+.event-maps .event-map-selector {
+  margin: 16px 0;
+}
 .event-map-meta {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));

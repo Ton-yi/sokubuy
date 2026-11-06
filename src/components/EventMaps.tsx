@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MapPin, RefreshCw, Smartphone } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint } from '../domain/booths.ts';
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import EventMapSelector from './EventMapSelector.tsx';
 import './event-maps.css';
 
 interface Props {
@@ -53,17 +54,21 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   </>;
 }
 
-export default function EventMaps({ client, teamId, eventId, publishedMapId, disabled, onEventField }: Props & {
-  publishedMapId?: string; disabled: boolean; onEventField: (location: EventMapLocation) => void;
+export default function EventMaps({ client, teamId, eventId, publishedMapId, preferredMapId, disabled, onEventField }: Props & {
+  publishedMapId?: string; preferredMapId?: string; disabled: boolean; onEventField: (location: EventMapLocation) => void;
 }) {
   const [maps, setMaps] = useState<ReadState<EventMapRow>>({ status: 'loading' });
-  const [selectedId, setSelectedId] = useState('');
+  const selectionHint = publishedMapId ?? preferredMapId;
+  const [selectedId, setSelectedId] = useState(selectionHint ?? '');
   const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    if (selectionHint) setSelectedId(selectionHint);
+  }, [selectionHint]);
 
   useEffect(() => {
     const request = new AbortController();
     setMaps({ status: 'loading' });
-    if (publishedMapId) setSelectedId(publishedMapId);
     void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
       if (!request.signal.aborted) setMaps({ status: 'ready', rows });
     }).catch(() => {
@@ -84,14 +89,9 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, dis
     {maps.status === 'loading' && <p className="environment-loading" role="status">正在读取活动地图…</p>}
     {maps.status === 'error' && <p className="environment-error" role="alert">活动地图暂时无法读取，请刷新后重试。</p>}
     {maps.status === 'ready' && (selected ? <>
-      <div className="environment-workspace-picker">
-        <label>展厅地图<select value={selected.id} onChange={event => setSelectedId(event.currentTarget.value)}>
-          {maps.rows.map(map => <option key={map.id} value={map.id}>{map.hall ? `${map.hall.name} · ${map.name}` : map.name}</option>)}
-        </select></label>
-      </div>
+      <EventMapSelector maps={maps.rows} selectedMapId={selected.id} onChange={setSelectedId} />
       <dl className="event-map-meta">
-        <div><dt>会场</dt><dd>{selected.hall?.venue?.name ?? '暂不可读'}</dd></div>
-        <div><dt>展厅</dt><dd>{selected.hall?.name ?? '暂不可读'}</dd></div>
+        <div><dt>地图</dt><dd>{selected.name}</dd></div>
         <div><dt>来源模板版本</dt><dd>{selected.template ? `v${selected.template.version}` : '暂不可读'}</dd></div>
       </dl>
       <div className="map-draft-actions">
@@ -101,7 +101,7 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, dis
       </div>
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>这场活动暂无已发布地图</h3><p>在「地图模板与活动草稿」中发布本场活动草稿后，可以在这里按展厅查看并进入现场演练。</p>
+      <MapPin size={22} /><h3>这场活动暂无已发布地图</h3><p>在「地图模板与活动草稿」中发布本场活动草稿后，可以在这里按会场和展厅查看并进入现场演练。</p>
     </div>)}
   </section>;
 }

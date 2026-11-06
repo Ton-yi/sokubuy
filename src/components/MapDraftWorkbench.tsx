@@ -227,7 +227,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       const result = await publishEventMap(client, { teamId, eventId, operationId, location: edit.location, file: edit.file, image: edit.image });
       setPublished({ draftId: edit.id, revision: edit.revision, mapId: result.id });
       setPublishOpen(false);
-      setNotice(`已发布「${edit.location.hallName}」的地图，共 ${result.booth_count} 个摊位。`);
+      setNotice(`已发布「${edit.location.venueName} · ${edit.location.hallName}」的地图，共 ${result.booth_count} 个摊位。`);
       onPublish(eventId, result.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '发布结果暂未确认。请重试发布同一份草稿。');
@@ -259,7 +259,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         {drafts[mode].length > 0 && <div className="environment-workspace-picker map-draft-picker">
           <label>已保存草稿<select value={saved?.id ?? ''} disabled={locked} onChange={event => openDraft(drafts[mode].find(draft => draft.id === event.target.value))}>
             <option value="" disabled>选择已保存草稿</option>
-            {drafts[mode].map(draft => <option key={draft.id} value={draft.id}>{draft.location ? `${draft.location.hallName} · ` : ''}{draft.file.name}</option>)}
+            {drafts[mode].map(draft => <option key={draft.id} value={draft.id}>{draft.location ? `${draft.location.venueName} · ${draft.location.hallName} · ` : ''}{draft.file.name}</option>)}
           </select></label>
         </div>}
         <div className="map-draft-actions">
@@ -306,7 +306,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
                 onClick={() => setPublishOpen(value => !value)}>发布活动地图</button>
               {!canPublish && !publishing && <p className="event-map-note">{!cloudVenue ? '请选择团队的云端会场及其展厅。' : '请至少添加一个摊位并保存活动草稿。'}</p>}
               {publishOpen && <div>
-                <p>将「{edit.location?.hallName}」发布到「{eventName}」。每场活动的每个展厅可发布一份固定快照。{edit.image ? '底图会一并发布。' : '这份快照只有摊位编辑层。'}</p>
+                <p>将「{edit.location ? `${edit.location.venueName} · ${edit.location.hallName}` : '待选择展厅'}」发布到「{eventName}」。每场活动的每个展厅可发布一份固定快照。{edit.image ? '底图会一并发布。' : '这份快照只有摊位编辑层。'}</p>
                 <div className="map-draft-actions">
                   <button type="button" className="primary" disabled={!canPublish} onClick={() => void publish()}>{publishing ? '正在发布…' : '确认发布'}</button>
                   <button type="button" className="text-button" disabled={publishing} onClick={() => setPublishOpen(false)}>收起</button>

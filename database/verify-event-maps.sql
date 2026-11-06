@@ -12,11 +12,13 @@ declare
   second_event uuid := gen_random_uuid();
   closed_event uuid := gen_random_uuid();
   venue_key uuid := gen_random_uuid();
+  second_venue uuid := gen_random_uuid();
   other_venue uuid := gen_random_uuid();
   hall_key uuid := gen_random_uuid();
   operation_key uuid := gen_random_uuid();
   pending_key uuid := gen_random_uuid();
   map_key uuid;
+  second_venue_map jsonb;
   map_path text := team_key||'/'||event_key||'/'||operation_key;
   pending_path text := team_key||'/'||event_key||'/'||pending_key;
   created jsonb;
@@ -40,7 +42,7 @@ begin
   insert into public.team_members(team_id,user_id,role,display_name) values
     (team_key,owner_user,'owner','Owner'),(team_key,lead_user,'member','Lead'),
     (team_key,viewer_user,'member','Viewer'),(other_team,other_user,'owner','Outsider');
-  insert into public.venues(id,team_id,name) values (venue_key,team_key,'Venue'),(other_venue,other_team,'Other venue');
+  insert into public.venues(id,team_id,name) values (venue_key,team_key,'Venue'),(second_venue,team_key,'Second venue'),(other_venue,other_team,'Other venue');
   insert into public.events(id,team_id,name,status) values
     (event_key,team_key,'Map test event','draft'),(second_event,team_key,'Second test event','prepared'),
     (closed_event,team_key,'Closed test event','closed');
@@ -118,6 +120,14 @@ begin
     raise exception 'The map content hash was not derived from the snapshot.';
   end if;
 
+  second_venue_map := public.publish_event_map(team_key,event_key,gen_random_uuid(),second_venue,gen_random_uuid(),'Hall','Map',cells,rules);
+  if second_venue_map->>'hall_id' is not distinct from created->>'hall_id' or second_venue_map->>'revision' is distinct from '2'
+    or (select count(*) from public.event_maps where event_id=event_key)<>2
+    or (select count(distinct id) from public.event_booths where event_id=event_key and normalized_booth_code='A-01')<>2
+    or not exists (select 1 from public.get_venue_event_history(team_key,second_venue) where id=event_key) then
+    raise exception 'One event could not keep independent snapshots for the same hall name and booth code at two venues.';
+  end if;
+
   perform set_config('request.jwt.claims',jsonb_build_object('sub',lead_user,'role','authenticated','is_anonymous',false)::text,true);
   perform set_config('request.jwt.claim.sub',lead_user::text,true);
   other_map := public.publish_event_map(team_key,second_event,gen_random_uuid(),venue_key,gen_random_uuid(),'Hall','Second map',cells,rules,
@@ -171,4 +181,4 @@ end;
 $$;
 set constraints all immediate;
 rollback;
-select 'Map publication, exact geometry, private image access, activity isolation and venue history passed. All fixtures rolled back.' as verification;
+select 'Map publication, multiple venues, exact geometry, private image access, activity isolation and venue history passed. All fixtures rolled back.' as verification;

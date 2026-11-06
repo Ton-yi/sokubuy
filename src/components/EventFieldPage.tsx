@@ -1,59 +1,124 @@
 import { useEffect, useState } from 'react';
-import { loadEventFieldMap, type EventMapLocation } from '../lib/event-maps.ts';
+import { loadEventFieldMap, loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
+import EventMapSelector from './EventMapSelector.tsx';
 import FieldPage, { type FieldActivity } from './FieldPage.tsx';
 
-export default function EventFieldPage({ location, onBack }: { location: EventMapLocation; onBack: () => void }) {
-  const [activity, setActivity] = useState<FieldActivity>();
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
+type Account = { userId: string } | { error: string };
+type Directory = { userId: string } & ({ maps: EventMapRow[] } | { error: true });
+type MapLoad = { userId: string; mapId: string } & ({ activity: FieldActivity } | { error: string });
+
+export default function EventFieldPage({ location, onMapChange, onBack }: {
+  location: EventMapLocation;
+  onMapChange: (mapId: string) => void;
+  onBack: () => void;
+}) {
+  const { teamId, eventId, mapId } = location;
+  const client = getSupabaseClient();
+  const [account, setAccount] = useState<Account>();
+  const [directory, setDirectory] = useState<Directory>();
+  const [mapLoad, setMapLoad] = useState<MapLoad>();
+  const [authRetry, setAuthRetry] = useState(0);
+  const [directoryRetry, setDirectoryRetry] = useState(0);
+  const [mapRetry, setMapRetry] = useState(0);
+  const userId = account && 'userId' in account ? account.userId : undefined;
 
   useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client || cloudConfig.status !== 'configured') {
-      setError('活动服务暂时不可用。');
-      return;
-    }
-    const { projectRef } = cloudConfig;
-    const request = new AbortController();
-    let userId: string | undefined;
-    let imageUrl: string | undefined;
-    const releaseImage = () => { if (imageUrl) URL.revokeObjectURL(imageUrl); };
+    if (!client) return;
+    let active = true;
+    let verifiedId: string | undefined;
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
-      if (request.signal.aborted || (event !== 'SIGNED_OUT' && (!userId || userId === session?.user.id))) return;
-      request.abort();
-      releaseImage();
-      setActivity(undefined);
-      setError('账号已变更，请回到活动工作区重新进入。');
+      if (!active || (event !== 'SIGNED_OUT' && (!verifiedId || verifiedId === session?.user.id))) return;
+      active = false;
+      setAccount({ error: '账号已变更，请回到活动工作区重新进入。' });
+      setDirectory(undefined);
+      setMapLoad(undefined);
     });
 
-    async function load() {
-      try {
-        const result = await client!.auth.getUser();
-        if (request.signal.aborted) return;
-        if (result.error || !result.data.user) throw new Error('请先登录，再从活动工作区打开已发布地图。');
-        userId = result.data.user.id;
-        const { image, background, ...details } = await loadEventFieldMap(client!, location, request.signal);
-        if (request.signal.aborted) return;
-        imageUrl = image && URL.createObjectURL(image);
-        setActivity({ ...details, background: background && { ...background, url: imageUrl },
-          scope: `${projectRef}:${userId}:${location.teamId}:${location.eventId}:${location.mapId}` });
-      } catch (cause) {
-        if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '活动地图暂时无法打开。');
+    void client.auth.getUser().then(result => {
+      if (!active) return;
+      if (result.error || !result.data.user) {
+        setAccount({ error: '请先登录，再从活动工作区打开已发布地图。' });
+        return;
       }
-    }
-    void load();
-    return () => { request.abort(); subscription.unsubscribe(); releaseImage(); };
-  }, [location, retry]);
+      verifiedId = result.data.user.id;
+      setAccount({ userId: verifiedId });
+    }).catch(() => {
+      if (active) setAccount({ error: '暂时无法确认登录状态，请重试。' });
+    });
+    return () => { active = false; subscription.unsubscribe(); };
+  }, [client, authRetry]);
 
-  if (activity) return <FieldPage activity={activity} onBack={onBack} />;
+  useEffect(() => {
+    if (!client || !userId) return;
+    const request = new AbortController();
+    void loadEventMaps(client, teamId, eventId, request.signal).then(maps => {
+      if (!request.signal.aborted) setDirectory({ userId, maps });
+    }).catch(() => {
+      if (!request.signal.aborted) setDirectory({ userId, error: true });
+    });
+    return () => request.abort();
+  }, [client, userId, teamId, eventId, directoryRetry]);
+
+  useEffect(() => {
+    if (!client || !userId || cloudConfig.status !== 'configured') return;
+    const { projectRef } = cloudConfig;
+    const request = new AbortController();
+    let imageUrl: string | undefined;
+    void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal).then(({ image, background, ...details }) => {
+      if (request.signal.aborted) return;
+      imageUrl = image && URL.createObjectURL(image);
+      setMapLoad({ userId, mapId, activity: { ...details, background: background && { ...background, url: imageUrl },
+        scope: `${projectRef}:${userId}:${teamId}:${eventId}:${mapId}` } });
+    }).catch(cause => {
+      if (!request.signal.aborted) setMapLoad({ userId, mapId,
+        error: cause instanceof Error ? cause.message : '活动地图暂时无法打开。' });
+    });
+    return () => {
+      request.abort();
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+    };
+  }, [client, userId, teamId, eventId, mapId, mapRetry]);
+
+  const current = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId ? mapLoad : undefined;
+  const mapList = userId && directory?.userId === userId ? directory : undefined;
+  const maps = mapList && 'maps' in mapList ? mapList.maps : undefined;
+  const mapListNotice = mapList && 'error' in mapList && <div className="field-map-list-notice">
+    <p role="status">地图列表暂时无法读取。</p>
+    <button type="button" className="text-button" onClick={() => {
+      setDirectory(undefined);
+      setDirectoryRetry(value => value + 1);
+    }}>重试地图列表</button>
+  </div>;
+  function switchMap(id: string) {
+    if (id === mapId || !maps?.some(map => map.id === id)) return;
+    setMapLoad(undefined);
+    onMapChange(id);
+  }
+  if (current && 'activity' in current) return <FieldPage activity={current.activity} onBack={onBack} maps={maps} onMapChange={switchMap} mapListNotice={mapListNotice} />;
+
+  const authError = account && 'error' in account ? account.error : '';
+  const mapError = current && 'error' in current ? current.error : '';
+  const error = !client ? '活动服务暂时不可用。' : authError || mapError;
   return <main className="main-content">
     <section className="panel event-maps" aria-label="现场演练">
       <h1>现场演练</h1>
+      {maps && maps.some(map => map.id !== mapId) && <div className="field-map-picker">
+        <EventMapSelector maps={maps} selectedMapId={mapId} onChange={switchMap} />
+      </div>}
+      {mapListNotice}
       {error ? <p role="alert">{error}</p> : <p role="status">正在打开已发布地图…</p>}
       <div className="map-draft-actions">
         <button type="button" className="secondary" onClick={onBack}>返回活动工作区</button>
-        {error && <button type="button" className="primary" onClick={() => { setError(''); setRetry(value => value + 1); }}>重新读取</button>}
+        {(authError || mapError) && <button type="button" className="primary" onClick={() => {
+          if (authError) {
+            setAccount(undefined);
+            setAuthRetry(value => value + 1);
+          } else {
+            setMapLoad(undefined);
+            setMapRetry(value => value + 1);
+          }
+        }}>重新读取</button>}
       </div>
     </section>
   </main>;
