@@ -33,3 +33,15 @@
 .field-background-note { padding:8px 15px;font-size:11px;color:var(--field-muted); }
 .field-add-rehearsal { max-width:280px;margin-top:16px; }
 .field-empty .field-error { color:#9b5f32;margin-top:10px; }
+
+.field-fixture-booth { margin: 12px 0; padding: 9px 12px; border: 1px solid var(--field-line); border-radius: 10px; color: var(--field-ink); }
+.field-fixture-booth summary { cursor: pointer; padding: 5px 0; font-size: 13px; font-weight: 600; }
+.field-fixture-booth > a { display: inline-block; min-height: 36px; padding: 7px 0; color: #315c44; font-size: 12px; text-decoration: underline; }
+.field-fixture-customer { color: #315c44; font-size: 12px; font-weight: 650; }
+.field-difference-card .field-fixture-customer { margin-top: 7px; }
+.field-fixture-note { display: grid; gap: 2px; margin: 8px 0; padding: 8px 10px; border-left: 3px solid #b7caa7; background: #f5f8f1; color: var(--field-ink); font-size: 12px; }
+.field-fixture-note strong { font-size: 11px; }
+.field-fixture-images { display: flex; gap: 8px; margin: 9px 0; overflow-x: auto; }
+.field-fixture-images a { flex: 0 0 auto; border: 1px solid var(--field-line); border-radius: 8px; overflow: hidden; }
+.field-fixture-images img { display: block; width: 126px; height: 84px; object-fit: contain; background: #f5f8f1; }
+.field-request-switch button small { display: block; margin-bottom: 3px; font-size: 11px; font-weight: 650; }

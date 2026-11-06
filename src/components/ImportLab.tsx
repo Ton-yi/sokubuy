@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, CheckCircle2, ClipboardList, FileJson, FileUp, MapPin, ScanLine } from 'lucide-react';
+import { liveQuery } from 'dexie';
+import { ArrowRight, CheckCircle2, ClipboardList, Download, FileJson, FileUp, MapPin, RotateCcw, ScanLine } from 'lucide-react';
 import { DEMO_IMPORT_FORMAT, DEMO_IMPORT_MAX_BYTES, DEMO_IMPORT_MAX_ROWS, previewDemoImport, type DemoImportPreview } from '../domain/demo-import.ts';
 import type { WorkbenchState } from '../domain/types.ts';
 import { loadDemo, saveDemoImport } from '../lib/demo-store.ts';
+import { importFixture, readFixtureStatus, resetFixture, type FixtureStatus } from '../lib/fixture-rehearsal.ts';
 import './import-lab.css';
 
 type ReviewedBatch = { input: string; revision: number; preview: DemoImportPreview };
@@ -26,7 +28,73 @@ function failureText(error: unknown): string {
   return error instanceof Error ? error.message : '读取或保存失败，请重新预览。';
 }
 
-export default function ImportLab({ openTasks }: { openTasks: (ref?: string) => void }) {
+function FixtureImport({ openFixture }: { openFixture: () => void }) {
+  const [status, setStatus] = useState<FixtureStatus | null>();
+  const [action, setAction] = useState<'import' | 'reset' | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const actionInFlight = useRef(false);
+  const resetButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const subscription = liveQuery(readFixtureStatus).subscribe({
+      next: setStatus,
+      error: () => {
+        setStatus(null);
+        setError('暂时无法读取测试演练，请允许浏览器保存本站数据后重试。');
+      },
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  async function run(next: 'import' | 'reset') {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    setAction(next);
+    setConfirmReset(false);
+    setError('');
+    setNotice('');
+    try {
+      setStatus(await (next === 'import' ? importFixture() : resetFixture()));
+      setNotice(next === 'reset' ? '已重置为内置清单的起始状态。' : status ? '测试清单已就绪，现有演练进度已保留。' : '已导入测试清单。');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '测试清单暂时无法保存，请重试。');
+    } finally {
+      actionInFlight.current = false;
+      setAction(null);
+    }
+  }
+
+  const busy = Boolean(action) || status === undefined;
+  const description = status ? `${status.boothCount} 个摊位 · ${status.requestCount} 条需求 · ${status.customerCount} 位虚构客户` : '同号摊位、同款商品分客户、图片与备注';
+  return <section className="panel fixture-import" aria-labelledby="fixture-import-title" aria-busy={busy}>
+    <div>
+      <span className="import-kicker">V2 / 内置测试</span>
+      <h2 id="fixture-import-title">東京ビッグサイト · 测试清单</h2>
+      <p>東１２３、東４５６ · {description}</p>
+      <p>在本机演练同一摊位的多位客户需求。导入、领取和购买记录都保存在当前浏览器。</p>
+    </div>
+    <div className="fixture-import-actions">
+      <button type="button" className={status ? 'secondary' : 'primary'} disabled={busy || confirmReset} onClick={() => void run('import')}><Download size={15} aria-hidden="true" />{action === 'import' ? '正在导入…' : '一键导入测试清单'}</button>
+      {status && <>
+        <button type="button" className="primary" disabled={busy || confirmReset} onClick={openFixture}>进入测试演练 <ArrowRight size={15} aria-hidden="true" /></button>
+        <button ref={resetButton} type="button" className="secondary" disabled={busy} aria-expanded={confirmReset} aria-controls="fixture-reset-confirm" onClick={() => setConfirmReset(current => !current)}><RotateCcw size={15} aria-hidden="true" />{action === 'reset' ? '正在重置…' : '重置测试演练'}</button>
+      </>}
+    </div>
+    <div id="fixture-reset-confirm" className="fixture-import-confirm import-alert" role="group" aria-label="确认重置测试演练" hidden={!confirmReset}>
+      <p>将清除此测试清单的领取进度和购买记录，并恢复内置需求。</p>
+      <div className="fixture-import-actions">
+        <button type="button" className="secondary" onClick={() => void run('reset')}>确认重置</button>
+        <button type="button" className="text-button" onClick={() => { setConfirmReset(false); resetButton.current?.focus(); }}>取消</button>
+      </div>
+    </div>
+    {notice && <p className="fixture-import-notice" role="status">{notice}</p>}
+    {error && <p className="import-alert" role="alert">{error}</p>}
+  </section>;
+}
+
+export default function ImportLab({ openTasks, openFixture }: { openTasks: (ref?: string) => void; openFixture: () => void }) {
   const [input, setInput] = useState('');
   const [activity, setActivity] = useState<WorkbenchState | null>(null);
   const [review, setReview] = useState<ReviewedBatch | null>(null);
@@ -122,10 +190,12 @@ export default function ImportLab({ openTasks }: { openTasks: (ref?: string) => 
       <p>把购买清单中的每一行匹配到活动摊位。确认后，每条新需求会成为一项可领取的本机任务。</p>
     </header>
 
+    <FixtureImport openFixture={openFixture} />
+
     <section className="import-scope" aria-label="导入目标">
       <div className="import-map-icon"><MapPin size={21} aria-hidden="true" /></div>
       <div>
-        <span className="import-kicker">目标地图</span>
+        <span className="import-kicker">经典演练 / 目标地图</span>
         <h2>{activity?.map.name ?? '本机活动地图'}</h2>
         <p>{activity ? '可匹配摊位 ' + activity.map.units.map(unit => unit.code).join('、') : '读取演练地图后可核对摊位号。'}</p>
       </div>

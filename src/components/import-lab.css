@@ -2,6 +2,17 @@
   --import-ink: #2c493c;
   --import-muted: #647366;
 }
+.fixture-import {
+  margin-bottom: 20px;
+  background: #f4f8ef;
+  border-color: #dce6d3;
+}
+.fixture-import h2 { margin: 5px 0 7px; color: var(--import-ink); font-size: 20px; }
+.fixture-import p { margin: 5px 0; color: var(--import-muted); font-size: 12px; }
+.fixture-import-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+.fixture-import .fixture-import-notice { margin-top: 14px; color: #436731; }
+.fixture-import .import-alert { margin-bottom: 0; color: #825327; }
+.fixture-import-confirm .fixture-import-actions { margin-top: 7px; }
 .import-scope {
   display: flex;
   align-items: center;

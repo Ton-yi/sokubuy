@@ -6,8 +6,9 @@ import EnvironmentPage from './components/EnvironmentPage.tsx';
 import { eventFieldHash, eventFieldLocation, type EventMapLocation } from './lib/event-maps.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
+const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'roadmap' | 'field';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'roadmap' | 'field' | 'fixture';
 const navigation = [
   { id: 'overview' as Page, label: '项目概览', icon: LayoutDashboard },
   { id: 'model' as Page, label: '底层模型', icon: Boxes },
@@ -27,7 +28,7 @@ const models = [
 const stages = [
   { n: '01', title: '基础与独立测试库', tag: '已建立', done: true, text: '领域演练、18 张业务表、行级权限与团队引导已部署；邮箱回调配置已核验。', items: ['日本摊位编号与地图快照', '本机导入及原需求差异对照', '东京 staging 与受控创建事务'] },
   { n: '02', title: '团队与活动工作区', tag: 'M1 · 协作已接入', done: false, text: '团队可创建活动、邀请成员并管理活动角色，真实账号协作待试用。', items: ['团队与活动选择、已有团队新增活动', '成员名册、邀请加入、角色与撤销', '两个账号的隔离与恢复验收'] },
-  { n: '03', title: '地图与云端需求', tag: 'M2 · 多会场地图', done: false, text: '同场活动可按会场与展厅切换已发布地图，现场也能直接切换。下一步用 StallRun 试行格式接入正式需求。', items: ['发布并切换活动的会场地图', '云端预览、重复检查与确认导入', '跨会场同号摊位核对'] },
+  { n: '03', title: '地图与云端需求', tag: 'M2 · v2 清单演练', done: false, text: '可一键加载带客户、图片和备注的测试清单。下一步把确认后的正式需求导入数据库，并生成团队共享待办。', items: ['两个展厅的同号摊位核对', '云端预览、重复检查与确认导入', '多账号读取同一份待办'] },
   { n: '04', title: '在线购买协作', tag: 'M3 · 待开发', done: false, text: '手机领取、记录购买与更正，实时核对负责人和实际差异。', items: ['原子领取与批量冲突处理', '数量和价格差异允许保存', '操作回执、重试与一致快照'] },
   { n: '05', title: '弱网与 PWA', tag: 'M4 · 安装已接入', done: false, text: '手机可从主屏幕独立启动。弱网同步按活动数据接入进度继续验证。', items: ['主屏幕安装与独立窗口', '草稿与待发送操作原子保存', '重连、账号分区缓存与真机弱网'] },
   { n: '06', title: '结算与小规模试用', tag: 'M5 · 待开发', done: false, text: '复核原需求与实际结果，生成可追溯的固定结算版本。', items: ['在线冻结、更正与迟到记录', '固定 JSON／CSV 与备份恢复', '两台手机完成一场脱敏演练'] },
@@ -36,7 +37,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.15</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.16</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -59,6 +60,7 @@ function pageFromHash(): Page {
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (hash === '#field' || eventFieldLocation(hash)) return 'field';
+  if (hash === '#fixture') return 'fixture';
   return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';
 }
 
@@ -100,6 +102,9 @@ export default function App(){
     setLastFieldMap(location);
     window.scrollTo({ top: 0 });
   }
+  if (page === 'fixture') return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
+    <FixtureFieldPage onBack={() => navigate('import')} />
+  </Suspense>;
   if (page === 'field') return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
     {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} location={fieldLocation} onMapChange={switchEventField} onBack={() => navigate('environment')} />
       : <FieldPage onBack={() => navigate('overview')} />}
@@ -120,7 +125,7 @@ export default function App(){
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.15</div>
+          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.16</div>
           <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>
@@ -140,7 +145,7 @@ export default function App(){
   if (page === 'environment') return <EnvironmentPage renderWorkspace={frame} onDemo={() => navigate('field')} onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} />;
   if (page === 'overview') return frame(<Overview navigate={navigate} />);
   if (page === 'model') return frame(<ModelPage />);
-  if (page === 'import') return frame(<ImportLab openTasks={ref => navigate('lab', ref)} />);
+  if (page === 'import') return frame(<ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />);
   if (page === 'lab') return frame(<RuleLab selectedRef={selectedRef} />);
   return frame(<RoadmapPage />);
 }

@@ -7,6 +7,7 @@ import { commitDemo, loadDemo, saveFieldRehearsalRequest, type ActivityRehearsal
 import { buildFieldBooths, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
 import { operationId } from '../lib/id.ts';
 import type { EventMapRow } from '../lib/event-maps.ts';
+import type { FixtureHall, FixtureImage } from '../lib/fixture-rehearsal.ts';
 import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { useSwipe } from './useSwipe.ts';
@@ -28,6 +29,7 @@ type Props = {
   maps?: readonly EventMapRow[];
   onMapChange?: (id: string) => void;
   mapListNotice?: ReactNode;
+  fixture?: { hall: FixtureHall; generation: number };
 };
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 const money = (amount: number | null) => amount === null ? '待补价' : yen.format(amount);
@@ -56,7 +58,7 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
     function keydown(event: KeyboardEvent) {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
       if (event.key !== 'Tab') return;
-      const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),[tabindex="0"]') ?? [])].filter(item => item.getClientRects().length);
+      const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href],summary,[tabindex="0"]') ?? [])].filter(item => item.getClientRects().length);
       const first = controls[0], last = controls.at(-1);
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -79,12 +81,22 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
   </div>;
 }
 
+function FixtureImages({ images, label }: { images: readonly FixtureImage[]; label: string }) {
+  if (!images.length) return null;
+  return <div className="field-fixture-images" role="group" aria-label={label}>
+    {images.map(({ url, alt }, index) => <a key={`${url}:${index}`} href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt={alt || `${label} ${index + 1}`} loading="lazy" />
+    </a>)}
+  </div>;
+}
+
 export default function FieldPage(props: Props) {
-  const scope = props.activity ? `activity:${props.activity.scope}:${props.activity.map.id}` : 'demo';
+  const scope = props.fixture ? `fixture:${props.fixture.generation}:${props.fixture.hall.map.id}`
+    : props.activity ? `activity:${props.activity.scope}:${props.activity.map.id}` : 'demo';
   return <FieldWorkbench key={scope} scope={scope} {...props} />;
 }
 
-function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNotice }: Props & { scope: string }) {
+function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNotice, fixture }: Props & { scope: string }) {
   const [state, setState] = useState<WorkbenchState | null>(null);
   const [tab, setTab] = useState<Tab>('map');
   const [query, setQuery] = useState('');
@@ -143,6 +155,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   const booths = useMemo(() => state ? buildFieldBooths(state, filter, query) : [], [state, filter, query]);
   const selectedBooth = boothCode ? boothsByCode.get(boothCode) : undefined;
   const request = selectedBooth?.requests.find(row => row.id === requestId) ?? selectedBooth?.requests[0];
+  const requestMeta = request && fixture?.hall.requestsById.get(request.id);
+  const boothMeta = boothCode ? fixture?.hall.boothsByCode.get(boothCode) : undefined;
+  const unitLabel = requestMeta?.unitLabel ?? '件';
   const task = state?.tasks.find(row => row.requestId === request?.id);
   const record = request ? records.get(request.id) : undefined;
   const entry = request ? drafts[request.id] : undefined;
@@ -160,7 +175,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   }, [request, record, entry]);
   const viewSwipe = useSwipe({
     axis: 'horizontal',
-    ignoreSelector: '.field-map-viewport,.field-map-tools,.field-filters',
+    ignoreSelector: '.field-map-viewport,.field-map-tools,.field-filters,.field-map-picker',
     onSwipe: direction => {
       const tabs: Tab[] = ['map', 'tasks', 'differences'];
       const next = tabs[tabs.indexOf(tab) + (direction === 'left' ? 1 : -1)];
@@ -265,7 +280,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
 
   return <div className="field-page">
     <div className="field-frame" inert={boothCode !== null}>
-      <header className="field-topbar"><button className="field-icon-button" aria-label={activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>本机演练</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />仅此设备</span></header>
+      <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />仅此设备</span></header>
       <main className="field-main" {...viewSwipe}>
         {activity && maps && maps.length > 1 && <div className="field-map-picker">
           <EventMapSelector maps={maps} selectedMapId={activity.map.id} disabled={busy} onChange={changeMap} />
@@ -274,7 +289,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
         {state ? <>
           <div className="field-progress"><span><strong>{records.size}</strong> / {state.requests.length} 项已记录</span><span aria-live="polite">{draftCount ? `${draftCount} 项输入尚未保存` : frozen ? '已结算冻结' : '实际数量与价格均可调整'}</span><div><i style={{ width: `${state.requests.length ? records.size / state.requests.length * 100 : 0}%` }} /></div></div>
           <section className="field-map-section" aria-label="活动地图" hidden={tab !== 'map'}>
-            <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? [activity.venueName, activity.hallName, '已发布'].filter(Boolean).join(' · ') : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
+            <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? [activity.venueName, activity.hallName, fixture ? '测试地图' : '已发布'].filter(Boolean).join(' · ') : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
             <div className="field-map-viewport" ref={viewport}>
               <FieldMapCanvas map={state.map} zoom={zoom} published={Boolean(activity)} background={activity?.background}
                 tone={tone} requestCount={requestCount} open={openBooth} />
@@ -284,18 +299,53 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
           </section><section className="field-task-section" hidden={tab !== 'tasks'}>
             <label className="field-search"><Search size={18} /><input aria-label="搜索摊位或商品" placeholder="搜索摊位或商品" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <div className="field-filters" aria-label="筛选需求">{([['all', '全部'], ['pending', '待记录'], ['recorded', '已记录']] as const).map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
-            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求 · 原需 {Number.isSafeInteger(booth.quantity) ? `${booth.quantity} 件` : '超出可显示范围'}<ChevronRight size={18} /></p></button>)}</div>
+            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 原需 ${Number.isSafeInteger(booth.quantity) ? `${booth.quantity} 件` : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
             {!booths.some(booth => booth.requests.length) && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
-          </section><section className="field-differences" hidden={tab !== 'differences'}><div className="field-section-heading"><h2>原需求与现场结果</h2><p>未记录的需求会保留在这里。</p></div>{state.requests.map(row => { const actual = records.get(row.id); const delta = actual ? actual.quantity - row.quantityRequested : null; const over = actual && actual.quantity > 0 && actual.unitPriceJpy !== null && row.maxUnitPriceJpy !== null ? Math.max(0, actual.unitPriceJpy - row.maxUnitPriceJpy) : 0; return <button className="field-difference-card" key={row.id} onClick={event => openBooth(row.boothCode, event.currentTarget, row.id)}><div><strong>{row.boothCode}</strong><span>{actual ? resultLabels[actual.result] : '尚未记录'}</span></div><h3>{row.itemName}</h3><dl><div><dt>原需求</dt><dd>{row.quantityRequested} 件<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div><div><dt>实际记录</dt><dd>{actual ? `${actual.quantity} 件` : '—'}<span>{actual ? actual.unitPriceJpy === null ? '单价待补' : `${money(actual.unitPriceJpy)} / 件` : '等待录入'}</span></dd></div></dl>{actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `${delta! < 0 ? '少' : '多'} ${Math.abs(delta!)} 件`}{over > 0 ? ` · 每件超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}</button>; })}</section>
+          </section>
+          <section className="field-differences" hidden={tab !== 'differences'}>
+            <div className="field-section-heading"><h2>原需求与现场结果</h2><p>未记录的需求会保留在这里。</p></div>
+            {state.requests.map(row => {
+              const meta = fixture?.hall.requestsById.get(row.id);
+              const unit = meta?.unitLabel ?? '件';
+              const actual = records.get(row.id);
+              const delta = actual ? actual.quantity - row.quantityRequested : 0;
+              const over = actual && actual.quantity > 0 && actual.unitPriceJpy !== null && row.maxUnitPriceJpy !== null
+                ? Math.max(0, actual.unitPriceJpy - row.maxUnitPriceJpy) : 0;
+              return <button className="field-difference-card" key={row.id} onClick={event => openBooth(row.boothCode, event.currentTarget, row.id)}>
+                <div><strong>{row.boothCode}</strong><span>{actual ? resultLabels[actual.result] : '尚未记录'}</span></div>
+                {meta && <p className="field-fixture-customer">{meta.customerName} · {meta.customerRef}</p>}
+                <h3>{row.itemName}</h3>
+                <dl><div><dt>原需求</dt><dd>{row.quantityRequested} {unit}<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div>
+                  <div><dt>实际记录</dt><dd>{actual ? `${actual.quantity} ${unit}` : '—'}<span>{actual ? actual.unitPriceJpy === null ? '单价待补' : `${money(actual.unitPriceJpy)} / ${unit}` : '等待录入'}</span></dd></div></dl>
+                {actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `${delta < 0 ? '少' : '多'} ${Math.abs(delta)} ${unit}`}{over > 0 ? ` · 每${unit}超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}
+              </button>;
+            })}
+          </section>
         </> : <div className="field-empty"><MapPin size={28} /><h2>{error ? '暂时无法打开演练' : '正在读取本机数据…'}</h2><p>{error || '需求和已保存的记录会一同恢复。'}</p></div>}
       </main>
       <nav className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
       <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
     {boothCode !== null && <Sheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
+      {boothMeta && (boothMeta.images.length > 0 || boothMeta.url) && <details className="field-fixture-booth">
+        <summary>摊位资料</summary>
+        <FixtureImages images={boothMeta.images} label="摊位图片" />
+        {boothMeta.url && <a href={boothMeta.url} target="_blank" rel="noreferrer">摊位信息示例链接 ↗</a>}
+      </details>}
       {selectedBooth?.requests.length ? <>
-        {selectedBooth.requests.length > 1 && <div className="field-request-switch" aria-label="摊位内需求">{selectedBooth.requests.map(row => <button key={row.id} aria-pressed={row.id === request?.id} onClick={() => setRequestId(row.id)} disabled={busy}>{row.itemName}</button>)}</div>}
-        {request && entry && task && <div className="field-detail"><h3>{request.itemName}</h3>{request.note && <p className="field-request-note">{request.note}</p>}<div className="field-original"><span>原需求 <strong>{request.quantityRequested} 件</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>
+        {selectedBooth.requests.length > 1 && <div className="field-request-switch" aria-label="摊位内需求">{selectedBooth.requests.map(row => {
+          const meta = fixture?.hall.requestsById.get(row.id);
+          return <button key={row.id} aria-pressed={row.id === request?.id} onClick={() => setRequestId(row.id)} disabled={busy}>
+            {meta && <small>{meta.customerName} · {meta.customerRef}</small>}{row.itemName}
+          </button>;
+        })}</div>}
+        {request && entry && task && <div className="field-detail">
+          {requestMeta && <p className="field-fixture-customer">{requestMeta.customerName} · {requestMeta.customerRef}</p>}
+          <h3>{request.itemName}</h3>
+          {request.note && <p className="field-request-note">{request.note}</p>}
+          {requestMeta?.boothCustomerNote && <p className="field-fixture-note"><strong>客户在此摊位的备注</strong>{requestMeta.boothCustomerNote}</p>}
+          {requestMeta && <FixtureImages images={requestMeta.images} label="购买需求图片" />}
+          <div className="field-original"><span>原需求 <strong>{request.quantityRequested} {unitLabel}</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>
           {frozen && <p className="field-notice">此演练已结算冻结，现场记录只供查看。</p>}
           {other && <p className="field-notice">这项需求由其他示例成员负责，请勿重复处理。</p>}
           {!task.assignedTo && !frozen ? <div className="field-claim"><p>先明确负责人，再记录购买结果。</p><button className="field-primary" disabled={busy} onClick={() => run({ type: 'claim_task', taskId: task.id, online: true })}>{busy ? '正在领取…' : '领取这项需求'}<ChevronRight size={18} /></button></div> : <form onSubmit={save}>
@@ -306,12 +356,12 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
               <div className="field-entry-grid"><label>实际数量<div className="field-stepper"><button type="button" aria-label="减少购买数量" onClick={() => stepQuantity(-1)}><Minus size={18} /></button><input aria-label="实际购买数量" inputMode="numeric" pattern="[0-9０-９]*" value={entry.value.quantity} onChange={event => edit({ quantity: event.target.value })} required /><button type="button" aria-label="增加购买数量" onClick={() => stepQuantity(1)}><Plus size={18} /></button></div></label><label>实际单价 / 日元（选填）<div className="field-price"><span>¥</span><input aria-label="实际单价" inputMode="numeric" pattern="[0-9０-９]*" placeholder="可留空" value={entry.value.price} onChange={event => edit({ price: event.target.value })}  /></div></label></div>
               <label className="field-reason">现场说明（选填）<input value={entry.value.reason} onChange={event => edit({ reason: event.target.value })} placeholder="限购、价格变化，或其他备注" maxLength={500} /></label>
             </fieldset>
-            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity === 0 ? 0 : parsed.unitPriceJpy === null ? null : parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)} 件`}{parsed.quantity > 0 && parsed.unitPriceJpy !== null && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 每件超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
+            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity === 0 ? 0 : parsed.unitPriceJpy === null ? null : parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)} ${unitLabel}`}{parsed.quantity > 0 && parsed.unitPriceJpy !== null && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 每${unitLabel}超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
             <div className="field-save-area"><button type="submit" className="field-primary" disabled={busy || frozen || other || stale || Boolean(record && !dirty(entry))}>{busy ? '正在保存…' : frozen ? '已结算冻结' : record && !dirty(entry) ? '已保存' : record ? '保存更正记录' : '保存现场记录'}<Check size={19} /></button><small>单价与说明均可留空 · 仅保存在此设备</small></div>
           </form>}
           <div className="field-feedback" aria-live="polite">{error && <p className="field-error" role="alert">{error}</p>}{message && <p className="field-success" role="status"><CheckCircle2 size={17} />{message}</p>}</div>
         </div>}
-      </> : <div className="field-empty"><MapPin size={26} /><h3>这个摊位暂无购买需求</h3>{activity && selectedBooth ? <>
+      </> : <div className="field-empty"><MapPin size={26} /><h3>这个摊位暂无购买需求</h3>{activity && !fixture && selectedBooth ? <>
         <p>添加一项演练需求，试走领取、录入与对照。演练记录仅保存在此设备。</p>
         <button type="button" className="field-primary field-add-rehearsal" disabled={busy} onClick={addRehearsal}>
           <Plus size={18} />{busy ? '正在添加…' : '添加演练需求'}

@@ -4,8 +4,15 @@ import { commitDemoImport } from '../domain/demo-import.ts';
 import { createDemoState } from '../data/demo.ts';
 import { addFieldRehearsalRequest, createFieldRehearsal } from './field-view.ts';
 
-interface DemoRow { id: string; state: WorkbenchState | Omit<WorkbenchState, 'map'>; updatedAt: string }
+interface DemoRow {
+  id: string;
+  state?: WorkbenchState | Omit<WorkbenchState, 'map'>;
+  batch?: ActivityRehearsalBatchStatus;
+  updatedAt: string;
+}
 export interface ActivityRehearsal { scope: string; map: EventMapSnapshot }
+export interface ActivityRehearsalBatchCounts { hallCount: number; boothCount: number; requestCount: number; customerCount: number }
+export interface ActivityRehearsalBatchStatus extends ActivityRehearsalBatchCounts { generation: number }
 const database = new Dexie('stallrun-foundation-demo');
 database.version(1).stores({ workbench: 'id' });
 const workbench = database.table('workbench') as Table<DemoRow, string>;
@@ -21,6 +28,37 @@ async function writeActivityRehearsal(activity: ActivityRehearsal, state: Workbe
   // The authorized map is provided on every open. Store only the local exercise data.
   const { map: _map, ...rehearsal } = state;
   await workbench.put({ id: rehearsalKey(activity), state: structuredClone(rehearsal), updatedAt });
+}
+
+const activityBatchKey = (scope: string) => `rehearsal-batch:${scope}`;
+
+export async function readActivityRehearsalBatch(scope: string): Promise<ActivityRehearsalBatchStatus | null> {
+  return (await workbench.get(activityBatchKey(scope)))?.batch ?? null;
+}
+
+/** Install a multi-map fixture as one operation. Each map keeps its own revision. */
+export async function seedActivityRehearsals(
+  scope: string, entries: readonly (ActivityRehearsal & { initial: WorkbenchState })[], counts: ActivityRehearsalBatchCounts, reset: boolean,
+): Promise<ActivityRehearsalBatchStatus> {
+  return database.transaction('rw', workbench, async () => {
+    const id = activityBatchKey(scope);
+    const existing = (await workbench.get(id))?.batch;
+    const previous = await workbench.bulkGet(entries.map(rehearsalKey));
+    if (!reset && existing && previous.every(row => row?.state)) return existing;
+    const updatedAt = new Date().toISOString();
+    for (const [index, entry] of entries.entries()) {
+      const current = previous[index]?.state;
+      if (current && !reset) continue;
+      const revision = (current?.revision ?? 0) + 1;
+      if (!Number.isSafeInteger(revision)) throw new Error('演练修订版本已超出安全范围。');
+      await writeActivityRehearsal(entry, { ...entry.initial, revision }, updatedAt);
+    }
+    const generation = (existing?.generation ?? 0) + 1;
+    if (!Number.isSafeInteger(generation)) throw new Error('测试清单的重置次数已超出安全范围。');
+    const batch = { ...counts, generation };
+    await workbench.put({ id, batch, updatedAt });
+    return batch;
+  });
 }
 
 /** Local IndexedDB transaction only. This does not acknowledge a server operation. */

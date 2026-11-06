@@ -1,0 +1,386 @@
+{
+  "format": "stallrun.demand-import.v2",
+  "sourceSystem": "stallrun-fixture",
+  "currency": "JPY",
+  "customers": [
+    {
+      "customerRef": "C-01",
+      "displayName": "青禾（测试）"
+    },
+    {
+      "customerRef": "C-02",
+      "displayName": "白桃（测试）"
+    },
+    {
+      "customerRef": "C-03",
+      "displayName": "灯里（测试）"
+    },
+    {
+      "customerRef": "C-04",
+      "displayName": "雫音（测试）"
+    },
+    {
+      "customerRef": "C-05",
+      "displayName": "蓝湾（测试）"
+    }
+  ],
+  "booths": [
+    {
+      "boothRef": "B-123-01",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東１２３",
+      "boothCode": "A-07a",
+      "boothImage": [
+        {
+          "url": "assets/a07a-e123-booth.png",
+          "alt": "東１２３ A-07a 摊位标牌示意"
+        }
+      ],
+      "boothURL": "https://example.com/stallrun-fixture/east-123/a-07a"
+    },
+    {
+      "boothRef": "B-123-02",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東１２３",
+      "boothCode": "A-07b"
+    },
+    {
+      "boothRef": "B-123-03",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東１２３",
+      "boothCode": "B-14",
+      "boothImage": [
+        {
+          "url": "assets/b14-e123-booth.png",
+          "alt": "東１２３ B-14 摊位标牌示意"
+        }
+      ]
+    },
+    {
+      "boothRef": "B-123-04",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東１２３",
+      "boothCode": "C-03"
+    },
+    {
+      "boothRef": "B-123-05",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東１２３",
+      "boothCode": "D-24"
+    },
+    {
+      "boothRef": "B-123-06",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東１２３",
+      "boothCode": "F-12",
+      "boothURL": "https://example.com/stallrun-fixture/east-123/f-12"
+    },
+    {
+      "boothRef": "B-456-01",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東４５６",
+      "boothCode": "A-07a",
+      "boothImage": [
+        {
+          "url": "assets/a07a-e456-booth.png",
+          "alt": "東４５６ A-07a 摊位标牌示意"
+        }
+      ]
+    },
+    {
+      "boothRef": "B-456-02",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東４５６",
+      "boothCode": "C-18"
+    },
+    {
+      "boothRef": "B-456-03",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東４５６",
+      "boothCode": "E-28a"
+    },
+    {
+      "boothRef": "B-456-04",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東４５６",
+      "boothCode": "E-28b"
+    },
+    {
+      "boothRef": "B-456-05",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東４５６",
+      "boothCode": "G-31"
+    },
+    {
+      "boothRef": "B-456-06",
+      "venueName": "東京ビッグサイト",
+      "hallName": "東４５６",
+      "boothCode": "H-40"
+    }
+  ],
+  "boothCustomerNotes": [
+    {
+      "boothRef": "B-123-01",
+      "customerRef": "C-01",
+      "note": "本摊位的两项需求统一装入青禾袋，缺货时分别反馈。"
+    },
+    {
+      "boothRef": "B-123-01",
+      "customerRef": "C-02",
+      "note": "白桃只买新刊。若和其他客户一起结账，请单列白桃的份数和金额。"
+    },
+    {
+      "boothRef": "B-123-01",
+      "customerRef": "C-03",
+      "note": "只领取免费配布品，不代买同摊位付费品。"
+    },
+    {
+      "boothRef": "B-123-03",
+      "customerRef": "C-05",
+      "note": "两枚徽章可一起装袋；此备注仅适用于 B-14。"
+    },
+    {
+      "boothRef": "B-456-01",
+      "customerRef": "C-01",
+      "note": "这份是東４５６的同号摊位订单，和東１２３分别打包。"
+    },
+    {
+      "boothRef": "B-456-03",
+      "customerRef": "C-03",
+      "note": "两套礼盒分别核对配件，收据保留供核对金额。"
+    }
+  ],
+  "requests": [
+    {
+      "externalRequestId": "SR-TEST-001",
+      "customerRef": "C-01",
+      "boothRef": "B-123-01",
+      "itemName": "新刊《夜航图鉴》会场特典版",
+      "quantityRequested": 2,
+      "unitLabel": "本",
+      "maxUnitPriceMinor": 1800,
+      "priority": "high",
+      "note": "只买会场特典版。若每人限购一本，先记实际数量。",
+      "requestImage": [
+        {
+          "url": "assets/a07a-e123-cover.png",
+          "alt": "《夜航图鉴》通常封面示意"
+        },
+        {
+          "url": "assets/a07a-e123-variant.png",
+          "alt": "《夜航图鉴》会场特典封面示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-002",
+      "customerRef": "C-02",
+      "boothRef": "B-123-01",
+      "itemName": "新刊《夜航图鉴》会场特典版",
+      "quantityRequested": 1,
+      "unitLabel": "本",
+      "maxUnitPriceMinor": 2200,
+      "priority": "normal",
+      "note": "只需一本。请保留透明外袋。",
+      "requestImage": [
+        {
+          "url": "assets/a07a-e123-cover.png",
+          "alt": "《夜航图鉴》通常封面示意"
+        },
+        {
+          "url": "assets/a07a-e123-variant.png",
+          "alt": "《夜航图鉴》会场特典封面示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-003",
+      "customerRef": "C-01",
+      "boothRef": "B-123-01",
+      "itemName": "夜航明信片 B 版",
+      "quantityRequested": 1,
+      "unitLabel": "张",
+      "maxUnitPriceMinor": 350,
+      "priority": "low",
+      "note": "以图片上的 B 版为准。",
+      "requestImage": [
+        {
+          "url": "assets/a07a-e123-card.png",
+          "alt": "明信片 B 版示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-004",
+      "customerRef": "C-03",
+      "boothRef": "B-123-01",
+      "itemName": "免费活动配布卡",
+      "quantityRequested": 1,
+      "unitLabel": "张",
+      "maxUnitPriceMinor": 0,
+      "note": "仅免费配布时领取。"
+    },
+    {
+      "externalRequestId": "SR-TEST-005",
+      "customerRef": "C-04",
+      "boothRef": "B-123-02",
+      "itemName": "折页作品年表",
+      "quantityRequested": 1,
+      "unitLabel": "份",
+      "maxUnitPriceMinor": null,
+      "note": "价格待现场确认。"
+    },
+    {
+      "externalRequestId": "SR-TEST-006",
+      "customerRef": "C-02",
+      "boothRef": "B-123-03",
+      "itemName": "港灯亚克力立牌",
+      "quantityRequested": 1,
+      "unitLabel": "件",
+      "maxUnitPriceMinor": 1400
+    },
+    {
+      "externalRequestId": "SR-TEST-007",
+      "customerRef": "C-05",
+      "boothRef": "B-123-03",
+      "itemName": "港灯纪念徽章",
+      "quantityRequested": 2,
+      "unitLabel": "个",
+      "maxUnitPriceMinor": 550,
+      "priority": "normal"
+    },
+    {
+      "externalRequestId": "SR-TEST-008",
+      "customerRef": "C-03",
+      "boothRef": "B-123-04",
+      "itemName": "短篇漫画《边界线》",
+      "quantityRequested": 1,
+      "unitLabel": "本",
+      "maxUnitPriceMinor": 800,
+      "requestImage": []
+    },
+    {
+      "externalRequestId": "SR-TEST-009",
+      "customerRef": "C-04",
+      "boothRef": "B-123-05",
+      "itemName": "蓝月珐琅徽章",
+      "quantityRequested": 3,
+      "unitLabel": "个",
+      "maxUnitPriceMinor": 700,
+      "priority": "high",
+      "requestImage": [
+        {
+          "url": "assets/d24-e123-pin.png",
+          "alt": "蓝月珐琅徽章正面示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-010",
+      "customerRef": "C-05",
+      "boothRef": "B-123-06",
+      "itemName": "猫头鹰透明文件夹",
+      "quantityRequested": 1,
+      "unitLabel": "个",
+      "maxUnitPriceMinor": 600
+    },
+    {
+      "externalRequestId": "SR-TEST-011",
+      "customerRef": "C-01",
+      "boothRef": "B-456-01",
+      "itemName": "《清晨天台》摄影集通常版",
+      "quantityRequested": 1,
+      "unitLabel": "本",
+      "maxUnitPriceMinor": 1700,
+      "priority": "normal",
+      "requestImage": [
+        {
+          "url": "assets/a07a-e456-book.png",
+          "alt": "《清晨天台》摄影集封面示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-012",
+      "customerRef": "C-04",
+      "boothRef": "B-456-01",
+      "itemName": "天台主题贴纸",
+      "quantityRequested": 2,
+      "unitLabel": "张",
+      "maxUnitPriceMinor": 200
+    },
+    {
+      "externalRequestId": "SR-TEST-013",
+      "customerRef": "C-02",
+      "boothRef": "B-456-02",
+      "itemName": "迷你桌游《纸片旅人》",
+      "quantityRequested": 1,
+      "unitLabel": "盒",
+      "maxUnitPriceMinor": 2500
+    },
+    {
+      "externalRequestId": "SR-TEST-014",
+      "customerRef": "C-03",
+      "boothRef": "B-456-03",
+      "itemName": "星轨礼盒全套",
+      "quantityRequested": 2,
+      "unitLabel": "套",
+      "maxUnitPriceMinor": 3200,
+      "priority": "high",
+      "note": "每套要包含礼盒与三件内含物，散卖品另行核对。",
+      "requestImage": [
+        {
+          "url": "assets/e28a-e456-set.png",
+          "alt": "星轨礼盒外观示意"
+        },
+        {
+          "url": "assets/e28a-e456-detail.png",
+          "alt": "星轨礼盒内含物示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-015",
+      "customerRef": "C-05",
+      "boothRef": "B-456-03",
+      "itemName": "星轨礼盒补充卡包",
+      "quantityRequested": 1,
+      "unitLabel": "包",
+      "maxUnitPriceMinor": 600,
+      "priority": "low"
+    },
+    {
+      "externalRequestId": "SR-TEST-016",
+      "customerRef": "C-01",
+      "boothRef": "B-456-04",
+      "itemName": "城市边缘画册",
+      "quantityRequested": 1,
+      "unitLabel": "本",
+      "maxUnitPriceMinor": null
+    },
+    {
+      "externalRequestId": "SR-TEST-017",
+      "customerRef": "C-04",
+      "boothRef": "B-456-05",
+      "itemName": "潮汐贴纸组合",
+      "quantityRequested": 2,
+      "unitLabel": "袋",
+      "maxUnitPriceMinor": 450,
+      "requestImage": [
+        {
+          "url": "assets/g31-e456-sheet.png",
+          "alt": "潮汐贴纸组合包装正面示意"
+        }
+      ]
+    },
+    {
+      "externalRequestId": "SR-TEST-018",
+      "customerRef": "C-05",
+      "boothRef": "B-456-06",
+      "itemName": "闭馆后声音明信片",
+      "quantityRequested": 1,
+      "unitLabel": "张",
+      "maxUnitPriceMinor": 500
+    }
+  ]
+}
