@@ -188,6 +188,7 @@ export default function ImportLab({ openTasks, openFixture }: { openTasks: (ref?
       <span className="eyebrow"><span className="status-dot" /> LOCAL IMPORT · 本机演练</span>
       <h1>需求导入</h1>
       <p>把购买清单中的每一行匹配到活动摊位。确认后，每条新需求会成为一项可领取的本机任务。</p>
+      <a className="text-button" href="#environment">前往活动工作区导入云端清单 <ArrowRight size={14} aria-hidden="true" /></a>
     </header>
 
     <FixtureImport openFixture={openFixture} />

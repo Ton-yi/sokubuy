@@ -2,6 +2,7 @@ import {
   createEventMapSnapshot, createPurchaseRequest, matchBoothLabel, publishTemplate,
   type BoothCell, type WorkbenchState,
 } from '../domain/index.ts';
+import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../domain/map-template-file.ts';
 import {
   readActivityRehearsalBatch, seedActivityRehearsals,
   type ActivityRehearsal, type ActivityRehearsalBatchCounts, type ActivityRehearsalBatchStatus,
@@ -35,6 +36,7 @@ export interface FixtureBoothDetails {
 export interface FixtureHall extends ActivityRehearsal {
   hallName: string;
   venueName: string;
+  templateFile: MapTemplateFile;
   requestsById: ReadonlyMap<string, FixtureRequestDetails>;
   boothsByCode: ReadonlyMap<string, FixtureBoothDetails>;
   initial: WorkbenchState;
@@ -128,7 +130,8 @@ function createHallMap(booths: readonly FixtureBooth[], index: number) {
   const snapshot = createEventMapSnapshot(template, { id: `${hallId}-map`, eventId: fixtureEventId, createdAt });
   const units = booths.map(booth => matchBoothLabel(snapshot, booth.code) ?? invalid('摊位编号'));
   if (new Set(units.map(unit => unit.code)).size !== units.length) invalid('重复摊位号');
-  return { ...snapshot, units };
+  const templateFile: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: template.name, cells, numbering };
+  return { map: { ...snapshot, units }, templateFile };
 }
 
 /** Adapt only the packaged test data to the existing rehearsal model. */
@@ -185,7 +188,7 @@ export function buildFixtureRehearsal(value: unknown): FixtureRehearsal {
   if ([...notes.keys()].some(key => !requestPairs.has(key))) invalid('客户摊位备注引用');
 
   const halls = [...groups.values()].map((group, index): FixtureHall => {
-    const map = createHallMap(group, index);
+    const { map, templateFile } = createHallMap(group, index);
     const details = new Map<string, FixtureRequestDetails>();
     const boothDetails = new Map<string, FixtureBoothDetails>();
     const requests = group.flatMap((booth, i) => {
@@ -215,7 +218,7 @@ export function buildFixtureRehearsal(value: unknown): FixtureRehearsal {
       })),
     };
     return {
-      scope: fixtureEventId, map, hallName: group[0].hallName, venueName: group[0].venueName,
+      scope: fixtureEventId, map, templateFile, hallName: group[0].hallName, venueName: group[0].venueName,
       requestsById: details, boothsByCode: boothDetails, initial,
     };
   });

@@ -1,0 +1,376 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { ClipboardList, Cloud, FileJson, FileUp, MapPin, RefreshCw, ScanLine } from 'lucide-react';
+import { loadBuiltInCloudDemandFile, readCloudDemandFile, type CloudDemandFile } from '../lib/cloud-demand-file.ts';
+import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type CloudDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandTask } from '../lib/cloud-demand.ts';
+import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
+import './cloud-demand.css';
+
+interface ActivityProps {
+  client: SupabaseClient;
+  teamId: string;
+  eventId: string;
+}
+
+interface Props extends ActivityProps {
+  eventName: string;
+  canManage: boolean;
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  onDraftChange?: (open: boolean) => void;
+}
+
+type Draft = { name: string; document: CloudDemandFile };
+type Overrides = ReadonlyMap<string, CloudDemandMatch>;
+type Review = { result: CloudDemandPreview; overrides: Overrides };
+type ReadState = { rows: CloudDemandTask[]; error?: string };
+
+const statuses = { ready: '可导入', duplicate: '已导入', unmatched: '未匹配', ambiguous: '待确认', conflict: '内容冲突' };
+const taskStatuses = { assigned: '已分配', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已记录' };
+const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
+const locationSort = new Intl.Collator('ja-JP', { numeric: true });
+const budget = (amount: number | null) => amount === null ? '未设上限' : yen.format(amount);
+const locationLabel = ({ venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
+  [venueName, hallName, boothCode].filter(Boolean).join(' · ');
+const errorMessage = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
+
+function mapLabel(map: EventMapRow) {
+  return [map.hall?.venue?.name, map.hall?.name ?? map.name].filter(Boolean).join(' · ');
+}
+
+function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { onChoose: (booth: CloudDemandMatch) => void }) {
+  const id = useId();
+  const [maps, setMaps] = useState<EventMapRow[]>();
+  const [selectedMap, setSelectedMap] = useState('');
+  const [booths, setBooths] = useState<EventBoothRow[]>();
+  const [selectedBooth, setSelectedBooth] = useState('');
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const request = new AbortController();
+    void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
+      if (!request.signal.aborted) setMaps(rows);
+    }).catch(() => {
+      if (!request.signal.aborted) setError('无法读取已发布地图。');
+    });
+    return () => request.abort();
+  }, [client, teamId, eventId, reload]);
+
+  useEffect(() => {
+    if (!selectedMap) return;
+    const request = new AbortController();
+    void loadEventBooths(client, teamId, eventId, selectedMap, request.signal).then(rows => {
+      if (!request.signal.aborted) setBooths(rows);
+    }).catch(() => {
+      if (!request.signal.aborted) setError('无法读取该展厅的摊位。');
+    });
+    return () => request.abort();
+  }, [client, teamId, eventId, selectedMap, reload]);
+
+  const map = maps?.find(row => row.id === selectedMap);
+  const booth = booths?.find(row => row.id === selectedBooth);
+  const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
+  const filtered = booths?.filter(row => row.code.normalize('NFKC').toLowerCase().includes(normalizedQuery));
+  return <div className="cloud-demand-picker">
+    {error && <p className="cloud-demand-error" role="alert">{error} <button className="text-button" type="button" onClick={() => {
+      setError(''); setReload(value => value + 1);
+    }}>重新读取</button></p>}
+    {!maps && !error && <p role="status">正在读取已发布地图…</p>}
+    {maps?.length === 0 && <p>请先发布这场活动的展厅地图。</p>}
+    {!!maps?.length && <label htmlFor={id + '-map'}>会场和展厅
+      <select id={id + '-map'} value={selectedMap} onChange={event => {
+        setSelectedMap(event.currentTarget.value); setBooths(undefined); setSelectedBooth(''); setQuery(''); setError('');
+      }}>
+        <option value="">请选择展厅</option>
+        {maps.map(row => <option key={row.id} value={row.id}>{mapLabel(row)}</option>)}
+      </select>
+    </label>}
+    {selectedMap && !booths && !error && <p role="status">正在读取摊位…</p>}
+    {booths && <>
+      <label htmlFor={id + '-search'}>查找摊位编号
+        <input id={id + '-search'} type="search" placeholder="例如 A-07a" value={query} onChange={event => {
+          setQuery(event.currentTarget.value); setSelectedBooth('');
+        }} />
+      </label>
+      <label htmlFor={id + '-booth'}>已发布摊位
+        <select id={id + '-booth'} value={selectedBooth} onChange={event => setSelectedBooth(event.currentTarget.value)}>
+          <option value="">{filtered?.length ? '请选择摊位' : '无符合条件的摊位'}</option>
+          {filtered?.map(row => <option key={row.id} value={row.id}>{row.code}</option>)}
+        </select>
+      </label>
+      <button type="button" className="secondary" disabled={!map || !booth} onClick={() => {
+        if (map && booth) onChoose({
+          eventBoothId: booth.id, venueName: map.hall?.venue?.name ?? '', hallName: map.hall?.name ?? map.name, boothCode: booth.code,
+        });
+      }}>使用此摊位</button>
+    </>}
+  </div>;
+}
+
+function httpsLink(value: string | null | undefined) {
+  if (!value) return undefined;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : undefined;
+  } catch { return undefined; }
+}
+
+function ImageLinks({ images, label }: { images?: CloudDemandImage[]; label: string }) {
+  const links = images?.flatMap(image => {
+    const url = httpsLink(image.url);
+    return url ? [{ url, alt: image.alt }] : [];
+  });
+  if (!links?.length) return null;
+  return <div className="cloud-demand-image-links">
+    <span>{label}</span>
+    {links.map((image, index) => <a key={index} href={image.url} target="_blank" rel="noreferrer">{image.alt || '查看图片 ' + (index + 1)}</a>)}
+  </div>;
+}
+
+function SharedDemandTasks({ rows }: { rows: CloudDemandTask[] }) {
+  const [mapId, setMapId] = useState('');
+  const id = useId();
+  const halls = useMemo(() => new Map(rows.map(row => [row.eventMapId, [row.venueName, row.hallName].filter(Boolean).join(' · ')])), [rows]);
+  const orderedHalls = [...halls].sort((left, right) => locationSort.compare(left[1], right[1]));
+  const currentHall = halls.has(mapId) ? mapId : '';
+  const selectedRows = currentHall ? rows.filter(row => row.eventMapId === currentHall) : rows;
+  const groups = new Map<string, CloudDemandTask[]>();
+  for (const row of selectedRows) {
+    const group = groups.get(row.eventMapId) ?? [];
+    group.push(row);
+    groups.set(row.eventMapId, group);
+  }
+  return <>
+    {halls.size > 1 && <label className="cloud-demand-hall-filter" htmlFor={id}>查看展厅
+      <select id={id} value={currentHall} onChange={event => setMapId(event.currentTarget.value)}>
+        <option value="">全部展厅</option>
+        {orderedHalls.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
+    </label>}
+    {orderedHalls.filter(([groupId]) => groups.has(groupId)).map(([groupId, name]) => {
+      const items = groups.get(groupId)!.sort((left, right) => locationSort.compare(left.boothCode, right.boothCode) || locationSort.compare(left.customerName, right.customerName));
+      return <section className="cloud-demand-hall" key={groupId} aria-label={name}>
+      <h4><MapPin size={14} aria-hidden="true" />{name} <small>{items.length} 项</small></h4>
+      <ul className="cloud-demand-rows">
+        {items.map(row => {
+          const boothURL = httpsLink(row.boothURL);
+          const hasDetails = Boolean(row.note || row.boothCustomerNote || row.requestImage?.length || row.boothImage?.length || boothURL);
+          return <li key={row.taskId} className="cloud-demand-row">
+            <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{row.assignedTo ? taskStatuses[row.executionStatus] : '待领取'}</small></div>
+            <strong>{row.itemName}</strong>
+            <p>{row.quantityRequested} {row.unitLabel} · 单位预算 {budget(row.maxUnitPriceMinor)}</p>
+            {hasDetails && <details className="cloud-demand-details">
+              <summary>备注与参考资料</summary>
+              {row.note && <p>需求备注 · {row.note}</p>}
+              {row.boothCustomerNote && <p>该客户在本摊位的备注 · {row.boothCustomerNote}</p>}
+              <ImageLinks images={row.requestImage} label="需求图片" />
+              <ImageLinks images={row.boothImage} label="摊位图片" />
+              {boothURL && <a href={boothURL} target="_blank" rel="noreferrer">打开摊位链接 ↗</a>}
+            </details>}
+          </li>;
+        })}
+      </ul>
+    </section>;
+    })}
+  </>;
+}
+
+export default function CloudDemandImport({ client, teamId, eventId, eventName, canManage, disabled, onBusyChange, onDraftChange }: Props) {
+  const heading = useId();
+  const [draft, setDraft] = useState<Draft>();
+  const [review, setReview] = useState<Review>();
+  const [overrides, setOverrides] = useState<Overrides>(new Map());
+  const [picker, setPicker] = useState<string>();
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [taskState, setTaskState] = useState<ReadState>();
+  const [taskLoading, setTaskLoading] = useState(true);
+  const [reload, setReload] = useState(0);
+  const action = useRef<AbortController | undefined>(undefined);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const callbacks = useRef({ onBusyChange, onDraftChange });
+  callbacks.current = { onBusyChange, onDraftChange };
+  const hasDraft = Boolean(draft);
+  const controlsDisabled = Boolean(busy || disabled);
+  const clearDraft = () => { setDraft(undefined); setReview(undefined); setOverrides(new Map()); setPicker(undefined); };
+  const refreshTasks = () => setReload(value => value + 1);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setTaskLoading(true);
+    void loadCloudDemandTasks(client, teamId, eventId, request.signal).then(rows => {
+      if (!request.signal.aborted) setTaskState({ rows });
+    }).catch(cause => {
+      if (!request.signal.aborted) setTaskState({ rows: [], error: errorMessage(cause, '暂时无法读取共享待办。') });
+    }).finally(() => {
+      if (!request.signal.aborted) setTaskLoading(false);
+    });
+    return () => request.abort();
+  }, [client, teamId, eventId, reload]);
+
+  useEffect(() => {
+    callbacks.current.onDraftChange?.(hasDraft);
+    return () => callbacks.current.onDraftChange?.(false);
+  }, [hasDraft]);
+
+  useEffect(() => {
+    const input = fileInput.current;
+    const finishPicker = () => callbacks.current.onBusyChange?.(false);
+    input?.addEventListener('cancel', finishPicker);
+    return () => input?.removeEventListener('cancel', finishPicker);
+  }, [canManage]);
+
+  useEffect(() => {
+    return () => {
+      action.current?.abort();
+      callbacks.current.onBusyChange?.(false);
+    };
+  }, []);
+
+  async function run(label: string, operation: (signal: AbortSignal) => Promise<void>) {
+    if (action.current) return;
+    const request = new AbortController();
+    action.current = request;
+    callbacks.current.onBusyChange?.(true);
+    setBusy(label); setError(''); setNotice('');
+    try { await operation(request.signal); }
+    catch (cause) {
+      if (!request.signal.aborted) setError(errorMessage(cause, '操作暂时无法完成，请重试。'));
+    } finally {
+      if (action.current === request) action.current = undefined;
+      if (!request.signal.aborted) { setBusy(''); callbacks.current.onBusyChange?.(false); }
+    }
+  }
+
+  async function readDraft(name: string, load: (signal: AbortSignal) => Promise<CloudDemandFile>) {
+    await run('正在读取清单…', async signal => {
+      const document = await load(signal);
+      if (signal.aborted) return;
+      setDraft({ name, document }); setReview(undefined); setOverrides(new Map()); setPicker(undefined);
+    });
+  }
+
+  function preview() {
+    if (!draft || !canManage) return;
+    const selected = overrides;
+    void run('正在核对摊位…', async signal => {
+      const result = await previewCloudDemand(client, teamId, eventId, draft.document,
+        Object.fromEntries([...selected].map(([ref, match]) => [ref, match.eventBoothId])), signal);
+      if (signal.aborted) return;
+      setReview({ result, overrides: selected }); setPicker(undefined);
+    });
+  }
+
+  function confirm() {
+    if (!review?.result.canCommit || review.overrides !== overrides || !canManage) return;
+    void run('正在写入云端…', async signal => {
+      const result = await commitCloudDemand(client, teamId, eventId, review.result.batchId, signal);
+      if (signal.aborted) return;
+      clearDraft();
+      setNotice(`已写入云端，新增 ${result.added} 项共享待办，跳过 ${result.duplicates} 条已导入需求。`);
+      refreshTasks();
+    });
+  }
+
+  function selectBooth(ref: string, booth: CloudDemandMatch) {
+    setOverrides(current => new Map(current).set(ref, booth));
+    setPicker(undefined);
+  }
+
+  const rows = review?.result.rows ?? [];
+  const readyCount = rows.filter(row => row.status === 'ready').length;
+  const duplicateCount = rows.filter(row => row.status === 'duplicate').length;
+  const choiceChanged = Boolean(review && review.overrides !== overrides);
+
+  return <section className="panel cloud-demand" aria-labelledby={heading}>
+    <header className="cloud-demand-heading">
+      <span className="eyebrow"><Cloud size={14} aria-hidden="true" /> CLOUD / V2</span>
+      <h2 id={heading}>云端需求与共享待办</h2>
+      <p>{eventName} · 确认后写入这场活动，活动成员可读取同一份清单。</p>
+    </header>
+    {canManage && <div className="cloud-demand-import">
+      <h3>导入 v2 清单</h3>
+      <p>先与活动已发布的摊位核对，确认后生成共享待办。</p>
+      <div className="cloud-demand-actions">
+        <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => {
+          if (!fileInput.current) return;
+          callbacks.current.onBusyChange?.(true);
+          try { fileInput.current.click(); }
+          catch { callbacks.current.onBusyChange?.(false); setError('无法打开文件选择器，请重试。'); }
+        }}><FileUp size={15} aria-hidden="true" />选择 v2 JSON</button>
+        <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void readDraft(file.name, () => readCloudDemandFile(file));
+          else callbacks.current.onBusyChange?.(false);
+        }} />
+        <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => void readDraft('東京ビッグサイト · v2 测试清单', loadBuiltInCloudDemandFile)}>
+          <FileJson size={15} aria-hidden="true" />加载 v2 测试清单
+        </button>
+      </div>
+      {draft && <>
+        <p className="cloud-demand-source">{draft.name} · {draft.document.requests.length} 条需求</p>
+        <div className="cloud-demand-actions">
+          <button className="primary" type="button" disabled={controlsDisabled} onClick={preview}><ScanLine size={15} aria-hidden="true" />
+            {choiceChanged ? '应用选择并重新预览' : review ? '重新预览' : '核对并预览'}
+          </button>
+          <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => { clearDraft(); setError(''); }}>清除当前清单</button>
+        </div>
+      </>}
+      {busy && <p role="status" className="cloud-demand-feedback">{busy}</p>}
+      {error && <p role="alert" className="cloud-demand-error">{error}</p>}
+      {notice && <p role="status" className="cloud-demand-success">{notice}</p>}
+      {review && <div className="cloud-demand-review">
+        <h3>摊位匹配预览</h3>
+        <p role="status">共 {rows.length} 条 · 可导入 {readyCount} · 已导入 {duplicateCount} · 待核对 {rows.length - readyCount - duplicateCount}</p>
+        <ol className="cloud-demand-rows" aria-label="逐行预览">
+          {rows.map(row => {
+            const selected = overrides.get(row.boothRef);
+            const matched = row.candidates?.find(candidate => candidate.eventBoothId === row.eventBoothId);
+            const needsChoice = row.status === 'unmatched' || row.status === 'ambiguous';
+            return <li key={row.externalRequestId} className="cloud-demand-row">
+              <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{statuses[row.status]}</small></div>
+              <strong>{row.itemName}</strong>
+              <p>{row.quantityRequested} {row.unitLabel} · 单位预算 {budget(row.maxUnitPriceMinor)}</p>
+              <p>原始摊位 · {locationLabel(row)}</p>
+              {(selected || matched) && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel(selected ?? matched!)}</p>}
+              {row.status === 'conflict' && <p className="cloud-demand-error">客户、需求或摊位资料与云端记录不同。请核对源清单。</p>}
+              {needsChoice && (row.candidates?.length ?? 0) > 0 && <div className="cloud-demand-candidates">
+                {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => selectBooth(row.boothRef, candidate)}>
+                  {locationLabel(candidate)}
+                </button>)}
+              </div>}
+              {(needsChoice || selected) && <div className="cloud-demand-actions">
+                <button className="text-button" type="button" disabled={controlsDisabled} aria-expanded={picker === row.externalRequestId}
+                  onClick={() => setPicker(value => value === row.externalRequestId ? undefined : row.externalRequestId)}>手动选择摊位</button>
+                {selected && <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => setOverrides(current => {
+                  const next = new Map(current); next.delete(row.boothRef); return next;
+                })}>取消此手动选择</button>}
+              </div>}
+              {!controlsDisabled && picker === row.externalRequestId && <BoothPicker client={client} teamId={teamId} eventId={eventId} onChoose={match => selectBooth(row.boothRef, match)} />}
+            </li>;
+          })}
+        </ol>
+        {choiceChanged && <p>摊位选择已修改。应用选择并重新预览后可确认。</p>}
+        {rows.length > 0 && duplicateCount === rows.length && !choiceChanged && <p>这些需求均已导入。</p>}
+        {readyCount > 0 && <button type="button" className="primary" disabled={controlsDisabled || !review.result.canCommit || choiceChanged} onClick={confirm}>
+          确认云端导入 {readyCount} 条
+        </button>}
+      </div>}
+    </div>}
+    <div className="cloud-demand-tasks">
+      <div className="cloud-demand-tasks-heading">
+        <h3><ClipboardList size={17} aria-hidden="true" />活动共享待办 {taskState && !taskState.error && <small>{taskState.rows.length} 项</small>}</h3>
+        <button type="button" className="secondary" disabled={taskLoading} onClick={refreshTasks}><RefreshCw size={14} aria-hidden="true" />刷新共享待办</button>
+      </div>
+      {taskLoading && <p role="status">正在读取云端待办…</p>}
+      {taskState?.error && <p role="alert" className="cloud-demand-error">{taskState.error}</p>}
+      {taskState && !taskState.error && (taskState.rows.length > 0
+        ? <SharedDemandTasks rows={taskState.rows} />
+        : !taskLoading && <p>本活动还没有共享待办。领队或管理员确认导入后，待办会显示在这里。</p>)}
+    </div>
+  </section>;
+}

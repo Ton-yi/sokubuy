@@ -1,6 +1,8 @@
 # StallRun 需求清单试行格式
 
-试行版本 `stallrun.demand-import.v1`，用于 M2 的文件导入设计。
+当前云端入口使用 `stallrun.demand-import.v2`。在「账号与环境」选定活动，进入「云端需求与共享待办」上传 UTF-8 JSON 或加载内置样本。v2 通过 `customers`、`booths`、`requests` 和可选的 `boothCustomerNotes` 分开记录客户、摊位、需求和备注。每条需求保留购买单位、单件预算和有序图片。内置样本含两个展厅和 18 条需求。
+
+以下保留 `stallrun.demand-import.v1` 的早期设计记录。
 
 先用 StallRun 自己的 JSON 清单验证「摊位匹配、需求确认、共享待办」。主系统日后提供自己的文件或接口，由来源适配器把字段和身份转换成同一套需求。试行文件和浏览器示例的 `stallrun.demo-import.v1` 是各自独立的入口。[云端导入接口草案](../api/openapi.json)
 

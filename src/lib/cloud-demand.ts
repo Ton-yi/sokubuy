@@ -1,0 +1,111 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
+
+export type { CloudDemandImage } from './cloud-demand-file.ts';
+export type CloudDemandMatch = {
+  eventBoothId: string;
+  venueName: string;
+  hallName: string;
+  boothCode: string;
+};
+
+export type CloudDemandPreviewRow = Omit<CloudDemandMatch, 'eventBoothId'> & {
+  externalRequestId: string;
+  boothRef: string;
+  customerName: string;
+  itemName: string;
+  quantityRequested: number;
+  unitLabel: string;
+  maxUnitPriceMinor: number | null;
+  status: 'ready' | 'duplicate' | 'unmatched' | 'ambiguous' | 'conflict';
+  eventBoothId: string | null;
+  candidates: CloudDemandMatch[];
+};
+
+export type CloudDemandPreview = {
+  batchId: string;
+  basedOnRevision: string;
+  expiresAt: string;
+  canCommit: boolean;
+  rows: CloudDemandPreviewRow[];
+};
+
+export type CloudDemandCommit = {
+  batchId: string;
+  added: number;
+  duplicates: number;
+  revision: string;
+};
+
+export type CloudDemandTask = CloudDemandMatch & {
+  taskId: string;
+  requestId: string;
+  eventMapId: string;
+  customerRef: string;
+  customerName: string;
+  itemName: string;
+  quantityRequested: number;
+  unitLabel: string;
+  maxUnitPriceMinor: number | null;
+  priority: 'high' | 'normal' | 'low';
+  requestImage: CloudDemandImage[];
+  note: string | null;
+  boothCustomerNote: string | null;
+  boothImage: CloudDemandImage[];
+  boothURL: string | null;
+  assignedTo: string | null;
+  executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
+  resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
+};
+
+export async function previewCloudDemand(
+  client: SupabaseClient, teamId: string, eventId: string, document: CloudDemandFile,
+  overrides: Record<string, string>, signal: AbortSignal,
+): Promise<CloudDemandPreview> {
+  const { data, error } = await client.rpc('preview_demand_import', {
+    p_team_id: teamId, p_event_id: eventId, p_document: document, p_overrides: overrides,
+  }).abortSignal(signal);
+  if (error?.code === '42501') throw new Error('当前账号不能在这场活动导入需求。');
+  if (error?.code === '22023') throw new Error('云端校验未通过。请核对清单内容和手动选择的摊位。');
+  if (error || typeof data?.batchId !== 'string' || !Array.isArray(data.rows)) {
+    throw new Error('暂时无法生成云端预览。请稍后重试。');
+  }
+  return data as CloudDemandPreview;
+}
+
+export async function commitCloudDemand(
+  client: SupabaseClient, teamId: string, eventId: string, batchId: string, signal: AbortSignal,
+): Promise<CloudDemandCommit> {
+  const { data, error } = await client.rpc('commit_demand_import', {
+    p_team_id: teamId, p_event_id: eventId, p_batch_id: batchId,
+  }).abortSignal(signal);
+  if (error?.code === '42501') throw new Error('当前账号不能确认这场活动的导入。');
+  if (error && ['22023', '40001', '23505'].includes(error.code)) {
+    throw new Error('预览已过期或活动资料有变化，请重新预览并核对结果。');
+  }
+  if (error || data?.batchId !== batchId || !Number.isSafeInteger(data.added) || !Number.isSafeInteger(data.duplicates)) {
+    throw new Error('暂时无法确认导入结果。可重试确认同一次导入，或刷新共享待办核对。');
+  }
+  return data as CloudDemandCommit;
+}
+
+export async function loadCloudDemandTasks(
+  client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal,
+): Promise<CloudDemandTask[]> {
+  const tasks: CloudDemandTask[] = [];
+  let after: string | null = null;
+  while (true) {
+    const result = await client.rpc('list_demand_tasks', {
+      p_team_id: teamId, p_event_id: eventId, p_after: after,
+    }).abortSignal(signal);
+    if (result.error?.code === '42501') throw new Error('当前账号不能读取这场活动的共享待办。');
+    if (result.error || !Array.isArray(result.data)) throw new Error('暂时无法读取共享待办，请刷新重试。');
+    const rows = result.data as CloudDemandTask[];
+    if (!rows.length) return tasks;
+    const next = rows[rows.length - 1]?.taskId;
+    if (typeof next !== 'string' || (after && next <= after)) throw new Error('共享待办读取不完整，请刷新重试。');
+    tasks.push(...rows);
+    if (rows.length < 100) return tasks;
+    after = next;
+  }
+}

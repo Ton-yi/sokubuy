@@ -10,6 +10,8 @@ import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, 
 import type { EventMapLocation } from '../lib/event-maps.ts';
 import EventMembers from './EventMembers.tsx';
 import EventMaps from './EventMaps.tsx';
+import CloudDemandImport from './CloudDemandImport.tsx';
+import CloudFixtureSetup from './CloudFixtureSetup.tsx';
 import TeamVenueWorkspace from './TeamVenueWorkspace.tsx';
 import InvitationJoin from './InvitationJoin.tsx';
 import LoginPage from './LoginPage.tsx';
@@ -82,26 +84,44 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const [membersBusy, setMembersBusy] = useState(false);
   const [joinBusy, setJoinBusy] = useState(false);
   const [venueBusy, setVenueBusy] = useState(false);
-  const childBusy = useRef({ members: false, join: false, venue: false });
+  const [demandBusy, setDemandBusy] = useState(false);
+  const [fixtureBusy, setFixtureBusy] = useState(false);
+  const childBusy = useRef({ members: false, join: false, venue: false, demand: false, fixture: false });
   const venueFormOpen = useRef(false);
+  const demandDraftOpen = useRef(false);
   const mapEditorOpen = useRef(false);
   const mapEditorLocked = useRef(false);
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const [lastPublished, setLastPublished] = useState<{ eventId: string; mapId: string }>();
   const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
   const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
+  const onDemandDraft = useCallback((open: boolean) => { demandDraftOpen.current = open; }, []);
+  const updateNavigationLock = useCallback(() => {
+    const { venue, demand, fixture } = childBusy.current;
+    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture);
+  }, [onMapDraftLockChange]);
   const onMapEditorLock = useCallback((locked: boolean) => {
     mapEditorLocked.current = locked;
     setMapDraftLocked(locked);
-    onMapDraftLockChange(locked || childBusy.current.venue);
-  }, [onMapDraftLockChange]);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
   const onMembersBusy = useCallback((value: boolean) => { childBusy.current.members = value; setMembersBusy(value); }, []);
   const onJoinBusy = useCallback((value: boolean) => { childBusy.current.join = value; setJoinBusy(value); }, []);
   const onVenueBusy = useCallback((value: boolean) => {
     childBusy.current.venue = value;
     setVenueBusy(value);
-    onMapDraftLockChange(value || mapEditorLocked.current);
-  }, [onMapDraftLockChange]);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onDemandBusy = useCallback((value: boolean) => {
+    childBusy.current.demand = value;
+    setDemandBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onFixtureBusy = useCallback((value: boolean) => {
+    childBusy.current.fixture = value;
+    setFixtureBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
 
   useEffect(() => {
     if (cloudConfig.status !== 'configured') return;
@@ -134,7 +154,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     // The operating-system file picker temporarily moves focus away from the editor.
     const refresh = () => {
       if (verifiedUserId.current && !mutation.current && !Object.values(childBusy.current).some(Boolean)
-        && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && document.visibilityState === 'visible') {
+        && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && document.visibilityState === 'visible') {
         setReload(value => value + 1);
       }
     };
@@ -248,7 +268,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if ((mapEditorLocked.current || venueFormOpen.current || childBusy.current.venue) &&
+      if ((mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture) &&
         verifiedUserId.current && session?.user.id === verifiedUserId.current &&
         (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
@@ -412,10 +432,11 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const selectedEvent = events.find(activity => activity.id === selection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const busy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked;
+  const workspaceBusy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked;
+  const busy = workspaceBusy || demandBusy || fixtureBusy;
 
   function chooseWorkspace(value: WorkspaceSelection | null) {
-    if (mapEditorLocked.current || childBusy.current.venue) return;
+    if (mapEditorLocked.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture) return;
     const authorized = authorizeWorkspaceSelection(value, teams, events);
     setSelection(authorized);
     if (user) retainedSelection.current = { userId: user.id, value: authorized };
@@ -527,6 +548,16 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     setReload(value => value + 1);
   }
 
+  function openCloudFixture(eventId: string) {
+    if (!mounted.current || !user || verifiedUserId.current !== user.id || !selectedTeam || cloudConfig.status !== 'configured') return;
+    const value = { teamId: selectedTeam.id, eventId };
+    retainedSelection.current = { userId: user.id, value };
+    try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
+    catch { setSelectionMessage('已选中测试活动，浏览器暂时无法记住选择。'); }
+    setMessage('云端测试活动和两张展厅地图已就绪，可在下方预览 v2 清单。');
+    setReload(value => value + 1);
+  }
+
   const invitation = <>
     {inviteNotice && <p className="environment-error" role="alert">{inviteNotice}</p>}
     {client && cloudConfig.status === 'configured' && <InvitationJoin key={user?.id ?? 'signed-out'} client={client} projectRef={cloudConfig.projectRef} userId={user?.id ?? null} token={inviteToken} onJoined={joinedActivity} onDismiss={dismissInvitation} onBusyChange={onJoinBusy} />}
@@ -606,6 +637,13 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
       </section>
     </div>
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
+      {canCreateEvent && <CloudFixtureSetup key={`${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
+        userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
+        onReady={openCloudFixture} onBusyChange={onFixtureBusy} />}
+      {selectedEvent && <CloudDemandImport key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client}
+        teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
+        canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
+        onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
       <TeamVenueWorkspace key={`${user.id}:${selectedTeam.id}`} client={client} team={selectedTeam} activity={selectedEvent}
         scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
         publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
@@ -616,6 +654,6 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
       {selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     </>}
-    <p className="environment-local-note">此页建立和读取云端团队与活动。规则演练的清单与购买记录保存在当前浏览器，本机演练数据和待发送队列由各自流程保存。</p>
+    <p className="environment-local-note">活动工作区中的正式导入和共享待办保存在云端。规则演练和现场演练的购买记录保存在当前浏览器。</p>
   </div>);
 }
