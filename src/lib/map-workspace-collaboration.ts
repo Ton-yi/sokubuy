@@ -15,6 +15,7 @@ type Options = {
   draftId?: string;
   enabled: boolean;
   actor?: MapWorkspaceActor;
+  lastCloudSave?: string;
 };
 type PresenceMessage = { type: 'join' | 'pulse' | 'leave'; session: string };
 
@@ -29,8 +30,8 @@ function readPresenceMessage(value: unknown): PresenceMessage | undefined {
   }
 }
 
-/** Browser-private drafts are isolated by account and draft. Each open tab represents the same actor. */
-export function useMapWorkspaceCollaboration({ scope, draftId, enabled, actor }: Options) {
+/** Each browser tab for this account and draft represents the same actor. */
+export function useMapWorkspaceCollaboration({ scope, draftId, enabled, actor, lastCloudSave }: Options) {
   const key = draftId ? `stallrun-map-editor:${JSON.stringify([scope, draftId])}` : undefined;
   const [presence, setPresence] = useState<{ key: string; sessionCount: number }>();
   const [history, setHistory] = useState<{ key: string; lastEditedAt?: string }>();
@@ -102,7 +103,7 @@ export function useMapWorkspaceCollaboration({ scope, draftId, enabled, actor }:
   const activeEditors: MapWorkspaceEditor[] = enabled && key ? [{
     ...self, sessionCount: presence?.key === key ? presence.sessionCount : 1,
   }] : [];
-  const lastEditedAt = enabled && key && history?.key === key ? history.lastEditedAt : undefined;
+  const lastEditedAt = enabled && key ? lastCloudSave ?? (history?.key === key ? history.lastEditedAt : undefined) : undefined;
   const previousEditors: MapWorkspaceEditor[] = lastEditedAt ? [{ ...self, lastEditedAt }] : [];
   return { activeEditors, previousEditors };
 }

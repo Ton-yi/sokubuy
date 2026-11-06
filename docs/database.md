@@ -1,6 +1,6 @@
 # 数据库基线与服务契约
 
-代码／契约基线 v0.1.17。托管数据库已部署团队引导、活动工作区、成员协作、会场管理、活动地图发布与 v2 需求导入。更新于 2026-11-06（日本时间）。
+代码／契约基线 v0.1.19。托管数据库已部署团队引导、活动工作区、成员协作、会场管理、活动地图发布、私有草稿与 v2 需求导入。更新于 2026-11-06（日本时间）。
 
 **v0.1.3 基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。v0.1.5 的可空实际单价只修改本地基线、演练和规划契约，尚未向远端执行增量迁移。云端购买入口实现前须审查并部署兼容迁移，不能对已有库重放 schema.sql。**
 
@@ -21,12 +21,14 @@ v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有
 | `database/venues.sql` | 会场资料和按活动权限读取会场履历 | 已部署至 staging |
 | `database/event-maps.sql` | 活动地图发布 RPC、私有底图和活动范围内的快照权限 | 已部署至 staging，依赖 members.sql 和 venues.sql |
 | `database/demand-import.sql` | v2 预览、确认和共享待办读取；客户与摊位附件、备注 | 已部署至 staging，迁移 `20261106031521` |
+| `database/map-drafts.sql` | 按账号保存的地图草稿、追加版本和私有底图 | 已部署至 staging，依赖 event-maps.sql |
 | `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.7-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
 | `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
 | `scripts/check-workspace.mjs` / `database/verify-workspace.sql` | 新增活动的本地检查／托管事务回滚核验 | 35 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
 | `scripts/check-members.mjs` / `database/verify-members.sql` | 活动成员的本地检查／托管事务回滚核验 | 81 项本地检查及托管核验通过，真实 Auth 与多连接竞争另验 |
 | `scripts/check-event-maps.mjs` / `database/verify-event-maps.sql` | 地图发布、摊位命中区域、权限和幂等核验 | 本地通过，含八种双格的 SQL 与 TypeScript 一致性验证。托管核验通过，临时数据已回滚 |
+| `scripts/check-event-maps.mjs` / `database/verify-map-drafts.sql` | 草稿、版本冲突、重试、账号隔离和私有图片核验 | 本地及托管验证通过，临时数据已回滚 |
 | `scripts/check-demand-import.mjs` / `database/verify-demand-import.sql` | v2 导入、活动角色、跨厅摊位、重复提交和原子回滚 | 本地及托管验证通过，临时数据已回滚 |
 | `src/domain/*` | 当前浏览器演练的纯 TypeScript 业务规则 | 本地可用；不等于服务端鉴权或并发事务 |
 

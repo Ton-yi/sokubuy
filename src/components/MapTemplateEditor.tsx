@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Copy, Plus, X } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
@@ -9,6 +9,17 @@ import MapBatchPanel from './MapBatchPanel.tsx';
 import './map-template-editor.css';
 
 export type MapEditorTool = 'select' | 'draw' | 'add' | 'batch' | 'pan' | 'settings';
+export const mapEditorToolShortcuts = {
+  select: 'V',
+  draw: 'D',
+  add: 'A',
+  batch: 'B',
+  pan: 'H',
+  settings: 'S',
+} as const satisfies Record<MapEditorTool, string>;
+const shortcutEntries = Object.entries(mapEditorToolShortcuts) as [MapEditorTool, string][];
+const toolByShortcut = new Map(shortcutEntries.map(([tool, shortcut]) => [shortcut, tool]));
+
 type CanvasSize = { width: number; height: number };
 type Background = CanvasSize & { url?: string; opacity: number };
 type Point = Pick<Rect, 'x' | 'y'>;
@@ -298,16 +309,38 @@ export default function MapTemplateEditor({
     else if (tool !== 'select') chooseTool('select');
   }
 
+  const workspaceKeys = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (disabled || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+      document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]') ||
+      (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'))) return;
+
+    if (event.key === 'Escape' && (editingCell || tool !== 'select')) {
+      event.preventDefault();
+      cancelEditing();
+      return;
+    }
+
+    const next = toolByShortcut.get(event.key.toUpperCase());
+    if (!next || draft || picking || gesture.current || panGesture.current) return;
+    event.preventDefault();
+    if (next === 'draw') toggleDrawing();
+    else if (next === 'pan') chooseTool(panMode ? 'select' : 'pan');
+    else chooseTool(next);
+  });
+  useEffect(() => {
+    if (!workspace) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => workspaceKeys(event);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [workspace]);
+
   function canvasKeys(event: KeyboardEvent<SVGSVGElement>) {
     if (disabled || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Escape' && (editingCell || tool !== 'select')) {
       event.preventDefault(); cancelEditing(); return;
     }
-    if (event.key.toLowerCase() === 'd' && !draft && !gesture.current && !event.repeat) {
+    if (!workspace && event.key.toLowerCase() === 'd' && !draft && !gesture.current && !event.repeat) {
       event.preventDefault(); toggleDrawing(); return;
-    }
-    if (workspace && event.key.toLowerCase() === 'h' && !draft && !gesture.current && !event.repeat) {
-      event.preventDefault(); chooseTool(panMode ? 'select' : 'pan'); return;
     }
     if (!draftCell || confirmDelete || gesture.current) return;
     if (event.key === 'Enter') {
@@ -444,7 +477,7 @@ export default function MapTemplateEditor({
     : drawing ? '拖出摊位范围，按 Esc 取消。'
     : draft ? '拖动格子或右下角可移动和调整大小。画布聚焦时可用方向键微调，Shift 加快。'
     : batchActive ? '紫色格子是批量操作预览。'
-    : '点击格子编辑，或让画布聚焦后按 D 开始绘制。';
+    : workspace ? '点击格子编辑，或按 D 开始绘制。' : '点击格子编辑，或让画布聚焦后按 D 开始绘制。';
 
   return <div className={`map-template-editor${workspace ? ' map-template-editor--workspace' : ''}`}>
     <div className="map-editor-layout">
@@ -454,7 +487,7 @@ export default function MapTemplateEditor({
           <button type="button" className="secondary" disabled={disabled || editingCell} aria-pressed={batchActive} onClick={() => chooseTool(batchActive ? 'select' : 'batch')}>批量摊位</button>
         </div>}
         <svg className="map-editor-preview" viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="img" aria-label="摊位格子预览"
-          aria-describedby={canvasHelp} aria-keyshortcuts="D H Escape ArrowLeft ArrowRight ArrowUp ArrowDown Enter"
+          aria-describedby={canvasHelp} aria-keyshortcuts={`${workspace ? shortcutEntries.map(([, key]) => key).join(' ') : 'D'} Escape ArrowLeft ArrowRight ArrowUp ArrowDown Enter`}
           ref={canvasRef} tabIndex={disabled ? -1 : 0} onKeyDown={canvasKeys}
           data-drawing={drawing} data-editing={Boolean(draft)} data-background={Boolean(background?.url)}
           data-picking={picking} data-pan={panMode} data-panning={panning}
@@ -473,15 +506,10 @@ export default function MapTemplateEditor({
             cx={activeRect.x + Math.max(activeRect.width - handleRadius, 0)}
             cy={activeRect.y + Math.max(activeRect.height - handleRadius, 0)} r={handleRadius} vectorEffect="non-scaling-stroke" />}
         </svg>
-        <div className="map-editor-caption">
-          {workspace && <div className="map-editor-caption-line">
-            <span>{value.cells.length} 个格子 · {preview.units.length} 个摊位</span>
-            {picking && <button type="button" onClick={() => setPickingOrigin(false)}>取消选取</button>}
-            {!inspectorOpen && !drawing && <button type="button" disabled={disabled} onClick={() => chooseTool('settings')}>摊位列表</button>}
-          </div>}
-          <p id={canvasHelp} className="map-editor-note">{canvasHint}</p>
-          {workspace && notice && <p className="map-editor-note" role="status">{notice}</p>}
-        </div>
+        <p id={canvasHelp} className={workspace ? 'map-editor-sr-only' : 'map-editor-note'}>{canvasHint}</p>
+        {workspace && <span className="map-editor-sr-only" role="status">{notice}</span>}
+        {workspace && picking && <button type="button" className="secondary map-editor-cancel-origin" aria-keyshortcuts="Escape"
+          onClick={() => setPickingOrigin(false)}><X size={15} />取消选取起点</button>}
       </div>
       {inspectorOpen && <aside className="map-editor-tools" data-picking={workspace && picking} aria-label="摊位和模板设置">
         <div className="map-editor-inspector-header">

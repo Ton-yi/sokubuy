@@ -40,11 +40,15 @@
 .map-editor-actions .map-editor-remove { color: #9b523c; }
 .map-editor-inspector-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .map-editor-inspector-header h3 { margin: 0; color: #344b3c; font-size: 14px; }
-.map-editor-inspector-close, .map-editor-caption-line button {
+.map-editor-inspector-close {
   display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px;
   padding: 4px 7px; border: 0; border-radius: 7px; color: #38534a; background: transparent; cursor: pointer;
 }
-.map-editor-inspector-close:hover, .map-editor-caption-line button:hover { background: #e9efea; }
+.map-editor-inspector-close:hover { background: #e9efea; }
+.map-editor-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
 .map-editor-artboard { fill: #fff; stroke: #c9d5cd; filter: drop-shadow(0 2px 5px #233b3020); }
 .map-editor-preview[data-picking="true"], .map-editor-preview[data-pan="true"] { touch-action: none; }
 .map-editor-preview[data-picking="true"] { cursor: crosshair; }
@@ -65,14 +69,10 @@
   background: radial-gradient(circle, #c8d5ce 1px, transparent 1.2px) 0 0 / 19px 19px, #eef3ef;
 }
 .map-template-editor--workspace .map-editor-preview:focus-visible { outline-offset: -3px; }
-.map-template-editor--workspace .map-editor-caption {
-  position: absolute; top: 76px; left: 18px; z-index: 1; max-width: min(330px, calc(100% - 36px));
-  padding: 7px 10px; border: 1px solid #dbe4dc; border-radius: 10px; color: #38534a; background: #fffffff0;
-  box-shadow: 0 2px 7px #233b3010; font-size: 12px;
+.map-template-editor--workspace .map-editor-cancel-origin {
+  position: absolute; top: 76px; right: 18px; z-index: 1; min-height: 40px;
+  box-shadow: 0 2px 7px #233b3010;
 }
-.map-editor-caption-line { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px; font-weight: 650; }
-.map-editor-caption-line button { min-height: 26px; padding-block: 2px; font-size: 12px; font-weight: 650; }
-.map-template-editor--workspace .map-editor-caption .map-editor-note { margin-top: 2px; font-size: 11px; }
 .map-template-editor--workspace .map-editor-tools {
   position: absolute; z-index: 2; top: 76px; right: 18px; bottom: 76px; width: min(330px, 36%);
   overflow: auto; overscroll-behavior: contain; padding: 12px; border: 1px solid #dbe4dc; border-radius: 14px;
@@ -84,7 +84,8 @@
 .map-ws:has(.map-ws-side-right) .map-template-editor--workspace .map-editor-tools { right: 70px; }
 
 @container map-editor (max-width: 720px) {
-  .map-template-editor--workspace .map-editor-caption { top: 64px; left: 10px; }
+  .map-template-editor--workspace .map-editor-cancel-origin { top: 64px; right: 10px; }
+  .map-ws:has(.map-ws-side-top.is-open) .map-template-editor--workspace .map-editor-cancel-origin { top: 132px; }
   .map-template-editor--workspace .map-editor-tools {
     inset: auto 10px 68px; width: auto; max-height: min(52dvh, 430px);
   }

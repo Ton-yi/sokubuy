@@ -1,15 +1,14 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
   History, Layers2, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, Upload, UsersRound, X,
 } from 'lucide-react';
 import './map-workspace-shell.css';
 
-type DockSide = 'bottom' | 'top' | 'left' | 'right';
-type Popup = 'main' | 'current' | 'templates' | 'members' | 'help' | 'dock';
+type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock';
 type TemplateOption = { id: string; name: string; detail?: string };
 type WorkspaceMember = { id: string; name: string; status: 'editing' | 'previous'; detail?: string };
-type WorkspaceTool = { id: string; label: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void };
+type WorkspaceTool = { id: string; label: string; shortcut?: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void };
 
 type Props = {
   children: ReactNode;
@@ -23,6 +22,8 @@ type Props = {
   onCreateBlank: () => void;
   onClose: () => void;
   onSave: () => void;
+  autoSave?: boolean;
+  onToggleAutoSave?: () => void;
   onPublish: () => void;
   onDuplicate?: () => void;
   onReplaceBackground?: () => void;
@@ -42,6 +43,7 @@ type Props = {
   publishLabel?: string;
   publishHint?: string;
   notice?: string;
+  noticeId?: number;
   error?: string;
   members?: readonly WorkspaceMember[];
   membersScopeLabel?: string;
@@ -51,12 +53,19 @@ type Props = {
 };
 
 const dockPreferenceKey = 'stallrun.map-editor.toolbar-side';
-const dockSides = [
+const saveClickDelay = 500;
+const centeredDockSides = [
   { value: 'bottom', label: '下方', Icon: PanelBottom },
   { value: 'top', label: '上方', Icon: PanelTop },
   { value: 'left', label: '左侧', Icon: PanelLeft },
   { value: 'right', label: '右侧', Icon: PanelRight },
 ] as const;
+const dockSides = [
+  ...centeredDockSides,
+  { value: 'corner-vertical', label: '左下角竖置', Icon: PanelLeft },
+  { value: 'corner-horizontal', label: '左下角横置', Icon: PanelBottom },
+] as const;
+type DockSide = typeof dockSides[number]['value'];
 
 function preferredDock(): DockSide {
   try {
@@ -76,7 +85,11 @@ function closestDock(clientX: number, clientY: number, bounds: DOMRect): DockSid
     left: clientX - bounds.left,
     right: bounds.right - clientX,
   };
-  const nearest = dockSides.reduce((closest, side) => distances[side.value] < distances[closest] ? side.value : closest, 'bottom' as DockSide);
+  if (distances.left < Math.min(140, bounds.width * .25) && distances.bottom < Math.min(150, bounds.height * .30)) {
+    return distances.left <= distances.bottom ? 'corner-vertical' : 'corner-horizontal';
+  }
+  type CenteredSide = typeof centeredDockSides[number]['value'];
+  const nearest = centeredDockSides.reduce<CenteredSide>((closest, side) => distances[side.value] < distances[closest] ? side.value : closest, 'bottom');
   return distances[nearest] < Math.min(140, Math.min(bounds.width, bounds.height) * .26) ? nearest : undefined;
 }
 
@@ -90,16 +103,18 @@ function DockChoices({ value, onChange }: { value: DockSide; onChange: (side: Do
 
 export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
-  onCreateBlank, onClose, onSave, onPublish, onDuplicate, onReplaceBackground, onImport, onExport, onApply, onDiscard, onShowVersions,
+  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onPublish, onDuplicate, onReplaceBackground, onImport, onExport, onApply, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, canPublish = true, navigationLocked = false, busy = false,
-  hasBackgroundImage = false, savedLabel, publishLabel = '发布', publishHint, notice, error, members = [],
+  hasBackgroundImage = false, savedLabel, publishLabel = '发布', publishHint, notice, noticeId, error, members = [],
   membersScopeLabel = '此浏览器', zoom, tools, overlays,
 }: Props) {
   const popupId = useId();
   const shell = useRef<HTMLElement>(null);
   const popupTrigger = useRef<HTMLButtonElement>(null);
+  const guide = useRef<HTMLDialogElement>(null);
   const focusPopup = useRef(false);
   const [popup, setPopup] = useState<Popup | null>(null);
+  const [showNotice, setShowNotice] = useState(false);
   const [rename, setRename] = useState<string | null>(null);
   const [dock, setDock] = useState(preferredDock);
   const [tucked, setTucked] = useState(false);
@@ -110,9 +125,21 @@ export default function MapWorkspaceShell({
   const edge = useRef<HTMLButtonElement>(null);
   const consumedGripClick = useRef(false);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean }>(null);
+  const saveTimer = useRef<number | undefined>(undefined);
+  const saveAction = useRef({ onSave, allowed: canSave && !busy, draftId: currentTemplateId });
+  saveAction.current = { onSave, allowed: canSave && !busy, draftId: currentTemplateId };
   const activeMembers = members.filter(member => member.status === 'editing');
   const previousMembers = members.filter(member => member.status === 'previous');
   const locked = navigationLocked || busy;
+
+  useEffect(() => {
+    setShowNotice(Boolean(notice));
+    if (!notice) return;
+    const timer = window.setTimeout(() => setShowNotice(false), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [notice, noticeId]);
+
+  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
 
   useEffect(() => {
     if (!popup) return;
@@ -141,7 +168,7 @@ export default function MapWorkspaceShell({
     };
   }, [popup, popupId]);
 
-  function togglePopup(next: Popup, event: React.MouseEvent<HTMLButtonElement>) {
+  function togglePopup(next: Popup, event: MouseEvent<HTMLButtonElement>) {
     popupTrigger.current = event.currentTarget;
     focusPopup.current = popup !== next && event.detail === 0;
     setRename(null);
@@ -153,6 +180,24 @@ export default function MapWorkspaceShell({
     setRename(null);
     popupTrigger.current?.focus();
     action();
+  }
+
+  function saveClick(event: MouseEvent<HTMLButtonElement>) {
+    window.clearTimeout(saveTimer.current);
+    if (event.detail > 1 || !saveAction.current.allowed) return;
+    if (event.detail === 0 || !onToggleAutoSave) {
+      saveAction.current.onSave();
+      return;
+    }
+    const draftId = saveAction.current.draftId;
+    saveTimer.current = window.setTimeout(() => {
+      if (saveAction.current.allowed && saveAction.current.draftId === draftId) saveAction.current.onSave();
+    }, saveClickDelay);
+  }
+
+  function toggleAutoSave() {
+    window.clearTimeout(saveTimer.current);
+    onToggleAutoSave?.();
   }
 
   function chooseDock(side: DockSide) {
@@ -221,7 +266,8 @@ export default function MapWorkspaceShell({
     return { 'aria-expanded': popup === name, 'aria-controls': popup === name ? `${popupId}-${name}` : undefined };
   }
 
-  return <section ref={shell} className="map-ws" aria-label="地图编辑工作台">
+  const saveTitle = onToggleAutoSave ? `保存草稿 · 双击${autoSave ? '关闭' : '开启'}自动保存` : '保存草稿';
+  return <section ref={shell} className="map-ws" aria-label="地图编辑工作台" data-map-workspace-shortcuts-paused={popup ? '' : undefined}>
     <div className="map-ws-content">{children}</div>
 
     <header className="map-ws-top">
@@ -251,6 +297,9 @@ export default function MapWorkspaceShell({
             {onApply && <button type="button" disabled={locked} onClick={() => runPopupAction(onApply)}><Copy size={16} /> 套用到本场活动</button>}
             {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
             {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> 放弃未保存修改</button>}
+            {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
+              <Save size={16} /> 自动保存 <small>{autoSave ? '每分钟开启' : '已关闭'}</small>
+            </button>}
           </div>
           {navigationLocked && !busy && <p className="map-ws-empty">请先保存或取消当前更改，再返回地图管理。</p>}
           <div className="map-ws-pop-title map-ws-section-title">工具栏位置</div>
@@ -302,13 +351,16 @@ export default function MapWorkspaceShell({
         </div>
         <div className="map-ws-surface map-ws-save-group">
           {savedLabel && <span className="map-ws-saved-label">{savedLabel}</span>}
-          <button type="button" className="map-ws-save" disabled={busy || !canSave} onClick={onSave} aria-label="保存草稿" title="保存草稿"><Save size={15} /><span>保存</span></button>
+          <button type="button" className="map-ws-save" disabled={!onToggleAutoSave && (busy || !canSave)} data-can-save={canSave && !busy}
+            onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label="保存草稿" title={saveTitle}>
+            <Save size={15} /><span>保存</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
+          </button>
           <button type="button" className="map-ws-publish" disabled={busy || !canPublish} onClick={onPublish} title={publishHint || publishLabel}><Upload size={15} /><span>{publishLabel}</span></button>
         </div>
       </div>
     </header>
 
-    {notice && <div className="map-ws-message" role="status">{notice}</div>}
+    {notice && showNotice && !error && <div className="map-ws-message" role="status">{notice}</div>}
     {error && <div className="map-ws-message map-ws-message-error" role="alert">{error}</div>}
 
     <div className="map-ws-utility">
@@ -317,15 +369,23 @@ export default function MapWorkspaceShell({
         <button type="button" className="map-ws-fit" aria-label={`当前 ${Math.round(zoom.percent)}%，适合窗口`} title="适合窗口" onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
         <button type="button" className="map-ws-icon" aria-label="放大地图" title="放大地图" onClick={zoom.onIn}><Plus size={18} /></button>
       </div>}
-      <div className="map-ws-surface map-ws-help" data-map-ws-popup>
-        <button type="button" className="map-ws-icon" aria-label="操作指南" title="操作指南" {...popupAttrs('help')}
-          onClick={event => togglePopup('help', event)}><CircleHelp size={19} /></button>
-        {popup === 'help' && <div id={`${popupId}-help`} className="map-ws-popover map-ws-help-popover">
-          <div className="map-ws-pop-title">操作指南</div>
-          <p>从工具栏选择绘制或批量添加。拖动工具栏手柄可切换停靠位置，点击缩放百分比可回到适合窗口的大小。</p>
-        </div>}
+      <div className="map-ws-surface map-ws-help">
+        <button type="button" className="map-ws-icon" aria-label="操作指南" title="操作指南" aria-haspopup="dialog" aria-controls={`${popupId}-help`}
+          onClick={() => { setPopup(null); guide.current?.showModal(); }}><CircleHelp size={19} /></button>
       </div>
     </div>
+
+    <dialog ref={guide} id={`${popupId}-help`} className="map-ws-guide" aria-labelledby={`${popupId}-help-title`}>
+      <header><h2 id={`${popupId}-help-title`}>操作指南</h2>
+        <button type="button" className="map-ws-icon" aria-label="关闭操作指南" onClick={() => guide.current?.close()}><X size={18} /></button>
+      </header>
+      <p>拖动工具栏手柄可切换停靠位置。点击右下角的缩放百分比可让地图适合窗口。</p>
+      <h3>键盘快捷键</h3>
+      <dl>
+        {tools?.items.filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
+        <div><dt>新建空白底图</dt><dd><kbd>Shift</kbd><span aria-hidden="true"> + </span><kbd>N</kbd></dd></div>
+      </dl>
+    </dialog>
 
     {tools && <div className={`map-ws-dock-zone map-ws-side-${dock}${!tucked || peek ? ' is-open' : ''}${tucked ? ' is-tucked' : ''}`}
       onPointerEnter={event => { if (event.pointerType !== 'touch') setPeek(true); }}
@@ -338,8 +398,10 @@ export default function MapWorkspaceShell({
           onPointerDown={startDockDrag} onPointerMove={moveDock} onPointerUp={finishDockDrag} onPointerCancel={finishDockDrag} onLostPointerCapture={finishDockDrag}
           onClick={event => { if (!consumedGripClick.current || event.detail === 0) togglePopup('dock', event); consumedGripClick.current = false; }}><Grip size={17} /></button>
         <span className="map-ws-tool-divider" />
-        {tools.items.map(tool => <button key={tool.id} type="button" className="map-ws-icon map-ws-tool" aria-label={tool.label} title={tool.label}
-          aria-pressed={tool.active} disabled={tool.disabled} onClick={tool.onClick}>{tool.icon}</button>)}
+        {tools.items.map(tool => <button key={tool.id} type="button" className="map-ws-icon map-ws-tool" aria-label={tool.label} aria-keyshortcuts={tool.shortcut}
+          aria-pressed={tool.active} disabled={tool.disabled} onClick={tool.onClick}>{tool.icon}
+          <span className="map-ws-tool-tip" aria-hidden="true">{tool.label}{tool.shortcut && <kbd>{tool.shortcut}</kbd>}</span>
+        </button>)}
         <span className="map-ws-tool-divider" />
         <button type="button" className="map-ws-icon map-ws-tuck" aria-label={tucked ? '固定工具栏' : '收起工具栏'} title={tucked ? '固定工具栏' : '收起工具栏'}
           onClick={event => setDockVisibility(!tucked, event.detail === 0)}>{tucked ? <Check size={17} /> : <ChevronDown size={17} />}</button>

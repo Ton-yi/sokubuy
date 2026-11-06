@@ -26,11 +26,13 @@ try {
     grant usage on schema storage to authenticated;
     grant select,insert,update,delete on storage.objects to authenticated;
   `);
-  for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql', 'event-maps.sql']) {
+  for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql', 'event-maps.sql', 'map-drafts.sql']) {
     await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
   }
   const result = await db.exec(await readFile(new URL('../database/verify-event-maps.sql', import.meta.url), 'utf8'));
   console.log(result.at(-1).rows[0].verification);
+  const drafts = await db.exec(await readFile(new URL('../database/verify-map-drafts.sql', import.meta.url), 'utf8'));
+  console.log(drafts.at(-1).rows[0].verification);
 
   const splits = ['vertical', 'horizontal', 'diagonal', 'anti-diagonal']
     .flatMap(splitDirection => [false, true].map(splitReversed => ({ splitDirection, splitReversed })));

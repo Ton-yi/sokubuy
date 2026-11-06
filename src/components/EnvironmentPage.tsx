@@ -649,7 +649,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
         canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
         onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
-      <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} team={selectedTeam} activity={selectedEvent}
+      <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
         scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
         mapWorkspace={mapWorkspace} onMapWorkspaceChange={onMapWorkspaceChange}
         publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}

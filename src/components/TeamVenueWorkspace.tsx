@@ -7,6 +7,7 @@ import VenueManagement from './VenueManagement.tsx';
 
 type Props = {
   client: SupabaseClient;
+  userId: string;
   team: TeamRow;
   activity?: EventRow;
   scope: string;
@@ -21,7 +22,7 @@ type Props = {
   onPublish: (eventId: string, mapId: string) => void;
 };
 
-export default function TeamVenueWorkspace({ client, team, activity, scope, disabled, onBusyChange, onVenueFormOpen, onMapOpen, onMapLock, mapWorkspace, onMapWorkspaceChange, publishedMapId, onPublish }: Props) {
+export default function TeamVenueWorkspace({ client, userId, team, activity, scope, disabled, onBusyChange, onVenueFormOpen, onMapOpen, onMapLock, mapWorkspace, onMapWorkspaceChange, publishedMapId, onPublish }: Props) {
   const [venues, setVenues] = useState<Venue[]>();
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
@@ -51,7 +52,7 @@ export default function TeamVenueWorkspace({ client, team, activity, scope, disa
       onRetry={() => setReload(value => value + 1)} onCreate={addVenue} loadHistory={history} historyRevision={publishedMapId}
       onBusyChange={onBusyChange} onOpenChange={onVenueFormOpen} />
     {(canCreate || activity?.role === 'lead') && <MapDraftWorkbench key={activity?.id ?? 'templates'} scope={scope}
-      client={client} teamId={team.id} eventId={activity?.id} eventName={activity?.name} venues={venues} allowLocalVenue={!canCreate}
+      client={client} userId={userId} teamId={team.id} eventId={activity?.id} eventName={activity?.name} venues={venues} allowLocalVenue={!canCreate}
       workspaceOpen={mapWorkspace} onWorkspaceChange={onMapWorkspaceChange} entryDisabled={disabled}
       onOpenChange={onMapOpen} onEditLockChange={onMapLock} onPublish={onPublish} />}
   </>;
