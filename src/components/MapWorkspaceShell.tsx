@@ -1,0 +1,363 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react';
+import {
+  ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
+  History, Layers2, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, Upload, UsersRound, X,
+} from 'lucide-react';
+import './map-workspace-shell.css';
+
+type DockSide = 'bottom' | 'top' | 'left' | 'right';
+type Popup = 'main' | 'current' | 'templates' | 'members' | 'help' | 'dock';
+type TemplateOption = { id: string; name: string; detail?: string };
+type WorkspaceMember = { id: string; name: string; status: 'editing' | 'previous'; detail?: string };
+type WorkspaceTool = { id: string; label: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void };
+
+type Props = {
+  children: ReactNode;
+  title: string;
+  subtitle?: string;
+  templates: readonly TemplateOption[];
+  currentTemplateId?: string;
+  onSwitchTemplate: (id: string) => void;
+  onRenameTemplate: (name: string) => void;
+  onUploadBackground: () => void;
+  onCreateBlank: () => void;
+  onClose: () => void;
+  onSave: () => void;
+  onPublish: () => void;
+  onDuplicate?: () => void;
+  onReplaceBackground?: () => void;
+  onImport?: (withImage: boolean) => void;
+  onExport?: (withImage: boolean) => void;
+  onApply?: () => void;
+  onDiscard?: () => void;
+  onShowVersions?: () => void;
+  onOpenPreferences?: () => void;
+  canRename?: boolean;
+  canSave?: boolean;
+  canPublish?: boolean;
+  navigationLocked?: boolean;
+  busy?: boolean;
+  hasBackgroundImage?: boolean;
+  savedLabel?: string;
+  publishLabel?: string;
+  publishHint?: string;
+  notice?: string;
+  error?: string;
+  members?: readonly WorkspaceMember[];
+  membersScopeLabel?: string;
+  zoom?: { percent: number; onIn: () => void; onOut: () => void; onFit: () => void };
+  tools?: { items: readonly WorkspaceTool[] };
+  overlays?: ReactNode;
+};
+
+const dockPreferenceKey = 'stallrun.map-editor.toolbar-side';
+const dockSides = [
+  { value: 'bottom', label: '下方', Icon: PanelBottom },
+  { value: 'top', label: '上方', Icon: PanelTop },
+  { value: 'left', label: '左侧', Icon: PanelLeft },
+  { value: 'right', label: '右侧', Icon: PanelRight },
+] as const;
+
+function preferredDock(): DockSide {
+  try {
+    const stored = window.localStorage.getItem(dockPreferenceKey);
+    return dockSides.find(side => side.value === stored)?.value ?? 'bottom';
+  } catch { return 'bottom'; }
+}
+
+function initials(name: string): string {
+  return Array.from(name.trim())[0] ?? '•';
+}
+
+function closestDock(clientX: number, clientY: number, bounds: DOMRect): DockSide | undefined {
+  const distances = {
+    bottom: bounds.bottom - clientY,
+    top: clientY - bounds.top,
+    left: clientX - bounds.left,
+    right: bounds.right - clientX,
+  };
+  const nearest = dockSides.reduce((closest, side) => distances[side.value] < distances[closest] ? side.value : closest, 'bottom' as DockSide);
+  return distances[nearest] < Math.min(140, Math.min(bounds.width, bounds.height) * .26) ? nearest : undefined;
+}
+
+function DockChoices({ value, onChange }: { value: DockSide; onChange: (side: DockSide) => void }) {
+  return <div className="map-ws-dock-choices" role="group" aria-label="工具栏默认停靠位置">
+    {dockSides.map(({ value: side, label, Icon }) => <button key={side} type="button" aria-pressed={side === value} onClick={() => onChange(side)}>
+      <Icon size={17} /><span>{label}</span>
+    </button>)}
+  </div>;
+}
+
+export default function MapWorkspaceShell({
+  children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
+  onCreateBlank, onClose, onSave, onPublish, onDuplicate, onReplaceBackground, onImport, onExport, onApply, onDiscard, onShowVersions,
+  onOpenPreferences, canRename = true, canSave = true, canPublish = true, navigationLocked = false, busy = false,
+  hasBackgroundImage = false, savedLabel, publishLabel = '发布', publishHint, notice, error, members = [],
+  membersScopeLabel = '此浏览器', zoom, tools, overlays,
+}: Props) {
+  const popupId = useId();
+  const shell = useRef<HTMLElement>(null);
+  const popupTrigger = useRef<HTMLButtonElement>(null);
+  const focusPopup = useRef(false);
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const [rename, setRename] = useState<string | null>(null);
+  const [dock, setDock] = useState(preferredDock);
+  const [tucked, setTucked] = useState(false);
+  const [peek, setPeek] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [dropDock, setDropDock] = useState<DockSide>();
+  const grip = useRef<HTMLButtonElement>(null);
+  const edge = useRef<HTMLButtonElement>(null);
+  const consumedGripClick = useRef(false);
+  const drag = useRef<{ id: number; x: number; y: number; moved: boolean }>(null);
+  const activeMembers = members.filter(member => member.status === 'editing');
+  const previousMembers = members.filter(member => member.status === 'previous');
+  const locked = navigationLocked || busy;
+
+  useEffect(() => {
+    if (!popup) return;
+    if (focusPopup.current) {
+      focusPopup.current = false;
+      document.getElementById(`${popupId}-${popup}`)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus();
+    }
+    function dismiss(event: globalThis.PointerEvent) {
+      if (event.target instanceof Element && event.target.closest('[data-map-ws-popup]')) return;
+      setPopup(null);
+      setRename(null);
+    }
+    function onEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPopup(null);
+      setRename(null);
+      popupTrigger.current?.focus();
+    }
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', onEscape, true);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', onEscape, true);
+    };
+  }, [popup, popupId]);
+
+  function togglePopup(next: Popup, event: React.MouseEvent<HTMLButtonElement>) {
+    popupTrigger.current = event.currentTarget;
+    focusPopup.current = popup !== next && event.detail === 0;
+    setRename(null);
+    setPopup(popup === next ? null : next);
+  }
+
+  function runPopupAction(action: () => void) {
+    setPopup(null);
+    setRename(null);
+    popupTrigger.current?.focus();
+    action();
+  }
+
+  function chooseDock(side: DockSide) {
+    setDock(side);
+    setTucked(false);
+    setPeek(false);
+    try { window.localStorage.setItem(dockPreferenceKey, side); } catch { /* Docking still works within this workspace. */ }
+  }
+
+  function startDockDrag(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    consumedGripClick.current = false;
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveDock(event: PointerEvent<HTMLButtonElement>) {
+    const start = drag.current;
+    if (!start || start.id !== event.pointerId || !shell.current) return;
+    if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 8) return;
+    start.moved = true;
+    setDragging(true);
+    setPopup(null);
+    setDropDock(closestDock(event.clientX, event.clientY, shell.current.getBoundingClientRect()));
+  }
+
+  function finishDockDrag(event: PointerEvent<HTMLButtonElement>) {
+    const start = drag.current;
+    if (!start || start.id !== event.pointerId) return;
+    drag.current = null;
+    consumedGripClick.current = start.moved;
+    if (start.moved && event.type === 'pointerup' && shell.current) {
+      const next = closestDock(event.clientX, event.clientY, shell.current.getBoundingClientRect());
+      if (next) chooseDock(next);
+    }
+    setDragging(false);
+    setDropDock(undefined);
+  }
+
+  function setDockVisibility(hide: boolean, keyboard: boolean) {
+    setTucked(hide);
+    setPeek(false);
+    setPopup(null);
+    if (keyboard) requestAnimationFrame(() => (hide ? edge : grip).current?.focus());
+  }
+
+  function submitRename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = rename?.trim();
+    if (name) runPopupAction(() => onRenameTemplate(name));
+  }
+
+  function templateList() {
+    return <div className="map-ws-template-list">
+      {templates.length ? templates.map(template => <button type="button" key={template.id} className="map-ws-template-row"
+        aria-current={template.id === currentTemplateId ? 'true' : undefined} disabled={locked || template.id === currentTemplateId}
+        onClick={() => runPopupAction(() => onSwitchTemplate(template.id))}>
+        <Layers2 size={16} /><span><strong>{template.name}</strong>{template.detail && <small>{template.detail}</small>}</span>
+        {template.id === currentTemplateId && <Check size={15} />}
+      </button>) : <p className="map-ws-empty">这个工作区还没有保存过其他模板。</p>}
+      {navigationLocked && <p className="map-ws-empty">请先保存或取消当前更改，再切换模板。</p>}
+    </div>;
+  }
+
+  function popupAttrs(name: Popup) {
+    return { 'aria-expanded': popup === name, 'aria-controls': popup === name ? `${popupId}-${name}` : undefined };
+  }
+
+  return <section ref={shell} className="map-ws" aria-label="地图编辑工作台">
+    <div className="map-ws-content">{children}</div>
+
+    <header className="map-ws-top">
+      <div className="map-ws-surface map-ws-file" data-map-ws-popup>
+        <button type="button" className="map-ws-icon map-ws-app-menu" aria-label="主菜单" title="主菜单" {...popupAttrs('main')}
+          onClick={event => togglePopup('main', event)}><img src="/icon.svg" alt="" /><ChevronDown size={13} /></button>
+        <button type="button" className="map-ws-file-title" title={title} {...popupAttrs('current')}
+          onClick={event => togglePopup('current', event)}>
+          <span><strong>{title}</strong><small>{subtitle || '地图模板'}</small></span><ChevronsUpDown size={14} />
+        </button>
+        <button type="button" className="map-ws-icon map-ws-template-menu" aria-label="模板列表与新建" title="模板列表与新建" {...popupAttrs('templates')}
+          onClick={event => togglePopup('templates', event)}><Layers2 size={19} /><Plus size={11} className="map-ws-template-plus" /></button>
+
+        {popup === 'main' && <div id={`${popupId}-main`} className="map-ws-popover map-ws-file-popover">
+          <div className="map-ws-pop-title">地图工作台</div>
+          <div className="map-ws-menu-group">
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onClose)}><ArrowLeft size={16} /> 返回地图管理</button>
+            {onImport && <>
+              <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> 导入模板和底图</button>
+              <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(false))}><FolderOpen size={16} /> 导入模板（不含底图）</button>
+            </>}
+            {onReplaceBackground && <button type="button" disabled={busy} onClick={() => runPopupAction(onReplaceBackground)}><ImagePlus size={16} /> 更换底图</button>}
+            {onExport && <>
+              <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> 导出模板</button>
+              {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> 导出模板和底图</button>}
+            </>}
+            {onApply && <button type="button" disabled={locked} onClick={() => runPopupAction(onApply)}><Copy size={16} /> 套用到本场活动</button>}
+            {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
+            {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> 放弃未保存修改</button>}
+          </div>
+          {navigationLocked && !busy && <p className="map-ws-empty">请先保存或取消当前更改，再返回地图管理。</p>}
+          <div className="map-ws-pop-title map-ws-section-title">工具栏位置</div>
+          <DockChoices value={dock} onChange={side => runPopupAction(() => chooseDock(side))} />
+          {onOpenPreferences && <div className="map-ws-menu-group"><button type="button" onClick={() => runPopupAction(onOpenPreferences)}>偏好设置</button></div>}
+        </div>}
+
+        {popup === 'current' && <div id={`${popupId}-current`} className="map-ws-popover map-ws-current-popover">
+          <div className="map-ws-pop-title">当前模板</div>
+          {rename === null ? <div className="map-ws-menu-group">
+            <button type="button" disabled={!canRename || busy} onClick={() => setRename(title)}><Pencil size={16} /> 重命名模板</button>
+            {onDuplicate && <button type="button" disabled={locked} onClick={() => runPopupAction(onDuplicate)}><Copy size={16} /> 复制模板</button>}
+          </div> : <form className="map-ws-rename" onSubmit={submitRename}>
+            <label>模板名称<input autoFocus value={rename} onFocus={event => event.currentTarget.select()} onChange={event => setRename(event.currentTarget.value)} maxLength={200} required /></label>
+            <div><button type="button" onClick={() => setRename(null)}>取消</button><button type="submit" disabled={!rename.trim()}>确定</button></div>
+          </form>}
+          <div className="map-ws-pop-title map-ws-section-title">切换模板</div>
+          {templateList()}
+        </div>}
+
+        {popup === 'templates' && <div id={`${popupId}-templates`} className="map-ws-popover map-ws-current-popover">
+          <div className="map-ws-pop-title">地图模板</div>
+          {templateList()}
+          <div className="map-ws-menu-group map-ws-separated">
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onCreateBlank)}><Plus size={17} /> 添加空白底图</button>
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onUploadBackground)}><ImagePlus size={17} /> 上传底图并新建</button>
+          </div>
+        </div>}
+      </div>
+
+      <div className="map-ws-top-actions">
+        <div className="map-ws-surface map-ws-members" data-map-ws-popup>
+          <button type="button" className="map-ws-icon map-ws-members-button" aria-label="编辑成员" title="编辑成员" {...popupAttrs('members')}
+            onClick={event => togglePopup('members', event)}>
+            {activeMembers.length ? <span className="map-ws-avatar" aria-hidden="true">{initials(activeMembers[0].name)}</span> : <UsersRound size={18} />}
+            {activeMembers.length > 1 && <span className="map-ws-member-count">{activeMembers.length}</span>}<ChevronDown size={12} />
+          </button>
+          {popup === 'members' && <div id={`${popupId}-members`} className="map-ws-popover map-ws-members-popover">
+            <div className="map-ws-pop-title">编辑成员 <span>{membersScopeLabel}</span></div>
+            <div className="map-ws-member-group">
+              <h3>正在编辑 <span>{activeMembers.length}</span></h3>
+              {activeMembers.length ? activeMembers.map(member => <Member key={member.id} member={member} />) : <p className="map-ws-empty">暂时没有正在编辑的成员。</p>}
+            </div>
+            <div className="map-ws-member-group">
+              <h3>参与过编辑 <span>{previousMembers.length}</span></h3>
+              {previousMembers.length ? previousMembers.map(member => <Member key={member.id} member={member} />) : <p className="map-ws-empty">暂时没有已保存的编辑记录。</p>}
+            </div>
+          </div>}
+        </div>
+        <div className="map-ws-surface map-ws-save-group">
+          {savedLabel && <span className="map-ws-saved-label">{savedLabel}</span>}
+          <button type="button" className="map-ws-save" disabled={busy || !canSave} onClick={onSave} aria-label="保存草稿" title="保存草稿"><Save size={15} /><span>保存</span></button>
+          <button type="button" className="map-ws-publish" disabled={busy || !canPublish} onClick={onPublish} title={publishHint || publishLabel}><Upload size={15} /><span>{publishLabel}</span></button>
+        </div>
+      </div>
+    </header>
+
+    {notice && <div className="map-ws-message" role="status">{notice}</div>}
+    {error && <div className="map-ws-message map-ws-message-error" role="alert">{error}</div>}
+
+    <div className="map-ws-utility">
+      {zoom && <div className="map-ws-surface map-ws-zoom" aria-label="地图缩放">
+        <button type="button" className="map-ws-icon" aria-label="缩小地图" title="缩小地图" onClick={zoom.onOut}><Minus size={18} /></button>
+        <button type="button" className="map-ws-fit" aria-label={`当前 ${Math.round(zoom.percent)}%，适合窗口`} title="适合窗口" onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
+        <button type="button" className="map-ws-icon" aria-label="放大地图" title="放大地图" onClick={zoom.onIn}><Plus size={18} /></button>
+      </div>}
+      <div className="map-ws-surface map-ws-help" data-map-ws-popup>
+        <button type="button" className="map-ws-icon" aria-label="操作指南" title="操作指南" {...popupAttrs('help')}
+          onClick={event => togglePopup('help', event)}><CircleHelp size={19} /></button>
+        {popup === 'help' && <div id={`${popupId}-help`} className="map-ws-popover map-ws-help-popover">
+          <div className="map-ws-pop-title">操作指南</div>
+          <p>从工具栏选择绘制或批量添加。拖动工具栏手柄可切换停靠位置，点击缩放百分比可回到适合窗口的大小。</p>
+        </div>}
+      </div>
+    </div>
+
+    {tools && <div className={`map-ws-dock-zone map-ws-side-${dock}${!tucked || peek ? ' is-open' : ''}${tucked ? ' is-tucked' : ''}`}
+      onPointerEnter={event => { if (event.pointerType !== 'touch') setPeek(true); }}
+      onPointerLeave={() => { if (popup !== 'dock' && !dragging) setPeek(false); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && popup !== 'dock' && !dragging) setPeek(false); }}>
+      {tucked && <button ref={edge} type="button" className="map-ws-dock-edge" aria-label="展开工具栏" title="展开工具栏"
+        onClick={event => setDockVisibility(false, event.detail === 0)}><span /></button>}
+      {(!tucked || peek) && <div className="map-ws-surface map-ws-tools" data-map-ws-popup role="group" aria-label="地图工具栏">
+        <button ref={grip} type="button" className="map-ws-icon map-ws-grip" aria-label="拖动工具栏或选择停靠位置" title="拖动工具栏或选择停靠位置" {...popupAttrs('dock')}
+          onPointerDown={startDockDrag} onPointerMove={moveDock} onPointerUp={finishDockDrag} onPointerCancel={finishDockDrag} onLostPointerCapture={finishDockDrag}
+          onClick={event => { if (!consumedGripClick.current || event.detail === 0) togglePopup('dock', event); consumedGripClick.current = false; }}><Grip size={17} /></button>
+        <span className="map-ws-tool-divider" />
+        {tools.items.map(tool => <button key={tool.id} type="button" className="map-ws-icon map-ws-tool" aria-label={tool.label} title={tool.label}
+          aria-pressed={tool.active} disabled={tool.disabled} onClick={tool.onClick}>{tool.icon}</button>)}
+        <span className="map-ws-tool-divider" />
+        <button type="button" className="map-ws-icon map-ws-tuck" aria-label={tucked ? '固定工具栏' : '收起工具栏'} title={tucked ? '固定工具栏' : '收起工具栏'}
+          onClick={event => setDockVisibility(!tucked, event.detail === 0)}>{tucked ? <Check size={17} /> : <ChevronDown size={17} />}</button>
+        {popup === 'dock' && <div id={`${popupId}-dock`} className="map-ws-popover map-ws-dock-popover">
+          <div className="map-ws-pop-title">工具栏位置</div>
+          <DockChoices value={dock} onChange={side => runPopupAction(() => chooseDock(side))} />
+        </div>}
+      </div>}
+    </div>}
+    {dragging && <div className={`map-ws-drop-targets${dropDock ? ` map-ws-drop-${dropDock}` : ''}`} aria-hidden="true">
+      {dockSides.map(side => <i key={side.value} className={`map-ws-drop-${side.value}`} />)}
+    </div>}
+    {overlays && <div className="map-ws-overlays">{overlays}</div>}
+  </section>;
+}
+
+function Member({ member }: { member: WorkspaceMember }) {
+  return <div className="map-ws-member-row"><span className="map-ws-avatar" aria-hidden="true">{initials(member.name)}</span>
+    <span><strong>{member.name}</strong>{member.detail && <small>{member.detail}</small>}</span>
+  </div>;
+}

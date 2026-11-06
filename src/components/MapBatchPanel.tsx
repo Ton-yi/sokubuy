@@ -1,0 +1,229 @@
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { Crosshair, Grid2X2, ListChecks } from 'lucide-react';
+import { buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
+import { cellShapes, MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
+import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import type { BoothCell, Rect } from '../domain/types.ts';
+import { operationId } from '../lib/id.ts';
+import './map-batch.css';
+
+const noCells: readonly BoothCell[] = [];
+const matrixFields = [
+  ['rows', '行数', '1', '1'], ['columns', '列数', '1', '1'],
+  ['x', '距左（%）', '0', 'any'], ['y', '距上（%）', '0', 'any'],
+  ['width', '格子宽（%）', '0', 'any'], ['height', '格子高（%）', '0', 'any'],
+  ['gapX', '横向间距（%）', '0', 'any'], ['gapY', '纵向间距（%）', '0', 'any'],
+] as const;
+const shapeChoices = Object.entries(cellShapes);
+
+type MatrixFields = Record<typeof matrixFields[number][0] | 'prefix' | 'startNumber', string> & { shape: CellShape; order: MatrixOrder };
+
+function matrixDefaults(value: MapTemplateFile): MatrixFields {
+  const last = value.cells.at(-1);
+  return {
+    rows: '2', columns: '4', x: '5', y: '5', width: '7', height: '8', gapX: '2', gapY: '2',
+    prefix: last?.prefix ?? 'A', startNumber: String(last && last.number < Number.MAX_SAFE_INTEGER ? last.number + 1 : 1), shape: 'single', order: 'rows',
+  };
+}
+
+function number(text: string): number {
+  return text.trim() ? Number(text) : Number.NaN;
+}
+
+function matrixOptions(fields: MatrixFields): BoothMatrix {
+  return {
+    rows: number(fields.rows), columns: number(fields.columns), x: number(fields.x) / 100, y: number(fields.y) / 100,
+    width: number(fields.width) / 100, height: number(fields.height) / 100, gapX: number(fields.gapX) / 100, gapY: number(fields.gapY) / 100,
+    prefix: fields.prefix, startNumber: number(fields.startNumber), shape: fields.shape, order: fields.order,
+  };
+}
+
+function previewIds(cells: readonly BoothCell[]): (index: number) => string {
+  const occupied = new Set(cells.map(cell => /^matrix-preview-(\d+)-/u.exec(cell.id)?.[1]));
+  let nonce = 0;
+  while (occupied.has(String(nonce))) nonce += 1;
+  return index => `matrix-preview-${nonce}-${index}`;
+}
+
+export default function MapBatchPanel({ value, onChange, disabled = false, onPreviewChange, matrixOrigin, onRequestMatrixOrigin }: {
+  value: MapTemplateFile;
+  onChange: (value: MapTemplateFile) => void;
+  disabled?: boolean;
+  onPreviewChange?: (cells: readonly BoothCell[]) => void;
+  matrixOrigin?: Pick<Rect, 'x' | 'y'>;
+  onRequestMatrixOrigin?: () => void;
+}) {
+  const [mode, setMode] = useState<'matrix' | 'edit'>('matrix');
+  const [matrix, setMatrix] = useState(() => matrixDefaults(value));
+  const [matrixPaused, setMatrixPaused] = useState(false);
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const [query, setQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(60);
+  const [visibleCodes, setVisibleCodes] = useState(100);
+  const [editPrefix, setEditPrefix] = useState('');
+  const [editShape, setEditShape] = useState<CellShape | ''>('');
+  const [editNumber, setEditNumber] = useState('');
+  const [notice, setNotice] = useState('');
+  const [failure, setFailure] = useState('');
+  const prefixList = useId();
+
+  useEffect(() => {
+    if (!matrixOrigin) return;
+    setMatrix(fields => ({ ...fields, x: String(Number((matrixOrigin.x * 100).toPrecision(12))), y: String(Number((matrixOrigin.y * 100).toPrecision(12))) }));
+    setMatrixPaused(false);
+  }, [matrixOrigin]);
+
+  const choices = useMemo(() => {
+    if (mode !== 'edit') return [];
+    const labels = new Map<string, string[]>();
+    for (const unit of generateBoothUnits(value.cells, value.numbering)) {
+      const existing = labels.get(unit.cellId);
+      if (existing) existing.push(unit.code);
+      else labels.set(unit.cellId, [unit.code]);
+    }
+    return value.cells.map(cell => ({ id: cell.id, label: labels.get(cell.id)?.join(' / ') ?? cell.id }));
+  }, [mode, value.cells, value.numbering]);
+  const selectedIds = useMemo(() => choices.filter(cell => selection.has(cell.id)).map(cell => cell.id), [choices, selection]);
+  const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
+  const filteredChoices = choices.filter(cell => cell.label.toLowerCase().includes(normalizedQuery));
+  const editChanges = useMemo(() => ({
+    prefix: editPrefix.trim() || undefined, shape: editShape || undefined, startNumber: editNumber.trim() ? number(editNumber) : undefined,
+  }), [editPrefix, editShape, editNumber]);
+  const preview = useMemo<{ plan?: ReturnType<typeof planBoothMatrix>; error?: string } | null>(() => {
+    if (disabled || (mode === 'matrix' ? matrixPaused : !selectedIds.length || Object.values(editChanges).every(change => change === undefined))) return null;
+    let plan: ReturnType<typeof planBoothMatrix> | undefined;
+    try {
+      if (mode === 'edit') return { plan: planBoothEdits(value, selectedIds, editChanges) };
+      plan = previewBoothMatrix(value, matrixOptions(matrix), previewIds(value.cells));
+      validateMapTemplateFile(plan.value);
+      return { plan };
+    } catch (error) {
+      return { plan, error: error instanceof Error ? error.message : '暂时无法预览摊位。' };
+    }
+  }, [disabled, editChanges, matrix, matrixPaused, mode, selectedIds, value]);
+
+  useEffect(() => { onPreviewChange?.(preview?.plan?.previewCells ?? noCells); }, [onPreviewChange, preview]);
+  useEffect(() => () => { onPreviewChange?.(noCells); }, [onPreviewChange]);
+
+  function changeMode(next: typeof mode) {
+    setMode(next);
+    setNotice('');
+    setFailure('');
+  }
+
+  function changeMatrix(next: MatrixFields) {
+    setMatrix(next);
+    setMatrixPaused(false);
+  }
+
+  function applyBatch(event: FormEvent) {
+    event.preventDefault();
+    if (disabled || !preview?.plan || preview.error) return;
+    try {
+      const result = mode === 'matrix' ? planBoothMatrix(value, matrixOptions(matrix), operationId) : preview.plan;
+      onChange(result.value);
+      setNotice(mode === 'matrix'
+        ? `已添加 ${result.previewCells.length} 个格子，生成 ${result.previewUnits.length} 个摊位。`
+        : `已更新 ${result.previewCells.length} 个格子。`);
+      setFailure('');
+      if (mode === 'matrix') {
+        const next = number(matrix.startNumber) + result.previewCells.length;
+        if (Number.isSafeInteger(next)) setMatrix(fields => ({ ...fields, startNumber: String(next) }));
+        setMatrixPaused(true);
+      } else {
+        setSelection(new Set());
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : '暂时无法应用这批摊位。');
+    }
+  }
+
+  function selectCell(id: string, checked: boolean) {
+    setSelection(previous => {
+      const next = new Set(previous);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  const prefixExamples = [...new Set(value.cells.map(cell => cell.prefix))];
+  const numberExample = buildBoothCode({ prefix: 'A', number: 1 }, value.numbering);
+  return <section className="map-batch" aria-label="批量摊位">
+    <div className="map-batch-modes" aria-label="批量模式" role="group">
+      <button type="button" className="secondary" aria-pressed={mode === 'matrix'} onClick={() => changeMode('matrix')}><Grid2X2 size={15} />矩阵生成</button>
+      <button type="button" className="secondary" aria-pressed={mode === 'edit'} onClick={() => changeMode('edit')}><ListChecks size={15} />批量修改</button>
+    </div>
+    <datalist id={prefixList}>{prefixExamples.map(prefix => <option key={prefix} value={prefix} />)}</datalist>
+    <form className="map-batch-form" aria-label={mode === 'matrix' ? '生成矩阵摊位' : '修改选中的摊位'} onSubmit={applyBatch}>
+      {mode === 'matrix' ? <>
+        <p className="map-batch-help">按底图宽高的百分比摆放格子。每批最多 {MAX_BOOTH_MATRIX_CELLS} 格。</p>
+        <fieldset className="map-batch-fields" disabled={disabled}>
+          <legend>尺寸与位置</legend>
+          {matrixFields.map(([field, label, min, step]) => <label key={field}>{label}
+            <input type="number" required min={min} max={step === 'any' ? 100 : MAX_BOOTH_MATRIX_CELLS} step={step} inputMode={step === 'any' ? 'decimal' : 'numeric'}
+              value={matrix[field]} onChange={event => changeMatrix({ ...matrix, [field]: event.currentTarget.value })} />
+          </label>)}
+          {onRequestMatrixOrigin && <button type="button" className="text-button map-batch-wide" onClick={onRequestMatrixOrigin}><Crosshair size={15} />在画布上选取左上角</button>}
+        </fieldset>
+        <fieldset className="map-batch-fields" disabled={disabled}>
+          <legend>编号与分割</legend>
+          <label>编号前缀<input value={matrix.prefix} list={prefixList} required maxLength={80} onChange={event => changeMatrix({ ...matrix, prefix: event.currentTarget.value })} /></label>
+          <label>起始编号<input type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} required value={matrix.startNumber}
+            onChange={event => changeMatrix({ ...matrix, startNumber: event.currentTarget.value })} /></label>
+          <label className="map-batch-wide">编号顺序<select value={matrix.order} onChange={event => changeMatrix({ ...matrix, order: event.currentTarget.value as MatrixOrder })}>
+            <option value="rows">按行 · 每行从左到右</option>
+            <option value="columns">按列 · 每列从上到下</option>
+            <option value="snake-rows">横向蛇形 · 从左上角开始</option>
+            <option value="snake-columns">纵向蛇形 · 从左上角开始</option>
+          </select></label>
+          <label className="map-batch-wide">格子类型<select value={matrix.shape} onChange={event => changeMatrix({ ...matrix, shape: event.currentTarget.value as CellShape })}>
+            {shapeChoices.map(([shape, option]) => <option key={shape} value={shape}>{option.label}</option>)}
+          </select></label>
+        </fieldset>
+      </> : <>
+        <fieldset className="map-batch-fields" disabled={disabled || !choices.length}>
+          <legend>选取已有格子</legend>
+          <label className="map-batch-wide">筛选摊位号<input type="search" value={query} placeholder={`例如 ${numberExample}`} onChange={event => {
+            setQuery(event.currentTarget.value); setVisibleCount(60);
+          }} /></label>
+          <div className="map-batch-selection-actions map-batch-wide">
+            <span>已选 {selectedIds.length} 格</span>
+            <button type="button" className="text-button" disabled={!filteredChoices.length} onClick={() => setSelection(current => new Set([...current, ...filteredChoices.map(cell => cell.id)]))}>选取筛选结果</button>
+            <button type="button" className="text-button" disabled={!selectedIds.length} onClick={() => setSelection(new Set())}>清空</button>
+          </div>
+          {filteredChoices.length ? <div className="map-batch-selection map-batch-wide">
+            {filteredChoices.slice(0, visibleCount).map(cell => <label key={cell.id}>
+              <input type="checkbox" checked={selection.has(cell.id)} onChange={event => selectCell(cell.id, event.currentTarget.checked)} />
+              <code>{cell.label}</code>
+            </label>)}
+            {filteredChoices.length > visibleCount && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + 60)}>再显示 60 格</button>}
+          </div> : <p className="map-batch-help map-batch-wide">{choices.length ? '没有符合筛选条件的格子。' : '先添加要修改的摊位格子。'}</p>}
+        </fieldset>
+        <fieldset className="map-batch-fields" disabled={disabled || !selectedIds.length}>
+          <legend>修改所选格子</legend>
+          <label>编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
+          <label>起始编号<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
+          <label className="map-batch-wide">格子类型<select value={editShape} onChange={event => setEditShape(event.currentTarget.value as CellShape | '')}>
+            <option value="">保留原分割</option>
+            {shapeChoices.map(([shape, option]) => <option key={shape} value={shape}>{option.label}</option>)}
+          </select></label>
+          <p className="map-batch-help map-batch-wide">填写起始编号后，按格子位置从上到下、同一水平线上从左到右重新编号。</p>
+        </fieldset>
+      </>}
+      <div className="map-batch-preview">
+        <h4>编号预览{preview?.plan && <span>{preview.plan.previewCells.length} 格 · {preview.plan.previewUnits.length} 个摊位</span>}</h4>
+        {preview?.error && <p className="map-batch-error" role="status">{preview.error}</p>}
+        {preview?.plan ? <>
+          <ul aria-label="将生成的摊位编号">
+            {preview.plan.previewUnits.slice(0, visibleCodes).map(unit => <li key={unit.id}><code>{unit.code}</code></li>)}
+          </ul>
+          {preview.plan.previewUnits.length > visibleCodes && <button type="button" className="text-button" onClick={() => setVisibleCodes(count => count + 100)}>再显示 100 个编号</button>}
+        </> : !preview?.error && <p className="map-batch-help">{mode === 'matrix' ? '调整设置后可预览下一批。' : '选取格子并填写要修改的设置后，可核对新编号。'}</p>}
+      </div>
+      <button className="primary" type="submit" disabled={disabled || !preview?.plan || Boolean(preview.error)}>{mode === 'matrix' ? '批量添加到模板' : '应用批量修改'}</button>
+      {notice && <p className="map-batch-notice" role="status">{notice}</p>}
+      {failure && <p className="map-batch-error" role="alert">{failure}</p>}
+    </form>
+  </section>;
+}

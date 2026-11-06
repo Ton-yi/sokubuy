@@ -1,27 +1,19 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
-import { Plus } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { Copy, Plus, X } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
+import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
+import MapBatchPanel from './MapBatchPanel.tsx';
 import './map-template-editor.css';
 
-const cellShapes = {
-  single: { label: '单格', split: 'single' },
-  vertical: { label: '横向 · 左 a，右 b', split: 'double', splitDirection: 'vertical' },
-  'vertical-reversed': { label: '横向 · 右 a，左 b', split: 'double', splitDirection: 'vertical', splitReversed: true },
-  horizontal: { label: '纵向 · 上 a，下 b', split: 'double', splitDirection: 'horizontal' },
-  'horizontal-reversed': { label: '纵向 · 下 a，上 b', split: 'double', splitDirection: 'horizontal', splitReversed: true },
-  diagonal: { label: '斜向 · 左下 a，右上 b', split: 'double', splitDirection: 'diagonal' },
-  'diagonal-reversed': { label: '斜向 · 右上 a，左下 b', split: 'double', splitDirection: 'diagonal', splitReversed: true },
-  'anti-diagonal': { label: '反转斜向 · 右下 a，左上 b', split: 'double', splitDirection: 'anti-diagonal' },
-  'anti-diagonal-reversed': { label: '反转斜向 · 左上 a，右下 b', split: 'double', splitDirection: 'anti-diagonal', splitReversed: true },
-} as const;
-
-type CellShape = keyof typeof cellShapes;
+export type MapEditorTool = 'select' | 'draw' | 'add' | 'batch' | 'pan' | 'settings';
 type CanvasSize = { width: number; height: number };
 type Background = CanvasSize & { url?: string; opacity: number };
 type Point = Pick<Rect, 'x' | 'y'>;
+type Camera = Point & { fitKey?: number };
+type PanGesture = { pointerId: number; start: Point; camera: Point; scale: number };
 type Gesture = { pointerId: number; start: Point } & (
   { kind: 'draw' } | { kind: 'move' | 'resize'; geometry: Rect }
 );
@@ -54,6 +46,15 @@ function editCell(cell: BoothCell): CellDraft {
   };
 }
 
+function newCellDraft(cells: readonly BoothCell[], geometry: Rect = { x: 0, y: 0, width: .1, height: .1 }): CellDraft {
+  const last = cells.at(-1);
+  return {
+    id: operationId(), prefix: last?.prefix ?? '',
+    number: String(last && last.number < Number.MAX_SAFE_INTEGER ? last.number + 1 : 1),
+    shape: 'single', percentages: percentages(geometry),
+  };
+}
+
 function makeCell(draft: CellDraft, original?: BoothCell): BoothCell {
   function coordinate(key: keyof Rect) {
     const previous = original?.geometry[key];
@@ -76,6 +77,20 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 function moveRect(rect: Rect, dx: number, dy: number): Rect {
   return { ...rect, x: clamp(rect.x + dx, 0, 1 - rect.width), y: clamp(rect.y + dy, 0, 1 - rect.height) };
+}
+
+function nearbyCopyLocation(rect: Rect, cells: readonly BoothCell[]): Rect | undefined {
+  const gap = .008;
+  const { x, y, width, height } = rect;
+  const candidates = [
+    { x: x + width + gap, y }, { x, y: y + height + gap },
+    { x: x - width - gap, y }, { x, y: y - height - gap },
+    { x: x + width, y }, { x, y: y + height }, { x: x - width, y }, { x, y: y - height },
+  ];
+  return candidates.map(point => ({ ...point, width, height })).find(candidate =>
+    candidate.x >= 0 && candidate.y >= 0 && candidate.x + width <= 1 && candidate.y + height <= 1 &&
+    !cells.some(({ geometry: other }) => Math.max(candidate.x, other.x) < Math.min(candidate.x + width, other.x + other.width) - 1e-9 &&
+      Math.max(candidate.y, other.y) < Math.min(candidate.y + height, other.y + other.height) - 1e-9));
 }
 
 const nudgeDirection: Record<string, readonly [number, number]> = {
@@ -122,15 +137,35 @@ function BoothDrawing({ unit, canvas }: { unit: BoothUnit; canvas: CanvasSize })
   </>;
 }
 
-export default function MapTemplateEditor({ value, onChange, onCellEditChange, background, disabled = false }: {
+export default function MapTemplateEditor({
+  value, onChange, onCellEditChange, background, disabled = false, workspace = false, zoom = 1, fitKey,
+  tool: controlledTool, onToolChange, backgroundControls,
+}: {
   value: MapTemplateFile;
   onChange: (value: MapTemplateFile) => void;
   onCellEditChange: (editing: boolean) => void;
   background?: Background;
   disabled?: boolean;
+  workspace?: boolean;
+  zoom?: number;
+  fitKey?: number;
+  tool?: MapEditorTool;
+  onToolChange?: (tool: MapEditorTool) => void;
+  backgroundControls?: ReactNode;
 }) {
   const [draft, setDraft] = useState<CellDraft | null>(null);
-  const [drawing, setDrawing] = useState(false);
+  const [localTool, setLocalTool] = useState<MapEditorTool>('select');
+  const tool = controlledTool ?? localTool;
+  const drawing = tool === 'draw' && !draft;
+  const panMode = workspace && tool === 'pan' && !draft;
+  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, fitKey });
+  const cameraPosition = camera.fitKey === fitKey ? camera : { x: 0, y: 0 };
+  const [panning, setPanning] = useState(false);
+  const panGesture = useRef<PanGesture | null>(null);
+  const [matrixOrigin, setMatrixOrigin] = useState<Point>();
+  const [pickingOrigin, setPickingOrigin] = useState(false);
+  const picking = pickingOrigin && tool === 'batch';
+  const [batchCells, setBatchCells] = useState<readonly BoothCell[]>([]);
   const [gestureGeometry, setGestureGeometry] = useState<Rect | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const canvasRef = useRef<SVGSVGElement>(null);
@@ -140,6 +175,7 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
   const [notice, setNotice] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const editingCell = draft !== null || drawing;
+  const inspectorOpen = !workspace || Boolean(draft) || tool === 'settings' || tool === 'batch';
   const prefixSuggestions = useId();
   const canvasHelp = useId();
   const cellId = draft?.id;
@@ -152,8 +188,30 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
     const target = window.matchMedia('(pointer: fine)').matches ? prefixRef.current : formRef.current;
     target?.focus({ preventScroll: true });
   }, [cellId]);
+  useEffect(() => {
+    if (drawing) canvasRef.current?.focus({ preventScroll: true });
+  }, [drawing]);
+  useEffect(() => {
+    if (tool === 'add' && !draft && !disabled) {
+      setDraft(newCellDraft(value.cells));
+      setError('');
+      setNotice('');
+    }
+  }, [tool, draft, disabled, value.cells]);
+  useEffect(() => {
+    if (tool !== 'batch') {
+      setPickingOrigin(false);
+      setMatrixOrigin(undefined);
+    }
+  }, [tool]);
   const original = value.cells.find(cell => cell.id === draft?.id);
-  const canvas = background ?? { width: 1000, height: 1000 };
+  const canvas = background ?? value.background ?? { width: 1000, height: 1000 };
+  const span = workspace ? 1.18 / zoom : 1;
+  const viewport = {
+    x: cameraPosition.x + canvas.width * (1 - span) / 2,
+    y: cameraPosition.y + canvas.height * (1 - span) / 2,
+    width: canvas.width * span, height: canvas.height * span,
+  };
   const draftCell = draft ? makeCell(draft, original) : null;
   const activeGeometry = gestureGeometry ?? draftCell?.geometry;
   const activeRect = activeGeometry && Object.values(activeGeometry).every(Number.isFinite) &&
@@ -168,37 +226,58 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
   const preview = useMemo(() => {
     const units = generateBoothUnits(value.cells, value.numbering);
     const labels = new Map<string, string>();
+    const cells = new Map(value.cells.map(cell => [cell.id, cell]));
     for (const unit of units) {
       const label = labels.get(unit.cellId);
       labels.set(unit.cellId, label ? `${label} / ${unit.code}` : unit.code);
     }
-    return { units, labels };
+    return { units, labels, cells };
   }, [value.cells, value.numbering]);
+  const batchPreview = useMemo(() => ({
+    ids: new Set(batchCells.map(cell => cell.id)), units: generateBoothUnits(batchCells, value.numbering),
+  }), [batchCells, value.numbering]);
+  const batchActive = tool === 'batch' && !draft;
+
+  function chooseTool(next: MapEditorTool) {
+    setLocalTool(next);
+    onToolChange?.(next);
+  }
 
   function open(cell: CellDraft) {
-    setDrawing(false);
+    if (tool !== 'select') chooseTool('select');
     setDraft(cell);
     setError('');
     setNotice('');
     setConfirmDelete(false);
   }
 
-  function addCell(geometry: Rect = { x: 0, y: 0, width: .1, height: .1 }) {
-    const last = value.cells.at(-1);
-    open({
-      id: operationId(), prefix: last?.prefix ?? '', number: String(last && last.number < Number.MAX_SAFE_INTEGER ? last.number + 1 : 1),
-      shape: 'single', percentages: percentages(geometry),
-    });
+  function addCell(geometry?: Rect) {
+    open(newCellDraft(value.cells, geometry));
+  }
+
+  function copyCell(cell: BoothCell) {
+    const geometry = nearbyCopyLocation(cell.geometry, value.cells);
+    const canonicalPrefix = preview.units.find(unit => unit.cellId === cell.id)?.prefix;
+    const usedNumbers = new Set(preview.units.filter(unit => unit.prefix === canonicalPrefix).map(unit => unit.number));
+    let number = cell.number + 1;
+    while (usedNumbers.has(number) && Number.isSafeInteger(number)) number += 1;
+    if (!Number.isSafeInteger(number)) {
+      number = 1;
+      while (usedNumbers.has(number)) number += 1;
+    }
+    open({ ...editCell(cell), id: operationId(), number: String(number), percentages: percentages(geometry ?? cell.geometry) });
+    if (!geometry) setError('请把复制的格子移到未占用区域，再保存。');
   }
 
   function toggleDrawing() {
-    setDrawing(value => !value);
+    chooseTool(drawing ? 'select' : 'draw');
     setError('');
     setNotice('');
     canvasRef.current?.focus({ preventScroll: true });
   }
 
   function closeCell() {
+    if (tool === 'add') chooseTool('select');
     setDraft(null);
     setError('');
     setConfirmDelete(false);
@@ -206,23 +285,29 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
   }
 
   function cancelEditing() {
-    const pointerId = gesture.current?.pointerId;
+    const pointerId = gesture.current?.pointerId ?? panGesture.current?.pointerId;
     if (pointerId !== undefined) {
       gesture.current = null;
+      panGesture.current = null;
+      setPanning(false);
       setGestureGeometry(null);
       if (canvasRef.current?.hasPointerCapture(pointerId)) canvasRef.current.releasePointerCapture(pointerId);
-    } else if (confirmDelete) setConfirmDelete(false);
+    } else if (picking) setPickingOrigin(false);
+    else if (confirmDelete) setConfirmDelete(false);
     else if (draft) closeCell();
-    else if (drawing) setDrawing(false);
+    else if (tool !== 'select') chooseTool('select');
   }
 
   function canvasKeys(event: KeyboardEvent<SVGSVGElement>) {
     if (disabled || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (event.key === 'Escape' && editingCell) {
+    if (event.key === 'Escape' && (editingCell || tool !== 'select')) {
       event.preventDefault(); cancelEditing(); return;
     }
     if (event.key.toLowerCase() === 'd' && !draft && !gesture.current && !event.repeat) {
       event.preventDefault(); toggleDrawing(); return;
+    }
+    if (workspace && event.key.toLowerCase() === 'h' && !draft && !gesture.current && !event.repeat) {
+      event.preventDefault(); chooseTool(panMode ? 'select' : 'pan'); return;
     }
     if (!draftCell || confirmDelete || gesture.current) return;
     if (event.key === 'Enter') {
@@ -247,7 +332,28 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
   }
 
   function beginGesture(event: PointerEvent<SVGSVGElement>) {
-    if (disabled || confirmDelete || gesture.current || !event.isPrimary || event.button !== 0) return;
+    if (disabled || confirmDelete || gesture.current || panGesture.current || !event.isPrimary || event.button !== 0) return;
+    if (panMode) {
+      const matrix = event.currentTarget.getScreenCTM();
+      if (!matrix) return;
+      panGesture.current = {
+        pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY },
+        camera: cameraPosition, scale: Math.hypot(matrix.a, matrix.b),
+      };
+      setPanning(true);
+      event.preventDefault();
+      event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (picking) {
+      const origin = position(event, canvas);
+      if (origin) {
+        setMatrixOrigin(origin);
+        setPickingOrigin(false);
+      }
+      return;
+    }
     const kind = (event.target as Element).closest('[data-gesture]')?.getAttribute('data-gesture');
     if (!drawing && (!draftCell || !activeRect || (kind !== 'move' && kind !== 'resize'))) return;
     const start = position(event, canvas);
@@ -262,6 +368,16 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
   }
 
   function moveGesture(event: PointerEvent<SVGSVGElement>) {
+    const pan = panGesture.current;
+    if (pan?.pointerId === event.pointerId) {
+      const limitX = canvas.width * (.5 + span * .3);
+      const limitY = canvas.height * (.5 + span * .3);
+      setCamera({ fitKey,
+        x: clamp(pan.camera.x - (event.clientX - pan.start.x) / pan.scale, -limitX, limitX),
+        y: clamp(pan.camera.y - (event.clientY - pan.start.y) / pan.scale, -limitY, limitY),
+      });
+      return;
+    }
     const current = gesture.current;
     if (current?.pointerId !== event.pointerId) return;
     const point = position(event, canvas, true);
@@ -269,12 +385,21 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
   }
 
   function cancelGesture(event: PointerEvent<SVGSVGElement>) {
+    if (panGesture.current?.pointerId === event.pointerId) {
+      panGesture.current = null;
+      setPanning(false);
+    }
     if (gesture.current?.pointerId !== event.pointerId) return;
     gesture.current = null;
     setGestureGeometry(null);
   }
 
   function finishGesture(event: PointerEvent<SVGSVGElement>) {
+    if (panGesture.current?.pointerId === event.pointerId) {
+      moveGesture(event);
+      cancelGesture(event);
+      return;
+    }
     const current = gesture.current;
     if (current?.pointerId !== event.pointerId) return;
     const point = position(event, canvas, true);
@@ -311,46 +436,78 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
     commit(cells, '已保存摊位。');
   }
 
-  return <div className="map-template-editor">
+  const canCopy = original && draft && draft.prefix === original.prefix && draft.number === String(original.number) &&
+    draft.shape === editCell(original).shape && geometryFields.every(([key]) => draft.percentages[key] === percent(original.geometry[key]));
+  const clickable = !draft && !drawing && !batchActive && !panMode && !disabled;
+  const canvasHint = picking ? '在画板上点选矩阵左上角，按 Esc 取消。'
+    : panMode ? '拖动画布调整视野。'
+    : drawing ? '拖出摊位范围，按 Esc 取消。'
+    : draft ? '拖动格子或右下角可移动和调整大小。画布聚焦时可用方向键微调，Shift 加快。'
+    : batchActive ? '紫色格子是批量操作预览。'
+    : '点击格子编辑，或让画布聚焦后按 D 开始绘制。';
+
+  return <div className={`map-template-editor${workspace ? ' map-template-editor--workspace' : ''}`}>
     <div className="map-editor-layout">
       <div className="map-editor-canvas">
-        <div className="map-editor-actions">
+        {!workspace && <div className="map-editor-actions">
           <button type="button" className="secondary" disabled={disabled || Boolean(draft)} aria-pressed={drawing} onClick={toggleDrawing}>{drawing ? '取消绘制' : '在图上绘制'}</button>
-        </div>
-        <svg className="map-editor-preview" viewBox={`0 0 ${canvas.width} ${canvas.height}`} role="img" aria-label="摊位格子预览"
-          aria-describedby={canvasHelp} aria-keyshortcuts="D Escape ArrowLeft ArrowRight ArrowUp ArrowDown Enter"
+          <button type="button" className="secondary" disabled={disabled || editingCell} aria-pressed={batchActive} onClick={() => chooseTool(batchActive ? 'select' : 'batch')}>批量摊位</button>
+        </div>}
+        <svg className="map-editor-preview" viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="img" aria-label="摊位格子预览"
+          aria-describedby={canvasHelp} aria-keyshortcuts="D H Escape ArrowLeft ArrowRight ArrowUp ArrowDown Enter"
           ref={canvasRef} tabIndex={disabled ? -1 : 0} onKeyDown={canvasKeys}
           data-drawing={drawing} data-editing={Boolean(draft)} data-background={Boolean(background?.url)}
+          data-picking={picking} data-pan={panMode} data-panning={panning}
           onPointerDown={beginGesture} onPointerMove={moveGesture} onPointerUp={finishGesture}
           onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}>
+          {workspace && <rect className="map-editor-artboard" width={canvas.width} height={canvas.height} vectorEffect="non-scaling-stroke" />}
           {background?.url && <image href={background.url} width={canvas.width} height={canvas.height} opacity={background.opacity} pointerEvents="none" />}
-          {preview.units.filter(unit => unit.cellId !== draft?.id).map(unit => <g key={unit.id} data-clickable={!draft && !drawing && !disabled} onClick={() => {
-            const cell = value.cells.find(item => item.id === unit.cellId);
-            if (cell && !draft && !drawing && !disabled) open(editCell(cell));
+          {preview.units.filter(unit => unit.cellId !== draft?.id && (!batchActive || !batchPreview.ids.has(unit.cellId))).map(unit => <g key={unit.id} data-clickable={clickable} onClick={() => {
+            const cell = preview.cells.get(unit.cellId);
+            if (cell && clickable) open(editCell(cell));
           }}><BoothDrawing unit={unit} canvas={canvas} /></g>)}
+          {batchActive && <g data-batch-preview="true" pointerEvents="none">{batchPreview.units.map(unit => <BoothDrawing key={unit.id} unit={unit} canvas={canvas} />)}</g>}
           <g data-selected="true" pointerEvents="none">{draftUnits.map(unit => <BoothDrawing key={unit.id} unit={unit} canvas={canvas} />)}</g>
           {activeRect && <rect className="map-editor-selection" {...activeRect} data-gesture={draft ? 'move' : undefined} vectorEffect="non-scaling-stroke" />}
           {draft && activeRect && <circle className="map-editor-resize-handle" data-gesture="resize"
             cx={activeRect.x + Math.max(activeRect.width - handleRadius, 0)}
             cy={activeRect.y + Math.max(activeRect.height - handleRadius, 0)} r={handleRadius} vectorEffect="non-scaling-stroke" />}
         </svg>
-        <p id={canvasHelp} className="map-editor-note">{drawing ? '拖出摊位范围，按 Esc 取消。' : draft ? '拖动格子或右下角可移动和调整大小。画布聚焦时可用方向键微调，Shift 加快。' : '点击格子编辑，或让画布聚焦后按 D 开始绘制。'}</p>
+        <div className="map-editor-caption">
+          {workspace && <div className="map-editor-caption-line">
+            <span>{value.cells.length} 个格子 · {preview.units.length} 个摊位</span>
+            {picking && <button type="button" onClick={() => setPickingOrigin(false)}>取消选取</button>}
+            {!inspectorOpen && !drawing && <button type="button" disabled={disabled} onClick={() => chooseTool('settings')}>摊位列表</button>}
+          </div>}
+          <p id={canvasHelp} className="map-editor-note">{canvasHint}</p>
+          {workspace && notice && <p className="map-editor-note" role="status">{notice}</p>}
+        </div>
       </div>
-      <aside className="map-editor-tools" aria-label="摊位和模板设置">
-        <h3>摊位工具</h3>
-        <div className="map-editor-picker">
+      {inspectorOpen && <aside className="map-editor-tools" data-picking={workspace && picking} aria-label="摊位和模板设置">
+        <div className="map-editor-inspector-header">
+          <h3>{batchActive ? '批量摊位' : draft ? (original ? '修改摊位' : '添加摊位') : '摊位和模板设置'}</h3>
+          {workspace && <button type="button" className="map-editor-inspector-close" aria-label="关闭设置面板" onClick={() => {
+            if (draft) closeCell();
+            else chooseTool('select');
+          }}><X size={17} /></button>}
+        </div>
+        {batchActive && <MapBatchPanel value={value} disabled={disabled} onChange={onChange} onPreviewChange={setBatchCells}
+          matrixOrigin={matrixOrigin} onRequestMatrixOrigin={() => {
+            setPickingOrigin(true);
+            canvasRef.current?.focus({ preventScroll: true });
+          }} />}
+        {!batchActive && !draft && <div className="map-editor-picker">
           <label>选择摊位<select value={original?.id ?? ''} disabled={disabled || editingCell || !value.cells.length} onChange={event => {
-            const cell = value.cells.find(item => item.id === event.currentTarget.value);
+            const cell = preview.cells.get(event.currentTarget.value);
             if (cell) open(editCell(cell));
           }}>
             <option value="">{value.cells.length ? '选择要修改的摊位' : '暂无摊位'}</option>
             {value.cells.map(cell => <option key={cell.id} value={cell.id}>{preview.labels.get(cell.id)}</option>)}
           </select></label>
           <button type="button" className="secondary" disabled={disabled || editingCell} onClick={() => addCell()}><Plus size={16} />添加摊位</button>
-        </div>
-        {notice && <p className="map-editor-note" role="status">{notice}</p>}
+        </div>}
+        {!workspace && notice && <p className="map-editor-note" role="status">{notice}</p>}
         {draft && <form className="map-editor-cell" aria-label={original ? '修改摊位' : '添加摊位'} ref={formRef} tabIndex={-1} onSubmit={saveCell} onKeyDown={formKeys}>
-          <h3>{original ? '修改摊位' : '添加摊位'}</h3>
           <div className="map-editor-fields">
             <label>编号前缀<input ref={prefixRef} required maxLength={80} list={prefixSuggestions} value={draft.prefix} onChange={event => setDraft({ ...draft, prefix: event.currentTarget.value })} /></label>
             <datalist id={prefixSuggestions}>{[...new Set(value.cells.map(cell => cell.prefix))].map(prefix => <option value={prefix} key={prefix} />)}</datalist>
@@ -373,11 +530,12 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
           </> : <div className="map-editor-actions">
             <button className="primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">保存摊位</button>
             <button type="button" className="text-button" onClick={closeCell} aria-keyshortcuts="Escape">收起</button>
+            {original && <button type="button" className="text-button" disabled={!canCopy} onClick={() => copyCell(original)}><Copy size={15} />复制格子</button>}
             {original && <button type="button" className="text-button map-editor-remove" onClick={() => setConfirmDelete(true)}>删除摊位</button>}
           </div>}
           {!confirmDelete && <p className="map-editor-shortcuts">Ctrl / ⌘ + Enter 保存 · Esc 收起</p>}
         </form>}
-        <section className="map-editor-template-settings" aria-label="模板设置">
+        {!batchActive && !draft && <section className="map-editor-template-settings" aria-label="模板设置">
           <h3>模板设置</h3>
           <div className="map-editor-settings">
             <label>地图名称<input value={value.name} maxLength={200} onChange={event => onChange({ ...value, name: event.currentTarget.value })} /></label>
@@ -391,8 +549,14 @@ export default function MapTemplateEditor({ value, onChange, onCellEditChange, b
               {[1, 2, 3].map(width => <option key={width} value={width}>{width}</option>)}
             </select></label>
           </div>
-        </section>
-      </aside>
+          {backgroundControls}
+          <details className="map-editor-validation">
+            <summary>校验和预览 · {preview.units.length} 个摊位号</summary>
+            {preview.units.length ? <ul aria-label="生成的摊位号">{preview.units.map(unit => <li key={unit.id}>{unit.code}</li>)}</ul>
+              : <p className="map-editor-note">添加格子后，可在这里核对生成的摊位号。</p>}
+          </details>
+        </section>}
+      </aside>}
     </div>
   </div>;
 }

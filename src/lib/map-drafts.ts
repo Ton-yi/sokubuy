@@ -7,25 +7,49 @@ type DraftDetails = {
   location?: { venueId: string; venueName: string; hallId: string; hallName: string };
   image?: TemplateImage;
 };
-type StoredDraft = DraftDetails & { scope: string; id: string; revision: number; content: string; publicationId?: string };
-export type MapDraft = Omit<StoredDraft, 'content' | 'publicationId'> & { file: MapTemplateFile };
+type StoredVersion = DraftDetails & { scope: string; id: string; revision: number; content: string; savedAt?: string };
+type StoredDraft = StoredVersion & { publicationId?: string };
+export type MapDraft = Omit<StoredVersion, 'content' | 'savedAt'> & { file: MapTemplateFile };
+export type MapDraftVersion = MapDraft & { savedAt?: string };
 
 const db = new Dexie('stallrun-map-drafts');
 db.version(1).stores({ drafts: '[scope+id],scope' });
+db.version(2).stores({ versions: '[scope+id+revision],[scope+id]' });
 const drafts = db.table('drafts') as Table<StoredDraft, [string, string]>;
+const versions = db.table('versions') as Table<StoredVersion, [string, string, number]>;
+
+function toMapDraft({ scope, id, revision, content, location, image }: StoredVersion): MapDraft {
+  return { scope, id, revision, file: parseMapTemplateFile(content), location, image };
+}
 
 export async function readMapDrafts(scope: string): Promise<MapDraft[]> {
   const rows = await drafts.where('scope').equals(scope).toArray();
-  return rows.map(({ content, ...row }) => ({ ...row, file: parseMapTemplateFile(content) }));
+  return rows.map(toMapDraft);
+}
+
+export async function readMapDraftLastSavedAt(scope: string, id: string): Promise<string | undefined> {
+  return (await drafts.get([scope, id]))?.savedAt;
+}
+
+export async function readMapDraftVersions(scope: string, id: string): Promise<MapDraftVersion[]> {
+  const [current, earlier] = await db.transaction('r', drafts, versions, () => Promise.all([
+    drafts.get([scope, id]),
+    versions.where('[scope+id]').equals([scope, id]).reverse().toArray(),
+  ]));
+  return (current ? [current, ...earlier] : earlier).map(row => ({ ...toMapDraft(row), savedAt: row.savedAt }));
 }
 
 export async function saveMapDraft(scope: string, id: string, revision: number, file: MapTemplateFile, details: DraftDetails = {}): Promise<MapDraft> {
   const content = serializeMapTemplateFile(file);
   const next = { scope, id, revision: revision + 1, ...details };
-  await db.transaction('rw', drafts, async () => {
+  await db.transaction('rw', drafts, versions, async () => {
     const previous = await drafts.get([scope, id]);
     if ((previous?.revision ?? 0) !== revision) throw new Error('这份草稿已在另一页面更新。请先导出当前修改，再重新打开草稿。');
-    await drafts.put({ ...next, content });
+    if (previous) {
+      const { publicationId: _publicationId, ...snapshot } = previous;
+      await versions.add(snapshot);
+    }
+    await drafts.put({ ...next, content, savedAt: new Date().toISOString() });
   });
   return { ...next, file };
 }

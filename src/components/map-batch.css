@@ -1,0 +1,32 @@
+.map-batch { min-width: 0; display: grid; gap: 12px; color: #29483b; }
+.map-batch-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: #f3f6f0; }
+.map-batch-modes .secondary { min-height: 34px; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; }
+.map-batch-modes .secondary[aria-pressed="true"] { background: white; box-shadow: 0 1px 3px #27433217; }
+.map-batch-form { min-width: 0; display: grid; gap: 10px; }
+.map-batch-fields { min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0; }
+.map-batch-fields legend { padding: 0 4px; color: #365447; font-size: 11px; font-weight: 600; }
+.map-batch .map-batch-fields label { font-size: 11px; gap: 3px; }
+.map-batch .map-batch-fields :is(input, select) { height: 34px; min-height: 34px; padding: 4px 7px; font-size: 13px; }
+.map-batch .map-batch-fields .text-button { justify-self: start; min-height: 31px; padding: 4px 3px; }
+.map-batch-wide { grid-column: 1 / -1; }
+.map-batch-help, .map-batch-error, .map-batch-notice { font-size: 11px; line-height: 1.5; }
+.map-batch-help { color: #65786e; }
+.map-batch-error { color: #943c33; }
+.map-batch-notice { color: #37664a; }
+.map-batch-selection { display: grid; max-height: 135px; overflow: auto; gap: 3px; }
+.map-batch-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; font-size: 11px; }
+.map-batch .map-batch-selection label { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 29px; padding: 4px 5px; border-radius: 5px; cursor: pointer; }
+.map-batch .map-batch-selection label:hover { background: #f0f5ec; }
+.map-batch .map-batch-selection input[type="checkbox"] { width: 15px; min-width: 15px; height: 15px; min-height: 15px; padding: 0; margin: 0; accent-color: var(--green); }
+.map-batch-selection code { overflow-wrap: anywhere; }
+.map-batch-preview { display: grid; gap: 6px; min-width: 0; padding: 8px; border-radius: 8px; background: #f3f6f0; }
+.map-batch-preview h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 12px; }
+.map-batch-preview h4 span { color: #66796d; font-size: 10px; font-weight: 500; text-align: right; }
+.map-batch-preview ul { display: flex; align-content: start; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; max-height: 106px; overflow: auto; list-style: none; }
+.map-batch-preview li { min-width: 0; padding: 3px 5px; border: 1px solid #e2eadc; border-radius: 5px; background: #fff; font-size: 10px; overflow-wrap: anywhere; }
+.map-batch-form > .primary { min-height: 37px; padding: 7px 10px; }
+
+@media (pointer: coarse) {
+  .map-batch .map-batch-fields :is(input, select) { height: 39px; min-height: 39px; font-size: 16px; }
+  .map-batch-modes .secondary, .map-batch-form > .primary { min-height: 42px; }
+}

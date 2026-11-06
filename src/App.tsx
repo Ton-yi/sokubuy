@@ -8,7 +8,7 @@ const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'roadmap' | 'field' | 'fixture';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'map-editor' | 'roadmap' | 'field' | 'fixture';
 const navigation = [
   { id: 'overview' as Page, label: '项目概览', icon: LayoutDashboard },
   { id: 'model' as Page, label: '底层模型', icon: Boxes },
@@ -37,7 +37,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.17</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.18</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -61,6 +61,7 @@ function pageFromHash(): Page {
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (hash === '#field' || eventFieldLocation(hash)) return 'field';
   if (hash === '#fixture') return 'fixture';
+  if (hash === '#map-editor') return 'map-editor';
   return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';
 }
 
@@ -73,8 +74,8 @@ export default function App(){
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();
-      if (mapDraftLocked && next !== 'environment') {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search + '#environment');
+      if (mapDraftLocked && next !== page && !(page === 'environment' && next === 'map-editor')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search + `#${page}`);
         return;
       }
       const location = eventFieldLocation(window.location.hash);
@@ -85,14 +86,19 @@ export default function App(){
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [mapDraftLocked]);
+  }, [mapDraftLocked, page]);
   function navigate(next: Page, ref?: string) {
-    if (mapDraftLocked && next !== 'environment') return;
+    if (mapDraftLocked && next !== page) return;
     setSelectedRef(ref);
     window.location.hash = next;
   }
   function openEventField(location: EventMapLocation) {
     if (!mapDraftLocked) window.location.hash = eventFieldHash(location);
+  }
+  function openMapWorkspace(open: boolean) {
+    const next = open ? 'map-editor' : 'environment';
+    if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`);
+    setPage(next);
   }
   function switchEventField(mapId: string) {
     if (!fieldLocation || mapId === fieldLocation.mapId) return;
@@ -125,7 +131,7 @@ export default function App(){
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.17</div>
+          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.18</div>
           <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>
@@ -142,7 +148,9 @@ export default function App(){
     </div>;
   }
 
-  if (page === 'environment') return <EnvironmentPage renderWorkspace={frame} onDemo={() => navigate('field')} onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} />;
+  if (page === 'environment' || page === 'map-editor') return <EnvironmentPage renderWorkspace={frame} onDemo={() => navigate('field')}
+    onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'}
+    onMapWorkspaceChange={openMapWorkspace} />;
   if (page === 'overview') return frame(<Overview navigate={navigate} />);
   if (page === 'model') return frame(<ModelPage />);
   if (page === 'import') return frame(<ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />);

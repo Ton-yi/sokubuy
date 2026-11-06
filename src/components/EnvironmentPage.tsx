@@ -41,10 +41,12 @@ function clearAuthReturn() {
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
-export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap }: {
+export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace, onMapWorkspaceChange }: {
   renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void;
   onEventField: (location: EventMapLocation) => void;
   lastFieldMap: EventMapLocation | null;
+  mapWorkspace: boolean;
+  onMapWorkspaceChange: (open: boolean) => void;
 }) {
   const [authReturn] = useState(readAuthReturn);
   const pendingAuthReturn = useRef(authReturn.present);
@@ -568,6 +570,9 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   }
 
   return renderWorkspace(<div className="environment-page">
+    {mapWorkspace && !loading && (!selectedTeam || (!canCreateEvent && selectedEvent?.role !== 'lead')) && <p className="environment-message" role="status">
+      请选择你有地图编辑权限的团队或活动。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回账号与环境</button>
+    </p>}
     <div className="page-heading">
       <span className="eyebrow">ACCOUNT & ENVIRONMENT</span>
       <h1>账号与环境</h1>
@@ -637,19 +642,20 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
       </section>
     </div>
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
-      {canCreateEvent && <CloudFixtureSetup key={`${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
+      {canCreateEvent && <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
         userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
         onReady={openCloudFixture} onBusyChange={onFixtureBusy} />}
-      {selectedEvent && <CloudDemandImport key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client}
+      {selectedEvent && <CloudDemandImport key={`demand:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client}
         teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
         canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
         onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
-      <TeamVenueWorkspace key={`${user.id}:${selectedTeam.id}`} client={client} team={selectedTeam} activity={selectedEvent}
+      <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} team={selectedTeam} activity={selectedEvent}
         scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
+        mapWorkspace={mapWorkspace} onMapWorkspaceChange={onMapWorkspaceChange}
         publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
         onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
         onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />
-      {selectedEvent && <EventMaps key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
+      {selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
         preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
         publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
       {selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}

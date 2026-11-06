@@ -15,11 +15,13 @@ type Props = {
   onVenueFormOpen: (open: boolean) => void;
   onMapOpen: (open: boolean) => void;
   onMapLock: (locked: boolean) => void;
+  mapWorkspace: boolean;
+  onMapWorkspaceChange: (open: boolean) => void;
   publishedMapId?: string;
   onPublish: (eventId: string, mapId: string) => void;
 };
 
-export default function TeamVenueWorkspace({ client, team, activity, scope, disabled, onBusyChange, onVenueFormOpen, onMapOpen, onMapLock, publishedMapId, onPublish }: Props) {
+export default function TeamVenueWorkspace({ client, team, activity, scope, disabled, onBusyChange, onVenueFormOpen, onMapOpen, onMapLock, mapWorkspace, onMapWorkspaceChange, publishedMapId, onPublish }: Props) {
   const [venues, setVenues] = useState<Venue[]>();
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
@@ -50,6 +52,7 @@ export default function TeamVenueWorkspace({ client, team, activity, scope, disa
       onBusyChange={onBusyChange} onOpenChange={onVenueFormOpen} />
     {(canCreate || activity?.role === 'lead') && <MapDraftWorkbench key={activity?.id ?? 'templates'} scope={scope}
       client={client} teamId={team.id} eventId={activity?.id} eventName={activity?.name} venues={venues} allowLocalVenue={!canCreate}
+      workspaceOpen={mapWorkspace} onWorkspaceChange={onMapWorkspaceChange} entryDisabled={disabled}
       onOpenChange={onMapOpen} onEditLockChange={onMapLock} onPublish={onPublish} />}
   </>;
 }
