@@ -30,8 +30,8 @@ declare
   rules jsonb := '{"format":"hyphenated","numberWidth":2}';
   background jsonb := jsonb_build_object('name','map.png','width',1000,'height',500,'opacity',0.7,'path',map_path);
 begin
-  if has_function_privilege('anon','public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb)','EXECUTE')
-    or not has_function_privilege('authenticated','public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb)','EXECUTE')
+  if has_function_privilege('anon','public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb)','EXECUTE')
+    or not has_function_privilege('authenticated','public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb)','EXECUTE')
     or not exists(select 1 from storage.buckets where id='stallrun-event-maps' and not public
       and file_size_limit=8388608 and allowed_mime_types=array['image/png','image/jpeg','image/webp']) then
     raise exception 'Map publishing grants or private bucket are incorrect.';

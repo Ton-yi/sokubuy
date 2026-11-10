@@ -3,6 +3,8 @@
   border: 1px solid var(--line); border-radius: 10px; background: #f7f9f4;
 }
 .booth-edit-form:focus { outline: none; }
+.booth-edit-shape { display: grid; gap: 5px; min-width: 0; }
+.booth-edit-shape > span { color: var(--muted); font-size: 12px; }
 .booth-edit-geometry { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 4px 0 0; border: 0; }
 .booth-edit-geometry legend { margin: 0 0 3px; padding: 0; color: var(--muted); font-size: 11px; }
 .booth-edit-geometry-row { display: grid; grid-template-columns: 28px 55px minmax(0, 1fr); align-items: center; gap: 8px; }

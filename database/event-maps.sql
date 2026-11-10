@@ -196,9 +196,71 @@ language sql immutable strict security invoker set search_path = '' as $$
   select translate(normalize(p_prefix,NFKC),U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF','');
 $$;
 
+-- Groups are editor metadata. Members refer to whole cells; booth units stay unchanged.
+alter table public.template_versions add column groups jsonb not null default '[]'::jsonb
+  check (jsonb_typeof(groups)='array');
+
+create function private.validate_event_map_groups(p_cells jsonb,p_groups jsonb) returns void
+language plpgsql immutable security invoker set search_path = '' as $$
+declare v_group jsonb;
+begin
+  if jsonb_typeof(p_cells) is distinct from 'array' or jsonb_typeof(p_groups) is distinct from 'array' then
+    raise exception 'Invalid map groups.' using errcode='22023';
+  end if;
+  if jsonb_array_length(p_groups)>jsonb_array_length(p_cells)/2 or octet_length(p_groups::text)>1048576 then
+    raise exception 'Map groups exceed their member cells or size limit.' using errcode='22023';
+  end if;
+  for v_group in select value from jsonb_array_elements(p_groups) loop
+    if jsonb_typeof(v_group) is distinct from 'object'
+      or v_group - array['id','name','cellIds'] <> '{}'::jsonb
+      or jsonb_typeof(v_group->'id') is distinct from 'string'
+      or length(v_group->>'id') not between 1 and 100 or v_group->>'id' !~ '[^[:space:]]'
+      or (v_group->>'id') collate "C" ~ '[[:cntrl:]]'
+      or jsonb_typeof(v_group->'name') is distinct from 'string'
+      or length(v_group->>'name') not between 1 and 200 or v_group->>'name' !~ '[^[:space:]]'
+      or (v_group->>'name') collate "C" ~ '[[:cntrl:]]'
+      or jsonb_typeof(v_group->'cellIds') is distinct from 'array' then
+      raise exception 'Invalid map group metadata.' using errcode='22023';
+    end if;
+    if jsonb_array_length(v_group->'cellIds')<2 then
+      raise exception 'A map group requires at least two distinct cells.' using errcode='22023';
+    end if;
+  end loop;
+  if exists (select 1 from jsonb_array_elements(p_groups) g group by g->>'id' having count(*)>1) then
+    raise exception 'Map group IDs are repeated.' using errcode='22023';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_groups) g
+    cross join lateral jsonb_array_elements(g->'cellIds') m
+    left join jsonb_array_elements(p_cells) c on c->>'id'=m#>>'{}'
+    where jsonb_typeof(m) is distinct from 'string' or c is null
+  ) then raise exception 'Map group members must be existing cell IDs.' using errcode='22023'; end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_groups) g
+    cross join lateral jsonb_array_elements(g->'cellIds') m group by m having count(*)>1
+  ) then raise exception 'A cell may occur in only one map group, once.' using errcode='22023'; end if;
+end;
+$$;
+
+create or replace function private.copy_map_snapshot() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+declare v public.template_versions%rowtype; template_hall uuid;
+begin
+  select tv.* into v from public.template_versions tv where tv.team_id=new.team_id and tv.id=new.template_version_id for share;
+  if not found or v.status<>'published' then raise exception 'event map requires a published template version' using errcode='23514'; end if;
+  select t.hall_id into template_hall from public.map_templates t where t.team_id=new.team_id and t.id=v.template_id;
+  if template_hall is distinct from new.hall_id then raise exception 'template hall mismatch' using errcode='23514'; end if;
+  perform private.validate_event_map_groups(v.cells,v.groups);
+  new.template_snapshot := jsonb_build_object('schemaVersion',v.schema_version,'cells',v.cells,'units',v.units,'rules',v.rules,'background',v.background)
+    || case when v.groups='[]'::jsonb then '{}'::jsonb else jsonb_build_object('groups',v.groups) end;
+  new.template_content_hash := v.content_hash;
+  return new;
+end;
+$$;
+
 create function private.publish_event_map(
   p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_venue_id uuid,p_hall_id uuid,
-  p_hall_name text,p_name text,p_cells jsonb,p_rules jsonb,p_background jsonb
+  p_hall_name text,p_name text,p_cells jsonb,p_rules jsonb,p_background jsonb,p_groups jsonb
 ) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_user uuid := private.member_actor();
@@ -257,8 +319,9 @@ begin
   if not coalesce((private.member_access(p_team_id,p_event_id,v_user)->>'canManage')::boolean,false) then
     raise exception 'An active activity manager is required.' using errcode='42501';
   end if;
-  v_payload_hash := encode(sha256(convert_to(jsonb_build_object('venueId',p_venue_id,'hallId',p_hall_id,'hallName',v_hall_name,
-    'name',v_name,'cells',p_cells,'rules',p_rules,'background',p_background)::text,'UTF8')),'hex');
+  v_payload_hash := encode(sha256(convert_to((jsonb_build_object('venueId',p_venue_id,'hallId',p_hall_id,'hallName',v_hall_name,
+    'name',v_name,'cells',p_cells,'rules',p_rules,'background',p_background)
+    || case when p_groups='[]'::jsonb then '{}'::jsonb else jsonb_build_object('groups',p_groups) end)::text,'UTF8')),'hex');
   select * into v_receipt from public.operation_receipts r
     where (r.team_id,r.event_id,r.op_id)=(p_team_id,p_event_id,p_operation_id);
   if found then
@@ -301,12 +364,14 @@ begin
   ) then raise exception 'The map image has not been uploaded.' using errcode='23503'; end if;
 
   v_units := private.derive_event_map_units(p_cells,p_rules);
-  v_content_hash := encode(sha256(convert_to(jsonb_build_object('schemaVersion',1,'cells',p_cells,
-    'units',v_units,'rules',p_rules,'background',p_background)::text,'UTF8')),'hex');
+  perform private.validate_event_map_groups(p_cells,p_groups);
+  v_content_hash := encode(sha256(convert_to((jsonb_build_object('schemaVersion',1,'cells',p_cells,
+    'units',v_units,'rules',p_rules,'background',p_background)
+    || case when p_groups='[]'::jsonb then '{}'::jsonb else jsonb_build_object('groups',p_groups) end)::text,'UTF8')),'hex');
   insert into public.map_templates(team_id,hall_id,name,event_id) values (p_team_id,v_hall.id,v_name,p_event_id)
     returning id into v_template_id;
-  insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,content_hash,published_at)
-    values (p_team_id,v_template_id,1,'published',p_cells,v_units,p_rules,p_background,v_content_hash,now())
+  insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,groups,content_hash,published_at)
+    values (p_team_id,v_template_id,1,'published',p_cells,v_units,p_rules,p_background,p_groups,v_content_hash,now())
     returning id into v_template_version_id;
   insert into public.event_maps(team_id,event_id,hall_id,template_version_id,name)
     values (p_team_id,p_event_id,v_hall.id,v_template_version_id,v_name)
@@ -327,20 +392,20 @@ $$;
 
 create function public.publish_event_map(
   p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_venue_id uuid,p_hall_id uuid,
-  p_hall_name text,p_name text,p_cells jsonb,p_rules jsonb,p_background jsonb default '{}'::jsonb
+  p_hall_name text,p_name text,p_cells jsonb,p_rules jsonb,p_background jsonb default '{}'::jsonb,p_groups jsonb default '[]'::jsonb
 ) returns jsonb language sql volatile security invoker set search_path = '' as $$
   select private.publish_event_map(p_team_id,p_event_id,p_operation_id,p_venue_id,p_hall_id,
-    p_hall_name,p_name,p_cells,p_rules,p_background);
+    p_hall_name,p_name,p_cells,p_rules,p_background,p_groups);
 $$;
 
 revoke all on function private.validate_booth_snapshot_batch(), private.event_map_prefix(text),
-  private.derive_event_map_units(jsonb,jsonb), private.can_access_event_map_image(text,boolean,boolean),
-  private.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb),
-  public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb)
+  private.derive_event_map_units(jsonb,jsonb), private.validate_event_map_groups(jsonb,jsonb), private.can_access_event_map_image(text,boolean,boolean),
+  private.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb),
+  public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb)
   from public,anon,authenticated;
 grant execute on function private.can_access_event_map_image(text,boolean,boolean),
-  private.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb),
-  public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb) to authenticated;
+  private.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb),
+  public.publish_event_map(uuid,uuid,uuid,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

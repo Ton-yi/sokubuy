@@ -6,9 +6,13 @@ export const MAP_TEMPLATE_FILE_FORMAT = 'stallrun.map-template.v1';
 export type MapTemplateBackground = {
   readonly name: string; readonly width: number; readonly height: number; readonly opacity: number;
 };
+export type MapTemplateGroup = {
+  readonly id: string; readonly name: string; readonly cellIds: readonly string[];
+};
 export type MapTemplateFile = Pick<MapTemplateDraft, 'name' | 'numbering' | 'cells'> & {
   readonly format: typeof MAP_TEMPLATE_FILE_FORMAT;
   readonly background?: MapTemplateBackground;
+  readonly groups?: readonly MapTemplateGroup[];
 };
 
 const INVALID_FILE = 'INVALID_MAP_TEMPLATE_FILE';
@@ -31,7 +35,7 @@ export function validMapImageSize(width: unknown, height: unknown): boolean {
 }
 
 export function validateMapTemplateFile(value: unknown): asserts value is MapTemplateFile {
-  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background'], '地图模板');
+  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background', 'groups'], '地图模板');
   assertDomain(document.format === MAP_TEMPLATE_FILE_FORMAT, INVALID_FILE, '请选择 StallRun 的地图模板 JSON 文件。');
   validateText(document.name, 200, '模板名称');
 
@@ -61,6 +65,27 @@ export function validateMapTemplateFile(value: unknown): asserts value is MapTem
   const { cells, numbering } = document as MapTemplateFile;
   const units = generateBoothUnits(cells, numbering);
   assertDomain(units.every(({ code }) => code.length <= 80), INVALID_FILE, '摊位编号不能超过 80 字。');
+  if (document.groups !== undefined) {
+    assertDomain(Array.isArray(document.groups), INVALID_FILE, '组合须为 JSON 数组。');
+    const cellIds = new Set(cells.map(cell => cell.id));
+    const groupIds = new Set<string>();
+    const groupedCells = new Set<string>();
+    for (const [index, row] of document.groups.entries()) {
+      const label = `第 ${index + 1} 个组合`;
+      const group = readObject(row, ['id', 'name', 'cellIds'], label);
+      validateText(group.id, 100, `${label} ID`);
+      validateText(group.name, 200, `${label}名称`);
+      const id = group.id as string;
+      assertDomain(!groupIds.has(id), INVALID_FILE, '组合 ID 不能重复。');
+      groupIds.add(id);
+      assertDomain(Array.isArray(group.cellIds) && group.cellIds.length >= 2, INVALID_FILE, `${label}至少须包含两个不同格子。`);
+      for (const cellId of group.cellIds) {
+        assertDomain(typeof cellId === 'string' && cellIds.has(cellId), INVALID_FILE, `${label}包含不存在的格子。`);
+        assertDomain(!groupedCells.has(cellId), INVALID_FILE, '每个格子只能在一个组合中出现一次。');
+        groupedCells.add(cellId);
+      }
+    }
+  }
 }
 
 export function parseMapTemplateFile(text: string): MapTemplateFile {
@@ -76,7 +101,7 @@ export function parseMapTemplateFile(text: string): MapTemplateFile {
 
 export function serializeMapTemplateFile(value: MapTemplateFile): string {
   validateMapTemplateFile(value);
-  const { name, numbering, cells, background } = value;
+  const { name, numbering, cells, background, groups } = value;
   const portable = {
     format: MAP_TEMPLATE_FILE_FORMAT,
     name,
@@ -85,6 +110,7 @@ export function serializeMapTemplateFile(value: MapTemplateFile): string {
       id, prefix, number, split, splitDirection, splitReversed, geometry: { x, y, width, height },
     })),
     background: background && { name: background.name, width: background.width, height: background.height, opacity: background.opacity },
+    groups: groups?.map(({ id, name, cellIds }) => ({ id, name, cellIds: [...cellIds] })),
   };
   return JSON.stringify(portable, null, 2) + '\n';
 }

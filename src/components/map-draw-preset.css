@@ -1,0 +1,18 @@
+.map-draw-preset { display: grid; width: 255px; max-width: 100%; gap: 9px; padding: 5px; }
+.map-draw-preset header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.map-draw-preset header kbd, .map-ws-tool-popover kbd { padding: 1px 5px; border: 1px solid var(--ws-line); border-radius: 4px; color: var(--ws-muted); font-size: 10px; }
+.map-draw-preset p, .map-draw-preset small { margin: 0; color: var(--ws-muted); font-size: 10px; line-height: 1.6; }
+.map-draw-preset label { display: grid; gap: 4px; color: var(--ws-muted); font-size: 11px; }
+.map-draw-preset :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; height: 31px; padding: 3px 7px; border: 1px solid var(--ws-line); border-radius: 6px; color: var(--ws-ink); background: #fff; font-size: 12px; }
+.map-draw-preset-size { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.map-draw-preset .map-draw-preset-error { color: #a3443c; }
+.map-draw-preset-profiles { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid var(--ws-line); }
+.map-draw-preset-profiles > strong { font-size: 11px; }
+.map-draw-preset-profiles ul { display: grid; max-height: 145px; gap: 3px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.map-draw-preset-profiles li { display: flex; align-items: center; gap: 4px; border-radius: 5px; background: #f5f8f5; }
+.map-draw-preset-use { display: grid; flex: 1; min-width: 0; gap: 2px; padding: 5px 7px; border-radius: 5px; background: transparent; text-align: left; }
+.map-draw-preset-use span { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.map-draw-preset-delete { display: grid; flex: none; width: 28px; height: 28px; place-items: center; padding: 0; border-radius: 5px; color: var(--ws-muted); background: transparent; }
+.map-draw-preset-use:hover, .map-draw-preset-delete:hover { background: var(--ws-hover); }
+.map-draw-preset-profiles form { display: flex; gap: 5px; }
+.map-draw-preset-profiles form button { display: grid; width: 32px; flex: none; place-items: center; padding: 0; border-radius: 6px; color: var(--ws-accent); background: var(--ws-selected); }

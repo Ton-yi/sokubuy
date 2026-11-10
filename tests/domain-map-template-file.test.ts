@@ -31,6 +31,34 @@ test('an empty portable template is valid and carries its numbering rule', () =>
   assert.deepEqual(parseMapTemplateFile(serializeMapTemplateFile(empty)), empty);
 });
 
+test('optional groups round-trip stable cell membership without changing booth units', () => {
+  const grouped: MapTemplateFile = { ...template, groups: [{ id: 'row-east', name: '东侧一列', cellIds: ['second', 'first'] }] };
+  const text = serializeMapTemplateFile(grouped);
+  assert.deepEqual(parseMapTemplateFile(text), grouped);
+  assert.equal(serializeMapTemplateFile(parseMapTemplateFile(text)), text);
+  assert.deepEqual(generateBoothUnits(grouped.cells, grouped.numbering), generateBoothUnits(template.cells, template.numbering));
+  assert.deepEqual(parseMapTemplateFile(serializeMapTemplateFile({ ...template, groups: [] })).groups, []);
+  assert.equal(Object.hasOwn(parseMapTemplateFile(serializeMapTemplateFile(template)), 'groups'), false);
+});
+
+test('groups require unique identities and distinct existing cells with one group per cell', () => {
+  const group = { id: 'row', name: '一列', cellIds: ['first', 'second'] };
+  const invalidGroups = [
+    null, {}, [null], [{ ...group, id: '' }], [{ ...group, id: 'row\n' }],
+    [{ ...group, name: ' ' }], [{ ...group, name: 'x'.repeat(201) }],
+    [{ ...group, cellIds: [] }], [{ ...group, cellIds: ['first'] }],
+    [{ ...group, cellIds: ['first', 'first'] }], [{ ...group, cellIds: ['first', 'missing'] }],
+    [{ ...group, cellIds: ['first', 2] }], [{ ...group, groups: [] }],
+    [group, { ...group, id: 'another' }], [group, { ...group }],
+    [{ ...group, cellIds: ['first', 'nested'] }, { ...group, id: 'nested' }],
+  ];
+  for (const groups of invalidGroups) {
+    const value = { ...template, groups };
+    assert.throws(() => parseMapTemplateFile(JSON.stringify(value)));
+    assert.throws(() => serializeMapTemplateFile(value as MapTemplateFile));
+  }
+});
+
 test('legacy padding round-trips and minimum width never truncates a booth number', () => {
   const legacy = { ...template, numbering: { ...template.numbering, numberWidth: 8 } };
   const imported = parseMapTemplateFile(serializeMapTemplateFile(legacy));

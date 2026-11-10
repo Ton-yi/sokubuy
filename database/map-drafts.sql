@@ -81,7 +81,7 @@ declare
   v_height numeric;
 begin
   if jsonb_typeof(p_file) is distinct from 'object' or octet_length(p_file::text)>2101248
-    or p_file - array['format','name','numbering','cells','background'] <> '{}'::jsonb
+    or p_file - array['format','name','numbering','cells','background','groups'] <> '{}'::jsonb
     or p_file->>'format' is distinct from 'stallrun.map-template.v1'
     or jsonb_typeof(p_file->'name') is distinct from 'string' or length(p_file->>'name') not between 1 and 200
     or p_file->>'name' !~ '[^[:space:]]' or (p_file->>'name') collate "C" ~ '[[:cntrl:]]'
@@ -101,6 +101,10 @@ begin
     if v_width not between 1 and 8 or trunc(v_width)<>v_width then
       raise exception 'Invalid draft numbering width.' using errcode='22023';
     end if;
+  end if;
+
+  if p_file ? 'groups' then
+    perform private.validate_event_map_groups(p_file->'cells',p_file->'groups');
   end if;
 
   if v_background is not null then

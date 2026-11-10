@@ -78,7 +78,7 @@ export async function publishEventMap(client: SupabaseClient, input: PublishMapI
   const { data, error } = await client.rpc('publish_event_map', {
     p_team_id: teamId, p_event_id: eventId, p_operation_id: operationId,
     p_venue_id: location.venueId, p_hall_id: location.hallId, p_hall_name: location.hallName,
-    p_name: file.name, p_cells: file.cells, p_rules: file.numbering, p_background: background ?? {},
+    p_name: file.name, p_cells: file.cells, p_rules: file.numbering, p_background: background ?? {}, p_groups: file.groups ?? [],
   });
   if (error?.code === '42501') throw new Error('当前账号无权发布这场活动的地图。');
   if (error?.code === '23505') throw new Error('这个展厅已有本场活动的已发布地图。请在「活动地图」里查看。');

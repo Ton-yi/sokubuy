@@ -75,12 +75,30 @@ test('a duplicate private upload can resume the same publication request', async
     assert.equal(payload.p_operation_id, operationId);
     assert.deepEqual(payload.p_background, { ...file.background, path });
     assert.deepEqual(payload.p_cells, file.cells);
+    assert.deepEqual(payload.p_groups, []);
     return Response.json({ id: scope.mapId, hall_id: 'hall', booth_count: 2, revision: '1' });
   });
   const published = await publishEventMap(client, { ...scope, operationId, file, location: { venueId: 'venue', hallId: 'hall', hallName: '东厅' },
     image: { name: '会场.png', width: 800, height: 400, blob: new Blob(['image'], { type: 'image/png' }) } });
   assert.equal(published.id, scope.mapId);
   assert.deepEqual(requests, [`/storage/v1/object/stallrun-event-maps/${path}`, '/rest/v1/rpc/publish_event_map']);
+});
+
+test('publication sends named cell groups separately from booth geometry', async () => {
+  const grouped: MapTemplateFile = {
+    ...file,
+    cells: [0, 1].map(index => ({ ...file.cells[0], id: `cell-${index}`, number: index + 1,
+      geometry: { x: index / 2, y: 0, width: .5, height: 1 } })),
+    groups: [{ id: 'aisle', name: '东侧通道', cellIds: ['cell-1', 'cell-0'] }],
+  };
+  const client = clientWith(async (input, init) => {
+    assert.equal(new URL(String(input)).pathname, '/rest/v1/rpc/publish_event_map');
+    const payload = JSON.parse(String(init?.body));
+    assert.deepEqual(payload.p_groups, grouped.groups);
+    assert.deepEqual(payload.p_cells, grouped.cells);
+    return Response.json({ id: scope.mapId, hall_id: 'hall', booth_count: 4, revision: '1' });
+  });
+  await publishEventMap(client, { ...scope, operationId, file: grouped, location: { venueId: 'venue', hallId: 'hall', hallName: '东厅' } });
 });
 
 test('field reads a private image and the exact stored booth IDs and reversed geometry for the requested activity', async () => {

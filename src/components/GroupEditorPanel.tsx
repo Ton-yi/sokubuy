@@ -1,0 +1,194 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Copy, List, Trash2, Ungroup } from 'lucide-react';
+import { generateBoothUnits } from '../domain/booths.ts';
+import { cellShapes, type CellShape } from '../domain/map-batch.ts';
+import { duplicateMapBoothCodes, mergeMapPrefixes, type MapBoothGroup } from '../domain/map-groups.ts';
+import { normalizeMapPrefix } from '../domain/map-order.ts';
+import type { MapTemplateFile } from '../domain/map-template-file.ts';
+import type { BoothCell } from '../domain/types.ts';
+import SplitTypePicker from './SplitTypePicker.tsx';
+import './group-editor-panel.css';
+
+export type GroupBeforeLeave = (action: () => void) => void;
+type Props = {
+  value: MapTemplateFile;
+  group: MapBoothGroup;
+  onChange: (value: MapTemplateFile) => void;
+  onNameChange: (name: string) => void;
+  disabled?: boolean;
+  onViewMembers?: () => void;
+  onUngroup?: () => void;
+  onDuplicate?: () => void;
+  onDelete?: () => void;
+  onPendingChange?: (pending: boolean) => void;
+  registerBeforeLeave?: (guard: GroupBeforeLeave | null) => void;
+};
+
+function cellLabel(cell: BoothCell, value: MapTemplateFile): string {
+  return generateBoothUnits([cell], value.numbering).map(unit => unit.code).join(' / ');
+}
+
+function cellShape(cell: BoothCell): CellShape {
+  if (cell.split === 'single') return 'single';
+  return `${cell.splitDirection}${cell.splitReversed ? '-reversed' : ''}` as CellShape;
+}
+
+export default function GroupEditorPanel({ value, group, onChange, onNameChange, disabled = false,
+  onViewMembers, onUngroup, onDuplicate, onDelete, onPendingChange, registerBeforeLeave }: Props) {
+  const [prefix, setPrefix] = useState<string | null>(null);
+  const [shape, setShape] = useState<CellShape | ''>('');
+  const [confirming, setConfirming] = useState(false);
+  const [notice, setNotice] = useState('');
+  const queuedAction = useRef<(() => void) | undefined>(undefined);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const prefixList = useId();
+  const groupIds = useMemo(() => new Set(group.cellIds), [group.cellIds]);
+  const members = value.cells.filter(cell => groupIds.has(cell.id));
+  const currentPrefixes = [...new Set(members.map(cell => normalizeMapPrefix(cell.prefix)))];
+  const currentShapes = [...new Set(members.map(cellShape))];
+  const uniformShape = currentShapes.length === 1 ? currentShapes[0] : '';
+  const numbers = members.map(cell => cell.number);
+  const numberRange = currentPrefixes.length === 1 && numbers.length
+    ? `${Math.min(...numbers)}${Math.min(...numbers) === Math.max(...numbers) ? '' : ` ～ ${Math.max(...numbers)}`}` : '';
+  const prefixChoices = [...new Set([...currentPrefixes, ...value.cells.map(cell => cell.prefix), ...(prefix?.trim() ? [prefix] : [])].map(normalizeMapPrefix))];
+  const plan = useMemo(() => {
+    try {
+      let cells = value.cells;
+      if (prefix !== null) {
+        if (!prefix.trim()) throw new Error('请填写要统一使用的编号前缀。');
+        cells = mergeMapPrefixes(cells, group.cellIds, prefix);
+      }
+      if (shape) {
+        const { label: _label, ...split } = cellShapes[shape];
+        cells = cells.map(cell => groupIds.has(cell.id) ? {
+          id: cell.id, prefix: cell.prefix, number: cell.number, geometry: cell.geometry, ...split,
+        } : cell);
+      }
+      const original = new Map(value.cells.map(cell => [cell.id, cell]));
+      const changes = cells.filter(cell => groupIds.has(cell.id)).flatMap(cell => {
+        const before = original.get(cell.id);
+        if (!before || (before.prefix === cell.prefix && before.number === cell.number && before.split === cell.split &&
+          before.splitDirection === cell.splitDirection && before.splitReversed === cell.splitReversed)) return [];
+        return [{ id: cell.id, before: cellLabel(before, value), after: cellLabel(cell, value),
+          beforeType: cellShapes[cellShape(before)].label, afterType: cellShapes[cellShape(cell)].label }];
+      });
+      return { value: { ...value, cells }, changes, duplicates: duplicateMapBoothCodes(cells, value.numbering) };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : '暂时无法预览这次分组修改。' };
+    }
+  }, [value, group.cellIds, groupIds, prefix, shape]);
+  const pending = Boolean(plan.error || plan.changes?.length);
+
+  useEffect(() => {
+    setPrefix(null);
+    setShape('');
+    setConfirming(false);
+    setNotice('');
+    queuedAction.current = undefined;
+  }, [group.id]);
+  useEffect(() => {
+    onPendingChange?.(pending);
+    return () => onPendingChange?.(false);
+  }, [pending, onPendingChange]);
+  useEffect(() => {
+    registerBeforeLeave?.(action => {
+      if (!pending) { action(); return; }
+      queuedAction.current = action;
+      setConfirming(true);
+    });
+    return () => registerBeforeLeave?.(null);
+  }, [pending, registerBeforeLeave]);
+  useEffect(() => {
+    if (confirming) dialog.current?.showModal();
+  }, [confirming]);
+
+  function resetPending() {
+    setPrefix(null);
+    setShape('');
+    setConfirming(false);
+  }
+  function finishQueuedAction() {
+    const action = queuedAction.current;
+    queuedAction.current = undefined;
+    if (action) window.setTimeout(action, 0);
+  }
+  function applyChanges() {
+    if (disabled || !plan.value || plan.error) return;
+    if (plan.changes.length) onChange(plan.value);
+    resetPending();
+    setNotice(plan.changes.length ? `已更新 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。');
+    finishQueuedAction();
+  }
+  function discardChanges() {
+    resetPending();
+    setNotice('已放弃尚未应用的编号和格子类型修改。');
+    finishQueuedAction();
+  }
+  function stayHere() {
+    queuedAction.current = undefined;
+    setConfirming(false);
+  }
+  function withPendingCheck(action: () => void) {
+    if (!pending) { action(); return; }
+    queuedAction.current = action;
+    setConfirming(true);
+  }
+
+  const preview = <>
+    {plan.error && <p className="environment-error" role="alert">{plan.error}</p>}
+    {plan.changes && <>
+      <p className="group-editor-help">{plan.changes.length ? `这次将修改 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。'}{prefix !== null && '迁入已有前缀的摊位会接在该前缀的最大数字之后。'}</p>
+      {Boolean(plan.changes.length) && <div className="group-editor-preview-scroll"><table className="group-editor-preview"><thead><tr><th>原摊位号</th><th>新摊位号</th></tr></thead><tbody>
+        {plan.changes.map(change => <tr key={change.id}><td>{change.before}{change.beforeType !== change.afterType && <small>{change.beforeType}</small>}</td>
+          <td>{change.after}{change.beforeType !== change.afterType && <small>{change.afterType}</small>}</td></tr>)}
+      </tbody></table></div>}
+      {Boolean(plan.duplicates?.length) && <p className="group-editor-warning" role="status">地图中有重复摊位号，修正后才能保存和发布。{plan.duplicates?.slice(0, 4).map(item => item.code).join('、')}</p>}
+    </>}
+  </>;
+
+  return <section className="group-editor-panel" aria-label="编辑摊位组">
+    <label className="group-editor-name">分组名称<input maxLength={200} value={group.name} disabled={disabled} onChange={event => onNameChange(event.currentTarget.value)} /></label>
+    <div className="group-editor-member-line"><span>{members.length} 个格子</span>{onViewMembers && <button type="button" className="text-button" onClick={onViewMembers}><List size={14} />查看组内摊位</button>}</div>
+    <fieldset className="group-editor-fields" disabled={disabled}>
+      <legend>统一设置</legend>
+      <label>分组编号前缀<input maxLength={80} list={prefixList} value={prefix ?? (currentPrefixes.length === 1 ? currentPrefixes[0] : '')}
+        placeholder={currentPrefixes.length > 1 ? '多个前缀，留用现有设置' : '例如 A、あ、ア'}
+        onChange={event => { setPrefix(event.currentTarget.value); setNotice(''); }} /></label>
+      <datalist id={prefixList}>{[...new Set(value.cells.map(cell => cell.prefix))].map(option => <option key={option} value={option} />)}</datalist>
+      <label>分组编号数字<input readOnly value={numberRange} placeholder={currentPrefixes.length > 1 ? '多个前缀' : '暂无编号'} /></label>
+      <label className="group-editor-type-label">分组格子类型</label>
+      <SplitTypePicker value={shape || uniformShape} onChange={next => { setShape(next === uniformShape ? '' : next); setNotice(''); }} disabled={disabled} allowUnchanged />
+      <p className="group-editor-help">前缀和格子类型先预览，再确认应用。</p>
+    </fieldset>
+    {pending && <div className="group-editor-staged">{preview}<div className="group-editor-stage-actions">
+      <button type="button" className="primary" disabled={disabled || Boolean(plan.error)} onClick={() => { queuedAction.current = undefined; setConfirming(true); }}>确认修改</button>
+      <button type="button" className="text-button" disabled={disabled} onClick={discardChanges}>放弃修改</button>
+    </div></div>}
+    {notice && <p className="group-editor-help" role="status">{notice}</p>}
+    <div className="group-editor-actions">
+      {onDuplicate && <button type="button" className="text-button" disabled={disabled} onClick={() => withPendingCheck(onDuplicate)}><Copy size={15} />复制分组</button>}
+      {onUngroup && <button type="button" className="text-button" disabled={disabled} onClick={() => withPendingCheck(onUngroup)}><Ungroup size={15} />解除分组</button>}
+      {onDelete && <button type="button" className="group-editor-delete" disabled={disabled} title="删除分组和摊位" aria-label="删除分组和摊位" onClick={() => withPendingCheck(onDelete)}><Trash2 size={16} /></button>}
+    </div>
+    {confirming && createPortal(<dialog ref={dialog} className="group-editor-confirm" aria-labelledby={`${prefixList}-confirm-title`} onCancel={event => { event.preventDefault(); stayHere(); }}>
+      <h3 id={`${prefixList}-confirm-title`}>确认分组修改</h3>
+      <fieldset className="group-editor-prefix-targets" disabled={disabled}>
+        <legend>统一后的编号前缀</legend>
+        <label><input type="radio" name={`${prefixList}-target`} checked={prefix === null} onChange={() => setPrefix(null)} />保留各自的前缀</label>
+        {prefixChoices.map(target => {
+          const sources = currentPrefixes.filter(source => source !== target);
+          const mapping = sources.length ? sources.map(source => `${source} ⇒ ${target}`).join('，') : `保留前缀 ${target}`;
+          return <label key={target}><input type="radio" name={`${prefixList}-target`} checked={prefix !== null && normalizeMapPrefix(prefix) === target}
+            onChange={() => setPrefix(target)} />{mapping}</label>;
+        })}
+      </fieldset>
+      {preview}
+      <div className="group-editor-stage-actions">
+        <button type="button" className="primary" disabled={disabled || Boolean(plan.error)} onClick={applyChanges}>应用修改</button>
+        <button type="button" className="secondary" disabled={disabled} onClick={discardChanges}>放弃修改</button>
+        <button type="button" className="text-button" onClick={stayHere}>继续编辑</button>
+      </div>
+    </dialog>, document.body)}
+  </section>;
+}

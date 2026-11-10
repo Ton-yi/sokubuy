@@ -83,6 +83,20 @@ test('content-addressed cloud images are uploaded once in the same draft scope a
   assert.ok(rpcCalls.every(call => call.args.p_image_hash === sha256));
 });
 
+test('cloud draft save and history preserve groups and include them in replay identity', async () => {
+  const grouped: MapTemplateFile = { ...file,
+    cells: [0, 1].map(index => ({ id: `cell-${index}`, prefix: 'A', number: index + 1, split: 'single',
+      geometry: { x: index / 2, y: 0, width: .5, height: 1 } })),
+    groups: [{ id: 'row', name: '东侧一列', cellIds: ['cell-1', 'cell-0'] }],
+  };
+  const { client, rpcCalls } = fakeClient(name => name.startsWith('list_')
+    ? { data: [{ ...row(1), file: grouped }], count: 1, error: null } : undefined);
+  assert.deepEqual((await saveCloudMapDraft(client, scope, { id, revision: 0, file: grouped })).file, grouped);
+  await saveCloudMapDraft(client, scope, { id, revision: 0, file: { ...grouped, groups: [{ ...grouped.groups![0], name: '第二列' }] } });
+  assert.notEqual(rpcCalls[0].args.p_operation_id, rpcCalls[1].args.p_operation_id);
+  assert.deepEqual((await loadCloudMapDraftVersions(client, scope, id))[0].file.groups, grouped.groups);
+});
+
 test('cloud versions and publication reservation keep the exact event and draft context', async () => {
   const { client, rpcCalls } = fakeClient(name => name.startsWith('list_') ? {
     data: name === 'list_map_drafts' ? [row(2, 'a'.repeat(64))] : [row(2), row(1)],

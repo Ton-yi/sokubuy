@@ -1,8 +1,9 @@
 /** Disposable PostgreSQL checks with local Supabase Auth and Storage metadata doubles. */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { generateBoothUnits } from '../src/domain/booths.ts';
+import { checkMapGroupsUpgrade } from './check-map-groups-upgrade.mjs';
 
 const db = new PGlite();
 try {
@@ -29,10 +30,16 @@ try {
   for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql', 'event-maps.sql', 'map-drafts.sql']) {
     await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
   }
+  const groupMigrations = (await readdir(new URL('../supabase/migrations/', import.meta.url))).filter(file => file.endsWith('_map_groups.sql'));
+  assert.equal(groupMigrations.length, 1);
+  const groupMigration = await readFile(new URL('../supabase/migrations/' + groupMigrations[0], import.meta.url), 'utf8');
+  await db.exec(groupMigration);
   const result = await db.exec(await readFile(new URL('../database/verify-event-maps.sql', import.meta.url), 'utf8'));
   console.log(result.at(-1).rows[0].verification);
   const drafts = await db.exec(await readFile(new URL('../database/verify-map-drafts.sql', import.meta.url), 'utf8'));
   console.log(drafts.at(-1).rows[0].verification);
+  const groups = await db.exec(await readFile(new URL('../database/verify-map-groups.sql', import.meta.url), 'utf8'));
+  console.log(groups.at(-1).rows[0].verification);
 
   const splits = ['vertical', 'horizontal', 'diagonal', 'anti-diagonal']
     .flatMap(splitDirection => [false, true].map(splitReversed => ({ splitDirection, splitReversed })));
@@ -49,6 +56,10 @@ try {
     [JSON.stringify(cells), JSON.stringify(numbering)]);
   assert.deepEqual(rows[0].units, generateBoothUnits(cells, numbering));
   console.log('All eight server split permutations match the editor numbering and hit areas exactly.');
+  await checkMapGroupsUpgrade(db, groupMigration);
+} catch (error) {
+  console.error(error.message, error.code ?? '', error.detail ?? '', error.where ?? '');
+  process.exitCode = 1;
 } finally {
   await db.close();
 }

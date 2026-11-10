@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { Crosshair, Grid2X2, ListChecks } from 'lucide-react';
 import { buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
-import { cellShapes, MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
+import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { BoothCell, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
+import SplitTypePicker from './SplitTypePicker.tsx';
 import './map-batch.css';
 
 const noCells: readonly BoothCell[] = [];
@@ -14,7 +15,6 @@ const matrixFields = [
   ['width', '格子宽（%）', '0', 'any'], ['height', '格子高（%）', '0', 'any'],
   ['gapX', '横向间距（%）', '0', 'any'], ['gapY', '纵向间距（%）', '0', 'any'],
 ] as const;
-const shapeChoices = Object.entries(cellShapes);
 
 type MatrixFields = Record<typeof matrixFields[number][0] | 'prefix' | 'startNumber', string> & { shape: CellShape; order: MatrixOrder };
 
@@ -81,13 +81,15 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
 
   const choices = useMemo(() => {
     if (mode !== 'edit') return [];
-    const labels = new Map<string, string[]>();
-    for (const unit of generateBoothUnits(value.cells, value.numbering)) {
-      const existing = labels.get(unit.cellId);
-      if (existing) existing.push(unit.code);
-      else labels.set(unit.cellId, [unit.code]);
-    }
-    return value.cells.map(cell => ({ id: cell.id, label: labels.get(cell.id)?.join(' / ') ?? cell.id }));
+    // Conflicts between cells are valid transient editor state. Keep the list usable
+    // so a duplicate label or an overlap can be selected and corrected.
+    return value.cells.map(cell => {
+      try {
+        return { id: cell.id, label: generateBoothUnits([cell], value.numbering).map(unit => unit.code).join(' / ') };
+      } catch {
+        return { id: cell.id, label: cell.id };
+      }
+    });
   }, [mode, value.cells, value.numbering]);
   const selectedIds = useMemo(() => choices.filter(cell => selection.has(cell.id)).map(cell => cell.id), [choices, selection]);
   const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
@@ -177,8 +179,8 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
         </fieldset>
         <fieldset className="map-batch-fields" disabled={disabled}>
           <legend>编号与分割</legend>
-          <label>编号前缀<input value={matrix.prefix} list={prefixList} required maxLength={80} onChange={event => changeMatrix({ ...matrix, prefix: event.currentTarget.value })} /></label>
-          <label>起始编号<input type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} required value={matrix.startNumber}
+          <label>摊位编号前缀<input value={matrix.prefix} list={prefixList} required maxLength={80} onChange={event => changeMatrix({ ...matrix, prefix: event.currentTarget.value })} /></label>
+          <label>起始摊位编号数字<input type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} required value={matrix.startNumber}
             onChange={event => changeMatrix({ ...matrix, startNumber: event.currentTarget.value })} /></label>
           <label className="map-batch-wide">编号顺序<select value={matrix.order} onChange={event => changeMatrix({ ...matrix, order: event.currentTarget.value as MatrixOrder })}>
             <option value="rows">按行 · 每行从左到右</option>
@@ -186,9 +188,9 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
             <option value="snake-rows">横向蛇形 · 从左上角开始</option>
             <option value="snake-columns">纵向蛇形 · 从左上角开始</option>
           </select></label>
-          <label className="map-batch-wide">格子类型<select value={matrix.shape} onChange={event => changeMatrix({ ...matrix, shape: event.currentTarget.value as CellShape })}>
-            {shapeChoices.map(([shape, option]) => <option key={shape} value={shape}>{option.label}</option>)}
-          </select></label>
+          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker value={matrix.shape} disabled={disabled} onChange={shape => {
+            if (shape) changeMatrix({ ...matrix, shape });
+          }} /></div>
         </fieldset>
       </> : <>
         <fieldset className="map-batch-fields" disabled={disabled || !choices.length}>
@@ -211,13 +213,10 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
         </fieldset>
         <fieldset className="map-batch-fields" disabled={disabled || !selectedIds.length}>
           <legend>修改所选格子</legend>
-          <label>编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
-          <label>起始编号<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
-          <label className="map-batch-wide">格子类型<select value={editShape} onChange={event => setEditShape(event.currentTarget.value as CellShape | '')}>
-            <option value="">保留原分割</option>
-            {shapeChoices.map(([shape, option]) => <option key={shape} value={shape}>{option.label}</option>)}
-          </select></label>
-          <p className="map-batch-help map-batch-wide">填写起始编号后，按格子位置从上到下、同一水平线上从左到右重新编号。</p>
+          <label>摊位编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
+          <label>起始摊位编号数字<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
+          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker value={editShape} onChange={setEditShape} disabled={disabled || !selectedIds.length} allowUnchanged /></div>
+          <p className="map-batch-help map-batch-wide">填写起始摊位编号数字后，按格子位置从上到下、同一水平线上从左到右重新编号。</p>
         </fieldset>
       </>}
       <div className="map-batch-preview">

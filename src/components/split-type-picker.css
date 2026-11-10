@@ -1,0 +1,15 @@
+.split-type-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.split-type-picker button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 0; min-height: 55px; padding: 6px 3px; border: 1px solid #d9e3d9; border-radius: 7px;
+  color: #627266; background: #fff; cursor: pointer;
+}
+.split-type-picker button:hover:not(:disabled) { border-color: #9ebba5; background: #f1f6ef; }
+.split-type-picker button[aria-pressed="true"] { border-color: #4c795b; color: #244c40; background: #e8f0e4; }
+.split-type-picker button:focus-visible { outline: 2px solid #5d8867; outline-offset: 2px; }
+.split-type-picker button > span { font-size: 10px; line-height: 1.2; white-space: nowrap; }
+.split-type-picker svg { width: 35px; height: 25px; overflow: visible; }
+.split-type-picker svg rect, .split-type-picker svg polygon { fill: #f5f8f3; stroke: #72937a; stroke-width: 1px; }
+.split-type-picker svg [data-part="a"] rect, .split-type-picker svg [data-part="a"] polygon { fill: #dcebd7; }
+.split-type-picker svg text { fill: #38573e; font-size: 10px; font-weight: 600; pointer-events: none; }
+.split-type-picker .split-type-preserve { grid-column: 1 / -1; min-height: 30px; font-size: 11px; }

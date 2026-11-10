@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Hand, LayoutGrid, MapPlus, MousePointer2, Plus, Settings2 } from 'lucide-react';
+import { Hand, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { eventFieldHash, loadTemplateHalls, publishEventMap, type HallRow } from '../lib/event-maps.ts';
 import type { Venue } from '../lib/venues.ts';
 import { operationId } from '../lib/id.ts';
@@ -13,6 +13,7 @@ import { createTemplateDownload, readTemplateImage, readTemplateImport, type Tem
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
+import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
 import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-draft-workbench.css';
 
@@ -20,7 +21,7 @@ type Target = 'template' | 'activity';
 type Draft = CloudMapDraft & { localOnly?: true };
 type Drafts = Record<Target, Draft[]>;
 type Edit = Omit<Draft, 'scope'> & { dirty: boolean; liveDirty?: boolean };
-type EditSnapshot = Pick<MapTemplateFile, 'cells' | 'numbering'>;
+type EditSnapshot = Pick<MapTemplateFile, 'cells' | 'numbering' | 'groups'>;
 type EditHistory = { id: string; past: EditSnapshot[]; future: EditSnapshot[]; latest: EditSnapshot; group?: string };
 type SaveReason = 'manual' | 'interval' | 'booth';
 type CreateMode = 'blank' | 'image';
@@ -47,9 +48,8 @@ const autosaveInterval = 60_000;
 const boothSyncDelay = 650;
 const historyLimit = 80;
 const tools = [
-  { id: 'select', label: '选择与调整', Icon: MousePointer2 }, { id: 'pan', label: '平移画布', Icon: Hand },
-  { id: 'draw', label: '在画布上画格子', Icon: MapPlus }, { id: 'add', label: '添加单个格子', Icon: Plus },
-  { id: 'batch', label: '批量摊位', Icon: LayoutGrid }, { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
+  { id: 'select', label: '选取指针', Icon: MousePointer2 }, { id: 'pan', label: '平移画布', Icon: Hand },
+  { id: 'draw', label: '绘制摊位', Icon: MapPlus }, { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
 ] satisfies { id: MapEditorTool; label: string; Icon: typeof Hand }[];
 
 function editSaved(draft: Draft | undefined): Edit | null {
@@ -106,6 +106,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const [versions, setVersions] = useState<Draft[]>();
   const [versionError, setVersionError] = useState('');
   const [tool, setTool] = useState<MapEditorTool>('select');
+  const [drawPreset, setDrawPreset] = useState<DrawPreset>(readPreferredDrawPreset);
+  const [drawRequest, setDrawRequest] = useState(0);
+  const [mainMenuOpen, setMainMenuOpen] = useState(false);
+  const editorActionGuard = useRef<((action: () => void) => void) | null>(null);
+  const registerActionGuard = useCallback((guard: ((action: () => void) => void) | null) => { editorActionGuard.current = guard; }, []);
+  useEffect(() => { savePreferredDrawPreset(drawPreset); }, [drawPreset]);
   const [zoom, setZoom] = useState(1);
   const [fitKey, setFitKey] = useState(0);
   const [published, setPublished] = useState<{ draftId: string; revision: number; mapId: string }>();
@@ -217,21 +223,26 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     return () => URL.revokeObjectURL(url);
   }, [imageBlob]);
 
+  const fileValidationError = useMemo(() => {
+    if (!edit) return '';
+    try { validateMapTemplateFile(edit.file); return ''; }
+    catch (cause) { return cause instanceof Error ? cause.message : '地图模板包含无效内容，请修正后保存。'; }
+  }, [edit?.file]);
   const dirty = Boolean(edit?.dirty);
   const locked = busy || syncing || dirty || editingCell;
   const imageUnavailable = Boolean(imageHash && !edit?.image);
   const saveOnTimer = useEffectEvent((reason: 'interval' | 'booth') => { void persist(false, reason); });
   useEffect(() => {
-    if (!workspaceOpen || mode !== 'template' || !edit?.id || !autoSave) return;
+    if (!workspaceOpen || mode !== 'template' || !edit?.id || !autoSave || fileValidationError) return;
     const timer = window.setInterval(() => saveOnTimer('interval'), autosaveInterval);
     return () => window.clearInterval(timer);
-  }, [workspaceOpen, mode, edit?.id, autoSave]);
+  }, [workspaceOpen, mode, edit?.id, autoSave, fileValidationError]);
   useEffect(() => {
-    if (!workspaceOpen || !edit?.liveDirty || (mode === 'template' && !autoSave) || busy || syncing || editingCell || dialog ||
+    if (!workspaceOpen || fileValidationError || !edit?.liveDirty || (mode === 'template' && !autoSave) || busy || syncing || editingCell || dialog ||
       autosaveBlocked.current || failedLiveFile.current === edit.file) return;
     const timer = window.setTimeout(() => saveOnTimer('booth'), boothSyncDelay);
     return () => window.clearTimeout(timer);
-  }, [workspaceOpen, mode, autoSave, edit?.id, edit?.file, edit?.liveDirty, busy, syncing, editingCell, dialog]);
+  }, [workspaceOpen, mode, autoSave, edit?.id, edit?.file, edit?.liveDirty, busy, syncing, editingCell, dialog, fileValidationError]);
   useEffect(() => { autosaveBlocked.current = false; }, [edit?.id, edit?.revision]);
   useEffect(() => {
     if (!dirty && !editingCell) return;
@@ -248,6 +259,26 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     try { window.sessionStorage.setItem(cursorKey, `${mode}:${edit.id}`); } catch { /* The cursor is optional. */ }
   }, [cursorKey, edit?.id, edit?.revision, mode, workspaceOpen]);
 
+  function chooseTool(next: MapEditorTool, insert = false) {
+    const action = () => {
+      if (next === 'settings') {
+        const open = !mainMenuOpen;
+        setMainMenuOpen(open);
+        setTool(open ? 'settings' : 'select');
+      } else {
+        setTool(next);
+        setMainMenuOpen(false);
+        if (insert) setDrawRequest(request => request + 1);
+      }
+    };
+    if (editorActionGuard.current) editorActionGuard.current(action); else action();
+  }
+
+  function editorToolChange(next: MapEditorTool) {
+    setTool(next);
+    setMainMenuOpen(next === 'settings');
+  }
+
   function fitCanvas() {
     setZoom(1);
     setFitKey(key => key + 1);
@@ -262,6 +293,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     setError('');
     setNotice('');
     setTool('select');
+    setMainMenuOpen(false);
     fitCanvas();
   }
 
@@ -288,13 +320,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       id: edit.id, past: [], future: [], latest: edit.file,
     };
     const before = journal.latest;
-    if (file.cells !== before.cells || file.numbering !== before.numbering) {
+    if (file.cells !== before.cells || file.numbering !== before.numbering || file.groups !== before.groups) {
       if (!change?.historyGroup || journal.group !== change.historyGroup) {
         if (journal.past.length >= historyLimit) journal.past.shift();
-        journal.past.push({ cells: before.cells, numbering: before.numbering });
+        journal.past.push({ cells: before.cells, numbering: before.numbering, groups: before.groups });
       }
       journal.future.length = 0;
-      journal.latest = { cells: file.cells, numbering: file.numbering };
+      journal.latest = { cells: file.cells, numbering: file.numbering, groups: file.groups };
       journal.group = change?.historyGroup;
       history.current = journal;
     }
@@ -364,6 +396,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     setError('');
     notify(image ? '已载入底图，可以开始配置摊位。' : '已添加空白底图，可以开始配置摊位。');
     setTool('select');
+    setMainMenuOpen(false);
     fitCanvas();
     if (!workspaceOpen) onWorkspaceChange(true);
   }
@@ -450,7 +483,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }
 
   async function persist(apply: boolean, reason: SaveReason = 'manual') {
-    if (!edit || busy || editingCell || !drafts || saveInFlight.current || (apply && imageUnavailable)) return;
+    if (!edit || fileValidationError || busy || editingCell || !drafts || saveInFlight.current || (apply && imageUnavailable)) return;
     if (!apply && !edit.dirty && !edit.localOnly) return;
     if (reason !== 'manual' && (dialog || autosaveBlocked.current || !edit.dirty)) return;
     const live = reason === 'booth' || (reason === 'interval' && Boolean(edit.liveDirty));
@@ -500,7 +533,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const saved = drafts?.[mode].find(draft => draft.id === edit?.id);
   const cloudVenue = edit?.location && venues?.some(venue => venue.id === edit.location?.venueId);
   const isPublished = Boolean(edit && published && !dirty && published.draftId === edit.id && published.revision === edit.revision);
-  const canPublish = Boolean(mode === 'activity' && !locked && saved && !saved.localOnly && !imageUnavailable && edit?.file.cells.length && cloudVenue && cloudScopes.activity && eventId);
+  const canPublish = Boolean(mode === 'activity' && !fileValidationError && !locked && saved && !saved.localOnly && !imageUnavailable && edit?.file.cells.length && cloudVenue && cloudScopes.activity && eventId);
 
   async function publish() {
     if (!canPublish || !edit?.location || !cloudScopes.activity || !eventId || publishInFlight.current) return;
@@ -590,6 +623,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   </div>;
   const workspace = workspaceOpen && createPortal(<div className="map-editor-page-root" onKeyDown={blankShortcut}>
     <MapWorkspaceShell title={edit?.file.name ?? '地图模板'} subtitle={draftLocation(edit) ?? (edit ? '未设置会场与展厅' : 'STALLRUN · 地图工作区')}
+      mainMenuOpen={mainMenuOpen} onMainMenuOpenChange={setMainMenuOpen}
       templates={switchableTemplates ?? []} currentTemplateId={edit?.id}
       onSwitchTemplate={id => {
         if (locked) return;
@@ -618,14 +652,21 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         openDraft(saved);
         if (!saved) setLocation(previousLocation);
       } : undefined}
-      canSave={Boolean(drafts && edit && !busy && !syncing && !editingCell && (dirty || edit.localOnly))} canPublish={canPublish || isPublished}
+      canSave={Boolean(drafts && edit && !fileValidationError && !busy && !syncing && !editingCell && (dirty || edit.localOnly))} canPublish={canPublish || isPublished}
       publishHint={publishHint} publishLabel={isPublished ? '现场演练' : undefined} navigationLocked={locked} busy={busy || syncing}
       savedLabel={edit ? (saveInFlight.current ? '保存中…' : dirty ? '未保存' : edit.localOnly ? '待同步' : `已保存 · 版本 ${edit.revision}`) : undefined}
-      notice={notice} noticeId={noticeId} error={error} members={members}
+      notice={notice} noticeId={noticeId} error={fileValidationError || error} members={members}
       zoom={{ percent: Math.round(zoom * 100), onIn: () => setZoom(value => Math.min(4, Math.round((value + .25) * 100) / 100)),
         onOut: () => setZoom(value => Math.max(.25, Math.round((value - .25) * 100) / 100)), onFit: fitCanvas }}
-      tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: mapEditorToolShortcuts[id], icon: <Icon size={20} />, active: tool === id, disabled: busy || !edit,
-        onClick: () => setTool(id) })) }}
+      tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: mapEditorToolShortcuts[id],
+        icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range'), disabled: busy || !edit,
+        onClick: () => chooseTool(id, id === 'draw'),
+        popup: id === 'draw' ? <MapDrawPreset client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
+        subtools: id === 'select' ? [
+          { id: 'select', label: '选取指针', shortcut: mapEditorToolShortcuts.select, icon: <MousePointer2 size={17} />, active: tool === 'select', onClick: () => chooseTool('select') },
+          { id: 'range', label: '范围选取指针', shortcut: mapEditorToolShortcuts.range, icon: <Scan size={17} />, active: tool === 'range', onClick: () => chooseTool('range') },
+        ] : undefined,
+      })) }}
       overlays={<>
         {(loadWarning || imageError) && <div className="map-editor-sync-notices">
           {syncWarning}
@@ -660,7 +701,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
           <button type="button" className="primary" disabled={!canPublish} onClick={() => void publish()}>{busy ? '正在发布…' : '确认发布'}</button>
         </WorkspaceDialog>}
       </>}>
-      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy} workspace tool={tool} onToolChange={setTool} zoom={zoom} onZoomChange={setZoom} fitKey={fitKey} historyRevision={historyRevision}
+      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} registerActionGuard={registerActionGuard} zoom={zoom} onZoomChange={setZoom} fitKey={fitKey} historyRevision={historyRevision}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {

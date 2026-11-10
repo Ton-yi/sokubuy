@@ -96,3 +96,23 @@
   .map-ws:has(.map-ws-side-left) .map-template-editor--workspace .map-editor-tools { left: 60px; }
   .map-ws:has(.map-ws-side-right) .map-template-editor--workspace .map-editor-tools { right: 60px; }
 }
+
+.map-editor-canvas { position: relative; }
+.map-editor-preview g[data-duplicate="true"] .map-editor-unit { fill: #ffd7ce; stroke: #d9513d; stroke-width: 2px; }
+.map-editor-group-boundary { fill: none; stroke: #8a68b4; stroke-width: 1px; stroke-dasharray: 3 4; opacity: .48; }
+.map-editor-selection--group { fill: none; stroke: #8760bc; stroke-dasharray: none; }
+.map-editor-preview .map-editor-resize-handle { fill: #fff; stroke: #71915e; stroke-width: 1px; }
+.map-editor-resize-n, .map-editor-resize-s { cursor: ns-resize; }
+.map-editor-resize-e, .map-editor-resize-w { cursor: ew-resize; }
+.map-editor-resize-ne, .map-editor-resize-sw { cursor: nesw-resize; }
+.map-editor-resize-nw, .map-editor-resize-se { cursor: nwse-resize; }
+.map-editor-edge { fill: transparent; stroke: none; pointer-events: all; }
+.map-editor-snap-guide { stroke: #d050b0; stroke-width: 1px; stroke-dasharray: 4 2; }
+.map-editor-floating-actions { position: absolute; z-index: 3; transform: translateX(-50%); padding: 10px; margin: -10px; opacity: .5; transition: opacity 120ms; }
+.map-editor-floating-actions:hover, .map-editor-floating-actions:focus-within { opacity: 1; }
+.map-editor-floating-actions button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; color: #fff; background: #263a31; border: 1px solid #fff5; border-radius: 12px; box-shadow: 0 3px 12px #20352c30; cursor: pointer; }
+.map-editor-conflict { position: absolute; left: 50%; bottom: 86px; transform: translateX(-50%); max-width: min(90%, 480px); padding: 9px 14px; background: #fff0eb; color: #983e2f; border: 1px solid #e6b6a9; border-radius: 10px; font-size: 12px; pointer-events: none; }
+.map-editor-validation li { padding: 0; }
+.map-editor-validation li button { padding: 4px 7px; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.dock-panel .map-editor-template-settings { margin: 0; padding: 0; border: 0; }
+@media (max-width: 760px) { .map-editor-conflict { top: 69px; bottom: auto; } }

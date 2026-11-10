@@ -5,10 +5,10 @@ import {
 } from 'lucide-react';
 import './map-workspace-shell.css';
 
-type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock';
+type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock' | `tool:${string}`;
 type TemplateOption = { id: string; name: string; detail?: string };
 type WorkspaceMember = { id: string; name: string; status: 'editing' | 'previous'; detail?: string };
-type WorkspaceTool = { id: string; label: string; shortcut?: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void };
+export type WorkspaceTool = { id: string; label: string; shortcut?: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void; popup?: ReactNode; subtools?: readonly WorkspaceTool[] };
 
 type Props = {
   children: ReactNode;
@@ -49,6 +49,8 @@ type Props = {
   membersScopeLabel?: string;
   zoom?: { percent: number; onIn: () => void; onOut: () => void; onFit: () => void };
   tools?: { items: readonly WorkspaceTool[] };
+  mainMenuOpen?: boolean;
+  onMainMenuOpenChange?: (open: boolean) => void;
   overlays?: ReactNode;
 };
 
@@ -106,14 +108,14 @@ export default function MapWorkspaceShell({
   onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onPublish, onDuplicate, onReplaceBackground, onImport, onExport, onApply, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, canPublish = true, navigationLocked = false, busy = false,
   hasBackgroundImage = false, savedLabel, publishLabel = '发布', publishHint, notice, noticeId, error, members = [],
-  membersScopeLabel = '此浏览器', zoom, tools, overlays,
+  membersScopeLabel = '此浏览器', zoom, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
 }: Props) {
   const popupId = useId();
   const shell = useRef<HTMLElement>(null);
   const popupTrigger = useRef<HTMLButtonElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const focusPopup = useRef(false);
-  const [popup, setPopup] = useState<Popup | null>(null);
+  const [popup, setPopupState] = useState<Popup | null>(null);
   const [showNotice, setShowNotice] = useState(false);
   const [rename, setRename] = useState<string | null>(null);
   const [dock, setDock] = useState(preferredDock);
@@ -131,6 +133,16 @@ export default function MapWorkspaceShell({
   const activeMembers = members.filter(member => member.status === 'editing');
   const previousMembers = members.filter(member => member.status === 'previous');
   const locked = navigationLocked || busy;
+
+  function setPopup(next: Popup | null) {
+    setPopupState(next);
+    onMainMenuOpenChange?.(next === 'main');
+  }
+
+  useEffect(() => {
+    if (mainMenuOpen === undefined) return;
+    setPopupState(current => mainMenuOpen ? 'main' : current === 'main' ? null : current);
+  }, [mainMenuOpen]);
 
   useEffect(() => {
     setShowNotice(Boolean(notice));
@@ -154,6 +166,7 @@ export default function MapWorkspaceShell({
     }
     function onEscape(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
+      if (event.target instanceof Element && event.target.closest('[data-map-ws-escape-local]')) return;
       event.preventDefault();
       event.stopPropagation();
       setPopup(null);
@@ -382,11 +395,15 @@ export default function MapWorkspaceShell({
       <p>拖动工具栏手柄可切换停靠位置。点击右下角的缩放百分比可让地图适合窗口。</p>
       <h3>键盘快捷键</h3>
       <dl>
-        {tools?.items.filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
+        {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
         <div><dt>选取时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
         <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
         <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击</span></dd></div>
         <div><dt>选取同前缀编号范围</dt><dd><kbd>Shift</kbd><span> + 点击</span></dd></div>
+        <div><dt>范围选取（首尾连续点击）</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd></dd></div>
+        <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
+        <div><dt>解除分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
+        <div><dt>按规律补齐摊位</dt><dd>选中至少 3 格后，右键拖动</dd></div>
         <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
         <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>
         <div><dt>新建空白底图</dt><dd><kbd>Shift</kbd><span aria-hidden="true"> + </span><kbd>N</kbd></dd></div>
@@ -395,8 +412,8 @@ export default function MapWorkspaceShell({
 
     {tools && <div className={`map-ws-dock-zone map-ws-side-${dock}${!tucked || peek ? ' is-open' : ''}${tucked ? ' is-tucked' : ''}`}
       onPointerEnter={event => { if (event.pointerType !== 'touch') setPeek(true); }}
-      onPointerLeave={() => { if (popup !== 'dock' && !dragging) setPeek(false); }}
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && popup !== 'dock' && !dragging) setPeek(false); }}>
+      onPointerLeave={() => { if (!popup && !dragging) setPeek(false); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !popup && !dragging) setPeek(false); }}>
       {tucked && <button ref={edge} type="button" className="map-ws-dock-edge" aria-label="展开工具栏" title="展开工具栏"
         onClick={event => setDockVisibility(false, event.detail === 0)}><span /></button>}
       {(!tucked || peek) && <div className="map-ws-surface map-ws-tools" data-map-ws-popup role="group" aria-label="地图工具栏">
@@ -404,10 +421,29 @@ export default function MapWorkspaceShell({
           onPointerDown={startDockDrag} onPointerMove={moveDock} onPointerUp={finishDockDrag} onPointerCancel={finishDockDrag} onLostPointerCapture={finishDockDrag}
           onClick={event => { if (!consumedGripClick.current || event.detail === 0) togglePopup('dock', event); consumedGripClick.current = false; }}><Grip size={17} /></button>
         <span className="map-ws-tool-divider" />
-        {tools.items.map(tool => <button key={tool.id} type="button" className="map-ws-icon map-ws-tool" aria-label={tool.label} aria-keyshortcuts={tool.shortcut}
-          aria-pressed={tool.active} disabled={tool.disabled} onClick={tool.onClick}>{tool.icon}
-          <span className="map-ws-tool-tip" aria-hidden="true">{tool.label}{tool.shortcut && <kbd>{tool.shortcut}</kbd>}</span>
-        </button>)}
+        {tools.items.map(tool => {
+          const toolPopup: Popup = `tool:${tool.id}`;
+          const expanded = popup === toolPopup;
+          const hasMenu = Boolean(tool.popup || tool.subtools?.length);
+          return <div key={tool.id} className="map-ws-tool-wrap" data-expanded={expanded || undefined}
+            onPointerEnter={event => { if (hasMenu && event.pointerType !== 'touch' && !tool.disabled) setPopup(toolPopup); }}
+            onPointerLeave={event => { if (hasMenu && !event.currentTarget.contains(document.activeElement)) setPopupState(current => current === toolPopup ? null : current); }}
+            onBlur={event => { if (tool.subtools?.length && !event.currentTarget.contains(event.relatedTarget)) setPopupState(current => current === toolPopup ? null : current); }}>
+            <button type="button" className="map-ws-icon map-ws-tool" aria-label={tool.label} aria-keyshortcuts={tool.shortcut}
+              aria-pressed={tool.active} disabled={tool.disabled} onClick={() => { setPopup(null); tool.onClick(); }}>{tool.icon}
+              {!expanded && <span className="map-ws-tool-tip" aria-hidden="true">{tool.label}{tool.shortcut && <kbd>{tool.shortcut}</kbd>}</span>}
+            </button>
+            {hasMenu && <button type="button" className="map-ws-tool-menu-toggle" aria-label={`${tool.label}设置`} aria-haspopup={tool.subtools?.length ? 'menu' : 'dialog'}
+              disabled={tool.disabled} {...popupAttrs(toolPopup)} onClick={event => { if (event.detail === 0) togglePopup(toolPopup, event); else { popupTrigger.current = event.currentTarget; setPopup(toolPopup); } }}><ChevronDown size={10} /></button>}
+            {expanded && hasMenu && <div id={`${popupId}-${toolPopup}`} className="map-ws-popover map-ws-tool-popover" role={tool.subtools?.length ? 'menu' : 'dialog'} aria-label={`${tool.label}设置`}>
+              {tool.popup}
+              {tool.subtools?.length && <div className="map-ws-menu-group">{tool.subtools.map(subtool => <button key={subtool.id} type="button" role="menuitemradio"
+                aria-checked={Boolean(subtool.active)} disabled={subtool.disabled} onClick={() => runPopupAction(subtool.onClick)}>
+                {subtool.icon}<span>{subtool.label}</span>{subtool.shortcut && <kbd>{subtool.shortcut}</kbd>}{subtool.active && <Check size={14} />}
+              </button>)}</div>}
+            </div>}
+          </div>;
+        })}
         <span className="map-ws-tool-divider" />
         <button type="button" className="map-ws-icon map-ws-tuck" aria-label={tucked ? '固定工具栏' : '收起工具栏'} title={tucked ? '固定工具栏' : '收起工具栏'}
           onClick={event => setDockVisibility(!tucked, event.detail === 0)}>{tucked ? <Check size={17} /> : <ChevronDown size={17} />}</button>
