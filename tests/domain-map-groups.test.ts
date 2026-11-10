@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateBoothUnits } from '../src/domain/booths.ts';
-import { duplicateMapBoothCodes, duplicateMapGroup, mapGroupBounds, mergeMapPrefixes, pruneMapGroups,
+import { duplicateMapBoothCodes, duplicateMapGroup, mapGroupBounds, mergeMapPrefixes, pruneMapGroups, removeMapGroupMembers,
   scaleMapCells, translateMapCells, type MapBoothGroup } from '../src/domain/map-groups.ts';
 import type { BoothCell, Rect } from '../src/domain/types.ts';
 
@@ -10,6 +10,17 @@ function cell(id: string, prefix: string, number: number, geometry: Partial<Rect
 }
 const numbering = { format: 'hyphenated', numberWidth: 2 } as const;
 function near(actual: number, expected: number) { assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`); }
+
+test('detaching members preserves booth cells and other groups, dissolving only a group with fewer than two remaining members', () => {
+  const cells = [cell('a', 'A', 1), cell('b', 'A', 2), cell('c', 'A', 3), cell('d', 'B', 1), cell('e', 'B', 2)];
+  const groups = [{ id: 'g', name: 'A', cellIds: ['a', 'b', 'c'] }, { id: 'other', name: 'B', cellIds: ['d', 'e'] }];
+  const snapshot = structuredClone({ cells, groups });
+  const detached = removeMapGroupMembers(groups, cells, 'g', ['a', 'd', 'missing']);
+  assert.deepEqual(detached, [{ ...groups[0], cellIds: ['b', 'c'] }, groups[1]]);
+  assert.deepEqual(removeMapGroupMembers(detached, cells, 'g', ['b']), [groups[1]]);
+  assert.deepEqual(removeMapGroupMembers(groups, cells, 'missing', ['d']), groups);
+  assert.deepEqual({ cells, groups }, snapshot);
+});
 
 test('group pruning drops stale members and singleton groups without reserving their remaining cells', () => {
   const cells = [cell('a', 'A', 1), cell('b', 'A', 2), cell('c', 'B', 1), cell('d', 'B', 2)];

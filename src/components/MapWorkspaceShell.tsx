@@ -398,12 +398,13 @@ export default function MapWorkspaceShell({
         {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
         <div><dt>选取时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
         <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
-        <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击</span></dd></div>
+        <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击，或右键单击摊位</span></dd></div>
         <div><dt>选取同前缀编号范围</dt><dd><kbd>Shift</kbd><span> + 点击</span></dd></div>
         <div><dt>范围选取（首尾连续点击）</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd></dd></div>
         <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>解除分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>按规律补齐摊位</dt><dd>选中至少 3 格后，右键拖动</dd></div>
+        <div><dt>删除选中的摊位</dt><dd><kbd>Del</kbd><span>，可撤回</span></dd></div>
         <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
         <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>
         <div><dt>新建空白底图</dt><dd><kbd>Shift</kbd><span aria-hidden="true"> + </span><kbd>N</kbd></dd></div>

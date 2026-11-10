@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planMapGroupNormalization } from '../src/domain/map-group-normalization.ts';
+import { planMapGroupDimensions, planMapGroupNormalization } from '../src/domain/map-group-normalization.ts';
+import { mapNormalizationFromInputs } from '../src/domain/map-normalization.ts';
 import type { MapTemplateFile } from '../src/domain/map-template-file.ts';
 import type { BoothCell, Rect } from '../src/domain/types.ts';
 
@@ -59,4 +60,42 @@ test('missing groups, reference cells, singleton and stale memberships are rejec
   assert.throws(() => planMapGroupNormalization(original, 'g', 'outside'), { code: 'MISSING_GROUP_REFERENCE' });
   assert.throws(() => planMapGroupNormalization(file(original.cells, ['one']), 'g', 'one'), { code: 'MISSING_GROUP' });
   assert.throws(() => planMapGroupNormalization(file(original.cells, ['one', 'missing']), 'g', 'one'), { code: 'MISSING_GROUP' });
+});
+
+test('explicit group dimensions can unify width alone while preserving positions, heights and outside cells', () => {
+  const original = file([cell('one', 1, { width: .1, height: .08 }), cell('two', 2, { x: .4, width: .06, height: .13 }),
+    cell('outside', 3, { x: .7, width: .07 })]);
+  const snapshot = structuredClone(original);
+  const dimensions = mapNormalizationFromInputs({ width: '１２.５', height: '', shape: '' });
+  const plan = planMapGroupDimensions(original, 'g', dimensions);
+  assert.equal(plan.changed, 2); assert.equal(plan.blockedReason, '');
+  for (let index = 0; index < 2; index += 1) {
+    assert.deepEqual(plan.file.cells[index], { ...original.cells[index], geometry: { ...original.cells[index].geometry, width: .125 } });
+  }
+  assert.equal(plan.file.cells[2], original.cells[2]); assert.equal(plan.file.groups, original.groups);
+  assert.deepEqual(original, snapshot);
+});
+
+test('blank group dimensions leave the file unchanged and height alone does not change width', () => {
+  const original = file([cell('one', 1), cell('two', 2, { x: .4, width: .05, height: .06 })]);
+  const unchanged = planMapGroupDimensions(original, 'g', mapNormalizationFromInputs({ width: '', height: ' ', shape: '' }));
+  assert.equal(unchanged.changed, 0); assert.equal(unchanged.file, original);
+  const heightOnly = planMapGroupDimensions(original, 'g', { height: .08 });
+  assert.deepEqual(heightOnly.file.cells.map(item => item.geometry.width), [.1, .05]);
+  assert.deepEqual(heightOnly.file.cells.map(item => item.geometry.height), [.08, .08]);
+});
+
+test('explicit group dimensions reject invalid values and expose boundary or external collision without moving members', () => {
+  const original = file([cell('one', 1), cell('two', 2, { x: .8, width: .05 }), cell('outside', 3, { x: .9 })]);
+  for (const dimension of [0, -1, NaN, Infinity, 1.01]) {
+    assert.throws(() => planMapGroupDimensions(original, 'g', { width: dimension }), { code: 'INVALID_NORMALIZATION' });
+    assert.throws(() => planMapGroupDimensions(original, 'g', { height: dimension }), { code: 'INVALID_NORMALIZATION' });
+  }
+  assert.throws(() => mapNormalizationFromInputs({ width: 'bad', height: '', shape: '' }), { code: 'INVALID_NORMALIZATION' });
+  const boundary = planMapGroupDimensions(original, 'g', { width: .3 });
+  assert.deepEqual(boundary.outOfBoundsCellIds, ['two']); assert.match(boundary.blockedReason, /超出画布/u);
+  assert.equal(boundary.file.cells[1].geometry.x, .8);
+  const collision = planMapGroupDimensions(original, 'g', { width: .15 });
+  assert.equal(collision.overlapPairCount, 1); assert.match(collision.blockedReason, /重叠/u);
+  assert.deepEqual(collision.overlappingCellIds.sort(), ['outside', 'two']);
 });

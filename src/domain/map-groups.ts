@@ -32,6 +32,14 @@ export function pruneMapGroups(groups: readonly MapBoothGroup[], cells: readonly
   return pruned;
 }
 
+/** Detach only the requested group's members; cells and other groups remain in place. */
+export function removeMapGroupMembers(groups: readonly MapBoothGroup[], cells: readonly BoothCell[], groupId: string,
+  cellIds: readonly string[]): readonly MapBoothGroup[] {
+  const removing = new Set(cellIds);
+  return pruneMapGroups(groups.map(group => group.id === groupId
+    ? { ...group, cellIds: group.cellIds.filter(id => !removing.has(id)) } : group), cells);
+}
+
 export function mapGroupBounds(cells: readonly BoothCell[], cellIds: readonly string[]): Rect | null {
   const selected = new Set(cellIds);
   const members = cells.filter(cell => selected.has(cell.id));

@@ -4,6 +4,8 @@ import { Copy, List, Trash2, Ungroup } from 'lucide-react';
 import { generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { duplicateMapBoothCodes, mergeMapPrefixes, type MapBoothGroup } from '../domain/map-groups.ts';
+import { planMapGroupDimensions } from '../domain/map-group-normalization.ts';
+import { mapNormalizationFromInputs } from '../domain/map-normalization.ts';
 import { normalizeMapPrefix } from '../domain/map-order.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { BoothCell } from '../domain/types.ts';
@@ -34,10 +36,16 @@ function cellShape(cell: BoothCell): CellShape {
   return `${cell.splitDirection}${cell.splitReversed ? '-reversed' : ''}` as CellShape;
 }
 
+function dimensionsLabel(cell: BoothCell): string {
+  const percent = (value: number) => `${Number((value * 100).toFixed(3))}%`;
+  return `${percent(cell.geometry.width)} × ${percent(cell.geometry.height)}`;
+}
+
 export default function GroupEditorPanel({ value, group, onChange, onNameChange, disabled = false,
   onViewMembers, onUngroup, onDuplicate, onDelete, onPendingChange, registerBeforeLeave }: Props) {
   const [prefix, setPrefix] = useState<string | null>(null);
   const [shape, setShape] = useState<CellShape | ''>('');
+  const [width, setWidth] = useState(''), [height, setHeight] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [confirmPrefixEdit, setConfirmPrefixEdit] = useState(false);
   const [confirmationTarget, setConfirmationTarget] = useState<string>();
@@ -70,26 +78,35 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
           id: cell.id, prefix: cell.prefix, number: cell.number, geometry: cell.geometry, ...split,
         } : cell);
       }
+      const dimensions = mapNormalizationFromInputs({ width, height, shape: '' });
+      if (dimensions.width !== undefined || dimensions.height !== undefined) {
+        const sizePlan = planMapGroupDimensions({ ...value, cells }, group.id, dimensions);
+        if (sizePlan.blockedReason) throw new Error(sizePlan.blockedReason);
+        cells = sizePlan.file.cells;
+      }
       const original = new Map(value.cells.map(cell => [cell.id, cell]));
       for (const cell of cells) validateMapTemplateFile({ ...value, cells: [cell], groups: undefined });
       const changes = cells.filter(cell => groupIds.has(cell.id)).flatMap(cell => {
         const before = original.get(cell.id);
         if (!before || (before.prefix === cell.prefix && before.number === cell.number && before.split === cell.split &&
-          before.splitDirection === cell.splitDirection && before.splitReversed === cell.splitReversed)) return [];
+          before.splitDirection === cell.splitDirection && before.splitReversed === cell.splitReversed &&
+          before.geometry.width === cell.geometry.width && before.geometry.height === cell.geometry.height)) return [];
         return [{ id: cell.id, before: cellLabel(before, value), after: cellLabel(cell, value),
-          beforeType: cellShapes[cellShape(before)].label, afterType: cellShapes[cellShape(cell)].label }];
+          beforeType: cellShapes[cellShape(before)].label, afterType: cellShapes[cellShape(cell)].label,
+          beforeSize: dimensionsLabel(before), afterSize: dimensionsLabel(cell) }];
       });
       return { value: { ...value, cells }, changes, duplicates: duplicateMapBoothCodes(cells, value.numbering) };
     } catch (error) {
       return { error: error instanceof Error ? error.message : '暂时无法预览这次分组修改。' };
     }
-  }, [value, group.cellIds, groupIds, prefix, shape]);
+  }, [value, group.id, group.cellIds, groupIds, prefix, shape, width, height]);
   const pending = Boolean(plan.error || plan.changes?.length);
-  useEffect(() => { setApplyError(''); }, [prefix, shape]);
+  useEffect(() => { setApplyError(''); }, [prefix, shape, width, height]);
 
   useEffect(() => {
     setPrefix(null);
     setShape('');
+    setWidth(''); setHeight('');
     setConfirming(false);
     setConfirmPrefixEdit(false);
     setConfirmationTarget(undefined);
@@ -117,6 +134,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   function resetPending() {
     setPrefix(null);
     setShape('');
+    setWidth(''); setHeight('');
     setConfirming(false);
     setConfirmPrefixEdit(false);
     setConfirmationTarget(undefined);
@@ -138,7 +156,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   }
   function discardChanges() {
     resetPending();
-    setNotice('已放弃尚未应用的编号和格子类型修改。');
+    setNotice('已放弃尚未应用的统一设置。');
     finishQueuedAction();
   }
   function stayHere() {
@@ -159,8 +177,8 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     {plan.changes && <>
       <p className="group-editor-help">{plan.changes.length ? `这次将修改 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。'}{prefixChanged && '迁入已有前缀的摊位会接在该前缀的最大数字之后。'}</p>
       {Boolean(plan.changes.length) && <div className="group-editor-preview-scroll"><table className="group-editor-preview"><thead><tr><th>原摊位号</th><th>新摊位号</th></tr></thead><tbody>
-        {plan.changes.map(change => <tr key={change.id}><td>{change.before}{change.beforeType !== change.afterType && <small>{change.beforeType}</small>}</td>
-          <td>{change.after}{change.beforeType !== change.afterType && <small>{change.afterType}</small>}</td></tr>)}
+        {plan.changes.map(change => <tr key={change.id}><td>{change.before}{change.beforeType !== change.afterType && <small>{change.beforeType}</small>}{change.beforeSize !== change.afterSize && <small>{change.beforeSize}</small>}</td>
+          <td>{change.after}{change.beforeType !== change.afterType && <small>{change.afterType}</small>}{change.beforeSize !== change.afterSize && <small>{change.afterSize}</small>}</td></tr>)}
       </tbody></table></div>}
       {Boolean(plan.duplicates?.length) && <p className="group-editor-warning" role="status">地图中有重复摊位号，修正后才能保存和发布。{plan.duplicates?.slice(0, 4).map(item => item.code).join('、')}</p>}
     </>}
@@ -178,7 +196,11 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
       <label>分组编号数字<input readOnly value={numberRange} placeholder={currentPrefixes.length > 1 ? '多个前缀' : '暂无编号'} /></label>
       <label className="group-editor-type-label">分组格子类型</label>
       <SplitTypePicker value={shape || uniformShape} onChange={next => { setShape(next === uniformShape ? '' : next); setNotice(''); }} disabled={disabled} allowUnchanged />
-      <p className="group-editor-help">前缀和格子类型先预览，再确认应用。</p>
+      <div className="group-editor-dimensions">
+        <label>统一宽度（%）<input inputMode="decimal" value={width} placeholder="留空不变" onChange={event => { setWidth(event.currentTarget.value); setNotice(''); }} /></label>
+        <label>统一高度（%）<input inputMode="decimal" value={height} placeholder="留空不变" onChange={event => { setHeight(event.currentTarget.value); setNotice(''); }} /></label>
+      </div>
+      <p className="group-editor-help">宽高相对地图画布，留空不统一；保持格子位置，越界或重叠时不能应用。统一设置先预览，再确认。</p>
     </fieldset>
     {pending && <div className="group-editor-staged">{preview}<div className="group-editor-stage-actions">
       <button type="button" className="primary" disabled={disabled || Boolean(plan.error)} onClick={() => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Hand, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-react';
+import { Hand, ListTree, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { eventFieldHash, loadEventMaps, publishEventMap, type EventMapRow, type HallRow } from '../lib/event-maps.ts';
@@ -56,7 +56,8 @@ const boothSyncDelay = 650;
 const historyLimit = 80;
 const tools = [
   { id: 'select', label: '选取指针', Icon: MousePointer2 }, { id: 'pan', label: '平移画布', Icon: Hand },
-  { id: 'draw', label: '绘制摊位', Icon: MapPlus }, { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
+  { id: 'draw', label: '绘制摊位', Icon: MapPlus }, { id: 'browse', label: '摊位查看工具', Icon: ListTree },
+  { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
 ] satisfies { id: MapEditorTool; label: string; Icon: typeof Hand }[];
 
 function editSaved(draft: Draft | undefined): Edit | null {
@@ -336,7 +337,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         setTool(open ? 'settings' : 'select');
       } else {
         const alreadyDrawing = tool === 'draw';
-        setTool(next);
+        setTool(next === 'browse' && tool === 'browse' ? 'select' : next);
         setMainMenuOpen(false);
         if (insert && alreadyDrawing) setDrawRequest(request => request + 1);
       }
@@ -872,7 +873,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       notice={notice} noticeId={noticeId} error={fileValidationError || error} members={members}
       zoom={{ percent: Math.round(zoom * 100), onIn: () => setZoom(value => Math.min(4, Math.round((value + .25) * 100) / 100)),
         onOut: () => setZoom(value => Math.max(.25, Math.round((value - .25) * 100) / 100)), onFit: fitCanvas }}
-      tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: mapEditorToolShortcuts[id],
+      tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: id === 'browse' ? undefined : mapEditorToolShortcuts[id],
         icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range') || (id === 'draw' && tool === 'matrix'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
         popup: id === 'draw' ? <MapDrawPreset client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} onOpenMatrix={openMatrix} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,

@@ -5,6 +5,7 @@
 .group-editor-member-line .text-button { min-height: 30px; padding-block: 5px; font-size: 11px; }
 .group-editor-fields { display: grid; gap: 10px; min-width: 0; padding: 10px; border: 1px solid #e0e8e0; border-radius: 8px; }
 .group-editor-fields legend { padding: 0 5px; color: #4a6955; font-size: 11px; font-weight: 650; }
+.group-editor-dimensions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .group-editor-help { margin: 0; color: #7b8a7e; font-size: 11px; line-height: 1.65; }
 .group-editor-preview-scroll { max-height: 210px; overflow: auto; border: 1px solid #e0e8df; border-radius: 6px; scrollbar-width: thin; }
 .group-editor-preview { width: 100%; border-collapse: collapse; font-size: 11px; }

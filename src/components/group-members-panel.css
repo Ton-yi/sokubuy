@@ -19,6 +19,10 @@
 .group-members-panel .group-members-selection-actions input, .group-members-panel .group-members-row > input { flex: none; width: 14px; height: 14px; min-height: 0; margin: 0; padding: 0; accent-color: #467550; }
 .group-members-selected-count { flex: none; font-variant-numeric: tabular-nums; }
 .group-members-selected-count strong { color: #55775e; font-weight: 650; }
+.group-members-picked-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; }
+.group-members-remove { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 25px; padding: 3px 5px; border: 1px solid #dce5dd; border-radius: 5px; color: #67836b; background: #fafcf9; font-size: 10px; white-space: nowrap; }
+.group-members-remove:hover:not(:disabled) { color: #315d40; background: #eff5ed; }
+.group-members-remove:disabled { opacity: .4; }
 .group-members-list { display: grid; gap: 0; min-width: 0; overflow: hidden; border: 1px solid #e1e9df; border-radius: 8px; background: #fff; }
 .group-members-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px; border: 0; border-bottom: 1px solid #edf1eb; cursor: pointer; }
 .group-members-row:last-child { border-bottom: 0; }
