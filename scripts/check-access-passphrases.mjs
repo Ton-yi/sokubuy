@@ -33,5 +33,36 @@ try {
   const result=await db.exec(await readFile(new URL('../database/verify-access-passphrases.sql',import.meta.url),'utf8'));
   console.log(result.find(row=>row.rows?.[0]?.verification)?.rows[0].verification);
   assert.equal((await db.query('select count(*)::int as count from auth.users')).rows[0].count,0,'Fixtures must all roll back.');
+  const byteSource=await readFile(new URL('../database/access-passphrase-six-bytes.sql',import.meta.url),'utf8');
+  const byteMatches=names.filter(name=>name.endsWith('_access_passphrase_six_bytes.sql')); assert.equal(byteMatches.length,1);
+  assert.equal(await readFile(new URL('../supabase/migrations/'+byteMatches[0],import.meta.url),'utf8'),byteSource);
+  // Exercise the exact increment over a pre-existing 12+ character verifier and receipt.
+  // The increment contains no transaction terminators, so all upgrade fixtures roll back.
+  await db.exec(`begin;
+    do $$ declare actor uuid:=gen_random_uuid(); team_key uuid:=gen_random_uuid(); begin
+      insert into auth.users(id) values(actor);
+      insert into public.teams(id,name,created_by) values(team_key,'Legacy minimum upgrade fixture',actor);
+      insert into public.team_members(team_id,user_id,role,display_name) values(team_key,actor,'owner','Owner');
+      perform set_config('request.jwt.claims',jsonb_build_object('sub',actor,'is_anonymous',false)::text,true);
+      perform set_config('request.jwt.claim.sub',actor::text,true);
+      set local role authenticated;
+      perform public.save_access_settings(team_key,null,0,true,'Legacy-minimum-2026',null,gen_random_uuid());
+      reset role;
+    end $$;`);
+  const before = (await db.query(`select
+    (select jsonb_agg(to_jsonb(p) order by scope_kind,scope_id) from private.access_passphrases p) as phrases,
+    (select jsonb_agg(to_jsonb(r) order by user_id,operation_id) from private.access_command_receipts r) as receipts`)).rows;
+  assert.equal((await db.query("select private.access_phrase_valid('abc123') as valid")).rows[0].valid,false);
+  await db.exec(byteSource);
+  const after = (await db.query(`select
+    (select jsonb_agg(to_jsonb(p) order by scope_kind,scope_id) from private.access_passphrases p) as phrases,
+    (select jsonb_agg(to_jsonb(r) order by user_id,operation_id) from private.access_command_receipts r) as receipts`)).rows;
+  assert.ok(JSON.stringify(before)===JSON.stringify(after),'Six-byte upgrade must preserve verifier and receipt rows exactly.');
+  assert.equal((await db.query("select private.access_phrase_valid('abc123') as valid")).rows[0].valid,true);
+  await db.exec('rollback;');
+  await db.exec(byteSource);
+  const bytesResult=await db.exec(await readFile(new URL('../database/verify-access-passphrase-six-bytes.sql',import.meta.url),'utf8'));
+  console.log(bytesResult.find(row=>row.rows?.[0]?.verification)?.rows[0].verification);
+  assert.equal((await db.query('select count(*)::int as count from auth.users')).rows[0].count,0,'Six-byte fixtures must all roll back.');
 } catch(error) { console.error(error.message,error.code??'',error.detail??'',error.where??''); process.exitCode=1; }
 finally { await db.close(); }

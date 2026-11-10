@@ -54,8 +54,8 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   </>;
 }
 
-export default function EventMaps({ client, teamId, eventId, publishedMapId, preferredMapId, disabled, onEventField }: Props & {
-  publishedMapId?: string; preferredMapId?: string; disabled: boolean; onEventField: (location: EventMapLocation) => void;
+export default function EventMaps({ client, teamId, eventId, publishedMapId, preferredMapId, disabled, canManage = false, onEventField }: Props & {
+  publishedMapId?: string; preferredMapId?: string; disabled: boolean; canManage?: boolean; onEventField: (location: EventMapLocation) => void;
 }) {
   const [maps, setMaps] = useState<ReadState<EventMapRow>>({ status: 'loading' });
   const selectionHint = publishedMapId ?? preferredMapId;
@@ -99,9 +99,10 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
           <Smartphone size={16} />进入现场演练
         </button>
       </div>
+      {disabled && <p className="event-map-note" role="status">当前地图编辑或云端操作尚未完成，完成后即可进入现场。</p>}
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>这场活动暂无已发布地图</h3><p>在「地图模板与活动草稿」中发布本场活动草稿后，可以在这里按会场和展厅查看并进入现场演练。</p>
+      <MapPin size={22} /><h3>当前没有可进入的已发布地图</h3><p>{canManage ? '请在「活动模板管理」选择模板，保存并发布本场活动的展厅地图，再回到这里刷新。' : '请刷新地图，或联系活动管理者核对成员资格及地图发布状态。只有已发布地图可以进入现场演练。'}</p>
     </div>)}
   </section>;
 }

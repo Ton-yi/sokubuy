@@ -129,7 +129,7 @@ function ImageLinks({ images, label }: { images?: CloudDemandImage[]; label: str
   </div>;
 }
 
-function SharedDemandTasks({ rows }: { rows: CloudDemandTask[] }) {
+export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }) {
   const [mapId, setMapId] = useState('');
   const id = useId();
   const halls = useMemo(() => new Map(rows.map(row => [row.eventMapId, [row.venueName, row.hallName].filter(Boolean).join(' · ')])), [rows]);
@@ -289,7 +289,7 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
     <header className="cloud-demand-heading">
       <span className="eyebrow"><Cloud size={14} aria-hidden="true" /> CLOUD / V2</span>
       <h2 id={heading}>云端需求与共享待办</h2>
-      <p>{eventName} · 确认后写入这场活动，活动成员可读取同一份清单。</p>
+      <p>{eventName} · {canManage ? '确认后写入这场活动，活动成员可读取同一份清单。' : '活动成员查看同一份云端清单，此处只读，不会导入或修改需求。'}</p>
     </header>
     {canManage && <div className="cloud-demand-import">
       <h3>导入 v2 清单</h3>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { joinByPassphrase, loadAccessSettings, loadMyAccessSpaces, normalizeAccessDisplayName, normalizeAccessPassphrase, saveAccessSettings } from '../src/lib/access-passphrases.ts';
+import { createAccessSettingsDraftCache, joinByPassphrase, loadAccessSettings, loadMyAccessSpaces, normalizeAccessDisplayName, normalizeAccessPassphrase, saveAccessSettings, type AccessSettingsDraft } from '../src/lib/access-passphrases.ts';
 
 const user = '60000000-0000-4000-8000-000000000001';
 const team = '60000000-0000-4000-8000-000000000002';
@@ -38,6 +38,30 @@ test('passphrases normalize width and trim while preserving case and rejecting i
   for (const invalid of ['short', 'x'.repeat(65), '😀'.repeat(33), 'abcde\nfghijklm', 'abcdef\u0080ghijklm']) assert.throws(() => normalizeAccessPassphrase(invalid));
   assert.equal(normalizeAccessDisplayName('  ｱｵｲ  '), 'アオイ');
   for (const invalid of ['', 'x'.repeat(81), 'abc\nname']) assert.throws(() => normalizeAccessDisplayName(invalid));
+});
+test('the minimum is six normalized UTF-8 bytes rather than six characters', () => {
+  for (const value of ['abcdef', '東京', 'ééé', '😀ab', 'ＡＢＣＤＥＦ']) assert.doesNotThrow(() => normalizeAccessPassphrase(value));
+  assert.equal(normalizeAccessPassphrase('  東京  '), '東京');
+  assert.equal(normalizeAccessPassphrase('ＡＢＣＤＥＦ'), 'ABCDEF');
+  for (const value of ['abcde', '東a', 'éé', '😀a', 'ＡＢＣＤＥ', '   ']) assert.throws(() => normalizeAccessPassphrase(value), /6 字节/);
+});
+test('in-memory settings drafts stay within their original team, event and account and retain the CAS revision', () => {
+  const cache = createAccessSettingsDraftCache();
+  const draft: AccessSettingsDraft = { settings: { ...settings, privacy: 'high' }, enabled: false, privacy: 'low', passphrase: 'retained-input', attempt: { key: 'unknown-request', id: operation } };
+  cache.write(user, draft);
+  const read = cache.read(user, team, event)!;
+  assert.deepEqual(read, draft); assert.equal(cache.hasDrafts(user), true);
+  assert.equal(cache.read(user, team, null), undefined);
+  assert.equal(cache.read(user, other, event), undefined);
+  read.passphrase = 'modified-copy'; read.settings.revision = 999;
+  assert.equal(cache.read(user, team, event)?.passphrase, 'retained-input');
+  assert.equal(cache.read(user, team, event)?.settings.revision, 2);
+  cache.write(user, { ...draft, settings: { ...draft.settings, eventId: null, privacy: null }, passphrase: 'team-input' });
+  cache.remove(user, team, event);
+  assert.equal(cache.read(user, team, event), undefined); assert.equal(cache.read(user, team, null)?.passphrase, 'team-input');
+  assert.equal(cache.hasDrafts(other), false);
+  assert.equal(cache.read(user, team, null), undefined, 'returning to an earlier account must not recover its previous secret');
+  cache.write(user, draft); cache.clear(); assert.equal(cache.hasDrafts(user), false);
 });
 test('personal lists preserve server-derived management groups and keep event guests separate from team membership', async () => {
   const { client, calls } = fixture(); const spaces = await loadMyAccessSpaces(client, user);
@@ -77,6 +101,7 @@ test('settings reject stale or cross-scope responses and surface conflicts witho
     const { client } = fixture(() => ({ data: row, error: null })); await assert.rejects(saveAccessSettings(client, user, input));
   }
   const conflict = fixture(() => ({ data: null, error: { code: '40001' } })); await assert.rejects(saveAccessSettings(conflict.client, user, input), /其他页面修改/);
+  const occupied = fixture(() => ({ data: null, error: { code: '23505' } })); await assert.rejects(saveAccessSettings(occupied.client, user, input), /合言葉已被其他团队或活动占用/);
 });
 test('joining a specific kind validates success scope and represents unavailable and throttled outcomes without leaking target data', async () => {
   const input = { kind: 'event' as const, passphrase, displayName: ' ｱｵｲ ', operationId: operation };

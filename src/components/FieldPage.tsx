@@ -4,10 +4,12 @@ import { ArrowLeft, Check, CheckCircle2, ChevronRight, ClipboardList, CloudOff, 
 import { DEMO_ACTORS } from '../data/demo.ts';
 import { type Command, type PurchaseRecord, type PurchaseRequest, type WorkbenchState } from '../domain/index.ts';
 import { commitDemo, loadDemo, saveFieldRehearsalRequest, type ActivityRehearsal } from '../lib/demo-store.ts';
-import { buildFieldBooths, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
+import { buildFieldBooths, createFieldRehearsal, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
 import { operationId } from '../lib/id.ts';
 import type { EventMapRow } from '../lib/event-maps.ts';
+import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import type { FixtureHall, FixtureImage } from '../lib/fixture-rehearsal.ts';
+import { SharedDemandTasks } from './CloudDemandImport.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { useSwipe } from './useSwipe.ts';
@@ -23,12 +25,16 @@ export interface FieldActivity extends ActivityRehearsal {
   hallName: string;
   background?: FieldMapBackground;
 }
+export type FieldSharedRequests = { onRefresh: () => void } & (
+  { status: 'loading' } | { status: 'error'; error: string } | { status: 'ready'; rows: readonly CloudDemandTask[] }
+);
 type Props = {
   onBack: () => void;
   activity?: FieldActivity;
   maps?: readonly EventMapRow[];
   onMapChange?: (id: string) => void;
   mapListNotice?: ReactNode;
+  sharedRequests?: FieldSharedRequests;
   fixture?: { hall: FixtureHall; generation: number };
 };
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
@@ -36,6 +42,7 @@ const money = (amount: number | null) => amount === null ? '待补价' : yen.for
 const resultLabels = { not_recorded: '待记录', purchased: '全部买到', partial: '部分买到', unavailable: '无货', cancelled: '已取消' };
 const executionLabels = { assigned: '已领取', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已记录' };
 const dirty = (entry: DraftEntry) => JSON.stringify(entry.value) !== entry.initial;
+const noSharedRows: readonly CloudDemandTask[] = [];
 // Retain local-preview input when hash-history navigation remounts this screen.
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
@@ -96,8 +103,10 @@ export default function FieldPage(props: Props) {
   return <FieldWorkbench key={scope} scope={scope} {...props} />;
 }
 
-function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNotice, fixture }: Props & { scope: string }) {
-  const [state, setState] = useState<WorkbenchState | null>(null);
+function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNotice, sharedRequests, fixture }: Props & { scope: string }) {
+  const [state, setState] = useState<WorkbenchState | null>(() => activity ? createFieldRehearsal(activity.map) : null);
+  const [localReady, setLocalReady] = useState(false);
+  const [localLoadError, setLocalLoadError] = useState('');
   const [tab, setTab] = useState<Tab>('map');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'pending' | 'recorded'>('all');
@@ -134,8 +143,8 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   useEffect(() => {
     mounted.current = true;
     const subscription = liveQuery(() => loadDemo(activity)).subscribe({
-      next: next => { if (mounted.current) setState(current => !current || next.revision >= current.revision ? next : current); },
-      error: () => { if (mounted.current) setError('无法读取本机数据，请确认浏览器允许保存本站数据。'); },
+      next: next => { if (mounted.current) { setState(current => !current || next.revision >= current.revision ? next : current); setLocalReady(true); } },
+      error: () => { if (mounted.current) { const notice = '无法读取本机演练数据，请确认浏览器允许保存本站数据。共享地图与需求仍可查看。'; setLocalLoadError(notice); setError(notice); } },
     });
     return () => { mounted.current = false; subscription.unsubscribe(); };
   }, [activity]);
@@ -151,7 +160,29 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   const records = useMemo(() => state ? findFieldRecords(state) : new Map<string, PurchaseRecord>(), [state]);
   const allBooths = useMemo(() => state ? buildFieldBooths(state, 'all', '') : [], [state]);
   const boothsByCode = useMemo(() => new Map(allBooths.map(booth => [booth.code, booth])), [allBooths]);
-  const requestCount = useCallback((code: string) => boothsByCode.get(code)?.requests.length ?? 0, [boothsByCode]);
+  const sharedRows = sharedRequests?.status === 'ready' ? sharedRequests.rows : noSharedRows;
+  const sharedByBooth = useMemo(() => {
+    const groups = new Map<string, CloudDemandTask[]>();
+    for (const row of sharedRows) {
+      const group = groups.get(row.boothCode) ?? [];
+      group.push(row); groups.set(row.boothCode, group);
+    }
+    return groups;
+  }, [sharedRows]);
+  const visibleSharedBooths = useMemo(() => {
+    const search = query.normalize('NFKC').trim();
+    return [...sharedByBooth].filter(([code, rows]) =>
+      (!search || [code, ...rows.flatMap(row => [row.itemName, row.customerName, row.customerRef])].some(value => value.normalize('NFKC').includes(search))) &&
+      (filter === 'all' || rows.some(row => (row.resultStatus !== 'not_recorded') === (filter === 'recorded'))));
+  }, [sharedByBooth, query, filter]);
+  const selectedSharedRows = boothCode ? sharedByBooth.get(boothCode) ?? noSharedRows : noSharedRows;
+  const requestCount = useCallback((code: string) => (boothsByCode.get(code)?.requests.length ?? 0) + (sharedByBooth.get(code)?.length ?? 0), [boothsByCode, sharedByBooth]);
+  const requestLabel = useCallback((code: string) => {
+    if (!sharedRequests) return `${boothsByCode.get(code)?.requests.length ?? 0} 项需求`;
+    const shared = sharedRequests.status === 'ready' ? `${sharedByBooth.get(code)?.length ?? 0} 项共享需求` : sharedRequests.status === 'loading' ? '共享需求读取中' : '共享需求暂不可读';
+    const local = boothsByCode.get(code)?.requests.length ?? 0;
+    return `${shared}${local ? `，${local} 项本机演练需求` : ''}`;
+  }, [sharedRequests, boothsByCode, sharedByBooth]);
   const booths = useMemo(() => state ? buildFieldBooths(state, filter, query) : [], [state, filter, query]);
   const selectedBooth = boothCode ? boothsByCode.get(boothCode) : undefined;
   const request = selectedBooth?.requests.find(row => row.id === requestId) ?? selectedBooth?.requests[0];
@@ -236,7 +267,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     } catch (cause) {
       if (!mounted.current) return;
       setError((cause instanceof Error ? cause.message : '暂时无法保存。') + ' 当前输入已保留。');
-      try { const next = await loadDemo(activity); if (mounted.current) setState(current => !current || next.revision >= current.revision ? next : current); } catch { /* Keep the visible state and draft if storage is unavailable. */ }
+      void loadDemo(activity).then(next => { if (mounted.current) setState(current => !current || next.revision >= current.revision ? next : current); }).catch(() => { /* Keep the visible state and draft if storage is unavailable. */ });
     } finally { pending.current = false; if (mounted.current) setBusy(false); }
   }
   function run(input: CommandInput, savedDraft?: Draft) {
@@ -252,7 +283,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     });
   }
   function addRehearsal() {
-    if (!activity || !selectedBooth) return;
+    if (!activity || !selectedBooth || !localReady) return;
     const { code } = selectedBooth;
     return update(() => saveFieldRehearsalRequest(activity, code), () => setMessage('演练需求已添加。'));
   }
@@ -267,10 +298,14 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   }
   const tone = useCallback((code: string) => {
     const booth = boothsByCode.get(code);
+    const shared = sharedByBooth.get(code) ?? noSharedRows;
+    if (sharedRequests && sharedRequests.status !== 'ready') return 'unknown';
+    if (shared.some(row => row.resultStatus === 'not_recorded')) return 'pending';
+    if (shared.length && !booth?.requests.length) return 'recorded';
     if (!booth?.requests.length) return 'empty';
     if (booth.recorded === booth.requests.length) return 'recorded';
     return booth.tasks.some(row => row.assignedTo === runner.id) ? 'mine' : 'pending';
-  }, [boothsByCode, runner.id]);
+  }, [boothsByCode, sharedByBooth, sharedRequests, runner.id]);
   function stepZoom(direction: -1 | 1) {
     setZoom(value => {
       const step = activity && (direction === 1 ? value >= 2 : value > 2) ? .5 : .25;
@@ -280,30 +315,43 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
 
   return <div className="field-page">
     <div className="field-frame" inert={boothCode !== null}>
-      <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />仅此设备</span></header>
+      <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : sharedRequests ? '共享地图' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />演练仅本机</span></header>
       <main className="field-main" {...viewSwipe}>
         {activity && maps && maps.length > 1 && <div className="field-map-picker">
           <EventMapSelector maps={maps} selectedMapId={activity.map.id} disabled={busy} onChange={changeMap} />
         </div>}
         {mapListNotice}
+        {sharedRequests && <div className={`field-shared-status${sharedRequests.status === 'error' ? ' field-error' : ''}`} role={sharedRequests.status === 'error' ? 'alert' : 'status'}>
+          <span>{sharedRequests.status === 'ready' ? `当前地图共享需求 ${sharedRows.length} 项 · 只读` : sharedRequests.status === 'loading' ? '正在读取活动共享需求…' : `共享需求暂不可读：${sharedRequests.error}`}</span>
+          <button type="button" className="text-button" disabled={sharedRequests.status === 'loading'} onClick={sharedRequests.onRefresh}>刷新共享需求</button>
+        </div>}
+        {localLoadError && <p className="field-error" role="alert">{localLoadError}</p>}
         {state ? <>
-          <div className="field-progress"><span><strong>{records.size}</strong> / {state.requests.length} 项已记录</span><span aria-live="polite">{draftCount ? `${draftCount} 项输入尚未保存` : frozen ? '已结算冻结' : '实际数量与价格均可调整'}</span><div><i style={{ width: `${state.requests.length ? records.size / state.requests.length * 100 : 0}%` }} /></div></div>
+          <div className="field-progress"><span>{sharedRequests && '本机演练 · '}{!localReady ? localLoadError ? '数据暂不可读' : '正在读取…' : state.requests.length ? <><strong>{records.size}</strong> / {state.requests.length} 项已记录</> : '尚无本机演练需求'}</span><span aria-live="polite">{draftCount ? `${draftCount} 项输入尚未保存` : frozen ? '已结算冻结' : state.requests.length ? '实际数量与价格均可调整' : ''}</span>{state.requests.length > 0 && <div><i style={{ width: `${records.size / state.requests.length * 100}%` }} /></div>}</div>
           <section className="field-map-section" aria-label="活动地图" hidden={tab !== 'map'}>
             <div className="field-map-tools"><div><MapPin size={15} /><span>{activity ? [activity.venueName, activity.hallName, fixture ? '测试地图' : '已发布'].filter(Boolean).join(' · ') : '东展厅 · 示例'}</span></div><div><button className="field-icon-button" aria-label="缩小地图" disabled={zoom <= 1} onClick={() => stepZoom(-1)}><Minus size={19} /></button><button className="field-fit" onClick={() => { setZoom(1); viewport.current?.scrollTo({ top: 0, left: 0 }); }}>{Math.round(zoom * 100)}%</button><button className="field-icon-button" aria-label="放大地图" disabled={zoom >= maxZoom} onClick={() => stepZoom(1)}><Plus size={19} /></button></div></div>
             <div className="field-map-viewport" ref={viewport}>
               <FieldMapCanvas map={state.map} zoom={zoom} published={Boolean(activity)} background={activity?.background}
-                tone={tone} requestCount={requestCount} open={openBooth} />
+                tone={tone} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
             </div>
-            <div className="field-map-legend"><span><i className="pending" />待记录</span><span><i className="mine" />我在处理</span><span><i className="recorded" />已记录</span><span><i className="empty" />无需求</span></div>
-            <p className="field-map-help">{activity && !state.requests.length ? '点摊位添加一项本机演练需求' : '拖动浏览地图 · 左右滑动底栏切换视图'}</p>
+            <div className="field-map-legend">{sharedRequests && sharedRequests.status !== 'ready' ? <span><i className="unknown" />共享需求状态未知</span> : <><span><i className="pending" />待记录</span><span><i className="mine" />{sharedRequests ? '本机处理中' : '我在处理'}</span><span><i className="recorded" />已记录</span><span><i className="empty" />无需求</span></>}</div>
+            <p className="field-map-help">{sharedRequests ? '点摊位查看共享购买需求 · 本机演练与共享需求分开记录' : activity && !state.requests.length ? '点摊位添加一项本机演练需求' : '拖动浏览地图 · 左右滑动底栏切换视图'}</p>
           </section><section className="field-task-section" hidden={tab !== 'tasks'}>
             <label className="field-search"><Search size={18} /><input aria-label="搜索摊位或商品" placeholder="搜索摊位或商品" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <div className="field-filters" aria-label="筛选需求">{([['all', '全部'], ['pending', '待记录'], ['recorded', '已记录']] as const).map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
+            {sharedRequests && <section className="field-shared-task-section" aria-label="共享需求待办"><div className="field-section-heading"><h2>共享购买需求</h2><p>云端清单只读查看，在线领取和购买同步尚未开放。</p></div>
+              <div className="field-task-list">{visibleSharedBooths.map(([code, rows]) => <button key={code} className={`field-task-card ${rows.some(row => row.resultStatus === 'not_recorded') ? 'pending' : 'recorded'}`} onClick={event => openBooth(code, event.currentTarget)}>
+                <div><strong>{code}</strong><span>共享 · 只读</span></div><h2>{rows.map(row => row.itemName).join(' / ')}</h2><p>{rows.length} 项需求 · {new Set(rows.map(row => row.customerRef)).size} 位客户<ChevronRight size={18} /></p>
+              </button>)}</div>
+              {sharedRequests.status === 'ready' && !visibleSharedBooths.length && <p className="field-shared-empty">没有符合当前条件的共享需求。</p>}
+              {sharedRequests.status !== 'ready' && <p className="field-shared-empty">{sharedRequests.status === 'loading' ? '正在读取共享需求…' : '共享需求暂不可读，请使用上方刷新按钮重试。'}</p>}
+            </section>}
+            {sharedRequests && state.requests.length > 0 && <div className="field-section-heading"><h2>本机演练待办</h2><p>此设备的测试记录，不会更改共享清单。</p></div>}
             <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 原需 ${Number.isSafeInteger(booth.quantity) ? `${booth.quantity} 件` : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
-            {!booths.some(booth => booth.requests.length) && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
+            {!booths.some(booth => booth.requests.length) && !sharedRequests && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
           </section>
           <section className="field-differences" hidden={tab !== 'differences'}>
-            <div className="field-section-heading"><h2>原需求与现场结果</h2><p>未记录的需求会保留在这里。</p></div>
+            <div className="field-section-heading"><h2>{sharedRequests && '本机演练 · '}原需求与现场结果</h2><p>{sharedRequests ? '此处仅对照本机演练结果，共享需求请在地图或待办中查看。' : '未记录的需求会保留在这里。'}</p></div>
             {state.requests.map(row => {
               const meta = fixture?.hall.requestsById.get(row.id);
               const unit = meta?.unitLabel ?? '件';
@@ -327,12 +375,20 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
       <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
     {boothCode !== null && <Sheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
+      {sharedRequests && <section className="field-shared-booth" aria-label="此摊位的共享购买需求">
+        <h3>共享购买需求{sharedRequests.status === 'ready' ? ` · ${selectedSharedRows.length} 项` : ''}<small>只读</small></h3>
+        {sharedRequests.status === 'ready' ? selectedSharedRows.length ? <SharedDemandTasks rows={selectedSharedRows} /> : <p>这个摊位暂无共享购买需求。</p>
+          : <p role={sharedRequests.status === 'error' ? 'alert' : 'status'}>{sharedRequests.status === 'loading' ? '正在读取共享购买需求…' : `共享购买需求暂不可读：${sharedRequests.error}`}</p>}
+        {sharedRequests.status !== 'loading' && <button type="button" className="text-button" onClick={sharedRequests.onRefresh}>刷新共享需求</button>}
+        <p className="field-shared-boundary">在线领取和购买同步尚未开放；下面的本机演练不会更改这些共享需求。</p>
+      </section>}
       {boothMeta && (boothMeta.images.length > 0 || boothMeta.url) && <details className="field-fixture-booth">
         <summary>摊位资料</summary>
         <FixtureImages images={boothMeta.images} label="摊位图片" />
         {boothMeta.url && <a href={boothMeta.url} target="_blank" rel="noreferrer">摊位信息示例链接 ↗</a>}
       </details>}
       {selectedBooth?.requests.length ? <>
+        {sharedRequests && <h3 className="field-local-heading">本机演练</h3>}
         {selectedBooth.requests.length > 1 && <div className="field-request-switch" aria-label="摊位内需求">{selectedBooth.requests.map(row => {
           const meta = fixture?.hall.requestsById.get(row.id);
           return <button key={row.id} aria-pressed={row.id === request?.id} onClick={() => setRequestId(row.id)} disabled={busy}>
@@ -361,10 +417,11 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
           </form>}
           <div className="field-feedback" aria-live="polite">{error && <p className="field-error" role="alert">{error}</p>}{message && <p className="field-success" role="status"><CheckCircle2 size={17} />{message}</p>}</div>
         </div>}
-      </> : <div className="field-empty"><MapPin size={26} /><h3>这个摊位暂无购买需求</h3>{activity && !fixture && selectedBooth ? <>
+      </> : <div className="field-empty"><MapPin size={26} /><h3>{sharedRequests ? '此摊位暂无本机演练需求' : '这个摊位暂无购买需求'}</h3>{activity && !fixture && selectedBooth ? <>
         <p>添加一项演练需求，试走领取、录入与对照。演练记录仅保存在此设备。</p>
-        <button type="button" className="field-primary field-add-rehearsal" disabled={busy} onClick={addRehearsal}>
-          <Plus size={18} />{busy ? '正在添加…' : '添加演练需求'}
+        {localLoadError && <p className="field-error" role="alert">{localLoadError}</p>}
+        <button type="button" className="field-primary field-add-rehearsal" disabled={busy || !localReady} onClick={addRehearsal}>
+          <Plus size={18} />{busy ? '正在添加…' : !localReady ? localLoadError ? '本机演练不可用' : '正在读取本机演练…' : '添加演练需求'}
         </button>
         {error && <p className="field-error" role="alert">{error}</p>}
       </> : <p>可在工作台导入清单，再回到地图查看。</p>}</div>}

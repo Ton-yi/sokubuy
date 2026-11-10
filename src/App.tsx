@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowRight, ArrowUpRight, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, Database, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
 import RuleLab from './components/RuleLab.tsx';
 import ImportLab from './components/ImportLab.tsx';
@@ -38,7 +39,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.27</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.28</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -66,19 +67,23 @@ function pageFromHash(): Page {
   return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';
 }
 
-export default function App(){
+export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
   const [page, setPage] = useState<Page>(pageFromHash);
   const [fieldLocation, setFieldLocation] = useState(() => eventFieldLocation(window.location.hash));
   const [lastFieldMap, setLastFieldMap] = useState(fieldLocation);
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
+  const [navigationError, setNavigationError] = useState('');
+  const workspaceMode = useRef<Page>(page === 'maps' || page === 'map-editor' ? page : 'environment');
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();
       if (mapDraftLocked && next !== page && !((page === 'environment' || page === 'maps') && next === 'map-editor')) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search + `#${page}`);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search + (page === 'field' && fieldLocation ? eventFieldHash(fieldLocation) : `#${page}`));
+        setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。');
         return;
       }
+      setNavigationError('');
       const location = eventFieldLocation(window.location.hash);
       setFieldLocation(location);
       if (location) setLastFieldMap(location);
@@ -87,14 +92,17 @@ export default function App(){
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [mapDraftLocked, page]);
+  }, [mapDraftLocked, page, fieldLocation]);
   function navigate(next: Page, ref?: string) {
-    if (mapDraftLocked && next !== page) return;
+    if (mapDraftLocked && next !== page) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
+    setNavigationError('');
     setSelectedRef(ref);
     window.location.hash = next;
   }
   function openEventField(location: EventMapLocation) {
-    if (!mapDraftLocked) window.location.hash = eventFieldHash(location);
+    if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
+    setNavigationError('');
+    window.location.hash = eventFieldHash(location);
   }
   function openMapWorkspace(open: boolean) {
     const next = open ? 'map-editor' : 'maps';
@@ -109,13 +117,6 @@ export default function App(){
     setLastFieldMap(location);
     window.scrollTo({ top: 0 });
   }
-  if (page === 'fixture') return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
-    <FixtureFieldPage onBack={() => navigate('import')} />
-  </Suspense>;
-  if (page === 'field') return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
-    {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} location={fieldLocation} onMapChange={switchEventField} onBack={() => navigate('environment')} />
-      : <FieldPage onBack={() => navigate('overview')} />}
-  </Suspense>;
   function frame(content: ReactNode) {
     return <div className="app-shell">
       <aside className="sidebar">
@@ -132,7 +133,7 @@ export default function App(){
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.27</div>
+          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.28</div>
           <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>
@@ -142,6 +143,7 @@ export default function App(){
           <span className="top-status"><span /> 独立开发项目</span>
         </header>
         <div className="main-content">
+          {navigationError && <p className="environment-error" role="alert">{navigationError}</p>}
           {content}
           <footer><span>StallRun / スタラン</span><span>架构基线 · 2026.11.03</span></footer>
         </div>
@@ -149,12 +151,30 @@ export default function App(){
     </div>;
   }
 
-  if (page === 'environment' || page === 'maps' || page === 'map-editor') return <EnvironmentPage renderWorkspace={frame} onDemo={() => navigate('field')}
-    onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={page !== 'environment'}
-    onMapWorkspaceChange={openMapWorkspace} />;
-  if (page === 'overview') return frame(<Overview navigate={navigate} />);
-  if (page === 'model') return frame(<ModelPage />);
-  if (page === 'import') return frame(<ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />);
-  if (page === 'lab') return frame(<RuleLab selectedRef={selectedRef} />);
-  return frame(<RoadmapPage />);
+  const workspaceVisible = page === 'environment' || page === 'maps' || page === 'map-editor';
+  if (workspaceVisible) workspaceMode.current = page;
+  // Keep account input in memory while visiting an authorized activity map. This
+  // does not preserve a session or bypass the field page's own authorization.
+  const retainWorkspace = workspaceVisible || (page === 'field' && Boolean(fieldLocation));
+  let content: ReactNode;
+  if (page === 'fixture') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
+    <FixtureFieldPage onBack={() => navigate('import')} />
+  </Suspense>;
+  else if (page === 'field') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
+    {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => navigate('environment')} />
+      : <FieldPage onBack={() => navigate('overview')} />}
+  </Suspense>;
+  else if (page === 'overview') content = frame(<Overview navigate={navigate} />);
+  else if (page === 'model') content = frame(<ModelPage />);
+  else if (page === 'import') content = frame(<ImportLab openTasks={ref => navigate('lab', ref)} openFixture={() => navigate('fixture')} />);
+  else if (page === 'lab') content = frame(<RuleLab selectedRef={selectedRef} />);
+  else content = frame(<RoadmapPage />);
+  return <>
+    {retainWorkspace && <div hidden={!workspaceVisible} inert={!workspaceVisible}>
+      <EnvironmentPage client={workspaceClient} renderWorkspace={frame} onDemo={() => navigate('field')}
+        onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={workspaceMode.current !== 'environment'}
+        onMapWorkspaceChange={openMapWorkspace} />
+    </div>}
+    {!workspaceVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
+  </>;
 }

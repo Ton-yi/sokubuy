@@ -13,6 +13,8 @@ export type AccessSettingsInput = { teamId: string; eventId: string | null; expe
 export type JoinPassphraseInput = { kind: 'team' | 'event'; passphrase: string; displayName: string; operationId: string };
 export type JoinedAccess = WorkspaceSelection & { ok: true; teamName: string; eventName: string | null; membershipKind: 'member' | 'event_guest'; duplicate: boolean };
 export type JoinAccessResult = JoinedAccess | { ok: false; reason: 'unavailable' | 'rate_limited'; retryAfterSeconds?: number };
+export type AccessSettingsDraft = { settings: AccessSettings; enabled: boolean; privacy: OutsiderPrivacy; passphrase: string;
+  attempt?: { key: string; id: string } };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const controls = /[\u0000-\u001f\u007f-\u009f]/u;
@@ -32,11 +34,36 @@ function requireId(...values: string[]): void { if (!values.every(isId)) throw n
 /** Same normalization as the server; secrets stay in the current form and are never persisted locally. */
 export function normalizeAccessPassphrase(value: string): string {
   const normalized = value.normalize('NFKC').trim();
-  if ([...normalized].length < 12 || [...normalized].length > 64 || new TextEncoder().encode(normalized).length > 128 || controls.test(normalized)) {
-    throw new Error('合言葉需为 12–64 个字符，日文等多字节文字合计不超过 128 字节，且不能包含换行或控制字符。');
+  const bytes = new TextEncoder().encode(normalized).length;
+  if (bytes < 6 || [...normalized].length > 64 || bytes > 128 || controls.test(normalized)) {
+    throw new Error('合言葉至少需 6 字节，最多 64 个字符且不超过 128 字节，不能包含换行或控制字符。');
   }
   return normalized;
 }
+
+/** Per-mounted-account memory only. Never serializes drafts to browser storage. */
+export function createAccessSettingsDraftCache() {
+  let owner: string | undefined;
+  const drafts = new Map<string, AccessSettingsDraft>();
+  function scope(userId: string, teamId?: string, eventId?: string | null): string {
+    requireId(userId, ...(teamId ? [teamId] : []), ...(eventId ? [eventId] : []));
+    if (owner !== userId) { drafts.clear(); owner = userId; }
+    return `${teamId ?? ''}:${eventId ?? 'team'}`;
+  }
+  return {
+    read(userId: string, teamId: string, eventId: string | null): AccessSettingsDraft | undefined {
+      const value = drafts.get(scope(userId, teamId, eventId));
+      return value ? structuredClone(value) : undefined;
+    },
+    write(userId: string, value: AccessSettingsDraft): void {
+      drafts.set(scope(userId, value.settings.teamId, value.settings.eventId), structuredClone(value));
+    },
+    remove(userId: string, teamId: string, eventId: string | null): void { drafts.delete(scope(userId, teamId, eventId)); },
+    hasDrafts(userId: string): boolean { scope(userId); return drafts.size > 0; },
+    clear(): void { drafts.clear(); owner = undefined; },
+  };
+}
+export type AccessSettingsDraftCache = ReturnType<typeof createAccessSettingsDraftCache>;
 export function normalizeAccessDisplayName(value: string): string {
   const normalized = value.normalize('NFKC').trim();
   if (!normalized || [...normalized].length > 80 || controls.test(normalized)) throw new Error('请填写 1–80 个字符的显示名。');
@@ -60,6 +87,7 @@ async function rpc(client: SupabaseClient, userId: string, name: string, paramet
   if (error?.code === '42501') throw new Error('当前账号无权修改这些加入设置，请刷新权限。');
   if (error?.code === '40001') throw new Error('加入设置已被其他页面修改，请重新读取后再保存。');
   if (error?.code === '22023') throw new Error('请核对合言葉、显示名及隐私设置后重试。');
+  if (error?.code === '23505' && name === 'save_access_settings') throw new Error('该合言葉已被其他团队或活动占用，请换一个。');
   if (error) throw new Error('操作结果尚未确认，请保留当前输入重试。');
   return data;
 }

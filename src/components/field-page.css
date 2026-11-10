@@ -45,3 +45,16 @@
 .field-fixture-images a { flex: 0 0 auto; border: 1px solid var(--field-line); border-radius: 8px; overflow: hidden; }
 .field-fixture-images img { display: block; width: 126px; height: 84px; object-fit: contain; background: #f5f8f1; }
 .field-request-switch button small { display: block; margin-bottom: 3px; font-size: 11px; font-weight: 650; }
+.field-shared-status { display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;margin:10px 0;background:#eef4e9;border:1px solid var(--field-line);border-radius:10px;color:var(--field-ink);font-size:12px; }
+.field-shared-status button,.field-shared-booth>.text-button { min-height:36px;font-size:12px; }
+.field-shared-task-section { margin-bottom:20px; }
+.field-shared-empty { padding:12px 0;color:var(--field-muted);font-size:12px; }
+.field-shared-booth { padding:8px 0 16px;margin-bottom:14px;border-bottom:1px solid var(--field-line); }
+.field-shared-booth>h3 { display:flex;align-items:center;gap:8px;font-size:15px; }
+.field-shared-booth>h3 small { padding:3px 6px;background:#eef4e9;border-radius:5px;font-size:10px;font-weight:500; }
+.field-shared-booth>p { margin:10px 0;font-size:12px;color:var(--field-muted); }
+.field-shared-booth .field-shared-boundary { font-size:11px;line-height:1.7; }
+.field-local-heading { margin:14px 0;font-size:15px; }
+.field-booth-unknown :is(rect,polygon) { fill:#e0e5ed; }
+.field-booth-unknown text { fill:#68778c; }
+.field-map-legend .unknown { background:#a5b1c2; }
