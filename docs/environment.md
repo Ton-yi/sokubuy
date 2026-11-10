@@ -1,6 +1,6 @@
 # StallRun 环境接入与开发顺序
 
-应用实现版本 0.1.26，数据库以独立兼容增量演进。文档核对日期为 2026-11-10，日本时间。本轮迁移、核验和最终部署结果见 [交付状态](implementation-status.md)。
+本文随 v0.1.31 工程维护核对，日期为 2026-11-10（日本时间）。数据库以兼容增量演进；当前已部署版本、迁移与实际验证以 [交付状态](implementation-status.md) 为准。新会话准备源码和开发环境请先读 [云端开发与接续](cloud-development.md)。下文标注日期的验证是历史证据，不代表本次已重新完成真实账号或双设备验收。
 
 「地图与模板」`#maps` 已实现团队会场／展厅目录、共享模板及活动地图配置。所有有效团队成员可读写团队模板与目录，作者仅用于审计；活动配置按服务端活动能力读取和修改。统一能力入口已接入，细分权限界面后置。私有图片共享读取兼容原作者路径；个人绘制预设仍按账号隔离。
 ## 公开试用与 Google 登录
@@ -15,7 +15,7 @@ StallRun 的 Google Web OAuth 客户端配置如下。
 | 授权 JavaScript 来源 | `https://s.bbeday.cc` |
 | 授权重定向 URI | `https://muatxhjhpynhkpogkbog.supabase.co/auth/v1/callback` |
 
-将 Client ID 与 Client Secret 直接保存在 [Supabase 的 StallRun Google 提供方设置](https://supabase.com/dashboard/project/muatxhjhpynhkpogkbog/auth/providers?provider=Google)。2026-11-05 检查时提供方仍待启用，现有邮箱账户可登录。默认邮箱发信服务只支持项目团队的地址，外部用户测试优先启用 Google。配置步骤参考 [Supabase Google 登录](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) 和 [SMTP 说明](https://supabase.com/docs/guides/auth/auth-smtp)。
+将 Client ID 与 Client Secret 直接保存在 [Supabase 的 StallRun Google 提供方设置](https://supabase.com/dashboard/project/muatxhjhpynhkpogkbog/auth/providers?provider=Google)。2026-11-10 重新读取公开 Auth settings：Google 与邮箱提供方均已启用，注册开放，邮箱确认仍开启。这仅验证提供方配置与读取连通性，真实 Google 授权回跳、注册邮件送达和双设备登录仍须单独验收。配置步骤参考 [Supabase Google 登录](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) 和 [SMTP 说明](https://supabase.com/docs/guides/auth/auth-smtp)。
 
 手机通过 Safari 或 Chrome 添加到主屏幕，从 StallRun 图标启动。manifest 使用 standalone 模式，Service Worker 仅提供断网提示。活动和账号操作使用实时网络请求。
 
@@ -23,18 +23,18 @@ StallRun 的 Google Web OAuth 客户端配置如下。
 
 前端使用 Node 24、React、TypeScript 与 Vite。依赖均锁定版本，Supabase 浏览器客户端为 2.118.0。本机需求和购买演练使用 IndexedDB，领域测试使用 Node，数据库检查使用 PGlite。
 
-「账号与环境」页提供配置检查、邮箱密码登录与注册、会话恢复、退出及受 RLS 控制的团队／活动选择和本人角色。staging 的公开 URL 和 publishable key 已在构建配置中绑定。既有团队引导的真实 PostgreSQL 创建、幂等、RLS 和撤销已验证；邮箱回调配置已保存并重新加载确认。已有团队创建活动已接入；本轮继续增加活动成员协作，迁移、部署和验证单独记录；注册邮件、确认跳转和真实账号会话仍待端到端验收。
+「账号与环境」页提供配置检查、邮箱密码登录与注册、会话恢复、退出及受 RLS 控制的团队／活动选择和本人角色。staging 的公开 URL 和 publishable key 已在构建配置中绑定。既有团队引导的真实 PostgreSQL 创建、幂等、RLS 和撤销已验证；邮箱回调配置已保存并重新加载确认。已有团队创建活动与活动成员协作已接入；迁移、部署和验证单独记录；注册邮件、确认跳转和真实账号会话仍待端到端验收。
 
 | 环境 | 当前用途 | 数据位置 | 接入状态 |
 | --- | --- | --- | --- |
 | 本机演练 | 确认地图、清单和购买流程 | 当前浏览器 IndexedDB | 可用 |
-| staging | 独立开发与小规模友测 | stallrun-staging，东京，PostgreSQL 17.11 | ACTIVE_HEALTHY；18 张业务表全部启用 RLS，团队创建 RPC 和邮箱回调已配置 |
+| staging | 独立开发与小规模友测 | stallrun-staging，东京 | 团队、活动、共享地图、私有底图、清单与合言葉已接入；当前健康、版本和迁移以实际查询及交付状态为准 |
 | production | 真实活动 | 后续独立项目 | staging 核验后建立 |
 
 ## staging 配置与待验收项
 
 1. 项目已在用户现有组织 Tongyi butsuryuu 创建，项目引用 muatxhjhpynhkpogkbog。区域为东京，PostgreSQL 17.11。Sites 站点当前接入这个 staging。
-2. v0.1.3 的数据库基线与 `database/bootstrap.sql` 已部署。真实实例运行 `database/verify-bootstrap.sql`，验证权限与原子创建后回滚全部临时数据。当前 `database/schema.sql` 还包含后续可空购买价格的目标设计，不能重新运行到已有实例；活动创建使用独立 `database/workspace.sql`，本轮成员协作使用独立 `database/members.sql` 增量，兼容现有库且不改变远端购买价格语义。迁移和安全 advisors 最终结果以本轮交付状态记录。
+2. v0.1.3 的数据库基线与 `database/bootstrap.sql` 已部署，早期托管事务验证的临时数据均回滚。后续工作区、成员、地图、团队资产、合言葉等使用独立兼容增量。不要在已有实例重跑 `database/schema.sql`；本地基线不证明远端已有相同购买价格语义。待补价兼容的实际迁移和验证结果以本轮交付状态为准。
 3. Supabase 回调允许列表包含原站点和 `https://s.bbeday.cc/`，详见 [域名配置](domain-setup.md)。真实 Google 授权、注册邮件和确认跳转待友测验收。
 4. .env.staging 保存可公开的项目 URL、publishable key 和 staging 环境名，开发与构建命令默认读取。可用被 Git 忽略的 .env.local 做本机覆盖。Vite 会在构建时编译公开配置，修改后需要重新构建并发布。
 5. 用两个测试账号完成注册、确认邮箱、登录、刷新恢复、退出与跨团队读取验证。会话按项目与环境分别存储。本机演练中的示例记录继续只供本机演练。
@@ -45,9 +45,9 @@ StallRun 的 Google Web OAuth 客户端配置如下。
 
 公开站点提供登录与本机演练。团队和活动数据须由已登录账号按成员权限访问。活动邀请由邀请者手动复制分享，受邀者登录后确认加入。
 
-### 已部署迁移
+### 早期迁移记录（历史）
 
-2026-11-05 已核对以下托管迁移；工作区增量的回滚核验结果见 [交付状态](implementation-status.md)：
+以下是 2026-11-05 核对的早期托管迁移，并非当前完整清单。之后地图、团队资产、合言葉等迁移及本轮兼容工作见 `supabase/migrations/` 与 [交付状态](implementation-status.md)；操作前仍须读取远端实际迁移记录。
 
 | 版本 | 名称 |
 | --- | --- |
@@ -60,9 +60,9 @@ StallRun 的 Google Web OAuth 客户端配置如下。
 
 ## 下一步开发切片
 
-按 [开发执行计划](development-plan.md) 执行。M1 本轮推进活动名册、单次邀请与接受、活动角色变更、撤销与明确恢复。随后收尾真实账号／双设备流程与团队权限管理；M1 尚未整体验收完成。邀请链接由邀请者手动分享，自动邀请邮件后置。
+按 [开发执行计划](development-plan.md) 执行。团队／活动、成员管理、地图资产、活动配置与共享清单已实现；真实账号／双设备的完整验收仍需完成。下一阶段结合实际跑摊设计推进在线领取、购买、更正与及时协作，不能把本机演练当作已接通线上写入。邀请链接由邀请者手动分享，自动邀请邮件后置。
 
-主屏幕安装提前交付。后续顺序为 M2 活动地图快照与需求云导入 → M3 在线任务、购买记录和差异／草稿 → M4 弱网恢复 → M5 最终结算、更正、导出与小规模试用。完整地图编辑器不作为首条协作流程的前置条件。
+主屏幕安装与 M2 地图快照、v2 需求云导入已交付。后续为 M3 在线任务、购买记录和差异／草稿 → M4 弱网恢复 → M5 最终结算、更正、导出与小规模试用；具体完成边界以交付状态为准。
 
 浏览器通过 RLS 读取团队、活动及本人成员角色，通过 `create_team_and_event` 创建自己的团队与首场活动。既有 `create_team_event` 用于已有团队新增活动，不能由普通成员创建或自行提升权限。团队／活动、成员、地图资产和发布命令均通过受控 RPC 执行，业务表没有向浏览器开放关键写权限。任务领取与购买命令仍待实现，实时提示在基本在线闭环验收后接入。
 
@@ -94,7 +94,7 @@ Supabase RPC 为 `create_team_event`，参数为 `p_operation_id`（UUID）、`p
 | --- | --- |
 | `get_event_members` | 验证团队／活动当前访问权限，读取安全名册与本人可用的管理权限 |
 | `create_event_invitation` | 有效管理者创建 runner／viewer 单次邀请；有效期由服务端固定为 24 小时 |
-| `accept_event_invitation` | 永久登录账号明确接受；原子建立所需的团队 member 与活动角色，保留已有团队角色和显示名 |
+| `accept_event_invitation` | 永久登录账号明确接受；新外来者以仅活动 `event_guest` 加入，不因此取得正式团队成员权限，保留已有有效团队角色和显示名 |
 | `revoke_event_invitation` | 管理者撤销待接受邀请；旧链接不能继续加入 |
 | `update_event_member` | 核对期望角色／状态，按当前权限调整活动角色、撤销或明确恢复；原操作幂等重试 |
 
@@ -104,7 +104,7 @@ Supabase RPC 为 `create_team_event`，参数为 `p_operation_id`（UUID）、`p
 
 活动 lead 只管理 runner／viewer；团队 owner／admin 还可管理活动 lead，保护最后一位有效活动 lead，禁止本人通过此入口变更权限。角色与状态采用期望值核对，避免旧页面覆盖新结果；响应未知时保留按项目、账号分区的原操作与输入核对。团队角色／拥有权管理及最后团队 owner 保护不属于此活动接口，留到后续独立切片。
 
-本轮 SQL 为 `database/members.sql`，迁移编号、实际核验和发布结果见 [交付状态](implementation-status.md)。不在已有库重跑 `schema.sql`，也不据本轮成员功能推断远端购买已经支持可空价。真实邮件、Auth 与两个设备的完整邀请 UI 验收单独记录。
+成员协作早期切片 SQL 为 `database/members.sql`，迁移编号、实际核验和发布结果见 [交付状态](implementation-status.md)。不在已有库重跑 `schema.sql`，也不据该历史成员切片推断远端购买价格语义；当前可空价兼容结果见 v0.1.31 交付记录。真实邮件、Auth 与两个设备的完整邀请 UI 验收单独记录。
 
 ## 执行命令
 

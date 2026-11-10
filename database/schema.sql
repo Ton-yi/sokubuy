@@ -1,5 +1,6 @@
 -- StallRun design baseline, PostgreSQL 17 target. NOT a Supabase CLI migration.
--- LOCAL v0.1.5 differs from deployed v0.1.3 staging: nullable actual prices.
+-- Nullable actual prices require the optional_purchase_prices incremental upgrade on older databases.
+-- Hosted application/verification state is recorded in docs/implementation-status.md.
 -- Existing databases require a reviewed incremental migration, never this file.
 -- Apply once to a NEW, isolated database after review. Requires Supabase auth.users,
 -- auth.uid(), anon/authenticated/service_role roles. Test doubles live in tests only.
