@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { BookmarkPlus, Grid2X2, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Check, ChevronDown, Grid2X2, Trash2, X } from 'lucide-react';
 import { cellShapes } from '../domain/map-batch.ts';
+import { compareMapPrefixes, normalizeMapPrefix } from '../domain/map-order.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import { operationId } from '../lib/id.ts';
 import { deleteMapDrawPreset, loadMapDrawPresets, saveMapDrawPreset, validDrawPreset, type DrawPreset, type SavedDrawPreset } from '../lib/map-draw-presets.ts';
@@ -38,6 +39,37 @@ function readProfiles(): SavedPreset[] {
 
 export default function MapDrawPreset({ value, onChange, prefixes = [], client, userId, onOpenMatrix }: Props) {
   const listId = useId();
+  const prefixField = useRef<HTMLDivElement>(null);
+  const prefixInput = useRef<HTMLInputElement>(null);
+  const [prefixOpen, setPrefixOpen] = useState(false);
+  const [activePrefix, setActivePrefix] = useState(-1);
+  const prefixOptions = useMemo(() => [...new Set(prefixes.map(normalizeMapPrefix).filter(Boolean))].sort(compareMapPrefixes), [prefixes]);
+  const canonicalPrefix = normalizeMapPrefix(value.prefix);
+  useEffect(() => {
+    if (!prefixOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || !prefixField.current?.contains(event.target)) setPrefixOpen(false);
+    };
+    window.addEventListener('pointerdown', closeOutside);
+    return () => window.removeEventListener('pointerdown', closeOutside);
+  }, [prefixOpen]);
+  useEffect(() => {
+    if (activePrefix >= prefixOptions.length) setActivePrefix(prefixOptions.length - 1);
+  }, [activePrefix, prefixOptions.length]);
+  useEffect(() => {
+    if (prefixOpen && activePrefix >= 0) document.getElementById(`${listId}-option-${activePrefix}`)?.scrollIntoView({ block: 'nearest' });
+  }, [activePrefix, listId, prefixOpen]);
+
+  function showPrefixes() {
+    setPrefixOpen(true);
+    const index = prefixOptions.indexOf(canonicalPrefix);
+    setActivePrefix(index);
+  }
+  function choosePrefix(prefix: string) {
+    onChange({ ...value, prefix });
+    setPrefixOpen(false);
+    prefixInput.current?.focus({ preventScroll: true });
+  }
   const scope = useMemo(() => ({ client, userId, cloud: client !== undefined || userId !== undefined }), [client, userId]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
@@ -143,8 +175,45 @@ export default function MapDrawPreset({ value, onChange, prefixes = [], client, 
   return <div className="map-draw-preset">
     <header><strong>绘制摊位预设</strong><kbd>D</kbd></header>
     <p>首次点击选择绘制工具，再次点击添加一格；拖动画布可自定大小。</p>
-    <label>摊位编号前缀<input list={listId} aria-label="绘制编号前缀" value={value.prefix} maxLength={40} onChange={event => onChange({ ...value, prefix: event.currentTarget.value })} /></label>
-    <datalist id={listId}>{prefixes.map(prefix => <option key={prefix} value={prefix} />)}</datalist>
+    <div ref={prefixField} className="map-draw-prefix" data-map-ws-escape-local={prefixOpen ? '' : undefined}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPrefixOpen(false); }}>
+      <label htmlFor={`${listId}-input`}>摊位编号前缀</label>
+      <div className="map-draw-prefix-control">
+        <input id={`${listId}-input`} ref={prefixInput} role="combobox" aria-label="绘制编号前缀" aria-autocomplete="none"
+          aria-expanded={prefixOpen} aria-controls={`${listId}-options`} aria-activedescendant={prefixOpen && activePrefix >= 0 ? `${listId}-option-${activePrefix}` : undefined}
+          autoComplete="off" value={value.prefix} maxLength={40} onClick={showPrefixes}
+          onChange={event => { onChange({ ...value, prefix: event.currentTarget.value }); setActivePrefix(-1); }}
+          onKeyDown={event => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (!prefixOpen) {
+                showPrefixes();
+                if (event.key === 'ArrowUp') setActivePrefix(prefixOptions.length - 1);
+                else if (!prefixOptions.includes(canonicalPrefix) && prefixOptions.length) setActivePrefix(0);
+              }
+              else if (prefixOptions.length) setActivePrefix(index => event.key === 'ArrowDown'
+                ? (index + 1) % prefixOptions.length : index <= 0 ? prefixOptions.length - 1 : index - 1);
+            } else if (event.key === 'Enter' && prefixOpen && activePrefix >= 0 && prefixOptions[activePrefix]) {
+              event.preventDefault(); choosePrefix(prefixOptions[activePrefix]);
+            } else if (event.key === 'Escape' && prefixOpen) {
+              event.preventDefault(); event.stopPropagation(); setPrefixOpen(false);
+            } else if (event.key === 'Tab') setPrefixOpen(false);
+          }} />
+        <button type="button" className="map-draw-prefix-toggle" aria-label="显示全部摊位编号前缀" aria-expanded={prefixOpen}
+          aria-controls={`${listId}-options`} title="选择当前地图已有前缀，也可直接输入新前缀"
+          onPointerDown={event => event.preventDefault()} onClick={() => { if (prefixOpen) setPrefixOpen(false); else { showPrefixes(); prefixInput.current?.focus({ preventScroll: true }); } }}><ChevronDown size={14} /></button>
+      </div>
+      {prefixOpen && <div className="map-draw-prefix-popover">
+        <div id={`${listId}-options`} className="map-draw-prefix-options" role="listbox" aria-label="当前地图已有摊位编号前缀">
+          {prefixOptions.length ? prefixOptions.map((prefix, index) => <button key={prefix} id={`${listId}-option-${index}`} type="button" role="option"
+            tabIndex={-1} aria-selected={canonicalPrefix === prefix} data-active={index === activePrefix || undefined}
+            onPointerDown={event => event.preventDefault()} onPointerMove={() => setActivePrefix(index)} onClick={() => choosePrefix(prefix)}>
+            <span>{prefix}</span>{canonicalPrefix === prefix && <Check size={13} />}
+          </button>) : <p className="map-draw-prefix-empty">当前地图还没有编号前缀。</p>}
+        </div>
+        <small>可选择已有前缀，也可直接输入新前缀。</small>
+      </div>}
+    </div>
     <div className="map-draw-preset-shape"><span>格子类型</span><SplitTypePicker label="绘制格子类型" value={value.shape} onChange={shape => {
       if (shape) onChange({ ...value, shape });
     }} /></div>

@@ -19,3 +19,15 @@
 .map-draw-preset .map-draw-preset-matrix { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 34px; margin-top: 10px; padding: 7px 10px; border: 1px solid #d6e4d9; border-radius: 7px; background: #f3f8f2; color: #355b42; font-size: 12px; }
 .map-draw-preset-shape { display: grid; gap: 5px; color: var(--ws-muted); font-size: 11px; }
 .map-draw-preset-shape .split-type-options { max-width: 204px; }
+.map-draw-prefix { position: relative; display: grid; gap: 4px; }
+.map-draw-prefix-control { position: relative; }
+.map-draw-preset .map-draw-prefix-control > input { padding-right: 33px; }
+.map-draw-preset .map-draw-prefix-toggle { position: absolute; top: 1px; right: 1px; display: grid; place-items: center; width: 29px; height: 29px; min-height: 0; padding: 0; border: 0; border-left: 1px solid var(--ws-line); border-radius: 0 5px 5px 0; color: var(--ws-muted); background: #f8faf7; }
+.map-draw-preset .map-draw-prefix-toggle:hover { color: var(--ws-accent); background: var(--ws-hover); }
+.map-draw-prefix-popover { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; overflow: hidden; padding: 4px; border: 1px solid var(--ws-line); border-radius: 8px; background: #fff; box-shadow: 0 5px 16px #233b3026; }
+.map-draw-prefix-options { display: grid; max-height: 160px; gap: 2px; overflow: auto; overscroll-behavior: contain; }
+.map-draw-prefix-options > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 29px; padding: 5px 8px; border: 0; border-radius: 5px; color: var(--ws-ink); background: transparent; font-size: 12px; text-align: left; }
+.map-draw-prefix-options > button:hover, .map-draw-prefix-options > button[data-active="true"] { background: var(--ws-hover); }
+.map-draw-prefix-options > button[aria-selected="true"] { color: var(--ws-accent); background: var(--ws-selected); }
+.map-draw-prefix-popover > small { display: block; padding: 5px 7px 2px; border-top: 1px solid var(--ws-line); }
+.map-draw-preset .map-draw-prefix-empty { padding: 8px; }

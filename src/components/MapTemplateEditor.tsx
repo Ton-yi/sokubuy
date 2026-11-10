@@ -92,7 +92,7 @@ const nudgeDirection: Record<string, readonly [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
 
-function position(event: PointerEvent<SVGSVGElement>, canvas: CanvasSize, clampToCanvas = false): Point | null {
+function position(event: Pick<PointerEvent<SVGSVGElement>, 'currentTarget' | 'clientX' | 'clientY'>, canvas: CanvasSize, clampToCanvas = false): Point | null {
   const matrix = event.currentTarget.getScreenCTM();
   if (!matrix) return null;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
@@ -287,11 +287,40 @@ export default function MapTemplateEditor({
       setConfirmDelete(false); setError('');
     });
   }
-  function selectGroup(id: string) {
-    const group = groups.find(item => item.id === id); if (!group) return;
-    callGuard(() => { if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
+  function selectGroup(id: string, afterSelect?: () => void) {
+    callGuard(() => {
+      const group = latestValue.current.groups?.find(item => item.id === id); if (!group) return;
+      if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
       setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setSelectedGroupId(id); setContextGroupId(id); setMembersOpen(true); activatePanel('editor');
-      setSelection({ ids: group.cellIds, anchor: group.cellIds[0] }); rangeAnchor.current = null; setError(''); });
+      setSelection({ ids: group.cellIds, anchor: group.cellIds[0] }); rangeAnchor.current = null; setError(''); afterSelect?.(); });
+  }
+  function beginGroupLabelGesture(event: PointerEvent<HTMLButtonElement>, id: string) {
+    event.stopPropagation();
+    if (disabled || event.button !== 0 || !event.isPrimary || gesture.current || panGesture.current) return;
+    const svg = canvasRef.current;
+    if (!svg) return;
+    const start = position({ currentTarget: svg, clientX: event.clientX, clientY: event.clientY }, canvas, true);
+    if (!start) return;
+    event.preventDefault();
+    const pointerId = event.pointerId, screenStart = { x: event.clientX, y: event.clientY };
+    if (workspace && spaceHeld && (pointer || tool === 'pan')) {
+      const matrix = svg.getScreenCTM(); if (!matrix) return;
+      panGesture.current = { pointerId, start: screenStart, camera: cameraPosition, scale: Math.hypot(matrix.a, matrix.b), spaceRequired: true };
+      setPanning(true); svg.focus({ preventScroll: true }); svg.setPointerCapture(pointerId);
+      return;
+    }
+    // A confirmation can defer selection beyond this pointer gesture. In that case select only.
+    let immediate = true;
+    selectGroup(id, () => {
+      if (!immediate) return;
+      const current = latestValue.current, group = current.groups?.find(item => item.id === id);
+      const bounds = group && mapGroupBounds(current.cells, group.cellIds);
+      if (!group || !bounds) return;
+      gesture.current = { pointerId, kind: 'move', start, screenStart, geometry: bounds, cells: current.cells, ids: group.cellIds };
+      suppressClick.current = false;
+      svg.focus({ preventScroll: true }); svg.setPointerCapture(pointerId);
+    });
+    immediate = false;
   }
   function updateSelection(ids: readonly string[], anchor = ids.at(-1), activateEditor = true) {
     setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]);
@@ -651,9 +680,9 @@ export default function MapTemplateEditor({
               <foreignObject width={180} height={18} pointerEvents="none">
                 <button type="button" className="map-editor-group-name" title={group.name}
                   aria-label={`选中分组 ${group.name}`} aria-pressed={selectedGroupId === group.id} disabled={disabled}
-                  onPointerDown={event => event.stopPropagation()}
+                  onPointerDown={event => beginGroupLabelGesture(event, group.id)}
                   onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); }}
-                  onClick={event => { event.stopPropagation(); if (!disabled) selectGroup(group.id); }}>{group.name}</button>
+                  onClick={event => { event.stopPropagation(); if (!disabled && event.detail === 0) selectGroup(group.id); }}>{group.name}</button>
               </foreignObject>
             </g>
           </g>;

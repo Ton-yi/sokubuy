@@ -1,6 +1,8 @@
 # StallRun 开发执行计划
 
-更新：2026-11-10（日本时间） · 应用 v0.1.24
+更新：2026-11-10（日本时间） · 应用 v0.1.25
+
+地图编辑器暂告一段落；下次从 [地图编辑器保留事项](map-editor-resume.md) 开始。当前先讨论 [会场与活动模板管理布局](map-management-layout-proposal.md)，确定后再实现。
 
 本文件记录各阶段的开发顺序和验收条件。架构约束见 [architecture.md](architecture.md)，阶段范围见 [roadmap.md](roadmap.md)，实际验证见 [implementation-status.md](implementation-status.md)。
 
