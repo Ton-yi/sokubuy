@@ -57,3 +57,26 @@
 .environment-event-form { padding: 16px; border-radius: 10px; background: #fafcf7; border: 1px solid #e5ebdf; }
 .environment-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 @media(max-width:640px) { .environment-workspace-picker select { font-size: 16px; } .environment-form-actions .primary { min-height: 44px; } }
+.environment-management-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+.environment-management-heading h1 { margin: 9px 0 8px; font-size: 29px; font-weight: 550; letter-spacing: -.03em; }
+.environment-management-heading p { margin: 0; color: var(--environment-muted); font-size: 12px; line-height: 1.7; }
+.environment-management-heading > a { flex: none; margin-top: 5px; }
+.environment-management-heading > a[aria-disabled="true"] { opacity: .5; cursor: default; }
+.environment-management-workspace { margin-bottom: 20px; padding: 16px 19px; border: 1px solid #dfe7db; border-radius: 12px; background: #fafcf8; }
+.environment-management-picker { grid-template-columns: minmax(170px, 1fr) minmax(190px, 1fr) auto; align-items: end; gap: 16px; margin: 0; }
+.environment-management-picker label { min-width: 0; color: var(--environment-muted); font-size: 11px; }
+.environment-management-picker select { min-height: 39px; margin-top: 6px; padding: 7px 10px; background: #fff; font-size: 12px; }
+.environment-management-refresh { min-height: 39px; justify-content: center; white-space: nowrap; }
+.environment-management-workspace > .environment-loading { padding: 4px 0; }
+@media (max-width: 900px) {
+  .environment-management-picker { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .environment-management-refresh { grid-column: 1 / -1; justify-self: end; min-height: 30px; }
+}
+@media (max-width: 560px) {
+  .environment-management-heading { gap: 10px; }
+  .environment-management-heading h1 { font-size: 25px; }
+  .environment-management-heading > a { font-size: 11px; }
+  .environment-management-workspace { padding: 13px; }
+  .environment-management-picker { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .environment-management-picker select { font-size: 16px; }
+}

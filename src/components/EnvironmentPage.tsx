@@ -41,11 +41,12 @@ function clearAuthReturn() {
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
-export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace, onMapWorkspaceChange }: {
+export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace, onMapWorkspaceChange, managementOnly = false }: {
   renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void;
   onEventField: (location: EventMapLocation) => void;
   lastFieldMap: EventMapLocation | null;
   mapWorkspace: boolean;
+  managementOnly?: boolean;
   onMapWorkspaceChange: (open: boolean) => void;
 }) {
   const [authReturn] = useState(readAuthReturn);
@@ -569,10 +570,37 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
       invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo} />;
   }
 
-  return renderWorkspace(<div className="environment-page">
-    {mapWorkspace && !loading && (!selectedTeam || (!canCreateEvent && selectedEvent?.role !== 'lead')) && <p className="environment-message" role="status">
-      请选择你有地图编辑权限的团队或活动。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回账号与环境</button>
+  return renderWorkspace(<div className={`environment-page${managementOnly ? ' environment-page--management' : ''}`}>
+    {mapWorkspace && !loading && !selectedTeam && <p className="environment-message" role="status">
+      请选择一个团队后进入地图编辑器。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回地图与模板</button>
     </p>}
+    {managementOnly && <>
+      <header className="environment-management-heading">
+        <div><span className="eyebrow">MAPS & TEMPLATES</span><h1>地图与模板</h1><p>团队共享会场和模板，活动使用独立地图草稿。</p></div>
+        <a href="#environment" className="text-button" aria-disabled={busy || undefined} onClick={event => { if (busy) event.preventDefault(); }}>账号与环境</a>
+      </header>
+      <section className="environment-management-workspace" aria-label="地图管理工作区">
+        {loading ? <p className="environment-loading" role="status">正在读取团队与活动…</p> : <>
+          <div className="environment-workspace-picker environment-management-picker">
+            <label>团队<select aria-label="选择团队" value={selection?.teamId ?? ''} disabled={busy || Boolean(readError)} onChange={event => chooseWorkspace(event.target.value ? { teamId: event.target.value, eventId: null } : null)}>
+              <option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {teamRoles[team.role]}</option>)}
+            </select></label>
+            <label>活动<select aria-label="选择活动" value={selectedEvent?.id ?? ''} disabled={busy || !selectedTeam || Boolean(readError)} onChange={event => selectedTeam && chooseWorkspace({ teamId: selectedTeam.id, eventId: event.target.value || null })}>
+              <option value="">{selectedTeam ? selectedEvents.length ? '选择活动（可选）' : '这个团队暂无可访问的活动' : '先选择团队'}</option>
+              {selectedEvents.map(activity => <option key={activity.id} value={activity.id}>{activity.name} · {eventLabels[activity.status] ?? activity.status}</option>)}
+            </select></label>
+            <button type="button" className="text-button environment-management-refresh" disabled={busy} onClick={() => setReload(value => value + 1)}><RefreshCw size={14} />刷新团队与活动</button>
+          </div>
+          {mapDraftLocked && <p className="environment-message" role="status">完成当前地图编辑并保存草稿后，可切换团队、活动或页面。</p>}
+          {!selectedTeam && !readError && <p className="environment-local-note" role="status">{teams.length ? '请先选择一个团队。需要建立团队时，请前往账号与环境。' : '当前账号暂无团队，请前往账号与环境创建团队或接受活动邀请。'}</p>}
+        </>}
+        {readError && <p className="environment-error" role="alert">{readError}</p>}
+        {error && <p className="environment-error" role="alert">{error}</p>}
+        {message && <p className="environment-message" role="status">{message}</p>}
+        {selectionMessage && <p className="environment-message" role="status">{selectionMessage}</p>}
+      </section>
+    </>}
+    {!managementOnly && <>
     <div className="page-heading">
       <span className="eyebrow">ACCOUNT & ENVIRONMENT</span>
       <h1>账号与环境</h1>
@@ -641,11 +669,12 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         </> : <div className="environment-empty"><Users size={28} /><h3>{client ? '登录后查看活动' : '活动将在云端独立保存'}</h3><p>团队成员关系决定可访问的活动及操作权限。</p></div>}
       </section>
     </div>
+    </>}
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
-      {canCreateEvent && <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
+      {!managementOnly && canCreateEvent && <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
         userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
         onReady={openCloudFixture} onBusyChange={onFixtureBusy} />}
-      {selectedEvent && <CloudDemandImport key={`demand:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client}
+      {!managementOnly && selectedEvent && <CloudDemandImport key={`demand:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client}
         teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
         canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
         onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
@@ -655,11 +684,11 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
         onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
         onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />
-      {selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
+      {!managementOnly && selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
         preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
         publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
-      {selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
+      {!managementOnly && selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     </>}
-    <p className="environment-local-note">活动工作区中的正式导入和共享待办保存在云端。规则演练和现场演练的购买记录保存在当前浏览器。</p>
+    {!managementOnly && <p className="environment-local-note">活动工作区中的正式导入和共享待办保存在云端。规则演练和现场演练的购买记录保存在当前浏览器。</p>}
   </div>);
 }

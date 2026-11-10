@@ -53,7 +53,11 @@ function clientFixture() {
             await state.onRpc?.(name);
             const data = name.startsWith('list_') ? [] : name === 'reserve_map_draft_publication' ? publication : {
               id: args.p_draft_id, revision: Number(args.p_expected_revision) + 1, file: args.p_file,
-              location: args.p_location, image_hash: args.p_image_hash, saved_at: '2026-11-09T06:00:00Z',
+              location: args.p_location, image_hash: args.p_image_hash, image_path: args.p_image_path, team_id: args.p_team_id, event_id: args.p_event_id,
+              created_by: userId, saved_by: userId, created_at: '2026-11-09T06:00:00Z', saved_at: '2026-11-09T06:00:00Z',
+              venue_id: (args.p_location as { venueId?: string } | null)?.venueId ?? null,
+              hall_id: (args.p_location as { hallId?: string } | null)?.hallId ?? null,
+              source_template_id: null, source_template_revision: null, source_applied_at: null,
             };
             return resolve({ data, error: null, count: Array.isArray(data) ? data.length : undefined });
           } catch (error) { return reject(error); }

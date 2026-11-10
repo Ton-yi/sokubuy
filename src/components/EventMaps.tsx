@@ -92,7 +92,7 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
       <EventMapSelector maps={maps.rows} selectedMapId={selected.id} onChange={setSelectedId} />
       <dl className="event-map-meta">
         <div><dt>地图</dt><dd>{selected.name}</dd></div>
-        <div><dt>来源模板版本</dt><dd>{selected.template ? `v${selected.template.version}` : '暂不可读'}</dd></div>
+        <div><dt>发布快照</dt><dd>{selected.template ? `v${selected.template.version}` : '暂不可读'}</dd></div>
       </dl>
       <div className="map-draft-actions">
         <button type="button" className="primary" disabled={disabled} onClick={() => onEventField({ teamId, eventId, mapId: selected.id })}>

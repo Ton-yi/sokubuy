@@ -6,3 +6,5 @@
 .template-venue-form input { display: block; width: 100%; margin-top: 6px; min-height: 44px; }
 .template-venue-picker .environment-error { margin-top: 0; }
 @media(max-width: 640px) { .template-venue-form input { font-size: 16px; } }
+.template-venue-note { margin: 0; color: #78867c; font-size: 11px; line-height: 1.6; }
+.template-venue-picker[aria-busy="true"] .template-venue-form { opacity: .8; }

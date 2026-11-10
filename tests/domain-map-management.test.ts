@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
+import type { CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { applyMapTemplateRevision, attachEventMapHall, decodeEventMapConfigurationRow, loadEventMapConfiguration,
+  loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
+
+const user = '10000000-0000-4000-8000-000000000001';
+const team = '10000000-0000-4000-8000-000000000002';
+const event = '10000000-0000-4000-8000-000000000003';
+const venue = '10000000-0000-4000-8000-000000000004';
+const hall = '10000000-0000-4000-8000-000000000005';
+const template = '10000000-0000-4000-8000-000000000006';
+const draft = '10000000-0000-4000-8000-000000000007';
+const operation = '10000000-0000-4000-8000-000000000008';
+const other = '20000000-0000-4000-8000-000000000001';
+const now = '2026-11-10T01:00:00.000Z';
+const scope: CloudMapScope = { userId: user, teamId: team, localScope: 'team:templates' };
+const activityScope: CloudMapScope = { ...scope, eventId: event, localScope: 'team:activity' };
+const metadata = { team_id: team, revision: 1, created_by: null, saved_by: null, created_at: now, updated_at: now };
+const venueRow = { ...metadata, id: venue, name: '東京ビッグサイト', address: null, description: null };
+const hallRow = { ...metadata, id: hall, venue_id: venue, name: '東１２３' };
+const capabilities = { canReadTemplates: true, canEditTemplates: true, canManageCatalogue: true,
+  canReadActivity: true, canEditActivity: false, canPublishActivity: false };
+
+function configuration(applied = false) {
+  return { team_id: team, event_id: event, venue_id: venue, venue_name: venueRow.name, hall_id: hall, hall_name: hallRow.name,
+    configuration_revision: applied ? 2 : 1, draft_id: applied ? draft : null, draft_revision: applied ? 1 : null, draft_name: applied ? '活动独立草稿' : null,
+    source_template_id: applied ? template : null, source_template_revision: applied ? 5 : null, source_template_name: applied ? '共享模板' : null,
+    source_applied_at: applied ? now : null, published_map_id: null, updated_at: now, updated_by: user,
+    draft: applied ? { id: draft, team_id: team, event_id: event, revision: 1, file: { format: MAP_TEMPLATE_FILE_FORMAT,
+      name: '活动独立草稿', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] },
+      location: { venueId: venue, venueName: venueRow.name, hallId: hall, hallName: hallRow.name },
+      venue_id: venue, hall_id: hall, image_hash: null, image_path: null, created_by: other, saved_by: user, created_at: now, saved_at: now,
+      source_template_id: template, source_template_revision: 5, source_applied_at: now } : null };
+}
+
+type Params = Record<string, unknown>;
+type Response = { data: unknown; error: { code?: string } | null; count?: number };
+function fixture(reply?: (name: string, args: Params) => Response | undefined) {
+  const state = { userId: user, token: 'owner-token', authCalls: 0, beforeAuth: undefined as ((call: number) => Promise<void> | void) | undefined,
+    beforeResponse: undefined as (() => Promise<void> | void) | undefined };
+  const calls: { name: string; args: Params; headers: Record<string, string> }[] = [];
+  function query(name: string, args: Params) {
+    const call = { name, args: structuredClone(args), headers: {} as Record<string, string> };
+    calls.push(call);
+    let first = 0, last = 499;
+    const builder = {
+      select: () => builder, eq: () => builder, order: () => builder, abortSignal: () => builder,
+      range(from: number, to: number) { first = from; last = to; return builder; },
+      setHeader(key: string, value: string) { call.headers[key.toLowerCase()] = value; return builder; },
+      async then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
+        try {
+          await state.beforeResponse?.();
+          const response = reply?.(name, call.args) ?? { data: name === 'venues' ? [venueRow] : name === 'list_map_halls' ? [hallRow] :
+            name === 'list_event_map_configuration' ? [configuration()] : name === 'get_map_asset_capabilities' ? capabilities :
+            name === 'attach_event_map_hall' ? configuration() : name === 'apply_event_map_template' ? configuration(true) :
+            name === 'save_map_venue' ? { ...venueRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name } :
+            { ...hallRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name }, error: null };
+          return resolve(Array.isArray(response.data) ? { ...response, count: response.count ?? response.data.length, data: response.data.slice(first, last + 1) } : response);
+        } catch (error) { return reject(error); }
+      },
+    };
+    return builder;
+  }
+  const client = {
+    auth: { async getSession() {
+      const session = { user: { id: state.userId, is_anonymous: false }, access_token: state.token };
+      await state.beforeAuth?.(++state.authCalls);
+      return { data: { session }, error: null };
+    } },
+    rpc: (name: string, args: Params) => query(name, args),
+    from: (name: string) => query(name, {}),
+  } as unknown as SupabaseClient;
+  return { client, state, calls };
+}
+
+test('cloud catalogue aggregates stable IDs and accepts null authors on migrated catalogue entries', async () => {
+  const { client, calls } = fixture();
+  const result = await loadMapCatalog(client, scope);
+  assert.equal(result.venues[0].id, venue);
+  assert.equal(result.venues[0].revision, 1);
+  assert.equal(result.halls[0].venue_id, venue);
+  assert.equal(result.halls[0].created_by, null);
+  assert.ok(calls.every(call => call.headers.authorization === 'Bearer owner-token'));
+  assert.equal(calls.find(call => call.name === 'list_map_halls')?.args.p_team_id, team);
+});
+
+test('hall listing rejects cross-team, cross-venue and duplicate directory rows', async () => {
+  for (const data of [[{ ...hallRow, team_id: other }], [{ ...hallRow, venue_id: other }], [hallRow, hallRow]]) {
+    const { client } = fixture(() => ({ data, error: null }));
+    await assert.rejects(loadMapHalls(client, scope, venue));
+  }
+  const { client } = fixture(name => name === 'venues' ? { data: [], error: null } : undefined);
+  await assert.rejects(loadMapCatalog(client, scope), /目录不一致/);
+});
+
+test('capabilities are a strict server boolean view rather than inferred membership privileges', async () => {
+  const { client, calls } = fixture();
+  assert.deepEqual(await loadMapAssetCapabilities(client, activityScope), capabilities);
+  assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event });
+  const malformed = fixture(() => ({ data: { ...capabilities, canEditActivity: 'true' }, error: null }));
+  await assert.rejects(loadMapAssetCapabilities(malformed.client, scope), /权限/);
+});
+
+test('hall create and rename send stable operation IDs and exact expected revisions', async () => {
+  const { client, calls } = fixture();
+  const input = { id: hall, venueId: venue, name: '  東４５６  ', expectedRevision: 0, operationId: operation };
+  const created = await saveMapHall(client, scope, input);
+  assert.equal(created.revision, 1);
+  assert.equal(created.name, '東４５６');
+  assert.deepEqual(calls[0].args, { p_team_id: team, p_venue_id: venue, p_hall_id: hall,
+    p_expected_revision: 0, p_name: '東４５６', p_operation_id: operation });
+  assert.equal((await saveMapHall(client, scope, { ...input, expectedRevision: 1 })).revision, 2);
+  const conflict = fixture(() => ({ data: null, error: { code: '40001' } }));
+  await assert.rejects(saveMapHall(conflict.client, scope, input), /其他页面更新/);
+});
+
+test('venue saving validates the response identity and expected version', async () => {
+  const input = { id: venue, name: venueRow.name, address: '', description: '', expectedRevision: 2, operationId: operation };
+  const { client, calls } = fixture();
+  assert.equal((await saveMapVenue(client, scope, input)).revision, 3);
+  assert.equal(calls[0].args.p_operation_id, operation);
+  assert.equal(calls[0].args.p_address, '');
+  for (const invalid of [{ ...venueRow, id: other, revision: 3 }, { ...venueRow, revision: 2 }]) {
+    const mismatch = fixture(() => ({ data: invalid, error: null }));
+    await assert.rejects(saveMapVenue(mismatch.client, scope, input), /版本无法核对/);
+  }
+});
+
+test('activity configuration decodes an independent draft with stable shared template provenance', async () => {
+  const { client } = fixture(name => name === 'list_event_map_configuration' ? { data: [configuration(true)], error: null } : undefined);
+  const [result] = await loadEventMapConfiguration(client, activityScope);
+  assert.equal(result.hall.id, hall);
+  assert.equal(result.venue.id, venue);
+  assert.equal(result.draft?.id, draft);
+  assert.notEqual(result.draft?.id, result.source?.templateId);
+  assert.equal(result.draft?.createdBy, other);
+  assert.equal(result.draft?.scope, activityScope.localScope);
+  assert.equal(result.source?.templateRevision, 5);
+  assert.equal(result.source?.templateName, '共享模板');
+  assert.equal(result.configurationRevision, 2);
+});
+
+test('configuration decoding rejects wrong scopes, inconsistent draft references and source versions', () => {
+  const applied = configuration(true);
+  for (const invalid of [{ ...applied, team_id: other }, { ...applied, event_id: other }, { ...applied, draft_id: other },
+    { ...applied, draft_revision: 2 }, { ...applied, source_template_revision: 6 }, { ...applied, source_applied_at: null }]) {
+    assert.throws(() => decodeEventMapConfigurationRow(invalid, activityScope));
+  }
+});
+
+test('activity attachment and template application preserve configuration revision guards', async () => {
+  const { client, calls } = fixture();
+  const attached = await attachEventMapHall(client, activityScope, { hallId: hall, operationId: operation });
+  assert.equal(attached.configurationRevision, 1);
+  assert.equal(attached.draft, undefined);
+  const applied = await applyMapTemplateRevision(client, activityScope, { hallId: hall, templateId: template,
+    templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation });
+  assert.equal(applied.draft?.id, draft);
+  assert.deepEqual(calls[1].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_template_id: template,
+    p_template_revision: 5, p_expected_configuration_revision: 1, p_operation_id: operation });
+});
+
+test('applying a template rejects published destinations, mismatched source revisions and stale configuration results', async () => {
+  const input = { hallId: hall, templateId: template, templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation };
+  for (const invalid of [{ ...configuration(true), published_map_id: other }, { ...configuration(true), configuration_revision: 4 },
+    { ...configuration(true), source_template_id: other }]) {
+    const { client } = fixture(() => ({ data: invalid, error: null }));
+    await assert.rejects(applyMapTemplateRevision(client, activityScope, input));
+  }
+});
+
+test('invalid input, missing event, wrong account and cancelled calls never dispatch management requests', async () => {
+  const { client, state, calls } = fixture();
+  await assert.rejects(saveMapHall(client, scope, { id: 'invalid', venueId: venue, name: '東', expectedRevision: 0, operationId: operation }));
+  await assert.rejects(saveMapVenue(client, scope, { id: venue, name: '', address: '', description: '', expectedRevision: 0, operationId: operation }));
+  await assert.rejects(loadEventMapConfiguration(client, scope));
+  await assert.rejects(applyMapTemplateRevision(client, activityScope, { hallId: hall, templateId: template, templateRevision: 0, expectedConfigurationRevision: 1, operationId: operation }));
+  state.userId = other;
+  await assert.rejects(loadMapAssetCapabilities(client, scope));
+  const controller = new AbortController(); controller.abort();
+  state.userId = user;
+  await assert.rejects(loadMapHalls(client, scope, undefined, controller.signal), { name: 'AbortError' });
+  assert.equal(calls.length, 0);
+});
+
+test('management discards results after account changes and pins the initiating bearer', async () => {
+  const { client, state, calls } = fixture();
+  state.beforeResponse = () => { state.userId = other; state.token = 'other-account-token'; };
+  await assert.rejects(attachEventMapHall(client, activityScope, { hallId: hall, operationId: operation }), /账号已变化/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers.authorization, 'Bearer owner-token');
+});
+
+test('management snapshots scope and command values before authentication awaits', async () => {
+  const { client, state, calls } = fixture();
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  state.beforeAuth = async call => { if (call === 1) { entered(); await gate; } };
+  const mutableScope = { ...scope };
+  const input = { id: hall, venueId: venue, name: '東１２３', expectedRevision: 0, operationId: operation };
+  const pending = saveMapHall(client, mutableScope, input);
+  await ready;
+  Object.assign(mutableScope, { teamId: other, userId: other });
+  Object.assign(input, { name: 'changed', id: other, expectedRevision: 99 });
+  release();
+  assert.equal((await pending).name, '東１２３');
+  assert.equal(calls[0].args.p_team_id, team);
+  assert.equal(calls[0].args.p_hall_id, hall);
+  assert.equal(calls[0].args.p_expected_revision, 0);
+});

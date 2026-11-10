@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { CloudMapDraftConflict, loadCloudMapDrafts, loadCloudMapDraftVersions, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { CloudMapDraftConflict, decodeCloudMapDraftRow, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import type { MapDraft } from '../src/lib/map-drafts.ts';
 
 const userId = '10000000-0000-4000-8000-000000000001';
@@ -19,17 +19,19 @@ const file: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: '地图'
 
 type Params = Record<string, unknown>;
 type Response = { data: unknown; error: { code?: string } | null; count?: number };
-function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined) {
+function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined, accountId = userId) {
   const rpcCalls: { name: string; args: Params; headers: Record<string, string> }[] = [];
   const uploads: { bucket: string; path: string; blob: Blob; options: Params }[] = [];
+  const downloads: string[] = [];
   const client = {
-    auth: { async getSession() { return { data: { session: { user: { id: userId, is_anonymous: false }, access_token: 'test-owner-bearer' } }, error: null }; } },
+    auth: { async getSession() { return { data: { session: { user: { id: accountId, is_anonymous: false }, access_token: 'test-owner-bearer' } }, error: null }; } },
     rpc(name: string, args: Params) {
       const headers: Record<string, string> = {};
       rpcCalls.push({ name, args, headers });
       const response = onRpc?.(name, args) ?? (name === 'reserve_map_draft_publication' ? { data: publicationId, error: null } : {
         data: { id: args.p_draft_id, revision: Number(args.p_expected_revision) + 1, file: args.p_file,
-          location: args.p_location, image_hash: args.p_image_hash, saved_at: savedAt }, error: null,
+          location: args.p_location, image_hash: args.p_image_hash, image_path: args.p_image_path,
+          ...metadata(args.p_event_id as string | null, args.p_location), saved_by: accountId, team_id: args.p_team_id, saved_at: savedAt }, error: null,
       });
       const query = Object.assign(Promise.resolve(response), {
         order: () => query, range: () => query, abortSignal: () => query,
@@ -43,14 +45,23 @@ function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined
         uploads.push({ bucket, path, blob, options: { ...options, headers: { ...headers, ...options.headers as Record<string, string> } } });
         return { data: { path }, error: null };
       },
+      async download(path: string) { downloads.push(path); return { data: null, error: { message: 'deliberate stop before image decode' } }; },
     }; return storage; } },
   } as unknown as SupabaseClient;
-  return { client, rpcCalls, uploads };
+  return { client, rpcCalls, uploads, downloads };
 }
 
-function row(revision: number, imageHash?: string) {
+function metadata(context: string | null = null, location?: unknown) {
+  const value = location as { venueId?: string; hallId?: string } | null;
+  return { team_id: teamId, event_id: context, created_by: userId, saved_by: userId, created_at: savedAt,
+    source_template_id: null, source_template_revision: null, source_applied_at: null,
+    venue_id: value?.venueId ?? null, hall_id: value?.hallId ?? null };
+}
+
+function row(revision: number, imageHash?: string, context: string | null = null) {
   return { id, revision, file: imageHash ? { ...file, background: { name: '底图.png', width: 30, height: 20, opacity: .5 } } : file,
-    location: null, image_hash: imageHash ?? null, saved_at: savedAt };
+    location: null, image_hash: imageHash ?? null, image_path: imageHash ? `${teamId}/${teamId}/${context ?? 'template'}/${imageHash}` : null,
+    ...metadata(context), saved_at: savedAt };
 }
 
 test('cloud draft save derives an exact replay ID from the snapshot, revision and scope', async () => {
@@ -81,8 +92,8 @@ test('content-addressed cloud images are uploaded once in the same draft scope a
   const sha256 = createHash('sha256').update('image bytes fixture').digest('hex');
   assert.equal(saved.imageHash, sha256);
   assert.deepEqual(uploads.map(upload => [upload.bucket, upload.path, upload.options.upsert]), [
-    ['stallrun-map-drafts', `${userId}/${teamId}/template/${sha256}`, false],
-    ['stallrun-map-drafts', `${userId}/${teamId}/${eventId}/${sha256}`, false],
+    ['stallrun-map-drafts', `${teamId}/${teamId}/template/${sha256}`, false],
+    ['stallrun-map-drafts', `${teamId}/${teamId}/${eventId}/${sha256}`, false],
   ]);
   assert.ok(rpcCalls.every(call => call.args.p_image_hash === sha256));
 });
@@ -102,8 +113,8 @@ test('cloud draft save and history preserve groups and include them in replay id
 });
 
 test('cloud versions and publication reservation keep the exact event and draft context', async () => {
-  const { client, rpcCalls } = fakeClient(name => name.startsWith('list_') ? {
-    data: name === 'list_map_drafts' ? [row(2, 'a'.repeat(64))] : [row(2), row(1)],
+  const { client, rpcCalls } = fakeClient((name, args) => name.startsWith('list_') ? {
+    data: name === 'list_map_drafts' ? [row(2, 'a'.repeat(64), args.p_event_id as string | null)] : [row(2, undefined, args.p_event_id as string | null), row(1, undefined, args.p_event_id as string | null)],
     count: name === 'list_map_drafts' ? 1 : 2, error: null,
   } : undefined);
   const activityScope = { ...scope, eventId };
@@ -130,4 +141,85 @@ test('legacy migration never overwrites an existing cloud draft and isolates per
   assert.deepEqual(result.failedIds, [third]);
   assert.deepEqual(rpcCalls.filter(call => call.name === 'save_map_draft').map(call => [call.args.p_draft_id, call.args.p_expected_revision]), [[second, 0], [third, 0]]);
   await assert.rejects(saveCloudMapDraft(client, scope, { id: third, revision: 1, file }), CloudMapDraftConflict);
+});
+
+test('shared drafts retain creator and exact template provenance while the editing account can differ', () => {
+  const value = { ...row(2, undefined, eventId), source_template_id: second, source_template_revision: 7,
+    source_applied_at: savedAt, saved_by: third };
+  const decoded = decodeCloudMapDraftRow(value, { ...scope, userId: third, eventId });
+  assert.equal(decoded.createdBy, userId);
+  assert.equal(decoded.savedBy, third);
+  assert.equal(decoded.teamId, teamId);
+  assert.equal(decoded.eventId, eventId);
+  assert.deepEqual(decoded.source, { templateId: second, templateRevision: 7, appliedAt: savedAt });
+});
+
+test('unregistered legacy location labels stay readable without pretending to be a cloud directory association', () => {
+  const location = { venueId: second, venueName: '旧会场', hallId: third, hallName: '旧展厅' };
+  const decoded = decodeCloudMapDraftRow({ ...row(1), location }, scope);
+  assert.deepEqual(decoded.location, location);
+  assert.equal(decoded.venueId, undefined);
+  assert.equal(decoded.hallId, undefined);
+  assert.throws(() => decodeCloudMapDraftRow({ ...row(1), location, venue_id: second, hall_id: id }, scope), /展厅/);
+});
+
+test('draft decoding rejects cross-team/event data, malformed authors, partial provenance and mismatched assets', () => {
+  for (const invalid of [
+    { ...row(1), team_id: third }, { ...row(1), event_id: eventId }, { ...row(1), created_by: '' },
+    { ...row(1), source_template_id: second }, { ...row(1, 'a'.repeat(64)), image_path: `${userId}/${third}/template/${'a'.repeat(64)}` },
+    { ...row(1, 'a'.repeat(64)), image_path: `${userId}/${teamId}/${eventId}/${'a'.repeat(64)}` },
+    { ...row(1, 'a'.repeat(64)), image_path: `${userId}/${teamId}/template/${'b'.repeat(64)}` },
+  ]) assert.throws(() => decodeCloudMapDraftRow(invalid, scope));
+});
+
+test('another member reads the original creator path and preserves that reference in an image-free save', async () => {
+  const hash = 'a'.repeat(64), path = `${userId}/${teamId}/template/${hash}`;
+  const editorScope = { ...scope, userId: second };
+  const { client, rpcCalls, uploads, downloads } = fakeClient(undefined, second);
+  const original = decodeCloudMapDraftRow({ ...row(2, hash), image_path: path }, editorScope);
+  await assert.rejects(loadCloudMapDraftImage(client, editorScope, original), /底图/);
+  assert.deepEqual(downloads, [path]);
+  const saved = await saveCloudMapDraft(client, editorScope, { ...original, image: undefined });
+  assert.equal(uploads.length, 0);
+  assert.equal(rpcCalls[0].args.p_image_path, path);
+  assert.equal(saved.imagePath, path);
+  assert.equal(saved.createdBy, userId);
+  assert.equal(saved.savedBy, second);
+});
+
+test('an activity can reference a source template asset but never an unrelated activity asset', async () => {
+  const hash = 'c'.repeat(64), activityScope = { ...scope, eventId };
+  const value = { ...row(1, hash, eventId), image_path: `${userId}/${teamId}/template/${hash}` };
+  assert.equal(decodeCloudMapDraftRow(value, activityScope).imagePath, value.image_path);
+  assert.throws(() => decodeCloudMapDraftRow({ ...value, image_path: `${userId}/${teamId}/${second}/${hash}` }, activityScope), /范围/);
+  const { client, rpcCalls } = fakeClient();
+  await assert.rejects(saveCloudMapDraft(client, scope, { id, revision: 0, file: value.file, imageHash: hash,
+    imagePath: `${userId}/${teamId}/${eventId}/${hash}` }), /范围/);
+  assert.equal(rpcCalls.length, 0);
+});
+
+test('shared image uploads always use the team canonical path and a missing-asset response invalidates its upload cache', async () => {
+  let fail = true;
+  const { client, uploads, rpcCalls } = fakeClient(name => {
+    if (name === 'save_map_draft' && fail) { fail = false; return { data: null, error: { code: '23503' } }; }
+  }, second);
+  const image = { blob: new Blob(['shared retry fixture'], { type: 'image/png' }), name: '底图.png', width: 30, height: 20 };
+  const hash = createHash('sha256').update('shared retry fixture').digest('hex');
+  const input = { id, revision: 2, file: { ...file, background: { name: image.name, width: image.width, height: image.height, opacity: .5 } },
+    image, imageHash: hash, imagePath: `${userId}/${teamId}/template/${hash}` };
+  const editorScope = { ...scope, userId: second };
+  await assert.rejects(saveCloudMapDraft(client, editorScope, input), /底图/);
+  const saved = await saveCloudMapDraft(client, editorScope, input);
+  assert.equal(uploads.length, 2);
+  assert.ok(uploads.every(upload => upload.path === `${teamId}/${teamId}/template/${hash}`));
+  assert.equal(rpcCalls[0].args.p_operation_id, rpcCalls[1].args.p_operation_id);
+  assert.equal(saved.imagePath, `${teamId}/${teamId}/template/${hash}`);
+  assert.equal(saved.revision, 3);
+});
+
+test('draft history refuses rows belonging to another draft or duplicate revision entries', async () => {
+  for (const rows of [[{ ...row(1), id: second }], [row(1), row(1)]]) {
+    const { client } = fakeClient(() => ({ data: rows, count: rows.length, error: null }));
+    await assert.rejects(loadCloudMapDraftVersions(client, scope, id), /版本记录/);
+  }
 });

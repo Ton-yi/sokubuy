@@ -1,0 +1,221 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { decodeCloudMapDraftRow, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
+import { readCloudRows } from './cloud-rows.ts';
+import type { HallRow } from './event-maps.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
+import type { Venue } from './venues.ts';
+
+type CatalogueMetadata = { team_id: string; revision: number; created_by: string | null; saved_by: string | null; created_at: string; updated_at: string };
+export type MapCatalogVenue = Venue & CatalogueMetadata;
+export type MapCatalogHall = HallRow & CatalogueMetadata;
+export type MapCatalog = { venues: MapCatalogVenue[]; halls: MapCatalogHall[] };
+export type MapAssetCapabilities = {
+  canReadTemplates: boolean; canEditTemplates: boolean; canManageCatalogue: boolean;
+  canReadActivity: boolean; canEditActivity: boolean; canPublishActivity: boolean;
+};
+export type EventMapConfigurationRow = {
+  team_id: string; event_id: string; venue_id: string; venue_name: string; hall_id: string; hall_name: string;
+  configuration_revision: number; draft_id: string | null; draft_revision: number | null; draft_name: string | null;
+  source_template_id: string | null; source_template_revision: number | null; source_template_name: string | null; source_applied_at: string | null;
+  published_map_id: string | null; updated_at: string; updated_by: string | null; draft: unknown;
+};
+export type EventMapHallConfiguration = {
+  teamId: string; eventId: string; venue: Pick<Venue, 'id' | 'name'>; hall: HallRow;
+  configurationRevision: number; draft?: CloudMapDraft; publishedMapId?: string;
+  source?: CloudMapTemplateSource & { templateName: string }; updatedAt: string; updatedBy?: string;
+};
+export type SaveMapHallInput = { id: string; venueId: string; name: string; expectedRevision: number; operationId: string };
+export type SaveMapVenueInput = { id: string; name: string; address: string; description: string; expectedRevision: number; operationId: string };
+export type ApplyMapTemplateInput = { hallId: string; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
+const isDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const isName = (value: unknown, max = 200): value is string => typeof value === 'string' && Boolean(value.trim()) && value.length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
+const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+const record = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无法识别云端地图管理资料。');
+  return value as Record<string, unknown>;
+};
+
+function validateRevision(value: number, zero = false): void {
+  if (!Number.isSafeInteger(value) || value < (zero ? 0 : 1)) throw new Error('地图资料版本无效，请重新读取。');
+}
+
+function requireIds(...values: string[]): void {
+  if (!values.every(isId)) throw new Error('地图管理资料编号无效。');
+}
+
+function eventScope(scope: CloudMapScope): CloudMapScope & { eventId: string } {
+  validateCloudMapScope(scope);
+  if (!scope.eventId) throw new Error('请先选择活动再配置地图。');
+  return { ...scope, eventId: scope.eventId };
+}
+
+function checkError(error: { code?: string } | null, fallback: string): void {
+  if (!error) return;
+  if (error.code === '42501') throw new Error('当前账号无权操作这份地图管理资料。');
+  if (error.code === '40001') throw new Error('地图配置已在其他页面更新，请重新读取后操作。');
+  if (error.code === '23505') throw new Error('展厅或地图配置已存在；已发布地图不能被覆盖。');
+  if (error.code === '23503') throw new Error('所选会场、展厅或模板版本已不可用，请重新读取。');
+  if (error.code === '22023') throw new Error('地图管理资料不符合保存要求，请核对后重试。');
+  throw new Error(fallback);
+}
+
+async function rpc(client: SupabaseClient, scope: CloudMapScope, name: string, parameters: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  const selected = { ...scope }, args = structuredClone(parameters);
+  validateCloudMapScope(selected);
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  const request = client.rpc(name, args).setHeader('Authorization', bearer);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  await mapRequestBearer(client, selected.userId, signal);
+  checkError(error, '云端地图管理操作结果尚未确认，请重试本次操作。');
+  return data;
+}
+
+function decodeMetadata(value: Record<string, unknown>, scope: CloudMapScope): CatalogueMetadata {
+  if (value.team_id !== scope.teamId.toLowerCase() || !positive(value.revision) ||
+    (value.created_by !== null && !isId(value.created_by)) || (value.saved_by !== null && !isId(value.saved_by)) ||
+    !isDate(value.created_at) || !isDate(value.updated_at)) throw new Error('云端目录的团队或版本信息无效。');
+  return { team_id: value.team_id as string, revision: value.revision, created_by: value.created_by as string | null,
+    saved_by: value.saved_by as string | null, created_at: value.created_at, updated_at: value.updated_at };
+}
+
+function decodeVenue(value: unknown, scope: CloudMapScope): MapCatalogVenue {
+  const row = record(value), metadata = decodeMetadata(row, scope);
+  if (!isId(row.id) || !isName(row.name) || (row.address !== null && typeof row.address !== 'string') ||
+    (row.description !== null && typeof row.description !== 'string')) throw new Error('云端会场资料无效。');
+  return { id: row.id, name: row.name, address: row.address as string | null, description: row.description as string | null, ...metadata };
+}
+
+function decodeHall(value: unknown, scope: CloudMapScope): MapCatalogHall {
+  const row = record(value), metadata = decodeMetadata(row, scope);
+  if (!isId(row.id) || !isId(row.venue_id) || !isName(row.name, 120)) throw new Error('云端展厅资料无效。');
+  return { id: row.id, venue_id: row.venue_id, name: row.name, ...metadata };
+}
+
+export async function loadMapAssetCapabilities(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<MapAssetCapabilities> {
+  const selected = { ...scope };
+  const row = record(await rpc(client, selected, 'get_map_asset_capabilities', { p_team_id: selected.teamId, p_event_id: selected.eventId ?? null }, signal));
+  const keys = ['canReadTemplates', 'canEditTemplates', 'canManageCatalogue', 'canReadActivity', 'canEditActivity', 'canPublishActivity'] as const;
+  if (keys.some(key => typeof row[key] !== 'boolean')) throw new Error('无法识别地图管理权限，请重新读取。');
+  return Object.fromEntries(keys.map(key => [key, row[key]])) as MapAssetCapabilities;
+}
+
+export async function loadMapHalls(client: SupabaseClient, scope: CloudMapScope, venueId?: string, signal?: AbortSignal): Promise<MapCatalogHall[]> {
+  const selected = { ...scope };
+  validateCloudMapScope(selected);
+  if (venueId !== undefined) requireIds(venueId);
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  const rows = await readCloudRows<unknown>(async (from, to) => {
+    await mapRequestBearer(client, selected.userId, signal);
+    const request = client.rpc('list_map_halls', { p_team_id: selected.teamId, p_venue_id: venueId ?? null }, { count: 'exact' })
+      .setHeader('Authorization', bearer).order('name').order('id').range(from, to);
+    const result = await (signal ? request.abortSignal(signal) : request);
+    await mapRequestBearer(client, selected.userId, signal);
+    return result;
+  }, '云端展厅目录暂时无法读取，请重试。');
+  const halls = rows.map(row => decodeHall(row, selected));
+  if (new Set(halls.map(hall => hall.id)).size !== halls.length || venueId && halls.some(hall => hall.venue_id !== venueId)) throw new Error('云端展厅目录范围不一致。');
+  return halls;
+}
+
+export async function loadMapCatalog(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<MapCatalog> {
+  const selected = { ...scope };
+  validateCloudMapScope(selected);
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  const venuesPromise = readCloudRows<unknown>(async (from, to) => {
+    await mapRequestBearer(client, selected.userId, signal);
+    const request = client.from('venues').select('id,team_id,name,address,description,revision,created_by,saved_by,created_at,updated_at', { count: 'exact' })
+      .eq('team_id', selected.teamId).setHeader('Authorization', bearer).order('name').order('id').range(from, to);
+    const result = await (signal ? request.abortSignal(signal) : request);
+    await mapRequestBearer(client, selected.userId, signal);
+    return result;
+  }, '云端会场目录暂时无法读取，请重试。');
+  const [rawVenues, halls] = await Promise.all([venuesPromise, loadMapHalls(client, selected, undefined, signal)]);
+  await mapRequestBearer(client, selected.userId, signal);
+  const venues = rawVenues.map(row => decodeVenue(row, selected));
+  const venueIds = new Set(venues.map(venue => venue.id));
+  if (venueIds.size !== venues.length || halls.some(hall => !venueIds.has(hall.venue_id))) throw new Error('云端会场与展厅目录不一致，请重新读取。');
+  return { venues, halls };
+}
+
+export async function saveMapVenue(client: SupabaseClient, scope: CloudMapScope, input: SaveMapVenueInput, signal?: AbortSignal): Promise<MapCatalogVenue> {
+  const selected = { ...scope }, snapshot = { ...input };
+  requireIds(snapshot.id, snapshot.operationId);
+  validateRevision(snapshot.expectedRevision, true);
+  if (!isName(snapshot.name) || typeof snapshot.address !== 'string' || typeof snapshot.description !== 'string') throw new Error('请填写有效的会场名称和说明。');
+  const row = decodeVenue(await rpc(client, selected, 'save_map_venue', { p_team_id: selected.teamId, p_venue_id: snapshot.id,
+    p_expected_revision: snapshot.expectedRevision, p_name: snapshot.name.trim(), p_address: snapshot.address,
+    p_description: snapshot.description, p_operation_id: snapshot.operationId }, signal), selected);
+  if (row.id !== snapshot.id || row.revision !== snapshot.expectedRevision + 1) throw new Error('云端会场保存版本无法核对，请重新读取。');
+  return row;
+}
+
+export async function saveMapHall(client: SupabaseClient, scope: CloudMapScope, input: SaveMapHallInput, signal?: AbortSignal): Promise<MapCatalogHall> {
+  const selected = { ...scope }, snapshot = { ...input };
+  requireIds(snapshot.id, snapshot.venueId, snapshot.operationId);
+  validateRevision(snapshot.expectedRevision, true);
+  if (!isName(snapshot.name, 120)) throw new Error('请填写有效的展厅名称。');
+  const row = decodeHall(await rpc(client, selected, 'save_map_hall', { p_team_id: selected.teamId, p_venue_id: snapshot.venueId,
+    p_hall_id: snapshot.id, p_expected_revision: snapshot.expectedRevision, p_name: snapshot.name.trim(), p_operation_id: snapshot.operationId }, signal), selected);
+  if (row.id !== snapshot.id || row.venue_id !== snapshot.venueId || row.revision !== snapshot.expectedRevision + 1) throw new Error('云端展厅保存版本无法核对，请重新读取。');
+  return row;
+}
+
+export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapScope): EventMapHallConfiguration {
+  const selected = eventScope(scope), row = record(value) as unknown as EventMapConfigurationRow;
+  if (row.team_id !== selected.teamId.toLowerCase() || row.event_id !== selected.eventId.toLowerCase() ||
+    !isId(row.venue_id) || !isId(row.hall_id) || !isName(row.venue_name) || !isName(row.hall_name, 120) || !positive(row.configuration_revision) ||
+    !isDate(row.updated_at) || row.updated_by !== null && !isId(row.updated_by) || row.published_map_id !== null && !isId(row.published_map_id)) throw new Error('云端活动地图配置范围或版本无效。');
+  const draft = row.draft === null ? undefined : decodeCloudMapDraftRow(row.draft, selected);
+  if (draft ? draft.id !== row.draft_id || draft.revision !== row.draft_revision || draft.file.name !== row.draft_name || draft.location?.hallId !== row.hall_id ||
+    draft.location.venueId !== row.venue_id : row.draft_id !== null || row.draft_revision !== null || row.draft_name !== null) throw new Error('云端活动地图的草稿引用不一致。');
+  let source: EventMapHallConfiguration['source'];
+  if (row.source_template_id !== null || row.source_template_revision !== null || row.source_applied_at !== null || row.source_template_name !== null) {
+    if (!isId(row.source_template_id) || !positive(row.source_template_revision) || !isDate(row.source_applied_at) || !isName(row.source_template_name)) throw new Error('云端活动地图的来源版本无效。');
+    source = { templateId: row.source_template_id, templateRevision: row.source_template_revision, appliedAt: row.source_applied_at, templateName: row.source_template_name };
+  }
+  if (draft && (source?.templateId !== draft.source?.templateId || source?.templateRevision !== draft.source?.templateRevision || source?.appliedAt !== draft.source?.appliedAt)) throw new Error('云端活动地图与来源模板版本不一致。');
+  return { teamId: row.team_id, eventId: row.event_id, venue: { id: row.venue_id, name: row.venue_name },
+    hall: { id: row.hall_id, name: row.hall_name, venue_id: row.venue_id }, configurationRevision: row.configuration_revision,
+    draft, publishedMapId: row.published_map_id ?? undefined, source, updatedAt: row.updated_at, updatedBy: row.updated_by ?? undefined };
+}
+
+export async function loadEventMapConfiguration(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<EventMapHallConfiguration[]> {
+  const selected = eventScope({ ...scope });
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  const rows = await readCloudRows<unknown>(async (from, to) => {
+    await mapRequestBearer(client, selected.userId, signal);
+    const request = client.rpc('list_event_map_configuration', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+      .setHeader('Authorization', bearer).order('venue_name').order('hall_name').order('hall_id').range(from, to);
+    const result = await (signal ? request.abortSignal(signal) : request);
+    await mapRequestBearer(client, selected.userId, signal);
+    return result;
+  }, '活动地图配置暂时无法读取，请重试。');
+  const configurations = rows.map(row => decodeEventMapConfigurationRow(row, selected));
+  if (new Set(configurations.map(row => row.hall.id)).size !== configurations.length) throw new Error('活动地图配置包含重复展厅，请重新读取。');
+  return configurations;
+}
+
+export async function attachEventMapHall(client: SupabaseClient, scope: CloudMapScope, input: { hallId: string; operationId: string }, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  const selected = eventScope({ ...scope }), snapshot = { ...input };
+  requireIds(snapshot.hallId, snapshot.operationId);
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'attach_event_map_hall', { p_team_id: selected.teamId,
+    p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_operation_id: snapshot.operationId }, signal), selected);
+  if (row.hall.id !== snapshot.hallId) throw new Error('活动新增展厅的结果无法核对，请重新读取。');
+  return row;
+}
+
+export async function applyMapTemplateRevision(client: SupabaseClient, scope: CloudMapScope, input: ApplyMapTemplateInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  const selected = eventScope({ ...scope }), snapshot = { ...input };
+  requireIds(snapshot.hallId, snapshot.templateId, snapshot.operationId);
+  validateRevision(snapshot.templateRevision);
+  validateRevision(snapshot.expectedConfigurationRevision);
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_event_map_template', { p_team_id: selected.teamId,
+    p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_template_id: snapshot.templateId, p_template_revision: snapshot.templateRevision,
+    p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId }, signal), selected);
+  if (row.hall.id !== snapshot.hallId || !row.draft || row.publishedMapId || row.configurationRevision !== snapshot.expectedConfigurationRevision + 1 ||
+    row.source?.templateId !== snapshot.templateId || row.source.templateRevision !== snapshot.templateRevision) throw new Error('套用模板的来源或活动配置版本无法核对，请重新读取。');
+  return row;
+}

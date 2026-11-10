@@ -1,6 +1,6 @@
 # 数据库基线与服务契约
 
-代码／契约基线 v0.1.19。托管数据库已部署团队引导、活动工作区、成员协作、会场管理、活动地图发布、私有草稿与 v2 需求导入。更新于 2026-11-06（日本时间）。
+代码／契约实现 v0.1.26。既有托管功能含团队引导、活动工作区、成员协作、地图发布、私有草稿与 v2 需求导入；本轮增加团队地图资产和活动展厅配置，最终迁移与部署结果见交付状态。更新于 2026-11-10（日本时间）。
 
 **v0.1.3 基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。v0.1.5 的可空实际单价只修改本地基线、演练和规划契约，尚未向远端执行增量迁移。云端购买入口实现前须审查并部署兼容迁移，不能对已有库重放 schema.sql。**
 
@@ -21,7 +21,8 @@ v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有
 | `database/venues.sql` | 会场资料和按活动权限读取会场履历 | 已部署至 staging |
 | `database/event-maps.sql` | 活动地图发布 RPC、私有底图和活动范围内的快照权限 | 已部署至 staging，依赖 members.sql 和 venues.sql |
 | `database/demand-import.sql` | v2 预览、确认和共享待办读取；客户与摊位附件、备注 | 已部署至 staging，迁移 `20261106031521` |
-| `database/map-drafts.sql` | 按账号保存的地图草稿、追加版本和私有底图 | 已部署至 staging，依赖 event-maps.sql |
+| `database/map-drafts.sql` | 原有地图草稿、追加版本和私有底图底座 | 原按账号边界由 team-map-assets.sql 兼容扩展为团队资产 |
+| `database/team-map-assets.sql` | 团队模板／目录、统一能力、活动展厅配置与指定模板修订套用 | v0.1.26 增量；65 项断言、31 项拒绝路径与托管事务角色核验通过，最终部署另记 |
 | `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.7-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
 | `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
@@ -92,6 +93,18 @@ v0.1.5 的可空价差异仍没有远端迁移。v0.1.6 的工作区增量通过
 删除策略以保留审计和外键拒绝为主，不用级联删除清空业务历史。成员离开通过 revoked 表示。活动生命周期可标记 archived。真正的数据保留与删除政策属于后续明确设计，不在这次基线中实现。
 
 ## 3. 地图编辑对象与活动快照
+
+### v0.1.26 团队资产和活动配置
+
+所有有效团队成员共享读取和编辑团队模板、会场与展厅目录。`owner_id`／`created_by` 和 `saved_by` 保留创建与保存审计，不构成独占编辑权。团队资产与活动草稿仍在 private schema，客户端没有直接写表权。
+
+`get_map_asset_capabilities` 统一返回模板读写、目录管理、活动读取／编辑／发布能力；活动读取依 `can_read_event`，活动配置修改依 `can_manage_event`。细分权限管理界面后置，RPC 和私有 Storage 重新核验当前成员关系。
+
+`event_map_halls` 保存活动加入的展厅、当前草稿及配置修订。`attach_event_map_hall` 加入既有云端展厅，`apply_event_map_template` 按指定共享模板 ID、来源修订和期望配置修订创建活动独立草稿；`source_template_id`、`source_template_revision`、`source_applied_at` 持久记录来源。共享模板修订与下述发布链版本号分开，源内容不回写活动。已发布地图拒绝覆盖。
+
+目录写入使用 `save_map_venue`／`save_map_hall` 的期望修订、操作 ID 和幂等回执。`save_map_draft` 新增可选 `p_image_path`，新客户端明确保留实际路径；旧调用可由服务端解析原图。新上传使用 `teamId/teamId/template-or-eventId/hash`，读取兼容原作者路径及活动沿用的源模板图片。文件仍为私有不可变对象，跨团队／无关活动路径被拒绝。
+
+旧草稿和所有追加历史保留；不能登记为当前云目录的旧 location 文字继续可读，但返回的 `venue_id`／`hall_id` 为空，列入未分配模板等待明确整理。官方市场仅记录未来方向，导入／复制成为本团队资产，不继承来源团队权限。
 
 BoothCell 是编辑器格子，可是单格或 a/b 双格；BoothUnit 是订单匹配和手机点击的实际摊位。已发布模板同时保存格子和由领域函数生成的摊位单元，避免在读历史活动时重新套用已改变的生成规则。
 
@@ -247,6 +260,8 @@ CSV 面向人阅读，未来实现必须处理以 =、+、-、@、Tab、CR 起�
 v0.1.5 规划契约中 RecordPurchaseCommand 的 unitPriceMinor 可省略或为 null，服务端应在计算幂等哈希前统一为 null。PurchaseRecord 的 unitPriceMinor、amountMinor 明确允许 null；SettlementSummary 的草稿 totalMinor 允许 null，finalized 的 totalMinor 必须是准确整数。正式冻结导出中，只有零数量行允许单价为空，其金额仍为 0；不能把待补价的正数量记录导出为已冻结账目。
 
 ## 9. 验证证据与剩余门槛
+
+v0.1.26 团队资产检查通过 65 项数据库断言、31 项拒绝路径及托管事务角色核验，临时测试记录回滚。224 项领域测试通过。使用真实浏览器控制器与替代网络传输的共享编辑、套用／保存／发布、新建目录模板、545px／150% 布局 QA 已通过。真实双账号 Auth、Storage 与双设备验收仍待完成；最终构建和部署证据见交付状态。
 
 v0.1.2 实际运行结果为 **50 项检查通过**。覆盖 RLS 开启、无 SECURITY DEFINER、authenticated 直接写入拒绝、原始 payload 隐藏、成员撤销、跨团队/活动外键、地图全量快照、整数金额、可选说明和自动整理购买结果、不可变购买记录及更正链、顺序执行的 CAS、回执/变更配对、失败计数回滚、结算冻结和行锁保护路径。定向回归覆盖最终结算后继续购买、更正链无根环与过时前驱、rejected 回执夹带变更、缺少结果的需求，以及结算遗漏当前结果。
 

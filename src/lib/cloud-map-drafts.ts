@@ -6,9 +6,19 @@ import { readTemplateImage, type TemplateImage } from './map-template-package.ts
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type CloudMapScope = { userId: string; teamId: string; eventId?: string | null; localScope: string };
-export type CloudMapDraft = MapDraftVersion & { imageHash?: string };
-type SaveInput = Pick<MapDraft, 'id' | 'revision' | 'file' | 'location' | 'image'> & { imageHash?: string; operationId?: string };
-type DraftRow = { id: string; revision: number; file: unknown; location: unknown; image_hash: string | null; saved_at: string };
+export type CloudMapTemplateSource = { templateId: string; templateRevision: number; appliedAt: string };
+/** Metadata remains optional so earlier local caches can still be opened and migrated. */
+export type CloudMapDraft = MapDraftVersion & {
+  imageHash?: string; imagePath?: string; teamId?: string; eventId?: string | null; venueId?: string; hallId?: string;
+  createdBy?: string; createdAt?: string; savedBy?: string; source?: CloudMapTemplateSource;
+};
+type SaveInput = Pick<MapDraft, 'id' | 'revision' | 'file' | 'location' | 'image'> & { imageHash?: string; imagePath?: string; operationId?: string };
+export type CloudMapDraftRow = {
+  id: string; team_id: string; event_id: string | null; revision: number; file: unknown; location: unknown;
+  image_hash: string | null; image_path: string | null; created_by: string; created_at: string; saved_by: string; saved_at: string;
+  source_template_id: string | null; source_template_revision: number | null; source_applied_at: string | null;
+  venue_id: string | null; hall_id: string | null;
+};
 
 const imageBucket = 'stallrun-map-drafts';
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -27,11 +37,23 @@ function scopeParameters({ teamId, eventId }: CloudMapScope) {
   return { p_team_id: teamId, p_event_id: eventId ?? null };
 }
 
+export function validateCloudMapScope(scope: CloudMapScope): void {
+  if (!uuid.test(scope.userId) || !uuid.test(scope.teamId) || (scope.eventId != null && !uuid.test(scope.eventId)) ||
+    typeof scope.localScope !== 'string' || !scope.localScope.trim()) throw new Error('云端地图的团队或活动范围无效。');
+}
+
 function imagePath(scope: CloudMapScope, hash: string) {
   if (!uuid.test(scope.userId) || !uuid.test(scope.teamId) || (scope.eventId && !uuid.test(scope.eventId)) || !sha256Hex.test(hash)) {
     throw new Error('云端底图地址无效。');
   }
-  return `${scope.userId.toLowerCase()}/${scope.teamId.toLowerCase()}/${scope.eventId?.toLowerCase() ?? 'template'}/${hash}`;
+  return `${scope.teamId.toLowerCase()}/${scope.teamId.toLowerCase()}/${scope.eventId?.toLowerCase() ?? 'template'}/${hash}`;
+}
+
+function checkedImagePath(scope: CloudMapScope, hash: string, path: string): string {
+  const [owner, team, context, content, ...rest] = path.split('/');
+  if (!uuid.test(owner ?? '') || team !== scope.teamId.toLowerCase() || !sha256Hex.test(hash) || content !== hash || rest.length ||
+    (context !== 'template' && context !== scope.eventId?.toLowerCase())) throw new Error('云端底图地址与地图范围不符。');
+  return path;
 }
 
 function decodeLocation(value: unknown): MapDraft['location'] {
@@ -45,21 +67,40 @@ function decodeLocation(value: unknown): MapDraft['location'] {
   return { venueId, venueName, hallId, hallName };
 }
 
-function mapDraft(row: DraftRow, scope: CloudMapScope): CloudMapDraft {
+export function decodeCloudMapDraftRow(value: unknown, scope: CloudMapScope): CloudMapDraft {
+  validateCloudMapScope(scope);
+  if (!value || typeof value !== 'object') throw new Error('云端地图草稿的版本信息无效。');
+  const row = value as CloudMapDraftRow;
   if (!row || typeof row.id !== 'string' || !uuid.test(row.id) || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
-      typeof row.saved_at !== 'string' || !Number.isFinite(Date.parse(row.saved_at))) throw new Error('云端地图草稿的版本信息无效。');
-  const { file, image_hash } = row;
+      row.team_id !== scope.teamId.toLowerCase() || row.event_id !== (scope.eventId?.toLowerCase() ?? null) ||
+      !uuid.test(row.created_by ?? '') || !uuid.test(row.saved_by ?? '') || typeof row.created_at !== 'string' || !Number.isFinite(Date.parse(row.created_at)) ||
+      typeof row.saved_at !== 'string' || !Number.isFinite(Date.parse(row.saved_at))) throw new Error('云端地图草稿的版本或团队范围无效。');
+  const { file, image_hash, image_path } = row;
   validateMapTemplateFile(file);
-  if (image_hash !== null && (typeof image_hash !== 'string' || !sha256Hex.test(image_hash) || !file.background)) {
+  if ((image_hash === null) !== (image_path === null) || image_hash !== null &&
+    (typeof image_hash !== 'string' || !sha256Hex.test(image_hash) || !file.background || typeof image_path !== 'string')) {
     throw new Error('云端地图草稿的底图信息无效。');
   }
-  return { scope: scope.localScope, id: row.id, revision: row.revision, file, location: decodeLocation(row.location), imageHash: image_hash ?? undefined, savedAt: row.saved_at };
+  const location = decodeLocation(row.location);
+  if ((row.venue_id === null) !== (row.hall_id === null) || row.venue_id !== null &&
+    (!uuid.test(row.venue_id ?? '') || !uuid.test(row.hall_id ?? '') || location?.venueId !== row.venue_id || location.hallId !== row.hall_id)) throw new Error('云端地图草稿的展厅信息不一致。');
+  let source: CloudMapTemplateSource | undefined;
+  if (row.source_template_id !== null || row.source_template_revision !== null || row.source_applied_at !== null) {
+    if (!uuid.test(row.source_template_id ?? '') || !Number.isSafeInteger(row.source_template_revision) || (row.source_template_revision ?? 0) < 1 ||
+      typeof row.source_applied_at !== 'string' || !Number.isFinite(Date.parse(row.source_applied_at))) throw new Error('云端地图的来源模板版本无效。');
+    source = { templateId: row.source_template_id!, templateRevision: row.source_template_revision!, appliedAt: row.source_applied_at };
+  }
+  return { scope: scope.localScope, id: row.id, revision: row.revision, file, location, imageHash: image_hash ?? undefined,
+    imagePath: image_hash ? checkedImagePath(scope, image_hash, image_path!) : undefined, savedAt: row.saved_at,
+    teamId: row.team_id, eventId: row.event_id, venueId: row.venue_id ?? undefined, hallId: row.hall_id ?? undefined,
+    createdBy: row.created_by, createdAt: row.created_at, savedBy: row.saved_by, source };
 }
 
 export async function loadCloudMapDrafts(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<CloudMapDraft[]> {
   const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
   const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
-  const rows = await readCloudRows<DraftRow>(async (from, to) => {
+  const rows = await readCloudRows<CloudMapDraftRow>(async (from, to) => {
     await mapRequestBearer(client, selectedScope.userId, signal);
     const request = client.rpc('list_map_drafts', scopeParameters(selectedScope), { count: 'exact' }).setHeader('Authorization', bearer).order('saved_at', { ascending: false }).order('id')
       .range(from, Math.min(to, from + draftPageSize - 1));
@@ -67,13 +108,17 @@ export async function loadCloudMapDrafts(client: SupabaseClient, scope: CloudMap
     await mapRequestBearer(client, selectedScope.userId, signal);
     return response;
   }, '暂时无法读取云端地图草稿，请重试。');
-  return rows.map(row => mapDraft(row, selectedScope));
+  const drafts = rows.map(row => decodeCloudMapDraftRow(row, selectedScope));
+  if (new Set(drafts.map(draft => draft.id)).size !== drafts.length) throw new Error('云端地图草稿清单包含重复编号，请重新读取。');
+  return drafts;
 }
 
 export async function loadCloudMapDraftVersions(client: SupabaseClient, scope: CloudMapScope, draftId: string, signal?: AbortSignal): Promise<CloudMapDraft[]> {
   const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  if (!uuid.test(draftId)) throw new Error('云端地图编号无效。');
   const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
-  const rows = await readCloudRows<DraftRow>(async (from, to) => {
+  const rows = await readCloudRows<CloudMapDraftRow>(async (from, to) => {
     await mapRequestBearer(client, selectedScope.userId, signal);
     const request = client.rpc('list_map_draft_versions', { ...scopeParameters(selectedScope), p_draft_id: draftId }, { count: 'exact' }).setHeader('Authorization', bearer)
       .order('revision', { ascending: false }).range(from, Math.min(to, from + draftPageSize - 1));
@@ -81,7 +126,9 @@ export async function loadCloudMapDraftVersions(client: SupabaseClient, scope: C
     await mapRequestBearer(client, selectedScope.userId, signal);
     return response;
   }, '暂时无法读取此地图的云端版本记录。');
-  return rows.map(row => mapDraft(row, selectedScope));
+  const versions = rows.map(row => decodeCloudMapDraftRow(row, selectedScope));
+  if (versions.some(version => version.id !== draftId) || new Set(versions.map(version => version.revision)).size !== versions.length) throw new Error('云端地图的版本记录与所选草稿不符。');
+  return versions;
 }
 
 async function digest(input: BufferSource) {
@@ -124,19 +171,20 @@ function checkImageDimensions(file: MapTemplateFile, image: TemplateImage) {
   }
 }
 
-async function uploadDraftImage(client: SupabaseClient, scope: CloudMapScope, input: SaveInput, bearer: string, signal?: AbortSignal): Promise<string | null> {
+async function uploadDraftImage(client: SupabaseClient, scope: CloudMapScope, input: SaveInput, bearer: string, signal?: AbortSignal): Promise<{ hash: string | null; path: string | null }> {
   const { image, file, imageHash } = input;
   if (!image) {
-    if (imageHash) imagePath(scope, imageHash);
+    const path = imageHash ? input.imagePath ? checkedImagePath(scope, imageHash, input.imagePath) : imagePath(scope, imageHash) : null;
+    if (!imageHash && input.imagePath) throw new Error('地图草稿缺少底图校验信息。');
     if (imageHash && !file.background) throw new Error('地图草稿缺少底图尺寸。');
-    return imageHash ?? null;
+    return { hash: imageHash ?? null, path };
   }
   checkImageDimensions(file, image);
   if (!imageTypes.has(image.blob.type) || image.blob.size < 1 || image.blob.size > maxImageBytes) throw new Error('底图必须是 8 MiB 以内的 PNG、JPEG 或 WebP 图片。');
   const hash = await blobDigest(image.blob);
   await mapRequestBearer(client, scope.userId, signal);
   const path = imagePath(scope, hash);
-  if (uploadedPaths.get(client)?.has(path)) return hash;
+  if (uploadedPaths.get(client)?.has(path)) return { hash, path };
   const result = await client.storage.from(imageBucket).setHeader('Authorization', bearer)
     .upload(path, image.blob, { upsert: false, contentType: image.blob.type, cacheControl: '0' });
   await mapRequestBearer(client, scope.userId, signal);
@@ -147,19 +195,21 @@ async function uploadDraftImage(client: SupabaseClient, scope: CloudMapScope, in
     (error && (error.status === 400 || error.statusCode === '400') && /^(?:asset|resource|the resource) already exists\.?$/i.test(error.message));
   if (error && !duplicate) throw new Error('底图暂时无法上传到云端。请检查网络后重试。');
   rememberUpload(client, path);
-  return hash;
+  return { hash, path };
 }
 
-export async function loadCloudMapDraftImage(client: SupabaseClient, scope: CloudMapScope, draft: Pick<CloudMapDraft, 'file' | 'imageHash' | 'image'>, signal?: AbortSignal): Promise<TemplateImage | undefined> {
+export async function loadCloudMapDraftImage(client: SupabaseClient, scope: CloudMapScope, draft: Pick<CloudMapDraft, 'file' | 'imageHash' | 'image' | 'imagePath'>, signal?: AbortSignal): Promise<TemplateImage | undefined> {
   const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
   const file = JSON.parse(serializeMapTemplateFile(draft.file)) as MapTemplateFile;
   const imageHash = draft.imageHash;
+  const storedPath = draft.imagePath;
   const knownImage = draft.image && { ...draft.image };
   const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
   if (knownImage) return knownImage;
   if (!imageHash) return;
   if (!file.background) throw new Error('云端地图草稿缺少底图尺寸。');
-  const path = imagePath(selectedScope, imageHash);
+  const path = storedPath ? checkedImagePath(selectedScope, imageHash, storedPath) : imagePath(selectedScope, imageHash);
   const { data, error } = await client.storage.from(imageBucket).setHeader('Authorization', bearer).download(path, {}, { signal, cache: 'no-store' });
   await mapRequestBearer(client, selectedScope.userId, signal);
   if (error || !data) throw new Error('云端底图暂时无法读取，请重试。');
@@ -185,28 +235,33 @@ function checkDraftError(error: { code?: string } | null, fallback: string) {
 export async function saveCloudMapDraft(client: SupabaseClient, scope: CloudMapScope, input: SaveInput, signal?: AbortSignal): Promise<CloudMapDraft> {
   signal?.throwIfAborted();
   const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  if (!uuid.test(input.id) || !Number.isSafeInteger(input.revision) || input.revision < 0) throw new Error('云端地图的编号或版本无效。');
   const file = JSON.parse(serializeMapTemplateFile(input.file)) as MapTemplateFile;
   const location = decodeLocation(input.location ?? null) ?? null;
   const snapshot: SaveInput = { id: input.id, revision: input.revision, file, location: location ?? undefined,
-    image: input.image && { ...input.image }, imageHash: input.imageHash, operationId: input.operationId };
+    image: input.image && { ...input.image }, imageHash: input.imageHash, imagePath: input.imagePath, operationId: input.operationId };
   const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
-  const hash = await uploadDraftImage(client, selectedScope, snapshot, bearer, signal);
+  const { hash, path } = await uploadDraftImage(client, selectedScope, snapshot, bearer, signal);
   await mapRequestBearer(client, selectedScope.userId, signal);
-  const operation = snapshot.operationId ?? await snapshotOperationId([selectedScope.userId, selectedScope.teamId, selectedScope.eventId ?? null, snapshot.id, snapshot.revision, file, location, hash]);
+  const operation = snapshot.operationId ?? await snapshotOperationId([selectedScope.userId, selectedScope.teamId, selectedScope.eventId ?? null, snapshot.id, snapshot.revision, file, location, hash, path]);
   await mapRequestBearer(client, selectedScope.userId, signal);
   const request = client.rpc('save_map_draft', { ...scopeParameters(selectedScope), p_draft_id: snapshot.id, p_expected_revision: snapshot.revision,
-    p_file: file, p_location: location, p_image_hash: hash, p_operation_id: operation }).setHeader('Authorization', bearer);
+    p_file: file, p_location: location, p_image_hash: hash, p_image_path: path, p_operation_id: operation }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await mapRequestBearer(client, selectedScope.userId, signal);
-  if (error?.code === '23503' && hash) uploadedPaths.get(client)?.delete(imagePath(selectedScope, hash));
+  if (error?.code === '23503' && path) uploadedPaths.get(client)?.delete(path);
   checkDraftError(error, '云端保存结果尚未确认，请保留当前编辑并重试保存。');
-  const saved = mapDraft(data, selectedScope);
-  if (saved.id !== snapshot.id || saved.revision !== snapshot.revision + 1 || (saved.imageHash ?? null) !== hash) throw new Error('云端保存返回的版本信息无法核对，请重新读取草稿。');
+  const saved = decodeCloudMapDraftRow(data, selectedScope);
+  if (saved.id !== snapshot.id || saved.revision !== snapshot.revision + 1 || saved.savedBy !== selectedScope.userId ||
+    (saved.imageHash ?? null) !== hash || (saved.imagePath ?? null) !== path) throw new Error('云端保存返回的版本信息无法核对，请重新读取草稿。');
   return { ...saved, image: snapshot.image };
 }
 
 export async function reserveCloudMapPublication(client: SupabaseClient, scope: CloudMapScope, id: string, revision: number, signal?: AbortSignal): Promise<string> {
   const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  if (!uuid.test(id) || !Number.isSafeInteger(revision) || revision < 1) throw new Error('云端地图的编号或版本无效。');
   const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
   const request = client.rpc('reserve_map_draft_publication', { ...scopeParameters(selectedScope), p_draft_id: id, p_expected_revision: revision }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
