@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extrapolateMapPattern, inferMapPattern, nearestFreeMapRect, nearestFreePatternCell, nextMapBoothNumber } from '../src/domain/map-pattern.ts';
+import { analyzeMapPattern, extrapolateMapPattern, inferMapPattern, nearestFreeMapRect, nearestFreePatternCell, nextMapBoothNumber } from '../src/domain/map-pattern.ts';
 import type { BoothCell, Rect } from '../src/domain/types.ts';
 
 const close = (actual: number, expected: number): void => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -154,4 +154,39 @@ test('free cell fallback preserves its prototype and chooses a free number and l
   assert.equal(result.id, 'new');
   assert.equal(result.geometry.width, prototype.geometry.width);
   assert.equal(nearestFreePatternCell([prototype], prototype, prototype.id), null);
+});
+
+test('small hand-placement differences use all selected cells to infer a stable row without modifying originals', () => {
+  const values = [cell(3, .1, .1), cell(4, .2504, .1002, 'A', { width: .1003 }), cell(5, .4001, .0999, 'A', { width: .1002 })];
+  const before = structuredClone(values);
+  const pattern = inferMapPattern(values);
+  assert.ok(pattern);
+  close(pattern.delta.x, .15005);
+  close(pattern.alignment, .10003333333333334);
+  const next = extrapolateMapPattern(pattern, 'new', values);
+  assert.ok(next);
+  close(next.geometry.x, .55015);
+  close(next.geometry.y, pattern.alignment);
+  assert.equal(next.geometry.width, values[2].geometry.width);
+  assert.deepEqual(values, before);
+});
+
+test('long sequences tolerate small local noise but reject a different gap or gradually diagonal row', () => {
+  const values = Array.from({ length: 7 }, (_, index) => cell(index + 1, .05 + index * .12 + (index % 2 ? .0003 : 0), .2));
+  assert.ok(inferMapPattern(values));
+  assert.equal(analyzeMapPattern(values.map((value, index) => index === 4 ? { ...value, geometry: { ...value.geometry, x: value.geometry.x + .004 } } : value)).issue, 'spacing');
+  assert.equal(analyzeMapPattern(values.map((value, index) => ({ ...value, geometry: { ...value.geometry, y: .2 + index * .0005 } }))).issue, 'alignment');
+});
+
+test('pattern diagnostics distinguish correctable selection issues while mixed split shapes remain supported', () => {
+  assert.equal(analyzeMapPattern(row.slice(0, 2)).issue, 'too-few');
+  assert.equal(analyzeMapPattern([row[0], row[0], row[2]]).issue, 'identity');
+  assert.equal(analyzeMapPattern([row[0], { ...row[1], prefix: 'B' }, row[2]]).issue, 'prefix');
+  assert.equal(analyzeMapPattern([row[0], { ...row[1], number: 9 }, row[2]]).issue, 'numbering');
+  assert.equal(analyzeMapPattern([row[0], row[1], { ...row[2], geometry: { ...row[2].geometry, width: .12 } }]).issue, 'size');
+  assert.equal(analyzeMapPattern([row[0], row[1], { ...row[2], geometry: { ...row[2].geometry, x: 1 } }]).issue, 'bounds');
+  assert.equal(analyzeMapPattern([cell(1, .1), cell(2, .15), cell(3, .2)]).issue, 'overlap');
+  const mixed = analyzeMapPattern([row[0], { ...row[1], split: 'double', splitDirection: 'horizontal' }, row[2]]);
+  assert.equal(mixed.issue, null);
+  assert.ok(mixed.pattern);
 });

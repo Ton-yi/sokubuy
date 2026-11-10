@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
-import type { CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
-import { applyMapTemplateRevision, attachEventMapHall, decodeEventMapConfigurationRow, loadEventMapConfiguration,
+import type { CloudMapDraft, CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, decodeEventMapConfigurationRow, loadEventMapConfiguration,
   loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
 
 const user = '10000000-0000-4000-8000-000000000001';
@@ -23,6 +23,10 @@ const venueRow = { ...metadata, id: venue, name: '東京ビッグサイト', add
 const hallRow = { ...metadata, id: hall, venue_id: venue, name: '東１２３' };
 const capabilities = { canReadTemplates: true, canEditTemplates: true, canManageCatalogue: true,
   canReadActivity: true, canEditActivity: false, canPublishActivity: false };
+
+const sharedTemplate: CloudMapDraft = { id: template, revision: 5, scope: scope.localScope, savedAt: now, teamId: team,
+  file: { format: MAP_TEMPLATE_FILE_FORMAT, name: '待归档模板', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] },
+  location: { venueId: other, venueName: '旧文字', hallId: other, hallName: '東１２３' } };
 
 function configuration(applied = false) {
   return { team_id: team, event_id: event, venue_id: venue, venue_name: venueRow.name, hall_id: hall, hall_name: hallRow.name,
@@ -85,6 +89,52 @@ test('cloud catalogue aggregates stable IDs and accepts null authors on migrated
   assert.equal(result.halls[0].created_by, null);
   assert.ok(calls.every(call => call.headers.authorization === 'Bearer owner-token'));
   assert.equal(calls.find(call => call.name === 'list_map_halls')?.args.p_team_id, team);
+});
+
+test('activity template choices use cloud hall IDs, separating unassigned legacy labels and excluding local-only drafts', () => {
+  const matching = { ...sharedTemplate, hallId: hall };
+  const anotherHall = { ...sharedTemplate, id: other, hallId: other };
+  const unassigned = { ...sharedTemplate, id: draft };
+  const local = { ...sharedTemplate, id: operation, hallId: hall, localOnly: true };
+  const activity = { ...sharedTemplate, id: user, hallId: hall, eventId: event };
+  const pending = { ...sharedTemplate, id: venue, revision: 0 };
+  const choices = activityMapTemplateChoices([matching, anotherHall, unassigned, local, activity, pending], [{ id: hall }, { id: other }], hall);
+  assert.deepEqual(choices.matching, [matching]);
+  assert.deepEqual(choices.unassigned, [unassigned]);
+  assert.equal(choices.matching[0].id, template);
+  assert.equal(choices.unassigned[0].location?.hallName, '東１２３');
+});
+
+test('explicit archiving saves the exact shared template revision to the selected cloud hall', async () => {
+  const source = { ...sharedTemplate, imageHash: 'a'.repeat(64), imagePath: `${other}/${team}/template/${'a'.repeat(64)}`,
+    file: { ...sharedTemplate.file, background: { name: '原创建者底图', width: 1200, height: 800, opacity: .5 } } };
+  const { client, calls } = fixture((name, args) => name === 'save_map_draft' ? { data: { id: template, team_id: team, event_id: null,
+    revision: Number(args.p_expected_revision) + 1, file: args.p_file, location: args.p_location, venue_id: venue, hall_id: hall,
+    image_hash: args.p_image_hash, image_path: args.p_image_path, created_by: other, saved_by: user, created_at: now, saved_at: now,
+    source_template_id: null, source_template_revision: null, source_applied_at: null }, error: null } : undefined);
+  const result = await assignMapTemplateHall(client, scope, source, hallRow, venueRow, operation);
+  assert.equal(result.hallId, hall);
+  assert.equal(result.revision, 6);
+  assert.equal(result.createdBy, other);
+  assert.deepEqual(result.file, source.file);
+  assert.equal(result.imagePath, source.imagePath);
+  assert.equal(calls[0].args.p_image_hash, source.imageHash);
+  assert.equal(calls[0].args.p_image_path, source.imagePath);
+  assert.deepEqual(calls[0].args.p_location, { venueId: venue, venueName: venueRow.name, hallId: hall, hallName: hallRow.name });
+  assert.equal(calls[0].args.p_expected_revision, 5);
+  assert.equal(calls[0].args.p_operation_id, operation);
+  assert.equal(calls[0].args.p_event_id, null);
+  assert.equal(calls[0].headers.authorization, 'Bearer owner-token');
+});
+
+test('archiving does not silently move an assigned template, cross teams, or bypass concurrent revisions', async () => {
+  for (const source of [{ ...sharedTemplate, hallId: other }, { ...sharedTemplate, teamId: other }, { ...sharedTemplate, eventId: event }, { ...sharedTemplate, localOnly: true }]) {
+    const { client, calls } = fixture();
+    await assert.rejects(assignMapTemplateHall(client, scope, source, hallRow, venueRow, operation), /未分配/);
+    assert.equal(calls.length, 0);
+  }
+  const { client } = fixture(() => ({ data: null, error: { code: '40001' } }));
+  await assert.rejects(assignMapTemplateHall(client, scope, sharedTemplate, hallRow, venueRow, operation), /另一页面或设备/);
 });
 
 test('hall listing rejects cross-team, cross-venue and duplicate directory rows', async () => {

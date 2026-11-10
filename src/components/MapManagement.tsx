@@ -3,6 +3,7 @@ import { ArrowRight, Building2, Check, ChevronRight, Eye, FilePlus2, FolderOpen,
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
+import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { EventMapRow, HallRow } from '../lib/event-maps.ts';
 import { operationId } from '../lib/id.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
@@ -44,6 +45,7 @@ export type MapManagementProps = {
   onCreateActivityDraft?: (hall: HallRow) => void | Promise<void>;
   onOpenActivityDraft?: (draft: CloudMapDraft) => void | Promise<void>;
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow) => Promise<void>;
+  onAssignTemplate?: (template: CloudMapDraft, hall: HallRow) => Promise<CloudMapDraft>;
   onViewPublished?: (map: EventMapRow) => void | Promise<void>;
   onBusyChange?: (busy: boolean) => void;
   onDialogOpenChange?: (open: boolean) => void;
@@ -131,7 +133,7 @@ function TemplateCard({ template, blocked, canEdit, selected, onPreview, onEdit 
 export default function MapManagement({ teamName, venues, halls, templates, activity, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onCreateTemplate, onEditTemplate, onAddActivityHall, onCreateActivityDraft, onOpenActivityDraft, onApplyTemplate,
-  onViewPublished, onBusyChange, onDialogOpenChange }: MapManagementProps) {
+  onViewPublished, onAssignTemplate, onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const [tab, setTab] = useState(initialTab);
   const [venueId, setVenueId] = useState('');
   const [hallId, setHallId] = useState('');
@@ -162,8 +164,10 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
     return groups;
   }, new Map());
   const pickerTarget = modal?.kind === 'pick' ? activity?.halls.find(row => row.hall.id === modal.target.hall.id) : undefined;
-  const candidates = templates.filter(template => !!pickerTarget && template.hallId === pickerTarget.hall.id);
-  const candidate = candidates.find(template => template.id === candidateId);
+  const choices = activityMapTemplateChoices(templates, halls, pickerTarget?.hall.id ?? '');
+  const candidates = choices.matching;
+  const candidate = [...candidates, ...choices.unassigned].find(template => template.id === candidateId);
+  const candidateNeedsAssignment = Boolean(candidate && choices.unassigned.some(template => template.id === candidate.id));
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDialogOpenChange?.(!!modal); return () => onDialogOpenChange?.(false); }, [!!modal, onDialogOpenChange]);
@@ -294,9 +298,14 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
       {modal.kind === 'pick' && <>
         {pickerTarget?.published ? <p className="map-management-permission">这个展厅的地图已发布，不能更换模板。</p> : <>
           <p className="map-management-picker-note">选择模板并预览，确认后套用为本活动的独立草稿。</p>
-          {candidates.length ? <div className="map-management-picker-layout"><div className="map-management-picker-list">{candidates.map(template => <TemplateCard key={template.id} template={template} canEdit={false} blocked={blocked} selected={candidate?.id === template.id} onPreview={() => setCandidateId(template.id)} />)}</div><div className="map-management-picker-preview">{candidate ? <><h4>{candidate.file.name}</h4><MapGeometryPreview file={candidate.file} large /><p className="map-management-muted">{draftCount(candidate.file)} 个摊位 · 修订 {candidate.revision}</p></> : <div className="map-management-empty"><Eye size={25} /><p>选择左侧模板以预览地图。</p></div>}</div></div> : <div className="map-management-empty"><Layers3 size={26} /><strong>这个展厅还没有团队模板</strong><p>先到会场管理，为「{modal.target.hall.name}」制作模板。</p></div>}
+          {candidates.length || choices.unassigned.length ? <div className="map-management-picker-layout"><div className="map-management-picker-list">
+            <h4 className="map-management-picker-section">本展厅模板 · {candidates.length}</h4>
+            {candidates.map(template => <TemplateCard key={template.id} template={template} canEdit={false} blocked={blocked} selected={candidate?.id === template.id} onPreview={() => setCandidateId(template.id)} />)}
+            {!candidates.length && <p className="map-management-muted">本展厅尚未归档模板，可从下方未分配模板选择。</p>}
+            {!!choices.unassigned.length && <><h4 className="map-management-picker-section">未分配模板 · {choices.unassigned.length}</h4><p className="map-management-muted">先明确归档到此展厅，再套用。已归属其他展厅的模板不会混入。</p>{choices.unassigned.map(template => <TemplateCard key={template.id} template={template} canEdit={false} blocked={blocked} selected={candidate?.id === template.id} onPreview={() => setCandidateId(template.id)} />)}</>}
+          </div><div className="map-management-picker-preview">{candidate ? <><h4>{candidate.file.name}</h4><MapGeometryPreview file={candidate.file} large /><p className="map-management-muted">{draftCount(candidate.file)} 个摊位 · 修订 {candidate.revision}</p>{candidateNeedsAssignment && <p className="map-management-picker-assignment">这份共享模板尚未归档。确认后会将其归属设为「{modal.target.venue.name} / {modal.target.hall.name}」，团队模板库也会同步显示此归属。</p>}</> : <div className="map-management-empty"><Eye size={25} /><p>选择左侧模板以预览地图。</p></div>}</div></div> : <div className="map-management-empty"><Layers3 size={26} /><strong>这个展厅还没有团队模板</strong><p>先到会场管理，为「{modal.target.hall.name}」制作模板。尚未同步的本机模板需要先保存到团队。</p></div>}
           {pickerTarget?.draft && <p className="map-management-picker-note">套用将更新本活动的独立草稿，请先确认当前草稿的修改已保留。</p>}
-          {localError}<div className="map-management-dialog-actions"><button type="button" className="map-management-button" disabled={blocked} onClick={closeModal}>取消</button><button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !candidate || !pickerTarget || !onApplyTemplate} onClick={() => { if (candidate && pickerTarget && !pickerTarget.published && onApplyTemplate) void act(() => onApplyTemplate(candidate, pickerTarget.hall), () => setModal(undefined)); }}>{pending ? '正在套用…' : '确认套用'}</button></div>
+          {localError}<div className="map-management-dialog-actions"><button type="button" className="map-management-button" disabled={blocked} onClick={closeModal}>取消</button>{candidateNeedsAssignment ? <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !canEdit || !candidate || !pickerTarget || !onAssignTemplate} onClick={() => { if (candidate && pickerTarget && !pickerTarget.published && onAssignTemplate) void act(async () => { const saved = await onAssignTemplate(candidate, pickerTarget.hall); if (mounted.current) setCandidateId(saved.id); }); }}>{pending ? '正在归档…' : '归档到本展厅并选择'}</button> : <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !candidate || !pickerTarget || !onApplyTemplate} onClick={() => { if (candidate && pickerTarget && !pickerTarget.published && onApplyTemplate) void act(() => onApplyTemplate(candidate, pickerTarget.hall), () => setModal(undefined)); }}>{pending ? '正在套用…' : '确认套用'}</button>}</div>
         </>}
       </>}
       {modal.kind === 'add-hall' && <>

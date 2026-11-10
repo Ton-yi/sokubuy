@@ -122,7 +122,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
           clearMemberAttempt(window.sessionStorage, projectRef, attempt);
           setPending(null);
           window.dispatchEvent(new Event('stallrun-member-progress'));
-          setError(result.error.code === '42501' ? '当前权限不允许这项操作，请刷新后核对。' : '本次操作未完成，请刷新成员状态后再试。');
+          setError(result.error.code === '42501' ? '当前权限不允许这项操作，请刷新后核对。' : result.error.code === '22023' && result.error.message?.includes('event guest must join the team') ? '外来参与者需要先通过团队合言葉加入团队，才能被设为活动领队。' : '本次操作未完成，请刷新成员状态后再试。');
         } else if (replay && ['42501', '40001'].includes(result.error.code)) {
           setCannotVerify(attempt.id);
           setError('权限或成员状态已变化，暂时无法核对原操作。可以继续保留原操作，或核对现状后结束本机核对。');

@@ -12,10 +12,12 @@ import DockPanels from './DockPanels.tsx';
 import GroupEditorPanel from './GroupEditorPanel.tsx';
 import GroupMembersPanel from './GroupMembersPanel.tsx';
 import MapNormalizeDialog from './MapNormalizeDialog.tsx';
+import MapGroupNormalizeDialog from './MapGroupNormalizeDialog.tsx';
 import { validDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
 import { compareMapBoothCells, normalizeMapPrefix, selectOrderedMapBoothRange } from '../domain/map-order.ts';
 import { duplicateMapGroup, mapGroupBounds, pruneMapGroups, scaleMapCells, translateMapCells } from '../domain/map-groups.ts';
-import { inferMapPattern, extrapolateMapPattern, nearestFreePatternCell } from '../domain/map-pattern.ts';
+import { planMapGroupNormalization } from '../domain/map-group-normalization.ts';
+import { analyzeMapPattern, inferMapPattern, extrapolateMapPattern, nearestFreePatternCell, type MapPatternIssue } from '../domain/map-pattern.ts';
 import { planMapPatternFill } from '../domain/map-pattern-fill.ts';
 import { resizeRectFromHandle, snapMapRect, type MapSnapGuide } from '../domain/map-snapping.ts';
 import './map-template-editor.css';
@@ -31,6 +33,17 @@ export const mapEditorToolShortcuts = {
 } as const satisfies Record<Exclude<MapEditorTool, 'matrix'>, string>;
 const shortcutEntries = Object.entries(mapEditorToolShortcuts) as [MapEditorTool, string][];
 const toolByShortcut = new Map(shortcutEntries.map(([tool, shortcut]) => [shortcut, tool]));
+const patternIssueMessage: Record<MapPatternIssue, string> = {
+  'too-few': '请先选中至少三个有规律的格子，再按住右键拖动续绘。',
+  identity: '所选格子有重复或无效 ID，请重新选取。',
+  numbering: '所选摊位编号数字需要连续；请补齐中间格子或缩小选区。',
+  prefix: '所选格子需要使用相同的摊位编号前缀。',
+  bounds: '所选格子超出画布或尺寸无效，请先调整。',
+  size: '所选格子尺寸差异较大，可先统一组内尺寸。',
+  alignment: '所选格子需要排在同一横行或纵列。',
+  spacing: '所选格子的间距不一致，可使用等间距吸附先调整。',
+  overlap: '所选格子有重叠，请先调整间距。',
+};
 
 type CanvasSize = { width: number; height: number };
 type Background = CanvasSize & { url?: string; opacity: number };
@@ -156,6 +169,8 @@ export default function MapTemplateEditor({
   const [contextGroupId, setContextGroupId] = useState<string>();
   const [membersOpen, setMembersOpen] = useState(true);
   const [pendingGroup, setPendingGroup] = useState(false);
+  const [groupNormalization, setGroupNormalization] = useState<{ groupId: string; referenceCellId: string; file: MapTemplateFile } | null>(null);
+  const groupDoubleClick = useRef<{ groupId: string; cellId: string } | null>(null);
   const groupGuard = useRef<((action: () => void) => void) | null>(null);
   const rangeAnchor = useRef<{ id: string; remove: boolean } | null>(null);
   const panMode = workspace && (tool === 'pan' || (pointer && spaceHeld));
@@ -200,7 +215,7 @@ export default function MapTemplateEditor({
     ? mapGroupBounds(displayedCells, activeIds) : gestureGeometry ?? original?.geometry;
   const activeRect = activeBounds && canvasRect(activeBounds, canvas);
   const selectedIds = new Set(marquee ? selectMapBoothsInRect(value.cells, marquee) : selection.ids);
-  const editingCell = Boolean(gestureCells || gestureGeometry || pendingGroup);
+  const editingCell = Boolean(gestureCells || gestureGeometry || pendingGroup || groupNormalization);
   function notify(message: string) { setNotice(message); setNoticeKey(key => key + 1); }
   useEffect(() => {
     if (!notice) return;
@@ -220,6 +235,7 @@ export default function MapTemplateEditor({
     if (previousTool.current === tool) return;
     previousTool.current = tool;
     setCreatedId(undefined);
+    groupDoubleClick.current = null;
     rangeAnchor.current = null;
     if (tool !== 'matrix') { setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); }
     if (!pointer) { setDraft(null); setSelectedGroupId(undefined); setContextGroupId(undefined); setSelection(noSelection); }
@@ -231,6 +247,7 @@ export default function MapTemplateEditor({
     if (!groups.some(group => group.id === selectedGroupId)) setSelectedGroupId(undefined);
     if (!groups.some(group => group.id === contextGroupId)) setContextGroupId(undefined);
     setError(''); setConfirmDelete(false);
+    setGroupNormalization(null); groupDoubleClick.current = null;
   });
   const lastHistoryRevision = useRef(historyRevision);
   useEffect(() => { if (lastHistoryRevision.current !== historyRevision) { lastHistoryRevision.current = historyRevision; syncHistory(); } }, [historyRevision]);
@@ -331,6 +348,12 @@ export default function MapTemplateEditor({
     if (suppressClick.current) { suppressClick.current = false; return; }
     if (disabled || panMode || tool === 'pan') return;
     const cell = preview.cells.get(id); if (!cell) return;
+    if (event.detail === 1) {
+      const group = groups.find(item => item.cellIds.includes(id));
+      // The first click opens the member editor; retain the prior group selection for dblclick.
+      groupDoubleClick.current = pointer && group && selectedGroupId === group.id && !event.ctrlKey && !event.metaKey && !event.shiftKey
+        ? { groupId: group.id, cellId: id } : null;
+    }
     const ordered = tool === 'range' || ((event.ctrlKey || event.metaKey) && event.shiftKey);
     if (ordered) {
       callGuard(() => {
@@ -462,6 +485,7 @@ export default function MapTemplateEditor({
     const capturedId = gesture.current?.pointerId ?? panGesture.current?.pointerId;
     resetGesture(); panGesture.current = null; setPanning(false);
     if (capturedId !== undefined && canvasRef.current?.hasPointerCapture(capturedId)) canvasRef.current.releasePointerCapture(capturedId);
+    if (capturedId !== undefined) { notify('已取消当前拖动，选区保留。'); return; }
     if (confirmDelete) setConfirmDelete(false); else closeInspector();
   }
   const workspaceKeys = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -507,7 +531,9 @@ export default function MapTemplateEditor({
     if (matrixOpen && !boothId) return;
     if (pendingGroup && !panMode) { if (!boothId) callGuard(() => undefined); return; }
     if (event.button === 2 && pointer && selection.ids.length >= 3) {
-      if (!inferMapPattern(value.cells.filter(cell => selection.ids.includes(cell.id)).sort(compareMapBoothCells))) { notify('规律填充需要至少三个同前缀、连续编号、同尺寸、等间距的横向或纵向格子。'); return; }
+      const analysis = analyzeMapPattern(value.cells.filter(cell => selection.ids.includes(cell.id)).sort(compareMapBoothCells));
+      if (!analysis.pattern) { notify(patternIssueMessage[analysis.issue ?? 'too-few']); return; }
+      setNotice('');
       gesture.current = { pointerId: event.pointerId, kind: 'fill', start, screenStart: { x: event.clientX, y: event.clientY }, ids: selection.ids, cells: value.cells };
     } else if (event.button !== 0) return;
     else if (panMode) {
@@ -593,9 +619,24 @@ export default function MapTemplateEditor({
     }
   }
   function doubleClickBooth(event: MouseEvent<SVGSVGElement>) {
-    if (tool !== 'pan' || disabled) return;
+    if (disabled || spaceHeld) return;
     const id = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-booth-id]')?.getAttribute('data-booth-id');
-    const cell = id && preview.cells.get(id); if (cell) openBooth(cell);
+    const cell = id && preview.cells.get(id); if (!cell) return;
+    if (tool === 'pan') { openBooth(cell); return; }
+    const candidate = groupDoubleClick.current;
+    groupDoubleClick.current = null;
+    if (!pointer || !candidate || candidate.cellId !== cell.id || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    callGuard(() => {
+      const current = latestValue.current;
+      try {
+        const plan = planMapGroupNormalization(current, candidate.groupId, cell.id);
+        if (!plan.changed) { notify('组内格子已经是相同尺寸。'); return; }
+        setDraft(null); setCreatedId(undefined); setSelectedGroupId(candidate.groupId); setContextGroupId(candidate.groupId);
+        setSelection({ ids: plan.group.cellIds }); setError('');
+        setGroupNormalization({ groupId: candidate.groupId, referenceCellId: cell.id, file: current });
+      } catch (cause) { setError(cause instanceof Error ? cause.message : '无法统一组内格子尺寸。'); }
+    });
   }
 
   const boothPanel = draft && original ? <div data-live-booth-editor={error ? 'invalid' : 'valid'}>
@@ -706,7 +747,7 @@ export default function MapTemplateEditor({
         })}
         {drawing && gestureGeometry && <rect className="map-editor-marquee" {...canvasRect(gestureGeometry, canvas)} />}
         {marquee && <rect className="map-editor-marquee" {...canvasRect(marquee, canvas)} vectorEffect="non-scaling-stroke" />}
-        {guides.map((guide, index) => <line key={index} className="map-editor-snap-guide" x1={(guide.axis === 'x' ? guide.value : guide.start) * canvas.width}
+        {guides.map((guide, index) => <line key={index} className="map-editor-snap-guide" data-kind={guide.kind} x1={(guide.axis === 'x' ? guide.value : guide.start) * canvas.width}
           x2={(guide.axis === 'x' ? guide.value : guide.end) * canvas.width} y1={(guide.axis === 'y' ? guide.value : guide.start) * canvas.height}
           y2={(guide.axis === 'y' ? guide.value : guide.end) * canvas.height} vectorEffect="non-scaling-stroke" pointerEvents="none" />)}
       </svg>
@@ -717,10 +758,18 @@ export default function MapTemplateEditor({
       {preview.duplicateIds.size > 0 && <div className="map-editor-conflict" role="alert">{preview.duplicateIds.size} 个格子的摊位号重复，修正后恢复保存。</div>}
       {error && !draft && <div className="map-editor-conflict map-editor-local-error" role="alert">{error}</div>}
       {pickingMatrixOrigin && <button type="button" className="secondary map-editor-cancel-origin" onClick={() => setPickingMatrixOrigin(false)}>取消选取矩阵起点 · Esc</button>}
-      {notice && !error && <div className="map-editor-local-notice" role="status">{notice}</div>}
+      {gesture.current?.kind === 'fill' ? <div className="map-editor-local-notice" role="status">续绘预览 · {fillCells.length} 个格子 · 松开右键生成，Esc 取消</div>
+        : notice && !error && <div className="map-editor-local-notice" role="status">{notice}</div>}
     </div>
     {workspace ? <DockPanels panels={panels} activation={panelActivation} onClose={id => id === 'members' ? setMembersOpen(false) : closeInspector()} />
       : <aside className="map-editor-tools">{editorContent}</aside>}
     </div>
+    {groupNormalization && <MapGroupNormalizeDialog value={groupNormalization.file} groupId={groupNormalization.groupId}
+      referenceCellId={groupNormalization.referenceCellId} disabled={disabled} onClose={() => setGroupNormalization(null)}
+      onApply={next => {
+        if (latestValue.current !== groupNormalization.file || disabled) return false;
+        if (!applyFile(next)) return false;
+        setGroupNormalization(null); notify('已按基准格子统一组内尺寸，可一次撤回。'); return true;
+      }} />}
   </div>;
 }

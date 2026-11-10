@@ -6,6 +6,9 @@ export interface MapSnapGuide {
   readonly value: number;
   readonly start: number;
   readonly end: number;
+  /** Spacing guides join the two facing edges instead of extending an alignment edge. */
+  readonly kind?: 'spacing';
+  readonly gap?: number;
 }
 export interface MapSnapOptions {
   readonly mode: 'move' | 'resize';
@@ -52,18 +55,83 @@ type SnapCandidate = {
   readonly value: number;
   readonly reference: Rect;
   readonly priority: number;
+  readonly spacingGuides?: readonly MapSnapGuide[];
 };
 
-function closestCandidate(candidates: readonly SnapCandidate[], threshold: number, valid: (delta: number) => boolean): SnapCandidate | undefined {
+function closestCandidate(candidates: readonly SnapCandidate[], threshold: number, valid: (candidate: SnapCandidate) => boolean): SnapCandidate | undefined {
   let best: SnapCandidate | undefined;
   const tolerance = Math.max(0, finite(threshold, 0));
   for (const candidate of candidates) {
     const distance = Math.abs(candidate.delta);
-    if (distance > tolerance + EPSILON || !valid(candidate.delta)) continue;
+    if (distance > tolerance + EPSILON || !valid(candidate)) continue;
     if (!best || distance < Math.abs(best.delta) - EPSILON ||
       (Math.abs(distance - Math.abs(best.delta)) <= EPSILON && candidate.priority < best.priority)) best = candidate;
   }
   return best;
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
+  return Math.max(a.x, b.x) < Math.min(a.x + a.width, b.x + b.width) - EPSILON &&
+    Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height) - EPSILON;
+}
+
+/** A common edge or center must actually be on the same row/column, not elsewhere on the map. */
+function sameLane(a: Rect, b: Rect, axis: 'x' | 'y', threshold: number): boolean {
+  const cross = axis === 'x' ? 'y' : 'x', size = axis === 'x' ? 'height' : 'width';
+  const overlap = Math.min(a[cross] + a[size], b[cross] + b[size]) - Math.max(a[cross], b[cross]);
+  if (overlap <= EPSILON) return false;
+  const tolerance = Math.max(EPSILON, threshold);
+  return Math.abs(a[cross] - b[cross]) <= tolerance ||
+    Math.abs(a[cross] + a[size] - b[cross] - b[size]) <= tolerance ||
+    Math.abs(a[cross] + a[size] / 2 - b[cross] - b[size] / 2) <= tolerance;
+}
+
+function spacingCandidates(rect: Rect, others: readonly Rect[], axis: 'x' | 'y', options: MapSnapOptions): SnapCandidate[] {
+  if (options.mode !== 'move') return [];
+  const size = axis === 'x' ? 'width' : 'height';
+  const cross = axis === 'x' ? 'y' : 'x', crossSize = axis === 'x' ? 'height' : 'width';
+  const crossThreshold = axis === 'x' ? options.thresholdY : options.thresholdX;
+  const lane = others.filter(other => sameLane(rect, other, axis, crossThreshold))
+    .sort((a, b) => a[axis] - b[axis] || a[size] - b[size] || a[cross] - b[cross]);
+  const candidates: SnapCandidate[] = [];
+  for (let index = 1; index < lane.length; index += 1) {
+    const before = lane[index - 1], after = lane[index];
+    if (!sameLane(before, after, axis, crossThreshold)) continue;
+    const gap = after[axis] - before[axis] - before[size];
+    // Edge adjacency already has its own alignment snap. Overlapping rows cannot define a gap.
+    if (gap <= EPSILON) continue;
+    const lineValue = (Math.max(before[cross], after[cross], rect[cross]) +
+      Math.min(before[cross] + before[crossSize], after[cross] + after[crossSize], rect[cross] + rect[crossSize])) / 2;
+    const referenceGuide: MapSnapGuide = { kind: 'spacing', gap, axis: cross, value: lineValue,
+      start: before[axis] + before[size], end: after[axis] };
+    for (const side of ['before', 'after'] as const) {
+      const target = side === 'before' ? before[axis] - gap - rect[size] : after[axis] + after[size] + gap;
+      const threshold = Math.max(0, finite(axis === 'x' ? options.thresholdX : options.thresholdY, 0));
+      if (Math.abs(target - rect[axis]) > threshold + EPSILON || target < -EPSILON || target + rect[size] > 1 + EPSILON) continue;
+      const moved = { ...rect, [axis]: target };
+      // A third booth in the proposed space must never be jumped over or covered by spacing magnetism.
+      if (others.some(other => overlaps(moved, other))) continue;
+      const addedGuide: MapSnapGuide = { kind: 'spacing', gap, axis: cross, value: lineValue,
+        start: side === 'before' ? target + rect[size] : after[axis] + after[size],
+        end: side === 'before' ? before[axis] : target };
+      candidates.push({ delta: target - rect[axis], value: target, reference: side === 'before' ? before : after,
+        priority: 2, spacingGuides: [referenceGuide, addedGuide] });
+    }
+    // When inserting between two existing booths, equalize the two remaining
+    // edge gaps after subtracting the dragged booth/group's own size.
+    const insetGap = (gap - rect[size]) / 2;
+    const target = before[axis] + before[size] + insetGap;
+    const threshold = Math.max(0, finite(axis === 'x' ? options.thresholdX : options.thresholdY, 0));
+    if (insetGap >= -EPSILON && Math.abs(target - rect[axis]) <= threshold + EPSILON &&
+      target >= -EPSILON && target + rect[size] <= 1 + EPSILON &&
+      !others.some(other => overlaps({ ...rect, [axis]: target }, other))) {
+      const shared: Omit<MapSnapGuide, 'start' | 'end'> = { kind: 'spacing', gap: Math.max(0, insetGap), axis: cross, value: lineValue };
+      candidates.push({ delta: target - rect[axis], value: target, reference: before, priority: 2,
+        spacingGuides: [{ ...shared, start: before[axis] + before[size], end: target },
+          { ...shared, start: target + rect[size], end: after[axis] }] });
+    }
+  }
+  return candidates;
 }
 
 function candidatesForAxis(rect: Rect, others: readonly Rect[], axis: 'x' | 'y', options: MapSnapOptions): SnapCandidate[] {
@@ -110,8 +178,17 @@ export function snapMapRect(rect: Rect, others: readonly Rect[], options: MapSna
     return length >= Math.min(MIN_SIZE, size) - EPSILON &&
       (backwards ? start + delta >= -EPSILON : start + size + delta <= 1 + EPSILON);
   };
-  const xSnap = closestCandidate(candidatesForAxis(original, references, 'x', options), options.thresholdX, delta => validDelta('x', delta));
-  const ySnap = closestCandidate(candidatesForAxis(original, references, 'y', options), options.thresholdY, delta => validDelta('y', delta));
+  let xSnap = closestCandidate([...candidatesForAxis(original, references, 'x', options), ...spacingCandidates(original, references, 'x', options)], options.thresholdX,
+    candidate => validDelta('x', candidate.delta));
+  let ySnap = closestCandidate([...candidatesForAxis(original, references, 'y', options), ...spacingCandidates(original, references, 'y', options)], options.thresholdY,
+    candidate => validDelta('y', candidate.delta));
+  if (options.mode === 'move' && (xSnap?.spacingGuides || ySnap?.spacingGuides)) {
+    const combined = { ...original, x: original.x + (xSnap?.delta ?? 0), y: original.y + (ySnap?.delta ?? 0) };
+    if (references.some(other => overlaps(combined, other))) {
+      if (xSnap?.spacingGuides) xSnap = undefined;
+      if (ySnap?.spacingGuides) ySnap = undefined;
+    }
+  }
   const dx = xSnap?.delta ?? 0, dy = ySnap?.delta ?? 0;
   let result: Rect;
   if (options.mode === 'move') {
@@ -120,7 +197,9 @@ export function snapMapRect(rect: Rect, others: readonly Rect[], options: MapSna
     result = resizeRectFromHandle(original, dx, dy, handle, Math.min(MIN_SIZE, original.width, original.height));
   }
   const guides: MapSnapGuide[] = [];
-  if (xSnap) guides.push({ axis: 'x', value: xSnap.value, start: Math.min(result.y, xSnap.reference.y), end: Math.max(result.y + result.height, xSnap.reference.y + xSnap.reference.height) });
-  if (ySnap) guides.push({ axis: 'y', value: ySnap.value, start: Math.min(result.x, ySnap.reference.x), end: Math.max(result.x + result.width, ySnap.reference.x + ySnap.reference.width) });
+  if (xSnap?.spacingGuides) guides.push(...xSnap.spacingGuides);
+  else if (xSnap) guides.push({ axis: 'x', value: xSnap.value, start: Math.min(result.y, xSnap.reference.y), end: Math.max(result.y + result.height, xSnap.reference.y + xSnap.reference.height) });
+  if (ySnap?.spacingGuides) guides.push(...ySnap.spacingGuides);
+  else if (ySnap) guides.push({ axis: 'y', value: ySnap.value, start: Math.min(result.x, ySnap.reference.x), end: Math.max(result.x + result.width, ySnap.reference.x + ySnap.reference.width) });
   return { rect: result, guides };
 }

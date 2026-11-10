@@ -5,7 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { eventFieldHash, loadEventMaps, publishEventMap, type EventMapRow, type HallRow } from '../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
-import { applyMapTemplateRevision, attachEventMapHall, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
+import { applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions } from '../lib/map-drafts.ts';
@@ -96,6 +96,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const [activityMaps, setActivityMaps] = useState<EventMapRow[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [activityLoading, setActivityLoading] = useState(false);
+  const templateReadAllowed = capabilities?.canReadTemplates ?? (capabilitiesLoading && catalog !== undefined);
   const venues = catalog?.venues ?? [];
   const halls = catalog?.halls ?? [];
   const managementAttempts = useRef(new Map<string, string>());
@@ -200,6 +201,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
 
   useEffect(() => {
     const request = new AbortController(), signal = request.signal;
+    if (!templateReadAllowed) {
+      setCatalog(undefined); setCatalogLoading(false);
+      setDrafts(current => ({ template: [], activity: current?.activity ?? [] }));
+      return () => request.abort();
+    }
     setCatalogLoading(true); setLoadWarning(''); setLocationError(false);
     void (async () => {
       let directory = await loadMapCatalog(client, templateCloudScope, signal);
@@ -238,7 +244,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       if (!signal.aborted) { setLocationError(true); setError(cause instanceof Error ? cause.message : '团队地图资料暂时无法读取。'); }
     }).finally(() => { if (!signal.aborted) setCatalogLoading(false); });
     return () => request.abort();
-  }, [client, templateCloudScope, scope, loadAttempt]);
+  }, [client, templateCloudScope, scope, templateReadAllowed, loadAttempt]);
 
   useEffect(() => {
     const request = new AbortController(), signal = request.signal;
@@ -693,6 +699,19 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       updateConfiguration(result);
     });
   }
+  async function assignManagedTemplate(template: CloudMapDraft, hall: HallRow) {
+    if (dirty || !capabilities?.canEditTemplates) throw new Error('请先完成当前编辑，再归档团队模板。');
+    const venue = venues.find(row => row.id === hall.venue_id);
+    if (!venue || !halls.some(row => row.id === hall.id && row.venue_id === venue.id)) throw new Error('展厅资料已变化，请重新读取。');
+    return managementMutation(async signal => {
+      const saved = await assignMapTemplateHall(client, templateCloudScope, template, hall, venue,
+        stableManagementOperation(`archive:${template.id}:${template.revision}:${hall.id}`), signal);
+      setDrafts(current => current ? { ...current, template: [saved, ...current.template.filter(row => row.id !== saved.id)] } : current);
+      setEdit(current => current?.id === saved.id && !current.dirty ? editSaved(saved) : current);
+      notify(`已将「${saved.file.name}」归档到「${hall.name}」。请确认套用此修订。`);
+      return saved;
+    });
+  }
   async function applyTemplate(template: CloudMapDraft, hall: HallRow, openEditor = false) {
     if (dirty || !activityCloudScope || !capabilities?.canEditActivity || ('localOnly' in template && template.localOnly) || template.hallId !== hall.id) throw new Error('请先保存并归档团队模板，再套用到本活动的对应展厅。');
     return managementMutation(async signal => {
@@ -839,7 +858,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       }}
       onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && !editingCell ? () => chooseImage('replace') : undefined}
       onImport={chooseImport} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
-      onApply={capabilities?.canEditActivity && mode === 'template' && edit?.file.cells.length && eventId && !locked && !edit.localOnly && !imageUnavailable ? () => void persist(true) : undefined}
+      onApply={capabilities?.canEditActivity && mode === 'template' && currentHall && edit?.file.cells.length && eventId && !locked && !edit.localOnly && !imageUnavailable ? () => void persist(true) : undefined}
       onShowVersions={saved ? () => void showVersions() : undefined}
       onDiscard={dirty && !editingCell ? () => {
         if (autosaveBlocked.current) { retryCloudRead(); return; }
@@ -939,6 +958,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         onAddActivityHall={capabilities?.canEditActivity ? addManagedActivityHall : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
         onApplyTemplate={capabilities?.canEditActivity ? (template, hall) => applyTemplate(template, hall) : undefined}
+        onAssignTemplate={capabilities?.canEditTemplates && capabilities?.canEditActivity ? assignManagedTemplate : undefined}
         onViewPublished={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       <div className="map-draft-actions" aria-label="导入现有地图模板">

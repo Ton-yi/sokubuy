@@ -16,9 +16,11 @@ import TeamVenueWorkspace from './TeamVenueWorkspace.tsx';
 import InvitationJoin from './InvitationJoin.tsx';
 import LoginPage from './LoginPage.tsx';
 import InstallApp from './InstallApp.tsx';
+import TeamEventAccessPanel from './AccessPassphrases.tsx';
 import './environment-page.css';
 
 const teamRoles = { owner: '拥有者', admin: '管理员', member: '成员' };
+const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoles[team.role];
 const eventRoles = { lead: '领队', runner: '跑摊人', viewer: '查看者' };
 function sameSetupInput(first: SetupInput, second: SetupInput): boolean {
   return first.teamName === second.teamName && first.eventName === second.eventName && first.displayName === second.displayName;
@@ -89,7 +91,10 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const [venueBusy, setVenueBusy] = useState(false);
   const [demandBusy, setDemandBusy] = useState(false);
   const [fixtureBusy, setFixtureBusy] = useState(false);
-  const childBusy = useRef({ members: false, join: false, venue: false, demand: false, fixture: false });
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessDraft, setAccessDraft] = useState(false);
+  const accessDraftOpen = useRef(false);
+  const childBusy = useRef({ members: false, join: false, venue: false, demand: false, fixture: false, access: false });
   const venueFormOpen = useRef(false);
   const demandDraftOpen = useRef(false);
   const mapEditorOpen = useRef(false);
@@ -100,8 +105,8 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
   const onDemandDraft = useCallback((open: boolean) => { demandDraftOpen.current = open; }, []);
   const updateNavigationLock = useCallback(() => {
-    const { venue, demand, fixture } = childBusy.current;
-    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture);
+    const { venue, demand, fixture, access } = childBusy.current;
+    onMapDraftLockChange(mapEditorLocked.current || accessDraftOpen.current || venue || demand || fixture || access);
   }, [onMapDraftLockChange]);
   const onMapEditorLock = useCallback((locked: boolean) => {
     mapEditorLocked.current = locked;
@@ -123,6 +128,16 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const onFixtureBusy = useCallback((value: boolean) => {
     childBusy.current.fixture = value;
     setFixtureBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onAccessBusy = useCallback((value: boolean) => {
+    childBusy.current.access = value;
+    setAccessBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onAccessDraft = useCallback((value: boolean) => {
+    accessDraftOpen.current = value;
+    setAccessDraft(value);
     updateNavigationLock();
   }, [updateNavigationLock]);
 
@@ -157,7 +172,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     // The operating-system file picker temporarily moves focus away from the editor.
     const refresh = () => {
       if (verifiedUserId.current && !mutation.current && !Object.values(childBusy.current).some(Boolean)
-        && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && document.visibilityState === 'visible') {
+        && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && document.visibilityState === 'visible') {
         setReload(value => value + 1);
       }
     };
@@ -271,7 +286,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if ((mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture) &&
+      if ((mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access) &&
         verifiedUserId.current && session?.user.id === verifiedUserId.current &&
         (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
@@ -435,11 +450,12 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
   const selectedEvent = events.find(activity => activity.id === selection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const workspaceBusy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked;
+  const workspaceBusy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
 
   function chooseWorkspace(value: WorkspaceSelection | null) {
-    if (mapEditorLocked.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture) return;
+    if (accessDraftOpen.current) { setSelectionMessage('请先保存或清空合言葉及隐私设置的当前输入，再切换工作区。'); return; }
+    if (mapEditorLocked.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access) return;
     const authorized = authorizeWorkspaceSelection(value, teams, events);
     setSelection(authorized);
     if (user) retainedSelection.current = { userId: user.id, value: authorized };
@@ -538,6 +554,15 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
     setReload(value => value + 1);
   }
 
+  function joinedByPassphrase(value: WorkspaceSelection) {
+    if (!user || verifiedUserId.current !== user.id || cloudConfig.status !== 'configured') return;
+    retainedSelection.current = { userId: user.id, value };
+    try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
+    catch { setSelectionMessage('加入成功，本次选择有效；下次打开页面时请重新选择。'); }
+    setMessage('已加入，正在重新读取可访问的团队与活动。');
+    setReload(value => value + 1);
+  }
+
   function memberAccessChanged() {
     const userId = verifiedUserId.current;
     const choice = retainedSelection.current?.userId === userId ? retainedSelection.current.value : null;
@@ -583,7 +608,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         {loading ? <p className="environment-loading" role="status">正在读取团队与活动…</p> : <>
           <div className="environment-workspace-picker environment-management-picker">
             <label>团队<select aria-label="选择团队" value={selection?.teamId ?? ''} disabled={busy || Boolean(readError)} onChange={event => chooseWorkspace(event.target.value ? { teamId: event.target.value, eventId: null } : null)}>
-              <option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {teamRoles[team.role]}</option>)}
+              <option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {workspaceTeamLabel(team)}</option>)}
             </select></label>
             <label>活动<select aria-label="选择活动" value={selectedEvent?.id ?? ''} disabled={busy || !selectedTeam || Boolean(readError)} onChange={event => selectedTeam && chooseWorkspace({ teamId: selectedTeam.id, eventId: event.target.value || null })}>
               <option value="">{selectedTeam ? selectedEvents.length ? '选择活动（可选）' : '这个团队暂无可访问的活动' : '先选择团队'}</option>
@@ -628,10 +653,10 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
       <section className="panel environment-activities">
         <div className="environment-section-title"><div><span className="eyebrow">02 / WORKSPACE</span><h2>云端团队与活动</h2></div><Users size={22} /></div>
         {loading ? <p className="environment-loading" role="status">正在读取账号的活动…</p> : user ? <>
-          <div className="environment-activity-actions"><span>{teams.length} 个团队 · {events.length} 场活动</span><button className="text-button" disabled={loading || busy} onClick={() => setReload(value => value + 1)}><RefreshCw size={14} />刷新</button></div>
+          <div className="environment-activity-actions"><span>{teams.filter(team => team.membershipKind !== 'event_guest').length} 个团队 · {events.length} 场活动</span><button className="text-button" disabled={loading || busy || accessDraft} onClick={() => setReload(value => value + 1)}><RefreshCw size={14} />刷新</button></div>
           {readError ? <p className="environment-error" role="alert">{readError}</p> : teams.length === 0 ? <div className="environment-empty"><h3>当前账号暂无团队</h3><p>从下方建立团队与首场活动，或打开协作者发给你的活动邀请。</p></div> : <>
             <div className="environment-workspace-picker">
-              <label>团队<select aria-label="选择团队" value={selection?.teamId ?? ''} disabled={busy} onChange={event => chooseWorkspace(event.target.value ? { teamId: event.target.value, eventId: null } : null)}><option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {teamRoles[team.role]}</option>)}</select></label>
+              <label>团队<select aria-label="选择团队" value={selection?.teamId ?? ''} disabled={busy} onChange={event => chooseWorkspace(event.target.value ? { teamId: event.target.value, eventId: null } : null)}><option value="">选择团队</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name} · {workspaceTeamLabel(team)}</option>)}</select></label>
               <label>活动<select aria-label="选择活动" value={selectedEvent?.id ?? ''} disabled={busy || !selectedTeam} onChange={event => selectedTeam && chooseWorkspace({ teamId: selectedTeam.id, eventId: event.target.value || null })}><option value="">{selectedTeam ? selectedEvents.length ? '选择活动' : '这个团队暂无可访问的活动' : '先选择团队'}</option>{selectedEvents.map(activity => <option key={activity.id} value={activity.id}>{activity.name} · {eventLabels[activity.status] ?? activity.status}</option>)}</select></label>
             </div>
             {mapDraftLocked && <p className="environment-message" role="status">完成当前地图编辑并保存草稿后，可切换团队、活动或页面。</p>}
@@ -639,7 +664,7 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
             {selectedTeam && <div className="environment-current-workspace" aria-label="当前工作区">
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
-              <p>{selectedTeam.name} · 团队{teamRoles[selectedTeam.role]}{selectedEvent ? ` · ${selectedEvent.role ? eventRoles[selectedEvent.role] : '团队管理权限'}` : ''}</p>
+              <p>{selectedTeam.name} · {selectedTeam.membershipKind === 'event_guest' ? '活动外来参与者' : `团队${teamRoles[selectedTeam.role]}`}{selectedEvent ? ` · ${selectedEvent.role ? eventRoles[selectedEvent.role] : '团队管理权限'}` : ''}</p>
               {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>在下方查看这场活动的地图和成员。刷新后会重新核对访问权限。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
             </div>}
             {canCreateEvent && <button className="secondary environment-add-event" disabled={busy || Boolean(pendingEvent)} aria-expanded={eventOpen} aria-controls="team-event-form" onClick={() => { setEventOpen(value => !value); setEventError(''); }}><Plus size={15} />在这个团队新建活动<ChevronDown size={14} /></button>}
@@ -669,6 +694,9 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         </> : <div className="environment-empty"><Users size={28} /><h3>{client ? '登录后查看活动' : '活动将在云端独立保存'}</h3><p>团队成员关系决定可访问的活动及操作权限。</p></div>}
       </section>
     </div>
+    {client && user && !loading && <TeamEventAccessPanel key={`access:${user.id}`} client={client} userId={user.id}
+      teamId={selectedTeam?.membershipKind === 'event_guest' ? undefined : selectedTeam?.id} eventId={selectedEvent?.id}
+      refreshKey={reload} disabled={busy && !accessBusy} onJoined={joinedByPassphrase} onSelect={chooseWorkspace} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
     </>}
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
       {!managementOnly && canCreateEvent && <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
@@ -678,13 +706,13 @@ export default function EnvironmentPage({ renderWorkspace, onDemo, onMapDraftLoc
         teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
         canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
         onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
-      <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
+      {selectedTeam.membershipKind !== 'event_guest' ? <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
         scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
         mapWorkspace={mapWorkspace} onMapWorkspaceChange={onMapWorkspaceChange}
         publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
         onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
-        onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />
-      {!managementOnly && selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
+        onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} /> : <p className="environment-local-note">你通过活动合言葉参与这场活动，可查看活动已发布的地图。团队模板库由正式团队成员管理。</p>}
+      {(!managementOnly || selectedTeam.membershipKind === 'event_guest') && selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
         preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
         publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
       {!managementOnly && selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}

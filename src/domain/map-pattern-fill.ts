@@ -35,7 +35,9 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
   const direction = Math.sign(displacement);
   const step = Math.abs(pattern.delta[axis]);
   const limit = Number.isFinite(max) ? Math.max(0, Math.min(200, Math.floor(max))) : 0;
-  const count = Math.min(limit, Math.floor((Math.abs(displacement) + tolerance) / step));
+  // Tiny pointer/layout differences should not make the last preview cell flicker
+  // in and out at an otherwise complete spatial step.
+  const count = Math.min(limit, Math.floor((Math.abs(displacement) + Math.min(pattern.tolerance, step * .01) + tolerance) / step));
   if (!direction || count < 1) return [];
 
   const edge = selected.reduce((current, cell) => direction * cell.geometry[axis] > direction * current.geometry[axis] ? cell : current);
@@ -47,7 +49,8 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
   for (let index = 1; index <= count; index += 1) {
     const number = lastNumber + index;
     const coordinate = edge.geometry[axis] + direction * step * index;
-    const geometry = { ...edge.geometry, [axis]: coordinate };
+    const geometry = { ...pattern.last.geometry, [axis]: coordinate,
+      [axis === 'x' ? 'y' : 'x']: pattern.alignment };
     if (!Number.isSafeInteger(number) || number < 0 || usedNumbers.has(number) ||
       geometry.x < -tolerance || geometry.y < -tolerance ||
       geometry.x + geometry.width > 1 + tolerance || geometry.y + geometry.height > 1 + tolerance ||

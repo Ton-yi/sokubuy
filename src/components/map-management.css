@@ -9,3 +9,4 @@
 @media(prefers-reduced-motion:reduce){.map-management-navigation-list{scroll-behavior:auto}}
 
 .map-management-heading-icons{display:flex;gap:1px;align-items:center}.map-management-column-heading .map-management-heading-icons .map-management-icon{width:28px;height:30px}
+.map-management-picker-section{grid-column:1/-1;font-size:12px!important;padding:5px 1px;color:var(--mm-muted)}.map-management-picker-list>.map-management-muted{grid-column:1/-1}.map-management-picker-assignment{padding:11px 13px;border:1px solid #d9dfc9;border-radius:7px;background:#f5f5e9;color:#76704b;font-size:11px;line-height:1.8;overflow-wrap:anywhere}

@@ -109,3 +109,18 @@ test('limits and invalid IDs cannot create duplicate or empty identities', () =>
   assert.deepEqual(planMapPatternFill({ cells: row, selectedIds: row.map(cell => cell.id), delta: { x: .4, y: 0 }, makeId: () => row[0].id }), []);
   assert.deepEqual(planMapPatternFill({ cells: row, selectedIds: row.map(cell => cell.id), delta: { x: .4, y: 0 }, makeId: () => '' }), []);
 });
+
+test('noisy hand-drawn rows continue on the inferred lane with stable full-step previews', () => {
+  const values = row.map((value, index) => ({ ...value, geometry: { ...value.geometry,
+    x: value.geometry.x + (index === 1 ? .0004 : 0), y: value.geometry.y + (index === 1 ? .0002 : 0) } }));
+  const forward = fill(values, { x: .1999, y: .05 });
+  assert.deepEqual(forward.map(value => value.number), [6, 7]);
+  close(forward[0].geometry.x, .6);
+  close(forward[1].geometry.x, .7);
+  close(forward[0].geometry.y, .20006666666666667);
+  const reverse = fill(values, { x: -.1999, y: -.05 });
+  assert.deepEqual(reverse.map(value => value.number), [6, 7]);
+  close(reverse[0].geometry.x, .2);
+  close(reverse[1].geometry.x, .1);
+  assert.deepEqual(fill(values, { x: .09, y: 0 }), []);
+});

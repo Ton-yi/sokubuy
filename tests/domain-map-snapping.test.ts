@@ -91,3 +91,96 @@ test('inactive dimensions and zero-motion drags retain their exact stored values
   assert.equal(vertical.x, fractional.x);
   assert.equal(vertical.width, fractional.width);
 });
+
+test('moving repeats the edge gap of consecutive booths in the same row and shows both measured gaps', () => {
+  const references = [{ x: .1, y: .2, width: .1, height: .1 }, { x: .25, y: .2, width: .1, height: .1 }];
+  const moving = { x: .398, y: .2, width: .1, height: .1 };
+  const result = snapMapRect(moving, references, { mode: 'move', thresholdX: .004, thresholdY: .004 });
+  closeRect(result.rect, { ...moving, x: .4 });
+  const gaps = result.guides.filter(guide => guide.kind === 'spacing');
+  assert.equal(gaps.length, 2);
+  assert.ok(gaps.every(guide => guide.axis === 'y'));
+  close(gaps[0].start, .2); close(gaps[0].end, .25);
+  close(gaps[1].start, .35); close(gaps[1].end, .4);
+  for (const guide of gaps) { close(guide.gap!, .05); close(guide.end - guide.start, .05); }
+  assert.deepEqual(references, [{ x: .1, y: .2, width: .1, height: .1 }, { x: .25, y: .2, width: .1, height: .1 }]);
+});
+
+test('equal-gap magnetism supports the opposite side and vertical columns', () => {
+  const before = snapMapRect({ x: .002, y: .2, width: .1, height: .1 },
+    [{ x: .15, y: .2, width: .1, height: .1 }, { x: .3, y: .2, width: .1, height: .1 }],
+    { mode: 'move', thresholdX: .004, thresholdY: .004 });
+  close(before.rect.x, 0);
+  assert.equal(before.guides.filter(guide => guide.kind === 'spacing').length, 2);
+  const vertical = snapMapRect({ x: .2, y: .399, width: .1, height: .1 },
+    [{ x: .2, y: .1, width: .1, height: .1 }, { x: .2, y: .25, width: .1, height: .1 }],
+    { mode: 'move', thresholdX: .004, thresholdY: .004 });
+  close(vertical.rect.y, .4);
+  assert.ok(vertical.guides.filter(guide => guide.kind === 'spacing').every(guide => guide.axis === 'x'));
+});
+
+test('spacing uses facing edges for unequal widths and a whole selected group', () => {
+  const group = { x: .449, y: .2, width: .22, height: .2 };
+  const references = [{ x: .1, y: .2, width: .1, height: .1 }, { x: .25, y: .2, width: .15, height: .1 }];
+  const result = snapMapRect(group, references, { mode: 'move', thresholdX: .004, thresholdY: .004 });
+  closeRect(result.rect, { ...group, x: .45 });
+  const gaps = result.guides.filter(guide => guide.kind === 'spacing');
+  assert.equal(gaps.length, 2);
+  assert.ok(gaps.every(guide => Math.abs(guide.end - guide.start - .05) < 1e-9));
+});
+
+test('distant rows, overlapping reference booths and resize gestures cannot create spacing magnets', () => {
+  const moving = { x: .398, y: .2, width: .1, height: .1 };
+  for (const references of [
+    [{ x: .1, y: .6, width: .1, height: .1 }, { x: .25, y: .6, width: .1, height: .1 }],
+    [{ x: .1, y: .2, width: .2, height: .1 }, { x: .25, y: .2, width: .2, height: .1 }],
+  ]) {
+    const result = snapMapRect(moving, references, { mode: 'move', thresholdX: .004, thresholdY: .004 });
+    assert.ok(result.guides.every(guide => guide.kind !== 'spacing'));
+    close(result.rect.x, moving.x);
+  }
+  const resize = snapMapRect(moving, [{ x: .1, y: .2, width: .1, height: .1 }, { x: .25, y: .2, width: .1, height: .1 }],
+    { mode: 'resize', handle: 'e', thresholdX: .004, thresholdY: .004 });
+  assert.ok(resize.guides.every(guide => guide.kind !== 'spacing'));
+});
+
+test('spacing candidates obey the map boundary and obstacles instead of extending past them', () => {
+  const outside = snapMapRect({ x: .897, y: .2, width: .1, height: .1 },
+    [{ x: .65, y: .2, width: .1, height: .1 }, { x: .8, y: .2, width: .1, height: .1 }],
+    { mode: 'move', thresholdX: .06, thresholdY: .004 });
+  assert.ok(outside.rect.x + outside.rect.width <= 1);
+  assert.ok(outside.guides.every(guide => guide.kind !== 'spacing'));
+  const obstructed = snapMapRect({ x: .398, y: .2, width: .1, height: .1 },
+    [{ x: .1, y: .2, width: .1, height: .1 }, { x: .25, y: .2, width: .1, height: .1 }, { x: .499, y: .26, width: .02, height: .02 }],
+    { mode: 'move', thresholdX: .004, thresholdY: .001 });
+  assert.ok(obstructed.guides.every(guide => guide.kind !== 'spacing'));
+  assert.ok(obstructed.rect.x + obstructed.rect.width <= .499 + 1e-9);
+});
+
+test('inserting between unequal booths equalizes facing edge gaps after accounting for the dragged size', () => {
+  const moving = { x: .309, y: .2, width: .1, height: .1 };
+  const references = [{ x: .1, y: .2, width: .12, height: .1 }, { x: .5, y: .2, width: .08, height: .1 }];
+  const result = snapMapRect(moving, references, { mode: 'move', thresholdX: .003, thresholdY: .001 });
+  closeRect(result.rect, { ...moving, x: .31 });
+  const gaps = result.guides.filter(guide => guide.kind === 'spacing');
+  assert.equal(gaps.length, 2);
+  for (const guide of gaps) { close(guide.gap!, .09); close(guide.end - guide.start, .09); }
+  close(gaps[0].start, .22); close(gaps[1].end, .5);
+});
+
+test('vertical insertion supports whole groups and refuses a space too small or obstructed', () => {
+  const group = { x: .2, y: .279, width: .1, height: .12 };
+  const references = [{ x: .2, y: .1, width: .1, height: .08 }, { x: .2, y: .5, width: .1, height: .1 }];
+  const result = snapMapRect(group, references, { mode: 'move', thresholdX: .001, thresholdY: .003 });
+  closeRect(result.rect, { ...group, y: .28 });
+  const gaps = result.guides.filter(guide => guide.kind === 'spacing');
+  assert.equal(gaps.length, 2);
+  assert.ok(gaps.every(guide => guide.axis === 'x'));
+  for (const guide of gaps) close(guide.end - guide.start, .1);
+  const tooLarge = snapMapRect({ ...group, height: .33 }, references, { mode: 'move', thresholdX: .001, thresholdY: .01 });
+  assert.ok(tooLarge.guides.every(guide => guide.kind !== 'spacing'));
+  const obstructed = snapMapRect({ x: .309, y: .2, width: .1, height: .1 },
+    [{ x: .1, y: .2, width: .12, height: .1 }, { x: .5, y: .2, width: .08, height: .1 }, { x: .3, y: .21, width: .1, height: .02 }],
+    { mode: 'move', thresholdX: .003, thresholdY: .001 });
+  assert.ok(obstructed.guides.every(guide => guide.kind !== 'spacing'));
+});

@@ -9,9 +9,16 @@ export type MapBoothPattern = {
   readonly last: BoothCell;
   readonly numberStep: 1 | -1;
   readonly cellIds: readonly string[];
+  /** Shared row/column coordinate after accounting for small hand-placement differences. */
+  readonly alignment: number;
+  /** Maximum accepted hand-placement difference in normalized map coordinates. */
+  readonly tolerance: number;
 };
-const tolerance = 1e-6;
-const close = (a: number, b: number) => Math.abs(a - b) <= tolerance;
+export type MapPatternIssue = 'too-few' | 'identity' | 'numbering' | 'prefix' | 'bounds' | 'size' | 'alignment' | 'spacing' | 'overlap';
+export type MapPatternAnalysis = { readonly pattern: MapBoothPattern | null; readonly issue: MapPatternIssue | null };
+const epsilon = 1e-9;
+const mean = (values: readonly number[]) => values[0] + values.reduce((sum, value) => sum + value - values[0], 0) / values.length;
+const spread = (values: readonly number[]) => Math.max(...values) - Math.min(...values);
 
 function inCanvas(rect: Rect): boolean {
   return [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) && rect.width > 0 && rect.height > 0 &&
@@ -23,31 +30,57 @@ function overlaps(a: Rect, b: Rect): boolean {
     Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height) - 1e-9;
 }
 
-export function inferMapPattern(cells: readonly BoothCell[]): MapBoothPattern | null {
-  if (cells.length < 3) return null;
+export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalysis {
+  const fail = (issue: MapPatternIssue): MapPatternAnalysis => ({ pattern: null, issue });
+  if (cells.length < 3) return fail('too-few');
   const [first, second] = cells;
   const last = cells[cells.length - 1];
+  if (new Set(cells.map(cell => cell.id)).size !== cells.length || cells.some(cell => !cell.id.trim())) return fail('identity');
+  if (cells.some(cell => !inCanvas(cell.geometry))) return fail('bounds');
   const prefix = normalizeMapPrefix(first.prefix);
+  if (!prefix || cells.some(cell => normalizeMapPrefix(cell.prefix) !== prefix)) return fail('prefix');
   const numberStep = second.number - first.number;
-  if ((numberStep !== 1 && numberStep !== -1) || new Set(cells.map(cell => cell.id)).size !== cells.length ||
-    !cells.every((cell, index) => Number.isSafeInteger(cell.number) && cell.number >= 0 && inCanvas(cell.geometry) &&
-      (index === 0 || cell.number - cells[index - 1].number === numberStep) && normalizeMapPrefix(cell.prefix) === prefix && close(cell.geometry.width, first.geometry.width) &&
-      close(cell.geometry.height, first.geometry.height))) return null;
-  const dx = second.geometry.x - first.geometry.x;
-  const dy = second.geometry.y - first.geometry.y;
-  const horizontal = close(dy, 0) && Math.abs(dx) > tolerance;
-  const vertical = close(dx, 0) && Math.abs(dy) > tolerance;
-  if ((!horizontal && !vertical) || !cells.slice(1).every((cell, index) => close(cell.geometry.x - cells[index].geometry.x, dx) &&
-    close(cell.geometry.y - cells[index].geometry.y, dy))) return null;
-  const gap = horizontal ? Math.abs(dx) - first.geometry.width : Math.abs(dy) - first.geometry.height;
-  if (gap < -tolerance) return null;
-  return { axis: horizontal ? 'horizontal' : 'vertical', delta: { x: horizontal ? dx : 0, y: vertical ? dy : 0 }, gap: Math.max(0, gap),
-    last, numberStep, cellIds: cells.map(cell => cell.id) };
+  if ((numberStep !== 1 && numberStep !== -1) || !cells.every((cell, index) => Number.isSafeInteger(cell.number) && cell.number >= 0 &&
+    (index === 0 || cell.number - cells[index - 1].number === numberStep))) return fail('numbering');
+  // At most 0.1 percentage point (roughly one pixel on a 1000px map), further
+  // reduced for small booths. Large/unequal cells must not be mistaken for a row.
+  const tolerance = Math.min(.001, Math.min(...cells.flatMap(cell => [cell.geometry.width, cell.geometry.height])) * .02);
+  if (spread(cells.map(cell => cell.geometry.width)) > tolerance + epsilon ||
+    spread(cells.map(cell => cell.geometry.height)) > tolerance + epsilon) return fail('size');
+  const xs = cells.map(cell => cell.geometry.x), ys = cells.map(cell => cell.geometry.y);
+  const horizontal = spread(ys) <= tolerance + epsilon && spread(xs) > tolerance;
+  const vertical = spread(xs) <= tolerance + epsilon && spread(ys) > tolerance;
+  if (!horizontal && !vertical) return fail('alignment');
+  const positions = horizontal ? xs : ys;
+  // Fit every selected point; a noisy first gap does not decide the whole row.
+  const centerIndex = (cells.length - 1) / 2, centerPosition = mean(positions);
+  let numerator = 0, denominator = 0;
+  for (let index = 0; index < cells.length; index += 1) {
+    numerator += (index - centerIndex) * (positions[index] - centerPosition);
+    denominator += (index - centerIndex) ** 2;
+  }
+  const step = numerator / denominator;
+  if (Math.abs(step) <= tolerance || !positions.every((position, index) =>
+    Math.abs(position - (centerPosition + (index - centerIndex) * step)) <= tolerance + epsilon) ||
+    !positions.slice(1).every((position, index) => Math.sign(position - positions[index]) === Math.sign(step) &&
+      Math.abs(position - positions[index] - step) <= tolerance + epsilon)) return fail('spacing');
+  if (cells.some((cell, index) => index > 0 && overlaps(cell.geometry, cells[index - 1].geometry))) return fail('overlap');
+  const size = horizontal ? last.geometry.width : last.geometry.height;
+  const gap = Math.abs(step) - size;
+  if (gap < -epsilon) return fail('overlap');
+  return { issue: null, pattern: { axis: horizontal ? 'horizontal' : 'vertical', delta: { x: horizontal ? step : 0, y: vertical ? step : 0 }, gap: Math.max(0, gap),
+    last, numberStep, cellIds: cells.map(cell => cell.id), alignment: mean(horizontal ? ys : xs), tolerance } };
+}
+
+export function inferMapPattern(cells: readonly BoothCell[]): MapBoothPattern | null {
+  return analyzeMapPattern(cells).pattern;
 }
 
 export function extrapolateMapPattern(pattern: MapBoothPattern, id: string, occupied: readonly BoothCell[] = []): BoothCell | null {
   const number = pattern.last.number + pattern.numberStep;
-  const geometry = { ...pattern.last.geometry, x: pattern.last.geometry.x + pattern.delta.x, y: pattern.last.geometry.y + pattern.delta.y };
+  const geometry = { ...pattern.last.geometry,
+    x: pattern.axis === 'vertical' ? pattern.alignment : pattern.last.geometry.x + pattern.delta.x,
+    y: pattern.axis === 'horizontal' ? pattern.alignment : pattern.last.geometry.y + pattern.delta.y };
   const prefix = normalizeMapPrefix(pattern.last.prefix);
   if (!id || !Number.isSafeInteger(number) || number < 0 || !inCanvas(geometry) || occupied.some(cell => cell.id === id ||
     (normalizeMapPrefix(cell.prefix) === prefix && cell.number === number) || overlaps(cell.geometry, geometry))) return null;

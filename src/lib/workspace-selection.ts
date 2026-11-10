@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { loadMyAccessSpaces, type MyAccessSpaces } from './access-passphrases.ts';
 export type TeamRole = 'owner' | 'admin' | 'member';
 export type EventRole = 'lead' | 'runner' | 'viewer';
-export interface TeamRow { id: string; name: string; role: TeamRole }
-export interface EventRow { id: string; team_id: string; name: string; status: string; starts_at: string | null; role: EventRole | null }
+export interface TeamRow { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
+export interface EventRow { id: string; team_id: string; name: string; status: string; starts_at: string | null; role: EventRole | null; isGuest?: boolean; privacy?: 'low' | 'high'; canViewMemberProfiles?: boolean }
 export interface WorkspaceSelection { teamId: string; eventId: string | null }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,33 +30,16 @@ export function authorizeWorkspaceSelection(value: WorkspaceSelection | null, te
   if (!value || !teams.some(team => team.id === value.teamId)) return null;
   return { teamId: value.teamId, eventId: events.some(event => event.id === value.eventId && event.team_id === value.teamId) ? value.eventId : null };
 }
-async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown; count: number | null }>): Promise<T[]> {
-  const rows: T[] = [];
-  while (true) {
-    const result = await page(rows.length, rows.length + 499);
-    if (result.error || result.count === null || !result.data) throw new Error('活动暂时无法完整读取。');
-    rows.push(...result.data as T[]);
-    if (rows.length >= result.count) return rows;
-    if (!result.data.length) throw new Error('活动清单有变化，请重新刷新。');
+// Event-only participants need a navigation label, not access to the team's assets.
+export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: TeamRow[]; events: EventRow[] } {
+  const teams: TeamRow[] = spaces.teams.map(team => ({ id: team.id, name: team.name, role: team.role, membershipKind: 'member' }));
+  for (const activity of spaces.events) {
+    if (!teams.some(team => team.id === activity.teamId)) teams.push({ id: activity.teamId, name: activity.teamName, role: 'member', membershipKind: 'event_guest' });
   }
+  return { teams, events: spaces.events.map(activity => ({ id: activity.id, team_id: activity.teamId, name: activity.name,
+    status: activity.status, starts_at: activity.startsAt, role: activity.role, isGuest: activity.isGuest,
+    privacy: activity.privacy, canViewMemberProfiles: activity.canViewMemberProfiles })) };
 }
 export async function loadAuthorizedWorkspace(client: SupabaseClient, userId: string): Promise<{ teams: TeamRow[]; events: EventRow[] }> {
-  type Membership = { team_id: string; role: TeamRole };
-  type EventMembership = { team_id: string; event_id: string; role: EventRole };
-  const [teams, events, memberships, eventMemberships] = await Promise.all([
-    readAll<Omit<TeamRow, 'role'>>((from, to) => client.from('teams').select('id,name', { count: 'exact' }).order('id').range(from, to)),
-    readAll<Omit<EventRow, 'role'>>((from, to) => client.from('events').select('id,team_id,name,status,starts_at', { count: 'exact' }).order('id').range(from, to)),
-    readAll<Membership>((from, to) => client.from('team_members').select('team_id,role', { count: 'exact' }).eq('user_id', userId).eq('status', 'active').order('team_id').range(from, to)),
-    readAll<EventMembership>((from, to) => client.from('event_members').select('team_id,event_id,role', { count: 'exact' }).eq('user_id', userId).eq('status', 'active').order('team_id').order('event_id').range(from, to)),
-  ]);
-  const authorizedTeams = teams.flatMap(team => {
-    const membership = memberships.find(row => row.team_id === team.id);
-    return membership ? [{ ...team, role: membership.role }] : [];
-  });
-  const authorizedEvents = events.flatMap(event => {
-    const team = authorizedTeams.find(row => row.id === event.team_id);
-    const membership = eventMemberships.find(row => row.event_id === event.id && row.team_id === event.team_id);
-    return team && (membership || team.role === 'owner' || team.role === 'admin') ? [{ ...event, role: membership?.role ?? null }] : [];
-  });
-  return { teams: authorizedTeams, events: authorizedEvents };
+  return workspaceFromAccessSpaces(await loadMyAccessSpaces(client, userId));
 }

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, workspaceSelectionKey, type EventRow, type TeamRow } from '../src/lib/workspace-selection.ts';
+import { authorizeWorkspaceSelection, workspaceFromAccessSpaces, readWorkspaceSelection, saveWorkspaceSelection, workspaceSelectionKey, type EventRow, type TeamRow } from '../src/lib/workspace-selection.ts';
 
 const project = 'abcdefghijklmnopqrst';
 const otherProject = 'tsrqponmlkjihgfedcba';
@@ -51,62 +50,24 @@ test('corrupted and future-version saved choices cannot restore an activity', ()
   assert.throws(() => workspaceSelectionKey(project, 'bad-user'));
 });
 
-type RecordRow = Record<string, unknown>;
-function pagedClient(tables: Record<string, RecordRow[]>, cap: number, failTable?: string) {
-  const calls: Array<{ table: string; from: number; filters: Array<[string, unknown]> }> = [];
-  const client = {
-    from(table: string) {
-      const filters: Array<[string, unknown]> = [];
-      const query = {
-        select: (_columns: string, options: { count: string }) => { assert.equal(options.count, 'exact'); return query; },
-        order: (_field: string) => query,
-        eq: (field: string, value: unknown) => { filters.push([field, value]); return query; },
-        range: async (from: number, to: number) => {
-          calls.push({ table, from, filters: [...filters] });
-          if (table === failTable) return { data: null, count: null, error: new Error('read denied') };
-          const rows = tables[table].filter(row => filters.every(([field, value]) => row[field] === value));
-          return { data: rows.slice(from, Math.min(to + 1, from + cap)), count: rows.length, error: null };
-        },
-      };
-      return query;
-    },
-  };
-  return { client: client as unknown as SupabaseClient, calls };
-}
-
-test('workspace loading follows exact counts past server page caps and filters memberships to this active account', async () => {
-  const manyEvents = Array.from({ length: 123 }, (_, index) => ({ id: `event-${index}`, team_id: teamId, name: `活动 ${index}`, status: 'draft', starts_at: null }));
-  const tables = {
-    teams: [{ id: teamId, name: '管理团队' }, { id: otherTeamId, name: '普通团队' }, { id: 'foreign-team', name: '外部团队' }],
-    events: [...manyEvents, { id: 'member-event', team_id: otherTeamId }, { id: 'unjoined-event', team_id: otherTeamId }, { id: 'foreign-event', team_id: 'foreign-team' }],
-    team_members: [
-      { team_id: teamId, user_id: user, status: 'active', role: 'admin' },
-      { team_id: otherTeamId, user_id: user, status: 'active', role: 'member' },
-      { team_id: 'foreign-team', user_id: otherUser, status: 'active', role: 'owner' },
-      { team_id: 'foreign-team', user_id: user, status: 'revoked', role: 'owner' },
-    ],
-    event_members: [
-      { team_id: teamId, event_id: 'event-122', user_id: user, status: 'active', role: 'lead' },
-      { team_id: otherTeamId, event_id: 'member-event', user_id: user, status: 'active', role: 'runner' },
-      { team_id: otherTeamId, event_id: 'unjoined-event', user_id: otherUser, status: 'active', role: 'lead' },
-      { team_id: otherTeamId, event_id: 'unjoined-event', user_id: user, status: 'revoked', role: 'lead' },
-    ],
-  };
-  const { client, calls } = pagedClient(tables, 17);
-  const result = await loadAuthorizedWorkspace(client, user);
-  assert.equal(result.teams.length, 2);
-  assert.equal(result.events.length, 124);
-  assert.equal(result.events.find(event => event.id === 'event-122')?.role, 'lead');
-  assert.equal(result.events.find(event => event.id === 'event-0')?.role, null);
-  assert.equal(result.events.find(event => event.id === 'member-event')?.role, 'runner');
-  assert.equal(result.events.some(event => event.id === 'unjoined-event' || event.id === 'foreign-event'), false);
-  assert.ok(calls.some(call => call.table === 'events' && call.from > 50));
-  for (const call of calls.filter(call => call.table.endsWith('_members'))) {
-    assert.deepEqual(call.filters, [['user_id', user], ['status', 'active']]);
-  }
+test('event-only participants get navigation labels without team asset membership', () => {
+  const result = workspaceFromAccessSpaces({ teams: [], events: [{ id: eventId, teamId, teamName: '活动所属团队', name: '已加入活动',
+    role: 'runner', teamRole: 'member', status: 'draft', startsAt: null, isMine: false, canManage: false,
+    isGuest: true, membershipKind: 'event_guest', privacy: 'high', canViewMemberProfiles: false }] });
+  assert.deepEqual(result.teams, [{ id: teamId, name: '活动所属团队', role: 'member', membershipKind: 'event_guest' }]);
+  assert.equal(result.events[0].isGuest, true);
+  assert.equal(result.events[0].canViewMemberProfiles, false);
+  assert.deepEqual(authorizeWorkspaceSelection({ teamId, eventId }, result.teams, result.events), { teamId, eventId });
+  const revoked = workspaceFromAccessSpaces({ teams: [], events: [] });
+  assert.equal(authorizeWorkspaceSelection({ teamId, eventId }, revoked.teams, revoked.events), null);
 });
 
-test('an incomplete workspace read fails instead of presenting a partial authorized list', async () => {
-  const { client } = pagedClient({ teams: [], events: [], team_members: [], event_members: [] }, 17, 'event_members');
-  await assert.rejects(loadAuthorizedWorkspace(client, user), /完整读取/);
+test('a full team membership takes precedence over activity navigation labels', () => {
+  const result = workspaceFromAccessSpaces({ teams: [{ id: teamId, name: '管理团队', role: 'admin', isMine: true, canManage: true, membershipKind: 'member' }],
+    events: [{ id: eventId, teamId, teamName: '管理团队', name: '活动', role: 'lead', teamRole: 'admin', status: 'draft', startsAt: null,
+      isMine: true, canManage: true, isGuest: false, membershipKind: 'member', privacy: 'low', canViewMemberProfiles: true }] });
+  assert.equal(result.teams.length, 1);
+  assert.equal(result.teams[0].role, 'admin');
+  assert.equal(result.teams[0].membershipKind, 'member');
+  assert.equal(result.events[0].role, 'lead');
 });

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { decodeCloudMapDraftRow, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
+import { decodeCloudMapDraftRow, saveCloudMapDraft, validateCloudMapScope, type CloudMapDraft, type CloudMapScope, type CloudMapTemplateSource } from './cloud-map-drafts.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -27,6 +27,35 @@ export type EventMapHallConfiguration = {
 export type SaveMapHallInput = { id: string; venueId: string; name: string; expectedRevision: number; operationId: string };
 export type SaveMapVenueInput = { id: string; name: string; address: string; description: string; expectedRevision: number; operationId: string };
 export type ApplyMapTemplateInput = { hallId: string; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
+
+/** Only persisted cloud bindings decide where a template can be applied; old labels are historical text. */
+export function activityMapTemplateChoices(templates: readonly CloudMapDraft[], halls: readonly Pick<HallRow, 'id'>[], targetHallId: string) {
+  const knownHalls = new Set(halls.map(hall => hall.id));
+  const shared = templates.filter(template => !template.eventId && !('localOnly' in template && template.localOnly) && template.revision > 0);
+  return {
+    matching: shared.filter(template => template.hallId === targetHallId),
+    unassigned: shared.filter(template => !template.hallId || !knownHalls.has(template.hallId)),
+  };
+}
+
+/** Explicitly archives an unassigned team template, preserving its file and immutable private image reference. */
+export async function assignMapTemplateHall(client: SupabaseClient, scope: CloudMapScope, template: CloudMapDraft,
+  hall: HallRow, venue: Pick<Venue, 'id' | 'name'>, operationId: string, signal?: AbortSignal): Promise<CloudMapDraft> {
+  validateCloudMapScope(scope);
+  requireIds(template.id, hall.id, hall.venue_id, venue.id, operationId);
+  if (scope.eventId || template.eventId || template.teamId !== scope.teamId || hall.venue_id !== venue.id ||
+    (template.hallId && template.hallId !== hall.id) || ('localOnly' in template && template.localOnly)) {
+    throw new Error('只能将未分配的团队模板归档到当前团队展厅。');
+  }
+  validateRevision(template.revision);
+  const saved = await saveCloudMapDraft(client, { ...scope, eventId: null }, {
+    id: template.id, revision: template.revision, file: template.file,
+    location: { venueId: venue.id, venueName: venue.name, hallId: hall.id, hallName: hall.name },
+    image: template.image, imageHash: template.imageHash, imagePath: template.imagePath, operationId,
+  }, signal);
+  if (saved.hallId !== hall.id || saved.venueId !== venue.id) throw new Error('模板归档结果无法核对，请重新读取。');
+  return saved;
+}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
