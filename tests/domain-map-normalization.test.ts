@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planMapNormalization } from '../src/domain/map-normalization.ts';
+import { mapNormalizationFromInputs, planMapNormalization } from '../src/domain/map-normalization.ts';
 import type { CellShape } from '../src/domain/map-batch.ts';
 import type { MapTemplateFile } from '../src/domain/map-template-file.ts';
 import type { BoothCell, Rect } from '../src/domain/types.ts';
@@ -11,6 +11,37 @@ function cell(id: string, number: number, geometry: Partial<Rect> = {}): BoothCe
 function file(cells: readonly BoothCell[]): MapTemplateFile {
   return { format: 'stallrun.map-template.v1', name: '東１２３', numbering: { format: 'hyphenated', numberWidth: 2 }, cells };
 }
+
+test('blank normalization inputs leave every property unset', () => {
+  assert.deepEqual(mapNormalizationFromInputs({ width: '', height: '  ', shape: '' }), {
+    width: undefined, height: undefined, shape: undefined,
+  });
+});
+
+test('entered percentages enable only their own axes and accept familiar decimal input', () => {
+  assert.deepEqual(mapNormalizationFromInputs({ width: '１２．５', height: '.5', shape: 'diagonal-reversed' }), {
+    width: .125, height: .005, shape: 'diagonal-reversed',
+  });
+  assert.deepEqual(mapNormalizationFromInputs({ width: '', height: '2,5', shape: '' }), {
+    width: undefined, height: .025, shape: undefined,
+  });
+});
+
+test('clearing an entered width cancels its normalization without cancelling other choices', () => {
+  const source = file([cell('one', 1, { width: .1234567, height: .2 })]);
+  const changes = mapNormalizationFromInputs({ width: '', height: '30', shape: '' });
+  const plan = planMapNormalization(source, changes);
+  assert.equal(plan.file.cells[0].geometry.width, .1234567);
+  assert.equal(plan.file.cells[0].geometry.height, .3);
+});
+
+test('nonempty invalid dimensions are rejected rather than silently treated as inactive', () => {
+  for (const value of ['0', '-1', '101', 'NaN', 'Infinity', 'abc', '1e', '0x10', '1 0', '1,2,3']) {
+    assert.throws(() => mapNormalizationFromInputs({ width: value, height: '', shape: '' }), { code: 'INVALID_NORMALIZATION' });
+    assert.throws(() => mapNormalizationFromInputs({ width: '', height: value, shape: '' }), { code: 'INVALID_NORMALIZATION' });
+  }
+  assert.throws(() => mapNormalizationFromInputs({ width: '', height: '', shape: 'missing' as CellShape }), { code: 'INVALID_NORMALIZATION' });
+});
 
 test('width-only normalization clamps x but preserves untouched y and height exactly', () => {
   const original = file([cell('edge', 1, { x: .85, y: .23456789, height: .18765432 })]);

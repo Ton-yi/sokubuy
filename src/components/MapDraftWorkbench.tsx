@@ -267,9 +267,10 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
         setMainMenuOpen(open);
         setTool(open ? 'settings' : 'select');
       } else {
+        const alreadyDrawing = tool === 'draw';
         setTool(next);
         setMainMenuOpen(false);
-        if (insert) setDrawRequest(request => request + 1);
+        if (insert && alreadyDrawing) setDrawRequest(request => request + 1);
       }
     };
     if (editorActionGuard.current) editorActionGuard.current(action); else action();
@@ -281,7 +282,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   }
 
   function openMatrix() {
-    const action = () => { setTool('draw'); setMainMenuOpen(false); setMatrixRequest(request => request + 1); };
+    const action = () => { setTool('matrix'); setMainMenuOpen(false); setMatrixRequest(request => request + 1); };
     if (editorActionGuard.current) editorActionGuard.current(action); else action();
   }
 
@@ -665,7 +666,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       zoom={{ percent: Math.round(zoom * 100), onIn: () => setZoom(value => Math.min(4, Math.round((value + .25) * 100) / 100)),
         onOut: () => setZoom(value => Math.max(.25, Math.round((value - .25) * 100) / 100)), onFit: fitCanvas }}
       tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: mapEditorToolShortcuts[id],
-        icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range'), disabled: busy || !edit,
+        icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range') || (id === 'draw' && tool === 'matrix'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
         popup: id === 'draw' ? <MapDrawPreset client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} onOpenMatrix={openMatrix} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
         subtools: id === 'select' ? [

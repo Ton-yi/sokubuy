@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { BookmarkPlus, Grid2X2, Trash2, X } from 'lucide-react';
-import { cellShapes, type CellShape } from '../domain/map-batch.ts';
+import { cellShapes } from '../domain/map-batch.ts';
+import SplitTypePicker from './SplitTypePicker.tsx';
 import { operationId } from '../lib/id.ts';
 import { deleteMapDrawPreset, loadMapDrawPresets, saveMapDrawPreset, validDrawPreset, type DrawPreset, type SavedDrawPreset } from '../lib/map-draw-presets.ts';
 export { validDrawPreset, type DrawPreset } from '../lib/map-draw-presets.ts';
@@ -141,12 +142,12 @@ export default function MapDrawPreset({ value, onChange, prefixes = [], client, 
 
   return <div className="map-draw-preset">
     <header><strong>绘制摊位预设</strong><kbd>D</kbd></header>
-    <p>点击绘制工具直接添加；拖动画布可自定大小。编号按当前前缀自动递增。</p>
+    <p>首次点击选择绘制工具，再次点击添加一格；拖动画布可自定大小。</p>
     <label>摊位编号前缀<input list={listId} aria-label="绘制编号前缀" value={value.prefix} maxLength={40} onChange={event => onChange({ ...value, prefix: event.currentTarget.value })} /></label>
     <datalist id={listId}>{prefixes.map(prefix => <option key={prefix} value={prefix} />)}</datalist>
-    <label>格子类型<select aria-label="绘制格子类型" value={value.shape} onChange={event => onChange({ ...value, shape: event.currentTarget.value as CellShape })}>
-      {Object.entries(cellShapes).map(([key, shape]) => <option key={key} value={key}>{shape.label}</option>)}
-    </select></label>
+    <div className="map-draw-preset-shape"><span>格子类型</span><SplitTypePicker label="绘制格子类型" value={value.shape} onChange={shape => {
+      if (shape) onChange({ ...value, shape });
+    }} /></div>
     <div className="map-draw-preset-size">
       {(['width', 'height'] as const).map(key => <label key={key}>{key === 'width' ? '宽度（%）' : '高度（%）'}<input type="number" min="0.1" max="100" step="0.1"
         aria-label={`绘制${key === 'width' ? '宽度' : '高度'}（%）`} value={dimensions[key]} onChange={event => changeDimension(key, event.currentTarget.value)}

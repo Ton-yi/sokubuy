@@ -1,6 +1,6 @@
 # StallRun 开发执行计划
 
-更新：2026-11-10（日本时间） · 应用 v0.1.22
+更新：2026-11-10（日本时间） · 应用 v0.1.23
 
 本文件记录各阶段的开发顺序和验收条件。架构约束见 [architecture.md](architecture.md)，阶段范围见 [roadmap.md](roadmap.md)，实际验证见 [implementation-status.md](implementation-status.md)。
 

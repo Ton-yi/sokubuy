@@ -5,6 +5,26 @@ import { validateMapTemplateFile, type MapTemplateFile } from './map-template-fi
 import type { BoothCell, Rect } from './types.ts';
 
 export type MapNormalization = { readonly width?: number; readonly height?: number; readonly shape?: CellShape };
+export type MapNormalizationInputs = { readonly width: string; readonly height: string; readonly shape: CellShape | '' };
+
+/** Blank fields deliberately leave that property unchanged; an entered invalid value is never ignored. */
+export function mapNormalizationFromInputs(inputs: MapNormalizationInputs): MapNormalization {
+  function dimension(input: string, label: string): number | undefined {
+    const text = input.normalize('NFKC').trim().replace(',', '.');
+    if (!text) return undefined;
+    const percent = Number(text);
+    assertDomain(/^(?:\d+(?:\.\d*)?|\.\d+)$/u.test(text) && Number.isFinite(percent) && percent > 0 && percent <= 100,
+      'INVALID_NORMALIZATION', `${label}须大于 0%，且不超过 100%；留空则不统一。`);
+    return percent / 100;
+  }
+  assertDomain(inputs.shape === '' || Object.hasOwn(cellShapes, inputs.shape),
+    'INVALID_NORMALIZATION', '请选择有效的格子类型。');
+  return {
+    width: dimension(inputs.width, '宽度'),
+    height: dimension(inputs.height, '高度'),
+    shape: inputs.shape || undefined,
+  };
+}
 
 function overlaps(a: Rect, b: Rect): boolean {
   return Math.max(a.x, b.x) < Math.min(a.x + a.width, b.x + b.width) - 1e-9 &&

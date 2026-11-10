@@ -20,7 +20,7 @@ import { planMapPatternFill } from '../domain/map-pattern-fill.ts';
 import { resizeRectFromHandle, snapMapRect, type MapSnapGuide } from '../domain/map-snapping.ts';
 import './map-template-editor.css';
 
-export type MapEditorTool = 'select' | 'range' | 'draw' | 'pan' | 'settings';
+export type MapEditorTool = 'select' | 'range' | 'draw' | 'matrix' | 'pan' | 'settings';
 export type MapEditorChange = { kind: 'booth'; historyGroup?: string };
 export const mapEditorToolShortcuts = {
   select: 'V',
@@ -28,7 +28,7 @@ export const mapEditorToolShortcuts = {
   draw: 'D',
   pan: 'H',
   settings: 'S',
-} as const satisfies Record<MapEditorTool, string>;
+} as const satisfies Record<Exclude<MapEditorTool, 'matrix'>, string>;
 const shortcutEntries = Object.entries(mapEditorToolShortcuts) as [MapEditorTool, string][];
 const toolByShortcut = new Map(shortcutEntries.map(([tool, shortcut]) => [shortcut, tool]));
 
@@ -220,7 +220,7 @@ export default function MapTemplateEditor({
     if (previousTool.current === tool) return;
     previousTool.current = tool;
     setCreatedId(undefined);
-    setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]);
+    if (tool !== 'matrix') { setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); }
     if (!pointer) { setDraft(null); setSelectedGroupId(undefined); setContextGroupId(undefined); setSelection(noSelection); }
     setConfirmDelete(false); setError('');
   }, [tool, pointer]);
@@ -327,7 +327,7 @@ export default function MapTemplateEditor({
   }
   function closeInspector() {
     callGuard(() => { setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); setSelection(noSelection); setSelectedGroupId(undefined); setContextGroupId(undefined);
-      setConfirmDelete(false); setError(''); if (tool === 'settings') chooseTool('select'); });
+      setConfirmDelete(false); setError(''); if (tool === 'settings') chooseTool('select'); else if (tool === 'matrix') chooseTool('draw'); });
   }
   function changeDraft(next: CellDraft, historyGroup?: string) {
     setDraft(next);
@@ -370,6 +370,7 @@ export default function MapTemplateEditor({
     previousDrawRequest.current = drawRequest; if (!disabled) createRequested();
   }, [drawRequest]);
   const openMatrixRequested = useEffectEvent(() => {
+    setLocalTool('matrix'); onToolChange?.('matrix');
     setMatrixOpen(true); setMatrixOrigin(undefined); setPickingMatrixOrigin(false);
     setDraft(null); setCreatedId(undefined); setSelection(noSelection); setSelectedGroupId(undefined); setContextGroupId(undefined);
     setConfirmDelete(false); setError(''); activatePanel('editor');
@@ -581,7 +582,7 @@ export default function MapTemplateEditor({
       <label>摊位编号数字最少位数<select value={value.numbering.numberWidth} onChange={event => onChange({ ...value, numbering: { ...value.numbering, numberWidth: Number(event.currentTarget.value) } })}>
         {[1, 2, 3, ...(value.numbering.numberWidth > 3 ? [value.numbering.numberWidth] : [])].map(width => <option key={width} value={width}>{width}</option>)}</select></label>
     </div>
-    <MapNormalizeDialog value={value} disabled={disabled} onChange={next => applyFile(next)} />
+    <div className="map-template-standardize"><MapNormalizeDialog value={value} disabled={disabled} onChange={next => applyFile(next)} /></div>
     {backgroundControls}
     <details className="map-editor-validation"><summary>校验和预览 · {preview.units.length} 个摊位号</summary>
       {validationError && <p className="environment-error" role="alert">{validationError}</p>}
@@ -613,6 +614,8 @@ export default function MapTemplateEditor({
   const handles: readonly ResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
   const matrix = canvasRef.current?.getScreenCTM();
   const handleSize = 8 / (matrix ? Math.hypot(matrix.a, matrix.b) : 1);
+  const previewSize = canvasRef.current?.getBoundingClientRect();
+  const labelScale = previewSize ? Math.max(.001, Math.min(previewSize.width / viewport.width, previewSize.height / viewport.height)) : 1;
 
   return <div className={`map-template-editor${workspace ? ' map-template-editor--workspace' : ''}`}>
     <div className="map-editor-layout"><div className="map-editor-canvas">
@@ -625,7 +628,19 @@ export default function MapTemplateEditor({
         {background?.url && <image href={background.url} width={canvas.width} height={canvas.height} opacity={background.opacity} pointerEvents="none" />}
         {preview.units.map(unit => <g key={unit.id} data-booth-id={unit.cellId} data-clickable={!panMode && !disabled} data-selected={selectedIds.has(unit.cellId)} data-duplicate={preview.duplicateIds.has(unit.cellId)}
           onClick={event => clickBooth(event, unit.cellId)}><BoothDrawing unit={unit} canvas={canvas} /></g>)}
-        {groups.filter(group => group.id !== selectedGroupId).map(group => { const bounds = mapGroupBounds(displayedCells, group.cellIds); return bounds && <rect key={group.id} className="map-editor-group-boundary" {...canvasRect(bounds, canvas)} vectorEffect="non-scaling-stroke" pointerEvents="none" />; })}
+        {groups.map(group => {
+          const bounds = mapGroupBounds(displayedCells, group.cellIds);
+          if (!bounds) return null;
+          const rect = canvasRect(bounds, canvas);
+          return <g key={group.id} data-map-group={group.id} pointerEvents="none">
+            {group.id !== selectedGroupId && <rect className="map-editor-group-boundary" {...rect} vectorEffect="non-scaling-stroke" />}
+            <g className="map-editor-group-tag" transform={`translate(${rect.x} ${Math.max(0, rect.y - 25 / labelScale)}) scale(${1 / labelScale})`}>
+              <foreignObject width={Math.min(180, Math.max(68, rect.width * labelScale))} height={22}>
+                <div className="map-editor-group-name" title={group.name}>{group.name}</div>
+              </foreignObject>
+            </g>
+          </g>;
+        })}
         {fillUnits.map(unit => <g key={unit.id} data-batch-preview="true" pointerEvents="none"><BoothDrawing unit={unit} canvas={canvas} /></g>)}
         {matrixUnits.map(unit => <g key={`matrix-${unit.id}`} data-batch-preview="true" pointerEvents="none"><BoothDrawing unit={unit} canvas={canvas} /></g>)}
         {activeRect && (!drawing || draft) && <rect className={`map-editor-selection${selectedGroup ? ' map-editor-selection--group' : ''}`} {...activeRect} data-gesture="move" data-booth-id={draft?.id}

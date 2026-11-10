@@ -39,6 +39,8 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   const [prefix, setPrefix] = useState<string | null>(null);
   const [shape, setShape] = useState<CellShape | ''>('');
   const [confirming, setConfirming] = useState(false);
+  const [confirmPrefixEdit, setConfirmPrefixEdit] = useState(false);
+  const [confirmationTarget, setConfirmationTarget] = useState<string>();
   const [notice, setNotice] = useState('');
   const [applyError, setApplyError] = useState('');
   const queuedAction = useRef<(() => void) | undefined>(undefined);
@@ -52,7 +54,9 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   const numbers = members.map(cell => cell.number);
   const numberRange = currentPrefixes.length === 1 && numbers.length
     ? `${Math.min(...numbers)}${Math.min(...numbers) === Math.max(...numbers) ? '' : ` ～ ${Math.max(...numbers)}`}` : '';
-  const prefixChoices = [...new Set([...currentPrefixes, ...value.cells.map(cell => cell.prefix), ...(prefix?.trim() ? [prefix] : [])].map(normalizeMapPrefix))];
+  const prefixChanged = prefix !== null && members.some(cell => normalizeMapPrefix(cell.prefix) !== normalizeMapPrefix(prefix));
+  const prefixChoices = [...new Set([...currentPrefixes, ...(prefix?.trim() ? [prefix] : []), ...(confirmationTarget ? [confirmationTarget] : [])].map(normalizeMapPrefix))]
+    .filter(target => currentPrefixes.some(source => source !== target));
   const plan = useMemo(() => {
     try {
       let cells = value.cells;
@@ -87,6 +91,8 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     setPrefix(null);
     setShape('');
     setConfirming(false);
+    setConfirmPrefixEdit(false);
+    setConfirmationTarget(undefined);
     setNotice('');
     queuedAction.current = undefined;
   }, [group.id]);
@@ -98,10 +104,12 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     registerBeforeLeave?.(action => {
       if (!pending) { action(); return; }
       queuedAction.current = action;
+      setConfirmPrefixEdit(prefixChanged);
+      setConfirmationTarget(prefixChanged && prefix?.trim() ? normalizeMapPrefix(prefix) : undefined);
       setConfirming(true);
     });
     return () => registerBeforeLeave?.(null);
-  }, [pending, registerBeforeLeave]);
+  }, [pending, prefixChanged, prefix, registerBeforeLeave]);
   useEffect(() => {
     if (confirming) dialog.current?.showModal();
   }, [confirming]);
@@ -110,6 +118,8 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     setPrefix(null);
     setShape('');
     setConfirming(false);
+    setConfirmPrefixEdit(false);
+    setConfirmationTarget(undefined);
   }
   function finishQueuedAction() {
     const action = queuedAction.current;
@@ -138,6 +148,8 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   function withPendingCheck(action: () => void) {
     if (!pending) { action(); return; }
     queuedAction.current = action;
+    setConfirmPrefixEdit(prefixChanged);
+    setConfirmationTarget(prefixChanged && prefix?.trim() ? normalizeMapPrefix(prefix) : undefined);
     setConfirming(true);
   }
 
@@ -145,7 +157,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     {applyError && <p className="environment-error" role="alert">{applyError}</p>}
     {plan.error && <p className="environment-error" role="alert">{plan.error}</p>}
     {plan.changes && <>
-      <p className="group-editor-help">{plan.changes.length ? `这次将修改 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。'}{prefix !== null && '迁入已有前缀的摊位会接在该前缀的最大数字之后。'}</p>
+      <p className="group-editor-help">{plan.changes.length ? `这次将修改 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。'}{prefixChanged && '迁入已有前缀的摊位会接在该前缀的最大数字之后。'}</p>
       {Boolean(plan.changes.length) && <div className="group-editor-preview-scroll"><table className="group-editor-preview"><thead><tr><th>原摊位号</th><th>新摊位号</th></tr></thead><tbody>
         {plan.changes.map(change => <tr key={change.id}><td>{change.before}{change.beforeType !== change.afterType && <small>{change.beforeType}</small>}</td>
           <td>{change.after}{change.beforeType !== change.afterType && <small>{change.afterType}</small>}</td></tr>)}
@@ -169,7 +181,12 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
       <p className="group-editor-help">前缀和格子类型先预览，再确认应用。</p>
     </fieldset>
     {pending && <div className="group-editor-staged">{preview}<div className="group-editor-stage-actions">
-      <button type="button" className="primary" disabled={disabled || Boolean(plan.error)} onClick={() => { queuedAction.current = undefined; setConfirming(true); }}>确认修改</button>
+      <button type="button" className="primary" disabled={disabled || Boolean(plan.error)} onClick={() => {
+        queuedAction.current = undefined;
+        setConfirmPrefixEdit(prefixChanged);
+        setConfirmationTarget(prefixChanged && prefix?.trim() ? normalizeMapPrefix(prefix) : undefined);
+        setConfirming(true);
+      }}>确认修改</button>
       <button type="button" className="text-button" disabled={disabled} onClick={discardChanges}>放弃修改</button>
     </div></div>}
     {notice && <p className="group-editor-help" role="status">{notice}</p>}
@@ -180,7 +197,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     </div>
     {confirming && createPortal(<dialog ref={dialog} className="group-editor-confirm" aria-labelledby={`${prefixList}-confirm-title`} onCancel={event => { event.preventDefault(); stayHere(); }}>
       <h3 id={`${prefixList}-confirm-title`}>确认分组修改</h3>
-      <fieldset className="group-editor-prefix-targets" disabled={disabled}>
+      {confirmPrefixEdit && <fieldset className="group-editor-prefix-targets" disabled={disabled}>
         <legend>统一后的编号前缀</legend>
         <label><input type="radio" name={`${prefixList}-target`} checked={prefix === null} onChange={() => setPrefix(null)} />保留各自的前缀</label>
         {prefixChoices.map(target => {
@@ -189,7 +206,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
           return <label key={target}><input type="radio" name={`${prefixList}-target`} checked={prefix !== null && normalizeMapPrefix(prefix) === target}
             onChange={() => setPrefix(target)} />{mapping}</label>;
         })}
-      </fieldset>
+      </fieldset>}
       {preview}
       <div className="group-editor-stage-actions">
         <button type="button" className="primary" disabled={disabled || Boolean(plan.error)} onClick={applyChanges}>应用修改</button>

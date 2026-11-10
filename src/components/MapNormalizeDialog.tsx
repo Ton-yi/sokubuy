@@ -1,9 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal, X } from 'lucide-react';
-import type { CellShape } from '../domain/map-batch.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
-import { planMapNormalization } from '../domain/map-normalization.ts';
-import { displayBoothPercent } from './BoothEditForm.tsx';
+import { mapNormalizationFromInputs, planMapNormalization, type MapNormalizationInputs } from '../domain/map-normalization.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import './map-normalize-dialog.css';
 
@@ -13,55 +11,24 @@ type Props = {
   disabled?: boolean;
 };
 
-type Fields = {
-  widthEnabled: boolean;
-  width: string;
-  heightEnabled: boolean;
-  height: string;
-  shapeEnabled: boolean;
-  shape: CellShape;
-};
+const emptyFields: MapNormalizationInputs = { width: '', height: '', shape: '' };
 
-function initialFields(value: MapTemplateFile): Fields {
-  const first = value.cells[0];
-  const shape = first?.splitDirection ? `${first.splitDirection}${first.splitReversed ? '-reversed' : ''}` as CellShape : 'single';
-  return {
-    widthEnabled: false,
-    width: displayBoothPercent(String((first?.geometry.width ?? .1) * 100)),
-    heightEnabled: false,
-    height: displayBoothPercent(String((first?.geometry.height ?? .1) * 100)),
-    shapeEnabled: false,
-    shape,
-  };
-}
-
-function readDimension(input: string, label: string): number {
-  const percent = Number(input);
-  if (!input.trim() || !Number.isFinite(percent) || percent <= 0 || percent > 100) {
-    throw new Error(`${label}须大于 0%，且不超过 100%。`);
-  }
-  return percent / 100;
-}
-
-function normalizationPlan(value: MapTemplateFile, fields: Fields) {
-  return planMapNormalization(value, {
-    width: fields.widthEnabled ? readDimension(fields.width, '宽度') : undefined,
-    height: fields.heightEnabled ? readDimension(fields.height, '高度') : undefined,
-    shape: fields.shapeEnabled ? fields.shape : undefined,
-  });
+function normalizationPlan(value: MapTemplateFile, fields: MapNormalizationInputs) {
+  return planMapNormalization(value, mapNormalizationFromInputs(fields));
 }
 
 function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [fields, setFields] = useState(() => initialFields(value));
+  const [fields, setFields] = useState<MapNormalizationInputs>(emptyFields);
   const [applyError, setApplyError] = useState('');
   const [allowConflicts, setAllowConflicts] = useState(false);
-  const enabled = fields.widthEnabled || fields.heightEnabled || fields.shapeEnabled;
+  const enabled = Boolean(fields.width.trim() || fields.height.trim() || fields.shape);
   const plan = useMemo(() => {
+    if (!enabled) return { result: undefined, error: '' };
     try { return { result: normalizationPlan(value, fields), error: '' }; }
     catch (cause) { return { result: undefined, error: cause instanceof Error ? cause.message : '规格化设置无效。' }; }
-  }, [value, fields]);
+  }, [value, fields, enabled]);
   const blocked = Boolean(plan.result?.saveBlockReason);
   useEffect(() => { setAllowConflicts(false); setApplyError(''); }, [plan.result]);
   useEffect(() => { dialogRef.current?.showModal(); }, []);
@@ -81,28 +48,19 @@ function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClos
     if (!disabled) onClose();
   }}>
     <header><h2 id={titleId}>规格化摊位格子</h2><button type="button" className="map-normalize-close" aria-label="关闭规格化" disabled={disabled} onClick={onClose}><X size={17} /></button></header>
-    <p className="map-normalize-intro">对当前地图的全部 {value.cells.length} 个格子应用已启用的设置。尺寸以地图画布为 100%。</p>
+    <p className="map-normalize-intro">对当前地图的全部 {value.cells.length} 个格子统一设置。填值即启用，留空则保持原值；尺寸以地图画布为 100%。</p>
     <form onSubmit={event => { event.preventDefault(); apply(); }}>
       <div className="map-normalize-dimensions">
-        <section className="map-normalize-option">
-          <label className="map-normalize-toggle"><input type="checkbox" checked={fields.widthEnabled} disabled={disabled}
-            onChange={event => setFields({ ...fields, widthEnabled: event.currentTarget.checked })} /><span>宽度</span><small>{fields.widthEnabled ? '有效' : '无效'}</small></label>
-          <label className="map-normalize-dimension">宽度（%）<input type="number" inputMode="decimal" min={0} max={100} step="any" required
-            disabled={disabled || !fields.widthEnabled} value={fields.width} onChange={event => setFields({ ...fields, width: event.currentTarget.value })} /></label>
-        </section>
-        <section className="map-normalize-option">
-          <label className="map-normalize-toggle"><input type="checkbox" checked={fields.heightEnabled} disabled={disabled}
-            onChange={event => setFields({ ...fields, heightEnabled: event.currentTarget.checked })} /><span>高度</span><small>{fields.heightEnabled ? '有效' : '无效'}</small></label>
-          <label className="map-normalize-dimension">高度（%）<input type="number" inputMode="decimal" min={0} max={100} step="any" required
-            disabled={disabled || !fields.heightEnabled} value={fields.height} onChange={event => setFields({ ...fields, height: event.currentTarget.value })} /></label>
-        </section>
+        {(['width', 'height'] as const).map(key => <label key={key} className="map-normalize-dimension">
+          <span>{key === 'width' ? '宽度（%）' : '高度（%）'}</span>
+          <input type="text" inputMode="decimal" placeholder="留空不统一" autoComplete="off"
+            disabled={disabled} value={fields[key]} onChange={event => setFields({ ...fields, [key]: event.currentTarget.value })} />
+        </label>)}
       </div>
-      <section className="map-normalize-option">
-        <label className="map-normalize-toggle"><input type="checkbox" checked={fields.shapeEnabled} disabled={disabled}
-          onChange={event => setFields({ ...fields, shapeEnabled: event.currentTarget.checked })} /><span>分割类型</span><small>{fields.shapeEnabled ? '有效' : '无效'}</small></label>
-        <SplitTypePicker value={fields.shape} disabled={disabled || !fields.shapeEnabled} onChange={shape => {
-          if (shape) setFields({ ...fields, shape });
-        }} />
+      <section className="map-normalize-type">
+        <span className="map-normalize-type-label">格子分割类型</span>
+        <SplitTypePicker value={fields.shape} disabled={disabled} allowUnchanged
+          onChange={shape => setFields({ ...fields, shape })} />
       </section>
       {enabled && plan.result && <p className="map-normalize-preview" role="status">将调整 {plan.result.changed} 个格子{plan.result.adjusted ? `，其中 ${plan.result.adjusted} 个会向画布内移动以容纳新尺寸` : ''}。</p>}
       {enabled && plan.result && blocked && <section className="map-normalize-conflicts" aria-label="规格化冲突预览">
@@ -113,7 +71,7 @@ function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClos
         </p>
         <label><input type="checkbox" checked={allowConflicts} disabled={disabled} onChange={event => setAllowConflicts(event.currentTarget.checked)} />仍应用为草稿，修正冲突后再保存</label>
       </section>}
-      {!enabled && <p className="map-normalize-preview">勾选需要统一的项目。</p>}
+      {!enabled && <p className="map-normalize-preview">填写宽度或高度，或选择一种格子类型。清空对应项目即可取消统一。</p>}
       {(applyError || (enabled && plan.error)) && <p className="environment-error" role="alert">{applyError || plan.error}</p>}
       <footer><button className="primary" type="submit" disabled={disabled || !enabled || !plan.result?.changed || (blocked && !allowConflicts)}>应用到全部格子</button></footer>
     </form>

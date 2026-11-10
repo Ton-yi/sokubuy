@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Crosshair, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crosshair, ListChecks, Search } from 'lucide-react';
 import { generateBoothUnits } from '../domain/booths.ts';
 import type { MapBoothGroup } from '../domain/map-groups.ts';
 import { compareMapBoothCells } from '../domain/map-order.ts';
@@ -96,18 +96,25 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
   }
 
   return <section className="group-members-panel" aria-label="组内摊位列表">
-    <div className="group-members-title"><strong>{group.name}</strong><span>{rows.length} 个格子</span></div>
-    <label className="group-members-search"><Search size={14} /><input type="search" value={query} placeholder="搜索摊位号" aria-label="搜索组内摊位号"
-      onChange={event => { setQuery(event.currentTarget.value); setVisibleCount(120); }} /></label>
-    <div className="group-members-sort" role="group" aria-label="摊位排序">
-      {([['code', '完整摊位号'], ['number', '摊位编号数字']] as const).map(([field, label]) => <button key={field} type="button" aria-pressed={sort === field} onClick={() => chooseSort(field)}>
-        {label}{directions[field] === 'ascending' ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
-      </button>)}
-      <button type="button" className="group-members-multi" aria-pressed={multiSelect} disabled={disabled} onClick={() => setMultiSelect(previous => !previous)}>多选</button>
+    <div className="group-members-title"><strong title={group.name}>{group.name}</strong><span>{rows.length} 个格子</span></div>
+    <div className="group-members-toolbar">
+      <label className="group-members-search"><Search size={14} aria-hidden="true" /><input type="search" value={query} placeholder="搜索摊位号" aria-label="搜索组内摊位号"
+        onChange={event => { setQuery(event.currentTarget.value); setVisibleCount(120); }} /></label>
+      <div className="group-members-sort" role="group" aria-label="摊位排序">
+        {([['code', '完整摊位号', '摊位号'], ['number', '摊位编号数字', '数字']] as const).map(([field, label, shortLabel]) => <button key={field} type="button" aria-label={label}
+          title={`按${label}${directions[field] === 'ascending' ? '升序' : '倒序'}${sort === field ? '，再次点击切换顺序' : ''}`} aria-pressed={sort === field} onClick={() => chooseSort(field)}>
+          <span>{shortLabel}</span>{directions[field] === 'ascending' ? <ArrowUp size={11} aria-hidden="true" /> : <ArrowDown size={11} aria-hidden="true" />}
+        </button>)}
+      </div>
+      <button type="button" className="group-members-multi" aria-label="多选" title={multiSelect ? '关闭勾选模式 · Ctrl／⌘ 和 Shift 仍可多选' : '开启勾选模式 · Ctrl／⌘ 和 Shift 也可多选'}
+        aria-pressed={multiSelect} disabled={disabled} onClick={() => setMultiSelect(previous => !previous)}><ListChecks size={16} aria-hidden="true" /></button>
     </div>
     <div className="group-members-selection-actions">
-      {multiSelect && <label><input type="checkbox" checked={allVisible} disabled={disabled || !filtered.length} onChange={toggleVisible} />选取筛选结果</label>}
-      <span>{selectedInGroup} 已选{hiddenSelected ? ` · ${hiddenSelected} 项暂被筛选隐藏` : ''}</span>
+      {multiSelect ? <label><input type="checkbox" checked={allVisible} disabled={disabled || !filtered.length} onChange={toggleVisible} />全选筛选结果</label>
+        : <span>{query ? `${filtered.length} 个匹配` : 'Ctrl／⌘ 多选 · Shift 连选'}</span>}
+      <span className="group-members-selected-count" title={hiddenSelected ? `${hiddenSelected} 个已选格子被当前筛选隐藏，选区仍保留` : undefined}>
+        <strong>{selectedInGroup}</strong> 已选{hiddenSelected ? ` · ${hiddenSelected} 隐藏` : ''}
+      </span>
     </div>
     <div className="group-members-list" role="listbox" aria-label="组内摊位" aria-multiselectable="true">
       {filtered.slice(0, visibleCount).map(({ cell, label }) => <div key={cell.id} className="group-members-row" role="option" aria-selected={selected.has(cell.id)}
@@ -125,6 +132,6 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
       {!filtered.length && <p className="group-members-empty">{rows.length ? '没有符合筛选的摊位。' : '组内暂无摊位。'}</p>}
     </div>
     {filtered.length > visibleCount && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + 120)}>继续显示 {Math.min(120, filtered.length - visibleCount)} 个格子</button>}
-    <p className="group-members-help">点击摊位号进入编辑；开启多选可勾选，按 Ctrl 或 ⌘ 逐项选取，Shift 依照当前列表顺序连续选取。</p>
+    <p className="group-members-sr-only">点击摊位号进入编辑；开启多选可勾选，按 Ctrl 或 ⌘ 逐项选取，Shift 依照当前列表顺序连续选取。筛选会保留被隐藏的已选格子。</p>
   </section>;
 }
