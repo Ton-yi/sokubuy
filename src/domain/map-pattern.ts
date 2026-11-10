@@ -32,8 +32,7 @@ export function inferMapPattern(cells: readonly BoothCell[]): MapBoothPattern | 
   if ((numberStep !== 1 && numberStep !== -1) || new Set(cells.map(cell => cell.id)).size !== cells.length ||
     !cells.every((cell, index) => Number.isSafeInteger(cell.number) && cell.number >= 0 && inCanvas(cell.geometry) &&
       (index === 0 || cell.number - cells[index - 1].number === numberStep) && normalizeMapPrefix(cell.prefix) === prefix && close(cell.geometry.width, first.geometry.width) &&
-      close(cell.geometry.height, first.geometry.height) && cell.split === first.split && cell.splitDirection === first.splitDirection &&
-      Boolean(cell.splitReversed) === Boolean(first.splitReversed))) return null;
+      close(cell.geometry.height, first.geometry.height))) return null;
   const dx = second.geometry.x - first.geometry.x;
   const dy = second.geometry.y - first.geometry.y;
   const horizontal = close(dy, 0) && Math.abs(dx) > tolerance;

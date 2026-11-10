@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { BookmarkPlus, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Grid2X2, Trash2, X } from 'lucide-react';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { operationId } from '../lib/id.ts';
 import { deleteMapDrawPreset, loadMapDrawPresets, saveMapDrawPreset, validDrawPreset, type DrawPreset, type SavedDrawPreset } from '../lib/map-draw-presets.ts';
@@ -8,7 +8,7 @@ export { validDrawPreset, type DrawPreset } from '../lib/map-draw-presets.ts';
 import './map-draw-preset.css';
 
 type SavedPreset = SavedDrawPreset;
-type Props = { value: DrawPreset; onChange: (value: DrawPreset) => void; prefixes?: readonly string[]; client?: SupabaseClient; userId?: string };
+type Props = { value: DrawPreset; onChange: (value: DrawPreset) => void; prefixes?: readonly string[]; client?: SupabaseClient; userId?: string; onOpenMatrix?: () => void };
 const activeKey = 'stallrun.map-editor.draw-preset';
 const profilesKey = 'stallrun.map-editor.draw-profiles';
 export const defaultDrawPreset: DrawPreset = { prefix: 'A', shape: 'single', width: .06, height: .06 };
@@ -35,7 +35,7 @@ function readProfiles(): SavedPreset[] {
   return [];
 }
 
-export default function MapDrawPreset({ value, onChange, prefixes = [], client, userId }: Props) {
+export default function MapDrawPreset({ value, onChange, prefixes = [], client, userId, onOpenMatrix }: Props) {
   const listId = useId();
   const scope = useMemo(() => ({ client, userId, cloud: client !== undefined || userId !== undefined }), [client, userId]);
   const currentScope = useRef(scope);
@@ -153,6 +153,7 @@ export default function MapDrawPreset({ value, onChange, prefixes = [], client, 
         onBlur={() => setDimensions(current => ({ ...current, [key]: String(Number((value[key] * 100).toFixed(1))) }))} /></label>)}
     </div>
     <small>宽高相对于整张底图；最小调整为 0.1%。</small>
+    {onOpenMatrix && <button type="button" className="map-draw-preset-matrix" data-map-ws-close-popup onClick={onOpenMatrix}><Grid2X2 size={14} />矩阵与蛇形生成</button>}
     {!valid && <p role="alert" className="map-draw-preset-error">请输入有效前缀及 0.1–100% 的宽高。前缀支持英文字母、平假名和片假名。</p>}
     <div className="map-draw-preset-profiles">
       <strong>我的预设{scope.cloud ? ' · 云端' : ' · 此浏览器'}</strong>

@@ -19,9 +19,9 @@ function overlaps(a: Rect, b: Rect): boolean {
 }
 
 /**
- * Extend an existing regular sequence from the edge facing the drag. Reverse
- * drags continue the same numeric progression backwards rather than appending
- * after an unrelated booth elsewhere on the map. Nothing is committed here.
+ * Extend from the edge facing the drag, while numbers always continue upward
+ * from the selected sequence. Drag direction controls placement only; an
+ * unrelated booth elsewhere on the map does not change the starting number.
  */
 export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 200 }: MapPatternFillInput): readonly BoothCell[] {
   if (![delta.x, delta.y].every(Number.isFinite)) return [];
@@ -39,13 +39,13 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
   if (!direction || count < 1) return [];
 
   const edge = selected.reduce((current, cell) => direction * cell.geometry[axis] > direction * current.geometry[axis] ? cell : current);
-  const numberStep = direction * Math.sign(pattern.delta[axis]);
+  const lastNumber = Math.max(...selected.map(cell => cell.number));
   const prefix = normalizeMapPrefix(edge.prefix);
   const usedNumbers = new Set(cells.filter(cell => normalizeMapPrefix(cell.prefix) === prefix).map(cell => cell.number));
   const usedIds = new Set(cells.map(cell => cell.id));
   const result: BoothCell[] = [];
   for (let index = 1; index <= count; index += 1) {
-    const number = edge.number + numberStep * index;
+    const number = lastNumber + index;
     const coordinate = edge.geometry[axis] + direction * step * index;
     const geometry = { ...edge.geometry, [axis]: coordinate };
     if (!Number.isSafeInteger(number) || number < 0 || usedNumbers.has(number) ||
@@ -56,7 +56,7 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
     if (!id.trim() || usedIds.has(id)) break;
     usedIds.add(id);
     usedNumbers.add(number);
-    result.push({ ...edge, id, prefix, number, geometry: {
+    result.push({ ...pattern.last, id, prefix, number, geometry: {
       ...geometry,
       x: Math.max(0, Math.min(1 - geometry.width, geometry.x)),
       y: Math.max(0, Math.min(1 - geometry.height, geometry.y)),

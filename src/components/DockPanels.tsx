@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, GripVertical, X } from 'lucide-react';
+import { mapPanelDockSlots, mapPanelDropTarget, placeMapPanel, type MapPanelDockSlot as DockSlot } from '../domain/map-panel-docking.ts';
 import './dock-panels.css';
 
-export type DockSlot = 'left-full' | 'left-top' | 'left-bottom' | 'right-full' | 'right-top' | 'right-bottom';
+export type { DockSlot };
 export type DockPanel = { id: string; title: string; defaultSlot: DockSlot; children: ReactNode };
-type Props = { panels: readonly DockPanel[]; preferenceKey?: string; onClose?: (id: string) => void };
-const slots: readonly DockSlot[] = ['left-full', 'left-top', 'left-bottom', 'right-full', 'right-top', 'right-bottom'];
+type Props = {
+  panels: readonly DockPanel[];
+  preferenceKey?: string;
+  onClose?: (id: string) => void;
+  activation?: { readonly id: string; readonly revision: number };
+};
+const slots: readonly DockSlot[] = mapPanelDockSlots;
 const labels: Record<DockSlot, string> = {
   'left-full': '左侧整高', 'left-top': '左上半', 'left-bottom': '左下半',
   'right-full': '右侧整高', 'right-top': '右上半', 'right-bottom': '右下半',
@@ -21,33 +27,7 @@ function readPreferences(key: string): Record<string, DockSlot> {
   } catch { return {}; }
 }
 
-function dropTarget(x: number, y: number, bounds: DOMRect): DockSlot | undefined {
-  const localX = x - bounds.left;
-  const localY = y - bounds.top;
-  const edgeWidth = Math.min(420, bounds.width * .38);
-  if (localX > edgeWidth && localX < bounds.width - edgeWidth) return;
-  const side = localX < bounds.width / 2 ? 'left' : 'right';
-  const fraction = (localY - 76) / Math.max(bounds.height - 152, 1);
-  if (fraction < .38) return `${side}-top`;
-  if (fraction > .62) return `${side}-bottom`;
-  return `${side}-full`;
-}
-
-function withPanelPosition(positions: Record<string, DockSlot>, panels: readonly DockPanel[], id: string, slot: DockSlot): Record<string, DockSlot> {
-  const side = slot.split('-')[0];
-  const next = { ...positions };
-  for (const panel of panels) {
-    if (panel.id === id) continue;
-    const previous = positions[panel.id] ?? panel.defaultSlot;
-    if (!previous.startsWith(`${side}-`)) continue;
-    if (slot.endsWith('-full')) next[panel.id] = slot;
-    else if (previous.endsWith('-full')) next[panel.id] = `${side}-${slot.endsWith('-top') ? 'bottom' : 'top'}` as DockSlot;
-  }
-  next[id] = slot;
-  return next;
-}
-
-export default function DockPanels({ panels, preferenceKey = defaultPreferenceKey, onClose }: Props) {
+export default function DockPanels({ panels, preferenceKey = defaultPreferenceKey, onClose, activation }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [positions, setPositions] = useState(() => readPreferences(preferenceKey));
   const [active, setActive] = useState<Record<string, string>>({});
@@ -59,6 +39,9 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
   const drag = useRef<{ id: string; pointer: number; x: number; y: number; moved: boolean } | undefined>(undefined);
   const suppressedClick = useRef<string | undefined>(undefined);
   const knownPanels = useRef<ReadonlySet<string>>(new Set());
+  const layout = useRef({ panels, positions });
+  layout.current = { panels, positions };
+  const consumedActivation = useRef<Props['activation']>(undefined);
   const panelKey = panels.map(panel => `${panel.id}:${panel.defaultSlot}`).join('|');
 
   useEffect(() => {
@@ -69,7 +52,7 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
     for (const panel of added) {
       const visible = panels.filter(candidate => !added.some(item => item.id === candidate.id) ||
         added.indexOf(candidate) <= added.indexOf(panel));
-      next = withPanelPosition(next, visible, panel.id, next[panel.id] ?? panel.defaultSlot);
+      next = placeMapPanel(next, visible, panel.id, next[panel.id] ?? panel.defaultSlot);
     }
     try { window.localStorage.setItem(preferenceKey, JSON.stringify(next)); } catch { /* Keep this session's layout. */ }
     setPositions(next);
@@ -78,6 +61,23 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
     // Panel content changes do not alter the layout or the active tab.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panelKey, preferenceKey]);
+
+  useEffect(() => {
+    if (!activation || (consumedActivation.current?.id === activation.id &&
+      consumedActivation.current.revision === activation.revision)) return;
+    // New panels settle their full/half collisions first; then reveal the
+    // explicitly requested editor without changing slots or remounting it.
+    const timer = window.setTimeout(() => {
+      const current = layout.current;
+      const panel = current.panels.find(item => item.id === activation.id);
+      if (!panel) return;
+      const slot = current.positions[panel.id] ?? panel.defaultSlot;
+      consumedActivation.current = activation;
+      setActive(previous => ({ ...previous, [slot]: panel.id }));
+      setMobileActive(panel.id);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activation?.id, activation?.revision, panelKey]);
 
   useEffect(() => {
     const query = window.matchMedia(narrowQuery);
@@ -99,7 +99,7 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
   function positionFor(panel: DockPanel): DockSlot { return positions[panel.id] ?? panel.defaultSlot; }
 
   function movePanel(id: string, slot: DockSlot) {
-    const next = withPanelPosition(positions, panels, id, slot);
+    const next = placeMapPanel(positions, panels, id, slot);
     setPositions(next);
     setActive(previous => ({ ...previous, [slot]: id }));
     setMobileActive(id);
@@ -120,7 +120,7 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
     current.moved = true;
     setDragging(current.id);
     setMenu(undefined);
-    setTarget(dropTarget(event.clientX, event.clientY, root.current.getBoundingClientRect()));
+    setTarget(mapPanelDropTarget(event.clientX, event.clientY, root.current.getBoundingClientRect()));
   }
   function finishDrag(event: PointerEvent<HTMLButtonElement>) {
     const current = drag.current;
@@ -128,7 +128,7 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
     drag.current = undefined;
     if (current.moved) {
       suppressedClick.current = current.id;
-      const next = root.current && dropTarget(event.clientX, event.clientY, root.current.getBoundingClientRect());
+      const next = root.current && mapPanelDropTarget(event.clientX, event.clientY, root.current.getBoundingClientRect());
       if (next && event.type === 'pointerup') movePanel(current.id, next);
     }
     setDragging(undefined);
@@ -145,11 +145,11 @@ export default function DockPanels({ panels, preferenceKey = defaultPreferenceKe
       return <section key={slot} className={`dock-panel dock-panel--${slot}`} aria-label={selected.title}>
         <header className="dock-panel-header">
           <button type="button" className="dock-panel-grip" aria-label={`拖动${selected.title}`} title="拖动标题或标签页可调整停靠位置"
-            onPointerDown={event => beginDrag(event, selected.id)} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag}><GripVertical size={15} /></button>
+            onPointerDown={event => beginDrag(event, selected.id)} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}><GripVertical size={15} /></button>
           <div className="dock-panel-tabs" role="tablist" aria-label="面板标签">
             {members.map(panel => <button key={panel.id} type="button" role="tab" aria-selected={panel.id === selected.id}
               className="dock-panel-tab" title={`${panel.title} · 拖动以调整位置`}
-              onPointerDown={event => beginDrag(event, panel.id)} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag}
+              onPointerDown={event => beginDrag(event, panel.id)} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
               onClick={() => {
                 if (suppressedClick.current === panel.id) { suppressedClick.current = undefined; return; }
                 if (narrow) setMobileActive(panel.id);

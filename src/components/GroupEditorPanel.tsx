@@ -5,7 +5,7 @@ import { generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { duplicateMapBoothCodes, mergeMapPrefixes, type MapBoothGroup } from '../domain/map-groups.ts';
 import { normalizeMapPrefix } from '../domain/map-order.ts';
-import type { MapTemplateFile } from '../domain/map-template-file.ts';
+import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { BoothCell } from '../domain/types.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import './group-editor-panel.css';
@@ -14,7 +14,7 @@ export type GroupBeforeLeave = (action: () => void) => void;
 type Props = {
   value: MapTemplateFile;
   group: MapBoothGroup;
-  onChange: (value: MapTemplateFile) => void;
+  onChange: (value: MapTemplateFile) => boolean | void;
   onNameChange: (name: string) => void;
   disabled?: boolean;
   onViewMembers?: () => void;
@@ -40,6 +40,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   const [shape, setShape] = useState<CellShape | ''>('');
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState('');
+  const [applyError, setApplyError] = useState('');
   const queuedAction = useRef<(() => void) | undefined>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const prefixList = useId();
@@ -66,6 +67,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
         } : cell);
       }
       const original = new Map(value.cells.map(cell => [cell.id, cell]));
+      for (const cell of cells) validateMapTemplateFile({ ...value, cells: [cell], groups: undefined });
       const changes = cells.filter(cell => groupIds.has(cell.id)).flatMap(cell => {
         const before = original.get(cell.id);
         if (!before || (before.prefix === cell.prefix && before.number === cell.number && before.split === cell.split &&
@@ -79,6 +81,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     }
   }, [value, group.cellIds, groupIds, prefix, shape]);
   const pending = Boolean(plan.error || plan.changes?.length);
+  useEffect(() => { setApplyError(''); }, [prefix, shape]);
 
   useEffect(() => {
     setPrefix(null);
@@ -115,7 +118,10 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   }
   function applyChanges() {
     if (disabled || !plan.value || plan.error) return;
-    if (plan.changes.length) onChange(plan.value);
+    if (plan.changes.length && onChange(plan.value) === false) {
+      setApplyError('修改尚未应用，请检查输入或继续编辑。');
+      return;
+    }
     resetPending();
     setNotice(plan.changes.length ? `已更新 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。');
     finishQueuedAction();
@@ -136,6 +142,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   }
 
   const preview = <>
+    {applyError && <p className="environment-error" role="alert">{applyError}</p>}
     {plan.error && <p className="environment-error" role="alert">{plan.error}</p>}
     {plan.changes && <>
       <p className="group-editor-help">{plan.changes.length ? `这次将修改 ${plan.changes.length} 个格子。` : '当前设定与已有摊位一致。'}{prefix !== null && '迁入已有前缀的摊位会接在该前缀的最大数字之后。'}</p>

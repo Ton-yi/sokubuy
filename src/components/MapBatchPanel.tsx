@@ -1,8 +1,10 @@
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Crosshair, Grid2X2, ListChecks } from 'lucide-react';
 import { buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
 import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { normalizeMapPrefix } from '../domain/map-order.ts';
 import type { BoothCell, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
@@ -17,12 +19,16 @@ const matrixFields = [
 ] as const;
 
 type MatrixFields = Record<typeof matrixFields[number][0] | 'prefix' | 'startNumber', string> & { shape: CellShape; order: MatrixOrder };
+type MatrixPreset = { prefix: string; shape: CellShape; width: number; height: number };
 
-function matrixDefaults(value: MapTemplateFile): MatrixFields {
+function matrixDefaults(value: MapTemplateFile, preset?: MatrixPreset): MatrixFields {
   const last = value.cells.at(-1);
+  const prefix = preset?.prefix ?? last?.prefix ?? 'A';
+  const samePrefix = value.cells.filter(cell => normalizeMapPrefix(cell.prefix) === normalizeMapPrefix(prefix));
+  const maximum = samePrefix.length ? Math.max(...samePrefix.map(cell => cell.number)) : 0;
   return {
-    rows: '2', columns: '4', x: '5', y: '5', width: '7', height: '8', gapX: '2', gapY: '2',
-    prefix: last?.prefix ?? 'A', startNumber: String(last && last.number < Number.MAX_SAFE_INTEGER ? last.number + 1 : 1), shape: 'single', order: 'rows',
+    rows: '2', columns: '4', x: '5', y: '5', width: String(Number(((preset?.width ?? .07) * 100).toPrecision(12))), height: String(Number(((preset?.height ?? .08) * 100).toPrecision(12))), gapX: '2', gapY: '2',
+    prefix, startNumber: String(maximum < Number.MAX_SAFE_INTEGER ? maximum + 1 : maximum), shape: preset?.shape ?? 'single', order: 'rows',
   };
 }
 
@@ -46,22 +52,27 @@ function previewIds(cells: readonly BoothCell[]): (index: number) => string {
 }
 
 export default function MapBatchPanel({ value, onChange, disabled = false, onPreviewChange, matrixOrigin, onRequestMatrixOrigin,
-  selectedCellIds, onSelectedCellIdsChange }: {
+  selectedCellIds, onSelectedCellIdsChange, registerBeforeLeave, onPendingChange, matrixOnly = false, matrixPreset }: {
   value: MapTemplateFile;
-  onChange: (value: MapTemplateFile) => void;
+  onChange: (value: MapTemplateFile) => boolean | void;
   disabled?: boolean;
   onPreviewChange?: (cells: readonly BoothCell[]) => void;
   matrixOrigin?: Pick<Rect, 'x' | 'y'>;
   onRequestMatrixOrigin?: () => void;
   selectedCellIds?: readonly string[];
   onSelectedCellIdsChange?: (ids: readonly string[]) => void;
+  registerBeforeLeave?: (guard: ((action: () => void) => void) | null) => void;
+  onPendingChange?: (pending: boolean) => void;
+  matrixOnly?: boolean;
+  matrixPreset?: MatrixPreset;
 }) {
   const [localMode, setMode] = useState<'matrix' | 'edit'>('matrix');
-  const [matrix, setMatrix] = useState(() => matrixDefaults(value));
+  const [matrix, setMatrix] = useState(() => matrixDefaults(value, matrixPreset));
   const [matrixPaused, setMatrixPaused] = useState(false);
+  const [matrixDirty, setMatrixDirty] = useState(false);
   const [localSelection, setLocalSelection] = useState<ReadonlySet<string>>(() => new Set());
   const canvasSelection = selectedCellIds !== undefined;
-  const mode = canvasSelection ? 'edit' : localMode;
+  const mode = matrixOnly ? 'matrix' : canvasSelection ? 'edit' : localMode;
   const selection = useMemo(() => selectedCellIds ? new Set(selectedCellIds) : localSelection, [localSelection, selectedCellIds]);
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(60);
@@ -71,12 +82,16 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
   const [editNumber, setEditNumber] = useState('');
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const leaveAction = useRef<(() => void) | null>(null);
+  const leaveDialog = useRef<HTMLDialogElement>(null);
   const prefixList = useId();
 
   useEffect(() => {
     if (!matrixOrigin) return;
     setMatrix(fields => ({ ...fields, x: String(Number((matrixOrigin.x * 100).toPrecision(12))), y: String(Number((matrixOrigin.y * 100).toPrecision(12))) }));
     setMatrixPaused(false);
+    setMatrixDirty(true);
   }, [matrixOrigin]);
 
   const choices = useMemo(() => {
@@ -110,44 +125,103 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     }
   }, [disabled, editChanges, matrix, matrixPaused, mode, selectedIds, value]);
 
+  const pending = mode === 'matrix' ? matrixDirty && !matrixPaused : editPrefix !== '' || editNumber !== '' || editShape !== '';
+  useEffect(() => {
+    onPendingChange?.(pending);
+    return () => onPendingChange?.(false);
+  }, [pending, onPendingChange]);
+  useEffect(() => {
+    registerBeforeLeave?.(action => {
+      if (!pending) { action(); return; }
+      leaveAction.current = action;
+      setConfirming(true);
+    });
+    return () => registerBeforeLeave?.(null);
+  }, [pending, registerBeforeLeave]);
+  useEffect(() => { if (confirming) leaveDialog.current?.showModal(); }, [confirming]);
+
   useEffect(() => { onPreviewChange?.(preview?.plan?.previewCells ?? noCells); }, [onPreviewChange, preview]);
   useEffect(() => () => { onPreviewChange?.(noCells); }, [onPreviewChange]);
 
   function changeMode(next: typeof mode) {
-    setMode(next);
-    setNotice('');
-    setFailure('');
+    beforeLeave(() => { setMode(next); setNotice(''); setFailure(''); });
   }
 
   function changeMatrix(next: MatrixFields) {
     setMatrix(next);
     setMatrixPaused(false);
+    setMatrixDirty(true);
   }
 
-  function changeSelection(next: ReadonlySet<string>) {
+  function setSelectionDirect(next: ReadonlySet<string>) {
     if (canvasSelection) onSelectedCellIdsChange?.([...next]);
     else setLocalSelection(next);
   }
 
+  function beforeLeave(action: () => void) {
+    if (!pending) { action(); return; }
+    leaveAction.current = action;
+    setConfirming(true);
+  }
+
+  function changeSelection(next: ReadonlySet<string>) {
+    beforeLeave(() => setSelectionDirect(next));
+  }
+
+  function resetEdits() {
+    setEditPrefix(''); setEditNumber(''); setEditShape('');
+    setConfirming(false);
+  }
+
+  function continueAction() {
+    const action = leaveAction.current;
+    leaveAction.current = null;
+    if (action) window.setTimeout(action, 0);
+  }
+
+  function discardAndLeave() {
+    if (mode === 'matrix') { setMatrixPaused(true); setMatrixDirty(false); }
+    resetEdits(); setFailure('');
+    setNotice(mode === 'matrix' ? '已放弃尚未添加的矩阵。' : '已放弃尚未应用的批量修改。');
+    continueAction();
+  }
+
+  function stayHere() {
+    leaveAction.current = null;
+    setConfirming(false);
+  }
+
   function applyBatch(event: FormEvent) {
     event.preventDefault();
-    if (disabled || !preview?.plan || preview.error) return;
+    commitBatch(true);
+  }
+
+  function commitBatch(clearSelection: boolean): boolean {
+    if (disabled || !preview?.plan || preview.error) return false;
     try {
       const result = mode === 'matrix' ? planBoothMatrix(value, matrixOptions(matrix), operationId) : preview.plan;
-      onChange(result.value);
+      if (onChange(result.value) === false) {
+        setFailure('批量修改尚未应用，请检查错误后重试。');
+        return false;
+      }
       setNotice(mode === 'matrix'
         ? `已添加 ${result.previewCells.length} 个格子，生成 ${result.previewUnits.length} 个摊位。`
         : `已更新 ${result.previewCells.length} 个格子。`);
       setFailure('');
+      setConfirming(false);
       if (mode === 'matrix') {
         const next = number(matrix.startNumber) + result.previewCells.length;
         if (Number.isSafeInteger(next)) setMatrix(fields => ({ ...fields, startNumber: String(next) }));
         setMatrixPaused(true);
+        setMatrixDirty(false);
       } else {
-        changeSelection(new Set());
+        resetEdits();
+        if (clearSelection) window.setTimeout(() => setSelectionDirect(new Set()), 0);
       }
+      return true;
     } catch (error) {
       setFailure(error instanceof Error ? error.message : '暂时无法应用这批摊位。');
+      return false;
     }
   }
 
@@ -161,7 +235,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
   const prefixExamples = [...new Set(value.cells.map(cell => cell.prefix))];
   const numberExample = buildBoothCode({ prefix: 'A', number: 1 }, value.numbering);
   return <section className="map-batch" aria-label="批量摊位">
-    {!canvasSelection && <div className="map-batch-modes" aria-label="批量模式" role="group">
+    {!canvasSelection && !matrixOnly && <div className="map-batch-modes" aria-label="批量模式" role="group">
       <button type="button" className="secondary" aria-pressed={mode === 'matrix'} onClick={() => changeMode('matrix')}><Grid2X2 size={15} />矩阵生成</button>
       <button type="button" className="secondary" aria-pressed={mode === 'edit'} onClick={() => changeMode('edit')}><ListChecks size={15} />批量修改</button>
     </div>}
@@ -233,5 +307,20 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
       {notice && <p className="map-batch-notice" role="status">{notice}</p>}
       {failure && <p className="map-batch-error" role="alert">{failure}</p>}
     </form>
+    {confirming && createPortal(<dialog ref={leaveDialog} className="group-editor-confirm" aria-labelledby={`${prefixList}-leave-title`}
+      onCancel={event => { event.preventDefault(); stayHere(); }}>
+      <h3 id={`${prefixList}-leave-title`}>{mode === 'matrix' ? '尚有未添加的矩阵' : '尚有未应用的批量修改'}</h3>
+      <p>{mode === 'matrix' ? `离开前可将预览中的 ${preview?.plan?.previewCells.length ?? 0} 个格子添加到地图，或放弃这次创建。` : `离开前可应用到当前选中的 ${selectedIds.length} 个格子，或放弃这次修改。`}</p>
+      {preview?.error && <p className="environment-error" role="alert">{preview.error}</p>}
+      {failure && <p className="environment-error" role="alert">{failure}</p>}
+      {!preview?.plan && !preview?.error && <p className="environment-error" role="alert">请填写有效的摊位编号或格子类型设置。</p>}
+      {preview?.plan && <ul aria-label="批量修改后的摊位号">{preview.plan.previewUnits.slice(0, 100).map(unit => <li key={unit.id}>{unit.code}</li>)}</ul>}
+      <div className="group-editor-stage-actions">
+        <button type="button" className="primary" disabled={disabled || !preview?.plan || Boolean(preview.error)}
+          onClick={() => { if (commitBatch(false)) continueAction(); }}>{mode === 'matrix' ? '添加并继续' : '应用并继续'}</button>
+        <button type="button" className="secondary" disabled={disabled} onClick={discardAndLeave}>放弃修改</button>
+        <button type="button" className="text-button" onClick={stayHere}>继续编辑</button>
+      </div>
+    </dialog>, document.body)}
   </section>;
 }

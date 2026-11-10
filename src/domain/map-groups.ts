@@ -72,13 +72,18 @@ export function scaleMapCells(cells: readonly BoothCell[], cellIds: readonly str
   } } : cell);
 }
 
-/** Only cells changing prefix are renumbered, after the target prefix's maximum across the entire map. */
+/** Renaming one source to an unused target preserves numbers; merging sources appends after the target maximum. */
 export function mergeMapPrefixes(cells: readonly BoothCell[], cellIds: readonly string[], targetPrefix: string): readonly BoothCell[] {
   buildBoothCode({ prefix: targetPrefix, number: 0 }, { format: 'hyphenated', numberWidth: 1 });
   const prefix = normalizeMapPrefix(targetPrefix);
   const selected = new Set(cellIds);
   const changing = cells.filter(cell => selected.has(cell.id) && normalizeMapPrefix(cell.prefix) !== prefix).sort(compareMapBoothCells);
   const existing = cells.filter(cell => normalizeMapPrefix(cell.prefix) === prefix);
+  const preserveNumbers = !existing.length && new Set(changing.map(cell => normalizeMapPrefix(cell.prefix))).size === 1;
+  if (preserveNumbers) {
+    const replacements = new Map(changing.map(cell => [cell.id, { ...cell, prefix }]));
+    return cells.map(cell => replacements.get(cell.id) ?? cell);
+  }
   let number = existing.length ? Math.max(...existing.map(cell => cell.number)) : 0;
   assertDomain(Number.isSafeInteger(number + changing.length), 'INVALID_INTEGER', '合并后的摊位数字超出安全整数范围。');
   const replacements = new Map(changing.map(cell => [cell.id, { ...cell, prefix, number: ++number }]));

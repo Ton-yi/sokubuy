@@ -116,3 +116,6 @@
 .map-editor-validation li button { padding: 4px 7px; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .dock-panel .map-editor-template-settings { margin: 0; padding: 0; border: 0; }
 @media (max-width: 760px) { .map-editor-conflict { top: 69px; bottom: auto; } }
+.map-editor-floating-actions button { width: 40px; height: 40px; }
+.map-editor-local-notice { position: absolute; left: 50%; bottom: 84px; z-index: 3; transform: translateX(-50%); max-width: min(90%, 520px); padding: 9px 13px; border: 1px solid #a6c2b0; border-radius: 10px; background: #f2faf3f5; color: #31583f; font-size: 12px; box-shadow: 0 3px 12px #233b3010; pointer-events: none; }
+@media (max-width: 760px) { .map-editor-local-notice { top: 66px; bottom: auto; } }

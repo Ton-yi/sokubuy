@@ -26,18 +26,18 @@ test('fill follows the selected sequence rather than a remote global maximum', (
   assert.equal(generateBoothUnits([...values, ...result], { format: 'hyphenated', numberWidth: 2 }).length, 6);
 });
 
-test('selection order does not change the continuation and reverse drag counts down', () => {
+test('reverse drag changes placement direction while selection order still appends numbers', () => {
   const result = fill(row, { x: -.3, y: 0 }, [row[2].id, row[0].id, row[1].id]);
-  assert.deepEqual(result.map(cell => cell.number), [2, 1, 0]);
+  assert.deepEqual(result.map(cell => cell.number), [6, 7, 8]);
   close(result[0].geometry.x, .2);
   close(result[2].geometry.x, 0);
-  assert.deepEqual(fill(row, { x: -.5, y: 0 }).map(cell => cell.number), [2, 1, 0]);
+  assert.deepEqual(fill(row, { x: -.5, y: 0 }).map(cell => cell.number), [6, 7, 8]);
 });
 
-test('a sequence whose numbers increase toward the left keeps that physical order', () => {
+test('a sequence whose numbers increase toward the left appends from either spatial edge', () => {
   const values = [cell(3, .5), cell(4, .4), cell(5, .3)];
   assert.deepEqual(fill(values, { x: -.2, y: 0 }).map(cell => cell.number), [6, 7]);
-  assert.deepEqual(fill(values, { x: .2, y: 0 }).map(cell => cell.number), [2, 1]);
+  assert.deepEqual(fill(values, { x: .2, y: 0 }).map(cell => cell.number), [6, 7]);
 });
 
 test('vertical patterns extend along their axis and preserve shape and size', () => {
@@ -50,13 +50,28 @@ test('vertical patterns extend along their axis and preserve shape and size', ()
   assert.equal(result[0].geometry.width, .08);
   assert.equal(result[0].splitDirection, 'diagonal');
   assert.equal(result[0].splitReversed, true);
+  const upward = fill(values, { x: .8, y: -.2 });
+  assert.deepEqual(upward.map(cell => cell.number), [6, 7]);
+  close(upward[0].geometry.y, .2);
+  close(upward[1].geometry.y, .1);
   assert.deepEqual(fill(values, { x: .8, y: 0 }), []);
+});
+
+test('mixed-split rows inherit the last numbered cell type independently of drag direction', () => {
+  const values: BoothCell[] = [row[0], { ...row[1], split: 'double', splitDirection: 'vertical' },
+    { ...row[2], split: 'double', splitDirection: 'anti-diagonal', splitReversed: true }];
+  for (const delta of [{ x: .2, y: 0 }, { x: -.2, y: 0 }]) {
+    const result = fill(values, delta);
+    assert.deepEqual(result.map(value => value.number), [6, 7]);
+    assert.ok(result.every(value => value.split === 'double' && value.splitDirection === 'anti-diagonal' && value.splitReversed === true));
+  }
 });
 
 test('base-number conflicts stop fill even if split suffixes or normalized prefix spelling differ', () => {
   const occupied = { ...cell(7, .8, .8, 'Ａ '), split: 'double' as const, splitDirection: 'horizontal' as const };
   assert.deepEqual(fill([...row, occupied], { x: .4, y: 0 }).map(cell => cell.number), [6]);
   assert.deepEqual(fill([...row, cell(6, .8, .8)]), []);
+  assert.deepEqual(fill([...row, cell(6, .8, .8)], { x: -.2, y: 0 }), []);
   assert.deepEqual(fill([...row, cell(6, .8, .8, 'a')]).map(cell => cell.number), [6, 7]);
 });
 
@@ -65,6 +80,14 @@ test('collision and canvas boundary stop the preview without skipping gaps', () 
   assert.deepEqual(fill(row, { x: 2, y: 0 }).map(cell => cell.number), [6, 7, 8, 9]);
   const touching = [cell(1, .1), cell(2, .18), cell(3, .26)];
   assert.equal(fill(touching, { x: .16, y: 0 }, touching.map(cell => cell.id)).length, 2);
+});
+
+test('ascending continuation stops before exceeding the safe integer limit in either drag direction', () => {
+  const maximum = Number.MAX_SAFE_INTEGER;
+  const values = [cell(maximum - 2, .3), cell(maximum - 1, .4), cell(maximum, .5)];
+  const ids = values.map(value => value.id);
+  assert.deepEqual(fill(values, { x: .2, y: 0 }, ids), []);
+  assert.deepEqual(fill(values, { x: -.2, y: 0 }, ids), []);
 });
 
 test('invalid or irregular selections and insufficient displacement generate nothing', () => {

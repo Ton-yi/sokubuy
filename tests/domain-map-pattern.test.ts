@@ -45,17 +45,33 @@ test('width-normalized prefix variants form one pattern but case and kana remain
   assert.equal(inferMapPattern([cell(1, .1, .1, 'あ'), cell(2, .25, .1, 'ア'), cell(3, .4, .1, 'あ')]), null);
 });
 
-test('irregular numbering, gap, shape, size, diagonal layout and overlapping rows do not produce patterns', () => {
+test('irregular numbering, gap, size, diagonal layout and overlapping rows do not produce patterns', () => {
   const cases: readonly (readonly BoothCell[])[] = [
     row.slice(0, 2),
     [row[0], { ...row[1], number: 7 }, row[2]],
     [row[0], row[1], { ...row[2], geometry: { ...row[2].geometry, x: .41 } }],
     [row[0], row[1], { ...row[2], geometry: { ...row[2].geometry, width: .11 } }],
-    [row[0], row[1], { ...row[2], split: 'double' }],
     [cell(1, .1, .1), cell(2, .25, .25), cell(3, .4, .4)],
     [cell(1, .1), cell(2, .15), cell(3, .2)],
   ];
   for (const values of cases) assert.equal(inferMapPattern(values), null);
+});
+
+test('mixed split types and a/b reversal do not prevent a regular geometry pattern', () => {
+  const values: BoothCell[] = [row[0], { ...row[1], split: 'double', splitDirection: 'horizontal' },
+    { ...row[2], split: 'double', splitDirection: 'diagonal', splitReversed: true }];
+  const pattern = inferMapPattern(values);
+  assert.ok(pattern);
+  assert.equal(pattern.axis, 'horizontal');
+  close(pattern.gap, .05);
+  const next = extrapolateMapPattern(pattern, 'mixed-next', values);
+  assert.ok(next);
+  assert.equal(next.number, 6);
+  assert.equal(next.split, 'double');
+  assert.equal(next.splitDirection, 'diagonal');
+  assert.equal(next.splitReversed, true);
+  close(next.geometry.x, .55);
+  assert.equal(next.geometry.width, row[2].geometry.width);
 });
 
 test('extrapolation clones the last booth shape and advances one consistent spatial and numeric step', () => {

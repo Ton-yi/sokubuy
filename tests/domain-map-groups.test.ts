@@ -75,10 +75,31 @@ test('prefix merge appends after global target maximum and leaves target members
   assert.throws(() => mergeMapPrefixes([cell('max', 'B', Number.MAX_SAFE_INTEGER), cell('source', 'A', 1)], ['source'], 'B'), { code: 'INVALID_INTEGER' });
 });
 
-test('a new merge target starts at one while distinct normalized prefixes remain case-sensitive', () => {
+test('an unused target preserves numbers while an existing case-distinct target appends', () => {
   const cells = [cell('upper', 'A', 8), cell('lower', 'a', 50)];
-  assert.deepEqual(mergeMapPrefixes(cells, ['upper'], 'C').map(cell => [cell.prefix, cell.number]), [['C', 1], ['a', 50]]);
+  assert.deepEqual(mergeMapPrefixes(cells, ['upper'], 'C').map(cell => [cell.prefix, cell.number]), [['C', 8], ['a', 50]]);
   assert.deepEqual(mergeMapPrefixes(cells, ['upper'], 'a').map(cell => [cell.prefix, cell.number]), [['a', 51], ['a', 50]]);
+});
+
+test('renaming a uniform group to an unused prefix preserves exact original digits and geometry', () => {
+  const cells = [cell('first', 'A', 2), cell('second', 'Ａ ', 3, { x: .3 }), cell('other', 'C', 99)];
+  const before = structuredClone(cells);
+  const renamed = mergeMapPrefixes(cells, ['first', 'second'], ' B ');
+  assert.deepEqual(renamed.map(value => [value.prefix, value.number]), [['B', 2], ['B', 3], ['C', 99]]);
+  assert.equal(renamed[0].geometry, cells[0].geometry);
+  assert.equal(renamed[1].geometry, cells[1].geometry);
+  assert.equal(renamed[2], cells[2]);
+  assert.deepEqual(cells, before);
+  assert.equal(mergeMapPrefixes([cell('max', 'A', Number.MAX_SAFE_INTEGER)], ['max'], 'B')[0].number, Number.MAX_SAFE_INTEGER);
+});
+
+test('an unused mixed target renumbers all source prefixes from one regardless of distinct original numbers', () => {
+  const distinct = [cell('lower', 'a', 50), cell('upper', 'A', 2)];
+  assert.deepEqual(mergeMapPrefixes(distinct, ['lower', 'upper'], 'B').map(value => [value.prefix, value.number]), [['B', 2], ['B', 1]]);
+  const mixed = [cell('first', 'A', 2), cell('second', 'C', 3)];
+  assert.deepEqual(mergeMapPrefixes(mixed, ['first', 'second'], 'B').map(value => [value.prefix, value.number]), [['B', 1], ['B', 2]]);
+  const colliding = [cell('lower', 'a', 2), cell('upper', 'A', 2), cell('remote', 'C', 8)];
+  assert.deepEqual(mergeMapPrefixes(colliding, ['lower', 'upper'], 'B').map(value => [value.prefix, value.number]), [['B', 2], ['B', 1], ['C', 8]]);
 });
 
 test('duplicate label report includes both double-cell halves and normalized prefix aliases', () => {

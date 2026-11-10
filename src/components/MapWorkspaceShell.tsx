@@ -427,7 +427,7 @@ export default function MapWorkspaceShell({
           const hasMenu = Boolean(tool.popup || tool.subtools?.length);
           return <div key={tool.id} className="map-ws-tool-wrap" data-expanded={expanded || undefined}
             onPointerEnter={event => { if (hasMenu && event.pointerType !== 'touch' && !tool.disabled) setPopup(toolPopup); }}
-            onPointerLeave={event => { if (hasMenu && !event.currentTarget.contains(document.activeElement)) setPopupState(current => current === toolPopup ? null : current); }}
+            onPointerLeave={event => { if (hasMenu && event.pointerType !== 'touch') setPopupState(current => current === toolPopup ? null : current); }}
             onBlur={event => { if (tool.subtools?.length && !event.currentTarget.contains(event.relatedTarget)) setPopupState(current => current === toolPopup ? null : current); }}>
             <button type="button" className="map-ws-icon map-ws-tool" aria-label={tool.label} aria-keyshortcuts={tool.shortcut}
               aria-pressed={tool.active} disabled={tool.disabled} onClick={() => { setPopup(null); tool.onClick(); }}>{tool.icon}
@@ -435,7 +435,8 @@ export default function MapWorkspaceShell({
             </button>
             {hasMenu && <button type="button" className="map-ws-tool-menu-toggle" aria-label={`${tool.label}设置`} aria-haspopup={tool.subtools?.length ? 'menu' : 'dialog'}
               disabled={tool.disabled} {...popupAttrs(toolPopup)} onClick={event => { if (event.detail === 0) togglePopup(toolPopup, event); else { popupTrigger.current = event.currentTarget; setPopup(toolPopup); } }}><ChevronDown size={10} /></button>}
-            {expanded && hasMenu && <div id={`${popupId}-${toolPopup}`} className="map-ws-popover map-ws-tool-popover" role={tool.subtools?.length ? 'menu' : 'dialog'} aria-label={`${tool.label}设置`}>
+            {expanded && hasMenu && <div id={`${popupId}-${toolPopup}`} className="map-ws-popover map-ws-tool-popover" role={tool.subtools?.length ? 'menu' : 'dialog'} aria-label={`${tool.label}设置`}
+              onClick={event => { if (event.target instanceof Element && event.target.closest('[data-map-ws-close-popup]')) setPopup(null); }}>
               {tool.popup}
               {tool.subtools?.length && <div className="map-ws-menu-group">{tool.subtools.map(subtool => <button key={subtool.id} type="button" role="menuitemradio"
                 aria-checked={Boolean(subtool.active)} disabled={subtool.disabled} onClick={() => runPopupAction(subtool.onClick)}>

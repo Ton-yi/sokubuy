@@ -21,3 +21,7 @@
 .map-normalize-dialog .map-normalize-preview { margin: 0; }
 .map-normalize-dialog footer { display: flex; justify-content: flex-end; margin: 0; padding: 0; border: 0; }
 .map-normalize-dialog .primary { min-height: 38px; padding: 8px 12px; }
+.map-normalize-conflicts { padding: 10px; border: 1px solid #dfbaa7; border-radius: 8px; background: #fff5ed; color: #89503b; font-size: 12px; line-height: 1.6; }
+.map-normalize-conflicts p { margin: 0 0 8px; }
+.map-normalize-conflicts label { display: flex; align-items: flex-start; gap: 7px; color: inherit; font-size: inherit; }
+.map-normalize-conflicts input { flex: none; width: 15px; min-width: 15px; height: 15px; min-height: 15px; margin: 3px 0 0; padding: 0; }

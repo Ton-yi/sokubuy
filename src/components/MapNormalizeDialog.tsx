@@ -1,15 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal, X } from 'lucide-react';
-import { cellShapes, type CellShape } from '../domain/map-batch.ts';
-import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
-import type { BoothCell } from '../domain/types.ts';
+import type { CellShape } from '../domain/map-batch.ts';
+import type { MapTemplateFile } from '../domain/map-template-file.ts';
+import { planMapNormalization } from '../domain/map-normalization.ts';
 import { displayBoothPercent } from './BoothEditForm.tsx';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import './map-normalize-dialog.css';
 
 type Props = {
   value: MapTemplateFile;
-  onChange: (value: MapTemplateFile) => void;
+  onChange: (value: MapTemplateFile) => boolean | void;
   disabled?: boolean;
 };
 
@@ -44,34 +44,11 @@ function readDimension(input: string, label: string): number {
 }
 
 function normalizationPlan(value: MapTemplateFile, fields: Fields) {
-  const width = fields.widthEnabled ? readDimension(fields.width, '宽度') : undefined;
-  const height = fields.heightEnabled ? readDimension(fields.height, '高度') : undefined;
-  let changed = 0;
-  let adjusted = 0;
-  const cells = value.cells.map(cell => {
-    const geometry = {
-      ...cell.geometry,
-      width: width ?? cell.geometry.width,
-      height: height ?? cell.geometry.height,
-      x: width === undefined ? cell.geometry.x : Math.min(cell.geometry.x, 1 - width),
-      y: height === undefined ? cell.geometry.y : Math.min(cell.geometry.y, 1 - height),
-    };
-    let next: BoothCell = { ...cell, geometry };
-    if (fields.shapeEnabled) {
-      const { split: _split, splitDirection: _direction, splitReversed: _reverse, ...rest } = next;
-      const { label: _label, ...shape } = cellShapes[fields.shape];
-      next = { ...rest, ...shape };
-    }
-    // Validate each physical cell, allowing repeated labels elsewhere in an editable map.
-    validateMapTemplateFile({ ...value, cells: [next], groups: undefined });
-    const cellChanged = next.geometry.x !== cell.geometry.x || next.geometry.y !== cell.geometry.y ||
-      next.geometry.width !== cell.geometry.width || next.geometry.height !== cell.geometry.height ||
-      next.split !== cell.split || next.splitDirection !== cell.splitDirection || next.splitReversed !== cell.splitReversed;
-    if (cellChanged) changed += 1;
-    if (geometry.x !== cell.geometry.x || geometry.y !== cell.geometry.y) adjusted += 1;
-    return cellChanged ? next : cell;
+  return planMapNormalization(value, {
+    width: fields.widthEnabled ? readDimension(fields.width, '宽度') : undefined,
+    height: fields.heightEnabled ? readDimension(fields.height, '高度') : undefined,
+    shape: fields.shapeEnabled ? fields.shape : undefined,
   });
-  return { file: { ...value, cells }, changed, adjusted };
 }
 
 function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClose: () => void }) {
@@ -79,17 +56,23 @@ function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClos
   const titleId = useId();
   const [fields, setFields] = useState(() => initialFields(value));
   const [applyError, setApplyError] = useState('');
+  const [allowConflicts, setAllowConflicts] = useState(false);
   const enabled = fields.widthEnabled || fields.heightEnabled || fields.shapeEnabled;
   const plan = useMemo(() => {
     try { return { result: normalizationPlan(value, fields), error: '' }; }
     catch (cause) { return { result: undefined, error: cause instanceof Error ? cause.message : '规格化设置无效。' }; }
   }, [value, fields]);
+  const blocked = Boolean(plan.result?.saveBlockReason);
+  useEffect(() => { setAllowConflicts(false); setApplyError(''); }, [plan.result]);
   useEffect(() => { dialogRef.current?.showModal(); }, []);
 
   function apply() {
-    if (disabled || !enabled || !plan.result || !plan.result.changed) return;
+    if (disabled || !enabled || !plan.result || !plan.result.changed || (blocked && !allowConflicts)) return;
     setApplyError('');
-    try { onChange(plan.result.file); onClose(); }
+    try {
+      if (onChange(plan.result.file) === false) { setApplyError('规格化尚未应用，请检查地图输入后重试。'); return; }
+      onClose();
+    }
     catch (cause) { setApplyError(cause instanceof Error ? cause.message : '规格化暂时无法应用，请重试。'); }
   }
 
@@ -122,9 +105,17 @@ function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClos
         }} />
       </section>
       {enabled && plan.result && <p className="map-normalize-preview" role="status">将调整 {plan.result.changed} 个格子{plan.result.adjusted ? `，其中 ${plan.result.adjusted} 个会向画布内移动以容纳新尺寸` : ''}。</p>}
+      {enabled && plan.result && blocked && <section className="map-normalize-conflicts" aria-label="规格化冲突预览">
+        <p role="alert">应用后仍不能保存或发布。
+          {plan.result.overlapPairCount > 0 && ` ${plan.result.overlappingCellIds.length} 个格子会形成 ${plan.result.overlapPairCount} 对重叠。`}
+          {plan.result.duplicateCodes.length > 0 && ` ${plan.result.duplicateCodes.length} 个摊位号重复：${plan.result.duplicateCodes.slice(0, 4).join('、')}${plan.result.duplicateCodes.length > 4 ? '…' : ''}。`}
+          {!plan.result.overlapPairCount && !plan.result.duplicateCodes.length && ` ${plan.result.saveBlockReason}`}
+        </p>
+        <label><input type="checkbox" checked={allowConflicts} disabled={disabled} onChange={event => setAllowConflicts(event.currentTarget.checked)} />仍应用为草稿，修正冲突后再保存</label>
+      </section>}
       {!enabled && <p className="map-normalize-preview">勾选需要统一的项目。</p>}
       {(applyError || (enabled && plan.error)) && <p className="environment-error" role="alert">{applyError || plan.error}</p>}
-      <footer><button className="primary" type="submit" disabled={disabled || !enabled || !plan.result?.changed}>应用到全部格子</button></footer>
+      <footer><button className="primary" type="submit" disabled={disabled || !enabled || !plan.result?.changed || (blocked && !allowConflicts)}>应用到全部格子</button></footer>
     </form>
   </dialog>;
 }

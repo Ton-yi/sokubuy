@@ -108,6 +108,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const [tool, setTool] = useState<MapEditorTool>('select');
   const [drawPreset, setDrawPreset] = useState<DrawPreset>(readPreferredDrawPreset);
   const [drawRequest, setDrawRequest] = useState(0);
+  const [matrixRequest, setMatrixRequest] = useState(0);
   const [mainMenuOpen, setMainMenuOpen] = useState(false);
   const editorActionGuard = useRef<((action: () => void) => void) | null>(null);
   const registerActionGuard = useCallback((guard: ((action: () => void) => void) | null) => { editorActionGuard.current = guard; }, []);
@@ -277,6 +278,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   function editorToolChange(next: MapEditorTool) {
     setTool(next);
     setMainMenuOpen(next === 'settings');
+  }
+
+  function openMatrix() {
+    const action = () => { setTool('draw'); setMainMenuOpen(false); setMatrixRequest(request => request + 1); };
+    if (editorActionGuard.current) editorActionGuard.current(action); else action();
   }
 
   function fitCanvas() {
@@ -661,7 +667,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: mapEditorToolShortcuts[id],
         icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
-        popup: id === 'draw' ? <MapDrawPreset client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
+        popup: id === 'draw' ? <MapDrawPreset client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} onOpenMatrix={openMatrix} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
         subtools: id === 'select' ? [
           { id: 'select', label: '选取指针', shortcut: mapEditorToolShortcuts.select, icon: <MousePointer2 size={17} />, active: tool === 'select', onClick: () => chooseTool('select') },
           { id: 'range', label: '范围选取指针', shortcut: mapEditorToolShortcuts.range, icon: <Scan size={17} />, active: tool === 'range', onClick: () => chooseTool('range') },
@@ -701,7 +707,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
           <button type="button" className="primary" disabled={!canPublish} onClick={() => void publish()}>{busy ? '正在发布…' : '确认发布'}</button>
         </WorkspaceDialog>}
       </>}>
-      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} registerActionGuard={registerActionGuard} zoom={zoom} onZoomChange={setZoom} fitKey={fitKey} historyRevision={historyRevision}
+      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} onZoomChange={setZoom} fitKey={fitKey} historyRevision={historyRevision}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {
