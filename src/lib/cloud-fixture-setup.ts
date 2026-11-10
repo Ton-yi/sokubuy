@@ -134,9 +134,9 @@ export async function prepareCloudFixture(
     progress(`正在发布 ${hall.hallName} 测试地图…`);
     await checkAccount(client, scope.userId, signal);
     const published = await publishEventMap(client, {
-      teamId: scope.teamId, eventId, operationId: map.operationId,
+      teamId: scope.teamId, eventId, operationId: map.operationId, expectedUserId: scope.userId,
       location: { venueId, hallId: map.hallId, hallName: hall.hallName }, file: hall.templateFile,
-    });
+    }, signal);
     attempt = await saveProgress(attempt.key, current => ({
       ...current, maps: current.maps.map(row => row.name === hall.hallName ? { ...row, mapId: published.id } : row),
     }));

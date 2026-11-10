@@ -118,6 +118,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   const [published, setPublished] = useState<{ draftId: string; revision: number; mapId: string }>();
   const publishInFlight = useRef(false);
   const saveInFlight = useRef(false);
+  const mutationRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
   const autosaveBlocked = useRef(false);
   const failedLiveFile = useRef<MapTemplateFile | undefined>(undefined);
   const history = useRef<EditHistory | undefined>(undefined);
@@ -135,6 +136,22 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
     template: { userId, teamId, localScope: templateScope },
     activity: activityScope && eventId ? { userId, teamId, eventId, localScope: activityScope } : null,
   }), [userId, teamId, templateScope, activityScope, eventId]);
+  const operationScope = useMemo(() => ({ client, userId, teamId, eventId, scope }), [client, userId, teamId, eventId, scope]);
+  const latestOperationScope = useRef(operationScope);
+  latestOperationScope.current = operationScope;
+  useEffect(() => {
+    saveInFlight.current = false;
+    publishInFlight.current = false;
+    setBusy(false);
+    setSyncing(false);
+    return () => {
+      const request = mutationRequest.current;
+      if (request?.owner === operationScope) {
+        request.controller.abort();
+        mutationRequest.current = null;
+      }
+    };
+  }, [operationScope]);
   const cursorKey = `stallrun.map-editor:${activityScope ?? templateScope}`;
   const imageBlob = edit?.image?.blob;
   const [imagePreview, setImagePreview] = useState<{ blob: Blob; url: string }>();
@@ -504,22 +521,26 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       id = applicationAttempt.current.id;
     }
     saveInFlight.current = true;
+    const request = { owner: operationScope, controller: new AbortController() };
+    mutationRequest.current = request;
+    const currentRequest = () => !request.controller.signal.aborted && latestOperationScope.current === request.owner && mutationRequest.current === request;
     if (live) setSyncing(true); else setBusy(true);
     setError('');
     try {
       const saved = await saveCloudMapDraft(client, targetScope, {
         id, revision: apply || edit.localOnly ? 0 : edit.revision, file: edit.file, location: edit.location, image: edit.image,
         imageHash: apply ? undefined : edit.imageHash,
-      });
+      }, request.controller.signal);
+      if (!currentRequest()) return;
       if (apply) applicationAttempt.current = undefined;
       failedLiveFile.current = undefined;
-      setDrafts(current => current && { ...current, [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id)] });
+      setDrafts(current => currentRequest() && current ? { ...current, [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id)] } : current);
       if (apply) {
         setMode(target);
         setEdit(editSaved({ ...saved, image: saved.image ?? edit.image }));
       } else {
         setEdit(current => {
-          if (current?.id !== edit.id || current.revision !== edit.revision) return current;
+          if (!currentRequest() || current?.id !== edit.id || current.revision !== edit.revision) return current;
           const changed = current.file !== edit.file || current.location !== edit.location || current.imageHash !== edit.imageHash;
           return { ...current, revision: saved.revision, savedAt: saved.savedAt, localOnly: undefined,
             image: current.image ?? saved.image, imageHash: current.imageHash === edit.imageHash ? saved.imageHash : current.imageHash,
@@ -528,12 +549,15 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
       }
       if (reason === 'manual') notify(apply ? `已套用到「${eventName}」，可以单独调整和发布这场活动的地图。` : `版本 ${saved.revision} 已保存到云端。`);
     } catch (cause) {
+      if (!currentRequest()) return;
       if (cause instanceof CloudMapDraftConflict) autosaveBlocked.current = true;
       if (live) failedLiveFile.current = edit.file;
       setError(cause instanceof Error ? cause.message : '草稿暂时无法保存到云端，编辑内容仍在当前页面。');
     } finally {
-      saveInFlight.current = false;
-      if (live) setSyncing(false); else setBusy(false);
+      if (currentRequest()) {
+        saveInFlight.current = false;
+        if (live) setSyncing(false); else setBusy(false);
+      }
     }
   }
 
@@ -545,18 +569,23 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, client, t
   async function publish() {
     if (!canPublish || !edit?.location || !cloudScopes.activity || !eventId || publishInFlight.current) return;
     publishInFlight.current = true;
+    const request = { owner: operationScope, controller: new AbortController() };
+    mutationRequest.current = request;
+    const currentRequest = () => !request.controller.signal.aborted && latestOperationScope.current === request.owner && mutationRequest.current === request;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const publicationId = await reserveCloudMapPublication(client, cloudScopes.activity, edit.id, edit.revision);
-      const result = await publishEventMap(client, { teamId, eventId, operationId: publicationId, location: edit.location, file: edit.file, image: edit.image });
+      const publicationId = await reserveCloudMapPublication(client, cloudScopes.activity, edit.id, edit.revision, request.controller.signal);
+      if (!currentRequest()) return;
+      const result = await publishEventMap(client, { teamId, eventId, operationId: publicationId, location: edit.location, file: edit.file, image: edit.image, expectedUserId: userId }, request.controller.signal);
+      if (!currentRequest()) return;
       setPublished({ draftId: edit.id, revision: edit.revision, mapId: result.id });
       setDialog(null);
       notify(`已发布「${edit.location.venueName} · ${edit.location.hallName}」，共 ${result.booth_count} 个摊位。`);
       onPublish(eventId, result.id);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '发布结果暂未确认。请重试发布同一份草稿。'); }
-    finally { publishInFlight.current = false; setBusy(false); }
+    } catch (cause) { if (currentRequest()) setError(cause instanceof Error ? cause.message : '发布结果暂未确认。请重试发布同一份草稿。'); }
+    finally { if (currentRequest()) { publishInFlight.current = false; setBusy(false); } }
   }
 
   function duplicate() {

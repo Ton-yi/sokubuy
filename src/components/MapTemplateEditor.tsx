@@ -220,6 +220,7 @@ export default function MapTemplateEditor({
     if (previousTool.current === tool) return;
     previousTool.current = tool;
     setCreatedId(undefined);
+    rangeAnchor.current = null;
     if (tool !== 'matrix') { setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); }
     if (!pointer) { setDraft(null); setSelectedGroupId(undefined); setContextGroupId(undefined); setSelection(noSelection); }
     setConfirmDelete(false); setError('');
@@ -281,14 +282,15 @@ export default function MapTemplateEditor({
       setDraft(editCell(cell)); setSelection({ ids: [cell.id], anchor: cell.id });
       setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); activatePanel('editor');
       setCreatedId(undefined);
-      rangeAnchor.current = { id: cell.id, remove: false };
+      rangeAnchor.current = null;
       setSelectedGroupId(undefined); setContextGroupId(groups.find(group => group.cellIds.includes(cell.id))?.id);
       setConfirmDelete(false); setError('');
     });
   }
   function selectGroup(id: string) {
     const group = groups.find(item => item.id === id); if (!group) return;
-    callGuard(() => { setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setSelectedGroupId(id); setContextGroupId(id); setMembersOpen(true); activatePanel('editor');
+    callGuard(() => { if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
+      setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setSelectedGroupId(id); setContextGroupId(id); setMembersOpen(true); activatePanel('editor');
       setSelection({ ids: group.cellIds, anchor: group.cellIds[0] }); rangeAnchor.current = null; setError(''); });
   }
   function updateSelection(ids: readonly string[], anchor = ids.at(-1), activateEditor = true) {
@@ -574,11 +576,22 @@ export default function MapTemplateEditor({
       onChange={changeDraft} onCopy={copyCell} onAskDelete={() => setConfirmDelete(true)} onCancelDelete={() => setConfirmDelete(false)} onDelete={deleteBooth}
       onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeInspector(); } }} />
   </div> : null;
-  const templatePanel = <section className="map-editor-template-settings" aria-label="模板设置">
+  const templatePanel = <section className="map-editor-template-settings" aria-label="摊位模板首选项">
     <div className="map-editor-settings">
       <label>地图名称<input value={value.name} maxLength={200} onChange={event => onChange({ ...value, name: event.currentTarget.value })} /></label>
-      <label>摊位号格式<select value={value.numbering.format} onChange={event => onChange({ ...value, numbering: { ...value.numbering, format: event.currentTarget.value as 'compact' | 'hyphenated' } })}>
-        <option value="hyphenated">带连字符（A-01）</option><option value="compact">直接拼接（A01）</option></select></label>
+      <div className="map-editor-format-setting">
+        <span>摊位号格式</span>
+        <div className="map-editor-format-row">
+          <button type="button" role="switch" aria-label="摊位号格式，使用连字符" aria-checked={value.numbering.format === 'hyphenated'}
+            className="map-editor-format-switch" disabled={disabled} onClick={() => onChange({ ...value,
+              numbering: { ...value.numbering, format: value.numbering.format === 'hyphenated' ? 'compact' : 'hyphenated' },
+            })}><span aria-hidden="true" /></button>
+          <output className="map-editor-format-example" aria-live="polite" aria-atomic="true">
+            <code>{value.numbering.format === 'hyphenated' ? 'A-01' : 'A01'}</code>
+            <small>{value.numbering.format === 'hyphenated' ? '带连字符' : '直接拼接'}</small>
+          </output>
+        </div>
+      </div>
       <label>摊位编号数字最少位数<select value={value.numbering.numberWidth} onChange={event => onChange({ ...value, numbering: { ...value.numbering, numberWidth: Number(event.currentTarget.value) } })}>
         {[1, 2, 3, ...(value.numbering.numberWidth > 3 ? [value.numbering.numberWidth] : [])].map(width => <option key={width} value={width}>{width}</option>)}</select></label>
     </div>
@@ -606,7 +619,7 @@ export default function MapTemplateEditor({
     </> : templatePanel);
   const inspectorOpen = Boolean(matrixOpen || selectedGroup || draft || selection.ids.length > 1 || tool === 'settings' || !workspace);
   const panels = [
-    ...(inspectorOpen ? [{ id: 'editor', title: matrixOpen ? '矩阵生成' : selectedGroup ? '编辑分组' : draft ? (createdId === draft.id ? '添加摊位' : '修改摊位') : selection.ids.length > 1 ? `已选 ${selection.ids.length} 个格子` : '摊位和模板设置', defaultSlot: 'right-full' as const, children: editorContent }] : []),
+    ...(inspectorOpen ? [{ id: 'editor', title: matrixOpen ? '矩阵生成' : selectedGroup ? '编辑分组' : draft ? (createdId === draft.id ? '添加摊位' : '修改摊位') : selection.ids.length > 1 ? `已选 ${selection.ids.length} 个格子` : '摊位模板首选项', defaultSlot: 'right-full' as const, children: editorContent }] : []),
     ...(contextGroup && membersOpen ? [{ id: 'members', title: `${contextGroup.name} · 摊位`, defaultSlot: 'left-full' as const,
       children: <GroupMembersPanel key={contextGroup.id} value={value} group={contextGroup} selectedCellIds={selection.ids} disabled={disabled}
         onSelectedCellIdsChange={ids => callGuard(() => updateSelection(ids, ids.at(-1), false))} onLocateCell={id => { const cell = preview.cells.get(id); if (cell) openBooth(cell); }} /> }] : []),
@@ -634,9 +647,13 @@ export default function MapTemplateEditor({
           const rect = canvasRect(bounds, canvas);
           return <g key={group.id} data-map-group={group.id} pointerEvents="none">
             {group.id !== selectedGroupId && <rect className="map-editor-group-boundary" {...rect} vectorEffect="non-scaling-stroke" />}
-            <g className="map-editor-group-tag" transform={`translate(${rect.x} ${Math.max(0, rect.y - 25 / labelScale)}) scale(${1 / labelScale})`}>
-              <foreignObject width={Math.min(180, Math.max(68, rect.width * labelScale))} height={22}>
-                <div className="map-editor-group-name" title={group.name}>{group.name}</div>
+            <g className="map-editor-group-tag" transform={`translate(${rect.x} ${Math.max(0, rect.y - 19 / labelScale)}) scale(${1 / labelScale})`}>
+              <foreignObject width={180} height={18} pointerEvents="none">
+                <button type="button" className="map-editor-group-name" title={group.name}
+                  aria-label={`选中分组 ${group.name}`} aria-pressed={selectedGroupId === group.id} disabled={disabled}
+                  onPointerDown={event => event.stopPropagation()}
+                  onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); }}
+                  onClick={event => { event.stopPropagation(); if (!disabled) selectGroup(group.id); }}>{group.name}</button>
               </foreignObject>
             </g>
           </g>;

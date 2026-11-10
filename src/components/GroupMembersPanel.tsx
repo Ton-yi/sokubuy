@@ -98,8 +98,8 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
   return <section className="group-members-panel" aria-label="组内摊位列表">
     <div className="group-members-title"><strong title={group.name}>{group.name}</strong><span>{rows.length} 个格子</span></div>
     <div className="group-members-toolbar">
-      <label className="group-members-search"><Search size={14} aria-hidden="true" /><input type="search" value={query} placeholder="搜索摊位号" aria-label="搜索组内摊位号"
-        onChange={event => { setQuery(event.currentTarget.value); setVisibleCount(120); }} /></label>
+      <div className="group-members-search" role="search" aria-label="筛选组内摊位"><Search size={14} aria-hidden="true" /><input type="search" value={query} placeholder="搜索摊位号" aria-label="搜索组内摊位号"
+        onChange={event => { setQuery(event.currentTarget.value); setVisibleCount(120); }} /></div>
       <div className="group-members-sort" role="group" aria-label="摊位排序">
         {([['code', '完整摊位号', '摊位号'], ['number', '摊位编号数字', '数字']] as const).map(([field, label, shortLabel]) => <button key={field} type="button" aria-label={label}
           title={`按${label}${directions[field] === 'ascending' ? '升序' : '倒序'}${sort === field ? '，再次点击切换顺序' : ''}`} aria-pressed={sort === field} onClick={() => chooseSort(field)}>

@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { validMapImageSize, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { serializeMapTemplateFile, validMapImageSize, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { BoothHitArea, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { TemplateImage } from './map-template-package.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
 
 export type EventMapRow = {
   id: string;
@@ -20,6 +21,7 @@ type PublishMapInput = Omit<EventMapLocation, 'mapId'> & {
   location: { venueId: string; hallId: string; hallName: string };
   file: MapTemplateFile;
   image?: TemplateImage;
+  expectedUserId?: string;
 };
 export type PublishedMap = { id: string; hall_id: string; booth_count: number; revision: string };
 
@@ -60,26 +62,41 @@ export function loadEventBooths(client: SupabaseClient, teamId: string, eventId:
     .overrideTypes<EventBoothRow[], { merge: false }>(), ...mapReadErrors);
 }
 
-export async function publishEventMap(client: SupabaseClient, input: PublishMapInput): Promise<PublishedMap> {
-  const { teamId, eventId, operationId, location, file, image } = input;
-  validateMapTemplateFile(file);
+export async function publishEventMap(client: SupabaseClient, input: PublishMapInput, signal?: AbortSignal): Promise<PublishedMap> {
+  signal?.throwIfAborted();
+  const { teamId, eventId, operationId, expectedUserId } = input;
+  const location = { ...input.location };
+  const file = JSON.parse(serializeMapTemplateFile(input.file)) as MapTemplateFile;
+  const image = input.image && { ...input.image };
   if (!file.cells.length) throw new Error('地图至少需要一个摊位。');
+  const bearer = expectedUserId ? await mapRequestBearer(client, expectedUserId, signal) : undefined;
+  async function checkOwner() {
+    signal?.throwIfAborted();
+    if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
+  }
   let background: Background | undefined = file.background;
   if (image) {
     if (!background || background.width !== image.width || background.height !== image.height) throw new Error('底图尺寸与草稿不符，请重新上传底图。');
     const path = `${teamId}/${eventId}/${operationId}`;
-    const { error } = await client.storage.from(imageBucket).upload(path, image.blob, { contentType: image.blob.type, upsert: false });
+    const bucket = client.storage.from(imageBucket);
+    if (bearer) bucket.setHeader('Authorization', bearer);
+    const { error } = await bucket.upload(path, image.blob, { contentType: image.blob.type, upsert: false });
+    await checkOwner();
     const code = error && 'code' in error ? error.code : undefined;
     if (error && error.status !== 409 && error.statusCode !== '409' && code !== 'Duplicate' && code !== 'ResourceAlreadyExists') {
       throw new Error('底图上传结果暂未确认。请重试发布同一份草稿。');
     }
     background = { ...background, path };
   }
-  const { data, error } = await client.rpc('publish_event_map', {
+  await checkOwner();
+  const request = client.rpc('publish_event_map', {
     p_team_id: teamId, p_event_id: eventId, p_operation_id: operationId,
     p_venue_id: location.venueId, p_hall_id: location.hallId, p_hall_name: location.hallName,
     p_name: file.name, p_cells: file.cells, p_rules: file.numbering, p_background: background ?? {}, p_groups: file.groups ?? [],
   });
+  if (bearer) request.setHeader('Authorization', bearer);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  await checkOwner();
   if (error?.code === '42501') throw new Error('当前账号无权发布这场活动的地图。');
   if (error?.code === '23505') throw new Error('这个展厅已有本场活动的已发布地图。请在「活动地图」里查看。');
   if (error?.code === '23503') throw new Error('云端会场或底图暂不可用，请核对所选会场后重试。');

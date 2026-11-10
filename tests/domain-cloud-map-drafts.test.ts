@@ -20,26 +20,30 @@ const file: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: '地图'
 type Params = Record<string, unknown>;
 type Response = { data: unknown; error: { code?: string } | null; count?: number };
 function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined) {
-  const rpcCalls: { name: string; args: Params }[] = [];
+  const rpcCalls: { name: string; args: Params; headers: Record<string, string> }[] = [];
   const uploads: { bucket: string; path: string; blob: Blob; options: Params }[] = [];
   const client = {
+    auth: { async getSession() { return { data: { session: { user: { id: userId, is_anonymous: false }, access_token: 'test-owner-bearer' } }, error: null }; } },
     rpc(name: string, args: Params) {
-      rpcCalls.push({ name, args });
+      const headers: Record<string, string> = {};
+      rpcCalls.push({ name, args, headers });
       const response = onRpc?.(name, args) ?? (name === 'reserve_map_draft_publication' ? { data: publicationId, error: null } : {
         data: { id: args.p_draft_id, revision: Number(args.p_expected_revision) + 1, file: args.p_file,
           location: args.p_location, image_hash: args.p_image_hash, saved_at: savedAt }, error: null,
       });
       const query = Object.assign(Promise.resolve(response), {
         order: () => query, range: () => query, abortSignal: () => query,
+        setHeader: (name: string, value: string) => { headers[name.toLowerCase()] = value; return query; },
       });
       return query;
     },
-    storage: { from(bucket: string) { return {
+    storage: { from(bucket: string) { const headers: Record<string, string> = {}; const storage = {
+      setHeader(name: string, value: string) { headers[name.toLowerCase()] = value; return storage; },
       async upload(path: string, blob: Blob, options: Params) {
-        uploads.push({ bucket, path, blob, options });
+        uploads.push({ bucket, path, blob, options: { ...options, headers: { ...headers, ...options.headers as Record<string, string> } } });
         return { data: { path }, error: null };
       },
-    }; } },
+    }; return storage; } },
   } as unknown as SupabaseClient;
   return { client, rpcCalls, uploads };
 }
