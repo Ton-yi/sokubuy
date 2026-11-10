@@ -138,7 +138,7 @@ type EditorGesture = {
   pointerId: number; start: Point; screenStart: Point;
   kind: 'draw' | 'marquee' | 'move' | 'resize' | 'fill' | 'right';
   geometry?: Rect; cells?: readonly BoothCell[]; ids?: readonly string[]; handle?: ResizeEdge;
-  toggleId?: string; moved?: boolean; fillChecked?: boolean; fillIssue?: MapPatternIssue; clearGroupOnClick?: boolean;
+  toggleId?: string; moved?: boolean; fillChecked?: boolean; fillIssue?: MapPatternIssue; clearSelectionOnClick?: boolean;
 };
 
 export default function MapTemplateEditor({
@@ -385,7 +385,7 @@ export default function MapTemplateEditor({
     callGuard(() => { setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); setSelection(noSelection); setSelectedGroupId(undefined); setContextGroupId(undefined);
       setConfirmDelete(false); setError(''); if (tool === 'settings') chooseTool('select'); else if (tool === 'matrix') chooseTool('draw'); });
   }
-  function clearGroupSelection() {
+  function clearSelection() {
     setDraft(null); setCreatedId(undefined); setSelectedGroupId(undefined); setContextGroupId(undefined);
     setSelection(noSelection); rangeAnchor.current = null; groupDoubleClick.current = null;
     setConfirmDelete(false); setError('');
@@ -414,7 +414,7 @@ export default function MapTemplateEditor({
     if (!ids.size) return;
     const current = latestValue.current;
     if (applyCells(current.cells.filter(cell => !ids.has(cell.id)))) {
-      clearGroupSelection(); setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]);
+      clearSelection(); setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]);
       notify(`已删除 ${ids.size} 个格子，可使用 Ctrl／⌘+Z 撤回。`);
     }
   }
@@ -524,8 +524,9 @@ export default function MapTemplateEditor({
     if (confirmDelete) setConfirmDelete(false); else closeInspector();
   }
   const workspaceKeys = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (disabled || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]') ||
-      (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))) return;
+    if (disabled || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]')) return;
+    const selectionDelete = event.key === 'Delete' && event.target instanceof Element && event.target.matches('input[data-map-selection-checkbox]');
+    if (!selectionDelete && event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
     if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
       if (!event.repeat && activeIds.length && !gesture.current && !panGesture.current) { event.preventDefault(); deleteSelection(); }
       return;
@@ -576,6 +577,8 @@ export default function MapTemplateEditor({
     const inside = position(event, canvas);
     const outsideGroup = Boolean(groupBounds && (!inside || inside.x < groupBounds.x || inside.x > groupBounds.x + groupBounds.width ||
       inside.y < groupBounds.y || inside.y > groupBounds.y + groupBounds.height));
+    const clearOnBlank = pointer && !boothId && !target.closest('[data-gesture]') && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      (outsideGroup || (!selectedGroup && !draft && selection.ids.length > 1));
     if (event.button === 2 && pointer && !panMode) {
       gesture.current = { pointerId: event.pointerId, kind: 'right', start, screenStart: { x: event.clientX, y: event.clientY },
         ids: selection.ids, cells: value.cells, toggleId: boothId ?? undefined };
@@ -587,7 +590,7 @@ export default function MapTemplateEditor({
         scale: Math.hypot(matrix.a, matrix.b), spaceRequired: pointer || Boolean(zooming), zoom: zooming ? zoom : undefined };
       setPanning(true);
     } else {
-      if (pendingGroup) { if (!boothId) callGuard(outsideGroup ? clearGroupSelection : () => undefined); return; }
+      if (pendingGroup) { if (!boothId) callGuard(clearOnBlank ? clearSelection : () => undefined); return; }
       const kind = target.closest('[data-gesture]')?.getAttribute('data-gesture');
       if (drawing && !boothId) gesture.current = { pointerId: event.pointerId, kind: 'draw', start, screenStart: { x: event.clientX, y: event.clientY } };
       else if ((pointer || (drawing && draft)) && !event.ctrlKey && !event.metaKey && !event.shiftKey && activeBounds &&
@@ -596,7 +599,7 @@ export default function MapTemplateEditor({
         gesture.current = { pointerId: event.pointerId, kind: handle ? 'resize' : 'move', start, screenStart: { x: event.clientX, y: event.clientY },
           geometry: activeBounds, cells: value.cells, ids: activeIds, handle: handle ?? undefined };
       } else if (pointer && !boothId) gesture.current = { pointerId: event.pointerId, kind: 'marquee', start, screenStart: { x: event.clientX, y: event.clientY },
-        clearGroupOnClick: outsideGroup && !event.ctrlKey && !event.metaKey && !event.shiftKey };
+        clearSelectionOnClick: clearOnBlank };
       else return;
     }
     event.preventDefault(); event.currentTarget.focus({ preventScroll: true });
@@ -667,8 +670,8 @@ export default function MapTemplateEditor({
       const geometry = moved ? rectangle(current.start, point) : { x: clamp(point.x - drawPreset.width / 2, 0, 1 - drawPreset.width),
         y: clamp(point.y - drawPreset.height / 2, 0, 1 - drawPreset.height), width: drawPreset.width, height: drawPreset.height };
       if (geometry.width >= .001 && geometry.height >= .001) createCell(geometry);
-    } else if (current.kind === 'marquee' && !moved && current.clearGroupOnClick) {
-      callGuard(clearGroupSelection);
+    } else if (current.kind === 'marquee' && !moved && current.clearSelectionOnClick) {
+      callGuard(clearSelection);
     } else if (current.kind === 'marquee' && moved) {
       const ids = selectMapBoothsInRect(value.cells, rectangle(current.start, point));
       callGuard(() => { if (event.ctrlKey || event.metaKey) updateSelection([...new Set([...selection.ids, ...ids])]); else updateSelection(ids); rangeAnchor.current = null; });
@@ -760,6 +763,9 @@ export default function MapTemplateEditor({
         onRemoveCells={removeGroupCells} /> }] : []),
     ...(tool === 'browse' ? [{ id: 'objects', title: '摊位查看工具', defaultSlot: 'left-full' as const,
       children: <MapObjectsPanel value={value} selectedCellIds={selection.ids} selectedGroupId={selectedGroupId} disabled={disabled}
+        onSelectedCellIdsChange={ids => callGuard(() => {
+          updateSelection(ids, ids.at(-1)); setContextGroupId(undefined); rangeAnchor.current = null; groupDoubleClick.current = null; activatePanel('objects');
+        })}
         onSelectCell={id => { const cell = latestValue.current.cells.find(cell => cell.id === id); if (cell) openBooth(cell, () => activatePanel('objects')); }}
         onSelectGroup={id => selectGroup(id, () => activatePanel('objects'))} /> }] : []),
   ];

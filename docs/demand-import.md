@@ -1,5 +1,7 @@
 # StallRun 需求清单试行格式
 
+> 当前云端导入以 `stallrun.demand-import.v2` 为准：结构见 `src/lib/cloud-demand-file.ts`，完整样本见 `public/fixtures/demand-import-v2/stallrun-demand-import-v2-test.json`。下方保留 v1 历史说明时，不要据此把 v1 的 rows 作为当前 v2 契约。
+
 当前云端入口使用 `stallrun.demand-import.v2`。在「账号与环境」选定活动，进入「云端需求与共享待办」上传 UTF-8 JSON 或加载内置样本。v2 通过 `customers`、`booths`、`requests` 和可选的 `boothCustomerNotes` 分开记录客户、摊位、需求和备注。每条需求保留购买单位、单件预算和有序图片。内置样本含两个展厅和 18 条需求。
 
 以下保留 `stallrun.demand-import.v1` 的早期设计记录。
