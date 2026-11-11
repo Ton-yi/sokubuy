@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
 
 export type { CloudDemandImage } from './cloud-demand-file.ts';
+export type FieldDemandImage = CloudDemandImage & { path?: string };
 export type CloudDemandMatch = {
   eventBoothId: string;
   day?: number | null;
@@ -41,6 +42,7 @@ export type CloudDemandCommit = {
 
 export type CloudDemandTask = CloudDemandMatch & {
   taskId: string;
+  taskVersion?: string;
   requestId: string;
   eventMapId: string;
   customerRef: string;
@@ -50,7 +52,8 @@ export type CloudDemandTask = CloudDemandMatch & {
   unitLabel: string;
   maxUnitPriceMinor: number | null;
   priority: 'high' | 'normal' | 'low';
-  requestImage: CloudDemandImage[];
+  requestImage: FieldDemandImage[];
+  boothIsMapped?: boolean;
   note: string | null;
   boothCustomerNote: string | null;
   boothImage: CloudDemandImage[];

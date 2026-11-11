@@ -48,7 +48,7 @@ const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
 const compactActionLabels: Partial<Record<FieldAction, string>> = {
   detail: '详情',
   'focus-price': '实际单价',
-  'focus-note': '现场记录',
+  'focus-note': '评论',
   'booth-image': '品书图',
   'demand-images': '需求图',
   camera: '拍照',

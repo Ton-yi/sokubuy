@@ -10,17 +10,18 @@ import {
 } from '../lib/field-reconciliation.ts';
 import './field-settlement.css';
 
-const boothKey = (line: ReconciliationLine) => line.boothId ?? 'unmatched:' + line.boothCode;
+const boothKey = (line: ReconciliationLine) => JSON.stringify([line.eventDay, line.venueName, line.hallName, line.boothCode]);
 const boothLocation = (line: ReconciliationLine) => [
   line.dayNumber ? '第 ' + line.dayNumber + ' 天' : null, line.eventDay, line.venueName, line.hallName,
 ].filter(Boolean).join(' · ') || '未定位活动日或场馆';
 
-function LedgerTask({ line, focused, busy, feedback, onSave }: {
+function LedgerTask({ line, focused, busy, feedback, onSave, onEdit }: {
   line: ReconciliationLine;
   focused: boolean;
   busy: boolean;
   feedback: { error?: string; notice?: string } | undefined;
   onSave: (command: ReconciliationCommand) => Promise<boolean>;
+  onEdit?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const target = useRef<HTMLElement>(null);
@@ -58,6 +59,7 @@ function LedgerTask({ line, focused, busy, feedback, onSave }: {
     </div>}
     {feedback?.error && <p className="field-error" role="alert">{feedback.error}</p>}
     {feedback?.notice && <p className="field-notice" role="status">{feedback.notice}</p>}
+    {onEdit && <button type="button" className="text-button" disabled={busy} onClick={onEdit}>编辑摊位号与需求图</button>}
     {commandBase && (editing ? <ReconciliationEditor line={line} base={commandBase} busy={busy}
       onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
       : <div className="live-field-detail-actions">
@@ -109,7 +111,7 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
     </div>
     {fieldInteger(quantity) === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
       onChange={event => setCancelled(event.target.checked)} disabled={busy || changed} />取消这项购买</label>}
-    <label>现场记录<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
+    <label>补正说明<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
       maxLength={2000} disabled={busy || changed} /></label>
     {changed && <p className="field-notice" role="status">账目已更新。关闭编辑后重新核对最新记录。</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
@@ -128,13 +130,15 @@ export default function FieldSettlementReview(props: {
   eventDay?: string | null;
   revision?: string;
   focusTaskId?: string | null;
+  onEditTask?: (id: string) => void;
+  onEditBooth?: (ids: string[]) => void;
 }) {
-  const { client, userId, teamId, eventId, eventDay = null, revision, focusTaskId } = props;
+  const { client, userId, teamId, eventId, eventDay = null, revision, focusTaskId, onEditTask, onEditBooth } = props;
   return <LedgerReview key={JSON.stringify([userId, teamId, eventId, eventDay, focusTaskId])}
-    {...{ client, userId, teamId, eventId, eventDay, revision, focusTaskId }} />;
+    {...{ client, userId, teamId, eventId, eventDay, revision, focusTaskId, onEditTask, onEditBooth }} />;
 }
 
-function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId }: {
+function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId, onEditTask, onEditBooth }: {
   client: SupabaseClient;
   userId: string;
   teamId: string;
@@ -142,6 +146,8 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
   eventDay: string | null;
   revision?: string;
   focusTaskId?: string | null;
+  onEditTask?: (id: string) => void;
+  onEditBooth?: (ids: string[]) => void;
 }) {
   const [report, setReport] = useState<ReconciliationReport>();
   const [readError, setReadError] = useState('');
@@ -254,6 +260,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
         const first = lines[0];
         const opened = key === activeBooth;
         const buyers = new Map(lines.flatMap(line => line.buyerId && line.buyerName ? [[line.buyerId, line.buyerName]] : []));
+        const taskIds = lines.flatMap(line => line.taskId ?? []);
         return <section className="field-ledger-booth" key={key} aria-label={first.boothCode}>
           <button type="button" className="field-ledger-booth-trigger" aria-expanded={opened} onClick={() => setExpanded(opened ? null : key)}>
             <span><strong>{first.boothCode}</strong><small>{boothLocation(first)}</small></span>
@@ -262,8 +269,11 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
           </button>
           {opened && <div className="field-ledger-booth-body">
             {buyers.size > 1 && <p className="field-ledger-caption">购买人 · {[...buyers.values()].join('、')}</p>}
+            {onEditBooth && taskIds.length > 0 && <button type="button" className="secondary" disabled={busy || !!readError}
+              onClick={() => onEditBooth(taskIds)}>移动或删除这个摊位</button>}
             {lines.map(line => <LedgerTask key={line.requestId} line={line} focused={line.taskId === focusTaskId} busy={busy || !!readError}
-              feedback={feedback && feedback.taskId === line.taskId ? feedback : undefined} onSave={save} />)}
+              feedback={feedback && feedback.taskId === line.taskId ? feedback : undefined} onSave={save}
+              onEdit={onEditTask && line.taskId ? () => onEditTask(line.taskId!) : undefined} />)}
           </div>}
         </section>;
       })}

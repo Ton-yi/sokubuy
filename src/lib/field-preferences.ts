@@ -10,7 +10,7 @@ export type FieldTimeStep = 5 | 10 | 15;
 export const FIELD_ACTION_LABELS = {
   detail: '打开任务详情',
   'focus-price': '打开详情并聚焦实际单价',
-  'focus-note': '打开详情并聚焦现场记录',
+  'focus-note': '打开详情并聚焦评论',
   'booth-image': '打开品书图',
   'demand-images': '打开需求图',
   camera: '拍摄实拍平铺图',

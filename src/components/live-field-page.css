@@ -102,11 +102,12 @@
 .live-field-notice { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--live-field-visible-nav) + 8px); width:calc(100% - 32px); max-width:488px; background:#315c44; color:white; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px 8px 14px; border-radius:12px; box-shadow:0 3px 14px #1c422226; z-index:10; transition:bottom 180ms ease; }
 .live-field-notice button { background:none; color:white; padding:8px 2px; min-height:38px; text-align:left; }
 .live-field-notice > button:first-child { flex:1; }
-.live-field-mention { position:absolute; z-index:12; top:calc(var(--live-field-visible-top) + 7px); left:50%;
+.live-field-mention { position:absolute; z-index:52; top:calc(var(--live-field-top-height) + 7px); left:50%;
   width:calc(100% - 26px); max-width:488px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px;
   padding:6px 8px 6px 13px; color:#244636; background:#f1f8ed; border:1px solid #c2d9bf; border-radius:14px;
   box-shadow:0 5px 20px #1c422224; touch-action:none; user-select:none;
   transform:translate3d(calc(-50% + var(--mention-x,0px)),var(--mention-y,0px),0); transition:top 180ms ease,transform 160ms ease; }
+.live-field-page .field-frame[data-chrome-hidden="true"] ~ .live-field-mention { top:calc(var(--live-field-safe-top) + 7px); }
 .live-field-mention[data-dragging="true"] { transition:none; }
 .live-field-mention button { min-height:40px; background:transparent; color:inherit; }
 .live-field-mention-content { display:grid; gap:2px; padding:4px 0; text-align:left; }

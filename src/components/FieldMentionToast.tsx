@@ -1,8 +1,8 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { AtSign, X } from 'lucide-react';
 
-export default function FieldMentionToast({ body, sender, more, onOpen, onDismiss }: {
-  body: string; sender?: string; more: number; onOpen: () => void; onDismiss: () => void;
+export default function FieldMentionToast({ body, sender, title, more, onOpen, onDismiss }: {
+  body: string; sender?: string; title?: string; more: number; onOpen: () => void; onDismiss: () => void;
 }) {
   const drag = useRef<{ id: number; x: number; y: number; axis?: 'x' | 'y' }>(undefined);
   const suppress = useRef(false);
@@ -47,9 +47,9 @@ export default function FieldMentionToast({ body, sender, more, onOpen, onDismis
     }}>
     <AtSign size={18} aria-hidden="true" />
     <button type="button" className="live-field-mention-content" onClick={onOpen}>
-      <strong role="status">{sender ? `${sender} 提及了你` : '你收到一条提及'}{more > 0 && ` · 另有 ${more} 条`}</strong>
+      <strong role="status">{title ?? (sender ? `${sender} 提及了你` : '你收到一条提及')}{more > 0 && ` · 另有 ${more} 条`}</strong>
       <span>{body}</span>
     </button>
-    <button type="button" className="live-field-mention-dismiss" aria-label="关闭提及通知" onClick={onDismiss}><X size={17} /></button>
+    <button type="button" className="live-field-mention-dismiss" aria-label={title ? '关闭任务通知' : '关闭提及通知'} onClick={onDismiss}><X size={17} /></button>
   </div>;
 }

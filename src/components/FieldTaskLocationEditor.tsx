@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ImagePlus, Trash2 } from 'lucide-react';
+import type { FieldDemandImage } from '../lib/cloud-demand.ts';
+import { withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { demandImagePath, saveTaskLocation, signDemandImages, uploadDemandImage,
+  type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
+import { operationId } from '../lib/id.ts';
+import './field-task-location.css';
+
+type Props = FieldTaskLocationScope & {
+  items: LocationTask[];
+  sourceDay: string | null;
+  dates: readonly string[];
+  boothCode?: string;
+  images?: readonly FieldDemandImage[];
+  allowRemove?: boolean;
+  onSaved: (type: FieldTaskLocationCommand['type']) => void;
+  onCancel: () => void;
+};
+type ImageSelection = { value: string; file?: File; label: string };
+
+export function FieldDemandGallery({ images, client, teamId, eventId, userId }: FieldTaskLocationScope & { images: readonly FieldDemandImage[] }) {
+  const [resolved, setResolved] = useState<FieldDemandImage[]>();
+  const [error, setError] = useState('');
+  const imageKey = JSON.stringify(images);
+  useEffect(() => {
+    const request = new AbortController();
+    const current = JSON.parse(imageKey) as FieldDemandImage[];
+    const external = current.filter(image => !image.path);
+    setResolved(external.length ? external : undefined);
+    setError('');
+    void signDemandImages({ client, teamId, eventId, userId }, current, request.signal).then(result => {
+      if (!request.signal.aborted) setResolved(result);
+    }).catch(cause => { if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '图片暂时无法打开。'); });
+    return () => request.abort();
+  }, [imageKey, client, teamId, eventId, userId]);
+  if (!images.length) return <p className="field-shared-empty">这项任务还没有需求图。</p>;
+  return <>
+    {error && <p role="alert" className="field-error">{error}</p>}
+    {!resolved && !error && <p role="status">正在读取需求图…</p>}
+    {resolved?.length === 0 && <p className="field-shared-empty">暂时无法打开这组需求图。</p>}
+    <div className="live-field-gallery">{resolved?.map((image, index) => <a key={image.path ?? image.url + index}
+      href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={image.alt || `需求图 ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" /></a>)}</div>
+  </>;
+}
+
+export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove,
+  client, teamId, eventId, userId, onSaved, onCancel }: Props) {
+  const scope = { client, teamId, eventId, userId };
+  const [initialItems] = useState(items);
+  const [day, setDay] = useState(sourceDay ?? '');
+  const [code, setCode] = useState(boothCode ?? '');
+  const [pictures, setPictures] = useState<ImageSelection[]>(() => (images ?? []).map((image, index) => ({
+    value: image.path ?? image.url, label: image.alt || `需求图 ${index + 1}`,
+  })));
+  const [picturesChanged, setPicturesChanged] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef<AbortController>(undefined);
+  const attempt = useRef<{ payload: string; id: string }>(undefined);
+  const stale = initialItems.length !== items.length || initialItems.some((item, index) =>
+    items[index]?.taskId !== item.taskId || items[index]?.version !== item.version);
+  const changed = day !== (sourceDay ?? '') || code.trim() !== (boothCode ?? '') || picturesChanged;
+  const withinLimit = initialItems.length > 0 && initialItems.length <= 100;
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  function choose(files: FileList | null) {
+    if (!files?.length) return;
+    try {
+      if (pictures.length + files.length > 10) throw new Error('每项任务最多保留 10 张需求图。');
+      const additions = [...files].map(file => ({ file, value: demandImagePath(scope, initialItems[0].taskId, file, operationId()), label: file.name }));
+      setPictures(previous => [...previous, ...additions]);
+      setPicturesChanged(true);
+      setError('');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法添加这张图片。'); }
+  }
+
+  async function submit(type: FieldTaskLocationCommand['type']) {
+    if (request.current || !withinLimit || (stale && !attempt.current) || (type === 'relocate' && (!changed || (boothCode !== undefined && !code.trim())))) return;
+    const command: FieldTaskLocationCommand = { type, items: initialItems };
+    if (type === 'relocate') {
+      if (day !== (sourceDay ?? '')) command.targetDay = day || null;
+      if (boothCode !== undefined && code.trim() !== boothCode) command.boothCode = code.trim();
+      if (picturesChanged) {
+        command.requestImages = pictures.map(image => image.value);
+        if (!('targetDay' in command) && !('boothCode' in command)) command.type = 'images';
+      }
+    }
+    const payload = JSON.stringify(command);
+    if (stale && attempt.current?.payload !== payload) return;
+    const id = attempt.current?.payload === payload ? attempt.current.id : operationId();
+    attempt.current = { payload, id };
+    const lifetime = new AbortController();
+    request.current = lifetime;
+    setBusy(true);
+    setError('');
+    try {
+      if (type === 'relocate' && picturesChanged) {
+        for (const image of pictures) {
+          if (image.file) await withFieldRequestDeadline(lifetime.signal, signal => uploadDemandImage(scope, image.value, image.file!, signal));
+        }
+      }
+      await withFieldRequestDeadline(lifetime.signal, signal => saveTaskLocation(scope, command, id, signal));
+      if (!lifetime.signal.aborted) onSaved(type);
+    } catch (cause) {
+      if (!lifetime.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存。');
+    } finally {
+      request.current = undefined;
+      if (!lifetime.signal.aborted) setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submit('relocate');
+  }
+
+  return <form className="live-field-form field-task-location-editor" onSubmit={save}>
+    {items.length > 1 && <p className="field-notice">将调整 {items.length} 项任务。</p>}
+    {!withinLimit && <p role="alert" className="field-error">每次最多调整 100 项任务。</p>}
+    {boothCode !== undefined && <label>摊位号<input value={code} onChange={event => setCode(event.target.value)}
+      maxLength={80} required disabled={busy || removing || stale} /></label>}
+    {dates.some(date => date !== sourceDay) && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}
+      disabled={busy || removing || stale}>
+      {sourceDay === null && <option value="">未指定日期</option>}
+      {dates.map((date, index) => <option key={date} value={date}>第 {index + 1} 天 · {date}</option>)}
+    </select></label>}
+    {images && <section className="field-task-location-pictures" aria-label="需求图">
+      <strong>需求图</strong>
+      <FieldDemandGallery {...scope} images={images} />
+      {pictures.length > 0 && <ul>{pictures.map((picture, index) => <li key={picture.value + index}>
+        <span>{picture.label}</span><button type="button" className="field-icon-button" aria-label={`移除 ${picture.label}`}
+          disabled={busy || removing || stale} onClick={() => {
+            setPictures(previous => previous.filter((_, current) => current !== index));
+            setPicturesChanged(true);
+          }}><Trash2 size={16} /></button>
+      </li>)}</ul>}
+      <label className="secondary field-task-location-file"><ImagePlus size={16} />上传需求图
+        <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={busy || removing || stale}
+          onChange={event => { choose(event.target.files); event.target.value = ''; }} />
+      </label>
+    </section>}
+    {stale && <p className="field-notice" role="status">任务有更新。若上次保存结果未知，可重试原提交。</p>}
+    {error && <p className="field-error" role="alert">{error}</p>}
+    {removing ? <div className="field-task-location-remove">
+      <p>删除这个摊位的 {items.length} 项任务？购买与操作历史仍可追溯。</p>
+      <button type="button" className="secondary" disabled={busy || (stale && !attempt.current)} onClick={() => void submit('remove')}>确认删除</button>
+      <button type="button" className="text-button" disabled={busy} onClick={() => setRemoving(false)}>取消删除</button>
+    </div> : <div className="live-field-detail-actions">
+      <button type="submit" className="field-primary" disabled={busy || !changed || !withinLimit || (stale && !attempt.current)}>
+        {busy ? '正在保存…' : '保存调整'}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={onCancel}>返回</button>
+      {allowRemove && <button type="button" className="text-button field-task-location-delete" disabled={busy || !withinLimit || stale}
+        onClick={() => setRemoving(true)}>删除摊位</button>}
+    </div>}
+  </form>;
+}

@@ -7,6 +7,7 @@ type TaskVersion = { taskId: string; version: string };
 
 export type FieldTaskState = TaskVersion & {
   assignedTo: string | null;
+  assigneeIds?: string[];
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | PurchaseResult;
   provisional: ProvisionalResult;
@@ -38,8 +39,7 @@ export type FieldOperationsSnapshot = {
 };
 
 export type FieldOperation =
-  | { type: 'claim'; items: TaskVersion[] }
-  | ({ type: 'handoff'; assigneeId: string | null } & TaskVersion)
+  | ({ type: 'assign'; assigneeIds: string[] } & TaskVersion)
   | ({ type: 'record'; quantity: number; unitPriceMinor: number | null; note: string; resultStatus: PurchaseResult } & TaskVersion)
   | ({ type: 'mark'; mark: ProvisionalResult } & TaskVersion)
   | { type: 'add'; boothId: string; itemName: string; quantity: number; unitPriceMinor: number | null; customerName: string; note: string }
@@ -110,7 +110,7 @@ export async function executeFieldOperation(
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   signal?.throwIfAborted();
   if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
-  if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'handoff'
+  if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'assign'
     ? '当前账号或所选队友已无法操作这项任务。' : '当前账号无权执行此操作。');
   if (error?.code === '40001') throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
   if (error?.code === '23514') throw new FieldWriteRejectedError(command.type === 'finalize'

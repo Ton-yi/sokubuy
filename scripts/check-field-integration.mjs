@@ -124,6 +124,21 @@ try {
   await verify('verify-field-chat-hall-mentions.sql');
   await verify('verify-field-chat-rooms.sql');
 
+  stage = 'field task collaboration migration';
+  const taskSources = await Promise.all(['field-task-location.sql', 'field-task-comments.sql',
+    'field-task-assignment.sql', 'field-task-activity-log.sql'].map(file => read('database/' + file)));
+  const taskMigrations = names.filter(name => name.endsWith('_stallrun_field_task_collaboration.sql'));
+  assert.equal(taskMigrations.length, 1, 'Expected one task collaboration migration.');
+  const taskMigration = await read('supabase/migrations/' + taskMigrations[0]);
+  assert.equal(taskMigration, 'begin;\n\n' + taskSources.map(sql =>
+    sql.replace(/^begin;\s*\n|\nbegin;\n/, '\n').replace(/\bcommit;\s*$/i, '').trim()).join('\n\n') + '\n\ncommit;\n');
+  await db.exec(taskMigration);
+  for (const file of ['verify-field-task-location.sql', 'verify-field-task-comments.sql',
+    'verify-field-task-assignment.sql', 'verify-field-task-activity-log.sql',
+    'verify-field-reconciliation.sql', 'verify-field-chat-hall-mentions.sql']) {
+    await verify(file);
+  }
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');

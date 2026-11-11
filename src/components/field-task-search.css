@@ -1,0 +1,25 @@
+.live-field-task-search {
+  display:flex;
+  align-items:stretch;
+  gap:7px;
+  flex-wrap:wrap;
+}
+.field-task-section > .live-field-task-search { margin-bottom:12px; }
+.live-field-task-search > .field-search { flex:1 1 150px; min-width:0; }
+.live-field-task-search .field-search svg { flex-shrink:0; }
+.live-field-task-search .field-search input { min-width:0; width:100%; }
+.live-field-task-search > :is(select,button) {
+  min-height:44px;
+  color:var(--field-ink);
+  background:#fff;
+  border:1px solid var(--field-line);
+  border-radius:11px;
+  padding:0 10px;
+  font-size:13px;
+  white-space:nowrap;
+}
+.live-field-task-search button[aria-pressed="true"] { color:#fff; background:#315c44; border-color:#315c44; }
+.live-field-task-search select:focus-visible { outline:2px solid #9cbd7e; outline-offset:2px; }
+@media (max-width:360px) {
+  .live-field-task-search:has(>button) > .field-search { flex-basis:100%; }
+}

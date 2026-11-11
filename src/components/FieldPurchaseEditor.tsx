@@ -125,8 +125,6 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
         <label>实际单价（日元）<div className="field-price"><span>¥</span><input inputMode="numeric" data-field-price
           placeholder="可留空" value={price} onChange={event => change({ price: event.target.value })} /></div></label>
       </div>
-      <label className="field-reason">现场记录<textarea data-field-note value={note} maxLength={2000}
-        onChange={event => change({ note: event.target.value })} rows={2} /></label>
       {count === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
         onChange={event => change({ cancelled: event.target.checked })} />取消这项购买</label>}
     </fieldset>
@@ -189,22 +187,26 @@ export function FieldTaskAssignment({ state, members, busy, onSave }: {
   state: FieldTaskState;
   members: readonly { id: string; name: string }[];
   busy: boolean;
-  onSave: (command: Extract<FieldOperation, { type: 'handoff' }>) => void;
+  onSave: (command: Extract<FieldOperation, { type: 'assign' }>) => void;
 }) {
-  const [assignee, setAssignee] = useState('');
-  const targets = members.filter(member => member.id !== state.assignedTo);
-  const transfer = (assigneeId: string | null) => onSave({ type: 'handoff', taskId: state.taskId, version: state.version, assigneeId });
+  const initial = state.assigneeIds ?? [];
+  const [assignees, setAssignees] = useState(() => new Set(initial));
+  const changed = assignees.size !== initial.length || initial.some(id => !assignees.has(id));
   return <details className="live-field-detail-defer live-field-assignment">
-    <summary>释放或转交任务</summary>
+    <summary>指派任务{initial.length > 0 && ` · ${initial.length} 人`}</summary>
     <div className="live-field-form">
-      <button type="button" className="secondary" onClick={() => transfer(null)} disabled={busy}>释放到待领取</button>
-      {targets.length > 0 && <>
-        <label>接手成员<select value={assignee} onChange={event => setAssignee(event.target.value)} disabled={busy}>
-          <option value="">选择成员</option>{targets.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-        </select></label>
-        <button type="button" className="secondary" disabled={busy || !targets.some(member => member.id === assignee)}
-          onClick={() => transfer(assignee)}>转交任务</button>
-      </>}
+      {members.map(member => <label className="live-field-inline" key={member.id}>
+        <input type="checkbox" checked={assignees.has(member.id)} disabled={busy}
+          onChange={event => {
+            const next = new Set(assignees);
+            if (event.target.checked) next.add(member.id);
+            else next.delete(member.id);
+            setAssignees(next);
+          }} />{member.name}
+      </label>)}
+      {members.length === 0 && <p className="field-notice">暂时没有可选的当天成员。</p>}
+      <button type="button" className="secondary" disabled={busy || !changed} onClick={() =>
+        onSave({ type: 'assign', taskId: state.taskId, version: state.version, assigneeIds: [...assignees].sort() })}>保存指派</button>
     </div>
   </details>;
 }
