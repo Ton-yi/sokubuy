@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
+import { fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
 
 const normal = { layoutHeight: 812, height: 812, offsetTop: 0, scale: 1, editing: false };
 
@@ -22,6 +22,22 @@ test('browser pinch zoom retains visual viewport pan without requiring an editor
   assert.deepEqual(fieldViewportBounds({ ...normal, height: 406, offsetTop: 200, scale: 2 }), { height: 406, top: 200 });
   assert.deepEqual(fieldViewportBounds({ ...normal, height: 406, offsetTop: -30, scale: 2 }), { height: 406, top: 0 });
   assert.deepEqual(fieldViewportBounds({ ...normal, height: 406, offsetTop: 800, scale: 2 }), { height: 406, top: 406 });
+});
+
+test('keyboard visibility requires an editable focus and a substantial height-only reduction', () => {
+  const focused = { ...normal, layoutWidth: 375, width: 375, editing: true };
+  assert.equal(fieldKeyboardVisible({ ...focused, height: 480 }), true);
+  assert.equal(fieldKeyboardVisible({ ...focused, height: 480, editing: false }), false);
+  assert.equal(fieldKeyboardVisible(focused), false);
+  assert.equal(fieldKeyboardVisible({ ...focused, height: 770 }), false);
+});
+
+test('keyboard visibility ignores plain zoom and rotation but still detects a keyboard while zoomed', () => {
+  const focused = { ...normal, layoutWidth: 375, width: 375, editing: true };
+  assert.equal(fieldKeyboardVisible({ ...focused, height: 406, width: 187.5, scale: 2 }), false);
+  assert.equal(fieldKeyboardVisible({ ...focused, layoutHeight: 375, layoutWidth: 812, height: 375, width: 812 }), false);
+  assert.equal(fieldKeyboardVisible({ ...focused, height: 375, width: 812 }), false);
+  assert.equal(fieldKeyboardVisible({ ...focused, height: 240, width: 187.5, scale: 2 }), true);
 });
 
 function lockFixture() {

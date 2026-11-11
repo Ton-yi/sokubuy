@@ -7,7 +7,7 @@ import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
-import { moveFieldChromeSwipe, moveFieldChromeWheel, startFieldChromeSwipe, type FieldChromeSwipe } from '../lib/field-chrome.ts';
+import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chrome.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
@@ -77,11 +77,6 @@ const emptyTasks: CloudDemandTask[] = [];
 const emptyStates: FieldTaskState[] = [];
 
 const fieldEditableTarget = 'input, textarea, select, [contenteditable]';
-function chromeSwipeExcluded(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest(
-    `${fieldEditableTarget}, .field-map-viewport, .field-deferral-picker, .live-field-task__rail`,
-  ));
-}
 
 function landscape() {
   const orientation = screen.orientation?.type;
@@ -189,15 +184,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
   const [activeBooth, setActiveBooth] = useState<{ mapId: string; code: string }>();
   const viewportBounds = useFieldViewport(!accessLost);
+  const chatKeyboardVisible = tab === 'chat' && Boolean(viewportBounds?.keyboardVisible);
   const [chromeHidden, setChromeHidden] = useState(false);
-  const chromeTouch = useRef<{ id: number; swipe: FieldChromeSwipe }>(undefined);
-  const chromeWheel = useRef({ at: 0, distance: 0 });
+  const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
   const opener = useRef<HTMLElement | SVGElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const mainViewport = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (tab === 'chat' && mainViewport.current) mainViewport.current.scrollTop = 0;
-  }, [tab]);
+    const main = mainViewport.current;
+    if (tab === 'chat' && main) main.scrollTop = 0;
+    chromeScroll.current = { top: main?.scrollTop ?? 0, distance: 0 };
+    setChromeHidden(false);
+  }, [tab, deferred]);
   const mapViewport = useRef<HTMLDivElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
@@ -789,32 +787,23 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </header>;
 
   return <div className="field-page live-field-page" ref={root} data-panel={tab}
+    data-chat-keyboard={chatKeyboardVisible || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
-    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={tab === 'tasks' || tab === 'chat' ? false : chromeHidden}>
+    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={tab !== 'chat' && chromeHidden}>
       {tab !== 'tasks' && topbar}
       <main className="field-main" ref={mainViewport} data-panel={tab}
-        onTouchStartCapture={event => {
-          if (tab === 'tasks' || tab === 'chat') { chromeTouch.current = undefined; return; }
-          const touch = event.touches[0];
-          chromeTouch.current = event.touches.length === 1 && !chromeSwipeExcluded(event.target) && !document.activeElement?.matches(fieldEditableTarget)
-            ? { id: touch.identifier, swipe: startFieldChromeSwipe(touch.clientX, touch.clientY) } : undefined;
-        }} onTouchMoveCapture={event => {
-          const active = chromeTouch.current;
-          const touch = event.touches[0];
-          if (!active || event.touches.length !== 1 || touch.identifier !== active.id) { chromeTouch.current = undefined; return; }
-          const next = moveFieldChromeSwipe(active.swipe, touch.clientX, touch.clientY);
-          if (next !== undefined) setChromeHidden(next);
-        }} onTouchEndCapture={() => { chromeTouch.current = undefined; }} onTouchCancelCapture={() => { chromeTouch.current = undefined; }}
-        onWheelCapture={event => {
-          if (tab === 'tasks' || tab === 'chat') return;
-          if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || chromeSwipeExcluded(event.target) || document.activeElement?.matches(fieldEditableTarget)) return;
-          const wheel = chromeWheel.current;
-          const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1);
-          const next = moveFieldChromeWheel(wheel, delta, event.timeStamp);
-          if (next !== undefined) setChromeHidden(next);
+        onScroll={event => {
+          const main = event.currentTarget;
+          if (tab === 'chat' || event.target !== main) return;
+          const hidden = moveFieldChromeScroll(chromeScroll.current, main.scrollTop, main.scrollHeight - main.clientHeight);
+          if (hidden !== undefined && !document.activeElement?.matches(fieldEditableTarget)) setChromeHidden(hidden);
         }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
         {tab === 'tasks' && topbar}
+        {tab === 'tasks' && <div className="live-field-floating-search" onFocusCapture={() => setChromeHidden(false)}>
+          <FieldTaskSearch query={query} status={taskPurchaseFilter} onQuery={setQuery} onStatus={setPurchaseFilter}
+            mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => setAssignedToMe(value => !value) }} />
+        </div>}
         {tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
           onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>}
@@ -870,8 +859,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             {online && recoveryRows.some(([, item]) => item.pending) && <button type="button" className="text-button"
               disabled={Boolean(purchaseQueue.syncingTaskId)} onClick={purchaseQueue.retry}>重试待同步记录</button>}
           </details>}
-          <FieldTaskSearch query={query} status={taskPurchaseFilter} onQuery={setQuery} onStatus={setPurchaseFilter}
-            mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => setAssignedToMe(value => !value) }} />
           {commentSearchError}
           {selected && <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
             {!inDeferred && eventDays && eventDays.length > 1 && <button type="button" className="secondary"
@@ -935,7 +922,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      <nav className="field-bottom-nav live-field-nav" aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
+      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible} aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
           trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}

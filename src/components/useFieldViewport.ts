@@ -1,5 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
-import { fieldViewportBounds, lockFieldDocument, type FieldViewportBounds } from '../lib/field-viewport.ts';
+import { fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument, type FieldViewportBounds } from '../lib/field-viewport.ts';
+
+export type FieldViewportState = FieldViewportBounds & { keyboardVisible: boolean };
 
 function editingField() {
   const active = document.activeElement;
@@ -10,8 +12,8 @@ function editingField() {
     !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(active.type);
 }
 
-export function useFieldViewport(active: boolean): FieldViewportBounds | undefined {
-  const [bounds, setBounds] = useState<FieldViewportBounds>();
+export function useFieldViewport(active: boolean): FieldViewportState | undefined {
+  const [bounds, setBounds] = useState<FieldViewportState>();
   useLayoutEffect(() => {
     if (!active) { setBounds(undefined); return; }
     const unlock = lockFieldDocument(document, window);
@@ -20,14 +22,19 @@ export function useFieldViewport(active: boolean): FieldViewportBounds | undefin
     const update = () => {
       frame = undefined;
       const layoutHeight = Math.max(document.documentElement.clientHeight, window.innerHeight);
-      const next = fieldViewportBounds({
+      const layoutWidth = Math.max(document.documentElement.clientWidth, window.innerWidth);
+      const metrics = {
         layoutHeight,
         height: viewport?.height ?? layoutHeight,
         offsetTop: viewport?.offsetTop ?? 0,
         scale: viewport?.scale ?? 1,
         editing: editingField(),
-      });
-      setBounds(previous => previous?.height === next.height && previous.top === next.top ? previous : next);
+      };
+      const next = {
+        ...fieldViewportBounds(metrics),
+        keyboardVisible: fieldKeyboardVisible({ ...metrics, layoutWidth, width: viewport?.width ?? layoutWidth }),
+      };
+      setBounds(previous => previous?.height === next.height && previous.top === next.top && previous.keyboardVisible === next.keyboardVisible ? previous : next);
     };
     const schedule = () => { frame ??= window.requestAnimationFrame(update); };
     update();

@@ -8,6 +8,20 @@ export type FieldViewportMetrics = {
   editing: boolean;
 };
 
+export type FieldKeyboardMetrics = Pick<FieldViewportMetrics, 'layoutHeight' | 'height' | 'scale' | 'editing'> & {
+  layoutWidth: number;
+  width: number;
+};
+
+/** A keyboard reduces visible height without changing the layout's width.
+ * Normalize browser zoom and reject mismatched geometry during rotation. */
+export function fieldKeyboardVisible(metrics: FieldKeyboardMetrics): boolean {
+  const { layoutHeight, layoutWidth, height, width, scale, editing } = metrics;
+  if (!editing || ![layoutHeight, layoutWidth, height, width, scale].every(value => Number.isFinite(value) && value > 0)) return false;
+  if (Math.abs(layoutWidth - width * scale) > Math.max(2, layoutWidth * .02)) return false;
+  return layoutHeight - height * scale >= Math.max(96, layoutHeight * .15);
+}
+
 /** Keep ordinary scrolling out of the fixed shell's position. Only a keyboard
  * or browser zoom may pan its visible viewport inside the layout viewport. */
 export function fieldViewportBounds(metrics: FieldViewportMetrics): FieldViewportBounds {
