@@ -17,7 +17,8 @@ import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
-import MapManagement from './MapManagement.tsx';
+import MapManagement, { type MapManagementProps } from './MapManagement.tsx';
+import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 import type { ActivityDayContext } from './ActivityCalendar.tsx';
 import TemplateVenuePicker, { readLegacyTemplateDirectory, type TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-draft-workbench.css';
@@ -1005,9 +1006,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     </MapWorkspaceShell>
   </div>, document.body);
 
+  const venueChatEditor: MapManagementProps['venueChatEditor'] = eventId && eventName && activityDay && capabilities?.canEditActivity ? {
+    dayLabel: `${eventName} · 第${activityDayContext?.number ?? 1}天 · ${activityDay}`,
+    venueIds: new Set([
+      ...activeConfigurations.map(row => row.venue.id),
+      ...activityMaps.flatMap(map => map.event_day === activityDay && map.hall?.venue ? [map.hall.venue.id] : []),
+    ]),
+    render: (venueId, disabled, onBusyChange) => <FieldChatRoomEditor client={client} scope={{ teamId, eventId, userId }}
+      eventDay={activityDay} venueId={venueId} disabled={disabled} onBusyChange={onBusyChange} />,
+  } : undefined;
+
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
       <MapManagement teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []} activityTemplates={activityTemplates}
+        venueChatEditor={venueChatEditor}
         loading={catalogLoading || capabilitiesLoading || activityLoading} busy={Boolean(entryDisabled || locked)} error={error || loadWarning}
         canEdit={capabilities?.canEditTemplates ?? false} canEditActivity={capabilities?.canEditActivity ?? false}
         activityOnly={Boolean(activityView || (!capabilities?.canReadTemplates && capabilities?.canReadActivity))}

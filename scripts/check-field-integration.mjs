@@ -99,6 +99,14 @@ try {
     await verify(file);
   }
 
+  stage = 'field chat room settings migration';
+  const roomSettingsMigrations = names.filter(name => name.endsWith('_stallrun_field_chat_room_settings.sql'));
+  assert.equal(roomSettingsMigrations.length, 1, 'Expected one room settings migration.');
+  const roomSettings = await read('supabase/migrations/' + roomSettingsMigrations[0]);
+  assert.equal(roomSettings, await read('database/field-chat-room-settings.sql'));
+  await db.exec(roomSettings);
+  await verify('verify-field-chat-room-settings.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');

@@ -7,6 +7,8 @@ export type FieldChatRoom = {
   eventDay: string | null;
   venueId: string | null;
   label: string;
+  customName: string | null;
+  defaultLabel: string;
 };
 export type FieldChatMember = { userId: string; displayName: string };
 export type FieldChatMainGrant = FieldChatMember & { granted: boolean };
@@ -47,14 +49,19 @@ const imageExt: Readonly<Record<string, string>> = {
 };
 const maxImageBytes = 8 * 1024 * 1024;
 export const fieldChatImageTypes = Object.keys(imageExt).join(',');
+export const fieldChatRoomNameMax = 80;
 
 export class FieldChatError extends Error {
   readonly denied: boolean;
   readonly rejected: boolean;
-  constructor(message: string, { denied = false, rejected = false }: { denied?: boolean; rejected?: boolean } = {}) {
+  readonly conflict: boolean;
+  constructor(message: string, { denied = false, rejected = false, conflict = false }: {
+    denied?: boolean; rejected?: boolean; conflict?: boolean;
+  } = {}) {
     super(message);
     this.denied = denied;
     this.rejected = rejected;
+    this.conflict = conflict;
   }
 }
 
@@ -208,15 +215,21 @@ async function chatRoomRpc(
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await getBearer(client, scope, signal);
   if (error?.code === '42501') throw new FieldChatError('当前账号无法执行此聊天室操作。', { denied: true });
+  if (error?.code === '40001') throw new FieldChatError('其他设备已修改聊天室名称，请读取最新名称。', { conflict: true });
+  if (error?.code === '22023' && name === 'set_field_chat_room_name') throw new FieldChatError('请填写有效的聊天室名称。', { rejected: true });
   if (error?.code === '22023') throw new FieldChatError('请检查活动日期、成员或场馆。', { rejected: true });
   if (error) throw new FieldChatError('聊天室暂时无法同步，请重试。');
   return data;
 }
 
-function isRoom(value: unknown): value is FieldChatRoom {
+type RoomResponse = Omit<FieldChatRoom, 'customName' | 'defaultLabel'> & Partial<Pick<FieldChatRoom, 'customName' | 'defaultLabel'>>;
+
+function isRoom(value: unknown): value is RoomResponse {
   if (!value || typeof value !== 'object') return false;
-  const r = value as FieldChatRoom;
+  const r = value as RoomResponse;
   return typeof r.id === 'string' && id.test(r.id) && typeof r.label === 'string' &&
+    (r.customName == null || typeof r.customName === 'string') &&
+    (r.defaultLabel === undefined || typeof r.defaultLabel === 'string') &&
     (r.eventDay === null || typeof r.eventDay === 'string') &&
     (r.kind === 'venue' ? typeof r.venueId === 'string' && id.test(r.venueId) && r.eventDay !== null
       : r.venueId === null && (r.kind === 'day' || (r.kind === 'main' && r.eventDay === null)));
@@ -242,7 +255,25 @@ export async function loadFieldChatRooms(client: SupabaseClient, scope: FieldCha
   if (typeof canManage !== 'boolean' || !Array.isArray(rooms) || !rooms.every(isRoom) ||
     !rooms.every(room => room.kind === 'main' || room.eventDay === eventDay) ||
     !Array.isArray(venueOptions) || !venueOptions.every(isVenue)) throw new FieldChatError('无法核对聊天室。');
-  return { rooms, venueOptions, canManage };
+  return { rooms: rooms.map(room => ({ ...room, customName: room.customName ?? null, defaultLabel: room.defaultLabel ?? room.label })),
+    venueOptions, canManage };
+}
+
+export async function setFieldChatRoomName(
+  client: SupabaseClient, scope: FieldChatScope, room: FieldChatRoom, name: string, signal?: AbortSignal,
+): Promise<FieldChatRoom> {
+  const nextName = name.trim() || null;
+  if (nextName && [...nextName].length > fieldChatRoomNameMax) {
+    throw new FieldChatError(`聊天室名称最多 ${fieldChatRoomNameMax} 个字符。`, { rejected: true });
+  }
+  const data = await chatRoomRpc(client, { ...scope, roomId: room.id }, 'set_field_chat_room_name', {
+    p_room_id: room.id, p_name: nextName, p_expected_name: room.customName, p_expected_user_id: scope.userId,
+  }, signal);
+  if (!isRoom(data) || data.id !== room.id || data.kind !== room.kind || data.eventDay !== room.eventDay ||
+    data.venueId !== room.venueId || data.customName !== nextName || data.defaultLabel === undefined) {
+    throw new FieldChatError('暂时无法核对名称是否已保存，请重试。');
+  }
+  return { ...data, customName: data.customName, defaultLabel: data.defaultLabel };
 }
 
 export async function loadFieldChatRoomMembers(client: SupabaseClient, scope: FieldChatScope, signal?: AbortSignal) {

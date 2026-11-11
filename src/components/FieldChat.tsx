@@ -5,8 +5,9 @@ import { operationId } from '../lib/id.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
   loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
-  type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatScope, type FieldChatSend,
+  type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
+import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 import './field-chat.css';
 
 type SharedTask = { id: string; label: string };
@@ -109,13 +110,17 @@ function RoomSelection(props: ChatDayProps) {
   const [managementError, setManagementError] = useState('');
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [managerPanel, setManagerPanel] = useState<'venue' | 'main'>();
+  const [managerPanel, setManagerPanel] = useState<'venue' | 'main' | 'edit'>();
+  const [editorBusy, setEditorBusy] = useState(false);
   const [venueId, setVenueId] = useState('');
   const [grants, setGrants] = useState<FieldChatMainGrant[]>();
   const controller = useRef<AbortController>(null);
+  const catalogVersion = useRef(0);
   const refresh = useRef<() => void>(() => {});
   const handledRequest = useRef<string>(undefined);
   const room = catalog?.rooms.find(item => item.id === roomId) ?? catalog?.rooms.find(item => item.kind === 'day');
+  const editRoom = room && room.kind !== 'main' ? room : undefined;
+  const managementBlocked = busy || editorBusy;
   const newVenues = catalog?.venueOptions.filter(venue => !catalog.rooms.some(item => item.venueId === venue.id)) ?? [];
   const availableRoomIds = catalog?.rooms.map(item => item.id).sort().join(',') ?? '';
   const selectedRoomId = useRef(room?.id);
@@ -151,11 +156,12 @@ function RoomSelection(props: ChatDayProps) {
     async function load() {
       if (loading || session.signal.aborted) return;
       loading = true;
+      const version = catalogVersion.current;
       try {
         const next = await loadFieldChatRooms(client, scope, eventDay, session.signal);
-        if (!session.signal.aborted) { setCatalog(next); setError(''); }
+        if (!session.signal.aborted && version === catalogVersion.current) { setCatalog(next); setError(''); }
       } catch (cause) {
-        if (session.signal.aborted) return;
+        if (session.signal.aborted || version !== catalogVersion.current) return;
         if (cause instanceof FieldChatError && cause.denied) setCatalog(undefined);
         setError(cause instanceof Error ? cause.message : '暂时无法读取聊天室。');
       } finally { loading = false; }
@@ -227,7 +233,7 @@ function RoomSelection(props: ChatDayProps) {
   }, [client, scope, teamId, eventId, availableRoomIds, hasMentionHandler, notifyMention]);
 
   async function manage(operation: (signal?: AbortSignal) => Promise<void>) {
-    if (busy) return;
+    if (managementBlocked) return;
     setBusy(true);
     setManagementError('');
     const signal = controller.current?.signal;
@@ -239,7 +245,7 @@ function RoomSelection(props: ChatDayProps) {
     }
   }
 
-  function openPanel(panel: 'venue' | 'main') {
+  function openPanel(panel: 'venue' | 'main' | 'edit') {
     setManagementError('');
     setManagerPanel(current => current === panel ? undefined : panel);
     if (panel === 'main' && managerPanel !== 'main') {
@@ -247,38 +253,52 @@ function RoomSelection(props: ChatDayProps) {
     }
   }
 
+  function updateRoom(next: FieldChatRoom) {
+    catalogVersion.current++;
+    setCatalog(previous => previous && { ...previous, rooms: previous.rooms.map(item => item.id === next.id ? next : item) });
+  }
+
   const roomControls = <div className="field-chat-room-controls">
-    <select aria-label="聊天室" value={room?.id ?? ''} disabled={sending || busy} onChange={event => setRoomId(event.target.value)}>
+    <select aria-label="聊天室" value={room?.id ?? ''} disabled={sending || managementBlocked} onChange={event => {
+      setRoomId(event.target.value);
+      if (managerPanel === 'edit') setManagerPanel(undefined);
+    }}>
       {catalog?.rooms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
     </select>
     {catalog?.canManage && <div className="field-chat-room-actions">
-      {newVenues.length > 0 && <button className="text-button" type="button" disabled={busy} aria-expanded={managerPanel === 'venue'}
+      {editRoom && <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'edit'}
+        onClick={() => openPanel('edit')}>{editRoom.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室'}</button>}
+      {newVenues.length > 0 && <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'venue'}
         onClick={() => openPanel('venue')}>新增场馆聊天室</button>}
-      <button className="text-button" type="button" disabled={busy} aria-expanded={managerPanel === 'main'}
+      <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'main'}
         onClick={() => openPanel('main')}>主聊天室权限</button>
     </div>}
+    {catalog?.canManage && managerPanel === 'edit' && editRoom && <FieldChatRoomEditor
+      client={client} scope={scope} eventDay={eventDay} venueId={editRoom.venueId ?? undefined}
+      catalog={catalog} disabled={busy || sending} onBusyChange={setEditorBusy} onChange={updateRoom} />}
     {catalog?.canManage && managerPanel === 'venue' && eventDay && <form className="field-chat-room-actions" onSubmit={event => {
       event.preventDefault();
       if (!venueId) return;
       void manage(async signal => {
         const nextRoom = await createFieldChatVenueRoom(client, scope, eventDay, venueId, signal);
         const nextCatalog = await loadFieldChatRooms(client, scope, eventDay, signal);
+        catalogVersion.current++;
         setCatalog(nextCatalog);
         setRoomId(nextRoom);
         setVenueId('');
         setManagerPanel(undefined);
       });
     }}>
-      <select aria-label="选择场馆" value={venueId} disabled={busy} onChange={event => setVenueId(event.target.value)}>
+      <select aria-label="选择场馆" value={venueId} disabled={managementBlocked} onChange={event => setVenueId(event.target.value)}>
         <option value="">选择场馆</option>
         {newVenues.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
       </select>
-      <button type="submit" className="text-button" disabled={busy || !venueId}>建立聊天室</button>
+      <button type="submit" className="text-button" disabled={managementBlocked || !venueId}>建立聊天室</button>
     </form>}
     {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label="按日加入成员的主聊天室权限">
       {grants?.length === 0 && <p>目前没有按日加入的成员。</p>}
       {grants?.map(member => <label key={member.userId}>
-        <input type="checkbox" checked={member.granted} disabled={busy} onChange={event => {
+        <input type="checkbox" checked={member.granted} disabled={managementBlocked} onChange={event => {
           const granted = event.target.checked;
           void manage(async signal => { setGrants(await setFieldChatMainGrant(client, scope, member.userId, granted, signal)); });
         }} />
