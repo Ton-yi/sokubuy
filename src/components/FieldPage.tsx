@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { liveQuery } from 'dexie';
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, ClipboardList, CloudOff, ListChecks, Map as MapIcon, MapPin, Minus, Plus, Search, X } from 'lucide-react';
 import { DEMO_ACTORS } from '../data/demo.ts';
@@ -47,8 +47,12 @@ const noSharedRows: readonly CloudDemandTask[] = [];
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
-function Sheet({ title, close, restoreTo, children }: { title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode }) {
+export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus }: {
+  title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
+  label?: string; initialFocus?: string;
+}) {
   const panel = useRef<HTMLElement>(null);
+  const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
   const dismissSwipe = useSwipe({
@@ -61,11 +65,13 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
     const previous = restoreTo ?? document.activeElement;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    panel.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    if (!panel.current?.contains(document.activeElement)) {
+      (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
+    }
     function keydown(event: KeyboardEvent) {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
       if (event.key !== 'Tab') return;
-      const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href],summary,[tabindex="0"]') ?? [])].filter(item => item.getClientRects().length);
+      const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]') ?? [])].filter(item => item.getClientRects().length);
       const first = controls[0], last = controls.at(-1);
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -76,12 +82,12 @@ function Sheet({ title, close, restoreTo, children }: { title: string; close: ()
       document.removeEventListener('keydown', keydown);
       if ((previous instanceof HTMLElement || previous instanceof SVGElement) && previous.isConnected) previous.focus({ preventScroll: true });
     };
-  }, []);
+  }, [initialFocus, restoreTo]);
   return <div className="field-backdrop" onClick={close}>
-    <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby="field-sheet-title" onClick={event => event.stopPropagation()}>
+    <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={event => event.stopPropagation()}>
       <div className="field-sheet-grip" {...dismissSwipe}>
         <div className="field-sheet-handle" />
-        <header><div><small>摊位详情 · 下滑收起</small><h2 id="field-sheet-title">{title}</h2></div><button data-no-swipe className="field-icon-button" onClick={close} aria-label="关闭摊位详情"><X size={21} /></button></header>
+        <header><div><small>{label} · 下滑收起</small><h2 id={titleId}>{title}</h2></div><button data-no-swipe className="field-icon-button" onClick={close} aria-label={'关闭' + label}><X size={21} /></button></header>
       </div>
       {children}
     </section>
@@ -374,7 +380,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
       <nav className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
       <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
-    {boothCode !== null && <Sheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
+    {boothCode !== null && <FieldSheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
       {sharedRequests && <section className="field-shared-booth" aria-label="此摊位的共享购买需求">
         <h3>共享购买需求{sharedRequests.status === 'ready' ? ` · ${selectedSharedRows.length} 项` : ''}<small>只读</small></h3>
         {sharedRequests.status === 'ready' ? selectedSharedRows.length ? <SharedDemandTasks rows={selectedSharedRows} /> : <p>这个摊位暂无共享购买需求。</p>
@@ -425,6 +431,6 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
         </button>
         {error && <p className="field-error" role="alert">{error}</p>}
       </> : <p>可在工作台导入清单，再回到地图查看。</p>}</div>}
-    </Sheet>}
+    </FieldSheet>}
   </div>;
 }

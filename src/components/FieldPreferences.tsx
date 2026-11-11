@@ -1,0 +1,287 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import {
+  alignFieldClock,
+  FIELD_ACTION_LABELS,
+  FIELD_BODY_ACTIONS,
+  FIELD_CHECKBOX_ACTIONS,
+  FIELD_REMINDER_MINUTES,
+  FIELD_SHORTCUT_ACTIONS,
+  FIELD_TAB_LABELS,
+  requiredFieldTab,
+  type FieldAction,
+  type FieldGesture,
+  type FieldGestures,
+  type FieldPreferencesValue,
+  type FieldSide,
+  type FieldTaskPreferences,
+  type FieldTimeStep,
+} from '../lib/field-preferences.ts';
+import './field-preferences.css';
+
+const gestureNames = { single: '单击', double: '双击', hold: '长按' } as const;
+const gestures: FieldGesture[] = ['single', 'double', 'hold'];
+const sideLabels = { left: '左侧', right: '右侧' } as const;
+const imageActionLabels = { view: '查看当前图片', switch: '切换品书图与需求图' } as const;
+const thumbnailLabels = { booth: '摊位图', catalog: '品书图', none: '隐藏缩略图' } as const;
+const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
+const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
+const wheelItemHeight = 36;
+const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
+
+function Wheel({ items, index, label, onChange, disabled }: {
+  items: readonly string[];
+  index: number;
+  label: string;
+  onChange: (index: number) => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const viewport = useRef<HTMLDivElement>(null);
+  const scrolledIndex = useRef<number | null>(null);
+  const itemCount = useRef(items.length);
+
+  useLayoutEffect(() => {
+    const scrolled = scrolledIndex.current === index && itemCount.current === items.length;
+    scrolledIndex.current = null;
+    itemCount.current = items.length;
+    if (!scrolled && viewport.current) viewport.current.scrollTop = index * wheelItemHeight;
+  }, [index, items.length]);
+
+  function select(index: number) {
+    if (disabled) return;
+    const next = Math.max(0, Math.min(index, items.length - 1));
+    if (viewport.current) viewport.current.scrollTop = next * wheelItemHeight;
+    onChange(next);
+  }
+
+  return <div className="field-wheel" data-no-swipe>
+    <span className="field-wheel-label">{label}</span>
+    <div
+      ref={viewport}
+      role="listbox"
+      tabIndex={disabled ? -1 : 0}
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      aria-activedescendant={`${id}-${index}`}
+      className="field-wheel-options"
+      onScroll={event => {
+        if (disabled) return;
+        const nearest = Math.max(0, Math.min(items.length - 1, Math.round(event.currentTarget.scrollTop / wheelItemHeight)));
+        if (nearest !== index) {
+          scrolledIndex.current = nearest;
+          onChange(nearest);
+        }
+      }}
+      onKeyDown={event => {
+        let next: number;
+        switch (event.key) {
+          case 'ArrowUp': next = index - 1; break;
+          case 'ArrowDown': next = index + 1; break;
+          case 'Home': next = 0; break;
+          case 'End': next = items.length - 1; break;
+          default: return;
+        }
+        event.preventDefault();
+        select(next);
+      }}
+    >
+      {items.map((text, item) => <div
+        key={text}
+        id={`${id}-${item}`}
+        className="field-wheel-option"
+        role="option"
+        aria-selected={index === item}
+        onClick={() => select(item)}
+      >{text}</div>)}
+    </div>
+  </div>;
+}
+
+export function FieldTimeWheel({ value, step, onChange, disabled }: {
+  value: string;
+  step: FieldTimeStep;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const [hour, minute] = alignFieldClock(value, step).split(':');
+  const minutes = Array.from({ length: 60 / step }, (_, index) => String(index * step).padStart(2, '0'));
+  return <div className="field-time-wheels" role="group" aria-label="滞后时间">
+    <Wheel items={hours} index={Number(hour)} label="小时" onChange={index => onChange(`${hours[index]}:${minute}`)} disabled={disabled} />
+    <Wheel items={minutes} index={Number(minute) / step} label="分钟" onChange={index => onChange(`${hour}:${minutes[index]}`)} disabled={disabled} />
+  </div>;
+}
+
+function Select<Value extends string | number>({ label, value, labels, choices, onChange }: {
+  label: string;
+  value: Value;
+  labels: Record<Value, string>;
+  choices: readonly Value[];
+  onChange: (value: Value) => void;
+}) {
+  return <label className="field-preference-select"><span>{label}</span><select value={value} onChange={event => {
+    const option = choices.find(choice => String(choice) === event.currentTarget.value);
+    if (option !== undefined) onChange(option);
+  }}>
+    {choices.map(choice => <option key={choice} value={choice}>{labels[choice]}</option>)}
+  </select></label>;
+}
+
+function Toggle({ label, checked, disabled, onChange }: {
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return <label className="field-preference-toggle"><input type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.currentTarget.checked)} /><span>{label}</span></label>;
+}
+
+function GestureChoices<Action extends string>({ value, actions, labels, onChange }: {
+  value: FieldGestures<Action>;
+  actions: readonly Action[];
+  labels: Record<Action, string>;
+  onChange: (value: FieldGestures<Action>) => void;
+}) {
+  return <div className="field-preference-choices">
+    {gestures.map(gesture => <Select key={gesture} label={gestureNames[gesture]} value={value[gesture]} choices={actions}
+      labels={labels} onChange={action => onChange({ ...value, [gesture]: action })} />)}
+  </div>;
+}
+
+function PreferenceGroup({ label, children }: { label: string; children: ReactNode }) {
+  return <details className="field-preference-group"><summary>{label}</summary><div>{children}</div></details>;
+}
+
+function TaskSettings({ value, onChange, deferralEnabled }: {
+  value: FieldTaskPreferences;
+  onChange: (value: FieldTaskPreferences) => void;
+  deferralEnabled: boolean;
+}) {
+  function update(partial: Partial<FieldTaskPreferences>) { onChange({ ...value, ...partial }); }
+
+  function changeSwipe(side: FieldSide, mode: FieldTaskPreferences['swipe'][FieldSide]['mode']) {
+    const other = side === 'left' ? 'right' : 'left';
+    const swipe = { ...value.swipe, [side]: { ...value.swipe[side], mode } };
+    if (mode === 'defer' && swipe[other].mode === 'defer') swipe[other] = { ...swipe[other], mode: 'icons' };
+    update({ swipe });
+  }
+
+  function chooseShortcut(side: FieldSide, action: FieldAction, enabled: boolean) {
+    const current = value.swipe[side];
+    if (enabled && current.actions.length >= 3) return;
+    const actions = enabled ? [...current.actions, action] : current.actions.filter(entry => entry !== action);
+    update({ swipe: { ...value.swipe, [side]: { ...current, actions } } });
+  }
+
+  return <>
+    <PreferenceGroup label="缩略图与勾选框">
+      <Select label="缩略图" value={value.thumbnail} choices={['booth', 'catalog', 'none']} labels={thumbnailLabels} onChange={thumbnail => update({ thumbnail })} />
+      <Select label="缩略图位置" value={value.imageSide} choices={['left', 'right']} labels={sideLabels} onChange={imageSide => update({ imageSide })} />
+      <Select label="勾选框位置" value={value.checkSide} choices={['left', 'right']} labels={sideLabels} onChange={checkSide => update({ checkSide })} />
+      <Select label="单击图片" value={value.image.single} choices={['view', 'switch']} labels={imageActionLabels} onChange={single => update({ image: { ...value.image, single } })} />
+      <Select label="双击图片" value={value.image.double} choices={['view', 'switch']} labels={imageActionLabels} onChange={double => update({ image: { ...value.image, double } })} />
+    </PreferenceGroup>
+    <PreferenceGroup label="勾选框操作">
+      <GestureChoices value={value.checkbox} actions={FIELD_CHECKBOX_ACTIONS} labels={FIELD_ACTION_LABELS} onChange={checkbox => update({ checkbox })} />
+    </PreferenceGroup>
+    <PreferenceGroup label="任务主体操作">
+      <GestureChoices value={value.body} actions={FIELD_BODY_ACTIONS} labels={FIELD_ACTION_LABELS} onChange={body => update({ body })} />
+    </PreferenceGroup>
+    {(['left', 'right'] as const).map(side => {
+      const swipe = value.swipe[side];
+      const modeChoices = deferralEnabled || swipe.mode === 'defer' ? ['icons', 'defer', 'none'] as const : ['icons', 'none'] as const;
+      return <PreferenceGroup key={side} label={side === 'left' ? '左滑操作' : '右滑操作'}>
+        <Select label="滑动后显示" value={swipe.mode} choices={modeChoices} labels={swipeLabels} onChange={mode => changeSwipe(side, mode)} />
+        {swipe.mode === 'icons' && <div className="field-preference-shortcuts">
+          <p>按选取顺序显示，最多 3 个</p>
+          {FIELD_SHORTCUT_ACTIONS.map(action => {
+            const order = swipe.actions.indexOf(action);
+            return <Toggle key={action} label={order < 0 ? FIELD_ACTION_LABELS[action] : `${order + 1}. ${FIELD_ACTION_LABELS[action]}`}
+              checked={order >= 0} disabled={order < 0 && swipe.actions.length >= 3} onChange={enabled => chooseShortcut(side, action, enabled)} />;
+          })}
+        </div>}
+        {swipe.mode === 'defer' && <p className="field-preference-hint">{deferralEnabled ? '提醒和购买勾选框可在「滞后设置」中调整。' : '启用滞后后，此滑动方向将显示时间轮。'}</p>}
+      </PreferenceGroup>;
+    })}
+  </>;
+}
+
+export default function FieldPreferences({ value, onChange }: {
+  value: FieldPreferencesValue;
+  onChange: (value: FieldPreferencesValue) => void;
+}) {
+  const [list, setList] = useState<'normal' | 'deferred'>('normal');
+  const { deferral } = value;
+  const visibleTabs = value.nav.filter(row => row.visible).map(row => row.tab);
+
+  function update(partial: Partial<FieldPreferencesValue>) { onChange({ ...value, ...partial }); }
+  function updateDeferral(partial: Partial<FieldPreferencesValue['deferral']>) { update({ deferral: { ...deferral, ...partial } }); }
+
+  function moveNav(index: number, direction: -1 | 1) {
+    const nav = [...value.nav];
+    const target = index + direction;
+    if (target < 0 || target >= nav.length) return;
+    [nav[index], nav[target]] = [nav[target], nav[index]];
+    update({ nav });
+  }
+
+  return <div className="field-preferences">
+    <PreferenceGroup label="底部菜单">
+      <ol className="field-preference-nav">
+        {value.nav.map(({ tab, visible }, index) => <li key={tab}>
+          <Toggle label={FIELD_TAB_LABELS[tab]} checked={visible} disabled={requiredFieldTab(tab)} onChange={checked => update({
+            nav: value.nav.map(row => row.tab === tab ? { ...row, visible: checked } : row),
+            deferral: !checked && deferral.trigger.tab === tab ? { ...deferral, trigger: { ...deferral.trigger, tab: 'tasks' } } : deferral,
+          })} />
+          <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[tab]}上移`} disabled={index === 0} onClick={() => moveNav(index, -1)}><ArrowUp size={18} /></button>
+          <button type="button" className="field-icon-button" aria-label={`${FIELD_TAB_LABELS[tab]}下移`} disabled={index === value.nav.length - 1} onClick={() => moveNav(index, 1)}><ArrowDown size={18} /></button>
+        </li>)}
+      </ol>
+    </PreferenceGroup>
+    <PreferenceGroup label="设备操作">
+      <Toggle label="旋转设备时切换地图和待办" checked={value.rotate} onChange={rotate => update({ rotate })} />
+      <Toggle label="启用摇动设备" checked={value.shake} onChange={shake => update({ shake })} />
+      <p className="field-preference-hint">摇动快捷操作待设置。</p>
+    </PreferenceGroup>
+    <PreferenceGroup label="任务操作">
+      <div className="field-preference-list-switch" aria-label="任务列表">
+        <button type="button" aria-pressed={list === 'normal'} onClick={() => setList('normal')}>待办</button>
+        <button type="button" aria-pressed={list === 'deferred'} onClick={() => setList('deferred')}>滞后</button>
+      </div>
+      <TaskSettings key={list} value={value[list]} deferralEnabled={deferral.enabled} onChange={task => update({ [list]: task })} />
+    </PreferenceGroup>
+    <PreferenceGroup label="滞后设置">
+      <Toggle label="启用滞后" checked={deferral.enabled} onChange={enabled => updateDeferral({ enabled })} />
+      {deferral.enabled && <>
+        <Select label="打开与退出滞后列表的按钮" value={deferral.trigger.tab} choices={visibleTabs} labels={FIELD_TAB_LABELS}
+          onChange={tab => updateDeferral({ trigger: { ...deferral.trigger, tab } })} />
+        <Select label="打开与退出方式" value={deferral.trigger.gesture} choices={['hold', 'double']} labels={gestureNames}
+          onChange={gesture => updateDeferral({ trigger: { ...deferral.trigger, gesture } })} />
+        <Select label="时间刻度" value={deferral.timeStep} choices={[5, 10, 15]} labels={timeStepLabels}
+          onChange={timeStep => updateDeferral({ timeStep, defaultTime: alignFieldClock(deferral.defaultTime, timeStep) })} />
+        <div className="field-preference-wheel-group">
+          <span>默认时间</span>
+          <FieldTimeWheel value={deferral.defaultTime} step={deferral.timeStep} onChange={defaultTime => updateDeferral({ defaultTime })} />
+        </div>
+        <div className="field-preference-wheel-group">
+          <Wheel label="提前提醒" items={FIELD_REMINDER_MINUTES.map(minute => minute === 0 ? '准时' : `${minute} 分钟`)}
+            index={FIELD_REMINDER_MINUTES.findIndex(minute => minute === deferral.leadMinutes)}
+            onChange={index => updateDeferral({ leadMinutes: FIELD_REMINDER_MINUTES[index] })} />
+        </div>
+        <label className="field-preference-select"><span>提醒文案</span>
+          <textarea rows={2} maxLength={240} value={deferral.reminderTemplate} onChange={event => updateDeferral({ reminderTemplate: event.currentTarget.value })} />
+        </label>
+        <div className="field-preference-variables" aria-label="插入提醒变量">
+          {([['{booth}', '摊位'], ['{time}', '滞后时间'], ['{lead}', '提前分钟数']] as const).map(([variable, label]) => <button type="button" key={variable}
+            disabled={deferral.reminderTemplate.length + variable.length > 240}
+            onClick={() => updateDeferral({ reminderTemplate: deferral.reminderTemplate + variable })}>{label}</button>)}
+        </div>
+        <Select label="购买勾选框位置" value={deferral.checkSide} choices={['left', 'right']} labels={sideLabels}
+          onChange={checkSide => updateDeferral({ checkSide })} />
+        <PreferenceGroup label="购买勾选框操作">
+          <GestureChoices value={deferral.checkbox} actions={FIELD_CHECKBOX_ACTIONS} labels={FIELD_ACTION_LABELS} onChange={checkbox => updateDeferral({ checkbox })} />
+        </PreferenceGroup>
+      </>}
+    </PreferenceGroup>
+  </div>;
+}

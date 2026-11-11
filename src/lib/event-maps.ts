@@ -14,7 +14,7 @@ export type EventMapRow = {
 
 export type EventBoothRow = { id: string; code: string; geometry: BoothHitArea & { rotation?: number } };
 export type HallRow = { id: string; name: string; venue_id: string };
-export type EventMapLocation = { teamId: string; eventId: string; mapId: string };
+export type EventMapLocation = { teamId: string; eventId: string; mapId: string; taskId?: string; view?: 'deferred' | 'chat' };
 type Background = MapTemplateBackground & { path?: string };
 type PublishMapInput = Omit<EventMapLocation, 'mapId'> & {
   operationId: string;
@@ -27,16 +27,26 @@ export type PublishedMap = { id: string; hall_id: string; booth_count: number; r
 
 const imageBucket = 'stallrun-event-maps';
 const uuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const fieldPattern = new RegExp(`^#field/(${uuidPattern})/(${uuidPattern})/(${uuidPattern})$`, 'i');
+const fieldPattern = new RegExp(`^#field/(${uuidPattern})/(${uuidPattern})/(${uuidPattern})(?:\\?([^#]+))?$`, 'i');
 const uuid = new RegExp(`^${uuidPattern}$`, 'i');
 
 export function eventFieldLocation(hash: string): EventMapLocation | null {
   const match = fieldPattern.exec(hash);
-  return match ? { teamId: match[1].toLowerCase(), eventId: match[2].toLowerCase(), mapId: match[3].toLowerCase() } : null;
+  if (!match) return null;
+  const params = new URLSearchParams(match[4]);
+  if ([...params.keys()].some(key => !['task', 'view'].includes(key) || params.getAll(key).length !== 1)) return null;
+  const task = params.get('task');
+  const view = params.get('view');
+  if ((task !== null && !uuid.test(task)) || (view !== null && view !== 'deferred' && view !== 'chat')) return null;
+  return { teamId: match[1].toLowerCase(), eventId: match[2].toLowerCase(), mapId: match[3].toLowerCase(),
+    ...(task ? { taskId: task.toLowerCase() } : {}), ...(view ? { view } : {}) };
 }
 
-export function eventFieldHash({ teamId, eventId, mapId }: EventMapLocation): string {
-  return `#field/${teamId}/${eventId}/${mapId}`;
+export function eventFieldHash({ teamId, eventId, mapId, taskId, view }: EventMapLocation): string {
+  const params = new URLSearchParams();
+  if (view) params.set('view', view);
+  if (taskId) params.set('task', taskId);
+  return `#field/${teamId}/${eventId}/${mapId}${params.size ? `?${params}` : ''}`;
 }
 
 const mapReadErrors = ['地图暂时无法读取。', '地图清单有变化，请重新读取。'] as const;

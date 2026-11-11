@@ -47,7 +47,7 @@ export default memo(function FieldMapCanvas({ map, zoom, published, background, 
         const polygon = boothHitPolygon(area);
         const label = boothLabelPoint(area);
         const fontSize = published ? Math.min(31, area.width * width / (unit.code.length + 1), area.height * height * .38) : undefined;
-        return <g key={unit.id} className={`field-booth field-booth-${tone(unit.code)}`} role="button" tabIndex={0}
+        return <g key={unit.id} data-field-booth={unit.code} className={`field-booth field-booth-${tone(unit.code)}`} role="button" tabIndex={0}
           aria-label={`${unit.code}，${requestLabel?.(unit.code) ?? `${requestCount(unit.code)} 项需求`}`} onClick={event => clickBooth(event, unit.code)}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(unit.code, event.currentTarget); } }}>
           {polygon ? <polygon points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />

@@ -1,0 +1,109 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { mapRequestBearer } from './map-request-auth.ts';
+
+type PurchaseResult = 'purchased' | 'partial' | 'unavailable' | 'cancelled';
+type ProvisionalResult = 'partial' | 'unavailable' | null;
+type TaskVersion = { taskId: string; version: string };
+
+export type FieldTaskState = TaskVersion & {
+  assignedTo: string | null;
+  executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
+  resultStatus: 'not_recorded' | PurchaseResult;
+  provisional: ProvisionalResult;
+  purchase: null | {
+    id: string;
+    quantity: number;
+    unitPriceMinor: number | null;
+    amountMinor: number | null;
+    note: string;
+    resultStatus: PurchaseResult;
+    recordedBy: string;
+    recordedAt: string;
+  };
+};
+
+export type FieldOperationsSnapshot = {
+  tasks: FieldTaskState[];
+  revision: string;
+  startsAt: string | null;
+  canWrite: boolean;
+  canFinalize: boolean;
+  finalized: boolean;
+  settlementId: string | null;
+  remainingCount: number;
+  pendingPriceCount: number;
+  knownTotalMinor: number | null;
+  totalMinor: number | null;
+};
+
+export type FieldOperation =
+  | { type: 'claim'; items: TaskVersion[] }
+  | ({ type: 'record'; quantity: number; unitPriceMinor: number | null; note: string; resultStatus: PurchaseResult } & TaskVersion)
+  | ({ type: 'mark'; mark: ProvisionalResult } & TaskVersion)
+  | { type: 'add'; boothId: string; itemName: string; quantity: number; unitPriceMinor: number | null; customerName: string; note: string }
+  | { type: 'finalize'; expectedRevision: string };
+
+export type FieldOperationReceipt = {
+  revision: string;
+  taskId?: string;
+  purchaseId?: string;
+  settlementId?: string;
+  totalMinor?: number;
+};
+
+type RequestOptions = { expectedUserId?: string; signal?: AbortSignal };
+const revision = /^(0|[1-9]\d*)$/;
+const isMinor = (amount: unknown): amount is number | null =>
+  amount === null || (typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0);
+
+export async function loadFieldOperations(
+  client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal, expectedUserId?: string,
+): Promise<FieldOperationsSnapshot> {
+  const bearer = expectedUserId ? await mapRequestBearer(client, expectedUserId, signal) : undefined;
+  const request = client.rpc('field_snapshot', { p_team_id: teamId, p_event_id: eventId }).abortSignal(signal);
+  if (bearer) request.setHeader('Authorization', bearer);
+  const { data, error } = await request;
+  signal.throwIfAborted();
+  if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
+  if (error?.code === '42501') throw new Error('当前账号无权查看本场活动的购买记录。');
+  if (error || !Array.isArray(data?.tasks) || typeof data.revision !== 'string' || !revision.test(data.revision)
+    || typeof data.finalized !== 'boolean' || typeof data.canWrite !== 'boolean' || typeof data.canFinalize !== 'boolean'
+    || !isMinor(data.totalMinor) || !isMinor(data.knownTotalMinor)) {
+    throw new Error('现场购买记录暂时无法读取，请刷新重试。');
+  }
+  return data as FieldOperationsSnapshot;
+}
+
+export async function executeFieldOperation(
+  client: SupabaseClient, teamId: string, eventId: string, operationId: string, command: FieldOperation,
+  { expectedUserId, signal }: RequestOptions = {},
+): Promise<FieldOperationReceipt> {
+  signal?.throwIfAborted();
+  const payload = structuredClone(command);
+  const bearer = expectedUserId ? await mapRequestBearer(client, expectedUserId, signal) : undefined;
+  const request = client.rpc('field_command', {
+    p_team_id: teamId, p_event_id: eventId, p_operation_id: operationId, p_command: payload,
+  });
+  if (bearer) request.setHeader('Authorization', bearer);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  signal?.throwIfAborted();
+  if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
+  if (error?.code === '42501') throw new Error('当前账号无权执行此操作。');
+  if (error?.code === '40001') throw new Error('任务或活动记录已变更，请刷新后核对。');
+  if (error?.code === '23514') throw new Error(command.type === 'finalize'
+    ? '还有需求未记录或价格待补，或活动已结算。请刷新并核对。'
+    : '活动已结束或此记录不符合保存条件，请刷新并核对。');
+  if (error && ['22023', '22P02', '22003'].includes(error.code)) throw new Error('请核对任务、数量、价格或输入内容。');
+  if (error?.code === '23505') throw new Error('此操作编号已经保存过其他内容，请刷新核对。');
+  if (error || typeof data?.revision !== 'string' || !revision.test(data.revision)) {
+    throw new Error('保存结果暂未确认，请重试同一次操作。');
+  }
+  return data as FieldOperationReceipt;
+}
+
+export function subscribeFieldOperations(client: SupabaseClient, eventId: string, refresh: () => void): () => void {
+  const channel = client.channel(`field-changes:${eventId}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` }, refresh)
+    .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
+  return () => { void client.removeChannel(channel); };
+}

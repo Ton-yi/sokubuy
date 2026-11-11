@@ -101,6 +101,15 @@ test('publication sends named cell groups separately from booth geometry', async
   await publishEventMap(client, { ...scope, operationId, file: grouped, location: { venueId: 'venue', hallId: 'hall', hallName: '东厅' } });
 });
 
+test('field links preserve the target task and notification view within a valid activity route', () => {
+  const taskId = '12345678-1234-1234-1234-123456789abc';
+  const target = { ...scope, taskId, view: 'deferred' as const };
+  assert.deepEqual(eventFieldLocation(eventFieldHash(target)), target);
+  assert.deepEqual(eventFieldLocation(eventFieldHash({ ...scope, view: 'chat' })), { ...scope, view: 'chat' });
+  assert.equal(eventFieldLocation(eventFieldHash(target) + '&task=' + taskId), null);
+  assert.equal(eventFieldLocation(eventFieldHash(scope) + '?view=unrecognized'), null);
+});
+
 test('field reads a private image and the exact stored booth IDs and reversed geometry for the requested activity', async () => {
   assert.deepEqual(eventFieldLocation(eventFieldHash(scope)), scope);
   const geometry = file.cells[0].geometry;

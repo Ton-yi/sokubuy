@@ -1,6 +1,6 @@
 {
   "name": "stallrun",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/domain*.test.ts",
     "test:schema": "node scripts/check-schema.mjs",
-    "check": "npm run typecheck && npm run test && npm run test:schema && npm run test:optional-price-upgrade && npm run test:bootstrap && npm run test:workspace && npm run test:members && npm run test:event-maps && npm run test:demand-import && npm run test:map-presets && npm run test:team-maps && npm run test:access",
+    "check": "npm run typecheck && npm run test && npm run test:schema && npm run test:optional-price-upgrade && npm run test:bootstrap && npm run test:workspace && npm run test:members && npm run test:event-maps && npm run test:demand-import && npm run test:map-presets && npm run test:team-maps && npm run test:access && npm run test:field",
     "test:optional-price-upgrade": "node scripts/check-optional-price-upgrade.mjs",
     "test:bootstrap": "node scripts/check-bootstrap.mjs",
     "test:workspace": "node scripts/check-workspace.mjs",
@@ -25,7 +25,8 @@
     "test:demand-import": "node --experimental-strip-types scripts/check-demand-import.mjs",
     "test:map-presets": "node scripts/check-map-draw-presets.mjs",
     "test:team-maps": "node scripts/check-team-map-assets.mjs",
-    "test:access": "node scripts/check-access-passphrases.mjs"
+    "test:access": "node scripts/check-access-passphrases.mjs",
+    "test:field": "node scripts/check-field-operations.mjs && node scripts/check-field-presence.mjs && node scripts/check-field-chat.mjs && node scripts/check-field-deferrals.mjs && node scripts/check-field-notifications.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",

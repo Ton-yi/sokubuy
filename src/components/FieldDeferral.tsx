@@ -1,0 +1,226 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Bell, Check, Clock3, X } from 'lucide-react';
+import { FieldTimeWheel } from './FieldPreferences.tsx';
+import { useFieldGesture } from './useFieldGesture.ts';
+import {
+  defaultDeferralSelection, deferralTimeWindow, fieldTokyoDateTime, fieldTokyoTimestamp,
+  type DeferralTimeStep, type FieldDeferral as Deferral, type FieldDeferralAudience, type FieldDeferralInput,
+} from '../lib/field-deferrals.ts';
+import './field-deferral.css';
+
+type RecipientOption = { id: string; name: string };
+type FieldDeferralProps = {
+  startsAt: string | null;
+  endsAt: string | null;
+  defaultTime: string;
+  step: DeferralTimeStep;
+  leadMinutes: number;
+  messageTemplate: string;
+  checkSide?: 'left' | 'right';
+  confirmSide?: 'left' | 'right';
+  existing?: Deferral;
+  members?: readonly RecipientOption[];
+  venues?: readonly RecipientOption[];
+  purchaseControl?: ReactNode;
+  showNote?: boolean;
+  disabled?: boolean;
+  onSave: (input: FieldDeferralInput) => Promise<Deferral | void> | Deferral | void;
+  onRemove?: (expectedRevision?: string) => Promise<void> | void;
+  onCancel?: () => void;
+};
+
+function displayRangeTime(value: number) {
+  const { day, time } = fieldTokyoDateTime(value);
+  return `${day.slice(5).replace('-', '/')} ${time}`;
+}
+
+export default function FieldDeferral({ startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
+  checkSide, confirmSide, existing, members = [], venues = [], purchaseControl, showNote, disabled,
+  onSave, onRemove, onCancel }: FieldDeferralProps) {
+  const range = deferralTimeWindow(startsAt, endsAt);
+  const [selection, setSelection] = useState(() => existing && range
+    ? defaultDeferralSelection(range, fieldTokyoDateTime(existing.dueAt).time, step, Date.parse(existing.dueAt))
+    : existing ? fieldTokyoDateTime(existing.dueAt)
+    : range ? defaultDeferralSelection(range, defaultTime, step) : { day: '', time: defaultTime });
+  const [note, setNote] = useState(existing?.signingNote ?? '');
+  const [recipientsOpen, setRecipientsOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+  const expectedRevision = useRef(existing?.revision ?? null);
+  const recipientsId = useId();
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const min = range?.min;
+  const max = range?.max;
+  useEffect(() => {
+    if (selection.day || min === undefined || max === undefined) return;
+    setSelection(defaultDeferralSelection({ min, max }, defaultTime, step));
+  }, [defaultTime, max, min, selection.day, step]);
+  const due = fieldTokyoTimestamp(selection.day, selection.time);
+  const valid = Boolean(range && Number.isFinite(due) && due >= range.min && due <= range.max && Number(selection.time.slice(3)) % step === 0);
+  const minimumDay = range ? fieldTokyoDateTime(range.min).day : '';
+  const maximumDay = range ? fieldTokyoDateTime(range.max).day : '';
+
+  async function save(audience: FieldDeferralAudience) {
+    if (!valid || disabled || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await onSave({ dueAt: new Date(due).toISOString(), leadMinutes, messageTemplate, signingNote: note,
+        expectedRevision: expectedRevision.current, audience });
+      if (result) expectedRevision.current = result.revision;
+      setRecipientsOpen(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '暂时无法确认滞后安排，请重试。');
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    if (!onRemove || disabled || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try { await onRemove(expectedRevision.current ?? undefined); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法移出滞后列表，请重试。'); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  function openRecipients() {
+    if (!valid || disabled || pending.current) return;
+    setSearch('');
+    setRecipientsOpen(true);
+  }
+  function closeRecipients() {
+    setRecipientsOpen(false);
+    confirmRef.current?.focus();
+  }
+  const gesture = useFieldGesture({ onSingle: () => void save({ kind: 'self' }), onDouble: () => void save({ kind: 'all' }),
+    onHold: openRecipients, disabled: busy || disabled || !valid });
+  const query = search.trim().normalize('NFKC').replace(/^@/, '').toLowerCase();
+  const matches = ({ name }: RecipientOption) => name.normalize('NFKC').toLowerCase().includes(query);
+  const showSelf = '自己'.includes(query);
+  const showAll = '全体成员'.includes(query);
+  const controlSide = checkSide ?? confirmSide ?? 'right';
+
+  if (!range) return <div className="field-deferral-picker" data-no-swipe>
+    <p className="field-notice">活动需要设置开始和结束时间后才能安排滞后。</p>
+    {onRemove && <button type="button" className="secondary" disabled={busy || disabled} onClick={() => void remove()}>移出滞后列表</button>}
+    {error && <p role="alert" className="field-error">{error}</p>}
+    {onCancel && <button type="button" className="text-button" onClick={onCancel}>收起</button>}
+  </div>;
+
+  return <section className="field-deferral-picker" data-no-swipe aria-label="滞后时间">
+    <div className="field-deferral-heading">
+      <strong><Clock3 size={15} />{existing ? '调整滞后时间' : '设置滞后时间'}</strong>
+      {onCancel && <button className="field-icon-button" type="button" aria-label="收起滞后设置" onClick={onCancel}><X size={17} /></button>}
+    </div>
+    {minimumDay !== maximumDay && <label className="field-deferral-date">日期（日本时间）
+      <input type="date" aria-label="滞后日期" min={minimumDay} max={maximumDay} value={selection.day} disabled={busy || disabled}
+        onChange={event => setSelection(previous => ({ ...previous, day: event.target.value }))} />
+    </label>}
+    <div className="field-deferral-clock-row">
+      {controlSide === 'left' && purchaseControl}
+      <fieldset className="field-deferral-wheel" disabled={busy || disabled}>
+        <legend className="field-deferral-visually-hidden">日本时间</legend>
+        <FieldTimeWheel value={selection.time} step={step} disabled={busy || disabled} onChange={time => setSelection(previous => ({ ...previous, time }))} />
+      </fieldset>
+      <button type="button" ref={confirmRef} className="field-deferral-confirm" {...gesture}
+        aria-label="确认滞后，单击提醒自己，双击提醒全体，长按或按方向下键选择对象"
+        aria-expanded={recipientsOpen} aria-controls={recipientsOpen ? recipientsId : undefined} disabled={busy || disabled || !valid}
+        onContextMenu={event => { event.preventDefault(); openRecipients(); }}
+        onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); openRecipients(); } }}>
+        <Check size={20} /><span>{busy ? '保存中' : '确认'}</span>
+      </button>
+      {controlSide === 'right' && purchaseControl}
+    </div>
+    <p className="field-deferral-help">日本时间 {displayRangeTime(range.min)}–{displayRangeTime(range.max)}{leadMinutes > 0 && ` · 提前 ${leadMinutes} 分钟提醒`}</p>
+    <p className="field-deferral-help">点确认提醒自己，双击提醒全体，长按选对象。</p>
+    {existing && <p className="field-deferral-help">当前提醒 {existing.audienceLabel}</p>}
+    {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">请把时间调到活动允许的范围内。</p>}
+    {showNote && <label className="field-deferral-note">签名备注
+      <textarea maxLength={500} rows={2} value={note} disabled={busy || disabled} onChange={event => setNote(event.target.value)}
+        placeholder="签名时段、要带的书或放在哪个袋子" />
+    </label>}
+    {recipientsOpen && <div id={recipientsId} className="field-deferral-recipients" role="group" aria-label="提醒对象" onKeyDown={event => {
+      if (event.key === 'Escape') { event.stopPropagation(); closeRecipients(); }
+    }}>
+      <header><strong><Bell size={15} />提醒对象</strong><button className="field-icon-button" type="button" aria-label="关闭提醒对象" onClick={closeRecipients}><X size={17} /></button></header>
+      <input aria-label="搜索成员或场馆" placeholder="搜索成员或场馆" value={search} onChange={event => setSearch(event.target.value)} />
+      <div className="field-deferral-recipient-list">
+        {showSelf && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'self' })}>自己</button>}
+        {showAll && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'all' })}>全体成员</button>}
+        {members.filter(matches).map(member => <button type="button" key={`member:${member.id}`} disabled={busy || disabled}
+          onClick={() => void save({ kind: 'person', userId: member.id })}>@{member.name}</button>)}
+        {venues.filter(matches).map(venue => <button type="button" key={`venue:${venue.id}`} disabled={busy || disabled}
+          onClick={() => void save({ kind: 'venue', venueId: venue.id })}>@{venue.name}<small>场馆</small></button>)}
+        {!showSelf && !showAll && !members.some(matches) && !venues.some(matches) && <p role="status">未找到匹配的成员或场馆。</p>}
+      </div>
+    </div>}
+    {onRemove && <button type="button" className="secondary" disabled={busy || disabled} onClick={() => void remove()}>移出滞后列表</button>}
+    {error && <p role="alert" className="field-error">{error}</p>}
+  </section>;
+}
+
+type FieldEventScheduleProps = {
+  startsAt: string | null;
+  endsAt: string | null;
+  canManage: boolean;
+  scheduleRevision?: string;
+  onSave: (startsAt: string, endsAt: string, expectedRevision?: string) => Promise<void> | void;
+};
+
+function scheduleInput(value: string | null) {
+  if (!value) return '';
+  const { day, time } = fieldTokyoDateTime(value);
+  return day && time ? `${day}T${time}` : '';
+}
+
+export function FieldEventSchedule({ startsAt, endsAt, canManage, scheduleRevision, onSave }: FieldEventScheduleProps) {
+  const [draft, setDraft] = useState<{ start: string; end: string; revision?: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+  function edit() {
+    setError('');
+    setDraft({ start: scheduleInput(startsAt), end: scheduleInput(endsAt), revision: scheduleRevision });
+  }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || pending.current) return;
+    const start = fieldTokyoTimestamp(draft.start.slice(0, 10), draft.start.slice(11));
+    const end = fieldTokyoTimestamp(draft.end.slice(0, 10), draft.end.slice(11));
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
+      setError('请填写有效的活动开始和结束时间。');
+      return;
+    }
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await onSave(new Date(start).toISOString(), new Date(end).toISOString(), draft.revision);
+      setDraft(undefined);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法保存活动时间，请重试。'); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  const start = startsAt && scheduleInput(startsAt).replace('T', ' ');
+  const end = endsAt && scheduleInput(endsAt).replace('T', ' ');
+  if (!draft || !canManage) return <div className="field-event-schedule" data-no-swipe>
+    <p>{start || end ? `日本时间 ${start || '开始未设'} — ${end || '结束未设'}` : '活动时间未设置。'}</p>
+    {canManage && <button type="button" className="text-button" onClick={edit}>{start && end ? '修改活动时间' : '设置活动时间'}</button>}
+  </div>;
+  return <form className="field-event-schedule" data-no-swipe onSubmit={event => void save(event)}>
+    <fieldset disabled={busy}>
+      <legend>活动时间（日本时间）</legend>
+      <label>开始<input type="datetime-local" required step={60} value={draft.start}
+        onChange={event => setDraft({ ...draft, start: event.target.value })} /></label>
+      <label>结束<input type="datetime-local" required step={60} min={draft.start || undefined} value={draft.end}
+        onChange={event => setDraft({ ...draft, end: event.target.value })} /></label>
+      <div><button type="submit" className="primary">{busy ? '保存中…' : '保存活动时间'}</button>
+        <button type="button" className="secondary" onClick={() => setDraft(undefined)}>取消</button></div>
+    </fieldset>
+    {error && <p role="alert" className="field-error">{error}</p>}
+  </form>;
+}

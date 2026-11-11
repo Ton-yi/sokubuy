@@ -1,0 +1,355 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { operationId } from './id.ts';
+
+export type FieldDeferralScope = { teamId: string; eventId: string; userId: string };
+export type FieldDeferralAudience = { kind: 'self' } | { kind: 'all' }
+  | { kind: 'person'; userId: string } | { kind: 'venue'; venueId: string };
+export type FieldDeferralInput = {
+  dueAt: string;
+  leadMinutes: number;
+  messageTemplate: string;
+  signingNote?: string;
+  expectedRevision?: string | null;
+  audience?: FieldDeferralAudience;
+};
+export type FieldDeferral = Omit<Required<FieldDeferralInput>, 'expectedRevision'> & {
+  taskId: string;
+  recipientId: string;
+  recipientName: string;
+  audienceLabel: string;
+  notifyMe: boolean;
+  boothCode: string;
+  itemName: string;
+  revision: string;
+  canEdit: boolean;
+};
+export type FieldDeferralSnapshot = FieldDeferralScope & {
+  startsAt: string | null;
+  endsAt: string | null;
+  scheduleRevision: string;
+  canManage: boolean;
+  canWrite: boolean;
+  serverNow: string;
+  rows: FieldDeferral[];
+};
+export type FieldDeferralReminder = { taskId: string; dueAt: string; title: string; body: string };
+export type DeferralTimeStep = 5 | 10 | 15;
+
+const minute = 60_000;
+const hour = 60 * minute;
+const tokyoOffset = 9 * hour;
+const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const revisionPattern = /^(?:0|[1-9]\d*)$/;
+const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+export function fieldTokyoDateTime(value: string | number): { day: string; time: string } {
+  const timestamp = typeof value === 'number' ? value : Date.parse(value);
+  if (!Number.isFinite(timestamp)) return { day: '', time: '' };
+  const local = new Date(timestamp + tokyoOffset).toISOString();
+  return { day: local.slice(0, 10), time: local.slice(11, 16) };
+}
+
+export function fieldTokyoTimestamp(day: string, time: string): number {
+  if (!dayPattern.test(day) || !clockPattern.test(time)) return NaN;
+  const value = Date.parse(`${day}T${time}:00+09:00`);
+  return fieldTokyoDateTime(value).day === day ? value : NaN;
+}
+
+export function deferralTimeWindow(startsAt: string | null, endsAt: string | null) {
+  if (!startsAt || !endsAt) return null;
+  const min = Date.parse(startsAt) + hour;
+  const max = Date.parse(endsAt) + hour;
+  return Number.isFinite(min) && Number.isFinite(max) && min < max ? { min, max } : null;
+}
+
+export function defaultDeferralSelection(window: { min: number; max: number }, defaultTime: string, step: DeferralTimeStep, now = Date.now()) {
+  const candidateDay = fieldTokyoDateTime(Math.min(window.max, Math.max(now, window.min))).day;
+  const candidate = fieldTokyoTimestamp(candidateDay, defaultTime);
+  const tick = step * minute;
+  const earliest = Math.ceil(window.min / tick) * tick;
+  const latest = Math.floor(window.max / tick) * tick;
+  if (earliest > latest) return fieldTokyoDateTime(window.min);
+  return fieldTokyoDateTime(Math.min(latest, Math.max(earliest, Math.round((Number.isFinite(candidate) ? candidate : earliest) / tick) * tick)));
+}
+
+export function fieldDeferralStatus(row: FieldDeferral, now = Date.now()): 'pending' | 'upcoming' | 'due' {
+  const due = Date.parse(row.dueAt);
+  return now >= due ? 'due' : now >= due - row.leadMinutes * minute ? 'upcoming' : 'pending';
+}
+
+export function fieldDeferralReminder(row: FieldDeferral): FieldDeferralReminder {
+  const { time } = fieldTokyoDateTime(row.dueAt);
+  const values = { booth: row.boothCode, time, lead: String(row.leadMinutes) };
+  const body = row.messageTemplate.replace(/\{(booth|time|lead)\}/g, (_match, key: keyof typeof values) => values[key]);
+  return { taskId: row.taskId, dueAt: row.dueAt, title: `${row.boothCode} · 滞后提醒`, body };
+}
+
+function isDate(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function isRow(value: unknown): value is FieldDeferral {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Partial<FieldDeferral>;
+  return typeof row.taskId === 'string' && uuid.test(row.taskId) && typeof row.recipientId === 'string' && uuid.test(row.recipientId)
+    && isDate(row.dueAt) && typeof row.revision === 'string' && revisionPattern.test(row.revision) && row.revision !== '0'
+    && typeof row.leadMinutes === 'number' && Number.isInteger(row.leadMinutes) && row.leadMinutes >= 0 && row.leadMinutes <= 45 && row.leadMinutes % 5 === 0
+    && typeof row.signingNote === 'string' && typeof row.messageTemplate === 'string' && typeof row.canEdit === 'boolean'
+    && typeof row.boothCode === 'string' && typeof row.itemName === 'string' && typeof row.recipientName === 'string'
+    && typeof row.audienceLabel === 'string' && typeof row.notifyMe === 'boolean' && isAudience(row.audience);
+}
+
+function isAudience(value: unknown): value is FieldDeferralAudience {
+  if (!value || typeof value !== 'object' || !('kind' in value)) return false;
+  if (value.kind === 'self' || value.kind === 'all') return true;
+  if (value.kind === 'person') return 'userId' in value && typeof value.userId === 'string' && uuid.test(value.userId);
+  return value.kind === 'venue' && 'venueId' in value && typeof value.venueId === 'string' && uuid.test(value.venueId);
+}
+
+function decodeSnapshot(value: unknown, scope: FieldDeferralScope): FieldDeferralSnapshot {
+  if (!value || typeof value !== 'object') throw new Error('无法核对滞后列表，请刷新重试。');
+  const result = value as Partial<FieldDeferralSnapshot>;
+  if (result.teamId !== scope.teamId || result.eventId !== scope.eventId || result.userId !== scope.userId
+    || (result.startsAt !== null && !isDate(result.startsAt)) || (result.endsAt !== null && !isDate(result.endsAt))
+    || !isDate(result.serverNow) || typeof result.scheduleRevision !== 'string' || !revisionPattern.test(result.scheduleRevision)
+    || typeof result.canManage !== 'boolean' || typeof result.canWrite !== 'boolean'
+    || !Array.isArray(result.rows) || !result.rows.every(isRow) || new Set(result.rows.map(row => row.taskId)).size !== result.rows.length) {
+    throw new Error('无法核对滞后列表，请刷新重试。');
+  }
+  return result as FieldDeferralSnapshot;
+}
+
+class DeferralError extends Error {
+  readonly definitive: boolean;
+  readonly accessLost: boolean;
+
+  constructor(message: string, definitive: boolean, accessLost = false) {
+    super(message);
+    this.definitive = definitive;
+    this.accessLost = accessLost;
+  }
+}
+
+async function bearer(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const { data, error } = await client.auth.getSession();
+  signal?.throwIfAborted();
+  if (error || data.session?.user.id !== userId || data.session.user.is_anonymous === true || !data.session.access_token) {
+    throw new DeferralError('账号已变化，请重新进入活动。', true, true);
+  }
+  return `Bearer ${data.session.access_token}`;
+}
+
+type Command =
+  | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
+  | { kind: 'save'; taskId: string; dueAt: string; leadMinutes: number; messageTemplate: string; signingNote: string; revision: string | null; audience: FieldDeferralAudience }
+  | { kind: 'remove'; taskId: string; revision: string };
+
+async function requestSnapshot(client: SupabaseClient, scope: FieldDeferralScope, signal: AbortSignal, write?: { command: Command; id: string }) {
+  const authorization = await bearer(client, scope.userId, signal);
+  const request = write
+    ? client.rpc('write_field_deferral', { p_team_id: scope.teamId, p_event_id: scope.eventId, p_operation_id: write.id, p_command: write.command })
+    : client.rpc('get_field_deferrals', { p_team_id: scope.teamId, p_event_id: scope.eventId });
+  const { data, error } = await request.setHeader('Authorization', authorization).abortSignal(signal);
+  await bearer(client, scope.userId, signal);
+  if (error?.code === '42501') throw new DeferralError('当前账号无权执行此滞后操作。', true, !write);
+  if (error?.code === '40001') throw new DeferralError('其他页面已修改这项安排，请重新打开后核对。', true);
+  if (error && ['22023', '22007', '22008', '22003', '22P02', '23514'].includes(error.code)) {
+    throw new DeferralError(write?.command.kind === 'schedule'
+      ? '请核对活动起止时间，并确认已安排的滞后任务仍在新时间范围内。'
+      : '请核对滞后时间、提醒设置和签名备注。', true);
+  }
+  if (error) throw new DeferralError(write ? '保存结果尚未确认，请保留当前输入并重试。' : '暂时无法读取滞后列表，请重试。', false);
+  return decodeSnapshot(data, scope);
+}
+
+function reportOnce(storageKey: string, delivery: string, active: () => boolean, report: () => void): void {
+  const deliver = () => {
+    if (!active()) return;
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+      const entries = Array.isArray(stored) ? stored.filter(value => typeof value === 'string') as string[] : [];
+      if (entries.includes(delivery)) return;
+      localStorage.setItem(storageKey, JSON.stringify([...entries.slice(-999), delivery]));
+    } catch { /* In-memory tracking remains available when storage is disabled. */ }
+    report();
+  };
+  if (navigator.locks) void navigator.locks.request(storageKey, deliver).catch(() => deliver());
+  else deliver();
+}
+
+type ScopedState = { key: string; snapshot?: FieldDeferralSnapshot; error: string; offset: number };
+type Attempt = { intent: string; id: string; command: Command };
+type Connection = { key: string; signal: AbortSignal; attempts: Map<string, Attempt>; writes: Set<string>; refresh: () => void };
+
+export function useFieldDeferrals(
+  client: SupabaseClient | null | undefined,
+  scope: FieldDeferralScope | null | undefined,
+  options: { enabled?: boolean; onReminder?: (notice: FieldDeferralReminder) => void } = {},
+) {
+  const { teamId, eventId, userId } = scope ?? {};
+  const key = teamId && eventId && userId ? `${teamId}:${eventId}:${userId}` : '';
+  const [state, setState] = useState<ScopedState>();
+  const [, setClock] = useState(Date.now);
+  const connection = useRef<Connection | undefined>(undefined);
+  const generation = useRef(0);
+  const callback = useRef(options.onReminder);
+  callback.current = options.onReminder;
+  const reported = useRef(new Set<string>());
+  const snapshot = state?.key === key ? state.snapshot : undefined;
+  const offset = state?.key === key ? state.offset : 0;
+  const refresh = useCallback(() => connection.current?.refresh(), []);
+
+  useEffect(() => {
+    if (!client || !teamId || !eventId || !userId) return;
+    const controller = new AbortController();
+    const session = { key, signal: controller.signal, attempts: new Map<string, Attempt>(), writes: new Set<string>(), refresh: queueRefresh };
+    connection.current = session;
+    const selected = { teamId, eventId, userId };
+    let inFlight = false;
+    let needsRefresh = false;
+    let burstTimer: ReturnType<typeof setTimeout> | undefined;
+    function queueRefresh() {
+      if (controller.signal.aborted || burstTimer !== undefined) return;
+      burstTimer = setTimeout(() => { burstTimer = undefined; void read(); }, 180);
+    }
+    async function read() {
+      if (controller.signal.aborted) return;
+      if (inFlight || session.writes.size) { needsRefresh = true; return; }
+      inFlight = true;
+      needsRefresh = false;
+      const requestGeneration = ++generation.current;
+      const started = Date.now();
+      try {
+        const result = await requestSnapshot(client!, selected, controller.signal);
+        if (!controller.signal.aborted && requestGeneration === generation.current) {
+          setState({ key, snapshot: result, error: '', offset: Date.parse(result.serverNow) - (started + Date.now()) / 2 });
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted && requestGeneration === generation.current) {
+          const error = cause instanceof Error ? cause.message : '暂时无法读取滞后列表。';
+          setState(old => ({ key, error, offset: old?.key === key ? old.offset : 0,
+            snapshot: old?.key === key && !(cause instanceof DeferralError && cause.accessLost) ? old.snapshot : undefined }));
+        }
+      } finally {
+        inFlight = false;
+        if (needsRefresh && !session.writes.size) queueRefresh();
+      }
+    }
+    void read();
+    const channel = client.channel(`field-deferrals:${eventId}:${operationId()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'field_deferrals', filter: `event_id=eq.${eventId}` }, queueRefresh)
+      .subscribe(status => { if (status === 'SUBSCRIBED') queueRefresh(); });
+    const interval = setInterval(() => { if (document.visibilityState === 'visible') void read(); }, 15_000);
+    const resume = () => { if (document.visibilityState === 'visible') queueRefresh(); };
+    window.addEventListener('online', resume);
+    document.addEventListener('visibilitychange', resume);
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, activeSession) => {
+      if (activeSession?.user.id === userId) return;
+      controller.abort();
+      setState({ key, error: '账号已变化，请重新进入活动。', offset: 0 });
+    });
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+      clearTimeout(burstTimer);
+      window.removeEventListener('online', resume);
+      document.removeEventListener('visibilitychange', resume);
+      subscription.unsubscribe();
+      void client.removeChannel(channel);
+      if (connection.current === session) connection.current = undefined;
+    };
+  }, [client, teamId, eventId, userId, key]);
+
+  useEffect(() => {
+    if (options.enabled === false || !snapshot || !userId || !snapshot.rows.length || state?.error) return;
+    const storageKey = `stallrun:field-reminders:${key}`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    function check() {
+      clearTimeout(timer);
+      if (!active || document.visibilityState !== 'visible') return;
+      const timestamp = Date.now() + offset;
+      setClock(Date.now());
+      let next = 60_000;
+      for (const row of snapshot!.rows) {
+        const due = Date.parse(row.dueAt);
+        const alertAt = due - row.leadMinutes * minute;
+        if (due > timestamp) next = Math.min(next, due - timestamp);
+        if (!row.notifyMe) continue;
+        if (alertAt > timestamp) { next = Math.min(next, alertAt - timestamp); continue; }
+        if (!callback.current) continue;
+        const audience = row.audience;
+        const target = audience.kind === 'person' ? audience.userId : audience.kind === 'venue' ? audience.venueId : row.recipientId;
+        const delivery = `${row.taskId}:${row.dueAt}:${row.leadMinutes}:${audience.kind}:${target}`;
+        const scopedDelivery = `${storageKey}:${delivery}`;
+        if (reported.current.has(scopedDelivery)) continue;
+        reportOnce(storageKey, delivery, () => active && connection.current?.key === key && !connection.current.signal.aborted, () => {
+          reported.current.add(scopedDelivery);
+          callback.current?.(fieldDeferralReminder(row));
+        });
+      }
+      timer = setTimeout(check, Math.max(20, next));
+    }
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [snapshot, key, offset, userId, options.enabled, state?.error]);
+
+  async function mutate(command: Command, target: string) {
+    const selected = teamId && eventId && userId ? { teamId, eventId, userId } : undefined;
+    const current = connection.current;
+    if (!client || !selected || !current || current.key !== key || current.signal.aborted) throw new Error('请重新进入活动后重试。');
+    if (current.writes.size) throw new Error('另一项滞后操作正在保存，请稍后重试。');
+    const { revision: _revision, ...payload } = command;
+    const intent = JSON.stringify(payload);
+    const previous = current.attempts.get(target);
+    const attempt = previous?.intent === intent ? previous : { id: operationId(), intent, command };
+    current.attempts.set(target, attempt);
+    current.writes.add(target);
+    ++generation.current;
+    const started = Date.now();
+    try {
+      const result = await requestSnapshot(client, selected, current.signal, attempt);
+      current.attempts.delete(target);
+      if (!current.signal.aborted) setState({ key, snapshot: result, error: '', offset: Date.parse(result.serverNow) - (started + Date.now()) / 2 });
+      return result;
+    } catch (cause) {
+      if (cause instanceof DeferralError && cause.definitive) current.attempts.delete(target);
+      refresh();
+      throw cause;
+    } finally {
+      current.writes.delete(target);
+    }
+  }
+
+  return {
+    snapshot,
+    now: Date.now() + offset,
+    error: state?.key === key ? state.error : '',
+    refresh,
+    save: async (taskId: string, input: FieldDeferralInput) => {
+      if (!snapshot) throw new Error('正在读取活动时间和滞后列表，请稍后重试。');
+      const revision = input.expectedRevision === undefined ? snapshot.rows.find(row => row.taskId === taskId)?.revision ?? null : input.expectedRevision;
+      const updated = await mutate({ kind: 'save', taskId, dueAt: input.dueAt, leadMinutes: input.leadMinutes,
+        messageTemplate: input.messageTemplate.trim(), signingNote: input.signingNote?.trim() ?? '', revision,
+        audience: input.audience ?? { kind: 'self' } }, taskId);
+      return updated.rows.find(row => row.taskId === taskId);
+    },
+    remove: async (taskId: string, expectedRevision?: string) => {
+      const revision = expectedRevision ?? snapshot?.rows.find(row => row.taskId === taskId)?.revision;
+      if (!revision) return;
+      await mutate({ kind: 'remove', taskId, revision }, taskId);
+    },
+    saveSchedule: async (startsAt: string, endsAt: string, expectedRevision?: string) => {
+      if (!snapshot) throw new Error('正在读取活动时间，请稍后重试。');
+      await mutate({ kind: 'schedule', startsAt, endsAt, revision: expectedRevision ?? snapshot.scheduleRevision }, 'schedule');
+    },
+  };
+}

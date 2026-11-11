@@ -1,0 +1,233 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { ArrowDown, ArrowUp, LifeBuoy, MapPin, Route, X } from 'lucide-react';
+import type { CloudDemandTask } from '../lib/cloud-demand.ts';
+import type { EventMapRow } from '../lib/event-maps.ts';
+import { loadFieldPresence, saveFieldPresence, type FieldPresenceScope, type FieldVenueMark } from '../lib/field-presence.ts';
+import './field-team-tools.css';
+
+type Props = FieldPresenceScope & {
+  client: SupabaseClient;
+  maps: readonly EventMapRow[];
+  tasks: readonly CloudDemandTask[];
+  mapId: string;
+  onNavigate: (mapId: string, boothCode?: string) => void;
+  onRescueDraft: (body: string) => void;
+};
+
+type Stop = { mapId: string; boothId: string; boothCode: string; visited: boolean };
+const time = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+const stopKey = (stop: Stop) => `${stop.mapId}/${stop.boothId}`;
+const mapName = (map: EventMapRow) => [map.hall?.venue?.name, map.hall?.name || map.name].filter(Boolean).join(' · ');
+
+function readRoute(storageKey: string): Stop[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set<string>();
+    const route: Stop[] = [];
+    for (const item of raw.slice(0, 200)) {
+      if (!item || typeof item.mapId !== 'string' || typeof item.boothId !== 'string' || typeof item.boothCode !== 'string') continue;
+      if (seen.has(stopKey(item))) continue;
+      seen.add(stopKey(item));
+      route.push({ mapId: item.mapId, boothId: item.boothId, boothCode: item.boothCode, visited: item.visited === true });
+    }
+    return route;
+  } catch {
+    return [];
+  }
+}
+
+function RoutePlan({ storageKey, maps, tasks, onNavigate }: Pick<Props, 'maps' | 'tasks' | 'onNavigate'> & { storageKey: string }) {
+  const [route, setRoute] = useState(() => readRoute(storageKey));
+  const [candidate, setCandidate] = useState('');
+  const [storageFailed, setStorageFailed] = useState(false);
+  const available = useMemo(() => {
+    const stops = new Map<string, Stop>();
+    const mapIds = new Set(maps.map(map => map.id));
+    for (const row of tasks) {
+      if (!mapIds.has(row.eventMapId)) continue;
+      const stop = { mapId: row.eventMapId, boothId: row.eventBoothId, boothCode: row.boothCode, visited: false };
+      stops.set(stopKey(stop), stop);
+    }
+    return stops;
+  }, [maps, tasks]);
+  const added = new Set(route.map(stopKey));
+  const remaining = [...available.values()].filter(stop => !added.has(stopKey(stop)));
+  const next = route.find(stop => !stop.visited && available.has(stopKey(stop)));
+
+  function update(nextRoute: Stop[]) {
+    setRoute(nextRoute);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(nextRoute));
+      setStorageFailed(false);
+    } catch {
+      setStorageFailed(true);
+    }
+  }
+
+  function move(index: number, offset: -1 | 1) {
+    const adjacent = index + offset;
+    if (adjacent < 0 || adjacent >= route.length) return;
+    const copy = route.slice();
+    [copy[index], copy[adjacent]] = [copy[adjacent], copy[index]];
+    update(copy);
+  }
+
+  function navigate(stop: Stop) {
+    const current = available.get(stopKey(stop));
+    if (current) onNavigate(current.mapId, current.boothCode);
+  }
+
+  return <section className="field-team-panel" aria-label="个人路线">
+    <div className="field-team-heading"><h2>个人路线</h2>{next && <button className="secondary" onClick={() => navigate(next)}>下一站 · {next.boothCode}</button>}</div>
+    <form className="field-team-inline" onSubmit={event => {
+      event.preventDefault();
+      const stop = available.get(candidate);
+      if (stop && !added.has(candidate) && route.length < 200) { update([...route, stop]); setCandidate(''); }
+    }}>
+      <label>追加路线站点<select value={candidate} onChange={event => setCandidate(event.target.value)}>
+        <option value="">选择有需求的摊位</option>
+        {maps.map(map => {
+          const stops = remaining.filter(stop => stop.mapId === map.id).sort((a, b) => a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true }));
+          return stops.length > 0 && <optgroup key={map.id} label={mapName(map)}>{stops.map(stop => <option key={stopKey(stop)} value={stopKey(stop)}>{stop.boothCode}</option>)}</optgroup>;
+        })}
+      </select></label>
+      <button type="submit" className="secondary" disabled={!available.has(candidate) || added.has(candidate) || route.length >= 200}>追加</button>
+    </form>
+    {route.length ? <ol className="field-team-route">{route.map((stop, index) => {
+      const key = stopKey(stop);
+      const map = maps.find(entry => entry.id === stop.mapId);
+      return <li key={key} className={stop.visited ? 'is-visited' : undefined}>
+        <button className="field-team-stop" disabled={!available.has(key)} onClick={() => navigate(stop)}>
+          <strong>{stop.boothCode}</strong><small>{map ? mapName(map) : '地图暂不可用'}</small>
+        </button>
+        <label className="field-team-visited"><input type="checkbox" checked={stop.visited}
+          onChange={event => update(route.map((value, position) => position === index ? { ...value, visited: event.target.checked } : value))} />到过</label>
+        <div className="field-team-order">
+          <button className="field-icon-button" aria-label={`上移 ${stop.boothCode}`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={16} /></button>
+          <button className="field-icon-button" aria-label={`下移 ${stop.boothCode}`} disabled={index === route.length - 1} onClick={() => move(index, 1)}><ArrowDown size={16} /></button>
+          <button className="field-icon-button" aria-label={`移除 ${stop.boothCode}`} onClick={() => update(route.filter(value => stopKey(value) !== key))}><X size={16} /></button>
+        </div>
+      </li>;
+    })}</ol> : <p className="field-team-muted">从摊位列表选择站点，再按现场安排调整顺序。</p>}
+    {storageFailed && <p className="field-error" role="alert">此设备暂时无法保存路线。当前页面仍可查看已选站点。</p>}
+  </section>;
+}
+
+function TeamPresence({ client, teamId, eventId, userId, maps, mapId }: Omit<Props, 'tasks' | 'onNavigate' | 'onRescueDraft'>) {
+  const [marks, setMarks] = useState<FieldVenueMark[]>();
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [selectedVenue, setSelectedVenue] = useState(maps.find(map => map.id === mapId)?.hall?.venue?.id ?? '');
+  const mutation = useRef<AbortController | undefined>(undefined);
+  const refresh = useRef<AbortController | undefined>(undefined);
+  const ownMark = marks?.find(mark => mark.userId === userId);
+  const venues = new Map<string, string>();
+  for (const map of maps) {
+    const venue = map.hall?.venue;
+    if (venue) venues.set(venue.id, venue.name);
+  }
+
+  useEffect(() => () => mutation.current?.abort(), []);
+  useEffect(() => {
+    const scope = { teamId, eventId, userId };
+    async function read() {
+      if (mutation.current || refresh.current || document.visibilityState === 'hidden') return;
+      const request = new AbortController();
+      refresh.current = request;
+      try {
+        const result = await loadFieldPresence(client, scope, request.signal);
+        if (!request.signal.aborted) { setMarks(result); setError(''); }
+      } catch (cause) {
+        if (!request.signal.aborted) {
+          setMarks(undefined);
+          setError(cause instanceof Error ? cause.message : '暂时无法读取场馆标记。');
+        }
+      } finally {
+        if (refresh.current === request) refresh.current = undefined;
+      }
+    }
+    void read();
+    const timer = window.setInterval(read, 8000);
+    window.addEventListener('online', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      refresh.current?.abort();
+      refresh.current = undefined;
+      window.clearInterval(timer);
+      window.removeEventListener('online', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [client, teamId, eventId, userId, retry]);
+
+  async function save(venueId: string | null) {
+    if (mutation.current) return;
+    refresh.current?.abort();
+    refresh.current = undefined;
+    const request = new AbortController();
+    mutation.current = request;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await saveFieldPresence(client, { teamId, eventId, userId }, venueId, request.signal);
+      if (!request.signal.aborted) {
+        setMarks(result);
+        setNotice(venueId === null ? '已清除场馆标记。' : '已更新场馆标记。');
+      }
+    } catch (cause) {
+      if (!request.signal.aborted) {
+        setMarks(undefined);
+        setError(cause instanceof Error ? cause.message : '场馆标记暂时无法保存。');
+      }
+    } finally {
+      if (mutation.current === request) mutation.current = undefined;
+      if (!request.signal.aborted) setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (venues.has(selectedVenue)) void save(selectedVenue);
+  }
+
+  return <section className="field-team-panel" aria-label="队友场馆标记">
+    <div className="field-team-heading"><h2>队友最后标记</h2><button className="secondary" disabled={busy} onClick={() => setRetry(value => value + 1)}>刷新</button></div>
+    {error ? <p className="field-error" role="alert">{error}</p> : !marks ? <p role="status" className="field-team-muted">正在读取场馆标记…</p>
+      : !marks.length ? <p className="field-team-muted">暂时没有成员标记场馆。</p>
+        : <ul className="field-team-presence">{marks.map(mark => <li key={mark.userId}>
+          <div className="field-team-mark">
+            <strong>{mark.displayName}{mark.userId === userId ? '（你）' : ''}</strong>
+            <span>{mark.venueName}</span>
+          </div>
+          <time dateTime={mark.markedAt}>{time.format(new Date(mark.markedAt))}</time>
+        </li>)}</ul>}
+    <form className="field-team-report" onSubmit={submit}>
+      <div className="field-team-inline">
+        <label>选择场馆<select required value={selectedVenue} onChange={event => setSelectedVenue(event.target.value)}>
+          <option value="">请选择场馆</option>{[...venues].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select></label>
+        <button type="submit" className="primary" disabled={busy || !venues.has(selectedVenue)}>{busy ? '保存中…' : '标记场馆'}</button>
+      </div>
+      {ownMark && <button type="button" className="secondary" disabled={busy} onClick={() => void save(null)}>清除我的标记</button>}
+      {notice && <p className="field-team-muted" role="status">{notice}</p>}
+    </form>
+  </section>;
+}
+
+export default function FieldTeamTools({ client, teamId, eventId, userId, maps, tasks, mapId, onNavigate, onRescueDraft }: Props) {
+  const [panel, setPanel] = useState<'route' | 'team' | null>(null);
+  const storageKey = `stallrun-field-route:${teamId}:${eventId}:${userId}`;
+  return <section className="field-team-tools" aria-label="现场协作工具" data-no-swipe>
+    <div className="field-team-buttons">
+      <button aria-expanded={panel === 'route'} onClick={() => setPanel(value => value === 'route' ? null : 'route')}><Route size={17} />路线</button>
+      <button aria-expanded={panel === 'team'} onClick={() => setPanel(value => value === 'team' ? null : 'team')}><MapPin size={17} />场馆标记</button>
+      <button onClick={() => onRescueDraft('需要现场支援：')}><LifeBuoy size={17} />呼叫救援</button>
+    </div>
+    {panel === 'route' && <RoutePlan key={storageKey} storageKey={storageKey} maps={maps} tasks={tasks} onNavigate={onNavigate} />}
+    {panel === 'team' && <TeamPresence key={storageKey} client={client} teamId={teamId} eventId={eventId} userId={userId} maps={maps} mapId={mapId} />}
+  </section>;
+}

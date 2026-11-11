@@ -17,3 +17,66 @@ self.addEventListener('fetch', event => {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
   })));
 });
+
+const pushCache = 'stallrun-field-push-v1';
+const pushId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+async function pushMetadata(path) {
+  const cache = await caches.open(pushCache);
+  const response = await cache.match(new URL(path, self.location.origin).href);
+  return response ? response.json() : null;
+}
+
+async function authorizedPush(value) {
+  if (!value || !pushId.test(value.userId) || !pushId.test(value.subscriptionId)) return false;
+  const [actor, enrollment] = await Promise.all([
+    pushMetadata('/__stallrun-field-push-actor'),
+    pushMetadata('/__stallrun-field-push-enrollment'),
+  ]);
+  return actor?.userId === value.userId && enrollment?.userId === value.userId
+    && enrollment?.subscriptionId === value.subscriptionId;
+}
+
+function pushDestination(data) {
+  if (![data.teamId, data.eventId, data.mapId].every(id => typeof id === 'string' && pushId.test(id))) return null;
+  if (data.kind !== 'deferral' && data.kind !== 'chat') return null;
+  const params = new URLSearchParams({ view: data.kind === 'deferral' ? 'deferred' : 'chat' });
+  if (data.kind === 'deferral' && pushId.test(data.taskId)) params.set('task', data.taskId);
+  return new URL(`/#field/${data.teamId}/${data.eventId}/${data.mapId}?${params}`, self.location.origin).href;
+}
+
+self.addEventListener('push', event => {
+  event.waitUntil((async () => {
+    let value;
+    try { value = event.data?.json(); } catch { return; }
+    if (!value || !pushDestination(value) || typeof value.title !== 'string' ||
+      typeof value.body !== 'string' || !/^stallrun-field-[0-9a-f-]{36}$/.test(value.tag) ||
+      !await authorizedPush(value)) return;
+    await self.registration.showNotification(value.title.slice(0, 80), {
+      body: value.body.slice(0, 340),
+      tag: value.tag,
+      data: {
+        stallrunField: true, userId: value.userId, subscriptionId: value.subscriptionId,
+        teamId: value.teamId, eventId: value.eventId, mapId: value.mapId, taskId: value.taskId, kind: value.kind,
+      },
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  const data = event.notification.data;
+  event.notification.close();
+  event.waitUntil((async () => {
+    if (!data?.stallrunField || !await authorizedPush(data)) return;
+    const destination = pushDestination(data);
+    if (!destination) return;
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      if (new URL(client.url).origin !== self.location.origin) continue;
+      try {
+        const navigated = await client.navigate(destination);
+        if (navigated) { await navigated.focus(); return; }
+      } catch { /* open a new app window if navigation is unavailable */ }
+    }
+    await self.clients.openWindow(destination);
+  })());
+});

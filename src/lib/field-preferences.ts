@@ -1,0 +1,227 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+
+export const FIELD_TAB_LABELS = { map: '地图', tasks: '待办', differences: '对照', chat: '聊天' } as const;
+export type FieldTab = keyof typeof FIELD_TAB_LABELS;
+export type FieldGesture = 'single' | 'double' | 'hold';
+export type FieldGestures<Action> = Record<FieldGesture, Action>;
+export type FieldSide = 'left' | 'right';
+export type FieldTimeStep = 5 | 10 | 15;
+
+export const FIELD_ACTION_LABELS = {
+  detail: '打开任务详情',
+  'focus-price': '打开详情并聚焦实际单价',
+  'focus-note': '打开详情并聚焦现场记录',
+  'booth-image': '打开品书图',
+  'demand-images': '打开需求图',
+  camera: '拍摄实拍平铺图',
+  select: '进入多选',
+  'mark-partial': '标记少货',
+  'edit-partial': '标记少货并弹出记录窗口',
+  'mark-unavailable': '标记无货',
+  'edit-unavailable': '标记无货并弹出记录窗口',
+  'complete-full': '按预期记录并完成',
+  'complete-partial': '标记少货并完成',
+  'complete-unavailable': '标记无货并完成',
+  'complete-cancelled': '标记取消并完成',
+} as const;
+export type FieldAction = keyof typeof FIELD_ACTION_LABELS;
+
+export const FIELD_CHECKBOX_ACTIONS = ['complete-full', 'complete-partial', 'edit-partial', 'complete-unavailable', 'complete-cancelled'] as const;
+export const FIELD_BODY_ACTIONS = ['detail', 'focus-price', 'focus-note', 'booth-image', 'demand-images', 'camera', 'select', 'mark-partial', 'edit-partial', 'mark-unavailable', 'edit-unavailable'] as const;
+export const FIELD_SHORTCUT_ACTIONS = [...new Set<FieldAction>([...FIELD_BODY_ACTIONS, ...FIELD_CHECKBOX_ACTIONS])];
+export const FIELD_REMINDER_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45] as const;
+
+export type FieldSwipePreferences = { mode: 'icons' | 'defer' | 'none'; actions: FieldAction[] };
+export type FieldTaskPreferences = {
+  thumbnail: 'booth' | 'catalog' | 'none';
+  imageSide: FieldSide;
+  checkSide: FieldSide;
+  image: { single: 'view' | 'switch'; double: 'view' | 'switch' };
+  checkbox: FieldGestures<FieldAction>;
+  body: FieldGestures<FieldAction>;
+  swipe: Record<FieldSide, FieldSwipePreferences>;
+};
+
+export type FieldPreferencesValue = {
+  nav: { tab: FieldTab; visible: boolean }[];
+  rotate: boolean;
+  shake: boolean;
+  normal: FieldTaskPreferences;
+  deferred: FieldTaskPreferences;
+  deferral: {
+    enabled: boolean;
+    trigger: { tab: FieldTab; gesture: 'double' | 'hold' };
+    defaultTime: string;
+    timeStep: FieldTimeStep;
+    leadMinutes: number;
+    reminderTemplate: string;
+    checkSide: FieldSide;
+    checkbox: FieldGestures<FieldAction>;
+  };
+};
+
+const tabs = Object.keys(FIELD_TAB_LABELS) as FieldTab[];
+const sides = ['left', 'right'] as const;
+const timeSteps = [5, 10, 15] as const;
+export const DEFAULT_FIELD_REMINDER = '{booth} · {time} 的滞后任务到了';
+
+export function requiredFieldTab(tab: FieldTab) {
+  return tab === 'map' || tab === 'tasks';
+}
+
+function defaultTaskPreferences(): FieldTaskPreferences {
+  return {
+    thumbnail: 'booth', imageSide: 'left', checkSide: 'left',
+    image: { single: 'view', double: 'switch' },
+    checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
+    body: { single: 'detail', double: 'mark-unavailable', hold: 'edit-partial' },
+    swipe: {
+      left: { mode: 'defer', actions: ['focus-price', 'camera'] },
+      right: { mode: 'icons', actions: ['detail', 'focus-note'] },
+    },
+  };
+}
+
+export function defaultFieldPreferences(): FieldPreferencesValue {
+  return {
+    nav: tabs.map(tab => ({ tab, visible: true })),
+    rotate: true,
+    shake: false,
+    normal: defaultTaskPreferences(),
+    deferred: defaultTaskPreferences(),
+    deferral: {
+      enabled: true,
+      trigger: { tab: 'tasks', gesture: 'hold' },
+      defaultTime: '12:00',
+      timeStep: 10,
+      leadMinutes: 0,
+      reminderTemplate: DEFAULT_FIELD_REMINDER,
+      checkSide: 'right',
+      checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
+    },
+  };
+}
+
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function allowed<T>(value: unknown, options: readonly T[]): value is T {
+  return options.includes(value as T);
+}
+
+function choice<T>(value: unknown, options: readonly T[], fallback: T): T {
+  return allowed(value, options) ? value : fallback;
+}
+
+function boolean(value: unknown, fallback: boolean) {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function readGestures<T>(value: unknown, options: readonly T[], defaults: FieldGestures<T>): FieldGestures<T> {
+  const entry = object(value);
+  return {
+    single: choice(entry.single, options, defaults.single),
+    double: choice(entry.double, options, defaults.double),
+    hold: choice(entry.hold, options, defaults.hold),
+  };
+}
+
+function readSwipe(value: unknown, defaults: FieldSwipePreferences): FieldSwipePreferences {
+  const entry = object(value);
+  return {
+    mode: choice(entry.mode, ['icons', 'defer', 'none'], defaults.mode),
+    actions: Array.isArray(entry.actions)
+      ? [...new Set(entry.actions.filter((action): action is FieldAction => allowed(action, FIELD_SHORTCUT_ACTIONS)))].slice(0, 3)
+      : defaults.actions,
+  };
+}
+
+function readTaskPreferences(value: unknown, defaults: FieldTaskPreferences): FieldTaskPreferences {
+  const entry = object(value);
+  const image = object(entry.image);
+  const swipe = object(entry.swipe);
+  const left = readSwipe(swipe.left, defaults.swipe.left);
+  const right = readSwipe(swipe.right, defaults.swipe.right);
+  if (left.mode === 'defer' && right.mode === 'defer') right.mode = 'icons';
+  return {
+    thumbnail: choice(entry.thumbnail, ['booth', 'catalog', 'none'], defaults.thumbnail),
+    imageSide: choice(entry.imageSide, sides, defaults.imageSide),
+    checkSide: choice(entry.checkSide, sides, defaults.checkSide),
+    image: {
+      single: choice(image.single, ['view', 'switch'], defaults.image.single),
+      double: choice(image.double, ['view', 'switch'], defaults.image.double),
+    },
+    checkbox: readGestures(entry.checkbox, FIELD_CHECKBOX_ACTIONS, defaults.checkbox),
+    body: readGestures(entry.body, FIELD_BODY_ACTIONS, defaults.body),
+    swipe: { left, right },
+  };
+}
+
+function readNav(value: unknown, defaults: FieldPreferencesValue['nav']) {
+  if (!Array.isArray(value)) return defaults;
+  const nav: FieldPreferencesValue['nav'] = [];
+  for (const item of value) {
+    const entry = object(item);
+    if (!allowed(entry.tab, tabs) || nav.some(row => row.tab === entry.tab)) continue;
+    nav.push({ tab: entry.tab, visible: requiredFieldTab(entry.tab) || boolean(entry.visible, true) });
+  }
+  return [...nav, ...defaults.filter(entry => !nav.some(row => row.tab === entry.tab))];
+}
+
+export function alignFieldClock(value: string, step: FieldTimeStep): string {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) return '12:00';
+  const [hour, minute] = value.split(':').map(Number);
+  const alignedMinute = Math.floor(minute / step) * step;
+  return `${String(hour).padStart(2, '0')}:${String(alignedMinute).padStart(2, '0')}`;
+}
+
+export function parseFieldPreferences(value: unknown): FieldPreferencesValue {
+  const defaults = defaultFieldPreferences();
+  const entry = object(value);
+  const nav = readNav(entry.nav, defaults.nav);
+  const deferral = object(entry.deferral);
+  const trigger = object(deferral.trigger);
+  const defaultDeferral = defaults.deferral;
+  const timeStep = choice(deferral.timeStep, timeSteps, defaultDeferral.timeStep);
+  return {
+    nav,
+    rotate: boolean(entry.rotate, defaults.rotate),
+    shake: boolean(entry.shake, defaults.shake),
+    normal: readTaskPreferences(entry.normal, defaults.normal),
+    deferred: readTaskPreferences(entry.deferred, defaults.deferred),
+    deferral: {
+      enabled: boolean(deferral.enabled, defaultDeferral.enabled),
+      trigger: {
+        tab: choice(trigger.tab, nav.filter(row => row.visible).map(row => row.tab), defaultDeferral.trigger.tab),
+        gesture: choice(trigger.gesture, ['double', 'hold'], defaultDeferral.trigger.gesture),
+      },
+      defaultTime: alignFieldClock(typeof deferral.defaultTime === 'string' ? deferral.defaultTime : defaultDeferral.defaultTime, timeStep),
+      timeStep,
+      leadMinutes: choice(deferral.leadMinutes, FIELD_REMINDER_MINUTES, defaultDeferral.leadMinutes),
+      reminderTemplate: typeof deferral.reminderTemplate === 'string' ? deferral.reminderTemplate.slice(0, 240) : defaultDeferral.reminderTemplate,
+      checkSide: choice(deferral.checkSide, sides, defaultDeferral.checkSide),
+      checkbox: readGestures(deferral.checkbox, FIELD_CHECKBOX_ACTIONS, defaultDeferral.checkbox),
+    },
+  };
+}
+
+function readStoredPreferences(key: string): FieldPreferencesValue {
+  try { return parseFieldPreferences(JSON.parse(window.localStorage.getItem(key) ?? 'null')); }
+  catch { return defaultFieldPreferences(); }
+}
+
+export function useFieldPreferences(scope: string): [FieldPreferencesValue, Dispatch<SetStateAction<FieldPreferencesValue>>] {
+  const key = `stallrun.field-preferences.v1:${scope}`;
+  const [stored, setStored] = useState(() => ({ key, value: readStoredPreferences(key) }));
+  if (stored.key !== key) setStored({ key, value: readStoredPreferences(key) });
+  useEffect(() => {
+    if (stored.key !== key) return;
+    try { window.localStorage.setItem(key, JSON.stringify(stored.value)); }
+    catch { /* Retain the current session's preferences when storage is unavailable. */ }
+  }, [key, stored]);
+  return [stored.value, next => setStored(current => {
+    if (current.key !== key) return current;
+    return { key, value: typeof next === 'function' ? next(current.value) : next };
+  })];
+}

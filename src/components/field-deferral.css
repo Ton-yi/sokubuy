@@ -1,0 +1,33 @@
+.field-deferral-picker {
+  display:grid; gap:8px; padding:10px 12px; background:#f3f7ee;
+  border:1px solid var(--field-line,#dfe6da); border-radius:12px; color:var(--field-ink,#243d29);
+}
+.field-deferral-heading,.field-deferral-recipients header {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+.field-deferral-heading strong,.field-deferral-recipients header strong {
+  display:inline-flex; align-items:center; gap:7px; font-size:13px;
+}
+.field-deferral-heading .field-icon-button,.field-deferral-recipients .field-icon-button { min-width:40px;min-height:40px; }
+.field-deferral-clock-row { display:flex;align-items:center;gap:8px;min-width:0; }
+.field-deferral-wheel { border:0;padding:0;margin:0;min-width:0;flex:1; }
+.field-deferral-confirm {
+  min-width:48px;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:2px;padding:6px;background:#315c44;color:#fff;border-radius:10px;font-size:11px;
+  touch-action:pan-y;user-select:none;-webkit-touch-callout:none;
+}
+.field-deferral-confirm:disabled { opacity:.48; }
+.field-deferral-help { color:var(--field-muted,#5b6f54);font-size:11px;line-height:1.5; }
+.field-deferral-invalid { color:#975c2b; }
+.field-deferral-date,.field-deferral-note,.field-event-schedule label { font-size:12px; }
+.field-deferral-picker :is(input,textarea),.field-event-schedule input { font-size:16px;min-width:0; }
+.field-deferral-recipients { display:grid;gap:6px;padding:8px;background:#fff;border:1px solid var(--field-line,#dfe6da);border-radius:10px; }
+.field-deferral-recipient-list { display:grid;gap:4px;max-height:220px;overflow:auto;overscroll-behavior:contain; }
+.field-deferral-recipient-list button { display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 10px;text-align:left;background:#f3f6ef;border-radius:8px; }
+.field-deferral-recipient-list small { color:var(--field-muted,#5b6f54); }
+.field-deferral-visually-hidden { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+.field-event-schedule { display:grid;gap:8px;padding:8px 0;font-size:12px; }
+.field-event-schedule fieldset { display:grid;gap:8px;border:0;padding:0;min-width:0; }
+.field-event-schedule legend { font-weight:600;margin-bottom:6px; }
+.field-event-schedule fieldset>div { display:flex;flex-wrap:wrap;gap:8px; }
+.field-event-schedule .text-button { justify-self:start; }

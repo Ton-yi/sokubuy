@@ -96,13 +96,13 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
       </dl>
       <div className="map-draft-actions">
         <button type="button" className="primary" disabled={disabled} onClick={() => onEventField({ teamId, eventId, mapId: selected.id })}>
-          <Smartphone size={16} />进入现场演练
+          <Smartphone size={16} />进入活动现场
         </button>
       </div>
       {disabled && <p className="event-map-note" role="status">当前地图编辑或云端操作尚未完成，完成后即可进入现场。</p>}
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>当前没有可进入的已发布地图</h3><p>{canManage ? '请在「活动模板管理」选择模板，保存并发布本场活动的展厅地图，再回到这里刷新。' : '请刷新地图，或联系活动管理者核对成员资格及地图发布状态。只有已发布地图可以进入现场演练。'}</p>
+      <MapPin size={22} /><h3>当前没有可进入的已发布地图</h3><p>{canManage ? '请在「活动模板管理」选择模板，保存并发布本场活动的展厅地图，再回到这里刷新。' : '请刷新地图，或联系活动管理者核对成员资格及地图发布状态。只有已发布地图可以进入活动现场。'}</p>
     </div>)}
   </section>;
 }
