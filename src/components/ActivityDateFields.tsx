@@ -17,11 +17,13 @@ export function DayHoursFields({ hours, onChange, disabled }: {
   </div>;
 }
 
-export default function ActivityDateFields({ dates, hours, onChange, onHoursChange, disabled }: {
+export default function ActivityDateFields({ dates, hours, onChange, onHoursChange, onDayHoursChange, hoursHint, disabled }: {
   dates: readonly string[];
   hours?: readonly (DayHours | undefined)[];
   onChange: (dates: string[]) => void;
   onHoursChange?: (hours: (DayHours | undefined)[]) => void;
+  onDayHoursChange?: (index: number, hours: DayHours) => void;
+  hoursHint?: string;
   disabled?: boolean;
 }) {
   const [count, setCount] = useState<string>();
@@ -46,11 +48,12 @@ export default function ActivityDateFields({ dates, hours, onChange, onHoursChan
       <label>第{index + 1}天<input type="date" required min={dates[index - 1] || undefined} value={date}
         onInput={event => updateDate(index, event.currentTarget.value)} onChange={event => updateDate(index, event.currentTarget.value)} /></label>
       {hours && <DayHoursFields hours={draftDayHours(hours, index)} onChange={value => {
+        if (onDayHoursChange) { onDayHoursChange(index, value); return; }
         const next = [...hours];
         next[index] = value;
         onHoursChange?.(next);
       }} />}
     </div>)}</div>
-    {hours && <small>时间可留空。后续日期默认沿用第一天的时间。</small>}
+    {hours && <small>{hoursHint ?? '时间可留空。后续日期默认沿用第一天的时间。'}</small>}
   </fieldset>;
 }

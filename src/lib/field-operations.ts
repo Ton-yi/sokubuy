@@ -60,6 +60,23 @@ const isMinor = (amount: unknown): amount is number | null =>
   amount === null || (typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0);
 
 export class FieldReadAccessError extends Error {}
+export class FieldWriteRejectedError extends Error {}
+
+export async function withFieldRequestDeadline<T>(lifetime: AbortSignal, run: (signal: AbortSignal) => Promise<T>, timeoutMs = 15_000) {
+  lifetime.throwIfAborted();
+  const request = new AbortController();
+  const cancel = () => request.abort(lifetime.reason);
+  const timer = setTimeout(() => request.abort(new Error('连接超时，请恢复网络后重试。')), timeoutMs);
+  lifetime.addEventListener('abort', cancel, { once: true });
+  const stopped = new Promise<never>((_, reject) => {
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true });
+  });
+  try { return await Promise.race([stopped, run(request.signal)]); }
+  finally {
+    clearTimeout(timer);
+    lifetime.removeEventListener('abort', cancel);
+  }
+}
 
 export async function loadFieldOperations(
   client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal, expectedUserId?: string,
@@ -93,14 +110,14 @@ export async function executeFieldOperation(
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   signal?.throwIfAborted();
   if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
-  if (error?.code === '42501') throw new Error(command.type === 'handoff'
+  if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'handoff'
     ? '当前账号或所选队友已无法操作这项任务。' : '当前账号无权执行此操作。');
-  if (error?.code === '40001') throw new Error('任务或活动记录已变更，请刷新后核对。');
-  if (error?.code === '23514') throw new Error(command.type === 'finalize'
+  if (error?.code === '40001') throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
+  if (error?.code === '23514') throw new FieldWriteRejectedError(command.type === 'finalize'
     ? '还有需求未记录或价格待补，或活动已结算。请刷新并核对。'
     : '活动已结束或此记录不符合保存条件，请刷新并核对。');
-  if (error && ['22023', '22P02', '22003'].includes(error.code)) throw new Error('请核对任务、数量、价格或输入内容。');
-  if (error?.code === '23505') throw new Error('此操作编号已经保存过其他内容，请刷新核对。');
+  if (error && ['22023', '22P02', '22003'].includes(error.code)) throw new FieldWriteRejectedError('请核对任务、数量、价格或输入内容。');
+  if (error?.code === '23505') throw new FieldWriteRejectedError('此操作编号已经保存过其他内容，请刷新核对。');
   if (error || typeof data?.revision !== 'string' || !revision.test(data.revision)
     || (data.taskVersion !== undefined && (typeof data.taskVersion !== 'string' || !revision.test(data.taskVersion)))) {
     throw new Error('保存结果暂未确认，请重试同一次操作。');

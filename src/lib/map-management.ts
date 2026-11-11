@@ -5,7 +5,7 @@ import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { Venue } from './venues.ts';
 import { fieldTokyoTimestamp } from './field-deferrals.ts';
-import { isDayHours, type DayHours, type EventDayHours } from './event-calendar.ts';
+import { isDayHours, sameEventDates, validEventDates, validEventHours, type DayHours, type EventDayHours } from './event-calendar.ts';
 
 type CatalogueMetadata = { team_id: string; revision: number; created_by: string | null; saved_by: string | null; created_at: string; updated_at: string };
 export type MapCatalogVenue = Venue & CatalogueMetadata;
@@ -69,6 +69,30 @@ export async function saveEventDays(client: SupabaseClient, scope: CloudMapScope
   if (!dates.every(isEventDay) || new Set(dates).size !== dates.length) throw new Error('请填写有效且不重复的活动日期。');
   return decodeEventDays(await rpc(client, selected, 'set_event_days', { p_team_id: selected.teamId,
     p_event_id: selected.eventId, p_days: [...dates], p_expected_revision: revision }, signal));
+}
+
+export async function saveEventSchedule(client: SupabaseClient, scope: CloudMapScope, calendar: EventDays,
+  dates: readonly string[], hours: readonly (DayHours | null)[], signal?: AbortSignal) {
+  const selected = eventScope(scope);
+  if (!validEventDates(dates) || !validEventHours(hours, dates)) throw new Error('请核对举办日期和各天的时间。');
+  const revisions = new Map(calendar.schedules?.map(day => [day.date, day.revision]));
+  const result = decodeEventDays(await rpc(client, selected, 'set_event_schedule', {
+    p_team_id: selected.teamId, p_event_id: selected.eventId, p_days: dates, p_hours: hours,
+    p_expected_revision: calendar.revision,
+    p_expected_hour_revisions: Object.fromEntries(calendar.days.map(date => [date, revisions.get(date) ?? '0'])),
+  }, signal, error => {
+    if (!error) return;
+    if (error.code === '42501') throw new Error('当前账号无权编辑举办日期与时间。');
+    if (error.code === '40001') throw new Error('举办日期或时间已在其他页面更新，请重新读取后再编辑。');
+    if (error.code === '23503') throw new Error('待移除的举办日仍关联活动资料，请保留该日后再保存。');
+    if (error.code === '22023') throw new Error('请核对举办日期和各天的时间。');
+    throw new Error('举办日期与时间的保存结果尚未确认，请重试。');
+  }));
+  if (!sameEventDates(result.days, dates) || !result.schedules?.every((day, index) =>
+    day.openTime === (hours[index]?.openTime ?? null) && day.closeTime === (hours[index]?.closeTime ?? null))) {
+    throw new Error('保存结果与提交的举办日设置不符，请重新读取。');
+  }
+  return result;
 }
 
 export async function saveEventDayHours(client: SupabaseClient, scope: CloudMapScope, day: string, hours: DayHours | null,

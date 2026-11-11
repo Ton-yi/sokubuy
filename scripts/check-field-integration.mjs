@@ -107,6 +107,14 @@ try {
   await db.exec(roomSettings);
   await verify('verify-field-chat-room-settings.sql');
 
+  stage = 'activity calendar settings migration';
+  const calendarMigrations = names.filter(name => name.endsWith('_stallrun_activity_calendar_settings.sql'));
+  assert.equal(calendarMigrations.length, 1, 'Expected one activity calendar settings migration.');
+  const calendarSettings = await read('supabase/migrations/' + calendarMigrations[0]);
+  assert.equal(calendarSettings, await read('database/activity-calendar-settings.sql'));
+  await db.exec(calendarSettings);
+  await verify('verify-activity-calendar-settings.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');

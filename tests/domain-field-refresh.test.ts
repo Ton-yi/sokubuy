@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createFieldRefresh } from '../src/lib/field-refresh.ts';
+import { withFieldRequestDeadline } from '../src/lib/field-operations.ts';
 
 test('a burst of field refreshes shares one follow-up without cancelling the current read', async () => {
   const reads: { signal: AbortSignal; resolve: () => void }[] = [];
@@ -36,4 +37,16 @@ test('leaving the field cancels the active read and discards its queued refresh'
   reads[1].resolve();
   await restarted;
   assert.equal(reads.length, 2);
+});
+
+test('a hung field request releases the caller and aborts its transport at the deadline', async () => {
+  const lifetime = new AbortController();
+  let transport: AbortSignal | undefined;
+  const request = withFieldRequestDeadline(lifetime.signal, signal => {
+    transport = signal;
+    return new Promise<never>(() => {});
+  }, 5);
+  await assert.rejects(request, /连接超时/);
+  assert.equal(transport?.aborted, true);
+  assert.equal(lifetime.signal.aborted, false);
 });

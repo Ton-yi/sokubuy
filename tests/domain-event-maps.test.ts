@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { generateBoothUnits } from '../src/domain/booths.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { defaultEventMap, eventFieldHash, eventFieldLocation, loadEventBooths, loadEventFieldMap, loadEventMaps, publishEventMap } from '../src/lib/event-maps.ts';
+import { defaultEventMap, eventFieldHash, eventFieldLocation, FieldMapUnavailableError, loadEventBooths, loadEventFieldMap, loadEventMaps, loadEventMapVersionId, publishEventMap } from '../src/lib/event-maps.ts';
 
 function reply(rows: unknown[], total: number) {
   return Response.json(rows, { headers: { 'content-range': `*/${total}` } });
@@ -71,6 +71,20 @@ const file: MapTemplateFile = {
   cells: [{ id: 'cell', prefix: 'A', number: 1, split: 'double', splitDirection: 'diagonal', splitReversed: true,
     geometry: { x: .1, y: .2, width: .4, height: .6 } }],
 };
+
+test('field map reads distinguish unavailable maps from failures that can be retried', async () => {
+  const signal = new AbortController().signal;
+  const denied = clientWith(async () => Response.json({ code: '42501', message: 'Denied' }, { status: 403 }));
+  await assert.rejects(loadEventMaps(denied, scope.teamId, scope.eventId, signal), FieldMapUnavailableError);
+  await assert.rejects(loadEventFieldMap(denied, scope, signal), FieldMapUnavailableError);
+  assert.equal(await loadEventMapVersionId(denied, scope, signal), null);
+
+  const hidden = clientWith(async () => Response.json([]));
+  await assert.rejects(loadEventFieldMap(hidden, scope, signal), FieldMapUnavailableError);
+  const failed = clientWith(async () => Response.json({ code: 'PGRST000', message: 'Unavailable' }, { status: 400 }));
+  await assert.rejects(loadEventFieldMap(failed, scope, signal), cause =>
+    cause instanceof Error && !(cause instanceof FieldMapUnavailableError));
+});
 
 test('a duplicate private upload can resume the same publication request', async () => {
   const requests: string[] = [];

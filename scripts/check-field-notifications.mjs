@@ -186,7 +186,8 @@ const store = new Map([
   [origin + '/__stallrun-field-push-enrollment', { userId: ids[0], subscriptionId: ids[1] }],
 ]);
 runInNewContext(source, {
-  URL, URLSearchParams, caches: { open: async () => ({ match: async path => store.has(path) && { json: async () => store.get(path) } }) },
+  URL, URLSearchParams, Response, fetch: async () => { throw new TypeError('offline'); },
+  caches: { open: async () => ({ match: async path => store.has(path) && { json: async () => store.get(path) } }) },
   self: {
     location: { origin }, addEventListener: (type, fn) => listeners.set(type, fn),
     registration: { showNotification: async (title, options) => shown.push({ title, ...options }) },
@@ -212,3 +213,24 @@ await emit('notificationclick', { notification: { data: shown[0].data, close() {
 assert.equal(shown.length, 1);
 assert.equal(navigated.length, 1);
 console.log('Service worker discards wrong-account deliveries and opens the protected event route.');
+
+let navigationResponse;
+const respondWith = value => { navigationResponse = value; };
+listeners.get('fetch')({ request: { method: 'GET', mode: 'navigate', url: origin + '/?code=test' }, respondWith });
+assert.equal(navigationResponse, undefined, 'authentication callback must go to the network');
+listeners.get('fetch')({ request: { method: 'GET', mode: 'navigate', url: navigated[0] }, respondWith });
+const offlineResponse = await navigationResponse;
+assert.equal(offlineResponse.headers.get('Cache-Control'), 'no-store');
+const script = (await offlineResponse.text()).match(/<script>([\s\S]+)<\/script>/)?.[1];
+assert.ok(script, 'offline page offers an in-place reload');
+const retry = new Map();
+let reloads = 0;
+const listen = (event, fn) => retry.set(event, fn);
+runInNewContext(script, {
+  document: { getElementById: () => ({ addEventListener: listen }) },
+  window: { location: { reload() { reloads++; } }, addEventListener: listen },
+});
+retry.get('click')();
+retry.get('online')();
+assert.equal(reloads, 2);
+console.log('Offline fallback retries the current URL on button or connection recovery.');

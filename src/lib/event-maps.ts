@@ -65,6 +65,9 @@ export function eventFieldHash({ teamId, eventId, mapId, taskId, view, chatRoomI
 
 const mapReadErrors = ['地图暂时无法读取。', '地图清单有变化，请重新读取。'] as const;
 const tokyoDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
+export class FieldMapUnavailableError extends Error {
+  constructor() { super('此地图不可用，请回到活动工作区核对访问权限。'); }
+}
 
 export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.format(new Date())) {
   const days = [...new Set(maps.flatMap(map => map.event_day ? [map.event_day] : []))].sort();
@@ -73,11 +76,15 @@ export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.f
 }
 
 export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal): Promise<EventMapRow[]> {
-  return readCloudRows((from, to) => client.from('event_maps')
-    .select('id,name,event_day,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
-    .eq('team_id', teamId).eq('event_id', eventId)
-    .order('name').order('id').range(from, to).abortSignal(signal)
-    .overrideTypes<EventMapRow[], { merge: false }>(), ...mapReadErrors);
+  return readCloudRows(async (from, to) => {
+    const result = await client.from('event_maps')
+      .select('id,name,event_day,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
+      .eq('team_id', teamId).eq('event_id', eventId)
+      .order('name').order('id').range(from, to).abortSignal(signal)
+      .overrideTypes<EventMapRow[], { merge: false }>();
+    if (result.error?.code === '42501') throw new FieldMapUnavailableError();
+    return result;
+  }, ...mapReadErrors);
 }
 
 export function loadTemplateHalls(client: SupabaseClient, teamId: string, signal: AbortSignal) {
@@ -202,6 +209,7 @@ export async function loadEventMapVersionId(client: SupabaseClient, { teamId, ev
   const { data, error } = await client.from('event_maps').select('template_version_id')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
     .overrideTypes<{ template_version_id: string }, { merge: false }>();
+  if (error?.code === '42501') return null;
   if (error) throw new Error('地图版本暂时无法确认。');
   return data?.template_version_id ?? null;
 }
@@ -211,9 +219,10 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
     .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
     .overrideTypes<MapDetailRow, { merge: false }>();
+  if (result.error?.code === '42501') throw new FieldMapUnavailableError();
   if (result.error) throw new Error('活动地图暂时无法读取，请重试。');
   const row = result.data;
-  if (!row?.event || !row.hall || !row.template) throw new Error('此地图不可用，请回到活动工作区核对访问权限。');
+  if (!row?.event || !row.hall || !row.template) throw new FieldMapUnavailableError();
 
   const { path, ...metadata } = row.background;
   const background = Object.keys(metadata).length ? metadata as MapTemplateBackground : undefined;
@@ -226,7 +235,7 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
 
   const rows = await loadEventBooths(client, teamId, eventId, mapId, signal);
   const versionId = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
-  if (!versionId) throw new Error('此地图不可用，请回到活动工作区核对访问权限。');
+  if (!versionId) throw new FieldMapUnavailableError();
   if (versionId !== row.template_version_id) return undefined;
   const booths = new Map(rows.map(booth => [booth.code, booth]));
   const expected = row.units;
