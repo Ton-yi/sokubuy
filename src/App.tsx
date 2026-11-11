@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { version as appVersion } from '../package.json';
 import { ArrowRight, ArrowUpRight, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, Database, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
 import RuleLab from './components/RuleLab.tsx';
 import ImportLab from './components/ImportLab.tsx';
@@ -158,7 +159,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.42</div>
+          <div className="version-badge"><span className="status-dot" /> StallRun v{appVersion}</div>
           <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>

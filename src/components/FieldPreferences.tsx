@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
+import { version as appVersion } from '../../package.json';
 import {
   alignFieldClock,
   FIELD_ACTION_LABELS,
@@ -228,6 +229,7 @@ export default function FieldPreferences({ value, onChange }: {
   }
 
   return <div className="field-preferences">
+    <p className="field-preference-hint">StallRun v{appVersion}</p>
     <PreferenceGroup label="底部菜单">
       <ol className="field-preference-nav">
         {value.nav.map(({ tab, visible }, index) => <li key={tab}>

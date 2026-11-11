@@ -28,9 +28,16 @@
   border-inline-start: 3px solid #e8bb75;
   border-radius: 13px;
   background: #fff;
-  touch-action: pan-y;
-  transform: translateX(var(--task-swipe-position));
+  touch-action: pan-y pinch-zoom;
+  transform: none;
   transition: transform 170ms cubic-bezier(.22,.72,.3,1);
+}
+
+/* Keep resting rows in native vertical scrolling. Only a horizontal gesture
+   needs a transformed face; releasing it transitions back to the normal flow. */
+.live-field-task__slide[data-swipe-open='true'] .live-field-task__face,
+.live-field-task__slide[data-swiping='true'] .live-field-task__face {
+  transform: translateX(var(--task-swipe-position));
 }
 
 .live-field-task[data-check-side='right'] .live-field-task__face {
@@ -101,7 +108,7 @@
 }
 
 .live-field-task__rail:not([data-mode='defer']) {
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .live-field-task__slide[data-swipe-direction='left'] .live-field-task__rail {
@@ -136,7 +143,7 @@
 .live-field-task__thumbnail,
 .live-field-task__body,
 .live-field-task__more {
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-touch-callout: none;
 }

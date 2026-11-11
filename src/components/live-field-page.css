@@ -1,3 +1,15 @@
+/* The live field owns its local scrollers; the document behind them must not
+   add a second elastic scroll surface. The sheet's overflow lock is separate. */
+html.field-document-lock { overflow:hidden; overscroll-behavior:none; }
+body.field-document-lock {
+  position:fixed;
+  top:var(--field-document-top,0px);
+  left:var(--field-document-left,0px);
+  width:100%;
+  height:100%;
+  overflow:hidden;
+  overscroll-behavior:none;
+}
 .live-field-page {
   --live-field-safe-top:env(safe-area-inset-top,0px);
   --live-field-safe-bottom:env(safe-area-inset-bottom,0px);
@@ -51,7 +63,7 @@
   min-width:0;
   overflow-x:hidden;
   overflow-y:auto;
-  overscroll-behavior:contain;
+  overscroll-behavior:none;
   padding-top:calc(var(--live-field-top-height) + 12px);
   padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px));
   padding-bottom:calc(var(--live-field-nav-height) + 16px);
@@ -71,7 +83,10 @@
 .live-field-page .live-field-nav button { min-height:var(--live-field-nav-button-height); }
 .live-field-page .field-map-viewport {
   max-height:clamp(96px,calc(var(--live-field-viewport,100dvh) - 180px - var(--live-field-safe-bottom)),62dvh);
+  overscroll-behavior:none;
+  touch-action:pan-x pan-y pinch-zoom;
 }
+.live-field-page :is(.field-task-section,.field-differences,.field-progress,.field-map-legend,.field-map-help,.field-bottom-nav) { touch-action:pan-y pinch-zoom; }
 /* Let short screens grow the section itself so bottom clearance follows the composer. */
 .live-field-page .field-main > section:has(> .field-chat) { height:100%; min-height:min-content; }
 .live-field-page .field-chat { display:flex; flex-direction:column; height:100%; min-height:min-content; }
@@ -79,6 +94,7 @@
 .live-field-page .field-chat-transcript {
   flex:1 1 0;
   min-height:64px;
+  overscroll-behavior:none;
   /* Intrinsic sizing counts the viewport, not the entire message history. */
   height:64px;
 }
@@ -86,7 +102,7 @@
 .live-field-event-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(12px,3.7vw,15px); }
 .live-field-event-heading span { flex:none; color:var(--field-muted); font-size:clamp(9px,2.8vw,11px); white-space:nowrap; }
 .live-field-event-heading svg { flex-shrink:0; }
-.live-field-nav button, .live-field-deferred-check { touch-action:pan-y; user-select:none; }
+.live-field-nav button, .live-field-deferred-check { touch-action:pan-y pinch-zoom; user-select:none; }
 .live-field-list-tools { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
 .live-field-list-tools > :first-child { margin-right:auto; }
 .live-field-list-tools button, .live-field-detail-actions button { min-height:44px; }

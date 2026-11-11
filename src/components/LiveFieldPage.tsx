@@ -37,6 +37,7 @@ import FieldTeamTools from './FieldTeamTools.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useFieldPurchaseQueue } from './useFieldPurchaseQueue.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
+import { useFieldViewport } from './useFieldViewport.ts';
 import './live-field-page.css';
 
 type Props = {
@@ -187,7 +188,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [sharedDraft, setSharedDraft] = useState<{ body: string; kind: 'rescue' }>();
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
   const [activeBooth, setActiveBooth] = useState<{ mapId: string; code: string }>();
-  const [viewportBounds, setViewportBounds] = useState<{ height: number; top: number }>();
+  const viewportBounds = useFieldViewport(!accessLost);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeTouch = useRef<{ id: number; swipe: FieldChromeSwipe }>(undefined);
   const chromeWheel = useRef({ at: 0, distance: 0 });
@@ -370,23 +371,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       media.removeEventListener('change', rotated);
     };
   }, [preferences.rotate]);
-
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    const resize = () => {
-      const height = Math.round(viewport.height);
-      const top = Math.round(viewport.offsetTop);
-      setViewportBounds(previous => previous?.height === height && previous.top === top ? previous : { height, top });
-    };
-    resize();
-    viewport.addEventListener('resize', resize);
-    viewport.addEventListener('scroll', resize);
-    return () => {
-      viewport.removeEventListener('resize', resize);
-      viewport.removeEventListener('scroll', resize);
-    };
-  }, []);
 
   useEffect(() => {
     setDayWithoutMap(undefined);
