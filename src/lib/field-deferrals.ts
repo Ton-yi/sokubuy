@@ -46,6 +46,7 @@ export type DeferralTimeStep = 5 | 10 | 15;
 
 const minute = 60_000;
 const hour = 60 * minute;
+const dayLength = 24 * hour;
 const tokyoOffset = 9 * hour;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -73,13 +74,21 @@ export function deferralTimeWindow(startsAt: string | null, endsAt: string | nul
   return Number.isFinite(min) && Number.isFinite(max) && min < max ? { min, max } : null;
 }
 
-export function defaultDeferralTime(day: string, window: { min: number; max: number } | null, defaultTime: string, step: DeferralTimeStep) {
-  const candidate = fieldTokyoTimestamp(day, clockPattern.test(defaultTime) ? defaultTime : '12:00');
+export function deferralDueTime(day: string, time: string, window: { min: number; max: number } | null, useActivityDayWindow = false) {
+  const candidate = fieldTokyoTimestamp(day, time);
+  if (!window || !useActivityDayWindow || candidate >= window.min) return candidate;
+  const later = candidate + Math.ceil((window.min - candidate) / dayLength) * dayLength;
+  return later <= window.max ? later : candidate;
+}
+
+export function defaultDeferralTime(day: string, window: { min: number; max: number } | null, defaultTime: string, step: DeferralTimeStep,
+  useActivityDayWindow = false) {
+  const candidate = deferralDueTime(day, clockPattern.test(defaultTime) ? defaultTime : '12:00', window, useActivityDayWindow);
   const tick = step * minute;
   const start = fieldTokyoTimestamp(day, '00:00');
   const end = fieldTokyoTimestamp(day, '23:59');
-  const earliest = Math.ceil(Math.max(start, window?.min ?? start) / tick) * tick;
-  const latest = Math.floor(Math.min(end, window?.max ?? end) / tick) * tick;
+  const earliest = Math.ceil((useActivityDayWindow && window ? window.min : Math.max(start, window?.min ?? start)) / tick) * tick;
+  const latest = Math.floor((useActivityDayWindow && window ? window.max : Math.min(end, window?.max ?? end)) / tick) * tick;
   const aligned = Math.floor(candidate / tick) * tick;
   return fieldTokyoDateTime(earliest <= latest ? Math.min(latest, Math.max(earliest, aligned)) : aligned).time;
 }

@@ -1,133 +1,272 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ChevronDown, Download, Search } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fieldMoney } from './FieldPurchaseEditor.tsx';
-import { mapRequestBearer } from '../lib/map-request-auth.ts';
+import { fieldInteger } from './FieldPurchaseEditor.tsx';
+import { operationId } from '../lib/id.ts';
+import {
+  exportReconciliation, ledgerMetrics, ledgerMoney, ledgerResultLabels, ledgerStatus, ledgerTotal,
+  loadReconciliation, ReconciliationError, saveReconciliation,
+  type LedgerMetric, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
+} from '../lib/field-reconciliation.ts';
+import './field-settlement.css';
 
-type SettlementLine = {
-  requestId: string;
-  eventDay: string | null;
-  venueName: string | null;
-  hallName: string | null;
-  boothCode: string | null;
-  itemName: string;
-  unitLabel: string | null;
-  quantityRequested: number;
-  quantity: number;
-  unitPriceMinor: number | null;
-  amountMinor: number | null;
-  resultStatus: 'purchased' | 'partial' | 'unavailable' | 'cancelled';
-  note: string | null;
-  customerId: string | null;
-  customerName: string | null;
-  recordedBy: string;
-  recorderName: string | null;
-  recordedAt: string;
-};
+const boothKey = (line: ReconciliationLine) => line.boothId ?? 'unmatched:' + line.boothCode;
+const boothLocation = (line: ReconciliationLine) => [
+  line.dayNumber ? '第 ' + line.dayNumber + ' 天' : null, line.eventDay, line.venueName, line.hallName,
+].filter(Boolean).join(' · ') || '未定位活动日或场馆';
 
-type Report = { revision: string; settlementId: string | null; version: number | null; lines: SettlementLine[] };
-type Group = { id: string; name: string; known: bigint; pending: number; count: number };
-const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-const resultLabels = { purchased: '买全', partial: '少货', unavailable: '无货', cancelled: '取消' };
+function LedgerTask({ line, focused, busy, feedback, onSave }: {
+  line: ReconciliationLine;
+  focused: boolean;
+  busy: boolean;
+  feedback: { error?: string; notice?: string } | undefined;
+  onSave: (command: ReconciliationCommand) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const target = useRef<HTMLElement>(null);
+  const proposal = line.proposal;
+  const commandBase = line.taskId && line.purchaseId
+    ? { taskId: line.taskId, purchaseId: line.purchaseId, reviewRevision: line.reviewRevision } : null;
 
-function summarize(lines: SettlementLine[], groupBy: 'customer' | 'recorder') {
-  const groups = new Map<string, Group>();
-  for (const line of lines) {
-    const id = (groupBy === 'customer' ? line.customerId : line.recordedBy) ?? '';
-    const name = groupBy === 'customer' ? line.customerName ?? '未记录客户' : line.recorderName ?? '未显示姓名';
-    const group = groups.get(id) ?? { id, name, known: 0n, pending: 0, count: 0 };
-    group.count += 1;
-    if (line.amountMinor === null) group.pending += 1;
-    else group.known += BigInt(line.amountMinor);
-    groups.set(id, group);
+  useEffect(() => {
+    if (focused) target.current?.scrollIntoView({ block: 'nearest' });
+  }, [focused]);
+
+  return <article ref={target} className="field-ledger-task" data-focused={focused || undefined}>
+    <div className="field-ledger-task-title">
+      <div><strong>{line.itemName}</strong>{line.customerName && <small>{line.customerName}</small>}</div>
+      <span>{ledgerStatus(line)}</span>
+    </div>
+    <dl className="field-ledger-details">
+      <div><dt>计划</dt><dd>{line.quantityRequested} {line.unitLabel} · 单价 {ledgerMoney(line.referencePriceMinor)}
+        <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>
+      <div><dt>实际</dt><dd>{line.resultStatus && line.quantity !== null
+        ? <>{line.quantity} {line.unitLabel} · {ledgerResultLabels[line.resultStatus]}
+          {line.quantity > 0 && ' · 单价 ' + ledgerMoney(line.unitPriceMinor)}
+          <br />金额 {ledgerMoney(line.actualMinor)}</>
+        : '尚未记录'}</dd></div>
+      <div><dt>补正金额</dt><dd>{ledgerMoney(line.correctionMinor)}</dd></div>
+      <div><dt>购买人</dt><dd>{line.buyerName || '—'}</dd></div>
+      <div><dt>录入人</dt><dd>{line.recorderName || '—'}</dd></div>
+    </dl>
+    {line.note && <p className="field-ledger-note">{line.note}</p>}
+    {proposal && <div className="field-ledger-proposal">
+      <strong>{proposal.actorName} 提出的补正</strong>
+      <p>{proposal.quantity} {line.unitLabel} · {ledgerResultLabels[proposal.resultStatus]}
+        {proposal.quantity > 0 && ' · 单价 ' + ledgerMoney(proposal.unitPriceMinor)} · 金额 {ledgerMoney(proposal.amountMinor)}</p>
+      {proposal.note && <p className="field-ledger-note">{proposal.note}</p>}
+    </div>}
+    {feedback?.error && <p className="field-error" role="alert">{feedback.error}</p>}
+    {feedback?.notice && <p className="field-notice" role="status">{feedback.notice}</p>}
+    {commandBase && (editing ? <ReconciliationEditor line={line} base={commandBase} busy={busy}
+      onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
+      : <div className="live-field-detail-actions">
+        {(!line.recorderId || proposal) && <button type="button" className="field-primary" disabled={busy}
+          onClick={() => void onSave({ ...commandBase, type: 'confirm' })}>{proposal ? '确认补正' : '确认记录'}</button>}
+        <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>
+          {proposal ? '修改补正' : '提出补正'}
+        </button>
+      </div>)}
+  </article>;
+}
+
+function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
+  line: ReconciliationLine;
+  base: Pick<ReconciliationCommand, 'taskId' | 'purchaseId' | 'reviewRevision'>;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (command: ReconciliationCommand) => Promise<void>;
+}) {
+  const initial = line.proposal ?? line;
+  const [original] = useState(base);
+  const [quantity, setQuantity] = useState(String(initial.quantity ?? ''));
+  const [price, setPrice] = useState(String(initial.unitPriceMinor ?? ''));
+  const [note, setNote] = useState(initial.note ?? '');
+  const [cancelled, setCancelled] = useState(initial.resultStatus === 'cancelled');
+  const [error, setError] = useState('');
+  const changed = original.purchaseId !== base.purchaseId || original.reviewRevision !== base.reviewRevision;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || changed) return;
+    const count = fieldInteger(quantity, 1_000_000);
+    const unitPriceMinor = price.trim() ? fieldInteger(price) : null;
+    if (count === null || (price.trim() && unitPriceMinor === null)
+      || (unitPriceMinor !== null && !Number.isSafeInteger(count * unitPriceMinor))) {
+      setError('请填写有效的实际数量和日元单价。价格未知时可以留空。');
+      return;
+    }
+    setError('');
+    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled });
   }
-  const nameCounts = new Map<string, number>();
-  for (const group of groups.values()) nameCounts.set(group.name, (nameCounts.get(group.name) ?? 0) + 1);
-  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id)).map(group =>
-    (nameCounts.get(group.name) ?? 0) > 1 ? { ...group, name: group.name + ' · ' + group.id.slice(-6) } : group);
+
+  return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
+    <div className="field-entry-grid">
+      <label>实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)}
+        disabled={busy || changed} required /></label>
+      <label>实际单价（日元）<input inputMode="numeric" placeholder="未知可留空" value={price}
+        onChange={event => setPrice(event.target.value)} disabled={busy || changed} /></label>
+    </div>
+    {fieldInteger(quantity) === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
+      onChange={event => setCancelled(event.target.checked)} disabled={busy || changed} />取消这项购买</label>}
+    <label>现场记录<textarea value={note} onChange={event => setNote(event.target.value)} rows={2}
+      maxLength={2000} disabled={busy || changed} /></label>
+    {changed && <p className="field-notice" role="status">账目已更新。关闭编辑后重新核对最新记录。</p>}
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <div className="live-field-detail-actions">
+      <button type="submit" className="field-primary" disabled={busy || changed}>{busy ? '正在保存…' : '提交补正'}</button>
+      <button type="button" className="secondary" onClick={onCancel} disabled={busy}>关闭编辑</button>
+    </div>
+  </form>;
 }
 
-function csvCell(value: string | number | null) {
-  const text = String(value ?? '');
-  const safe = typeof value === 'string' && (/^[\t\r\n]/.test(text) || /^[\s\uFEFF]*[=+\-@]/.test(text)) ? "'" + text : text;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
-
-function downloadCsv(report: Report) {
-  const rows = [
-    ['结算版本', '活动日期', '场馆', '展厅', '摊位', '商品', '客户', '需求数量', '实际数量', '单位', '实际单价（JPY）', '金额（JPY）',
-      '购买结果', '记录人', '记录时间', '现场记录', '需求编号', '客户编号', '记录人编号'],
-    ...report.lines.map(line => [report.version, line.eventDay, line.venueName, line.hallName, line.boothCode, line.itemName,
-      line.customerName, line.quantityRequested, line.quantity, line.unitLabel, line.unitPriceMinor, line.amountMinor,
-      resultLabels[line.resultStatus], line.recorderName, line.recordedAt, line.note, line.requestId, line.customerId, line.recordedBy]),
-  ];
-  const url = URL.createObjectURL(new Blob(['\uFEFF', rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `stallrun-settlement-${report.settlementId}-v${report.version}.csv`;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export default function FieldSettlementReview({ client, userId, teamId, eventId, revision, settlementId, busy, ready, onConfirm }: {
+export default function FieldSettlementReview(props: {
   client: SupabaseClient;
   userId: string;
   teamId: string;
   eventId: string;
-  revision: string;
-  settlementId: string | null;
-  busy: boolean;
-  ready: boolean;
-  onConfirm: () => void;
+  eventDay?: string | null;
+  revision?: string;
+  focusTaskId?: string | null;
 }) {
-  const [report, setReport] = useState<Report>();
-  const [error, setError] = useState('');
+  const { client, userId, teamId, eventId, eventDay = null, revision, focusTaskId } = props;
+  return <LedgerReview key={JSON.stringify([userId, teamId, eventId, eventDay, focusTaskId])}
+    {...{ client, userId, teamId, eventId, eventDay, revision, focusTaskId }} />;
+}
+
+function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId }: {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  eventId: string;
+  eventDay: string | null;
+  revision?: string;
+  focusTaskId?: string | null;
+}) {
+  const [report, setReport] = useState<ReconciliationReport>();
+  const [readError, setReadError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [groupBy, setGroupBy] = useState<'customer' | 'recorder'>('customer');
-  const groups = useMemo(() => report ? summarize(report.lines, groupBy) : [], [report, groupBy]);
+  const [metric, setMetric] = useState<LedgerMetric>('actualMinor');
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<string | null>();
+  const [feedback, setFeedback] = useState<{ taskId: string; error?: string; notice?: string; revision?: string }>();
+  const [saving, setSaving] = useState(false);
+  const write = useRef<AbortController | undefined>(undefined);
+  const retry = useRef<{ payload: string; id: string } | undefined>(undefined);
+  const expectedWrite = feedback?.revision;
+  const busy = saving || Boolean(expectedWrite && (!report || BigInt(report.revision) < BigInt(expectedWrite)));
+
+  useEffect(() => () => write.current?.abort(), [client, userId, teamId, eventId]);
 
   useEffect(() => {
     const request = new AbortController();
-    setReport(undefined);
-    setError('');
-    async function load() {
-      const bearer = await mapRequestBearer(client, userId, request.signal);
-      const { data, error } = await client.rpc('field_settlement_report', { p_team_id: teamId, p_event_id: eventId })
-        .setHeader('Authorization', bearer).abortSignal(request.signal);
-      await mapRequestBearer(client, userId, request.signal);
-      request.signal.throwIfAborted();
-      if (error || !data || !Array.isArray(data.lines) || typeof data.revision !== 'string') {
-        throw new Error(error?.code === '42501' ? '当前账号不能查看结算明细。' : '结算明细暂时无法读取。');
+    setReadError('');
+    void loadReconciliation({ client, userId, teamId, eventId }, eventDay, request.signal).then(next => {
+      if (!request.signal.aborted) setReport(previous => !previous || BigInt(next.revision) >= BigInt(previous.revision) ? next : previous);
+    }).catch(cause => {
+      if (!request.signal.aborted) {
+        if (cause instanceof ReconciliationError && cause.reload) setReport(undefined);
+        setReadError(cause instanceof Error ? cause.message : '账目暂时无法读取。');
       }
-      setReport(data as Report);
-    }
-    void load().catch(cause => { if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '结算明细暂时无法读取。'); });
+    });
     return () => request.abort();
-  }, [client, teamId, eventId, userId, settlementId, attempt]);
+  }, [client, userId, teamId, eventId, eventDay, revision, attempt]);
 
-  if (error) return <div className="live-field-form"><p className="field-error" role="alert">{error}</p>
-    <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button></div>;
-  if (!report) return <p role="status">正在读取结算明细…</p>;
-  const matches = report.settlementId === settlementId && (settlementId !== null || report.revision === revision);
-  if (!matches) return <p className="field-notice" role="status">记录已更新。请关闭后重新打开结算核对。</p>;
-  return <div className="live-field-form live-field-settlement">
-    <div className="field-filters" aria-label="结算汇总方式">
-      <button type="button" aria-pressed={groupBy === 'customer'} onClick={() => setGroupBy('customer')}>按客户</button>
-      <button type="button" aria-pressed={groupBy === 'recorder'} onClick={() => setGroupBy('recorder')}>按记录人</button>
-    </div>
-    <ul className="live-field-settlement-groups">
-      {groups.map(group => <li key={group.id}><span>{group.name}<small>{group.count} 项{group.pending > 0 && ` · ${group.pending} 项待补价`}</small></span>
-        <strong>{yen.format(group.known)}</strong></li>)}
-    </ul>
-    {!report.lines.length && <p className="field-shared-empty">还没有现场购买记录。</p>}
-    {report.lines.length > 0 && <details className="live-field-detail-defer"><summary>逐项核对</summary>
-      <ul className="live-field-settlement-groups">{report.lines.map(line => <li key={line.requestId}>
-        <span>{[line.boothCode, line.itemName].filter(Boolean).join(' · ')}<small>
-          {[line.eventDay, line.hallName, line.customerName ?? '未记录客户', resultLabels[line.resultStatus], `${line.quantity}/${line.quantityRequested} ${line.unitLabel ?? ''}`].filter(Boolean).join(' · ')}
-        </small></span><strong>{fieldMoney(line.amountMinor)}</strong></li>)}</ul>
-    </details>}
-    {settlementId ? <button type="button" className="secondary" onClick={() => downloadCsv(report)}>导出正式结算 CSV</button>
-      : <button type="button" className="field-primary" disabled={!ready || busy} onClick={onConfirm}>确认结算</button>}
+  const groups = useMemo(() => {
+    const booths = new Map<string, ReconciliationLine[]>();
+    const search = query.trim().toLowerCase();
+    for (const line of report?.lines ?? []) {
+      const key = boothKey(line);
+      const rows = booths.get(key) ?? [];
+      rows.push(line);
+      booths.set(key, rows);
+    }
+    return [...booths].filter(([, lines]) => (!search || lines.some(line =>
+      [line.boothCode, line.itemName, line.venueName, line.hallName, line.customerName, line.buyerName, line.recorderName]
+        .some(text => text?.toLowerCase().includes(search))))
+      && (metric !== 'correctionMinor' || lines.some(line => line.correctionMinor !== null && BigInt(line.correctionMinor) !== 0n)));
+  }, [report, query, metric]);
+  const focusedLine = focusTaskId ? report?.lines.find(line => line.taskId === focusTaskId) : undefined;
+  const activeBooth = expanded === undefined && focusedLine ? boothKey(focusedLine) : expanded;
+  const incomplete = report?.lines.filter(line => line.purchaseId && (!line.recorderId || line.proposal)).length ?? 0;
+
+  async function save(command: ReconciliationCommand) {
+    if (write.current || busy || readError) return false;
+    const request = new AbortController();
+    write.current = request;
+    setFeedback({ taskId: command.taskId });
+    setSaving(true);
+    try {
+      const payload = JSON.stringify(command);
+      const operation = retry.current?.payload === payload ? retry.current.id : operationId();
+      retry.current = { payload, id: operation };
+      const nextRevision = await saveReconciliation({ client, userId, teamId, eventId }, command, operation, request.signal);
+      if (request.signal.aborted) return false;
+      retry.current = undefined;
+      setFeedback({ taskId: command.taskId, revision: nextRevision,
+        notice: command.type === 'propose' ? '补正已提交，等待确认。' : '记录已确认。' });
+      setAttempt(value => value + 1);
+      return true;
+    } catch (cause) {
+      if (request.signal.aborted) return false;
+      setFeedback({ taskId: command.taskId, error: cause instanceof Error ? cause.message : '账目暂时无法保存。' });
+      if (cause instanceof ReconciliationError && cause.reload) {
+        retry.current = undefined;
+        setAttempt(value => value + 1);
+      }
+      return false;
+    } finally {
+      if (write.current === request) write.current = undefined;
+      if (!request.signal.aborted) setSaving(false);
+    }
+  }
+
+  return <div className="live-field-form field-ledger">
+    {readError && <div className="field-ledger-toolbar">
+      <p className="field-error" role="alert">{readError}</p>
+      <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取</button>
+    </div>}
+    {!report && !readError && <p role="status">正在读取结算明细…</p>}
+    {report && <>
+      <div className="field-ledger-metrics" aria-label="按金额查看摊位">
+        {ledgerMetrics.map(([key, label]) => {
+          const summary = ledgerTotal(report.lines, key);
+          return <button type="button" key={key} aria-pressed={metric === key} onClick={() => setMetric(key)}>
+            <span>{label}</span><strong>{ledgerMoney(summary.amount)}</strong>
+            {summary.unknown > 0 && <small>{summary.unknown} 项金额待定</small>}
+          </button>;
+        })}
+      </div>
+      <p className="field-ledger-caption">计划金额按需求数量乘以参考单价计算。补正金额为实际金额与计划金额之差。</p>
+      <div className="field-ledger-toolbar">
+        <span>{report.lines.length} 项{incomplete > 0 && ' · ' + incomplete + ' 项待核对'}</span>
+        <button type="button" className="secondary" disabled={!report.lines.length || busy || !!readError}
+          onClick={() => exportReconciliation(report, eventId, eventDay)}><Download size={16} aria-hidden />导出账目 CSV</button>
+      </div>
+      {report.lines.length > 0 && <label className="field-search"><Search size={17} aria-hidden />
+        <input aria-label="搜索账目" placeholder="搜索摊位、商品或成员" value={query} onChange={event => setQuery(event.target.value)} />
+      </label>}
+      {focusTaskId && !focusedLine && <p className="field-notice" role="status">这项任务不在当前账目范围内。</p>}
+      {!groups.length && <p className="field-shared-empty">{query.trim() ? '没有符合条件的账目。' :
+        metric === 'correctionMinor' && report.lines.length ? '目前没有已知金额有差异的摊位。' : '还没有可查看的任务。'}</p>}
+      {groups.map(([key, lines]) => {
+        const group = ledgerTotal(lines, metric);
+        const first = lines[0];
+        const opened = key === activeBooth;
+        const buyers = new Map(lines.flatMap(line => line.buyerId && line.buyerName ? [[line.buyerId, line.buyerName]] : []));
+        return <section className="field-ledger-booth" key={key} aria-label={first.boothCode}>
+          <button type="button" className="field-ledger-booth-trigger" aria-expanded={opened} onClick={() => setExpanded(opened ? null : key)}>
+            <span><strong>{first.boothCode}</strong><small>{boothLocation(first)}</small></span>
+            <span><strong>{ledgerMoney(group.amount)}</strong><small>{group.unknown > 0 && group.unknown + ' 项待定'}</small></span>
+            <ChevronDown size={18} aria-hidden />
+          </button>
+          {opened && <div className="field-ledger-booth-body">
+            {buyers.size > 1 && <p className="field-ledger-caption">购买人 · {[...buyers.values()].join('、')}</p>}
+            {lines.map(line => <LedgerTask key={line.requestId} line={line} focused={line.taskId === focusTaskId} busy={busy || !!readError}
+              feedback={feedback && feedback.taskId === line.taskId ? feedback : undefined} onSave={save} />)}
+          </div>}
+        </section>;
+      })}
+    </>}
   </div>;
 }

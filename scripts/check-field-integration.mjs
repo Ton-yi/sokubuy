@@ -22,7 +22,7 @@ try {
     create role authenticated;
     create role service_role bypassrls;
     create schema auth;
-    create table auth.users(id uuid primary key);
+    create table auth.users(id uuid primary key, is_anonymous boolean not null default false);
     create function auth.uid() returns uuid language sql stable as
       $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     create function auth.jwt() returns jsonb language sql stable as
@@ -85,6 +85,20 @@ try {
     'verify-activity-map-templates.sql', 'verify-demand-day-order.sql']) {
     await verify(file);
   }
+
+  stage = 'day collaboration migration';
+  const collaboration = await Promise.all(['team-management.sql', 'activity-day-hours.sql', 'event-day-access.sql',
+    'field-chat-rooms.sql', 'field-reconciliation.sql', 'event-map-replacement.sql'].map(file => read('database/' + file)));
+  const collaborationMigrations = names.filter(name => name.endsWith('_stallrun_day_collaboration.sql'));
+  assert.equal(collaborationMigrations.length, 1, 'Expected one combined day collaboration migration.');
+  const collaborationMigration = await read('supabase/migrations/' + collaborationMigrations[0]);
+  assert.equal(collaborationMigration, 'begin;\n\n' + collaboration.map(sql => sql.replace(/^begin;\s*\n|\nbegin;\n/, '\n').replace(/\bcommit;\s*$/i, '').trim()).join('\n\n') + '\n\ncommit;\n');
+  await db.exec(collaborationMigration);
+  for (const file of ['verify-team-management.sql', 'verify-activity-day-hours.sql', 'verify-event-day-access.sql',
+    'verify-field-chat-rooms.sql', 'verify-field-reconciliation.sql', 'verify-event-map-replacement.sql']) {
+    await verify(file);
+  }
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');

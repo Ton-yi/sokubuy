@@ -1,9 +1,27 @@
 import { useState } from 'react';
-import { maxEventDays } from '../lib/event-calendar.ts';
+import { draftDayHours, isDayHours, maxEventDays, type DayHours } from '../lib/event-calendar.ts';
 
-export default function ActivityDateFields({ dates, onChange, disabled }: {
+export function DayHoursFields({ hours, onChange, disabled }: {
+  hours: DayHours;
+  onChange: (hours: DayHours) => void;
+  disabled?: boolean;
+}) {
+  return <div className="environment-day-hours">
+    <label>开始时间<input type="time" value={hours.openTime} disabled={disabled}
+      onInput={event => onChange({ ...hours, openTime: event.currentTarget.value })}
+      onChange={event => onChange({ ...hours, openTime: event.currentTarget.value })} /></label>
+    <label>结束时间<input type="time" value={hours.closeTime} disabled={disabled}
+      onInput={event => onChange({ ...hours, closeTime: event.currentTarget.value })}
+      onChange={event => onChange({ ...hours, closeTime: event.currentTarget.value })} /></label>
+    {isDayHours(hours) && hours.closeTime < hours.openTime && <span>次日结束</span>}
+  </div>;
+}
+
+export default function ActivityDateFields({ dates, hours, onChange, onHoursChange, disabled }: {
   dates: readonly string[];
+  hours?: readonly (DayHours | undefined)[];
   onChange: (dates: string[]) => void;
+  onHoursChange?: (hours: (DayHours | undefined)[]) => void;
   disabled?: boolean;
 }) {
   const [count, setCount] = useState<string>();
@@ -18,10 +36,21 @@ export default function ActivityDateFields({ dates, onChange, disabled }: {
         setCount(input.value);
         if (!input.validity.valid) return;
         const length = input.valueAsNumber;
-        if (Number.isInteger(length) && length !== dates.length) onChange(Array.from({ length }, (_, index) => dates[index] ?? ''));
+        if (Number.isInteger(length) && length !== dates.length) {
+          onChange(Array.from({ length }, (_, index) => dates[index] ?? ''));
+          if (hours && length < hours.length) onHoursChange?.(hours.slice(0, length));
+        }
       }} /></label>
-    <div className="environment-date-grid">{dates.map((date, index) => <label key={index}>第{index + 1}天<input type="date" required
-      min={dates[index - 1] || undefined} value={date} onInput={event => updateDate(index, event.currentTarget.value)}
-      onChange={event => updateDate(index, event.currentTarget.value)} /></label>)}</div>
+    <div className={`environment-date-grid${hours ? ' environment-date-grid-hours' : ''}`}>{dates.map((date, index) => <div key={index}
+      role={hours ? 'group' : undefined} aria-label={hours ? `第${index + 1}天` : undefined}>
+      <label>第{index + 1}天<input type="date" required min={dates[index - 1] || undefined} value={date}
+        onInput={event => updateDate(index, event.currentTarget.value)} onChange={event => updateDate(index, event.currentTarget.value)} /></label>
+      {hours && <DayHoursFields hours={draftDayHours(hours, index)} onChange={value => {
+        const next = [...hours];
+        next[index] = value;
+        onHoursChange?.(next);
+      }} />}
+    </div>)}</div>
+    {hours && <small>时间可留空。后续日期默认沿用第一天的时间。</small>}
   </fieldset>;
 }

@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, Link2, Send, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
-import { loadEventMembers, type EventMember } from '../lib/member-operations.ts';
 import {
-  checkFieldChatImage, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
-  loadFieldChat, sendFieldChatMessage, type FieldChatMessage, type FieldChatScope, type FieldChatSend,
+  checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
+  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
+  type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
 import './field-chat.css';
 
@@ -15,6 +15,9 @@ type Mention = { kind: 'user' | 'venue' | 'all'; id: string; label: string };
 type SharedDraft = { body: string; kind?: FieldChatMessage['kind'] };
 export type FieldChatProps = FieldChatScope & {
   client: SupabaseClient;
+  eventDay: string | null | undefined;
+  requestedRoomId?: string;
+  onRequestedRoomConsumed?: () => void;
   venues?: readonly Venue[];
   sharedTask?: SharedTask | null;
   onSharedTaskConsumed?: () => void;
@@ -85,14 +88,218 @@ function ChatImage({ client, scope, path, number }: {
 }
 
 export default function FieldChat(props: FieldChatProps) {
-  return <ChatRoom key={`${props.teamId}:${props.eventId}:${props.userId}`} {...props} />;
+  if (props.eventDay === undefined) {
+    return <section className="field-chat" hidden={props.active === false} aria-label="活动聊天"><p>正在读取活动日期…</p></section>;
+  }
+  return <RoomSelection key={`${props.teamId}:${props.eventId}:${props.userId}:${props.eventDay}`} {...props} eventDay={props.eventDay} />;
+}
+
+type ChatDayProps = FieldChatProps & { eventDay: string | null };
+
+function RoomSelection(props: ChatDayProps) {
+  const { client, teamId, eventId, userId, eventDay, requestedRoomId, onRequestedRoomConsumed, active = true } = props;
+  const scope = useMemo(() => ({ teamId, eventId, userId }), [teamId, eventId, userId]);
+  const storageKey = `stallrun:chat-room:${teamId}:${eventId}:${userId}:${eventDay ?? 'undated'}`;
+  const [roomId, setRoomId] = useState(() => {
+    if (requestedRoomId) return requestedRoomId;
+    try { return localStorage.getItem(storageKey) ?? ''; } catch { return ''; }
+  });
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadFieldChatRooms>>>();
+  const [error, setError] = useState('');
+  const [managementError, setManagementError] = useState('');
+  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [managerPanel, setManagerPanel] = useState<'venue' | 'main'>();
+  const [venueId, setVenueId] = useState('');
+  const [grants, setGrants] = useState<FieldChatMainGrant[]>();
+  const controller = useRef<AbortController>(null);
+  const refresh = useRef<() => void>(() => {});
+  const handledRequest = useRef<string>(undefined);
+  const room = catalog?.rooms.find(item => item.id === roomId) ?? catalog?.rooms.find(item => item.kind === 'day');
+  const newVenues = catalog?.venueOptions.filter(venue => !catalog.rooms.some(item => item.venueId === venue.id)) ?? [];
+  const availableRoomIds = catalog?.rooms.map(item => item.id).sort().join(',') ?? '';
+  const selectedRoomId = useRef(room?.id);
+  selectedRoomId.current = room?.id;
+  const mentionHandler = useRef(props.onMention);
+  mentionHandler.current = props.onMention;
+  const hasMentionHandler = Boolean(props.onMention);
+  const notified = useRef(new Set<string>());
+  const checkedRooms = useRef(new Set<string>());
+  const notifyMention = useCallback((message: FieldChatMessage, historical = false) => {
+    if (notified.current.has(message.id)) return;
+    notified.current.add(message.id);
+    if (!historical) mentionHandler.current?.(message);
+  }, []);
+
+  useEffect(() => {
+    if (!requestedRoomId) {
+      handledRequest.current = undefined;
+    } else if (catalog?.rooms.some(item => item.id === requestedRoomId) && handledRequest.current !== requestedRoomId) {
+      handledRequest.current = requestedRoomId;
+      setRoomId(requestedRoomId);
+      onRequestedRoomConsumed?.();
+    }
+  }, [catalog, requestedRoomId, onRequestedRoomConsumed]);
+  useEffect(() => {
+    if (!room) return;
+    try { localStorage.setItem(storageKey, room.id); } catch { /* storage can be unavailable */ }
+  }, [storageKey, room?.id]);
+  useEffect(() => {
+    const session = new AbortController();
+    controller.current = session;
+    let loading = false;
+    async function load() {
+      if (loading || session.signal.aborted) return;
+      loading = true;
+      try {
+        const next = await loadFieldChatRooms(client, scope, eventDay, session.signal);
+        if (!session.signal.aborted) { setCatalog(next); setError(''); }
+      } catch (cause) {
+        if (session.signal.aborted) return;
+        if (cause instanceof FieldChatError && cause.denied) setCatalog(undefined);
+        setError(cause instanceof Error ? cause.message : '暂时无法读取聊天室。');
+      } finally { loading = false; }
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
+    refresh.current = () => void load();
+    const timer = window.setInterval(onVisible, 15_000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', refresh.current);
+    void load();
+    return () => {
+      session.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', refresh.current);
+    };
+  }, [client, scope, eventDay]);
+
+  useEffect(() => {
+    if (!availableRoomIds || !hasMentionHandler) return;
+    const rooms = new Set(availableRoomIds.split(','));
+    for (const id of checkedRooms.current) {
+      if (!rooms.has(id)) checkedRooms.current.delete(id);
+    }
+    const session = new AbortController();
+    const reading = new Set<string>();
+    const queued = new Set<string>();
+    async function sync(id: string) {
+      if (id === selectedRoomId.current || session.signal.aborted) return;
+      if (reading.has(id)) { queued.add(id); return; }
+      reading.add(id);
+      try {
+        const messages = await loadFieldChat(client, { ...scope, roomId: id }, {}, session.signal);
+        if (session.signal.aborted || id === selectedRoomId.current) return;
+        const historical = !checkedRooms.current.has(id);
+        checkedRooms.current.add(id);
+        for (const message of messages) {
+          if (message.mentioned) notifyMention(message, historical);
+        }
+      } catch {
+        // The room catalog refresh removes revoked rooms. The next check retries network failures.
+      } finally {
+        reading.delete(id);
+        if (queued.delete(id)) void sync(id);
+      }
+    }
+    const refreshMentions = () => {
+      if (document.visibilityState === 'visible') {
+        for (const id of rooms) void sync(id);
+      }
+    };
+    const channel = client.channel(`field-chat-mentions:${teamId}:${eventId}:${operationId()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'field_chat_messages', filter: `event_id=eq.${eventId}` }, change => {
+        const id = change.new.room_id;
+        if (typeof id === 'string' && rooms.has(id)) void sync(id);
+      })
+      .subscribe();
+    const timer = window.setInterval(refreshMentions, 24_000);
+    document.addEventListener('visibilitychange', refreshMentions);
+    window.addEventListener('online', refreshMentions);
+    refreshMentions();
+    return () => {
+      session.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshMentions);
+      window.removeEventListener('online', refreshMentions);
+      void client.removeChannel(channel);
+    };
+  }, [client, scope, teamId, eventId, availableRoomIds, hasMentionHandler, notifyMention]);
+
+  async function manage(operation: (signal?: AbortSignal) => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setManagementError('');
+    const signal = controller.current?.signal;
+    try { await operation(signal); }
+    catch (cause) {
+      if (!signal?.aborted) setManagementError(cause instanceof Error ? cause.message : '操作暂时无法完成。');
+    } finally {
+      if (!signal?.aborted) setBusy(false);
+    }
+  }
+
+  function openPanel(panel: 'venue' | 'main') {
+    setManagementError('');
+    setManagerPanel(current => current === panel ? undefined : panel);
+    if (panel === 'main' && managerPanel !== 'main') {
+      void manage(async signal => { setGrants(await loadFieldChatMainGrants(client, scope, signal)); });
+    }
+  }
+
+  const roomControls = <div className="field-chat-room-controls">
+    <select aria-label="聊天室" value={room?.id ?? ''} disabled={sending || busy} onChange={event => setRoomId(event.target.value)}>
+      {catalog?.rooms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select>
+    {catalog?.canManage && <div className="field-chat-room-actions">
+      {newVenues.length > 0 && <button className="text-button" type="button" disabled={busy} aria-expanded={managerPanel === 'venue'}
+        onClick={() => openPanel('venue')}>新增场馆聊天室</button>}
+      <button className="text-button" type="button" disabled={busy} aria-expanded={managerPanel === 'main'}
+        onClick={() => openPanel('main')}>主聊天室权限</button>
+    </div>}
+    {catalog?.canManage && managerPanel === 'venue' && eventDay && <form className="field-chat-room-actions" onSubmit={event => {
+      event.preventDefault();
+      if (!venueId) return;
+      void manage(async signal => {
+        const nextRoom = await createFieldChatVenueRoom(client, scope, eventDay, venueId, signal);
+        const nextCatalog = await loadFieldChatRooms(client, scope, eventDay, signal);
+        setCatalog(nextCatalog);
+        setRoomId(nextRoom);
+        setVenueId('');
+        setManagerPanel(undefined);
+      });
+    }}>
+      <select aria-label="选择场馆" value={venueId} disabled={busy} onChange={event => setVenueId(event.target.value)}>
+        <option value="">选择场馆</option>
+        {newVenues.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+      </select>
+      <button type="submit" className="text-button" disabled={busy || !venueId}>建立聊天室</button>
+    </form>}
+    {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label="按日加入成员的主聊天室权限">
+      {grants?.length === 0 && <p>目前没有按日加入的成员。</p>}
+      {grants?.map(member => <label key={member.userId}>
+        <input type="checkbox" checked={member.granted} disabled={busy} onChange={event => {
+          const granted = event.target.checked;
+          void manage(async signal => { setGrants(await setFieldChatMainGrant(client, scope, member.userId, granted, signal)); });
+        }} />
+        {member.displayName}
+      </label>)}
+    </div>}
+    {managementError && <p role="alert">{managementError}</p>}
+  </div>;
+
+  if (!room) return <section className="field-chat" hidden={!active} aria-label="活动聊天">
+    <p role="status">{error || (catalog ? '当天聊天室暂时无法打开。' : '正在读取聊天室…')}</p>
+    {(error || catalog) && <button type="button" className="text-button" onClick={() => refresh.current()}>重试</button>}
+  </section>;
+  return <ChatRoom key={room.id} {...props} roomId={room.id} roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} />;
 }
 
 function ChatRoom({
-  client, teamId, eventId, userId, venues = [], sharedTask, onSharedTaskConsumed,
+  client, teamId, eventId, userId, roomId, roomControls, onSendingChange, venues = [], sharedTask, onSharedTaskConsumed,
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, active = true, onMention,
-}: FieldChatProps) {
-  const scope = useMemo(() => ({ teamId, eventId, userId }), [teamId, eventId, userId]);
+}: FieldChatProps & { roomId: string; roomControls: ReactNode; onSendingChange: (sending: boolean) => void }) {
+  const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
   const [status, setStatus] = useState<'loading' | 'connected' | 'refreshing' | 'offline' | 'denied'>('loading');
   const [error, setError] = useState('');
@@ -103,7 +310,7 @@ function ChatRoom({
   const [kind, setKind] = useState<FieldChatMessage['kind']>('message');
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<Mention[]>([]);
-  const [mentions, setMentions] = useState<EventMember[]>([]);
+  const [mentions, setMentions] = useState<FieldChatMember[]>([]);
   const [memberError, setMemberError] = useState('');
   const [query, setQuery] = useState<{ start: number; end: number; text: string }>();
   const [notice, setNotice] = useState('');
@@ -199,8 +406,8 @@ function ChatRoom({
       }
     }
     refresh.current = venueCheck => { void sync(venueCheck); };
-    const channel = client.channel(`field-chat:${teamId}:${eventId}:${operationId()}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'field_chat_messages', filter: `event_id=eq.${eventId}` }, () => { void sync(); })
+    const channel = client.channel(`field-chat:${teamId}:${eventId}:${roomId}:${operationId()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'field_chat_messages', filter: `room_id=eq.${roomId}` }, () => { void sync(); })
       .subscribe(state => {
         if (controller.signal.aborted) return;
         realtimeReady = state === 'SUBSCRIBED';
@@ -220,7 +427,12 @@ function ChatRoom({
       window.removeEventListener('online', reconnect);
       void client.removeChannel(channel);
     };
-  }, [client, scope, teamId, eventId]);
+  }, [client, scope, teamId, eventId, roomId]);
+
+  useEffect(() => {
+    onSendingChange(sending);
+    return () => onSendingChange(false);
+  }, [sending, onSendingChange]);
 
   useEffect(() => {
     if (pending || !sharedTask || consumedTask.current === sharedTask) return;
@@ -265,10 +477,10 @@ function ChatRoom({
     rosterLoading.current = true;
     setMemberError('');
     const current = session.current;
-    void loadEventMembers(client, teamId, eventId, userId).then(roster => {
+    void loadFieldChatRoomMembers(client, scope, current?.signal).then(roster => {
       if (current?.signal.aborted) return;
       rosterCheckedAt.current = Date.now();
-      setMentions(roster.members.filter(member => member.status === 'active' && member.userId !== userId));
+      setMentions(roster.filter(member => member.userId !== userId));
     }).catch(() => {
       if (!current?.signal.aborted) setMemberError('成员名单暂时无法读取。');
     }).finally(() => { rosterLoading.current = false; });
@@ -392,6 +604,7 @@ function ChatRoom({
         status === 'refreshing' ? '定时同步' : status === 'denied' ? '无法访问' : '等待重新连接'}</span>
       {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
     </header>
+    {roomControls}
     {notice && <div className="field-chat-notice" role="status"><span>{notice}</span><button type="button" className="field-icon-button" aria-label="关闭提及提醒" onClick={() => setNotice('')}><X size={18} /></button></div>}
     <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off" onScroll={event => {
       const log = event.currentTarget;
@@ -411,6 +624,7 @@ function ChatRoom({
             event.preventDefault();
             onTaskOpen(message.taskId!);
           }}><Link2 size={16} />{message.taskLabel ?? '打开任务'}</a>}
+          {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
           {message.images.length > 0 && <div className="field-chat-images">{message.images.map((path, index) =>
             <ChatImage key={path} client={client} scope={scope} path={path} number={index + 1} />)}</div>}
         </div>

@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { Hand, ListTree, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { eventFieldHash, loadEventMaps, publishEventMap, type EventMapRow, type HallRow } from '../lib/event-maps.ts';
+import { eventFieldHash, loadEventMaps, previewEventMapReplacement, publishEventMap, replaceEventMap,
+  type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import { addEventMapTemplate, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, listEventMapTemplates, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
@@ -766,6 +767,30 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       if (openEditor && result.draft) { setMode('activity'); openDraft(result.draft); onWorkspaceChange(true); }
     });
   }
+  function mapReplacementTarget(template: CloudMapDraft, map: EventMapRow) {
+    if (!eventId || !capabilities?.canPublishActivity || !activityCloudScope || dirty ||
+      (map.event_day ?? null) !== activityDay || template.hallId !== map.hall?.id) {
+      throw new Error('请确认当天展厅及已保存的活动模板。');
+    }
+    return { teamId, eventId, mapId: map.id, templateId: template.id, templateRevision: template.revision, expectedUserId: userId };
+  }
+  function previewPublishedReplacement(template: CloudMapDraft, map: EventMapRow) {
+    const target = mapReplacementTarget(template, map);
+    return managementMutation(signal => previewEventMapReplacement(client, target, signal));
+  }
+  async function replacePublished(template: CloudMapDraft, map: EventMapRow, preview: MapReplacementPreview) {
+    const target = mapReplacementTarget(template, map);
+    const expectedVersionId = preview.template_version_id;
+    const result = await managementMutation(async signal => {
+      const image = await loadCloudMapDraftImage(client, activityCloudScope!, template, signal);
+      return replaceEventMap(client, { ...target, image, expectedVersionId,
+        operationId: stableManagementOperation(`replace:${map.id}:${expectedVersionId}:${template.id}:${template.revision}`),
+      }, signal);
+    });
+    notify(`已更新「${map.hall?.name ?? map.name}」当天地图，共 ${result.booth_count} 个摊位。`);
+    setLoadAttempt(value => value + 1);
+    onPublish(target.eventId, result.id);
+  }
   function openManagedActivityDraft(draft: CloudMapDraft) {
     if (locked || entryDisabled || !capabilities?.canEditActivity || !configurations.some(row => row.draft?.id === draft.id && !row.publishedMapId)) return;
     setMode('activity'); openDraft(draft); onWorkspaceChange(true);
@@ -1001,6 +1026,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onAddActivityTemplate={capabilities?.canEditActivity ? addManagedActivityTemplate : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
         onApplyTemplate={capabilities?.canEditActivity ? (template, hall) => applyTemplate(template, hall) : undefined}
+        onPreviewReplacement={capabilities?.canPublishActivity ? previewPublishedReplacement : undefined}
+        onReplacePublished={capabilities?.canPublishActivity ? replacePublished : undefined}
         onAssignTemplate={capabilities?.canEditTemplates && capabilities?.canEditActivity ? assignManagedTemplate : undefined}
         onViewPublished={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />

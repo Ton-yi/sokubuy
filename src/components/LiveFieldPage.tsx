@@ -8,7 +8,9 @@ import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subsc
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
+import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
 import { loadFieldPhotos, saveFieldPhoto } from '../lib/field-photos.ts';
+import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { operationId } from '../lib/id.ts';
 import FieldMapCanvas from './FieldMapCanvas.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
@@ -32,6 +34,7 @@ type Props = {
   mapError?: string;
   maps: readonly EventMapRow[];
   eventDays?: readonly string[];
+  eventDayHours?: readonly EventDayHours[];
   onMapChange: (id: string) => void;
   onRetryMap: () => void;
   onBack: () => void;
@@ -39,11 +42,11 @@ type Props = {
 type Sheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string }
   | { kind: 'booth'; code: string }
   | { kind: 'image'; id: string; image: 'booth' | 'demand' | 'actual' }
-  | { kind: 'settle'; revision: string }
+  | { kind: 'settle'; scope: 'day' | 'event'; taskId?: string }
   | { kind: 'settings' | 'event' | 'add' };
 type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 type Notice = { body: string; signingTask?: string };
-type Reminder = { id: string; body: string; tab: 'chat' | 'deferred' };
+type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string };
 type PendingPhoto = { taskId: string; id: string; file: File };
 const nav = {
   map: { icon: MapIcon, label: '地图' },
@@ -158,7 +161,7 @@ function AddOrder({ activity, boothCode, busy, onSave }: {
   </form>;
 }
 
-export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, eventDays, onMapChange, onRetryMap, onBack }: Props) {
+export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
@@ -178,6 +181,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [zoom, setZoom] = useState(1);
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [reminderRoom, setReminderRoom] = useState<string>();
+  const [reminderTask, setReminderTask] = useState<string>();
   const [sharedTask, setSharedTask] = useState<{ id: string; label: string }>();
   const [sharedDraft, setSharedDraft] = useState<{ body: string; kind: 'rescue' }>();
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
@@ -199,6 +204,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? rows.find(row => row.taskId === sheet.id) : undefined;
   const taskState = task && states.get(task.taskId);
   const taskDetailOpen = sheet?.kind === 'task';
+  const activeMap = maps.find(map => map.id === mapId);
+  const selectedDay = activeMap?.event_day ?? activity?.eventDay ?? null;
+  const chatDay = activeMap || activity?.eventDay !== undefined ? selectedDay : undefined;
   const rowsByBooth = useMemo(() => {
     const groups = new Map<string, CloudDemandTask[]>();
     for (const row of rows) {
@@ -214,13 +222,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const enqueueReminder = useCallback((value: Reminder) => setReminders(queue => queue.some(item => item.id === value.id) ? queue : [...queue, value]), []);
   const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt,
-    body: message.body, tab: 'deferred' }), [enqueueReminder]);
+    body: message.body, tab: 'deferred', taskId: message.taskId }), [enqueueReminder]);
   const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, { enabled: preferences.deferral.enabled, onReminder: reminder });
   const deferralRows = useMemo(() => new Map((deferrals.snapshot?.rows ?? [])
     .filter(row => row.recipientId === userId || row.notifyMe).map(row => [row.taskId, row])), [deferrals.snapshot, userId]);
   const allDeferrals = useMemo(() => new Map((deferrals.snapshot?.rows ?? []).map(row => [row.taskId, row])), [deferrals.snapshot]);
   const deferralOutcomes = useMemo(() => new Map((deferrals.snapshot?.outcomes ?? []).map(row => [row.taskId, row])), [deferrals.snapshot]);
   const inDeferred = deferred && preferences.deferral.enabled && tab === 'tasks';
+  const reminderOnly = useMemo(() => {
+    if (!data || !inDeferred) return [];
+    const taskIds = new Set(rows.map(row => row.taskId));
+    return [...deferralRows.values()].filter(row => !taskIds.has(row.taskId));
+  }, [data, inDeferred, rows, deferralRows]);
+  const focusedReminder = reminderTask ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
   const reads = useMemo(() => createFieldRefresh(async signal => {
@@ -287,16 +301,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [client, eventId, reads, refresh]);
 
   useEffect(() => {
+    setMembers([]);
+    if (chatDay === undefined) return;
     const request = new AbortController();
-    void client.rpc('get_event_members', { p_team_id: teamId, p_event_id: eventId }).abortSignal(request.signal).then(({ data: roster }) => {
-      if (request.signal.aborted) return;
-      const list = Array.isArray(roster?.members) ? roster.members : [];
-      setMembers(list.flatMap((row: { userId?: unknown; displayName?: unknown; status?: unknown }) =>
-        typeof row.userId === 'string' && typeof row.displayName === 'string' && row.status === 'active'
-          ? [{ id: row.userId, name: row.displayName }] : []));
-    });
+    void loadEventDayRoster(client, userId, teamId, eventId, chatDay, request.signal).then(roster => {
+      if (!request.signal.aborted) setMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
+    }).catch(() => { if (!request.signal.aborted) setMembers([]); });
     return () => request.abort();
-  }, [client, teamId, eventId, taskDetailOpen]);
+  }, [client, userId, teamId, eventId, chatDay, taskDetailOpen]);
 
   useEffect(() => {
     if (!preferences.rotate) return;
@@ -338,9 +350,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, []);
 
   useEffect(() => {
+    setReminderRoom(undefined);
+    setReminderTask(undefined);
     if (location.view === 'chat') { setTab('chat'); setDeferred(false); }
     if (location.view === 'deferred') { setTab('tasks'); setDeferred(true); }
-  }, [location.view, location.taskId]);
+  }, [mapId, location.view, location.taskId, location.chatRoomId]);
+
+  useEffect(() => {
+    if (!focusedReminder || !reminderOnly.some(row => row.taskId === focusedReminder)) return;
+    mainViewport.current?.querySelector(`[data-field-reminder="${CSS.escape(focusedReminder)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [focusedReminder, reminderOnly]);
 
   useEffect(() => {
     const id = location.taskId;
@@ -520,7 +539,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const settings = preferences.deferral;
     const existing = allDeferrals.get(row.taskId);
     const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
-    return <FieldDeferral key={`${row.taskId}:${eventDay ?? ''}`} eventDay={eventDay} startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
+    const dailyHours = eventDayHours?.find(hours => hours.date === eventDay);
+    const times = eventDayTimes(dailyHours);
+    const { startsAt, endsAt } = times ?? deferrals.snapshot;
+    return <FieldDeferral key={`${row.taskId}:${eventDay ?? ''}`} eventDay={eventDay}
+      startsAt={startsAt} endsAt={endsAt} useActivityDayWindow={Boolean(times)}
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} checkSide={settings.checkSide} existing={existing}
       outcome={detail ? deferralOutcomes.get(row.taskId) : undefined}
@@ -541,7 +564,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function openTask(id: string) {
-    if (!rows.some(row => row.taskId === id)) { setNotice({ body: '暂时找不到这项任务，请刷新共享清单。' }); return; }
+    if (write.current) return;
+    const row = rows.find(item => item.taskId === id);
+    if (!row) { setNotice({ body: '暂时找不到这项任务，请刷新共享清单。' }); return; }
+    if (row.eventMapId !== mapId && maps.some(map => map.id === row.eventMapId)) onMapChange(row.eventMapId);
     openSheet({ kind: 'task', id, intent: 'detail' });
   }
 
@@ -552,11 +578,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chooseTab('chat');
   }
 
-  const activeMap = maps.find(map => map.id === mapId);
-  const selectedDay = activeMap?.event_day ?? activity?.eventDay ?? null;
   const dayIndex = selectedDay ? eventDays?.indexOf(selectedDay) ?? -1 : -1;
   const dayName = dayIndex >= 0 ? `第${dayIndex + 1}天` : undefined;
+  const dayHoursLabel = displayDayHours(eventDayHours?.find(hours => hours.date === selectedDay));
   const dayMaps = selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps;
+  const chatVenues = venues.filter(venue => dayMaps.some(map => map.hall?.venue?.id === venue.id));
   const dayMapIds = new Set(dayMaps.map(map => map.id));
   const dayRows = rows.filter(row => {
     if (selectedDay) return row.eventDay === selectedDay || (row.eventDay == null && (dayMapIds.has(row.eventMapId) || row.eventMapId === mapId));
@@ -688,7 +714,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               if (items.length === selected.size) void save({ type: 'claim', items }).then(ok => { if (ok) setSelected(null); });
             }}>领取所选</button></div>}
           <div className="field-task-list">{sorted.map(card)}</div>
-          {!sorted.length && <p className="field-empty">{!data && !readError ? '正在读取共享任务…' : inDeferred ? '没有滞后任务' : '没有符合条件的待办'}</p>}
+          {reminderOnly.length > 0 && <section className="field-task-list live-field-reminders" aria-label="其他日期的返摊提醒">
+            <h3>其他日期的返摊提醒</h3>
+            {reminderOnly.map(row => <article key={row.taskId} data-field-reminder={row.taskId} className="field-difference-card">
+              <strong>{row.boothCode} · {row.itemName}</strong>
+              <span>{tokyoDeferralTime.format(new Date(row.dueAt))} · {row.audienceLabel}</span>
+              {row.signingNote && <p>{row.signingNote}</p>}
+            </article>)}
+          </section>}
+          {!sorted.length && !reminderOnly.length && <p className="field-empty">{!data && !readError ? '正在读取共享任务…' : inDeferred ? '没有滞后任务' : '没有符合条件的待办'}</p>}
           {canWrite && activity && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
         </section>
@@ -696,13 +730,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <div className="live-field-summary">
             <strong>{dayName ? `${dayName}购买对照` : selectedDay ? '当日购买对照' : '购买对照'}</strong>
             {displayedProgress && <span>已知金额 {fieldMoney(Number.isSafeInteger(displayedProgress.knownTotalMinor) ? displayedProgress.knownTotalMinor : null)} · 待记录 {displayedProgress.remainingCount} · 待补价 {displayedProgress.pendingPriceCount}</span>}
-            {progress && canManageEvent &&
-              <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', revision: progress.revision }, event.currentTarget)}>
-                {progress.finalized ? '查看活动结算' : '核对活动结算'}</button>}
+            {progress && <div className="live-field-detail-actions">
+              <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', scope: 'day' }, event.currentTarget)}>
+                {selectedDay ? '当天结算' : '结算明细'}</button>
+              {selectedDay && <button type="button" className="text-button" onClick={event => openSheet({ kind: 'settle', scope: 'event' }, event.currentTarget)}>汇总结算</button>}
+            </div>}
           </div>
           {dayRows.map(row => {
             const actual = states.get(row.taskId)?.purchase;
-            return <button type="button" className="field-difference-card" key={row.taskId} onClick={event => openSheet({ kind: 'task', id: row.taskId, intent: 'detail' }, event.currentTarget)}>
+            return <button type="button" className="field-difference-card" key={row.taskId}
+              onClick={event => openSheet({ kind: 'settle', scope: 'day', taskId: row.taskId }, event.currentTarget)}>
               <div><strong>{row.boothCode} · {row.itemName}</strong><span>{row.hallName} · {row.customerName}</span></div>
               <dl><div><dt>要买</dt><dd>{row.quantityRequested} {row.unitLabel}<span>预期单价 {fieldMoney(row.maxUnitPriceMinor)}</span></dd></div>
               <div><dt>买到</dt><dd>{actual ? actual.resultStatus === 'unavailable' ? '无货' : actual.resultStatus === 'cancelled' ? '已取消' : actual.quantity + ' ' + row.unitLabel : '尚未记录'}
@@ -713,13 +750,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           })}
         </section>
         <section hidden={tab !== 'chat'} aria-label="活动聊天">
-          <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId} venues={venues}
+          <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId} venues={chatVenues}
+            eventDay={chatDay} requestedRoomId={reminderRoom ?? location.chatRoomId}
+            onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}
             sharedTask={sharedTask} onSharedTaskConsumed={() => setSharedTask(undefined)}
             sharedDraft={sharedDraft} onSharedDraftConsumed={() => setSharedDraft(undefined)}
             onTaskOpen={openTask} taskHref={id => {
               const row = rows.find(item => item.taskId === id);
               return row ? eventFieldHash({ teamId, eventId, mapId: row.eventMapId, taskId: id }) : undefined;
-            }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || '你收到一条活动提及', tab: 'chat' })} />
+            }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || '你收到一条活动提及', tab: 'chat', roomId: message.roomId })} />
         </section>
       </main>
       <nav className="field-bottom-nav live-field-nav" aria-label="现场导航" style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
@@ -729,7 +768,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </nav>
       {reminders.length ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
-          if (reminders[0].tab === 'deferred') showDeferred(); else chooseTab('chat');
+          if (reminders[0].tab === 'deferred') { setReminderTask(reminders[0].taskId); showDeferred(); }
+          else { setReminderRoom(reminders[0].roomId); chooseTab('chat'); }
           setReminders(queue => queue.slice(1));
         }}>{reminders[0].body}{reminders.length > 1 && ' · 另有 ' + (reminders.length - 1) + ' 条提醒'}</button>
         <button type="button" className="text-button" onClick={() => setReminders(queue => queue.slice(1))}>关闭</button>
@@ -755,7 +795,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {maps.length > 1 ? <EventMapSelector maps={maps} selectedMapId={mapId} eventDays={eventDays} disabled={busy} onChange={id => {
           setZoom(1); setSelected(null); closeSheet(); onMapChange(id);
         }} /> : activity && <p>{[activity.venueName, activity.hallName].filter(Boolean).join(' · ')}</p>}
-        {deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
+        {selectedDay && eventDayHours && <p>{dayName && `${dayName} · `}{selectedDay} · {dayHoursLabel ?? '时间未设置'}（日本时间）</p>}
+        {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
           scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
       </div>}
       {sheet.kind === 'task' && task && (sheet.intent === 'complete-partial' && taskState && editable
@@ -802,16 +843,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </div>}
       {sheet.kind === 'add' && activity && <AddOrder activity={activity} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
         busy={busy} onSave={command => void save(command, true)} />}
-      {sheet.kind === 'settle' && progress && canManageEvent && <div className="live-field-form">
-        <p>{progress.finalized ? '正式结算' : '已知金额'} {fieldMoney(progress.finalized ? progress.totalMinor : progress.knownTotalMinor)}
-          {!progress.finalized && ` · 待记录 ${progress.remainingCount} · 待补价 ${progress.pendingPriceCount}`}</p>
-        {!progress.finalized && <p>确认后，本场购买记录会冻结。</p>}
-        {!progress.finalized && sheet.revision !== progress.revision && <p role="status" className="field-notice">购买记录已更新，请返回对照重新核对。</p>}
-        <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId} revision={sheet.revision}
-          settlementId={progress.settlementId} busy={busy}
-          ready={online && progress.canFinalize && progress.totalMinor !== null && sheet.revision === progress.revision}
-          onConfirm={() => void save({ type: 'finalize', expectedRevision: sheet.revision }, true)} />
-      </div>}
+      {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
+        revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId} />}
     </FieldSheet>}
   </div>;
 }

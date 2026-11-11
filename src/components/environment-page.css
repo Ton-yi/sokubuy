@@ -61,6 +61,12 @@
 .environment-date-fields > label { width: min(100%, 7rem); }
 .environment-date-fields input { min-width: 0; width: 100%; }
 .environment-date-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 10px; }
+.environment-date-grid-hours { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.environment-date-grid-hours > div { padding: 10px; border: 1px solid #dfe9d7; border-radius: 8px; }
+.environment-day-hours { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: 8px; margin-top: 8px; }
+.environment-day-hours input { min-width: 0; width: 100%; }
+.environment-day-hours span { grid-column: 1 / -1; font-size: 12px; color: #566951; }
+.environment-edit-day-hours { margin-top: 10px; }
 .environment-activity-calendar { margin: 20px 0; }
 .environment-activity-calendar h2 { display: flex; align-items: center; gap: 8px; font-size: 19px; color: #3f5738; }
 .environment-day-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

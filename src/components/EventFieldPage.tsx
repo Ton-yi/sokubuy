@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { loadEventFieldMap, loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import { loadEventFieldMap, loadEventMaps, loadEventMapVersionId, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import EventMapSelector from './EventMapSelector.tsx';
 import type { FieldActivity } from './FieldPage.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
-import { loadEventDays } from '../lib/map-management.ts';
+import { loadEventDays, type EventDays } from '../lib/map-management.ts';
 
 type Account = { userId: string } | { error: string };
 type Directory = { userId: string } & ({ maps: EventMapRow[] } | { error: true });
@@ -22,11 +22,12 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const client = providedClient ?? getSupabaseClient();
   const [account, setAccount] = useState<Account>();
   const [directory, setDirectory] = useState<Directory>();
-  const [calendar, setCalendar] = useState<{ userId: string; days: string[] }>();
+  const [calendar, setCalendar] = useState<{ userId: string; eventId: string; value: EventDays }>();
   const [mapLoad, setMapLoad] = useState<MapLoad>();
   const [authRetry, setAuthRetry] = useState(0);
   const [directoryRetry, setDirectoryRetry] = useState(0);
   const [mapRetry, setMapRetry] = useState(0);
+  const mapRequest = useRef<AbortController | undefined>(undefined);
   const userId = account && 'userId' in account ? account.userId : undefined;
 
   useEffect(() => {
@@ -66,33 +67,95 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     }).catch(() => {
       if (!request.signal.aborted) setDirectory({ userId, error: true });
     });
-    void loadEventDays(client, { teamId, eventId, userId, localScope: `field:${userId}:${eventId}` }, request.signal).then(({ days }) => {
-      if (!request.signal.aborted) setCalendar({ userId, days });
-    }).catch(() => {
-      if (!request.signal.aborted) setCalendar(undefined);
-    });
-    return () => request.abort();
+    let calendarPending = false;
+    async function readCalendar() {
+      if (calendarPending || request.signal.aborted) return;
+      calendarPending = true;
+      try {
+        const value = await loadEventDays(client!, { teamId, eventId, userId: userId!, localScope: `field:${userId}:${eventId}` }, request.signal);
+        if (!request.signal.aborted) setCalendar({ userId: userId!, eventId, value });
+      } catch { /* Retain the last calendar from this scope while a refresh is unavailable. */ }
+      finally { calendarPending = false; }
+    }
+    void readCalendar();
+    const refreshCalendar = () => { if (document.visibilityState === 'visible') void readCalendar(); };
+    const refreshTimer = window.setInterval(refreshCalendar, 15_000);
+    document.addEventListener('visibilitychange', refreshCalendar);
+    return () => {
+      request.abort();
+      window.clearInterval(refreshTimer);
+      document.removeEventListener('visibilitychange', refreshCalendar);
+    };
   }, [client, userId, teamId, eventId, directoryRetry]);
 
   useEffect(() => {
     if (!client || !userId || cloudConfig.status !== 'configured') return;
     const { projectRef } = cloudConfig;
     const request = new AbortController();
-    let imageUrl: string | undefined;
+    mapRequest.current = request;
     void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal).then(({ image, background, ...details }) => {
       if (request.signal.aborted) return;
-      imageUrl = image && URL.createObjectURL(image);
+      const imageUrl = image && URL.createObjectURL(image);
       setMapLoad({ userId, mapId, activity: { ...details, background: background && { ...background, url: imageUrl },
         scope: `${projectRef}:${userId}:${teamId}:${eventId}:${mapId}` } });
     }).catch(cause => {
-      if (!request.signal.aborted) setMapLoad({ userId, mapId,
-        error: cause instanceof Error ? cause.message : '活动地图暂时无法打开。' });
+      if (!request.signal.aborted) setMapLoad(previous => previous?.userId === userId && previous.mapId === mapId && 'activity' in previous
+        ? previous : { userId, mapId, error: cause instanceof Error ? cause.message : '活动地图暂时无法打开。' });
     });
     return () => {
       request.abort();
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      if (mapRequest.current === request) mapRequest.current = undefined;
     };
   }, [client, userId, teamId, eventId, mapId, mapRetry]);
+
+  const imageUrl = mapLoad && 'activity' in mapLoad ? mapLoad.activity.background?.url : undefined;
+  useEffect(() => () => { if (imageUrl) URL.revokeObjectURL(imageUrl); }, [imageUrl]);
+
+  const checkMapVersion = useEffectEvent(async (signal: AbortSignal) => {
+    const currentVersion = mapLoad?.userId === userId && mapLoad?.mapId === mapId && 'activity' in mapLoad
+      ? mapLoad.activity.map.templateVersionId : undefined;
+    if (!client || !userId || !currentVersion) return;
+    const versionId = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
+    if (signal.aborted) return;
+    if (!versionId) {
+      mapRequest.current?.abort();
+      setMapLoad({ userId, mapId, error: '当前账号已无法查看这张地图。请返回活动工作区或选择可用地图。' });
+      setDirectory(undefined);
+      setCalendar(undefined);
+      setDirectoryRetry(value => value + 1);
+    } else if (versionId !== currentVersion) setMapRetry(value => value + 1);
+  });
+  useEffect(() => {
+    if (!client || !userId) return;
+    const request = new AbortController();
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    let checking = false;
+    async function check() {
+      if (checking) return;
+      checking = true;
+      try { await checkMapVersion(request.signal); }
+      finally { checking = false; }
+    }
+    function probe() {
+      clearTimeout(pending);
+      if (!document.hidden && navigator.onLine) pending = setTimeout(() => void check().catch(() => {}), 120);
+    }
+    const channel = client.channel(`field-map-revision:${mapId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'event_changes', filter: `event_id=eq.${eventId}` },
+        ({ new: change }) => { if (change.command_type === 'replace_event_map') probe(); })
+      .subscribe(status => { if (status === 'SUBSCRIBED') probe(); });
+    const poll = window.setInterval(probe, 8000);
+    window.addEventListener('online', probe);
+    document.addEventListener('visibilitychange', probe);
+    return () => {
+      request.abort();
+      clearTimeout(pending);
+      window.clearInterval(poll);
+      void client.removeChannel(channel);
+      window.removeEventListener('online', probe);
+      document.removeEventListener('visibilitychange', probe);
+    };
+  }, [client, userId, teamId, eventId, mapId]);
 
   const current = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId ? mapLoad : undefined;
   const mapList = userId && directory?.userId === userId ? directory : undefined;
@@ -109,10 +172,11 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     setMapLoad(undefined);
     onMapChange(id);
   }
+  const currentCalendar = calendar && calendar.userId === userId && calendar.eventId === eventId ? calendar.value : undefined;
   if (client && userId) return <LiveFieldPage key={userId} client={client} userId={userId} location={location}
     activity={current && 'activity' in current ? current.activity : undefined}
     mapError={current && 'error' in current ? current.error : mapList && 'error' in mapList ? '地图列表暂时无法读取。' : undefined}
-    maps={maps ?? []} eventDays={calendar?.userId === userId ? calendar.days : undefined} onMapChange={switchMap} onRetryMap={() => {
+    maps={maps ?? []} eventDays={currentCalendar?.days} eventDayHours={currentCalendar?.schedules} onMapChange={switchMap} onRetryMap={() => {
       setMapLoad(undefined);
       setMapRetry(value => value + 1);
       setDirectoryRetry(value => value + 1);

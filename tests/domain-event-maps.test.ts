@@ -116,13 +116,19 @@ test('field links preserve the target task and notification view within a valid 
   const target = { ...scope, taskId, view: 'deferred' as const };
   assert.deepEqual(eventFieldLocation(eventFieldHash(target)), target);
   assert.deepEqual(eventFieldLocation(eventFieldHash({ ...scope, view: 'chat' })), { ...scope, view: 'chat' });
+  const chat = { ...scope, view: 'chat' as const, chatRoomId: taskId };
+  assert.deepEqual(eventFieldLocation(eventFieldHash(chat)), chat);
+  assert.equal(eventFieldLocation(eventFieldHash(chat) + '&room=' + taskId), null);
+  assert.equal(eventFieldLocation(eventFieldHash(target) + '&room=' + taskId), null);
+  assert.equal(eventFieldLocation(eventFieldHash(scope) + '?view=chat&room=unknown'), null);
   assert.equal(eventFieldLocation(eventFieldHash(target) + '&task=' + taskId), null);
   assert.equal(eventFieldLocation(eventFieldHash(scope) + '?view=unrecognized'), null);
 });
 
-test('field reads a private image and the exact stored booth IDs and reversed geometry for the requested activity', async () => {
+test('field retries a changing map version before returning the scoped image and booth geometry', async () => {
   assert.deepEqual(eventFieldLocation(eventFieldHash(scope)), scope);
   const geometry = file.cells[0].geometry;
+  let detailReads = 0;
   const client = clientWith(async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname.startsWith('/storage/v1/')) {
@@ -134,8 +140,10 @@ test('field reads a private image and the exact stored booth IDs and reversed ge
     assert.equal(url.searchParams.get('event_id'), `eq.${scope.eventId}`);
     if (url.pathname.endsWith('/event_maps')) {
       assert.equal(url.searchParams.get('id'), `eq.${scope.mapId}`);
+      if (url.searchParams.get('select') === 'template_version_id') return Response.json([{ template_version_id: 'current-version' }]);
+      const version = ++detailReads === 1 ? 'previous-version' : 'current-version';
       return Response.json([{ id: scope.mapId, hall_id: 'hall', name: file.name, event_day: '2026-11-12', created_at: '2026-11-06T01:00:00+00:00',
-        template_version_id: 'version', template: { template_id: 'template' }, event: { name: '测试活动' }, hall: { name: '东厅', venue: { name: '测试会场' } },
+        template_version_id: version, template: { template_id: 'template' }, event: { name: '测试活动' }, hall: { name: '东厅', venue: { name: '测试会场' } },
         schema_version: 1, rules: file.numbering, units: generateBoothUnits(file.cells, file.numbering), background: { ...file.background, path } }]);
     }
     assert.equal(url.searchParams.get('event_map_id'), `eq.${scope.mapId}`);
@@ -143,6 +151,8 @@ test('field reads a private image and the exact stored booth IDs and reversed ge
       geometry: { ...geometry, diagonal: { direction: 'diagonal', part } } })), 2);
   });
   const result = await loadEventFieldMap(client, scope, new AbortController().signal);
+  assert.equal(detailReads, 2);
+  assert.equal(result.map.templateVersionId, 'current-version');
   assert.deepEqual(result.map.units.map(unit => [unit.id, unit.code, unit.hitArea.diagonal?.part]),
     [['cloud-1', 'A-01a', 1], ['cloud-0', 'A-01b', 0]]);
   assert.deepEqual(result.background, file.background);

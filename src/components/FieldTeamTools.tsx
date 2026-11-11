@@ -11,7 +11,6 @@ type Props = FieldPresenceScope & {
   maps: readonly EventMapRow[];
   tasks: readonly CloudDemandTask[];
   mapId: string;
-  eventDay?: string | null;
   onNavigate: (mapId: string, boothCode?: string) => void;
   onRescueDraft: (body: string) => void;
 };
@@ -107,16 +106,17 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
     {route.length ? <ol className="field-team-route">{route.map((stop, index) => {
       const key = stopKey(stop);
       const map = maps.find(entry => entry.id === stop.mapId);
+      const code = available.get(key)?.boothCode ?? stop.boothCode;
       return <li key={key} className={stop.visited ? 'is-visited' : undefined}>
         <button className="field-team-stop" disabled={!available.has(key)} onClick={() => navigate(stop)}>
-          <strong>{stop.boothCode}</strong><small>{map ? mapName(map) : '地图暂不可用'}</small>
+          <strong>{code}</strong><small>{map ? mapName(map) : '地图暂不可用'}</small>
         </button>
         <label className="field-team-visited"><input type="checkbox" checked={stop.visited}
           onChange={event => update(route.map((value, position) => position === index ? { ...value, visited: event.target.checked } : value))} />到过</label>
         <div className="field-team-order">
-          <button className="field-icon-button" aria-label={`上移 ${stop.boothCode}`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={16} /></button>
-          <button className="field-icon-button" aria-label={`下移 ${stop.boothCode}`} disabled={index === route.length - 1} onClick={() => move(index, 1)}><ArrowDown size={16} /></button>
-          <button className="field-icon-button" aria-label={`移除 ${stop.boothCode}`} onClick={() => update(route.filter(value => stopKey(value) !== key))}><X size={16} /></button>
+          <button className="field-icon-button" aria-label={`上移 ${code}`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={16} /></button>
+          <button className="field-icon-button" aria-label={`下移 ${code}`} disabled={index === route.length - 1} onClick={() => move(index, 1)}><ArrowDown size={16} /></button>
+          <button className="field-icon-button" aria-label={`移除 ${code}`} onClick={() => update(route.filter(value => stopKey(value) !== key))}><X size={16} /></button>
         </div>
       </li>;
     })}</ol> : <p className="field-team-muted">从摊位列表选择站点，再按现场安排调整顺序。</p>}
@@ -124,7 +124,7 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
   </section>;
 }
 
-function TeamPresence({ client, teamId, eventId, userId, maps, mapId }: Omit<Props, 'tasks' | 'onNavigate' | 'onRescueDraft'>) {
+function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }: Omit<Props, 'tasks' | 'onNavigate' | 'onRescueDraft'>) {
   const [marks, setMarks] = useState<FieldVenueMark[]>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -142,7 +142,7 @@ function TeamPresence({ client, teamId, eventId, userId, maps, mapId }: Omit<Pro
 
   useEffect(() => () => mutation.current?.abort(), []);
   useEffect(() => {
-    const scope = { teamId, eventId, userId };
+    const scope = { teamId, eventId, userId, eventDay };
     async function read() {
       if (mutation.current || refresh.current || document.visibilityState === 'hidden') return;
       const request = new AbortController();
@@ -170,7 +170,7 @@ function TeamPresence({ client, teamId, eventId, userId, maps, mapId }: Omit<Pro
       window.removeEventListener('online', read);
       document.removeEventListener('visibilitychange', read);
     };
-  }, [client, teamId, eventId, userId, retry]);
+  }, [client, teamId, eventId, userId, eventDay, retry]);
 
   async function save(venueId: string | null) {
     if (mutation.current) return;
@@ -182,7 +182,7 @@ function TeamPresence({ client, teamId, eventId, userId, maps, mapId }: Omit<Pro
     setError('');
     setNotice('');
     try {
-      const result = await saveFieldPresence(client, { teamId, eventId, userId }, venueId, request.signal);
+      const result = await saveFieldPresence(client, { teamId, eventId, userId, eventDay }, venueId, request.signal);
       if (!request.signal.aborted) {
         setMarks(result);
         setNotice(venueId === null ? '已清除场馆标记。' : '已更新场馆标记。');
@@ -238,6 +238,6 @@ export default function FieldTeamTools({ client, teamId, eventId, userId, maps, 
       <button onClick={() => onRescueDraft('需要现场支援：')}><LifeBuoy size={17} />呼叫救援</button>
     </div>
     {panel === 'route' && <RoutePlan key={storageKey} storageKey={storageKey} legacyKey={eventDay ? legacyKey : undefined} maps={maps} tasks={tasks} onNavigate={onNavigate} />}
-    {panel === 'team' && <TeamPresence key={storageKey} client={client} teamId={teamId} eventId={eventId} userId={userId} maps={maps} mapId={mapId} />}
+    {panel === 'team' && <TeamPresence key={storageKey} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={eventDay} maps={maps} mapId={mapId} />}
   </section>;
 }

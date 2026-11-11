@@ -47,3 +47,10 @@
 .field-chat-mentions button + button { border-top: 1px solid var(--field-line); }
 .field-chat-mentions small { color: var(--field-muted); }
 .field-chat-mentions p { margin: 8px; color: var(--field-muted); }
+.field-chat-room-controls { display: grid; gap: 7px; min-width: 0; }
+.field-chat-room-controls select { min-height: 40px; min-width: 0; max-width: 100%; }
+.field-chat-room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.field-chat-room-actions button { min-height: 36px; }
+.field-chat-main-grants { display: grid; gap: 4px; max-height: 160px; overflow: auto; padding: 8px; border: 1px solid var(--field-line); border-radius: 10px; }
+.field-chat-main-grants label { display: flex; gap: 8px; align-items: center; min-height: 36px; }
+.field-chat-main-grants p, .field-chat-room-controls p { margin: 4px 0; }

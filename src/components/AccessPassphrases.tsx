@@ -102,11 +102,11 @@ function AccessSettingsEditor({ client, userId, teamId, eventId, name, disabled,
         : <p className="access-muted">旧合言葉仍可使用。重新输入原合言葉并保存，即可回显。</p>)}
       {enabled && <label className="access-field"><span>{settings?.enabled ? '更换合言葉' : '设置合言葉'}</span><input type="text" autoComplete="off" spellCheck={false} value={passphrase} disabled={disabled || busy || !settings} maxLength={128} onChange={event => { setPassphrase(event.currentTarget.value); setMessage(''); }} placeholder={settings?.enabled ? '留空保留当前合言葉' : '至少 6 字节'} /><small>至少 6 字节（英文数字通常每字 1 字节，日文通常每字 3 字节），最多 64 字、128 字节。大小写有区别，全角字符会规范化。</small></label>}
       <fieldset className="access-join-role" disabled={disabled || busy || !settings}><legend>加入角色</legend>
-        {(['admin', 'member', 'guest'] as const).map(role => <label key={role}>
-          <input type="radio" name={`${headingId}-join-role`} checked={joinRole === role} onChange={() => { setJoinRole(role); setMessage(''); }} />
+        {(['admin', 'member'] as const).map(role => <label key={role}>
+          <input type="radio" name={`${headingId}-join-role`} checked={(joinRole === 'guest' ? 'member' : joinRole) === role} onChange={() => { setJoinRole(role); setMessage(''); }} />
           <span><strong>{teamRoleLabels[role]}</strong><small>{role === 'admin'
             ? eventId ? '管理本场活动。' : '管理团队及其活动。'
-            : role === 'member' ? '可以跑摊和自定义现场界面。' : '当前拥有与一般者相同的现场权限。'}</small></span>
+            : '可以跑摊和自定义现场界面。'}</small></span>
         </label>)}
       </fieldset>
       <p className="access-muted">{eventId ? '通过活动合言葉仅加入本场活动。' : '通过团队合言葉加入后可访问该团队的所有活动。'}角色设置应用于之后加入的成员。</p>

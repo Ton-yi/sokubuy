@@ -52,6 +52,15 @@ test('a dated creation retry restores the same nonconsecutive days and rejects c
   assert.deepEqual(readEventAttempt(storage, project, user), dated);
 });
 
+test('a scheduled event retry preserves overnight hours and rejects a changed clock pair', () => {
+  const storage = memoryStorage();
+  const scheduled: EventAttempt = { ...attempt, input: { ...attempt.input,
+    eventDays: ['2026-11-15', '2026-11-19'], eventHours: [{ openTime: '21:00', closeTime: '01:00' }, null] } };
+  saveEventAttempt(storage, project, scheduled);
+  assert.deepEqual(readEventAttempt(storage, project, user), scheduled);
+  assert.throws(() => saveEventAttempt(storage, project, { ...scheduled, input: { ...scheduled.input, eventHours: [null, null] } }), /上次活动/);
+});
+
 test('clearing a stale completed operation never removes a newer event creation', () => {
   const storage = memoryStorage();
   saveEventAttempt(storage, project, attempt);

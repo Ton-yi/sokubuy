@@ -175,10 +175,10 @@ export class MemberRpcFailure extends Error {
   readonly status: number;
   constructor(message: string, code: string, status: number) { super(message); this.name = 'MemberRpcFailure'; this.code = code; this.status = status; }
 }
-async function rpcAsMember(client: SupabaseClient, userId: string, name: string, args: Record<string, string>) {
+export async function rpcAsMember(client: SupabaseClient, userId: string, name: string, args: Record<string, string>) {
   const { data, error } = await client.auth.getSession();
   const session = data.session;
-  if (error || session?.user?.id !== userId || typeof session.access_token !== 'string' || !session.access_token.trim()) {
+  if (error || session?.user?.id !== userId || session.user.is_anonymous === true || typeof session.access_token !== 'string' || !session.access_token.trim()) {
     throw new MemberRpcFailure('登录账号已变化，请重新确认登录后核对操作。', 'SESSION_CHANGED', 401);
   }
   // The SDK resolves its default bearer lazily. Pin this request to the

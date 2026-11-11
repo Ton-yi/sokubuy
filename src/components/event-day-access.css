@@ -1,0 +1,82 @@
+.day-access-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.day-access-panel h3,
+.day-access-heading,
+.day-access-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.day-access-heading,
+.day-access-list > li {
+  justify-content: space-between;
+}
+
+.day-access-form,
+.day-access-actions {
+  flex-wrap: wrap;
+}
+
+.day-access-form {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+}
+
+.day-access-form label,
+.day-access-date,
+.day-access-card,
+.day-access-grant {
+  display: grid;
+  gap: 6px;
+}
+
+.day-access-panel h3,
+.day-access-panel h4,
+.day-access-panel p,
+.day-access-list {
+  margin: 0;
+}
+
+.day-access-panel .day-access-list {
+  list-style: none;
+  padding: 0;
+}
+
+.day-access-list > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.day-access-list > li > div:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.day-access-code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.day-access-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.day-access-grant {
+  justify-items: start;
+}
+
+.day-access-error {
+  color: var(--danger, #a1282e);
+}

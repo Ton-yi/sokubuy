@@ -75,12 +75,10 @@
 .live-field-detail-defer { padding:12px; border:1px solid var(--field-line); border-radius:12px; }
 .live-field-detail-defer summary { min-height:34px; cursor:pointer; font-weight:600; }
 .live-field-assignment .live-field-form { padding-top:8px; }
-.live-field-settlement-groups { list-style:none; margin:0; padding:0; }
-.live-field-settlement-groups li { display:flex; justify-content:space-between; align-items:start; gap:12px; padding:10px 0; border-bottom:1px solid var(--field-line); }
-.live-field-settlement-groups li:last-child { border-bottom:0; }
-.live-field-settlement-groups li > span { min-width:0; overflow-wrap:anywhere; }
-.live-field-settlement-groups small { display:block; color:var(--field-muted); }
-.live-field-settlement-groups strong { white-space:nowrap; }
+.live-field-reminders { margin-top:16px; }
+.live-field-reminders h3 { margin:0; font-size:14px; }
+.live-field-reminders article { cursor:default; }
+.live-field-reminders article > span { color:var(--field-muted); }
 .live-field-editor input, .live-field-editor textarea, .live-field-form input, .live-field-form textarea, .live-field-form select { font-size:16px; }
 .live-field-editor .live-field-inline { display:flex; flex-direction:row; align-items:center; gap:8px; margin-top:12px; }
 .live-field-inline input { width:auto; }

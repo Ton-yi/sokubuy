@@ -44,6 +44,15 @@ test('first activity dates survive pending workspace creation and invalid calend
   assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), dated);
 });
 
+test('first activity hours survive workspace creation recovery', () => {
+  const storage = memoryStorage();
+  const scheduled: WorkspaceAttempt = { ...attempt, input: { ...attempt.input,
+    eventDays: ['2026-11-15', '2026-11-19'], eventHours: [null, { openTime: '10:00', closeTime: '18:30' }] } };
+  saveWorkspaceAttempt(storage, project, scheduled);
+  assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), scheduled);
+  assert.throws(() => saveWorkspaceAttempt(storage, project, { ...scheduled, input: { ...scheduled.input, eventHours: [null] } }), /无法恢复/);
+});
+
 test('corrupted, future-version, or cross-account saved operations remain unavailable for replay', () => {
   const storage = memoryStorage();
   for (const invalid of ['{broken', JSON.stringify({ schemaVersion: 2, attempt }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, userId: otherUser } }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, input: { ...attempt.input, displayName: '' } } })]) {

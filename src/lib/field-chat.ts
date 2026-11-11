@@ -1,8 +1,19 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export type FieldChatScope = { teamId: string; eventId: string; userId: string };
+export type FieldChatScope = { teamId: string; eventId: string; userId: string; roomId?: string };
+export type FieldChatRoom = {
+  id: string;
+  kind: 'main' | 'day' | 'venue';
+  eventDay: string | null;
+  venueId: string | null;
+  label: string;
+};
+export type FieldChatMember = { userId: string; displayName: string };
+export type FieldChatMainGrant = FieldChatMember & { granted: boolean };
+type FieldChatVenue = { id: string; name: string };
 export type FieldChatMessage = {
   id: string;
+  roomId?: string;
   sequence: string;
   authorId: string;
   authorName: string;
@@ -10,6 +21,7 @@ export type FieldChatMessage = {
   body: string;
   taskId: string | null;
   taskLabel: string | null;
+  taskRestricted?: boolean;
   images: string[];
   mentionLabels: string[];
   mentioned: boolean;
@@ -48,7 +60,7 @@ export class FieldChatError extends Error {
 
 async function getBearer(client: SupabaseClient, scope: FieldChatScope, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (![scope.teamId, scope.eventId, scope.userId].every(value => id.test(value))) {
+  if (![scope.teamId, scope.eventId, scope.userId].every(value => id.test(value)) || (scope.roomId !== undefined && !id.test(scope.roomId))) {
     throw new FieldChatError('请选择有效的活动和账号。', { rejected: true });
   }
   const { data, error } = await client.auth.getSession();
@@ -63,9 +75,12 @@ function scopePrefix(scope: FieldChatScope) {
   return `${scope.teamId}/${scope.eventId}/`;
 }
 function imageParts(path: string, scope: FieldChatScope) {
-  const [team, event, user, message, name, ...rest] = path.split('/');
+  const parts = path.split('/');
+  const [team, event, user] = parts;
+  const [message, name] = parts.slice(-2);
   const match = filename.exec(name ?? '');
-  if (rest.length || team !== scope.teamId || event !== scope.eventId || !id.test(user ?? '') || !id.test(message ?? '') || !match) {
+  if ((parts.length !== 5 && (parts.length !== 6 || parts[3] !== scope.roomId)) ||
+    team !== scope.teamId || event !== scope.eventId || !id.test(user ?? '') || !id.test(message ?? '') || !match) {
     throw new FieldChatError('无法核对聊天图片。');
   }
   return { user, message, hash: match[1], extension: match[2] };
@@ -77,11 +92,13 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
   if (!value || typeof value !== 'object') throw new FieldChatError('无法核对活动消息，请重新读取。');
   const m = value as Record<string, unknown>;
   if (typeof m.id !== 'string' || !id.test(m.id) ||
+    (scope.roomId !== undefined && m.roomId !== scope.roomId) ||
     typeof m.sequence !== 'string' || !/^[1-9]\d*$/.test(m.sequence) ||
     typeof m.authorId !== 'string' || !id.test(m.authorId) || typeof m.authorName !== 'string' ||
     (m.kind !== 'message' && m.kind !== 'rescue') || typeof m.body !== 'string' ||
     (m.taskId !== null && (typeof m.taskId !== 'string' || !id.test(m.taskId))) ||
     (m.taskLabel !== null && typeof m.taskLabel !== 'string') ||
+    (m.taskRestricted !== undefined && typeof m.taskRestricted !== 'boolean') ||
     !strings(m.images) || m.images.length > 3 || !strings(m.mentionLabels) ||
     typeof m.mentioned !== 'boolean' || typeof m.createdAt !== 'string' || !Number.isFinite(Date.parse(m.createdAt))) {
     throw new FieldChatError('无法核对活动消息，请重新读取。');
@@ -91,15 +108,18 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     if (parts.user !== m.authorId || parts.message !== m.id) throw new FieldChatError('聊天图片与消息不匹配。');
   }
   return {
-    id: m.id, sequence: m.sequence, authorId: m.authorId, authorName: m.authorName, kind: m.kind, body: m.body,
-    taskId: m.taskId, taskLabel: m.taskLabel, images: m.images, mentionLabels: m.mentionLabels, mentioned: m.mentioned, createdAt: m.createdAt,
+    id: m.id, roomId: typeof m.roomId === 'string' ? m.roomId : undefined,
+    sequence: m.sequence, authorId: m.authorId, authorName: m.authorName, kind: m.kind, body: m.body,
+    taskId: m.taskId, taskLabel: m.taskLabel, taskRestricted: m.taskRestricted,
+    images: m.images, mentionLabels: m.mentionLabels, mentioned: m.mentioned, createdAt: m.createdAt,
   };
 }
 
 export async function loadFieldChat(client: SupabaseClient, scope: FieldChatScope, cursors: { after?: string; before?: string } = {}, signal?: AbortSignal) {
   const bearer = await getBearer(client, scope, signal);
-  const request = client.rpc('list_field_chat', {
+  const request = client.rpc(scope.roomId ? 'list_field_chat_room_messages' : 'list_field_chat', {
     p_team_id: scope.teamId, p_event_id: scope.eventId, p_after: cursors.after ?? null, p_before: cursors.before ?? null,
+    ...(scope.roomId ? { p_room_id: scope.roomId } : {}),
   }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await getBearer(client, scope, signal);
@@ -124,7 +144,7 @@ async function hashImage(blob: Blob) {
 }
 
 export async function sendFieldChatMessage(client: SupabaseClient, input: FieldChatSend, signal?: AbortSignal) {
-  const scope = { teamId: input.teamId, eventId: input.eventId, userId: input.userId };
+  const scope = { teamId: input.teamId, eventId: input.eventId, userId: input.userId, roomId: input.roomId };
   const { operationId, body, taskId, mentionAll, mentionVenueId, kind } = input;
   const files = [...(input.files ?? [])];
   const users = [...new Set(input.mentionUsers ?? [])].sort();
@@ -137,7 +157,8 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
   const images: string[] = [];
   for (const [index, file] of files.entries()) {
     const digest = await hashImage(file);
-    const path = `${scopePrefix(scope)}${scope.userId}/${operationId}/${index + 1}-${digest}.${imageExt[file.type]}`;
+    const roomSegment = scope.roomId ? `${scope.roomId}/` : '';
+    const path = `${scopePrefix(scope)}${scope.userId}/${roomSegment}${operationId}/${index + 1}-${digest}.${imageExt[file.type]}`;
     const bearer = await getBearer(client, scope, signal);
     const { error } = await client.storage.from(bucket).setHeader('Authorization', bearer)
       .upload(path, file, { upsert: false, contentType: file.type, cacheControl: '0' });
@@ -149,10 +170,11 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
     images.push(path);
   }
   const bearer = await getBearer(client, scope, signal);
-  const request = client.rpc('send_field_chat_message', {
+  const request = client.rpc(scope.roomId ? 'send_field_chat_room_message' : 'send_field_chat_message', {
     p_team_id: scope.teamId, p_event_id: scope.eventId, p_operation_id: operationId, p_expected_user: scope.userId,
     p_kind: kind ?? 'message', p_body: body, p_task_id: taskId ?? null, p_images: images, p_mention_users: users,
     p_mention_all: mentionAll === true, p_mention_venue_id: mentionVenueId ?? null,
+    ...(scope.roomId ? { p_room_id: scope.roomId } : {}),
   }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await getBearer(client, scope, signal);
@@ -176,4 +198,81 @@ export async function downloadFieldChatImage(client: SupabaseClient, scope: Fiel
   }
   await getBearer(client, scope, signal);
   return data.slice(0, data.size, contentType);
+}
+
+async function chatRoomRpc(
+  client: SupabaseClient, scope: FieldChatScope, name: string, args: Record<string, unknown>, signal?: AbortSignal,
+): Promise<unknown> {
+  const bearer = await getBearer(client, scope, signal);
+  const request = client.rpc(name, { p_team_id: scope.teamId, p_event_id: scope.eventId, ...args }).setHeader('Authorization', bearer);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  await getBearer(client, scope, signal);
+  if (error?.code === '42501') throw new FieldChatError('当前账号无法执行此聊天室操作。', { denied: true });
+  if (error?.code === '22023') throw new FieldChatError('请检查活动日期、成员或场馆。', { rejected: true });
+  if (error) throw new FieldChatError('聊天室暂时无法同步，请重试。');
+  return data;
+}
+
+function isRoom(value: unknown): value is FieldChatRoom {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as FieldChatRoom;
+  return typeof r.id === 'string' && id.test(r.id) && typeof r.label === 'string' &&
+    (r.eventDay === null || typeof r.eventDay === 'string') &&
+    (r.kind === 'venue' ? typeof r.venueId === 'string' && id.test(r.venueId) && r.eventDay !== null
+      : r.venueId === null && (r.kind === 'day' || (r.kind === 'main' && r.eventDay === null)));
+}
+function isVenue(value: unknown): value is FieldChatVenue {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as FieldChatVenue;
+  return typeof v.id === 'string' && id.test(v.id) && typeof v.name === 'string';
+}
+function isMember(value: unknown): value is FieldChatMember {
+  if (!value || typeof value !== 'object') return false;
+  const m = value as FieldChatMember;
+  return typeof m.userId === 'string' && id.test(m.userId) && typeof m.displayName === 'string';
+}
+function isGrant(value: unknown): value is FieldChatMainGrant {
+  return isMember(value) && typeof (value as FieldChatMainGrant).granted === 'boolean';
+}
+
+export async function loadFieldChatRooms(client: SupabaseClient, scope: FieldChatScope, eventDay: string | null, signal?: AbortSignal) {
+  const data = await chatRoomRpc(client, scope, 'list_field_chat_rooms', { p_event_day: eventDay }, signal);
+  if (!data || typeof data !== 'object') throw new FieldChatError('无法核对聊天室。');
+  const { rooms, venueOptions, canManage } = data as Record<string, unknown>;
+  if (typeof canManage !== 'boolean' || !Array.isArray(rooms) || !rooms.every(isRoom) ||
+    !rooms.every(room => room.kind === 'main' || room.eventDay === eventDay) ||
+    !Array.isArray(venueOptions) || !venueOptions.every(isVenue)) throw new FieldChatError('无法核对聊天室。');
+  return { rooms, venueOptions, canManage };
+}
+
+export async function loadFieldChatRoomMembers(client: SupabaseClient, scope: FieldChatScope, signal?: AbortSignal) {
+  const data = await chatRoomRpc(client, scope, 'list_field_chat_room_members', { p_room_id: scope.roomId }, signal);
+  if (!Array.isArray(data) || !data.every(isMember)) throw new FieldChatError('无法核对聊天室成员。');
+  return data;
+}
+
+export async function createFieldChatVenueRoom(
+  client: SupabaseClient, scope: FieldChatScope, eventDay: string, venueId: string, signal?: AbortSignal,
+) {
+  const data = await chatRoomRpc(client, scope, 'create_field_chat_venue_room', {
+    p_event_day: eventDay, p_venue_id: venueId, p_expected_user_id: scope.userId,
+  }, signal);
+  if (typeof data !== 'string' || !id.test(data)) throw new FieldChatError('无法核对新增的聊天室。');
+  return data;
+}
+
+export async function loadFieldChatMainGrants(client: SupabaseClient, scope: FieldChatScope, signal?: AbortSignal) {
+  const data = await chatRoomRpc(client, scope, 'list_field_chat_main_grants', {}, signal);
+  if (!Array.isArray(data) || !data.every(isGrant)) throw new FieldChatError('无法核对主聊天室权限。');
+  return data;
+}
+
+export async function setFieldChatMainGrant(
+  client: SupabaseClient, scope: FieldChatScope, userId: string, granted: boolean, signal?: AbortSignal,
+) {
+  const data = await chatRoomRpc(client, scope, 'set_field_chat_main_grant', {
+    p_user_id: userId, p_granted: granted, p_expected_user_id: scope.userId,
+  }, signal);
+  if (!Array.isArray(data) || !data.every(isGrant)) throw new FieldChatError('无法核对主聊天室权限。');
+  return data;
 }

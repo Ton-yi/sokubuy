@@ -5,6 +5,7 @@ import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { Venue } from './venues.ts';
 import { fieldTokyoTimestamp } from './field-deferrals.ts';
+import { isDayHours, type DayHours, type EventDayHours } from './event-calendar.ts';
 
 type CatalogueMetadata = { team_id: string; revision: number; created_by: string | null; saved_by: string | null; created_at: string; updated_at: string };
 export type MapCatalogVenue = Venue & CatalogueMetadata;
@@ -30,15 +31,32 @@ export type EventMapHallConfiguration = {
 export type SaveMapHallInput = { id: string; venueId: string; name: string; expectedRevision: number; operationId: string };
 export type SaveMapVenueInput = { id: string; name: string; address: string; description: string; expectedRevision: number; operationId: string };
 export type ApplyMapTemplateInput = { hallId: string; eventDay?: string | null; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
-export type EventDays = { days: string[]; revision: string };
+export type EventDays = { days: string[]; revision: string; schedules?: EventDayHours[] };
 
 const isEventDay = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(fieldTokyoTimestamp(value, '12:00'));
+
+function decodeEventDayHours(value: unknown): EventDayHours {
+  const row = record(value);
+  const { date, revision, openTime, closeTime } = row;
+  if (!isEventDay(date) || typeof revision !== 'string' || !/^\d+$/.test(revision) ||
+    (!(openTime === null && closeTime === null) && !isDayHours(row))) {
+    throw new Error('举办日时间资料无法核对，请重新读取。');
+  }
+  return { date, revision, openTime: openTime as string | null, closeTime: closeTime as string | null };
+}
 
 function decodeEventDays(value: unknown): EventDays {
   const row = record(value);
   if (!Array.isArray(row.days) || !row.days.every(isEventDay) || new Set(row.days).size !== row.days.length ||
     typeof row.revision !== 'string' || !/^\d+$/.test(row.revision)) throw new Error('活动日期资料无法核对，请重新读取。');
-  return { days: [...row.days].sort(), revision: row.revision };
+  const days = [...row.days].sort();
+  if (row.schedules === undefined) return { days, revision: row.revision };
+  if (!Array.isArray(row.schedules)) throw new Error('举办日时间资料无法核对，请重新读取。');
+  const schedules = row.schedules.map(decodeEventDayHours).sort((a, b) => a.date.localeCompare(b.date));
+  if (schedules.length !== days.length || schedules.some((hours, index) => hours.date !== days[index])) {
+    throw new Error('举办日时间资料无法核对，请重新读取。');
+  }
+  return { days, revision: row.revision, schedules };
 }
 
 export async function loadEventDays(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal) {
@@ -51,6 +69,23 @@ export async function saveEventDays(client: SupabaseClient, scope: CloudMapScope
   if (!dates.every(isEventDay) || new Set(dates).size !== dates.length) throw new Error('请填写有效且不重复的活动日期。');
   return decodeEventDays(await rpc(client, selected, 'set_event_days', { p_team_id: selected.teamId,
     p_event_id: selected.eventId, p_days: [...dates], p_expected_revision: revision }, signal));
+}
+
+export async function saveEventDayHours(client: SupabaseClient, scope: CloudMapScope, day: string, hours: DayHours | null,
+  revision: string, signal?: AbortSignal) {
+  const selected = eventScope(scope);
+  const result = decodeEventDayHours(await rpc(client, selected, 'set_event_day_hours', {
+    p_team_id: selected.teamId, p_event_id: selected.eventId, p_day: day,
+    p_open_time: hours?.openTime ?? null, p_close_time: hours?.closeTime ?? null, p_expected_revision: revision,
+  }, signal, error => {
+    if (!error) return;
+    if (error.code === '42501') throw new Error('当前账号无权编辑举办日时间。');
+    if (error.code === '40001') throw new Error('当天时间已在其他页面更新，请重新读取举办日后再编辑。');
+    if (error.code === '22023') throw new Error('请核对当天的开始和结束时间。');
+    throw new Error('当天时间的保存结果尚未确认，请重试。');
+  }));
+  if (result.date !== day) throw new Error('保存结果与选中的举办日不符，请重新读取。');
+  return result;
 }
 
 export async function listEventMapTemplates(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<CloudMapDraft[]> {
@@ -141,14 +176,15 @@ function checkError(error: { code?: string } | null, fallback: string): void {
   throw new Error(fallback);
 }
 
-async function rpc(client: SupabaseClient, scope: CloudMapScope, name: string, parameters: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+async function rpc(client: SupabaseClient, scope: CloudMapScope, name: string, parameters: Record<string, unknown>, signal?: AbortSignal,
+  translateError = checkError): Promise<unknown> {
   const selected = { ...scope }, args = structuredClone(parameters);
   validateCloudMapScope(selected);
   const bearer = await mapRequestBearer(client, selected.userId, signal);
   const request = client.rpc(name, args).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await mapRequestBearer(client, selected.userId, signal);
-  checkError(error, '云端地图管理操作结果尚未确认，请重试本次操作。');
+  translateError(error, '云端地图管理操作结果尚未确认，请重试本次操作。');
   return data;
 }
 
