@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createFieldChatVenueRoom, FieldChatError, fieldChatRoomNameMax, loadFieldChatRooms,
-  setFieldChatRoomName, type FieldChatRoom, type FieldChatScope,
+  setFieldChatRoomName, type FieldChatRoom, type FieldChatScope, type FieldChatVenue,
 } from '../lib/field-chat.ts';
 import './field-chat-room-editor.css';
 
@@ -94,17 +94,29 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
     });
   }
 
-  function create() {
+  function create(name: string, selectedVenueId: string) {
     if (!current?.canManage || !venue || !eventDay) return;
+    if (selectedVenueId !== venue.id) return;
     void run(async signal => {
-      const id = await createFieldChatVenueRoom(client, scope, eventDay, venue.id, signal);
-      const next = await loadFieldChatRooms(client, scope, eventDay, signal);
+      const id = await createFieldChatVenueRoom(client, scope, eventDay, venue.id, name, signal);
       if (signal.aborted) return;
-      const created = targetRoom(next);
-      if (created?.id !== id) throw new FieldChatError('暂时无法核对新建的聊天室，请重试。');
-      setLoaded(next);
+      const created: FieldChatRoom = { id, kind: 'venue', eventDay, venueId: venue.id,
+        label: name.trim(), customName: name.trim(), defaultLabel: venue.name };
+      setLoaded({ ...current, rooms: [...current.rooms.filter(item => item.id !== id), created] });
       onChange?.(created);
       setNotice('场馆聊天室已创建。');
+      try {
+        const next = await loadFieldChatRooms(client, scope, eventDay, signal);
+        if (signal.aborted) return;
+        setLoaded(next);
+        const latest = targetRoom(next);
+        if (latest) onChange?.(latest);
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (cause instanceof FieldChatError && cause.denied) setLoaded(undefined);
+        setNotice('场馆聊天室已创建，列表待刷新。');
+        setError(errorText(cause));
+      }
     });
   }
 
@@ -145,16 +157,45 @@ function RoomSettings({ client, scope, eventDay, venueId, disabled, onBusyChange
             {room.customName !== null && <button type="button" className="text-button" disabled={blocked || stale} onClick={() => save('')}>恢复默认名称</button>}
           </div>
         </form>
-          : venue && eventDay ? <button type="button" className="secondary" disabled={blocked} onClick={create}>
-            {busy ? '正在创建…' : '创建场馆聊天室'}
-          </button> : <p role="status">{venueId ? '请先将该场馆的展厅加入当天活动。' : '暂时无法打开当天聊天室。'}</p>}
+          : venue && eventDay ? <FieldChatVenueRoomForm venues={[venue]} fixedVenueId={venue.id} disabled={blocked}
+            busy={busy} onSubmit={create} /> : <p role="status">{venueId ? '请先将该场馆的展厅加入当天活动。' : '暂时无法打开当天聊天室。'}</p>}
     {error && <p className="field-chat-room-editor-error" role="alert">{error}</p>}
     {stale && !error && <p className="field-chat-room-editor-error" role="alert">聊天室名称已更新，请读取最新名称。</p>}
-    {((!current && error) || stale) && <button type="button" className="text-button" disabled={blocked} onClick={reload}>
+    {(error || stale) && <button type="button" className="text-button" disabled={blocked} onClick={reload}>
       {stale ? '读取最新名称' : '重新读取聊天室'}
     </button>}
     {notice && <p role="status">{notice}</p>}
   </div>;
+}
+
+export function FieldChatVenueRoomForm({ venues, fixedVenueId, disabled, busy, onSubmit }: {
+  venues: readonly FieldChatVenue[];
+  fixedVenueId?: string;
+  disabled?: boolean;
+  busy?: boolean;
+  onSubmit: (name: string, venueId: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [selectedVenueId, setSelectedVenueId] = useState(fixedVenueId ?? '');
+  const venueId = fixedVenueId ?? selectedVenueId;
+  const validVenue = venues.some(venue => venue.id === venueId);
+  return <form className="field-chat-room-create" aria-label="新建场馆聊天室" onSubmit={event => {
+    event.preventDefault();
+    if (disabled || !name.trim() || !validVenue) return;
+    onSubmit(name, venueId);
+  }}>
+    <label>聊天室名称<input value={name} required maxLength={fieldChatRoomNameMax * 2}
+      placeholder="例如：东馆现场联络" disabled={disabled} onChange={event => setName(event.currentTarget.value)} /></label>
+    <label>对应场馆<select value={validVenue ? venueId : ''} required disabled={disabled || Boolean(fixedVenueId)}
+      onChange={event => setSelectedVenueId(event.currentTarget.value)}>
+      <option value="">选择已有场馆</option>
+      {venues.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+    </select></label>
+    <p>聊天室属于当前活动日，关联所选场馆。</p>
+    <button type="submit" className="secondary" disabled={disabled || !validVenue || !name.trim()}>
+      {busy ? '正在创建…' : '创建场馆聊天室'}
+    </button>
+  </form>;
 }
 
 function errorText(cause: unknown) {

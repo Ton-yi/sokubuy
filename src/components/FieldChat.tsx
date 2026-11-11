@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, Link2, Send, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
+import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
   loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
   type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
-import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
+import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
 import './field-chat.css';
 
 type SharedTask = { id: string; label: string };
@@ -30,11 +31,6 @@ export type FieldChatProps = FieldChatScope & {
 
 const clock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
-
-function bySequence(a: FieldChatMessage, b: FieldChatMessage) {
-  const x = BigInt(a.sequence), y = BigInt(b.sequence);
-  return x < y ? -1 : x > y ? 1 : 0;
-}
 
 function ChatImage({ client, scope, path, number }: {
   client: SupabaseClient; scope: FieldChatScope; path: string; number: number;
@@ -107,11 +103,11 @@ function RoomSelection(props: ChatDayProps) {
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadFieldChatRooms>>>();
   const [error, setError] = useState('');
   const [managementError, setManagementError] = useState('');
+  const [managementNotice, setManagementNotice] = useState('');
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [managerPanel, setManagerPanel] = useState<'venue' | 'main' | 'edit'>();
   const [editorBusy, setEditorBusy] = useState(false);
-  const [venueId, setVenueId] = useState('');
   const [grants, setGrants] = useState<FieldChatMainGrant[]>();
   const controller = useRef<AbortController>(null);
   const catalogVersion = useRef(0);
@@ -235,6 +231,7 @@ function RoomSelection(props: ChatDayProps) {
     if (managementBlocked) return;
     setBusy(true);
     setManagementError('');
+    setManagementNotice('');
     const signal = controller.current?.signal;
     try { await operation(signal); }
     catch (cause) {
@@ -275,25 +272,31 @@ function RoomSelection(props: ChatDayProps) {
     {catalog?.canManage && managerPanel === 'edit' && editRoom && <FieldChatRoomEditor
       client={client} scope={scope} eventDay={eventDay} venueId={editRoom.venueId ?? undefined}
       catalog={catalog} disabled={busy || sending} onBusyChange={setEditorBusy} onChange={updateRoom} />}
-    {catalog?.canManage && managerPanel === 'venue' && eventDay && <form className="field-chat-room-actions" onSubmit={event => {
-      event.preventDefault();
-      if (!venueId) return;
+    {catalog?.canManage && managerPanel === 'venue' && eventDay && <FieldChatVenueRoomForm
+      venues={newVenues} disabled={managementBlocked || sending} busy={busy} onSubmit={(name, venueId) => {
+      const venue = newVenues.find(item => item.id === venueId);
+      if (!venue) return;
       void manage(async signal => {
-        const nextRoom = await createFieldChatVenueRoom(client, scope, eventDay, venueId, signal);
-        const nextCatalog = await loadFieldChatRooms(client, scope, eventDay, signal);
+        const id = await createFieldChatVenueRoom(client, scope, eventDay, venueId, name, signal);
+        if (signal?.aborted) return;
+        const created: FieldChatRoom = { id, kind: 'venue', eventDay, venueId, label: name.trim(), customName: name.trim(), defaultLabel: venue.name };
         catalogVersion.current++;
-        setCatalog(nextCatalog);
-        setRoomId(nextRoom);
-        setVenueId('');
+        // This is an acknowledged server write. Keep it visible if the following read fails.
+        setCatalog(previous => previous && { ...previous, rooms: [...previous.rooms.filter(item => item.id !== id), created] });
+        setRoomId(id);
         setManagerPanel(undefined);
+        setManagementNotice('场馆聊天室已创建。');
+        try {
+          const nextCatalog = await loadFieldChatRooms(client, scope, eventDay, signal);
+          if (!signal?.aborted) { catalogVersion.current++; setCatalog(nextCatalog); }
+        } catch (cause) {
+          if (signal?.aborted) return;
+          if (cause instanceof FieldChatError && cause.denied) setCatalog(undefined);
+          setManagementNotice('场馆聊天室已创建，列表待刷新。');
+          setManagementError(cause instanceof Error ? cause.message : '暂时无法刷新聊天室列表。');
+        }
       });
-    }}>
-      <select aria-label="选择场馆" value={venueId} disabled={managementBlocked} onChange={event => setVenueId(event.target.value)}>
-        <option value="">选择场馆</option>
-        {newVenues.map(venue => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
-      </select>
-      <button type="submit" className="text-button" disabled={managementBlocked || !venueId}>建立聊天室</button>
-    </form>}
+    }} />}
     {catalog?.canManage && managerPanel === 'main' && <div className="field-chat-main-grants" aria-label="按日加入成员的主聊天室权限">
       {grants?.length === 0 && <p>目前没有按日加入的成员。</p>}
       {grants?.map(member => <label key={member.userId}>
@@ -304,7 +307,18 @@ function RoomSelection(props: ChatDayProps) {
         {member.displayName}
       </label>)}
     </div>}
-    {managementError && <p role="alert">{managementError}</p>}
+    {managementNotice && <p role="status">{managementNotice}</p>}
+    {managementError && <><p role="alert">{managementError}</p>
+      <button type="button" className="text-button" disabled={managementBlocked} onClick={() => {
+        void manage(async signal => {
+          const nextCatalog = await loadFieldChatRooms(client, scope, eventDay, signal);
+          if (signal?.aborted) return;
+          catalogVersion.current++;
+          setCatalog(nextCatalog);
+          setManagementNotice('聊天室列表已更新。');
+        });
+      }}>刷新聊天室</button>
+    </>}
   </div>;
 
   if (!room) return <section className="field-chat" hidden={!active} aria-label="活动聊天">
@@ -344,6 +358,7 @@ function ChatRoom({
   const transcript = useRef<HTMLDivElement>(null);
   const restoreScroll = useRef<number | null>(null);
   const followEnd = useRef(true);
+  const touchingTranscript = useRef(false);
   const notification = useRef(onMention);
   notification.current = onMention;
   const requestSending = useRef(false);
@@ -356,11 +371,7 @@ function ChatRoom({
 
   function merge(next: readonly FieldChatMessage[]) {
     if (!next.length) return;
-    setMessages(current => {
-      const rows = new Map(current.map(item => [item.id, item]));
-      for (const message of next) rows.set(message.id, message);
-      return [...rows.values()].sort(bySequence);
-    });
+    setMessages(current => mergeFieldChatMessages(current, next));
   }
 
   useEffect(() => {
@@ -490,7 +501,7 @@ function ChatRoom({
     if (restoreScroll.current !== null) {
       log.scrollTop = log.scrollHeight - restoreScroll.current;
       restoreScroll.current = null;
-    } else if (followEnd.current) {
+    } else if (followEnd.current && !touchingTranscript.current) {
       log.scrollTop = log.scrollHeight;
     }
   }, [messages, active]);
@@ -611,7 +622,13 @@ function ChatRoom({
     try {
       const message = await sendFieldChatMessage(client, attempt, current?.signal);
       if (current?.signal.aborted) return;
-      followEnd.current = true;
+      // A realtime receipt may have already merged this message. Sending is an
+      // explicit return to the conversation end even when that merge is a no-op.
+      // A delayed receipt must still yield to a finger currently moving the log.
+      if (!touchingTranscript.current) {
+        followEnd.current = true;
+        if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+      }
       merge([message]);
       setBody('');
       setTask(null);
@@ -657,10 +674,18 @@ function ChatRoom({
       {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
     </header>
     {roomControls}
-    <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off" onScroll={event => {
-      const log = event.currentTarget;
-      followEnd.current = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-    }}>
+    <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off"
+      onTouchStart={() => { touchingTranscript.current = true; }}
+      onTouchEnd={event => {
+        touchingTranscript.current = event.touches.length > 0;
+        if (!touchingTranscript.current) followEnd.current = fieldChatAtEnd(event.currentTarget);
+      }}
+      onTouchCancel={event => {
+        touchingTranscript.current = false;
+        followEnd.current = fieldChatAtEnd(event.currentTarget);
+      }}
+      onWheel={event => { if (event.deltaY < 0) followEnd.current = false; }}
+      onScroll={event => { followEnd.current = fieldChatAtEnd(event.currentTarget); }}>
       {older && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
       {!messages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}

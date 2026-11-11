@@ -12,7 +12,7 @@ export type FieldChatRoom = {
 };
 export type FieldChatMember = { userId: string; displayName: string };
 export type FieldChatMainGrant = FieldChatMember & { granted: boolean };
-type FieldChatVenue = { id: string; name: string };
+export type FieldChatVenue = { id: string; name: string };
 export type FieldChatHall = { id: string; name: string; venueName: string };
 export type FieldChatMessage = {
   id: string;
@@ -221,7 +221,9 @@ async function chatRoomRpc(
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await getBearer(client, scope, signal);
   if (error?.code === '42501') throw new FieldChatError('当前账号无法执行此聊天室操作。', { denied: true });
-  if (error?.code === '40001') throw new FieldChatError('其他设备已修改聊天室名称，请读取最新名称。', { conflict: true });
+  if (error?.code === '40001') throw new FieldChatError(name === 'create_named_field_chat_venue_room'
+    ? '这个场馆的聊天室已创建，请刷新列表后进入或编辑。'
+    : '其他设备已修改聊天室名称，请读取最新名称。', { conflict: true });
   if (error?.code === '22023' && name === 'set_field_chat_room_name') throw new FieldChatError('请填写有效的聊天室名称。', { rejected: true });
   if (error?.code === '22023') throw new FieldChatError('请检查活动日期、成员或场馆。', { rejected: true });
   if (error) throw new FieldChatError('聊天室暂时无法同步，请重试。');
@@ -298,10 +300,15 @@ export async function loadFieldChatRoomHalls(client: SupabaseClient, scope: Fiel
 }
 
 export async function createFieldChatVenueRoom(
-  client: SupabaseClient, scope: FieldChatScope, eventDay: string, venueId: string, signal?: AbortSignal,
+  client: SupabaseClient, scope: FieldChatScope, eventDay: string, venueId: string, name: string, signal?: AbortSignal,
 ) {
-  const data = await chatRoomRpc(client, scope, 'create_field_chat_venue_room', {
-    p_event_day: eventDay, p_venue_id: venueId, p_expected_user_id: scope.userId,
+  const nextName = name.trim();
+  if (!nextName || [...nextName].length > fieldChatRoomNameMax || /[\u0000-\u001f\u007f]/.test(nextName)) {
+    throw new FieldChatError(`请填写 1 至 ${fieldChatRoomNameMax} 个字符的聊天室名称。`, { rejected: true });
+  }
+  if (!id.test(venueId)) throw new FieldChatError('请选择已有场馆。', { rejected: true });
+  const data = await chatRoomRpc(client, scope, 'create_named_field_chat_venue_room', {
+    p_event_day: eventDay, p_venue_id: venueId, p_name: nextName, p_expected_user_id: scope.userId,
   }, signal);
   if (typeof data !== 'string' || !id.test(data)) throw new FieldChatError('无法核对新增的聊天室。');
   return data;

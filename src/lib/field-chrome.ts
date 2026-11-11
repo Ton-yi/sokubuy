@@ -1,6 +1,7 @@
 type Axis = 'vertical' | 'horizontal';
 
 export type FieldChromeSwipe = { x: number; y: number; lastY: number; distance: number; axis?: Axis };
+export type FieldChromeWheel = { at: number; distance: number };
 
 export function startFieldChromeSwipe(x: number, y: number): FieldChromeSwipe {
   return { x, y, lastY: y, distance: 0 };
@@ -21,4 +22,15 @@ export function moveFieldChromeSwipe(swipe: FieldChromeSwipe, x: number, y: numb
   swipe.distance = Math.sign(swipe.distance) === Math.sign(delta) ? swipe.distance + delta : delta;
   if (swipe.distance >= 24) return true;
   if (swipe.distance <= -14) return false;
+}
+
+/** Wheel deltas describe scrolling, so negate them to match the touch movement. */
+export function moveFieldChromeWheel(wheel: FieldChromeWheel, scrollDelta: number, at: number): boolean | undefined {
+  if (!Number.isFinite(scrollDelta) || !scrollDelta) return;
+  const fingerDelta = -scrollDelta;
+  wheel.distance = at - wheel.at < 160 && Math.sign(wheel.distance) === Math.sign(fingerDelta)
+    ? wheel.distance + fingerDelta : fingerDelta;
+  wheel.at = at;
+  if (wheel.distance >= 24) return true;
+  if (wheel.distance <= -14) return false;
 }

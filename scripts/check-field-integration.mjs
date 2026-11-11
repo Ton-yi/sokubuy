@@ -153,6 +153,14 @@ try {
   await verify('verify-field-task-assignment.sql');
   await verify('verify-field-task-comments.sql');
 
+  stage = 'named venue chat room creation';
+  const namedRooms = await read('database/field-chat-named-rooms.sql');
+  const namedRoomMigrations = names.filter(name => name.endsWith('_stallrun_field_chat_named_rooms.sql'));
+  assert.equal(namedRoomMigrations.length, 1, 'Expected one named venue room migration.');
+  assert.equal(await read('supabase/migrations/' + namedRoomMigrations[0]), namedRooms);
+  await db.exec(namedRooms);
+  await verify('verify-field-chat-named-rooms.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;

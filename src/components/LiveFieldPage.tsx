@@ -7,7 +7,7 @@ import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
-import { moveFieldChromeSwipe, startFieldChromeSwipe, type FieldChromeSwipe } from '../lib/field-chrome.ts';
+import { moveFieldChromeSwipe, moveFieldChromeWheel, startFieldChromeSwipe, type FieldChromeSwipe } from '../lib/field-chrome.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
@@ -182,7 +182,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
-  const [reminderTask, setReminderTask] = useState<string>();
+  const [reminderTask, setReminderTask] = useState<{ id: string }>();
   const [sharedTask, setSharedTask] = useState<{ id: string; label: string }>();
   const [sharedDraft, setSharedDraft] = useState<{ body: string; kind: 'rescue' }>();
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
@@ -202,6 +202,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const closeAfterPurchase = useRef<string>(undefined);
   const mounted = useRef(true);
   const openedLink = useRef<string>(undefined);
+  const centeredBooth = useRef<typeof activeBooth>(undefined);
+  const scrolledReminder = useRef<string>(undefined);
   const rows = data?.rows ?? emptyTasks;
   const states = useMemo(() => new Map((data?.snapshot.tasks ?? emptyStates).map(state => [state.taskId, state])), [data?.snapshot]);
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
@@ -241,7 +243,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const taskIds = new Set(rows.map(row => row.taskId));
     return [...deferralRows.values()].filter(row => !taskIds.has(row.taskId));
   }, [data, inDeferred, rows, deferralRows]);
-  const focusedReminder = reminderTask ?? (location.view === 'deferred' ? location.taskId : undefined);
+  const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
   const reads = useMemo(() => createFieldRefresh(async signal => {
@@ -396,9 +398,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [mapId, location.view, location.taskId, location.chatRoomId]);
 
   useEffect(() => {
-    if (!focusedReminder || !reminderOnly.some(row => row.taskId === focusedReminder)) return;
-    mainViewport.current?.querySelector(`[data-field-reminder="${CSS.escape(focusedReminder)}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [focusedReminder, reminderOnly]);
+    if (!inDeferred || !focusedReminder) { scrolledReminder.current = undefined; return; }
+    if (scrolledReminder.current === focusedReminder || !reminderOnly.some(row => row.taskId === focusedReminder)) return;
+    const target = mainViewport.current?.querySelector(`[data-field-reminder="${CSS.escape(focusedReminder)}"]`);
+    if (!target) return;
+    target.scrollIntoView({ block: 'nearest' });
+    // Subsequent reminder refreshes must not pull the reader back while scrolling.
+    scrolledReminder.current = focusedReminder;
+  }, [inDeferred, focusedReminder, reminderTask, reminderOnly]);
 
   useEffect(() => {
     const id = location.taskId;
@@ -408,8 +415,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [location.taskId, location.view, data]);
 
   useEffect(() => {
-    if (!activeBooth || activeBooth.mapId !== mapId || !activity || tab !== 'map') return;
-    mapViewport.current?.querySelector('[data-field-booth="' + CSS.escape(activeBooth.code) + '"]')?.scrollIntoView({ block: 'center', inline: 'center' });
+    if (!activeBooth || centeredBooth.current === activeBooth || activeBooth.mapId !== mapId || !activity || tab !== 'map') return;
+    const target = mapViewport.current?.querySelector('[data-field-booth="' + CSS.escape(activeBooth.code) + '"]');
+    if (!target) return;
+    target.scrollIntoView({ block: 'center', inline: 'center' });
+    // Only an explicit new location request recenters the map, not a background refresh.
+    centeredBooth.current = activeBooth;
   }, [activeBooth, activity, mapId, tab]);
 
   function chooseTab(next: FieldTab) {
@@ -422,6 +433,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function showDeferred(toggle = false) {
     if (!preferences.deferral.enabled) return;
+    scrolledReminder.current = undefined;
     setChromeHidden(false);
     setTab('tasks');
     setDeferred(value => toggle && tab === 'tasks' ? !value : true);
@@ -801,10 +813,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || chromeSwipeExcluded(event.target) || document.activeElement?.matches(fieldEditableTarget)) return;
           const wheel = chromeWheel.current;
           const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1);
-          wheel.distance = event.timeStamp - wheel.at < 160 && Math.sign(wheel.distance) === Math.sign(delta) ? wheel.distance + delta : delta;
-          wheel.at = event.timeStamp;
-          if (wheel.distance >= 24) setChromeHidden(true);
-          else if (wheel.distance <= -14) setChromeHidden(false);
+          const next = moveFieldChromeWheel(wheel, delta, event.timeStamp);
+          if (next !== undefined) setChromeHidden(next);
         }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
         {!online && <p className="field-notice" role="status">网络已断开。可继续录入已读取任务的购买结果，保存后等待联网同步。</p>}
         {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
@@ -935,7 +945,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </nav>
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
-          setReminderTask(deferredReminder.taskId);
+          setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined);
           showDeferred();
           dismissReminder(deferredReminder.id);
         }}>{deferredReminder.body}</button>

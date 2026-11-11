@@ -13,14 +13,12 @@
 }
 .live-field-page .field-frame {
   position:relative;
-  --live-field-visible-top:var(--live-field-top-height);
   --live-field-visible-nav:var(--live-field-nav-height);
   height:100%;
   min-height:0;
   overflow:hidden;
 }
 .live-field-page .field-frame[data-chrome-hidden="true"] {
-  --live-field-visible-top:var(--live-field-safe-top);
   --live-field-visible-nav:var(--live-field-safe-bottom);
 }
 .live-field-page :is(.field-topbar,.live-field-nav) {
@@ -29,7 +27,8 @@
   z-index:8;
   box-sizing:border-box;
   background:#fff;
-  transition:transform 180ms cubic-bezier(.22,1,.36,1), opacity 150ms ease;
+  /* Hiding the chrome must not animate against the finger or move the content. */
+  transition:opacity 150ms ease;
 }
 @supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
   .live-field-page :is(.field-topbar,.live-field-nav) {
@@ -44,8 +43,7 @@
   padding-block:calc(7px + var(--live-field-safe-top)) 7px;
   padding-inline:max(14px,env(safe-area-inset-left,0px)) max(14px,env(safe-area-inset-right,0px));
 }
-.live-field-page [data-chrome-hidden="true"] > .field-topbar:not(:focus-within) { transform:translateY(-100%); opacity:0; pointer-events:none; }
-.live-field-page [data-chrome-hidden="true"] > .live-field-nav:not(:focus-within) { transform:translateY(100%); opacity:0; pointer-events:none; }
+.live-field-page [data-chrome-hidden="true"] > :is(.field-topbar,.live-field-nav):not(:focus-within) { opacity:0; pointer-events:none; }
 .live-field-page .field-main {
   height:100%;
   box-sizing:border-box;
@@ -106,8 +104,7 @@
   width:calc(100% - 26px); max-width:488px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px;
   padding:6px 8px 6px 13px; color:#244636; background:#f1f8ed; border:1px solid #c2d9bf; border-radius:14px;
   box-shadow:0 5px 20px #1c422224; touch-action:none; user-select:none;
-  transform:translate3d(calc(-50% + var(--mention-x,0px)),var(--mention-y,0px),0); transition:top 180ms ease,transform 160ms ease; }
-.live-field-page .field-frame[data-chrome-hidden="true"] ~ .live-field-mention { top:calc(var(--live-field-safe-top) + 7px); }
+  transform:translate3d(calc(-50% + var(--mention-x,0px)),var(--mention-y,0px),0); transition:transform 160ms ease; }
 .live-field-mention[data-dragging="true"] { transition:none; }
 .live-field-mention button { min-height:40px; background:transparent; color:inherit; }
 .live-field-mention-content { display:grid; gap:2px; padding:4px 0; text-align:left; }
