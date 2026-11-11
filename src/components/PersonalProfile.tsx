@@ -1,0 +1,140 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { Camera, Check, Pencil, UserRound, X } from 'lucide-react';
+import { accountAvatarPath, accountAvatarTypes, accountDisplayName, checkAccountAvatar, loadAccountAvatar,
+  saveAccountProfile, uploadAccountAvatar } from '../lib/account-profile.ts';
+import { operationId } from '../lib/id.ts';
+import { cloudConfig } from '../lib/supabase.ts';
+import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
+import './personal-profile.css';
+
+export type PersonalProfileProps = { client: SupabaseClient; user: User; onUpdated: (user: User) => void; onBusyChange?: (busy: boolean) => void };
+
+export default function PersonalProfile(props: PersonalProfileProps) {
+  return <ProfileContent key={props.user.id} {...props} />;
+}
+
+function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfileProps) {
+  const name = accountDisplayName(user);
+  const path = accountAvatarPath(user);
+  const [editing, setEditing] = useState(false);
+  const [draftName, setDraftName] = useState(name);
+  const [file, setFile] = useState<File>();
+  const [preview, setPreview] = useState<string>();
+  const [avatar, setAvatar] = useState<string>();
+  const [avatarError, setAvatarError] = useState('');
+  const [avatarRetry, setAvatarRetry] = useState(0);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const active = useRef<AbortController | undefined>(undefined);
+  const attempt = useRef<{ file: File; path: string; uploaded: boolean } | undefined>(undefined);
+  const pickFile = useRef<HTMLInputElement>(null);
+  const busyCallback = useRef(onBusyChange);
+  busyCallback.current = onBusyChange;
+
+  useEffect(() => {
+    if (!editing) setDraftName(name);
+  }, [name, editing]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let url: string | undefined;
+    setAvatar(undefined);
+    setAvatarError('');
+    if (path) void loadAccountAvatar(client, user, controller.signal).then(blob => {
+      if (!blob || controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setAvatar(url);
+    }).catch(cause => { if (!controller.signal.aborted) setAvatarError(cause instanceof Error ? cause.message : '头像暂时无法读取。'); });
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [client, user.id, path, avatarRetry]);
+
+  useEffect(() => {
+    if (!file) { setPreview(undefined); return; }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  useEffect(() => {
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
+      if (session?.user.id !== user.id) active.current?.abort();
+    });
+    return () => { data.subscription.unsubscribe(); active.current?.abort(); busyCallback.current?.(false); };
+  }, [client, user.id]);
+
+  function cancel() {
+    if (active.current) return;
+    setEditing(false); setFile(undefined); setError(''); setAvatarError(''); setDraftName(name); attempt.current = undefined;
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (active.current || cloudConfig.status !== 'configured') return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true); setError(''); setNotice(''); busyCallback.current?.(true);
+    try {
+      const displayName = normalizeAccessDisplayName(draftName);
+      let avatarPath: string | undefined;
+      if (file) {
+        if (attempt.current?.file !== file) attempt.current = { file, path: `${user.id}/${operationId()}.${checkAccountAvatar(file)}`, uploaded: false };
+        const pending = attempt.current;
+        if (!pending.uploaded) {
+          await uploadAccountAvatar(client, user.id, file, pending.path, controller.signal);
+          pending.uploaded = true;
+        }
+        avatarPath = pending.path;
+      }
+      const saved = await saveAccountProfile(client, cloudConfig, user.id, { displayName, avatarPath }, controller.signal);
+      if (controller.signal.aborted) return;
+      onUpdated(saved);
+      setEditing(false); setFile(undefined); attempt.current = undefined;
+      setNotice('个人资料已保存。');
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存，请重试。');
+    } finally {
+      if (active.current === controller) {
+        active.current = undefined;
+        setBusy(false); busyCallback.current?.(false);
+      }
+    }
+  }
+
+  const displayedAvatar = preview ?? avatar;
+  return <section className="personal-profile" aria-label="个人档案" aria-busy={busy}>
+    <div className="personal-profile-identity">
+      <div className="personal-profile-avatar">
+        {displayedAvatar ? <img src={displayedAvatar} alt="我的头像" onError={() => { setAvatarError('图片暂时无法显示，请选择其他图片。'); }} />
+          : name ? <span aria-hidden="true">{[...name][0]}</span> : <UserRound size={30} aria-hidden="true" />}
+        {editing && <button type="button" className="personal-profile-avatar-edit" aria-label="更换头像" disabled={busy}
+          onClick={() => pickFile.current?.click()}><Camera size={16} aria-hidden="true" /></button>}
+      </div>
+      <div className="personal-profile-heading"><span>个人档案</span><h2>{name || '设置你的名称'}</h2>{user.email && <p>{user.email}</p>}</div>
+      {!editing && <button type="button" className="personal-profile-edit" onClick={() => { setEditing(true); setNotice(''); }}>
+        <Pencil size={15} aria-hidden="true" />编辑资料</button>}
+    </div>
+    {editing && <form className="personal-profile-form" onSubmit={event => void save(event)}>
+      <label>显示名称<input autoComplete="nickname" value={draftName} required maxLength={160} disabled={busy}
+        onChange={event => setDraftName(event.currentTarget.value)} placeholder="填写你的名称" /></label>
+      <div className="personal-profile-photo-row"><button type="button" className="text-button" disabled={busy}
+        onClick={() => pickFile.current?.click()}><Camera size={16} aria-hidden="true" />{file ? '重新选择头像' : '选择头像'}</button>
+        <span>{file ? '新头像将在保存后生效' : 'JPG、PNG 或 WebP，最大 5 MB'}</span></div>
+      <input ref={pickFile} type="file" accept={accountAvatarTypes.join(',')} hidden disabled={busy} onChange={event => {
+        const chosen = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!chosen) return;
+        try { checkAccountAvatar(chosen); setFile(chosen); setError(''); setAvatarError(''); attempt.current = undefined; }
+        catch (cause) { setError(cause instanceof Error ? cause.message : '无法选择这张图片。'); }
+      }} />
+      <div className="personal-profile-actions"><button type="submit" className="primary" disabled={busy || !draftName.trim()}>
+        <Check size={16} aria-hidden="true" />{busy ? '正在保存…' : '保存资料'}</button>
+        <button type="button" className="text-button" disabled={busy} onClick={cancel}><X size={16} aria-hidden="true" />取消</button></div>
+    </form>}
+    {error && <p className="personal-profile-error" role="alert">{error}</p>}
+    {avatarError && <p className="personal-profile-image-error" role="status">{avatarError}
+      {!file && <button type="button" className="text-button" disabled={busy} onClick={() => setAvatarRetry(value => value + 1)}>重试</button>}</p>}
+    {notice && <p className="personal-profile-notice" role="status">{notice}</p>}
+  </section>;
+}

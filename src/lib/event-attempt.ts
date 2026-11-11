@@ -1,6 +1,6 @@
 import { sameEventDates, sameEventHours, validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
 
-export interface EventInput { teamId: string; eventName: string; eventDays?: string[]; eventHours?: (DayHours | null)[] }
+export interface EventInput { teamId: string; eventName: string; eventDays?: string[]; eventHours?: (DayHours | null)[]; memberIds?: string[] }
 export interface EventAttempt { id: string; userId: string; input: EventInput }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,12 +14,17 @@ function checked(value: unknown, userId: string): EventAttempt {
     !attempt.input || typeof attempt.input.teamId !== 'string' || !uuid.test(attempt.input.teamId) ||
     typeof attempt.input.eventName !== 'string' || !attempt.input.eventName.trim() || attempt.input.eventName.length > 200 ||
     (attempt.input.eventDays !== undefined && !validEventDates(attempt.input.eventDays)) ||
-    (attempt.input.eventHours !== undefined && !validEventHours(attempt.input.eventHours, attempt.input.eventDays))) {
+    (attempt.input.eventHours !== undefined && !validEventHours(attempt.input.eventHours, attempt.input.eventDays)) ||
+    (attempt.input.memberIds !== undefined && (!attempt.input.eventDays || !attempt.input.eventHours ||
+      !Array.isArray(attempt.input.memberIds) || attempt.input.memberIds.length > 200 ||
+      attempt.input.memberIds.some(id => typeof id !== 'string' || !uuid.test(id)) ||
+      new Set(attempt.input.memberIds.map(id => id.toLowerCase())).size !== attempt.input.memberIds.length))) {
     throw new Error('活动创建进度无法恢复。');
   }
   return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName,
     ...(attempt.input.eventDays ? { eventDays: [...attempt.input.eventDays] } : {}),
-    ...(attempt.input.eventHours ? { eventHours: attempt.input.eventHours.map(hours => hours && { ...hours }) } : {}) } };
+    ...(attempt.input.eventHours ? { eventHours: attempt.input.eventHours.map(hours => hours && { ...hours }) } : {}),
+    ...(attempt.input.memberIds ? { memberIds: attempt.input.memberIds.map(id => id.toLowerCase()).sort() } : {}) } };
 }
 export function readEventAttempt(storage: StorageLike, projectRef: string, userId: string): EventAttempt | null {
   const raw = storage.getItem(eventAttemptKey(projectRef, userId));
@@ -32,7 +37,8 @@ export function saveEventAttempt(storage: StorageLike, projectRef: string, attem
   const value = checked(attempt, attempt.userId);
   const previous = readEventAttempt(storage, projectRef, attempt.userId);
   if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName ||
-    !sameEventDates(previous.input.eventDays, value.input.eventDays) || !sameEventHours(previous.input.eventHours, value.input.eventHours))) {
+    !sameEventDates(previous.input.eventDays, value.input.eventDays) || !sameEventHours(previous.input.eventHours, value.input.eventHours) ||
+    previous.input.memberIds?.join(',') !== value.input.memberIds?.join(','))) {
     throw new Error('请先核对上次活动的创建结果。');
   }
   storage.setItem(eventAttemptKey(projectRef, attempt.userId), JSON.stringify({ schemaVersion: 1, attempt: value }));
@@ -45,6 +51,7 @@ export function clearEventAttempt(storage: StorageLike, projectRef: string, atte
 // A replay may refer to a committed request whose response was lost. Its rejection
 // never proves the original creation failed, even if access has since been revoked.
 export function canClearRejectedEventAttempt(isReplay: boolean, status: number, code: string): boolean {
+  if (!isReplay && status >= 400 && code === '40001') return true;
   return !isReplay && status >= 400 && status < 500 &&
     ['42501', '22023', '22P02', '42883', 'PGRST202', 'PGRST301', 'PGRST302'].includes(code);
 }

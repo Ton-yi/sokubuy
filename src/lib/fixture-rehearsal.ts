@@ -79,7 +79,7 @@ function images(value: unknown): FixtureImage[] {
 }
 
 function boothLink(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
+  if (value == null) return undefined;
   const url = field(value, '摊位链接', 2048);
   try {
     const target = new URL(url);
@@ -102,8 +102,8 @@ interface FixtureBooth extends FixtureBoothDetails {
 
 const boothCodeParts = /^([A-Za-zぁ-ゖァ-ヺー]+)-(\d+)([ab]?)$/u;
 
-function createHallMap(booths: readonly FixtureBooth[], index: number) {
-  const hallId = `${fixtureEventId}-hall-${index + 1}`;
+function createHallMap(booths: readonly FixtureBooth[], index: number, eventScope: string) {
+  const hallId = `${eventScope}-hall-${index + 1}`;
   const cellParts = new Map<string, { prefix: string; number: number; split: BoothCell['split'] }>();
   for (const booth of booths) {
     const parts = boothCodeParts.exec(booth.code);
@@ -127,7 +127,7 @@ function createHallMap(booths: readonly FixtureBooth[], index: number) {
   const template = publishTemplate({
     id: `${hallId}-template`, name: `${booths[0].hallName} · 测试清单`, hallId, revision: 1, numbering, cells,
   }, { versionId: `${hallId}-template-v1`, publishedAt: createdAt });
-  const snapshot = createEventMapSnapshot(template, { id: `${hallId}-map`, eventId: fixtureEventId, createdAt });
+  const snapshot = createEventMapSnapshot(template, { id: `${hallId}-map`, eventId: eventScope, createdAt });
   const units = booths.map(booth => matchBoothLabel(snapshot, booth.code) ?? invalid('摊位编号'));
   if (new Set(units.map(unit => unit.code)).size !== units.length) invalid('重复摊位号');
   const templateFile: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: template.name, cells, numbering };
@@ -135,7 +135,7 @@ function createHallMap(booths: readonly FixtureBooth[], index: number) {
 }
 
 /** Adapt only the packaged test data to the existing rehearsal model. */
-export function buildFixtureRehearsal(value: unknown): FixtureRehearsal {
+export function buildFixtureRehearsal(value: unknown, eventScope = fixtureEventId): FixtureRehearsal {
   const data = object(value, '文件');
   if (data.format !== 'stallrun.demand-import.v2' || data.sourceSystem !== 'stallrun-fixture' || data.currency !== 'JPY') invalid('版本或来源');
 
@@ -188,7 +188,7 @@ export function buildFixtureRehearsal(value: unknown): FixtureRehearsal {
   if ([...notes.keys()].some(key => !requestPairs.has(key))) invalid('客户摊位备注引用');
 
   const halls = [...groups.values()].map((group, index): FixtureHall => {
-    const { map, templateFile } = createHallMap(group, index);
+    const { map, templateFile } = createHallMap(group, index, eventScope);
     const details = new Map<string, FixtureRequestDetails>();
     const boothDetails = new Map<string, FixtureBoothDetails>();
     const requests = group.flatMap((booth, i) => {
@@ -218,7 +218,7 @@ export function buildFixtureRehearsal(value: unknown): FixtureRehearsal {
       })),
     };
     return {
-      scope: fixtureEventId, map, templateFile, hallName: group[0].hallName, venueName: group[0].venueName,
+      scope: eventScope, map, templateFile, hallName: group[0].hallName, venueName: group[0].venueName,
       requestsById: details, boothsByCode: boothDetails, initial,
     };
   });

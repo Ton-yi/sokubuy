@@ -6,6 +6,7 @@ import RuleLab from './components/RuleLab.tsx';
 import ImportLab from './components/ImportLab.tsx';
 import EnvironmentPage from './components/EnvironmentPage.tsx';
 import { eventFieldHash, eventFieldLocation, type EventMapLocation } from './lib/event-maps.ts';
+import { workspaceHash, workspaceRoute, type WorkspaceSelection } from './lib/workspace-selection.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -73,17 +74,19 @@ function pageFromHash(): Page {
   const hash = window.location.hash;
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
+  if (workspaceRoute(hash)) return 'environment';
   if (hash === '#field' || eventFieldLocation(hash)) return 'field';
   if (taskManagementLocation(hash)) return 'task-management';
   if (hash === '#fixture') return 'fixture';
   if (hash === '#map-editor') return 'map-editor';
-  return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';
+  return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'environment';
 }
 
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
   const [page, setPage] = useState<Page>(pageFromHash);
   const [fieldLocation, setFieldLocation] = useState(() => eventFieldLocation(window.location.hash));
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
+  const [workspaceLocation, setWorkspaceLocation] = useState(() => workspaceRoute(window.location.hash));
   const [lastFieldMap, setLastFieldMap] = useState(fieldLocation);
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
@@ -92,9 +95,13 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();
-      if (mapDraftLocked && next !== page && !((page === 'environment' || page === 'maps') && next === 'map-editor')) {
+      const nextWorkspace = workspaceRoute(window.location.hash);
+      const switchesWorkspace = page === 'environment' && next === 'environment' &&
+        (nextWorkspace?.teamId !== workspaceLocation?.teamId || nextWorkspace?.eventId !== workspaceLocation?.eventId);
+      if (mapDraftLocked && (next !== page || switchesWorkspace) && !((page === 'environment' || page === 'maps') && next === 'map-editor')) {
         const previousHash = page === 'field' && fieldLocation ? eventFieldHash(fieldLocation)
-          : page === 'task-management' && taskLocation ? taskManagementHash(taskLocation) : `#${page}`;
+          : page === 'task-management' && taskLocation ? taskManagementHash(taskLocation)
+            : page === 'environment' && workspaceLocation ? workspaceHash(workspaceLocation) : `#${page}`;
         window.history.replaceState(null, '', window.location.pathname + window.location.search + previousHash);
         setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。');
         return;
@@ -103,18 +110,24 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       const location = eventFieldLocation(window.location.hash);
       setFieldLocation(location);
       setTaskLocation(taskManagementLocation(window.location.hash));
+      if (next === 'environment') setWorkspaceLocation(nextWorkspace);
       if (location) setLastFieldMap(location);
       setPage(next);
       window.scrollTo({ top: 0 });
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [mapDraftLocked, page, fieldLocation, taskLocation]);
+  }, [mapDraftLocked, page, fieldLocation, taskLocation, workspaceLocation]);
   function navigate(next: Page, ref?: string) {
-    if (mapDraftLocked && next !== page) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
+    if (mapDraftLocked && (next !== page || (next === 'environment' && workspaceLocation))) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
     setNavigationError('');
     setSelectedRef(ref);
     window.location.hash = next;
+  }
+  function openWorkspace(location: WorkspaceSelection) {
+    if (mapDraftLocked) { setNavigationError('请先完成当前操作，再切换团队或活动。'); return; }
+    setNavigationError('');
+    window.location.hash = workspaceHash(location);
   }
   function openEventField(location: EventMapLocation) {
     if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
@@ -130,6 +143,12 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     window.location.hash = taskManagementHash(location);
   }
   function openMapWorkspace(open: boolean) {
+    if (!open && workspaceLocation) {
+      const hash = workspaceHash(workspaceLocation);
+      if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+      setPage('environment');
+      return;
+    }
     const next = open ? 'map-editor' : 'maps';
     if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`);
     setPage(next);
@@ -144,34 +163,47 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     window.scrollTo({ top: 0 });
   }
   function frame(content: ReactNode) {
+    if (page === 'environment' || page === 'maps' || page === 'map-editor' || page === 'task-management') {
+      const label = page === 'task-management' ? '任务管理' : page === 'maps' || page === 'map-editor' ? '地图与模板'
+        : workspaceLocation?.eventId ? '活动' : workspaceLocation ? '团队' : '个人档案';
+      return <div className="stallrun-workspace">
+        <header className="stallrun-workspace-bar">
+          <a className="brand" href="#environment" aria-label="StallRun 个人档案" onClick={event => { event.preventDefault(); navigate('environment'); }}>
+            <img src="/icon.svg" alt="" /><span>StallRun</span>
+          </a>
+          <span>{label}</span>
+        </header>
+        <main className="main-content">
+          {navigationError && <p className="environment-error" role="alert">{navigationError}</p>}
+          {content}
+        </main>
+      </div>;
+    }
     return <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#overview" onClick={event => { event.preventDefault(); navigate('overview'); }}>
+        <a className="brand" href="#environment" onClick={event => { event.preventDefault(); navigate('environment'); }}>
           <img src="/icon.svg" alt="" /><span>StallRun<small>跑摊协作系统</small></span>
         </a>
-        <div className="sidebar-label">项目工作台</div>
         <nav aria-label="主导航">
           {navigation.map(({ id, label, icon: Icon }) => <button key={id}
-            className={page === id || (id === 'maps' && page === 'map-editor') ? 'nav-item active' : 'nav-item'} aria-current={page === id || (id === 'maps' && page === 'map-editor') ? 'page' : undefined}
+            className={page === id ? 'nav-item active' : 'nav-item'} aria-current={page === id ? 'page' : undefined}
             disabled={mapDraftLocked && id !== page}
             onClick={() => navigate(id)}>
-            <Icon size={19} /><span>{label}</span>{(page === id || (id === 'maps' && page === 'map-editor')) && <span className="nav-dot" />}
+            <Icon size={19} /><span>{label}</span>{page === id && <span className="nav-dot" />}
           </button>)}
         </nav>
         <div className="sidebar-bottom">
           <div className="version-badge"><span className="status-dot" /> StallRun v{appVersion}</div>
-          <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>
       <main>
         <header className="topbar">
-          <div className="breadcrumb">StallRun <ChevronRight size={13} /><span>{navigation.find(item => item.id === (page === 'map-editor' ? 'maps' : page))?.label}</span></div>
-          <span className="top-status"><span /> 独立开发项目</span>
+          <div className="breadcrumb">StallRun <ChevronRight size={13} /><span>{navigation.find(item => item.id === page)?.label}</span></div>
         </header>
         <div className="main-content">
           {navigationError && <p className="environment-error" role="alert">{navigationError}</p>}
           {content}
-          <footer><span>StallRun / スタラン</span><span>架构基线 · 2026.11.03</span></footer>
+          <footer><span>StallRun / スタラン</span></footer>
         </div>
       </main>
     </div>;
@@ -185,11 +217,11 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   const retainWorkspace = workspaceVisible || taskManagementVisible || (page === 'field' && Boolean(fieldLocation));
   let content: ReactNode;
   if (page === 'fixture') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
-    <FixtureFieldPage onBack={() => navigate('import')} />
+    <FixtureFieldPage onBack={() => navigate('environment')} />
   </Suspense>;
   else if (page === 'field') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开现场界面…</div>}>
-    {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => navigate('environment')} />
-      : <FieldPage onBack={() => navigate('overview')} />}
+    {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} />
+      : <FieldPage onBack={() => navigate('environment')} />}
   </Suspense>;
   else if (page === 'overview') content = frame(<Overview navigate={navigate} />);
   else if (page === 'model') content = frame(<ModelPage />);
@@ -199,9 +231,10 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   return <>
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
       <EnvironmentPage client={workspaceClient} renderWorkspace={frame} onDemo={() => navigate('field')}
+        workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} onProfile={() => navigate('environment')}
         onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={workspaceMode.current !== 'environment'}
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
-        onTaskManagement={openTaskManagement} onCloseTaskManagement={() => navigate('environment')} />
+        onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ ...taskLocation }) : navigate('environment')} />
     </div>}
     {!workspaceVisible && !taskManagementVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
   </>;

@@ -1,0 +1,53 @@
+.workspace-directory { min-width: 0; color: #3c5337; }
+.workspace-directory-section + .workspace-directory-section { margin-top: 30px; }
+.workspace-directory-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 14px; }
+.workspace-directory-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; font-weight: 550; }
+.workspace-directory-heading > span { font-size: 12px; color: #70806a; }
+.workspace-directory-tabs { display: flex; gap: 5px; width: fit-content; padding: 4px; margin-bottom: 16px; background: #edf2e8; border-radius: 11px; }
+.workspace-directory-tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 15px; border-radius: 8px; background: transparent; color: #6b7d60; font-size: 13px; }
+.workspace-directory-tabs button[aria-pressed="true"] { background: #fff; color: #35572d; box-shadow: 0 1px 4px #273b1b0d; }
+.workspace-directory-tabs button > span { font-size: 11px; opacity: .7; }
+.workspace-directory-team-list, .workspace-directory-grid { list-style: none; margin: 0; padding: 0; }
+.workspace-directory-team-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.workspace-directory-team-list button { width: 100%; display: flex; align-items: center; gap: 13px; padding: 16px; border: 1px solid #dfe7d7; border-radius: 11px; background: #fcfdf9; color: inherit; text-align: left; }
+.workspace-directory-team-list button > span:nth-child(2) { flex: 1; min-width: 0; }
+.workspace-directory-team-list strong { display: block; overflow-wrap: anywhere; font-size: 15px; font-weight: 550; }
+.workspace-directory-team-list small { display: block; color: #728069; font-size: 12px; margin-top: 5px; }
+.workspace-directory-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 35px; height: 35px; border-radius: 9px; background: #edf3e7; color: #65864f; }
+.workspace-directory-team-list button > svg { flex: none; color: #7a9367; }
+.workspace-directory-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: 13px; }
+.workspace-directory-grid > li { min-width: 0; display: flex; }
+.workspace-directory-card { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 11px; padding: 17px; border: 1px solid #dfe7d7; border-radius: 12px; background: #fcfdf9; color: inherit; text-align: left; }
+button.workspace-directory-card:hover:not(:disabled), .workspace-directory-team-list button:hover:not(:disabled) { background: #f3f7ed; border-color: #b7cba7; }
+.workspace-directory-card-top, .workspace-directory-meta, .workspace-directory-card-action { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.workspace-directory-card > strong { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; font-weight: 550; }
+.workspace-directory-status { font-size: 11px; color: #718268; padding: 4px 7px; background: #f0f4ea; border-radius: 6px; }
+.workspace-directory-status[data-status="active"] { color: #3b6a35; background: #e6f0df; }
+.workspace-directory-context { color: #78856f; font-size: 12px; overflow-wrap: anywhere; }
+.workspace-directory-meta { flex-wrap: wrap; color: #77836f; font-size: 12px; line-height: 1.6; }
+.workspace-directory-meta > span { color: #617e50; }
+.workspace-directory-card-action { margin-top: auto; padding-top: 11px; border-top: 1px solid #e9eee3; color: #64824f; font-size: 12px; }
+.workspace-directory-card-unavailable { background: #f8faf5; }
+.workspace-directory-card-unavailable .workspace-directory-card-action { color: #87907f; }
+.workspace-directory-empty { margin: 0; padding: 24px 18px; border: 1px dashed #dce5d4; border-radius: 11px; background: #fafcf7; color: #78876d; font-size: 13px; line-height: 1.7; }
+.workspace-directory-team-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 26px; }
+.workspace-directory-team-heading > div { min-width: 0; }
+.workspace-directory-team-heading h1 { margin: 8px 0 0; font-size: 26px; line-height: 1.5; font-weight: 550; overflow-wrap: anywhere; }
+.workspace-directory-team-heading > button { flex: none; }
+.workspace-directory-rename { display: grid; gap: 12px; margin: -8px 0 22px; padding: 16px; border: 1px solid #dfe7d7; border-radius: 10px; background: #f5f8f0; }
+.workspace-directory-rename label { display: grid; gap: 8px; color: #627458; font-size: 12px; }
+.workspace-directory-rename input { width: 100%; min-width: 0; min-height: 44px; border: 1px solid #cedcc3; border-radius: 8px; padding: 9px 11px; background: #fff; color: inherit; font: inherit; font-size: 15px; }
+.workspace-directory-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+.workspace-directory-error, .workspace-directory-notice { margin: 12px 0 16px; padding: 11px 13px; border-radius: 8px; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.workspace-directory-error { background: #fff2e5; color: #906437; }
+.workspace-directory-notice { background: #edf5e6; color: #537b3e; }
+.workspace-directory button:focus-visible { outline: 2px solid #7d9e62; outline-offset: 3px; }
+@media (max-width: 560px) {
+  .workspace-directory-tabs { width: 100%; }
+  .workspace-directory-tabs button { flex: 1; padding-inline: 9px; }
+  .workspace-directory-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace-directory-team-heading { align-items: flex-start; gap: 10px; }
+  .workspace-directory-team-heading h1 { font-size: 23px; }
+  .workspace-directory-team-heading > button { margin-top: 4px; font-size: 11px; }
+  .workspace-directory-rename input { font-size: 16px; }
+}

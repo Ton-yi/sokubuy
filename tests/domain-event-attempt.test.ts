@@ -106,3 +106,16 @@ test('a rejected replay preserves recovery evidence and only a definite first re
   assert.equal(canClearRejectedEventAttempt(false, 403, 'unknown'), false);
   assert.equal(canClearRejectedEventAttempt(false, 500, '42501'), false);
 });
+
+test('a selected activity retries with the same members and rejects a changed selection', () => {
+  const storage = memoryStorage();
+  const selected: EventAttempt = { ...attempt, input: {
+    ...attempt.input, eventDays: ['2026-11-15'], eventHours: [null], memberIds: [otherUser, user],
+  } };
+  saveEventAttempt(storage, project, selected);
+  const saved = readEventAttempt(storage, project, user);
+  assert.deepEqual(saved?.input.memberIds, [user, otherUser]);
+  saveEventAttempt(storage, project, { ...selected, input: { ...selected.input, memberIds: [user, otherUser] } });
+  assert.throws(() => saveEventAttempt(storage, project, { ...selected, input: { ...selected.input, memberIds: [] } }), /上次活动/);
+  assert.throws(() => saveEventAttempt(storage, project, { ...selected, input: { ...selected.input, memberIds: [user, user] } }), /无法恢复/);
+});

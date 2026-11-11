@@ -1,0 +1,28 @@
+.personal-profile { padding:22px; border:1px solid var(--line,#e2e7df); border-radius:16px; background:var(--paper,#fff); color:var(--green,#244c40); }
+.personal-profile-identity { display:flex; align-items:center; gap:17px; min-width:0; }
+.personal-profile-avatar { position:relative; width:70px; height:70px; flex:none; display:grid; place-items:center; border-radius:50%; background:#eaf1e2; color:#41643f; }
+.personal-profile-avatar > img { width:100%; height:100%; object-fit:cover; border-radius:50%; }
+.personal-profile-avatar > span { font-size:27px; font-weight:600; }
+.personal-profile-avatar-edit { position:absolute; right:-3px; bottom:-2px; display:grid; place-items:center; width:31px; height:31px; color:#fff; background:var(--green,#244c40); border:3px solid #fff; border-radius:50%; }
+.personal-profile-heading { min-width:0; flex:1; }
+.personal-profile-heading > span { display:block; color:var(--muted,#7a867e); font-size:11px; margin-bottom:5px; }
+.personal-profile-heading h2 { margin:0; font-size:22px; overflow-wrap:anywhere; }
+.personal-profile-heading p { color:var(--muted,#7a867e); font-size:12px; margin:3px 0 0; overflow-wrap:anywhere; }
+.personal-profile-edit { display:inline-flex; align-items:center; gap:6px; flex:none; min-height:42px; padding:8px 12px; border-radius:9px; color:inherit; background:#f2f6ed; font-size:12px; }
+.personal-profile-form { display:grid; gap:12px; padding-top:20px; margin-top:20px; border-top:1px solid var(--line,#e2e7df); }
+.personal-profile-form input { font-size:16px; }
+.personal-profile-photo-row { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; }
+.personal-profile-photo-row > span { font-size:11px; color:var(--muted,#7a867e); }
+.personal-profile-actions { display:flex; gap:14px; align-items:center; }
+.personal-profile :is(.personal-profile-error,.personal-profile-notice,.personal-profile-image-error) { margin:12px 0 0; font-size:12px; overflow-wrap:anywhere; }
+.personal-profile-error { color:#9b4238; }
+.personal-profile-notice { color:#41643f; }
+.personal-profile-image-error { color:var(--muted,#7a867e); }
+.personal-profile-image-error .text-button { margin-left:10px; }
+@media (max-width:480px) {
+  .personal-profile { padding:18px; }
+  .personal-profile-identity { gap:12px; flex-wrap:wrap; }
+  .personal-profile-avatar { width:60px; height:60px; }
+  .personal-profile-heading h2 { font-size:20px; }
+  .personal-profile-edit { margin-left:auto; }
+}

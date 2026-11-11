@@ -161,8 +161,25 @@ try {
   await db.exec(namedRooms);
   await verify('verify-field-chat-named-rooms.sql');
 
+  stage = 'selected activity membership';
+  const selectedSources = await Promise.all(['activity-membership.sql', 'activity-membership-joins.sql', 'activity-team-management.sql']
+    .map(file => read('database/' + file)));
+  const selectedMigration = 'begin;\n\n' + selectedSources.map(sql => sql.replace('\nbegin;\n', '\n').replace(/commit;\n$/, '').trimEnd()).join('\n\n') + '\n\ncommit;\n';
+  const selectedMigrations = names.filter(name => name.endsWith('_stallrun_selected_activity_membership.sql'));
+  assert.equal(selectedMigrations.length, 1, 'Expected one selected activity membership migration.');
+  assert.equal(await read('supabase/migrations/' + selectedMigrations[0]), selectedMigration);
+  await db.exec(selectedMigration);
+  await verify('verify-activity-membership.sql');
+  await verify('verify-activity-membership-joins.sql');
+  await verify('verify-team-management.sql');
+  await verify('verify-field-task-assignment.sql');
+  await verify('verify-field-task-comments.sql');
+  await verify('verify-field-chat-hall-mentions.sql');
+  await verify('verify-field-formal-settlement.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
-    'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals']) {
+    'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
+    'private.activity_initial_members']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

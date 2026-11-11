@@ -76,6 +76,7 @@ function FixtureImport({ openFixture }: { openFixture: () => void }) {
       <p>在本机演练同一摊位的多位客户需求。导入、领取和购买记录都保存在当前浏览器。</p>
     </div>
     <div className="fixture-import-actions">
+      <button type="button" className="secondary" disabled={Boolean(action)} onClick={openFixture}>载入本机图片演练包 <ArrowRight size={15} aria-hidden="true" /></button>
       <button type="button" className={status ? 'secondary' : 'primary'} disabled={busy || confirmReset} onClick={() => void run('import')}><Download size={15} aria-hidden="true" />{action === 'import' ? '正在导入…' : '一键导入测试清单'}</button>
       {status && <>
         <button type="button" className="primary" disabled={busy || confirmReset} onClick={openFixture}>进入测试演练 <ArrowRight size={15} aria-hidden="true" /></button>

@@ -9,6 +9,18 @@ export interface EventRow { id: string; team_id: string; name: string; status: s
 export interface WorkspaceSelection { teamId: string; eventId: string | null }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function workspaceRoute(hash: string): WorkspaceSelection | undefined {
+  if (!hash.startsWith('#')) return;
+  const [section, teamId, eventId, ...extra] = hash.slice(1).split('/');
+  if (extra.length || !teamId || !uuid.test(teamId)) return;
+  if (section === 'team' && eventId === undefined) return { teamId: teamId.toLowerCase(), eventId: null };
+  if (section === 'event' && eventId && uuid.test(eventId)) return { teamId: teamId.toLowerCase(), eventId: eventId.toLowerCase() };
+}
+
+export function workspaceHash(selection: WorkspaceSelection): string {
+  return selection.eventId ? `#event/${selection.teamId}/${selection.eventId}` : `#team/${selection.teamId}`;
+}
 export function workspaceSelectionKey(projectRef: string, userId: string): string {
   if (!/^[a-z0-9]{20}$/.test(projectRef) || !uuid.test(userId)) throw new Error('活动选择的账号范围无效。');
   return `stallrun-workspace-selection.v1:${projectRef}:${userId}`;
