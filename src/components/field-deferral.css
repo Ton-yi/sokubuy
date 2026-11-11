@@ -19,6 +19,9 @@
 .field-deferral-confirm:disabled { opacity:.48; }
 .field-deferral-help { color:var(--field-muted,#5b6f54);font-size:11px;line-height:1.5; }
 .field-deferral-invalid { color:#975c2b; }
+.field-deferral-outcome { color:var(--field-muted,#5b6f54);font-size:12px;line-height:1.5; }
+.field-deferral-resolution { display:flex;flex-wrap:wrap;gap:8px; }
+.field-deferral-resolution button { min-height:44px; }
 .field-deferral-date,.field-deferral-note,.field-event-schedule label { font-size:12px; }
 .field-deferral-picker :is(input,textarea),.field-event-schedule input { font-size:16px;min-width:0; }
 .field-deferral-recipients { display:grid;gap:6px;padding:8px;background:#fff;border:1px solid var(--field-line,#dfe6da);border-radius:10px; }

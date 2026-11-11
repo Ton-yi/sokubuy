@@ -18,7 +18,7 @@ try {
     grant execute on function auth.uid(),auth.jwt() to authenticated,service_role;
     create publication supabase_realtime;
   `);
-  for (const file of ['schema.sql', 'members.sql', 'field-presence.sql', 'field-deferrals.sql', 'verify-field-deferrals.sql']) {
+  for (const file of ['schema.sql', 'members.sql', 'field-presence.sql', 'field-deferrals.sql', 'field-deferral-outcomes.sql', 'verify-field-deferrals.sql']) {
     const result = await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
     const verification = result.at(-1)?.rows[0]?.verification;
     if (verification) console.log(verification);

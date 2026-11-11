@@ -49,7 +49,7 @@ const nav = {
   chat: { icon: MessageCircle, label: '聊天' },
 };
 const tokyoDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', weekday: 'short' });
-const tokyoTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
+const tokyoDeferralTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const emptyTasks: CloudDemandTask[] = [];
 const emptyStates: FieldTaskState[] = [];
 
@@ -110,8 +110,7 @@ function Gallery({ images }: { images: readonly { url: string; alt: string }[] }
       loading="lazy" referrerPolicy="no-referrer" /></a>)}</div> : <p className="field-shared-empty">这项任务还没有此类图片。</p>;
 }
 
-function BoothThumbnail({ activity, task }: { activity?: FieldActivity; task: CloudDemandTask }) {
-  const unit = activity?.map.id === task.eventMapId ? activity.map.units.find(booth => booth.id === task.eventBoothId) : undefined;
+function BoothThumbnail({ unit }: { unit?: FieldActivity['map']['units'][number] }) {
   if (!unit) return <MapPin size={23} aria-hidden="true" />;
   const { x, y, width, height } = unit.hitArea;
   return <svg className="live-field-mini-map" viewBox="0 0 100 100" aria-hidden="true">
@@ -181,6 +180,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [viewportBounds, setViewportBounds] = useState<{ height: number; top: number }>();
   const opener = useRef<HTMLElement | SVGElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const mainViewport = useRef<HTMLElement>(null);
   const mapViewport = useRef<HTMLDivElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
@@ -194,7 +194,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
   const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? rows.find(row => row.taskId === sheet.id) : undefined;
   const taskState = task && states.get(task.taskId);
-  const mapRows = useMemo(() => rows.filter(row => row.eventMapId === mapId), [rows, mapId]);
+  const rowsByBooth = useMemo(() => {
+    const groups = new Map<string, CloudDemandTask[]>();
+    for (const row of rows) {
+      if (row.eventMapId !== mapId) continue;
+      const group = groups.get(row.boothCode);
+      if (group) group.push(row);
+      else groups.set(row.boothCode, [row]);
+    }
+    return groups;
+  }, [rows, mapId]);
+  const boothUnits = useMemo(() => new Map(activity?.map.units.map(unit => [unit.id, unit])), [activity?.map]);
   const venues = useMemo(() => [...new Map(maps.flatMap(map => map.hall?.venue ? [[map.hall.venue.id, map.hall.venue] as const] : [])).values()], [maps]);
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const enqueueReminder = useCallback((value: Reminder) => setReminders(queue => queue.some(item => item.id === value.id) ? queue : [...queue, value]), []);
@@ -204,6 +214,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const deferralRows = useMemo(() => new Map((deferrals.snapshot?.rows ?? [])
     .filter(row => row.recipientId === userId || row.notifyMe).map(row => [row.taskId, row])), [deferrals.snapshot, userId]);
   const allDeferrals = useMemo(() => new Map((deferrals.snapshot?.rows ?? []).map(row => [row.taskId, row])), [deferrals.snapshot]);
+  const deferralOutcomes = useMemo(() => new Map((deferrals.snapshot?.outcomes ?? []).map(row => [row.taskId, row])), [deferrals.snapshot]);
   const inDeferred = deferred && preferences.deferral.enabled && tab === 'tasks';
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
@@ -286,17 +297,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   useEffect(() => {
     const viewport = window.visualViewport;
-    if (!viewport || !sheet) return;
-    const resize = () => setViewportBounds({ height: Math.round(viewport.height), top: Math.round(viewport.offsetTop) });
+    if (!viewport) return;
+    const resize = () => {
+      const height = Math.round(viewport.height);
+      const top = Math.round(viewport.offsetTop);
+      setViewportBounds(previous => previous?.height === height && previous.top === top ? previous : { height, top });
+    };
     resize();
     viewport.addEventListener('resize', resize);
     viewport.addEventListener('scroll', resize);
     return () => {
       viewport.removeEventListener('resize', resize);
       viewport.removeEventListener('scroll', resize);
-      setViewportBounds(undefined);
     };
-  }, [Boolean(sheet)]);
+  }, []);
 
   useEffect(() => {
     if (location.view === 'chat') { setTab('chat'); setDeferred(false); }
@@ -319,7 +333,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setTab(next);
     setDeferred(false);
     setSelected(null);
-    window.scrollTo({ top: 0 });
+    mainViewport.current?.scrollTo({ top: 0 });
   }
 
   function showDeferred(toggle = false) {
@@ -328,7 +342,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setDeferred(value => toggle && tab === 'tasks' ? !value : true);
     setSelected(null);
     setNotice(undefined);
-    window.scrollTo({ top: 0 });
+    mainViewport.current?.scrollTo({ top: 0 });
   }
 
   function openSheet(value: Sheet, target?: HTMLElement | SVGElement, focus?: string) {
@@ -465,12 +479,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return <FieldDeferral startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} checkSide={settings.checkSide} existing={existing}
+      outcome={detail ? deferralOutcomes.get(row.taskId) : undefined}
       members={members} venues={venues} showNote={detail}
       disabled={!deferrals.snapshot.canWrite || Boolean(existing && !existing.canEdit) || !online}
       purchaseControl={<DeferredCheckbox version={states.get(row.taskId)?.version} disabled={!editable || busy}
         run={(gesture, target) => perform(row, settings.checkbox[gesture], target)} />}
       onSave={input => deferrals.save(row.taskId, input)}
-      onRemove={detail && existing?.canEdit ? revision => deferrals.remove(row.taskId, revision) : undefined} />;
+      onResolve={detail && existing?.canEdit ? async (resolution, revision) => {
+        await deferrals.resolve(row.taskId, resolution, revision);
+        setReminders(queue => queue.filter(item => item.tab !== 'deferred' || !item.id.startsWith(row.taskId + ':')));
+        setNotice({ body: resolution === 'signed' ? '已记录签名完成' : '已取消返摊安排' });
+      } : undefined} />;
   }
 
   function openBooth(code: string, target?: SVGElement) {
@@ -515,7 +534,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return <LiveFieldTaskCard key={row.taskId} task={row} state={state} preferences={taskPreferences}
       selected={selected?.has(row.taskId)} selecting={selected !== null} onSelect={() => changeSelection(row.taskId)}
       onStartSelect={() => changeSelection(row.taskId)} onAction={(action, target) => perform(row, action, target)}
-      mapPreview={<BoothThumbnail activity={activity} task={row} />}
+      mapPreview={<BoothThumbnail unit={row.eventMapId === activity?.map.id ? boothUnits.get(row.eventBoothId) : undefined} />}
       onImage={(image, target) => {
         if (image !== 'map') { openSheet({ kind: 'image', id: row.taskId, image }, target); return; }
         closeSheet();
@@ -524,7 +543,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         if (row.eventMapId !== mapId) { setZoom(1); onMapChange(row.eventMapId); }
       }}
       deferPanel={deferralPanel(row, canWrite && (!state?.assignedTo || state.assignedTo === userId))}
-      deferredLabel={late ? tokyoTime.format(new Date(late.dueAt)) + (Date.parse(late.dueAt) <= deferrals.now ? ' · 已到时间' : '') : undefined}
+      deferredLabel={late ? tokyoDeferralTime.format(new Date(late.dueAt)) + (Date.parse(late.dueAt) <= deferrals.now ? ' · 已到时间' : '') : undefined}
       busy={busy} />;
   }
 
@@ -539,7 +558,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </button></div>
         <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
       </header>
-      <main className="field-main">
+      <main className="field-main" ref={mainViewport}>
         {!online && <p className="field-notice" role="status">网络已断开，现场修改需要连接后保存。</p>}
         {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
         {!sheet && errors}{!sheet && capture}
@@ -560,12 +579,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div></div>
             <div className="field-map-viewport" ref={mapViewport}>
               <FieldMapCanvas map={activity.map} zoom={zoom} published background={activity.background}
-                requestCount={code => mapRows.filter(row => row.boothCode === code).length}
+                requestCount={code => rowsByBooth.get(code)?.length ?? 0}
                 tone={code => {
-                  const booth = mapRows.filter(row => row.boothCode === code);
+                  const booth = rowsByBooth.get(code);
                   if (activeBooth?.mapId === mapId && activeBooth.code === code) return 'mine';
                   if (!data) return 'unknown';
-                  return !booth.length ? 'empty' : booth.every(row => states.get(row.taskId)?.executionStatus === 'done') ? 'recorded'
+                  return !booth?.length ? 'empty' : booth.every(row => states.get(row.taskId)?.executionStatus === 'done') ? 'recorded'
                     : booth.some(row => states.get(row.taskId)?.assignedTo === userId) ? 'mine' : 'pending';
                 }} open={openBooth} />
             </div>
@@ -679,16 +698,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         })}>领取任务</button>}
         {taskState ? <FieldPurchaseEditor key={task.taskId + ':' + sheet.intent} task={task} state={taskState} intent={sheet.intent} canEdit={editable}
           busy={busy} onSave={command => void save(command, true)} /> : <p role="status">正在读取购买记录…</p>}
-        {preferences.deferral.enabled && (deferrals.snapshot?.canWrite || deferralRows.has(task.taskId)) &&
-          <details className="live-field-detail-defer" open={sheet.showDeferral || deferralRows.has(task.taskId) || undefined}>
+        {preferences.deferral.enabled && (deferrals.snapshot?.canWrite || deferralRows.has(task.taskId) || deferralOutcomes.has(task.taskId)) &&
+          <details className="live-field-detail-defer" open={sheet.showDeferral || deferralRows.has(task.taskId) || deferralOutcomes.has(task.taskId) || undefined}>
           <summary>滞后与返摊签名</summary>{deferralPanel(task, editable, true)}</details>}
       </div>}
       {sheet.kind === 'image' && task && (sheet.image === 'actual'
         ? <PhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />
         : <Gallery images={sheet.image === 'booth' ? task.boothImage : task.requestImage} />)}
       {sheet.kind === 'booth' && <div className="field-task-list">
-        {mapRows.filter(row => row.boothCode === sheet.code).map(card)}
-        {!mapRows.some(row => row.boothCode === sheet.code) && <p className="field-shared-empty">此摊位没有共享需求。</p>}
+        {rowsByBooth.get(sheet.code)?.map(card)}
+        {!rowsByBooth.has(sheet.code) && <p className="field-shared-empty">此摊位没有共享需求。</p>}
         {canWrite && activity && <button className="secondary" onClick={() => {
           setActiveBooth({ mapId, code: sheet.code });
           setSheet({ kind: 'add' });

@@ -24,6 +24,13 @@ export type FieldDeferral = Omit<Required<FieldDeferralInput>, 'expectedRevision
   revision: string;
   canEdit: boolean;
 };
+export type FieldDeferralResolution = 'signed' | 'cancelled';
+export type FieldDeferralOutcome = {
+  taskId: string;
+  resolution: FieldDeferralResolution;
+  resolvedAt: string;
+  signingNote: string;
+};
 export type FieldDeferralSnapshot = FieldDeferralScope & {
   startsAt: string | null;
   endsAt: string | null;
@@ -32,6 +39,7 @@ export type FieldDeferralSnapshot = FieldDeferralScope & {
   canWrite: boolean;
   serverNow: string;
   rows: FieldDeferral[];
+  outcomes: FieldDeferralOutcome[];
 };
 export type FieldDeferralReminder = { taskId: string; dueAt: string; title: string; body: string };
 export type DeferralTimeStep = 5 | 10 | 15;
@@ -64,10 +72,14 @@ export function deferralTimeWindow(startsAt: string | null, endsAt: string | nul
   return Number.isFinite(min) && Number.isFinite(max) && min < max ? { min, max } : null;
 }
 
-export function defaultDeferralSelection(window: { min: number; max: number }, defaultTime: string, step: DeferralTimeStep, now = Date.now()) {
-  const candidateDay = fieldTokyoDateTime(Math.min(window.max, Math.max(now, window.min))).day;
-  const candidate = fieldTokyoTimestamp(candidateDay, defaultTime);
+export function defaultDeferralSelection(window: { min: number; max: number } | null, defaultTime: string, step: DeferralTimeStep, now = Date.now()) {
+  const candidateDay = fieldTokyoDateTime(window ? Math.min(window.max, Math.max(now, window.min)) : now).day;
+  const candidate = fieldTokyoTimestamp(candidateDay, clockPattern.test(defaultTime) ? defaultTime : '12:00');
   const tick = step * minute;
+  if (!window) {
+    const aligned = Math.floor(candidate / tick) * tick;
+    return fieldTokyoDateTime(aligned < now ? aligned + 24 * hour : aligned);
+  }
   const earliest = Math.ceil(window.min / tick) * tick;
   const latest = Math.floor(window.max / tick) * tick;
   if (earliest > latest) return fieldTokyoDateTime(window.min);
@@ -108,17 +120,27 @@ function isAudience(value: unknown): value is FieldDeferralAudience {
   return value.kind === 'venue' && 'venueId' in value && typeof value.venueId === 'string' && uuid.test(value.venueId);
 }
 
+function isOutcome(value: unknown): value is FieldDeferralOutcome {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Partial<FieldDeferralOutcome>;
+  return typeof row.taskId === 'string' && uuid.test(row.taskId)
+    && (row.resolution === 'signed' || row.resolution === 'cancelled')
+    && isDate(row.resolvedAt) && typeof row.signingNote === 'string';
+}
+
 function decodeSnapshot(value: unknown, scope: FieldDeferralScope): FieldDeferralSnapshot {
   if (!value || typeof value !== 'object') throw new Error('无法核对滞后列表，请刷新重试。');
   const result = value as Partial<FieldDeferralSnapshot>;
+  const outcomes = result.outcomes ?? [];
   if (result.teamId !== scope.teamId || result.eventId !== scope.eventId || result.userId !== scope.userId
     || (result.startsAt !== null && !isDate(result.startsAt)) || (result.endsAt !== null && !isDate(result.endsAt))
     || !isDate(result.serverNow) || typeof result.scheduleRevision !== 'string' || !revisionPattern.test(result.scheduleRevision)
     || typeof result.canManage !== 'boolean' || typeof result.canWrite !== 'boolean'
-    || !Array.isArray(result.rows) || !result.rows.every(isRow) || new Set(result.rows.map(row => row.taskId)).size !== result.rows.length) {
+    || !Array.isArray(result.rows) || !result.rows.every(isRow) || new Set(result.rows.map(row => row.taskId)).size !== result.rows.length
+    || !Array.isArray(outcomes) || !outcomes.every(isOutcome) || new Set(outcomes.map(row => row.taskId)).size !== outcomes.length) {
     throw new Error('无法核对滞后列表，请刷新重试。');
   }
-  return result as FieldDeferralSnapshot;
+  return { ...result, outcomes } as FieldDeferralSnapshot;
 }
 
 class DeferralError extends Error {
@@ -145,7 +167,7 @@ async function bearer(client: SupabaseClient, userId: string, signal?: AbortSign
 type Command =
   | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
   | { kind: 'save'; taskId: string; dueAt: string; leadMinutes: number; messageTemplate: string; signingNote: string; revision: string | null; audience: FieldDeferralAudience }
-  | { kind: 'remove'; taskId: string; revision: string };
+  | { kind: 'resolve'; taskId: string; revision: string; resolution: FieldDeferralResolution };
 
 async function requestSnapshot(client: SupabaseClient, scope: FieldDeferralScope, signal: AbortSignal, write?: { command: Command; id: string }) {
   const authorization = await bearer(client, scope.userId, signal);
@@ -157,9 +179,11 @@ async function requestSnapshot(client: SupabaseClient, scope: FieldDeferralScope
   if (error?.code === '42501') throw new DeferralError('当前账号无权执行此滞后操作。', true, !write);
   if (error?.code === '40001') throw new DeferralError('其他页面已修改这项安排，请重新打开后核对。', true);
   if (error && ['22023', '22007', '22008', '22003', '22P02', '23514'].includes(error.code)) {
-    throw new DeferralError(write?.command.kind === 'schedule'
+    const kind = write?.command.kind;
+    const message = kind === 'schedule'
       ? '请核对活动起止时间，并确认已安排的滞后任务仍在新时间范围内。'
-      : '请核对滞后时间、提醒设置和签名备注。', true);
+      : kind === 'resolve' ? '暂时无法更新签名状态，请刷新滞后列表后重试。' : '请核对滞后时间、提醒设置和签名备注。';
+    throw new DeferralError(message, true);
   }
   if (error) throw new DeferralError(write ? '保存结果尚未确认，请保留当前输入并重试。' : '暂时无法读取滞后列表，请重试。', false);
   return decodeSnapshot(data, scope);
@@ -342,10 +366,10 @@ export function useFieldDeferrals(
         audience: input.audience ?? { kind: 'self' } }, taskId);
       return updated.rows.find(row => row.taskId === taskId);
     },
-    remove: async (taskId: string, expectedRevision?: string) => {
+    resolve: async (taskId: string, resolution: FieldDeferralResolution, expectedRevision?: string) => {
       const revision = expectedRevision ?? snapshot?.rows.find(row => row.taskId === taskId)?.revision;
-      if (!revision) return;
-      await mutate({ kind: 'remove', taskId, revision }, taskId);
+      if (!revision) throw new Error('这项滞后安排已变更，请重新打开后核对。');
+      await mutate({ kind: 'resolve', taskId, revision, resolution }, taskId);
     },
     saveSchedule: async (startsAt: string, endsAt: string, expectedRevision?: string) => {
       if (!snapshot) throw new Error('正在读取活动时间，请稍后重试。');

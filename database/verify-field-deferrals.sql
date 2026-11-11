@@ -1,4 +1,4 @@
--- Run after field-presence.sql and field-deferrals.sql. Fixtures roll back.
+-- Run after field-presence.sql, field-deferrals.sql and field-deferral-outcomes.sql. Fixtures roll back.
 begin;
 set local lock_timeout='5s';
 set local statement_timeout='60s';
@@ -13,7 +13,7 @@ declare
   v_request uuid:=gen_random_uuid(); v_task uuid:=gen_random_uuid(); v_op uuid:=gen_random_uuid();
   v_geometry jsonb:='{"x":0.1,"y":0.1,"width":0.1,"height":0.1}';
   v_schedule jsonb:='{"kind":"schedule","revision":"0","startsAt":"2026-11-15T10:00:00+09:00","endsAt":"2026-11-15T17:00:00+09:00"}';
-  v_save jsonb; v_row jsonb;
+  v_save jsonb; v_row jsonb; v_resolve jsonb; v_result jsonb;
 begin
   insert into auth.users(id) values(v_owner),(v_runner),(v_viewer),(v_outside);
   insert into public.teams(id,name,created_by) values(v_team,'Temporary deferral verification',v_owner);
@@ -129,10 +129,62 @@ begin
     'kind','remove','taskId',v_task,'revision','2'))->'rows')<>0 then
     raise exception 'Removal did not clear active deferral';
   end if;
+  if public.get_field_deferrals(v_team,v_event)->'outcomes' is distinct from '[]'::jsonb then
+    raise exception 'Legacy removal incorrectly acquired a signing outcome';
+  end if;
+
+  reset role;
+  update public.events set starts_at=null,ends_at=null where id=v_event;
+  set local role authenticated;
+  v_save:=v_save||'{"dueAt":"2027-02-01T08:00:00+09:00"}';
+  v_result:=public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_save);
+  if v_result->'rows'->0->>'revision' is distinct from '4' then
+    raise exception 'Deferral without a configured activity time was not scheduled';
+  end if;
+  v_resolve:=jsonb_build_object('kind','resolve','taskId',v_task,'revision','4','resolution','signed');
+  perform set_config('request.jwt.claim.sub',v_viewer::text,true);
+  begin
+    perform public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_resolve);
+    raise exception 'Viewer resolved a signing follow-up';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub',v_runner::text,true);
+  begin
+    perform public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_resolve||'{"revision":"3"}');
+    raise exception 'Stale signing resolution succeeded';
+  exception when serialization_failure then null; end;
+  v_op:=gen_random_uuid();
+  v_result:=public.write_field_deferral(v_team,v_event,v_op,v_resolve);
+  if v_result->'rows' is distinct from '[]'::jsonb
+    or v_result->'outcomes'->0->>'resolution' is distinct from 'signed'
+    or v_result->'outcomes'->0->>'signingNote' is distinct from 'Blue tote'
+    or not exists(select 1 from public.field_deferrals where task_id=v_task and removed_at is not null and revision=5) then
+    raise exception 'Signing result did not retain the note and deactivate reminders';
+  end if;
+  if public.write_field_deferral(v_team,v_event,v_op,v_resolve)->'outcomes' is distinct from v_result->'outcomes' then
+    raise exception 'Signing command retry changed the recorded outcome';
+  end if;
+
+  reset role;
+  update public.events set starts_at='2026-11-15T10:00:00+09:00' where id=v_event;
+  set local role authenticated;
+  v_result:=public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_save);
+  if v_result->'rows'->0->>'revision' is distinct from '6' or v_result->'outcomes' is distinct from '[]'::jsonb then
+    raise exception 'Only a start time was present and the new follow-up could not reopen';
+  end if;
+  v_result:=public.write_field_deferral(v_team,v_event,gen_random_uuid(),v_resolve||'{"revision":"6","resolution":"cancelled"}');
+  if v_result->'rows' is distinct from '[]'::jsonb
+    or v_result->'outcomes'->0->>'resolution' is distinct from 'cancelled'
+    or not exists(select 1 from public.field_deferrals where task_id=v_task and removed_at is not null and revision=7) then
+    raise exception 'Cancellation was not distinct from signing or left reminders active';
+  end if;
   if not exists(select 1 from public.booth_tasks where id=v_task and execution_status='done' and result_status='purchased' and version=1)
     or not exists(select 1 from public.purchase_records where task_id=v_task and amount_minor=500 and note='Bought before signing') then
     raise exception 'Deferral modified the original purchase';
   end if;
+  reset role;
+  if (select count(*) from private.field_deferral_outcomes where task_id=v_task)<>2 then
+    raise exception 'Reopening a follow-up discarded its prior signing result';
+  end if;
 end $$;
 rollback;
-select 'Field deferrals: time window, independent purchase, scoped audiences, retry and revision checks passed.' as verification;
+select 'Field deferrals: optional activity hours, signing and cancellation history, independent purchases, audience and concurrency checks passed.' as verification;
