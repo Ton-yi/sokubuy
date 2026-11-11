@@ -72,13 +72,15 @@
 .live-field-page .field-map-viewport {
   max-height:clamp(96px,calc(var(--live-field-viewport,100dvh) - 180px - var(--live-field-safe-bottom)),62dvh);
 }
-.live-field-page .field-main > :has(> .field-chat) { height:100%; }
-.live-field-page .field-chat { display:flex; flex-direction:column; height:100%; }
+/* Let short screens grow the section itself so bottom clearance follows the composer. */
+.live-field-page .field-main > section:has(> .field-chat) { height:100%; min-height:min-content; }
+.live-field-page .field-chat { display:flex; flex-direction:column; height:100%; min-height:min-content; }
 .live-field-page .field-chat > :not(.field-chat-transcript) { flex:none; }
 .live-field-page .field-chat-transcript {
   flex:1 1 0;
   min-height:64px;
-  height:auto;
+  /* Intrinsic sizing counts the viewport, not the entire message history. */
+  height:64px;
 }
 .live-field-event-heading { display:flex; align-items:center; gap:clamp(4px,1.5vw,8px); width:100%; min-width:0; padding:6px 0; min-height:44px; text-align:left; color:var(--field-ink); background:none; }
 .live-field-event-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(12px,3.7vw,15px); }
