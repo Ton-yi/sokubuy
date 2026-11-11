@@ -7,6 +7,7 @@ import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
+import { moveFieldChromeSwipe, startFieldChromeSwipe, type FieldChromeSwipe } from '../lib/field-chrome.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
@@ -24,6 +25,7 @@ import FieldSettlementReview from './FieldSettlementReview.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
 import FieldDeferral, { FieldEventSchedule } from './FieldDeferral.tsx';
 import FieldChat from './FieldChat.tsx';
+import FieldMentionToast from './FieldMentionToast.tsx';
 import FieldTeamTools from './FieldTeamTools.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useFieldPurchaseQueue } from './useFieldPurchaseQueue.ts';
@@ -49,7 +51,7 @@ type Sheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: 
   | { kind: 'settings' | 'event' | 'add' };
 type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 type Notice = { body: string; signingTask?: string };
-type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string };
+type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
 type PendingPhoto = { taskId: string; id: string; file: File };
 const nav = {
   map: { icon: MapIcon, label: '地图' },
@@ -61,6 +63,13 @@ const tokyoDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', mon
 const tokyoDeferralTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const emptyTasks: CloudDemandTask[] = [];
 const emptyStates: FieldTaskState[] = [];
+
+const fieldEditableTarget = 'input, textarea, select, [contenteditable]';
+function chromeSwipeExcluded(target: EventTarget | null) {
+  return target instanceof Element && Boolean(target.closest(
+    `${fieldEditableTarget}, .field-map-viewport, .field-deferral-picker, .live-field-task__rail`,
+  ));
+}
 
 function landscape() {
   const orientation = screen.orientation?.type;
@@ -191,6 +200,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
   const [activeBooth, setActiveBooth] = useState<{ mapId: string; code: string }>();
   const [viewportBounds, setViewportBounds] = useState<{ height: number; top: number }>();
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const chromeTouch = useRef<{ id: number; swipe: FieldChromeSwipe }>(undefined);
+  const chromeWheel = useRef({ at: 0, distance: 0 });
   const opener = useRef<HTMLElement | SVGElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const mainViewport = useRef<HTMLElement>(null);
@@ -340,6 +352,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       const next = landscape();
       if (previous === next) return;
       previous = next;
+      setChromeHidden(false);
       setDeferred(false);
       setTab(next ? 'map' : 'tasks');
     }
@@ -373,6 +386,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   useEffect(() => {
     setReminderRoom(undefined);
     setReminderTask(undefined);
+    setChromeHidden(false);
     if (location.view === 'chat') { setTab('chat'); setDeferred(false); }
     if (location.view === 'deferred') { setTab('tasks'); setDeferred(true); }
   }, [mapId, location.view, location.taskId, location.chatRoomId]);
@@ -395,6 +409,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [activeBooth, activity, mapId, tab]);
 
   function chooseTab(next: FieldTab) {
+    setChromeHidden(false);
     setTab(next);
     setDeferred(false);
     setSelected(null);
@@ -403,6 +418,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function showDeferred(toggle = false) {
     if (!preferences.deferral.enabled) return;
+    setChromeHidden(false);
     setTab('tasks');
     setDeferred(value => toggle && tab === 'tasks' ? !value : true);
     setSelected(null);
@@ -603,7 +619,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const dailyHours = eventDayHours?.find(hours => hours.date === eventDay);
     const times = eventDayTimes(dailyHours);
     const { startsAt, endsAt } = times ?? deferrals.snapshot;
-    return <FieldDeferral key={`${row.taskId}:${eventDay ?? ''}`} eventDay={eventDay}
+    return <FieldDeferral key={`${row.taskId}:${eventDay ?? ''}`} eventDay={eventDay} compact={!detail}
       startsAt={startsAt} endsAt={endsAt} useActivityDayWindow={Boolean(times)}
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} checkSide={settings.checkSide} existing={existing}
@@ -643,7 +659,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const dayName = dayIndex >= 0 ? `第${dayIndex + 1}天` : undefined;
   const dayHoursLabel = displayDayHours(eventDayHours?.find(hours => hours.date === selectedDay));
   const dayMaps = selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps;
-  const chatVenues = venues.filter(venue => dayMaps.some(map => map.hall?.venue?.id === venue.id));
   const dayMapIds = new Set(dayMaps.map(map => map.id));
   const dayRows = rows.filter(row => {
     if (selectedDay) return row.eventDay === selectedDay || (row.eventDay == null && (dayMapIds.has(row.eventMapId) || row.eventMapId === mapId));
@@ -695,6 +710,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   } : undefined;
   const partialOnly = !recoveredDraft || !recoveredDraft.price.trim() && !recoveredDraft.note.trim() && !recoveredDraft.cancelled;
   const recoveryRows = [...purchaseQueue.tasks.entries()];
+  const mentions = reminders.filter(item => item.tab === 'chat');
+  const mention = mentions[0];
+  const deferredReminder = reminders.find(item => item.tab === 'deferred');
+  function dismissReminder(id: string) { setReminders(queue => queue.filter(item => item.id !== id)); }
   const activeDate = selectedDay ? `${selectedDay}T12:00:00+09:00` : deferrals.snapshot?.startsAt ?? progress?.startsAt;
   const errors = writeError && <p role="alert" className="field-error">{writeError}</p>;
   const capture = pendingPhoto && <button type="button" className="secondary" disabled={busy} onClick={() => void uploadPhoto(pendingPhoto)}>重试上传同一张照片</button>;
@@ -731,16 +750,36 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   return <div className="field-page live-field-page" ref={root}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
-    <div className="field-frame" inert={Boolean(sheet)}>
-      <header className="field-topbar">
+    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={chromeHidden}>
+      <header className="field-topbar" onFocusCapture={() => setChromeHidden(false)}>
         <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
-        <div><button type="button" className="live-field-event-heading" onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
+        <div><button type="button" className="live-field-event-heading" title={activity?.eventName} onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
           <strong>{activity?.eventName ?? '活动现场'}</strong>
           {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}<ChevronDown size={15} />
         </button></div>
         <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
       </header>
-      <main className="field-main" ref={mainViewport}>
+      <main className="field-main" ref={mainViewport}
+        onTouchStartCapture={event => {
+          const touch = event.touches[0];
+          chromeTouch.current = event.touches.length === 1 && !chromeSwipeExcluded(event.target) && !document.activeElement?.matches(fieldEditableTarget)
+            ? { id: touch.identifier, swipe: startFieldChromeSwipe(touch.clientX, touch.clientY) } : undefined;
+        }} onTouchMoveCapture={event => {
+          const active = chromeTouch.current;
+          const touch = event.touches[0];
+          if (!active || event.touches.length !== 1 || touch.identifier !== active.id) { chromeTouch.current = undefined; return; }
+          const next = moveFieldChromeSwipe(active.swipe, touch.clientX, touch.clientY);
+          if (next !== undefined) setChromeHidden(next);
+        }} onTouchEndCapture={() => { chromeTouch.current = undefined; }} onTouchCancelCapture={() => { chromeTouch.current = undefined; }}
+        onWheelCapture={event => {
+          if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || chromeSwipeExcluded(event.target) || document.activeElement?.matches(fieldEditableTarget)) return;
+          const wheel = chromeWheel.current;
+          const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1);
+          wheel.distance = event.timeStamp - wheel.at < 160 && Math.sign(wheel.distance) === Math.sign(delta) ? wheel.distance + delta : delta;
+          wheel.at = event.timeStamp;
+          if (wheel.distance >= 24) setChromeHidden(true);
+          else if (wheel.distance <= -14) setChromeHidden(false);
+        }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
         {!online && <p className="field-notice" role="status">网络已断开。可继续录入已领取任务的购买结果，保存后等待联网同步。</p>}
         {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
         {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
@@ -777,13 +816,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onClick={() => openBooth(activeBooth.code)}>查看 {activeBooth.code} 摊位</button>}
         </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={inDeferred ? '滞后任务' : '待办任务'}>
-          <div className="live-field-list-tools">
-            {inDeferred && <strong>滞后任务</strong>}
-            {preferences.deferral.enabled && <button type="button" className="secondary" onClick={() => showDeferred(true)}>
-              {inDeferred ? '返回待办' : '滞后' + (deferralRows.size ? ' · ' + deferralRows.size : '')}
-            </button>}
-            <button type="button" className="text-button" onClick={() => setSelected(selected ? null : new Set())}>{selected ? '结束多选' : '多选'}</button>
-          </div>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {recoveryRows.length > 0 && <details className="live-field-recovery">
             <summary>本机购买记录 · {recoveryRows.length} 项</summary>
@@ -812,7 +844,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 return state ? [{ taskId: id, version: state.version }] : [];
               });
               if (items.length === selected.size) void save({ type: 'claim', items }).then(ok => { if (ok) setSelected(null); });
-            }}>领取所选</button></div>}
+            }}>领取所选</button><button type="button" className="text-button" onClick={() => setSelected(null)}>结束多选</button></div>}
           <div className="field-task-list">{sorted.map(card)}</div>
           {reminderOnly.length > 0 && <section className="field-task-list live-field-reminders" aria-label="其他日期的返摊提醒">
             <h3>其他日期的返摊提醒</h3>
@@ -850,7 +882,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           })}
         </section>
         <section hidden={tab !== 'chat'} aria-label="活动聊天">
-          <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId} venues={chatVenues}
+          <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
             eventDay={chatDay} requestedRoomId={reminderRoom ?? location.chatRoomId}
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}
             sharedTask={sharedTask} onSharedTaskConsumed={() => setSharedTask(undefined)}
@@ -858,21 +890,26 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onTaskOpen={openTask} taskHref={id => {
               const row = rows.find(item => item.taskId === id);
               return row ? eventFieldHash({ teamId, eventId, mapId: row.eventMapId, taskId: id }) : undefined;
-            }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || '你收到一条活动提及', tab: 'chat', roomId: message.roomId })} />
+            }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || '打开聊天查看消息',
+              tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      <nav className="field-bottom-nav live-field-nav" aria-label="现场导航" style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
+      <nav className="field-bottom-nav live-field-nav" aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
+        style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
           trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
           onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)} />)}
       </nav>
-      {reminders.length ? <div className="live-field-notice" role="status">
+      {mention && <FieldMentionToast key={mention.id} body={mention.body} sender={mention.sender} more={mentions.length - 1}
+        onOpen={() => { setReminderRoom(mention.roomId); chooseTab('chat'); dismissReminder(mention.id); }}
+        onDismiss={() => dismissReminder(mention.id)} />}
+      {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
-          if (reminders[0].tab === 'deferred') { setReminderTask(reminders[0].taskId); showDeferred(); }
-          else { setReminderRoom(reminders[0].roomId); chooseTab('chat'); }
-          setReminders(queue => queue.slice(1));
-        }}>{reminders[0].body}{reminders.length > 1 && ' · 另有 ' + (reminders.length - 1) + ' 条提醒'}</button>
-        <button type="button" className="text-button" onClick={() => setReminders(queue => queue.slice(1))}>关闭</button>
+          setReminderTask(deferredReminder.taskId);
+          showDeferred();
+          dismissReminder(deferredReminder.id);
+        }}>{deferredReminder.body}</button>
+        <button type="button" className="text-button" onClick={() => dismissReminder(deferredReminder.id)}>关闭</button>
       </div> : notice && <div className="live-field-notice" role="status">
         <span>{notice.body}</span>
         {notice.signingTask && <button type="button" onClick={() => {

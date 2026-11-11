@@ -1,25 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, Link2, Send, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
-  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
-  type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatRoom, type FieldChatScope, type FieldChatSend,
+  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
+  type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
 import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 import './field-chat.css';
 
 type SharedTask = { id: string; label: string };
-type Venue = { id: string; name: string };
-type Mention = { kind: 'user' | 'venue' | 'all'; id: string; label: string };
+type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
 type SharedDraft = { body: string; kind?: FieldChatMessage['kind'] };
 export type FieldChatProps = FieldChatScope & {
   client: SupabaseClient;
   eventDay: string | null | undefined;
   requestedRoomId?: string;
   onRequestedRoomConsumed?: () => void;
-  venues?: readonly Venue[];
   sharedTask?: SharedTask | null;
   onSharedTaskConsumed?: () => void;
   sharedDraft?: SharedDraft | null;
@@ -31,6 +29,7 @@ export type FieldChatProps = FieldChatScope & {
 };
 
 const clock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
+const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
 
 function bySequence(a: FieldChatMessage, b: FieldChatMessage) {
   const x = BigInt(a.sequence), y = BigInt(b.sequence);
@@ -316,7 +315,7 @@ function RoomSelection(props: ChatDayProps) {
 }
 
 function ChatRoom({
-  client, teamId, eventId, userId, roomId, roomControls, onSendingChange, venues = [], sharedTask, onSharedTaskConsumed,
+  client, teamId, eventId, userId, roomId, roomControls, onSendingChange, sharedTask, onSharedTaskConsumed,
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, active = true, onMention,
 }: FieldChatProps & { roomId: string; roomControls: ReactNode; onSendingChange: (sending: boolean) => void }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
@@ -331,14 +330,16 @@ function ChatRoom({
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<Mention[]>([]);
   const [mentions, setMentions] = useState<FieldChatMember[]>([]);
-  const [memberError, setMemberError] = useState('');
+  const [halls, setHalls] = useState<FieldChatHall[]>([]);
+  const [mentionError, setMentionError] = useState('');
   const [query, setQuery] = useState<{ start: number; end: number; text: string }>();
-  const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<FieldChatSend>();
   const [sending, setSending] = useState(false);
-  const refresh = useRef<(venueCheck?: boolean) => void>(() => {});
+  const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
   const session = useRef<AbortController>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
+  const ignoreImeBreakUntil = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const restoreScroll = useRef<number | null>(null);
@@ -348,9 +349,10 @@ function ChatRoom({
   const requestSending = useRef(false);
   const consumedTask = useRef<SharedTask | null>(null);
   const consumedDraft = useRef<SharedDraft | null>(null);
-  const rosterCheckedAt = useRef(0);
-  const rosterLoading = useRef(false);
-  const editorDisabled = pending !== undefined || status === 'denied';
+  const optionsCheckedAt = useRef(0);
+  const optionsLoading = useRef(false);
+  const canCompose = status !== 'denied';
+  const editorDisabled = pending !== undefined || !canCompose;
 
   function merge(next: readonly FieldChatMessage[]) {
     if (!next.length) return;
@@ -369,7 +371,7 @@ function ChatRoom({
     let denied = false;
     let receiving = false;
     let queued = false;
-    let venueQueued = false;
+    let mentionsQueued = false;
     let realtimeReady = false;
     const notified = new Set<string>();
 
@@ -379,13 +381,12 @@ function ChatRoom({
         if (!message.mentioned || notified.has(message.id)) continue;
         notified.add(message.id);
         if (initial) continue;
-        setNotice(message.kind === 'rescue' ? `${message.authorName} 发出救援请求` : `${message.authorName} 提及了你`);
         notification.current?.(message);
       }
     }
-    async function sync(venueCheck = false) {
+    async function sync(mentionCheck = false) {
       if (controller.signal.aborted || denied) return;
-      if (receiving) { queued = true; venueQueued ||= venueCheck; return; }
+      if (receiving) { queued = true; mentionsQueued ||= mentionCheck; return; }
       receiving = true;
       try {
         let page = await loadFieldChat(client, scope, { after: cursor }, controller.signal);
@@ -400,9 +401,9 @@ function ChatRoom({
           receive(page);
           if (page.length) cursor = page.at(-1)?.sequence;
         }
-        // A venue mention may become relevant when a member checks in later.
+        // A hall mention may become relevant when a member checks in later.
         // Read the recent window again on the periodic or reconnect sync.
-        if (venueCheck && !first) {
+        if (mentionCheck && !first) {
           const recent = await loadFieldChat(client, scope, {}, controller.signal);
           if (controller.signal.aborted) return;
           receive(recent);
@@ -413,19 +414,19 @@ function ChatRoom({
       } catch (cause) {
         if (controller.signal.aborted) return;
         denied = cause instanceof FieldChatError && cause.denied;
-        if (denied) { setMessages([]); setOlder(false); setNotice(''); }
+        if (denied) { setMessages([]); setOlder(false); }
         setStatus(denied ? 'denied' : 'offline');
       } finally {
         receiving = false;
         if (queued && !controller.signal.aborted && !denied) {
-          const withVenue = venueQueued;
+          const withMentions = mentionsQueued;
           queued = false;
-          venueQueued = false;
-          void sync(withVenue);
+          mentionsQueued = false;
+          void sync(withMentions);
         }
       }
     }
-    refresh.current = venueCheck => { void sync(venueCheck); };
+    refresh.current = mentionCheck => { void sync(mentionCheck); };
     const channel = client.channel(`field-chat:${teamId}:${eventId}:${roomId}:${operationId()}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'field_chat_messages', filter: `room_id=eq.${roomId}` }, () => { void sync(); })
       .subscribe(state => {
@@ -453,6 +454,20 @@ function ChatRoom({
     onSendingChange(sending);
     return () => onSendingChange(false);
   }, [sending, onSendingChange]);
+
+  useEffect(() => {
+    const composer = input.current;
+    if (!canCompose || !composer) return;
+    // Some virtual keyboards insert a line break without dispatching keydown.
+    function sendOnLineBreak(event: InputEvent) {
+      if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
+        (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
+      event.preventDefault();
+      if (performance.now() >= ignoreImeBreakUntil.current) composer?.form?.requestSubmit();
+    }
+    composer.addEventListener('beforeinput', sendOnLineBreak);
+    return () => composer.removeEventListener('beforeinput', sendOnLineBreak);
+  }, [canCompose]);
 
   useEffect(() => {
     if (pending || !sharedTask || consumedTask.current === sharedTask) return;
@@ -492,28 +507,42 @@ function ChatRoom({
     setError('');
   }, [messages, pending, sending, userId]);
 
-  function refreshRoster() {
-    if (rosterLoading.current || Date.now() - rosterCheckedAt.current < 30_000) return;
-    rosterLoading.current = true;
-    setMemberError('');
+  function refreshMentionOptions() {
+    if (optionsLoading.current || Date.now() - optionsCheckedAt.current < 30_000) return;
+    optionsLoading.current = true;
+    setMentionError('');
     const current = session.current;
-    void loadFieldChatRoomMembers(client, scope, current?.signal).then(roster => {
+    void Promise.allSettled([
+      loadFieldChatRoomMembers(client, scope, current?.signal),
+      loadFieldChatRoomHalls(client, scope, current?.signal),
+    ]).then(([roster, eligibleHalls]) => {
       if (current?.signal.aborted) return;
-      rosterCheckedAt.current = Date.now();
-      setMentions(roster.filter(member => member.userId !== userId));
-    }).catch(() => {
-      if (!current?.signal.aborted) setMemberError('成员名单暂时无法读取。');
-    }).finally(() => { rosterLoading.current = false; });
+      if (roster.status === 'fulfilled') setMentions(roster.value.filter(member => member.userId !== userId));
+      if (eligibleHalls.status === 'fulfilled') setHalls(eligibleHalls.value);
+      if (roster.status === 'fulfilled' && eligibleHalls.status === 'fulfilled') optionsCheckedAt.current = Date.now();
+      else setMentionError('提及选项暂时无法读取。');
+    }).finally(() => { optionsLoading.current = false; });
   }
   function findMention(text: string, cursor: number) {
     const token = /(?:^|\s)[@＠]([^\s@＠]*)$/u.exec(text.slice(0, cursor));
     if (!token) { setQuery(undefined); return; }
     setQuery({ start: cursor - token[1].length - 1, end: cursor, text: token[1] });
-    refreshRoster();
+    refreshMentionOptions();
   }
   function editBody(event: ChangeEvent<HTMLTextAreaElement>) {
     setBody(event.target.value);
     findMention(event.target.value, event.target.selectionStart);
+  }
+  function composeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Safari can report isComposing=false on the Enter that confirms a candidate.
+    if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
+      if (event.key === 'Enter') ignoreImeBreakUntil.current = performance.now() + 50;
+      return;
+    }
+    if (event.key === 'Escape') setQuery(undefined);
+    if (event.key !== 'Enter' || event.defaultPrevented) return;
+    event.preventDefault();
+    if (!event.repeat) event.currentTarget.form?.requestSubmit();
   }
   function addAt() {
     const position = input.current?.selectionStart ?? body.length;
@@ -529,10 +558,7 @@ function ChatRoom({
     if (!query) return;
     const inserted = `@${value.label} `;
     setBody(body.slice(0, query.start) + inserted + body.slice(query.end));
-    setSelected(current => [
-      ...current.filter(item => item.kind === 'venue' && value.kind === 'venue' ? false : item.id !== value.id || item.kind !== value.kind),
-      value,
-    ]);
+    setSelected(current => [...current.filter(item => item.id !== value.id || item.kind !== value.kind), value]);
     const cursor = query.start + inserted.length;
     setQuery(undefined);
     requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(cursor, cursor); });
@@ -573,7 +599,7 @@ function ChatRoom({
       ...scope, operationId: operationId(), body, kind, files, taskId: task?.id,
       mentionUsers: targets.filter(item => item.kind === 'user').map(item => item.id),
       mentionAll: targets.some(item => item.kind === 'all'),
-      mentionVenueId: targets.find(item => item.kind === 'venue')?.id,
+      mentionHallIds: targets.filter(item => item.kind === 'hall').map(item => item.id),
     };
     if (!attempt.body.trim() && !attempt.taskId && !attempt.files?.length) return;
     requestSending.current = true;
@@ -598,7 +624,7 @@ function ChatRoom({
       if (current?.signal.aborted) return;
       if (cause instanceof FieldChatError && cause.rejected) {
         setPending(undefined);
-        rosterCheckedAt.current = 0;
+        optionsCheckedAt.current = 0;
       }
       setError(cause instanceof Error ? cause.message : '发送结果未确认，请重试同一条消息。');
       refresh.current();
@@ -608,13 +634,19 @@ function ChatRoom({
     }
   }
 
-  const options: Mention[] = [
-    { kind: 'all', id: 'all', label: '全体成员' },
-    ...venues.map(venue => ({ kind: 'venue' as const, id: venue.id, label: venue.name })),
-    ...mentions.map(member => ({ kind: 'user' as const, id: member.userId, label: member.displayName })),
-  ];
-  const matching = query ? options.filter(item => item.label.toLowerCase().includes(query.text.toLowerCase()) ||
-    (item.kind === 'all' && 'all'.startsWith(query.text.toLowerCase()))).slice(0, 12) : [];
+  const options = useMemo<Mention[]>(() => {
+    const labelCounts = new Map<string, number>([[allMembers.label, 1]]);
+    for (const name of [...halls.map(hall => hall.name), ...mentions.map(member => member.displayName)]) {
+      labelCounts.set(name, (labelCounts.get(name) ?? 0) + 1);
+    }
+    return [allMembers, ...halls.map(hall => ({
+      kind: 'hall' as const, id: hall.id, venueName: hall.venueName,
+      label: labelCounts.get(hall.name) === 1 ? hall.name : `${hall.name}（${hall.venueName}）`,
+    })), ...mentions.map(member => ({ kind: 'user' as const, id: member.userId, label: member.displayName }))];
+  }, [halls, mentions]);
+  const search = query?.text.toLowerCase();
+  const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
+    item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
 
   return <section className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe>
@@ -625,7 +657,6 @@ function ChatRoom({
       {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
     </header>
     {roomControls}
-    {notice && <div className="field-chat-notice" role="status"><span>{notice}</span><button type="button" className="field-icon-button" aria-label="关闭提及提醒" onClick={() => setNotice('')}><X size={18} /></button></div>}
     <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off" onScroll={event => {
       const log = event.currentTarget;
       followEnd.current = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
@@ -650,7 +681,7 @@ function ChatRoom({
         </div>
       </article>)}
     </div>
-    {status !== 'denied' && <form className="field-chat-compose" onSubmit={submit}>
+    {canCompose && <form className="field-chat-compose" onSubmit={submit}>
       {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />救援请求 · @全体成员
         <button type="button" className="field-icon-button" aria-label="切换为普通消息" disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
       </div>}
@@ -660,15 +691,19 @@ function ChatRoom({
       </div>)}
       {query && !editorDisabled && <div className="field-chat-mentions" aria-label="选择提及对象">
         {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertMention(item)}>
-          <span>@{item.label}</span>{item.kind === 'venue' && <small>场馆</small>}
+          <span>@{item.label}</span>{item.kind === 'hall' && <small>展厅 · {item.venueName}</small>}
         </button>)}
-        {!matching.length && <p>没有匹配的成员或场馆。</p>}
-        {memberError && <button type="button" onClick={refreshRoster}>{memberError} 重试</button>}
+        {!matching.length && <p>没有匹配的成员或展厅。</p>}
+        {mentionError && <button type="button" onClick={refreshMentionOptions}>{mentionError} 重试</button>}
       </div>}
       <textarea ref={input} value={body} onChange={editBody} rows={2} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
-        disabled={editorDisabled} onKeyDown={event => { if (event.key === 'Escape') setQuery(undefined); }} />
+        disabled={editorDisabled} enterKeyHint="send" onKeyDown={composeKey}
+        onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
+          composing.current = false;
+          ignoreImeBreakUntil.current = performance.now() + 50;
+        }} />
       <div className="field-chat-compose-actions">
-        <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或场馆" onClick={addAt}><AtSign size={19} /></button>
+        <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅" onClick={addAt}><AtSign size={19} /></button>
         <input hidden ref={fileInput} type="file" accept={fieldChatImageTypes} multiple onChange={chooseFiles} />
         <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
         <button type="submit" className="field-chat-send" disabled={!canSend || sending}><Send size={17} />{sending ? '发送中…' : pending ? '重试发送' : '发送'}</button>

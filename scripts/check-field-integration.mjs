@@ -115,6 +115,15 @@ try {
   await db.exec(calendarSettings);
   await verify('verify-activity-calendar-settings.sql');
 
+  stage = 'field chat hall mentions migration';
+  const hallMentionMigrations = names.filter(name => name.endsWith('_stallrun_field_chat_hall_mentions.sql'));
+  assert.equal(hallMentionMigrations.length, 1, 'Expected one hall mentions migration.');
+  const hallMentions = await read('supabase/migrations/' + hallMentionMigrations[0]);
+  assert.equal(hallMentions, await read('database/field-chat-hall-mentions.sql'));
+  await db.exec(hallMentions);
+  await verify('verify-field-chat-hall-mentions.sql');
+  await verify('verify-field-chat-rooms.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');

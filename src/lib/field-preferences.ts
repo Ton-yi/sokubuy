@@ -26,9 +26,12 @@ export const FIELD_ACTION_LABELS = {
 } as const;
 export type FieldAction = keyof typeof FIELD_ACTION_LABELS;
 
-export const FIELD_CHECKBOX_ACTIONS = ['complete-full', 'complete-partial', 'edit-partial', 'complete-unavailable', 'complete-cancelled'] as const;
+export const FIELD_PURCHASE_CHECKBOX_ACTIONS = ['complete-full', 'complete-partial', 'edit-partial', 'complete-unavailable', 'complete-cancelled'] as const;
+export const FIELD_CHECKBOX_ACTIONS = [...FIELD_PURCHASE_CHECKBOX_ACTIONS, 'select'] as const;
 export const FIELD_BODY_ACTIONS = ['detail', 'focus-price', 'focus-note', 'booth-image', 'demand-images', 'camera', 'select', 'mark-partial', 'edit-partial', 'mark-unavailable', 'edit-unavailable'] as const;
 export const FIELD_SHORTCUT_ACTIONS = [...new Set<FieldAction>([...FIELD_BODY_ACTIONS, ...FIELD_CHECKBOX_ACTIONS])];
+export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'select'] as const;
+export type FieldImageAction = typeof FIELD_IMAGE_ACTIONS[number];
 export const FIELD_REMINDER_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45] as const;
 
 export type FieldSwipePreferences = { mode: 'icons' | 'defer' | 'none'; actions: FieldAction[] };
@@ -36,7 +39,7 @@ export type FieldTaskPreferences = {
   thumbnail: 'booth' | 'catalog' | 'none';
   imageSide: FieldSide;
   checkSide: FieldSide;
-  image: { single: 'view' | 'switch'; double: 'view' | 'switch' };
+  image: { single: FieldImageAction; double: FieldImageAction };
   checkbox: FieldGestures<FieldAction>;
   body: FieldGestures<FieldAction>;
   swipe: Record<FieldSide, FieldSwipePreferences>;
@@ -149,8 +152,8 @@ function readTaskPreferences(value: unknown, defaults: FieldTaskPreferences): Fi
     imageSide: choice(entry.imageSide, sides, defaults.imageSide),
     checkSide: choice(entry.checkSide, sides, defaults.checkSide),
     image: {
-      single: choice(image.single, ['view', 'switch'], defaults.image.single),
-      double: choice(image.double, ['view', 'switch'], defaults.image.double),
+      single: choice(image.single, FIELD_IMAGE_ACTIONS, defaults.image.single),
+      double: choice(image.double, FIELD_IMAGE_ACTIONS, defaults.image.double),
     },
     checkbox: readGestures(entry.checkbox, FIELD_CHECKBOX_ACTIONS, defaults.checkbox),
     body: readGestures(entry.body, FIELD_BODY_ACTIONS, defaults.body),
@@ -201,7 +204,7 @@ export function parseFieldPreferences(value: unknown): FieldPreferencesValue {
       leadMinutes: choice(deferral.leadMinutes, FIELD_REMINDER_MINUTES, defaultDeferral.leadMinutes),
       reminderTemplate: typeof deferral.reminderTemplate === 'string' ? deferral.reminderTemplate.slice(0, 240) : defaultDeferral.reminderTemplate,
       checkSide: choice(deferral.checkSide, sides, defaultDeferral.checkSide),
-      checkbox: readGestures(deferral.checkbox, FIELD_CHECKBOX_ACTIONS, defaultDeferral.checkbox),
+      checkbox: readGestures(deferral.checkbox, FIELD_PURCHASE_CHECKBOX_ACTIONS, defaultDeferral.checkbox),
     },
   };
 }

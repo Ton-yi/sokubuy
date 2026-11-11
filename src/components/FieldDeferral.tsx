@@ -26,6 +26,7 @@ type FieldDeferralProps = {
   members?: readonly RecipientOption[];
   venues?: readonly RecipientOption[];
   purchaseControl?: ReactNode;
+  compact?: boolean;
   showNote?: boolean;
   disabled?: boolean;
   onSave: (input: FieldDeferralInput) => Promise<Deferral | void> | Deferral | void;
@@ -39,7 +40,7 @@ function displayRangeTime(value: number) {
 }
 
 export default function FieldDeferral({ eventDay, useActivityDayWindow, startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
-  checkSide, confirmSide, existing, outcome, members = [], venues = [], purchaseControl, showNote, disabled,
+  checkSide, confirmSide, existing, outcome, members = [], venues = [], purchaseControl, compact = false, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
   const range = deferralTimeWindow(startsAt, endsAt, eventDay);
   const day = eventDay ?? fieldTokyoDateTime(startsAt ?? existing?.dueAt ?? Date.now()).day;
@@ -96,7 +97,7 @@ export default function FieldDeferral({ eventDay, useActivityDayWindow, startsAt
   }
   function closeRecipients() {
     setRecipientsOpen(false);
-    confirmRef.current?.focus();
+    requestAnimationFrame(() => confirmRef.current?.focus({ preventScroll: true }));
   }
   const gesture = useFieldGesture({ onSingle: () => void save({ kind: 'self' }), onDouble: () => void save({ kind: 'all' }),
     onHold: openRecipients, disabled: busy || disabled || !valid });
@@ -105,13 +106,15 @@ export default function FieldDeferral({ eventDay, useActivityDayWindow, startsAt
   const showSelf = '自己'.includes(query);
   const showAll = '全体成员'.includes(query);
   const controlSide = checkSide ?? confirmSide ?? 'right';
+  const timing = `${(dueDay || day).slice(5).replace('-', '/')}（日本时间）${range ? ` · 当天活动允许 ${displayRangeTime(range.min)}–${displayRangeTime(range.max)}` : ''}${leadMinutes > 0 ? ` · 提前 ${leadMinutes} 分钟提醒` : ''}`;
+  const invalidTime = range ? '请选择允许范围内的时间。' : '请选择有效的时间。';
 
-  return <section className="field-deferral-picker" data-no-swipe aria-label="滞后时间">
-    <div className="field-deferral-heading">
+  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} aria-label="滞后时间">
+    {!compact && <div className="field-deferral-heading">
       <strong><Clock3 size={15} />{existing ? '调整滞后时间' : '设置滞后时间'}</strong>
       {onCancel && <button className="field-icon-button" type="button" aria-label="收起滞后设置" onClick={onCancel}><X size={17} /></button>}
-    </div>
-    <div className="field-deferral-clock-row">
+    </div>}
+    <div className="field-deferral-clock-row" hidden={compact && recipientsOpen}>
       {controlSide === 'left' && purchaseControl}
       <fieldset className="field-deferral-wheel" disabled={busy || disabled}>
         <legend className="field-deferral-visually-hidden">日本时间</legend>
@@ -126,22 +129,32 @@ export default function FieldDeferral({ eventDay, useActivityDayWindow, startsAt
       </button>
       {controlSide === 'right' && purchaseControl}
     </div>
-    <p className="field-deferral-help">{(dueDay || day).slice(5).replace('-', '/')}（日本时间）{range && ` · 当天活动允许 ${displayRangeTime(range.min)}–${displayRangeTime(range.max)}`}{leadMinutes > 0 && ` · 提前 ${leadMinutes} 分钟提醒`}</p>
-    <p className="field-deferral-help">点确认提醒自己，双击提醒全体，长按选对象。</p>
-    {existing && <p className="field-deferral-help">当前提醒 {existing.audienceLabel}</p>}
-    {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{range ? '请选择允许范围内的时间。' : '请选择有效的时间。'}</p>}
-    {!existing && outcome && <p className="field-deferral-outcome" role="status">
-      {outcome.resolution === 'signed' ? '已签名' : '签名安排已取消'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
-    </p>}
-    {showNote && <label className="field-deferral-note">签名备注
-      <textarea maxLength={500} rows={2} value={note} disabled={busy || disabled} onChange={event => setNote(event.target.value)}
-        placeholder="签名时段、要带的书或放在哪个袋子" />
-    </label>}
+    {compact ? !recipientsOpen && <p className={`field-deferral-help${!valid || error ? ' field-deferral-invalid' : ''}`}
+      role={error ? 'alert' : 'status'} title={error || (!valid ? invalidTime : timing)}>
+      {error || (!valid ? invalidTime : `滞后 · ${(dueDay || day).slice(5).replace('-', '/')}${leadMinutes > 0 ? ` · 提前 ${leadMinutes} 分钟` : ''}${existing ? ` · ${existing.audienceLabel}` : ''}`)}
+    </p> : <>
+      <p className="field-deferral-help">{timing}</p>
+      <p className="field-deferral-help">点确认提醒自己，双击提醒全体，长按选对象。</p>
+      {existing && <p className="field-deferral-help">当前提醒 {existing.audienceLabel}</p>}
+      {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{invalidTime}</p>}
+      {!existing && outcome && <p className="field-deferral-outcome" role="status">
+        {outcome.resolution === 'signed' ? '已签名' : '签名安排已取消'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
+      </p>}
+      {showNote && <label className="field-deferral-note">签名备注
+        <textarea maxLength={500} rows={2} value={note} disabled={busy || disabled} onChange={event => setNote(event.target.value)}
+          placeholder="签名时段、要带的书或放在哪个袋子" />
+      </label>}
+    </>}
     {recipientsOpen && <div id={recipientsId} className="field-deferral-recipients" role="group" aria-label="提醒对象" onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); closeRecipients(); }
     }}>
-      <header><strong><Bell size={15} />提醒对象</strong><button className="field-icon-button" type="button" aria-label="关闭提醒对象" onClick={closeRecipients}><X size={17} /></button></header>
-      <input aria-label="搜索成员或场馆" placeholder="搜索成员或场馆" value={search} onChange={event => setSearch(event.target.value)} />
+      {compact ? <div className="field-deferral-recipient-search">
+        <input aria-label="搜索成员或场馆" placeholder="搜索成员或场馆" value={search} onChange={event => setSearch(event.target.value)} />
+        <button className="text-button" type="button" onClick={closeRecipients}>返回时间</button>
+      </div> : <>
+        <header><strong><Bell size={15} />提醒对象</strong><button className="field-icon-button" type="button" aria-label="关闭提醒对象" onClick={closeRecipients}><X size={17} /></button></header>
+        <input aria-label="搜索成员或场馆" placeholder="搜索成员或场馆" value={search} onChange={event => setSearch(event.target.value)} />
+      </>}
       <div className="field-deferral-recipient-list">
         {showSelf && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'self' })}>自己</button>}
         {showAll && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'all' })}>全体成员</button>}
@@ -156,7 +169,7 @@ export default function FieldDeferral({ eventDay, useActivityDayWindow, startsAt
       <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>已签名</button>
       <button type="button" className="secondary" aria-label="取消签名安排" disabled={busy || disabled} onClick={() => void resolve('cancelled')}>取消</button>
     </div>}
-    {error && <p role="alert" className="field-error">{error}</p>}
+    {error && (!compact || recipientsOpen) && <p role="alert" className={compact ? 'field-deferral-recipient-error' : 'field-error'} title={error}>{error}</p>}
   </section>;
 }
 

@@ -130,15 +130,18 @@ function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [selectedVenue, setSelectedVenue] = useState(maps.find(map => map.id === mapId)?.hall?.venue?.id ?? '');
+  const [choice, setChoice] = useState<{ mapId: string; hallId: string }>();
   const mutation = useRef<AbortController | undefined>(undefined);
   const refresh = useRef<AbortController | undefined>(undefined);
   const ownMark = marks?.find(mark => mark.userId === userId);
-  const venues = new Map<string, string>();
+  const halls = new Map<string, string>();
+  let currentHall = '';
   for (const map of maps) {
-    const venue = map.hall?.venue;
-    if (venue) venues.set(venue.id, venue.name);
+    if (!map.hall || (map.event_day ?? null) !== (eventDay ?? null)) continue;
+    halls.set(map.hall.id, mapName(map));
+    if (map.id === mapId) currentHall = map.hall.id;
   }
+  const selectedHall = choice?.mapId === mapId && halls.has(choice.hallId) ? choice.hallId : currentHall;
 
   useEffect(() => () => mutation.current?.abort(), []);
   useEffect(() => {
@@ -153,7 +156,7 @@ function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }
       } catch (cause) {
         if (!request.signal.aborted) {
           setMarks(undefined);
-          setError(cause instanceof Error ? cause.message : '暂时无法读取场馆标记。');
+          setError(cause instanceof Error ? cause.message : '暂时无法读取展厅标记。');
         }
       } finally {
         if (refresh.current === request) refresh.current = undefined;
@@ -172,7 +175,7 @@ function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }
     };
   }, [client, teamId, eventId, userId, eventDay, retry]);
 
-  async function save(venueId: string | null) {
+  async function save(hallId: string | null) {
     if (mutation.current) return;
     refresh.current?.abort();
     refresh.current = undefined;
@@ -182,15 +185,15 @@ function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }
     setError('');
     setNotice('');
     try {
-      const result = await saveFieldPresence(client, { teamId, eventId, userId, eventDay }, venueId, request.signal);
+      const result = await saveFieldPresence(client, { teamId, eventId, userId, eventDay }, hallId, request.signal);
       if (!request.signal.aborted) {
         setMarks(result);
-        setNotice(venueId === null ? '已清除场馆标记。' : '已更新场馆标记。');
+        setNotice(hallId === null ? '已清除你的标记。' : '已更新展厅标记。');
       }
     } catch (cause) {
       if (!request.signal.aborted) {
         setMarks(undefined);
-        setError(cause instanceof Error ? cause.message : '场馆标记暂时无法保存。');
+        setError(cause instanceof Error ? cause.message : '展厅标记暂时无法保存。');
       }
     } finally {
       if (mutation.current === request) mutation.current = undefined;
@@ -200,26 +203,27 @@ function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (venues.has(selectedVenue)) void save(selectedVenue);
+    if (halls.has(selectedHall)) void save(selectedHall);
   }
 
-  return <section className="field-team-panel" aria-label="队友场馆标记">
-    <div className="field-team-heading"><h2>队友最后标记</h2><button className="secondary" disabled={busy} onClick={() => setRetry(value => value + 1)}>刷新</button></div>
-    {error ? <p className="field-error" role="alert">{error}</p> : !marks ? <p role="status" className="field-team-muted">正在读取场馆标记…</p>
-      : !marks.length ? <p className="field-team-muted">暂时没有成员标记场馆。</p>
+  return <section className="field-team-panel" aria-label="队友展厅标记">
+    <div className="field-team-heading"><h2>队友展厅标记</h2><button className="secondary" disabled={busy} onClick={() => setRetry(value => value + 1)}>刷新</button></div>
+    {error ? <p className="field-error" role="alert">{error}</p> : !marks ? <p role="status" className="field-team-muted">正在读取展厅标记…</p>
+      : !marks.length ? <p className="field-team-muted">暂时没有成员标记展厅。</p>
         : <ul className="field-team-presence">{marks.map(mark => <li key={mark.userId}>
           <div className="field-team-mark">
             <strong>{mark.displayName}{mark.userId === userId ? '（你）' : ''}</strong>
-            <span>{mark.venueName}</span>
+            <span>{mark.venueName} · {mark.hallId && mark.hallName ? mark.hallName : '未标记展厅'}</span>
           </div>
           <time dateTime={mark.markedAt}>{time.format(new Date(mark.markedAt))}</time>
         </li>)}</ul>}
     <form className="field-team-report" onSubmit={submit}>
+      {ownMark && !ownMark.hallId && <p className="field-team-muted">请选择并标记展厅，以便接收对应展厅的提及。</p>}
       <div className="field-team-inline">
-        <label>选择场馆<select required value={selectedVenue} onChange={event => setSelectedVenue(event.target.value)}>
-          <option value="">请选择场馆</option>{[...venues].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        <label>选择展厅<select required disabled={busy} value={selectedHall} onChange={event => setChoice({ mapId, hallId: event.target.value })}>
+          <option value="" disabled>请选择展厅</option>{[...halls].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select></label>
-        <button type="submit" className="primary" disabled={busy || !venues.has(selectedVenue)}>{busy ? '保存中…' : '标记场馆'}</button>
+        <button type="submit" className="primary" disabled={busy || !halls.has(selectedHall)}>{busy ? '保存中…' : '标记展厅'}</button>
       </div>
       {ownMark && <button type="button" className="secondary" disabled={busy} onClick={() => void save(null)}>清除我的标记</button>}
       {notice && <p className="field-team-muted" role="status">{notice}</p>}
@@ -234,7 +238,7 @@ export default function FieldTeamTools({ client, teamId, eventId, userId, maps, 
   return <section className="field-team-tools" aria-label="现场协作工具" data-no-swipe>
     <div className="field-team-buttons">
       <button aria-expanded={panel === 'route'} onClick={() => setPanel(value => value === 'route' ? null : 'route')}><Route size={17} />路线</button>
-      <button aria-expanded={panel === 'team'} onClick={() => setPanel(value => value === 'team' ? null : 'team')}><MapPin size={17} />场馆标记</button>
+      <button aria-expanded={panel === 'team'} onClick={() => setPanel(value => value === 'team' ? null : 'team')}><MapPin size={17} />展厅标记</button>
       <button onClick={() => onRescueDraft('需要现场支援：')}><LifeBuoy size={17} />呼叫救援</button>
     </div>
     {panel === 'route' && <RoutePlan key={storageKey} storageKey={storageKey} legacyKey={eventDay ? legacyKey : undefined} maps={maps} tasks={tasks} onNavigate={onNavigate} />}

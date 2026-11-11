@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, Image as ImageIcon, Images, ListChecks, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { CloudDemandImage, CloudDemandTask } from '../lib/cloud-demand.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
@@ -79,6 +79,10 @@ function otherImage(kind: ImageKind): ReferenceImageKind {
   return kind === 'booth' ? 'demand' : 'booth';
 }
 
+function canDragRail(target: EventTarget) {
+  return target instanceof Element && !target.closest('button, input, select, textarea, label, a, [role="listbox"], .field-deferral-recipient-list');
+}
+
 export default function LiveFieldTaskCard({
   task, state, preferences, selected = false, selecting = false, onSelect, onStartSelect,
   onAction, onImage, mapPreview, deferPanel, deferredLabel, busy = false,
@@ -88,6 +92,9 @@ export default function LiveFieldTaskCard({
   const [motion, setMotion] = useState<SwipeMotion>();
   const [imageOverride, setImageOverride] = useState<{ preference: ImageKind; kind: ImageKind }>();
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const focusRail = useRef(false);
   const defaultImage: ImageKind = preferences.thumbnail === 'booth' ? 'map' : 'booth';
   const gestureScope = [task.taskId, state?.version, selecting, busy].join(':');
   const preferredImage = imageOverride?.preference === defaultImage ? imageOverride.kind : defaultImage;
@@ -96,6 +103,7 @@ export default function LiveFieldTaskCard({
     ? preferredImage : otherImage(preferredImage);
   const image = imageKind === 'map' ? undefined : previews[imageKind];
   const hasPreview = imageKind === 'map' || Boolean(image);
+  const canUseThumbnail = hasPreview || preferences.image.single === 'select' || preferences.image.double === 'select';
   const nextImage = imageKind === 'map' && !previews.booth ? 'demand' : otherImage(imageKind);
   const purchase = state?.purchase;
   const result = state?.resultStatus ?? task.resultStatus;
@@ -105,6 +113,13 @@ export default function LiveFieldTaskCard({
   const boothName = 'boothName' in task && typeof task.boothName === 'string' ? task.boothName.trim() : '';
   const heading = [task.boothCode, boothName].filter(Boolean).join(' · ');
   const location = [task.venueName, task.hallName].filter(Boolean).join(' · ');
+
+  useLayoutEffect(() => {
+    if (!activeDirection || !focusRail.current) return;
+    focusRail.current = false;
+    const control = rail.current?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]');
+    (control ?? rail.current)?.focus({ preventScroll: true });
+  }, [activeDirection]);
 
   function canOpen(direction: Direction) {
     const config = preferences.swipe[direction];
@@ -120,7 +135,8 @@ export default function LiveFieldTaskCard({
     if (!busy || !writeActions.has(action)) onAction(action, target);
   }
 
-  function reveal(direction: Direction) {
+  function reveal(direction: Direction, focus = false) {
+    focusRail.current = focus;
     setMotion({ direction, offset: null });
     setPanel(direction);
   }
@@ -143,7 +159,8 @@ export default function LiveFieldTaskCard({
     else setMotion(previous => previous && { ...previous, offset: null });
   }
 
-  function imageAction(action: 'view' | 'switch', target: HTMLElement) {
+  function imageAction(action: FieldTaskPreferences['image']['single'], target: HTMLElement) {
+    if (action === 'select') { perform(action, target); return; }
     if (!hasPreview) return;
     if (action === 'switch' && previews[nextImage]) {
       setImageOverride({ preference: defaultImage, kind: nextImage });
@@ -153,28 +170,33 @@ export default function LiveFieldTaskCard({
   }
 
   const swipeGesture = selecting ? {} : { onSwipe: swipe, onOffset: slide };
+  const faceGesture = useFieldGesture({ ...swipeGesture, scope: gestureScope });
+  const railGesture = useFieldGesture({ ...swipeGesture, scope: gestureScope, disabled: !activeDirection });
   const bodyGesture = useFieldGesture({
     ...swipeGesture,
     scope: gestureScope,
-    onSingle: target => selecting ? onSelect() : perform(preferences.body.single, target),
-    onDouble: selecting ? undefined : target => perform(preferences.body.double, target),
-    onHold: selecting ? undefined : target => perform(preferences.body.hold, target),
+    onSingle: activeDirection ? undefined : target => selecting ? onSelect() : perform(preferences.body.single, target),
+    onDouble: selecting || activeDirection ? undefined : target => perform(preferences.body.double, target),
+    onHold: selecting || activeDirection ? undefined : target => perform(preferences.body.hold, target),
   });
   const checkGesture = useFieldGesture({
+    ...swipeGesture,
     scope: gestureScope,
-    onSingle: target => selecting ? onSelect() : perform(preferences.checkbox.single, target),
-    onDouble: selecting ? undefined : target => perform(preferences.checkbox.double, target),
-    onHold: selecting ? undefined : target => perform(preferences.checkbox.hold, target),
+    onSingle: activeDirection ? undefined : target => selecting ? onSelect() : perform(preferences.checkbox.single, target),
+    onDouble: selecting || activeDirection ? undefined : target => perform(preferences.checkbox.double, target),
+    onHold: selecting || activeDirection ? undefined : target => perform(preferences.checkbox.hold, target),
   });
   const imageGesture = useFieldGesture({
     ...swipeGesture,
-    onSingle: target => imageAction(preferences.image.single, target),
-    onDouble: target => imageAction(preferences.image.double, target),
-    disabled: !hasPreview || selecting,
+    scope: gestureScope,
+    onSingle: activeDirection ? undefined : target => imageAction(preferences.image.single, target),
+    onDouble: activeDirection ? undefined : target => imageAction(preferences.image.double, target),
+    disabled: selecting,
   });
   const moreGesture = useFieldGesture({
     ...swipeGesture,
-    onSingle: () => setPanel(activePanel ? null : 'menu'),
+    scope: gestureScope,
+    onSingle: activeDirection ? undefined : () => setPanel(activePanel ? null : 'menu'),
     disabled: selecting,
   });
   const checkActionLabel = selecting ? (selected ? '取消选择' : '选择') : FIELD_ACTION_LABELS[preferences.checkbox.single];
@@ -184,12 +206,15 @@ export default function LiveFieldTaskCard({
   const railDirection = activeDirection ?? (selecting || activePanel === 'menu' ? undefined : motion?.direction);
   const sidebar = railDirection && preferences.swipe[railDirection];
   const railActions = sidebar?.mode === 'icons' ? [...new Set(sidebar.actions)].slice(0, 3) : [];
-  const railWidth = sidebar?.mode === 'defer' ? 52 : railActions.length * 62 + 8;
+  const railWidth = sidebar?.mode === 'defer' ? '100%' : `${railActions.length * 62 + 8}px`;
   const railId = `${panelId}-swipe`;
   const menuActions = [...new Set<FieldAction>([preferences.body.double, preferences.body.hold])].filter(action => action !== 'select');
-  const more = !selecting && <button type="button" className="live-field-task__more" aria-label={activePanel ? '收起任务动作' : '更多任务动作'}
-    aria-controls={activeDirection ? railId : activePanel === 'menu' ? panelId : undefined} aria-expanded={activePanel !== null} {...moreGesture}>
-    {activePanel ? <X size={18} aria-hidden="true" /> : <MoreHorizontal size={20} aria-hidden="true" />}
+  const thumbnailLabel = preferences.image.single === 'select' ? '开始多选'
+    : hasPreview ? `${imageLabels[imageKind]} · ${preferences.image.single === 'switch' && previews[nextImage] ? '切换图片' : '查看图片'}`
+      : canUseThumbnail ? '暂无参考图 · 双击开始多选' : '暂无参考图';
+  const more = !selecting && <button ref={moreButton} type="button" className="live-field-task__more" aria-label="更多任务动作"
+    aria-controls={activePanel === 'menu' ? panelId : undefined} aria-expanded={activePanel === 'menu'} hidden={Boolean(activeDirection)} {...moreGesture}>
+    <MoreHorizontal size={20} aria-hidden="true" />
   </button>;
 
   function actionButton(action: FieldAction, compact = false) {
@@ -202,50 +227,59 @@ export default function LiveFieldTaskCard({
   }
 
   return <article className="live-field-task" data-no-swipe data-check-side={preferences.checkSide}
-    data-selected={selected} data-selecting={selecting} data-priority={task.priority} data-result={result} aria-busy={busy || undefined}>
-    <button type="button" className="live-field-task__check" aria-pressed={selecting ? selected : undefined}
-      aria-label={`${checkActionLabel} · ${task.boothCode} · ${task.itemName}`} {...checkGesture}>
-      <span className="live-field-task__check-mark"><Check size={16} aria-hidden="true" /></span>
-    </button>
+    data-selected={selected} data-selecting={selecting} data-priority={task.priority} data-result={result} aria-busy={busy || undefined}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || !activePanel) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPanel(null);
+      requestAnimationFrame(() => moreButton.current?.focus({ preventScroll: true }));
+    }}>
     <div className="live-field-task__card">
       <div className="live-field-task__slide" data-swipe-direction={railDirection} data-swipe-open={Boolean(activeDirection)}
-        data-swiping={motion?.offset != null} style={{ '--task-rail-width': `${railWidth}px`, '--task-swipe-offset': `${motion?.offset ?? 0}px` } as CSSProperties}>
-        {railDirection && <div className="live-field-task__rail" id={sidebar?.mode === 'icons' ? railId : undefined}
+        data-swiping={motion?.offset != null} style={{ '--task-rail-width': railWidth, '--task-swipe-offset': `${motion?.offset ?? 0}px` } as CSSProperties}>
+        {railDirection && <div {...railGesture} ref={rail} className="live-field-task__rail" id={railId} data-mode={sidebar?.mode} tabIndex={-1}
+          onPointerDown={event => { if (canDragRail(event.target)) railGesture.onPointerDown?.(event); }}
+          onClick={event => { if (canDragRail(event.target)) railGesture.onClick?.(event); }}
+          onDoubleClick={event => { if (canDragRail(event.target)) railGesture.onDoubleClick?.(event); }}
           role="group" aria-label={directionLabels[railDirection]} aria-hidden={!activeDirection} inert={!activeDirection}>
-          {sidebar?.mode === 'defer' && <button type="button" className="live-field-task__action" onClick={() => setPanel(null)}
-            aria-label="收起滞后时间" aria-controls={railId}><Clock size={18} aria-hidden="true" /></button>}
-          {railActions.map(action => actionButton(action, true))}
+          {sidebar?.mode === 'defer' ? deferPanel : railActions.map(action => actionButton(action, true))}
         </div>}
-        <div className="live-field-task__row" data-image-side={preferences.imageSide} data-thumbnail={preferences.thumbnail !== 'none'}>
-          {preferences.thumbnail !== 'none' && <button type="button" className="live-field-task__thumbnail"
-            aria-label={hasPreview ? `${imageLabels[imageKind]} · ${preferences.image.single === 'switch' && previews[nextImage] ? '切换图片' : '查看图片'}` : '暂无参考图'}
-            disabled={!hasPreview || selecting} tabIndex={activeDirection ? -1 : undefined} {...imageGesture}>
-            {image ? <img src={image.url} alt={image.alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"
-              onError={() => setFailedImages(previous => new Set([...previous, image.url]))} />
-              : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
-            <span>{hasPreview ? imageLabels[imageKind] : '暂无图片'}</span>
-          </button>}
-          <button type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
-            tabIndex={activeDirection ? -1 : undefined} {...bodyGesture}>
-            <strong className="live-field-task__heading">{heading}</strong>
-            <span className="live-field-task__item">{task.itemName}</span>
-            {(task.customerName || location) && <span className="live-field-task__meta">{[task.customerName, location].filter(Boolean).join(' · ')}</span>}
-            <span className="live-field-task__line"><span>要买</span><span>{task.quantityRequested} {task.unitLabel}
-              {task.maxUnitPriceMinor !== null && ` · 单价上限 ${yen.format(task.maxUnitPriceMinor)}`}</span></span>
-            <span className="live-field-task__line"><span>买到</span><span>{summary}</span></span>
-            {(provisional || deferredLabel) && <span className="live-field-task__flags">
-              {provisional && <span>{provisional === 'partial' ? '暂记部分买到' : '暂记无货'}</span>}
-              {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
-            </span>}
+        <div className="live-field-task__face" {...faceGesture}>
+          <button type="button" className="live-field-task__check" aria-pressed={selecting ? selected : undefined}
+            tabIndex={activeDirection ? -1 : undefined} aria-label={`${checkActionLabel} · ${task.boothCode} · ${task.itemName}`} {...checkGesture}>
+            <span className="live-field-task__check-mark"><Check size={16} aria-hidden="true" /></span>
           </button>
-          {activeDirection !== 'right' && more}
+          <div className="live-field-task__row" data-image-side={preferences.imageSide} data-thumbnail={preferences.thumbnail !== 'none'}>
+            {preferences.thumbnail !== 'none' && <button type="button" className="live-field-task__thumbnail"
+              aria-label={thumbnailLabel} aria-disabled={!canUseThumbnail || selecting || undefined}
+              tabIndex={activeDirection || !canUseThumbnail || selecting ? -1 : undefined} {...imageGesture}>
+              {image ? <img src={image.url} alt={image.alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+                onError={() => setFailedImages(previous => new Set([...previous, image.url]))} />
+                : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
+              <span>{hasPreview ? imageLabels[imageKind] : '暂无图片'}</span>
+            </button>}
+            <button type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
+              tabIndex={activeDirection ? -1 : undefined} {...bodyGesture}>
+              <span className="live-field-task__title"><strong className="live-field-task__heading">{heading}</strong>
+                <span className="live-field-task__item">{task.itemName}</span></span>
+              {(task.customerName || location) && <span className="live-field-task__meta">{[task.customerName, location].filter(Boolean).join(' · ')}</span>}
+              <span className="live-field-task__line"><span>要买</span><span>{task.quantityRequested} {task.unitLabel}
+                {task.maxUnitPriceMinor !== null && ` · 单价上限 ${yen.format(task.maxUnitPriceMinor)}`}</span></span>
+              <span className="live-field-task__line"><span>买到</span><span>{summary}</span></span>
+              {(provisional || deferredLabel) && <span className="live-field-task__flags">
+                {provisional && <span>{provisional === 'partial' ? '暂记部分买到' : '暂记无货'}</span>}
+                {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
+              </span>}
+            </button>
+            {more}
+          </div>
         </div>
-        {activeDirection === 'right' && more}
       </div>
       {activePanel === 'menu' && <div id={panelId} className="live-field-task__panel" role="group" aria-label="任务动作">
         {(['left', 'right'] as const).filter(canOpen).map(direction => {
           const Icon = direction === 'left' ? ChevronLeft : ChevronRight;
-          return <button key={direction} type="button" className="live-field-task__action" onClick={() => reveal(direction)}>
+          return <button key={direction} type="button" className="live-field-task__action" onClick={() => reveal(direction, true)}>
             <Icon size={17} aria-hidden="true" /><span>{directionLabels[direction]}</span>
           </button>;
         })}
@@ -255,10 +289,6 @@ export default function LiveFieldTaskCard({
           onClick={event => onImage(imageKind, event.currentTarget)}>
           <ImageIcon size={17} aria-hidden="true" /><span>查看{imageLabels[imageKind]}</span>
         </button>}
-      </div>}
-      {activeDirection && sidebar?.mode === 'defer' && <div id={railId} className="live-field-task__panel" data-mode="defer"
-        role="group" aria-label={directionLabels[activeDirection]}>
-        {deferPanel}
       </div>}
     </div>
   </article>;
