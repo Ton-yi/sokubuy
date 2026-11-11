@@ -179,6 +179,9 @@ try {
   const result = await db.exec(await readFile(new URL('../database/verify-team-map-assets.sql', import.meta.url), 'utf8'));
   console.log(result.at(-1).rows[0].verification);
   assert.equal((await db.query('select count(*)::int as total from team_map_upgrade_fixture')).rows[0].total, 1);
+  await db.exec(await readFile(new URL('../database/event-days.sql', import.meta.url), 'utf8'));
+  const calendar = await db.exec(await readFile(new URL('../database/verify-event-days.sql', import.meta.url), 'utf8'));
+  console.log(calendar.at(-1).rows[0].verification);
 } catch (error) {
   console.error(error.message, error.code ?? '', error.detail ?? '', error.where ?? '');
   process.exitCode = 1;

@@ -2,18 +2,19 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EventRole, TeamRole, WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
-export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; privacy: OutsiderPrivacy | null };
+export type JoinRole = Exclude<TeamRole, 'owner'>;
+export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; joinRole: JoinRole; passphrase: string | null };
 export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
 export type AccessEventSpace = { id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; startsAt: string | null; isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean };
 export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
 export type AccessSettingsInput = { teamId: string; eventId: string | null; expectedRevision: number; enabled: boolean;
-  passphrase: string | null; privacy: OutsiderPrivacy | null; operationId: string };
+  passphrase: string | null; joinRole: JoinRole; operationId: string };
 export type JoinPassphraseInput = { kind: 'team' | 'event'; passphrase: string; displayName: string; operationId: string };
 export type JoinedAccess = WorkspaceSelection & { ok: true; teamName: string; eventName: string | null; membershipKind: 'member' | 'event_guest'; duplicate: boolean };
 export type JoinAccessResult = JoinedAccess | { ok: false; reason: 'unavailable' | 'rate_limited'; retryAfterSeconds?: number };
-export type AccessSettingsDraft = { settings: AccessSettings; enabled: boolean; privacy: OutsiderPrivacy; passphrase: string;
+export type AccessSettingsDraft = { settings: AccessSettings; enabled: boolean; joinRole: JoinRole; passphrase: string;
   attempt?: { key: string; id: string } };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -21,7 +22,8 @@ const controls = /[\u0000-\u001f\u007f-\u009f]/u;
 const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 const isName = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()) && value.length <= 200 && !controls.test(value);
 const isPrivacy = (value: unknown): value is OutsiderPrivacy => value === 'low' || value === 'high';
-const isTeamRole = (value: unknown): value is TeamRole => value === 'owner' || value === 'admin' || value === 'member';
+const isJoinRole = (value: unknown): value is JoinRole => value === 'admin' || value === 'member' || value === 'guest';
+const isTeamRole = (value: unknown): value is TeamRole => value === 'owner' || isJoinRole(value);
 const isEventRole = (value: unknown): value is EventRole => value === 'lead' || value === 'runner' || value === 'viewer';
 const statuses = new Set(['draft', 'prepared', 'active', 'settling', 'closed', 'archived']);
 const isDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -86,18 +88,19 @@ async function rpc(client: SupabaseClient, userId: string, name: string, paramet
   await bearer(client, selectedUser, signal);
   if (error?.code === '42501') throw new Error('当前账号无权修改这些加入设置，请刷新权限。');
   if (error?.code === '40001') throw new Error('加入设置已被其他页面修改，请重新读取后再保存。');
-  if (error?.code === '22023') throw new Error('请核对合言葉、显示名及隐私设置后重试。');
-  if (error?.code === '23505' && name === 'save_access_settings') throw new Error('该合言葉已被其他团队或活动占用，请换一个。');
+  if (error?.code === '22023') throw new Error('请核对合言葉、显示名及加入角色后重试。');
+  if (error?.code === '23505' && name === 'save_access_role_settings') throw new Error('该合言葉已被其他团队或活动占用，请换一个。');
   if (error) throw new Error('操作结果尚未确认，请保留当前输入重试。');
   return data;
 }
 function decodeSettings(value: unknown, teamId: string, eventId: string | null): AccessSettings {
   const row = record(value);
   if (row.teamId !== teamId || row.eventId !== eventId || typeof row.enabled !== 'boolean' ||
-    !Number.isSafeInteger(row.revision) || Number(row.revision) < 0 || (eventId ? !isPrivacy(row.privacy) : row.privacy !== null)) {
+    !Number.isSafeInteger(row.revision) || Number(row.revision) < 0 || !isJoinRole(row.joinRole) ||
+    (row.passphrase !== null && (typeof row.passphrase !== 'string' || !row.enabled || normalizeAccessPassphrase(row.passphrase) !== row.passphrase))) {
     throw new Error('加入设置的范围或版本无法核对，请重新读取。');
   }
-  return { teamId, eventId, enabled: row.enabled, revision: row.revision as number, privacy: row.privacy as OutsiderPrivacy | null };
+  return { teamId, eventId, enabled: row.enabled, revision: row.revision as number, joinRole: row.joinRole, passphrase: row.passphrase as string | null };
 }
 export async function loadAccessSettings(client: SupabaseClient, userId: string, teamId: string, eventId: string | null, signal?: AbortSignal): Promise<AccessSettings> {
   requireId(teamId, ...(eventId ? [eventId] : []));
@@ -107,12 +110,12 @@ export async function saveAccessSettings(client: SupabaseClient, userId: string,
   const selected = { ...input };
   requireId(selected.teamId, selected.operationId, ...(selected.eventId ? [selected.eventId] : []));
   if (!Number.isSafeInteger(selected.expectedRevision) || selected.expectedRevision < 0 || typeof selected.enabled !== 'boolean' ||
-    (selected.eventId ? !isPrivacy(selected.privacy) : selected.privacy !== null)) throw new Error('加入设置无效，请重新读取。');
+    !isJoinRole(selected.joinRole)) throw new Error('加入设置无效，请重新读取。');
   const passphrase = selected.passphrase === null ? null : normalizeAccessPassphrase(selected.passphrase);
-  const row = decodeSettings(await rpc(client, userId, 'save_access_settings', { p_team_id: selected.teamId, p_event_id: selected.eventId,
+  const row = decodeSettings(await rpc(client, userId, 'save_access_role_settings', { p_team_id: selected.teamId, p_event_id: selected.eventId,
     p_expected_revision: selected.expectedRevision, p_enabled: selected.enabled, p_passphrase: passphrase,
-    p_privacy: selected.privacy, p_operation_id: selected.operationId }, signal), selected.teamId, selected.eventId);
-  if (row.revision !== selected.expectedRevision + 1 || row.enabled !== selected.enabled || row.privacy !== selected.privacy) throw new Error('保存结果无法核对，请重新读取加入设置。');
+    p_join_role: selected.joinRole, p_operation_id: selected.operationId }, signal), selected.teamId, selected.eventId);
+  if (row.revision !== selected.expectedRevision + 1 || row.enabled !== selected.enabled || row.joinRole !== selected.joinRole) throw new Error('保存结果无法核对，请重新读取加入设置。');
   return row;
 }
 export async function loadMyAccessSpaces(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<MyAccessSpaces> {
@@ -129,7 +132,7 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
       typeof row.status !== 'string' || !statuses.has(row.status) || (row.startsAt !== null && !isDate(row.startsAt)) ||
       typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || typeof row.isGuest !== 'boolean' ||
       !['member', 'event_guest'].includes(String(row.membershipKind)) || row.isGuest !== (row.membershipKind === 'event_guest') ||
-      !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
+      !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && row.role !== 'lead' && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role: row.role, teamRole: row.teamRole,
       status: row.status, startsAt: row.startsAt as string | null, isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
       membershipKind: row.membershipKind as 'member' | 'event_guest', privacy: row.privacy, canViewMemberProfiles: row.canViewMemberProfiles };

@@ -3,8 +3,8 @@ import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
 import type { CloudMapDraft, CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
-import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, decodeEventMapConfigurationRow, loadEventMapConfiguration,
-  loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
+import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, decodeEventMapConfigurationRow, loadEventDays,
+  loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveEventDays, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
 
 const user = '10000000-0000-4000-8000-000000000001';
 const team = '10000000-0000-4000-8000-000000000002';
@@ -16,6 +16,8 @@ const draft = '10000000-0000-4000-8000-000000000007';
 const operation = '10000000-0000-4000-8000-000000000008';
 const other = '20000000-0000-4000-8000-000000000001';
 const now = '2026-11-10T01:00:00.000Z';
+const firstDay = '2026-11-13';
+const laterDay = '2026-11-16';
 const scope: CloudMapScope = { userId: user, teamId: team, localScope: 'team:templates' };
 const activityScope: CloudMapScope = { ...scope, eventId: event, localScope: 'team:activity' };
 const metadata = { team_id: team, revision: 1, created_by: null, saved_by: null, created_at: now, updated_at: now };
@@ -28,8 +30,9 @@ const sharedTemplate: CloudMapDraft = { id: template, revision: 5, scope: scope.
   file: { format: MAP_TEMPLATE_FILE_FORMAT, name: '待归档模板', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] },
   location: { venueId: other, venueName: '旧文字', hallId: other, hallName: '東１２３' } };
 
-function configuration(applied = false) {
+function configuration(applied = false, day: unknown = null) {
   return { team_id: team, event_id: event, venue_id: venue, venue_name: venueRow.name, hall_id: hall, hall_name: hallRow.name,
+    event_day: day,
     configuration_revision: applied ? 2 : 1, draft_id: applied ? draft : null, draft_revision: applied ? 1 : null, draft_name: applied ? '活动独立草稿' : null,
     source_template_id: applied ? template : null, source_template_revision: applied ? 5 : null, source_template_name: applied ? '共享模板' : null,
     source_applied_at: applied ? now : null, published_map_id: null, updated_at: now, updated_by: user,
@@ -58,8 +61,9 @@ function fixture(reply?: (name: string, args: Params) => Response | undefined) {
         try {
           await state.beforeResponse?.();
           const response = reply?.(name, call.args) ?? { data: name === 'venues' ? [venueRow] : name === 'list_map_halls' ? [hallRow] :
-            name === 'list_event_map_configuration' ? [configuration()] : name === 'get_map_asset_capabilities' ? capabilities :
-            name === 'attach_event_map_hall' ? configuration() : name === 'apply_event_map_template' ? configuration(true) :
+            name === 'list_event_map_configuration_for_days' ? [configuration()] : name === 'get_map_asset_capabilities' ? capabilities :
+            name === 'attach_event_map_hall_for_day' ? configuration(false, args.p_event_day) :
+            name === 'apply_event_map_template_for_day' ? configuration(true, args.p_event_day) :
             name === 'save_map_venue' ? { ...venueRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name } :
             { ...hallRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name }, error: null };
           return resolve(Array.isArray(response.data) ? { ...response, count: response.count ?? response.data.length, data: response.data.slice(first, last + 1) } : response);
@@ -180,7 +184,7 @@ test('venue saving validates the response identity and expected version', async 
 });
 
 test('activity configuration decodes an independent draft with stable shared template provenance', async () => {
-  const { client } = fixture(name => name === 'list_event_map_configuration' ? { data: [configuration(true)], error: null } : undefined);
+  const { client } = fixture(name => name === 'list_event_map_configuration_for_days' ? { data: [configuration(true)], error: null } : undefined);
   const [result] = await loadEventMapConfiguration(client, activityScope);
   assert.equal(result.hall.id, hall);
   assert.equal(result.venue.id, venue);
@@ -191,26 +195,54 @@ test('activity configuration decodes an independent draft with stable shared tem
   assert.equal(result.source?.templateRevision, 5);
   assert.equal(result.source?.templateName, '共享模板');
   assert.equal(result.configurationRevision, 2);
+  assert.equal(result.eventDay, null);
+});
+
+test('activity calendars preserve nonconsecutive dates and send the expected revision', async () => {
+  const { client, calls } = fixture(name => name === 'get_event_days' ? { data: { days: [laterDay, firstDay], revision: '3' }, error: null } :
+    name === 'set_event_days' ? { data: { days: [firstDay, laterDay], revision: '4' }, error: null } : undefined);
+  assert.deepEqual(await loadEventDays(client, activityScope), { days: [firstDay, laterDay], revision: '3' });
+  assert.deepEqual(await saveEventDays(client, activityScope, [firstDay, laterDay], '3'), { days: [firstDay, laterDay], revision: '4' });
+  assert.deepEqual(calls[1].args, { p_team_id: team, p_event_id: event, p_days: [firstDay, laterDay], p_expected_revision: '3' });
+  await assert.rejects(saveEventDays(client, activityScope, [firstDay, firstDay], '4'), /不重复/);
+  await assert.rejects(saveEventDays(client, activityScope, ['2026-02-30'], '4'), /有效/);
+  assert.equal(calls.length, 2);
+});
+
+test('the same hall can be configured on different dates, and repeated rows on one date are rejected', async () => {
+  const published = { ...configuration(false, firstDay), published_map_id: other };
+  const later = configuration(true, laterDay);
+  const { client } = fixture(() => ({ data: [published, later], error: null }));
+  const rows = await loadEventMapConfiguration(client, activityScope);
+  assert.deepEqual(rows.map(row => [row.hall.id, row.eventDay, row.publishedMapId, row.draft?.id]), [
+    [hall, firstDay, other, undefined], [hall, laterDay, undefined, draft],
+  ]);
+  const duplicate = fixture(() => ({ data: [published, { ...later, event_day: firstDay }], error: null }));
+  await assert.rejects(loadEventMapConfiguration(duplicate.client, activityScope), /同一天/);
 });
 
 test('configuration decoding rejects wrong scopes, inconsistent draft references and source versions', () => {
   const applied = configuration(true);
   for (const invalid of [{ ...applied, team_id: other }, { ...applied, event_id: other }, { ...applied, draft_id: other },
-    { ...applied, draft_revision: 2 }, { ...applied, source_template_revision: 6 }, { ...applied, source_applied_at: null }]) {
+    { ...applied, draft_revision: 2 }, { ...applied, source_template_revision: 6 }, { ...applied, source_applied_at: null },
+    { ...applied, event_day: '2026-02-30' }]) {
     assert.throws(() => decodeEventMapConfigurationRow(invalid, activityScope));
   }
 });
 
 test('activity attachment and template application preserve configuration revision guards', async () => {
   const { client, calls } = fixture();
-  const attached = await attachEventMapHall(client, activityScope, { hallId: hall, operationId: operation });
+  const attached = await attachEventMapHall(client, activityScope, { hallId: hall, eventDay: laterDay, operationId: operation });
   assert.equal(attached.configurationRevision, 1);
+  assert.equal(attached.eventDay, laterDay);
   assert.equal(attached.draft, undefined);
-  const applied = await applyMapTemplateRevision(client, activityScope, { hallId: hall, templateId: template,
+  const applied = await applyMapTemplateRevision(client, activityScope, { hallId: hall, templateId: template, eventDay: laterDay,
     templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation });
   assert.equal(applied.draft?.id, draft);
+  assert.equal(applied.eventDay, laterDay);
+  assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_operation_id: operation, p_event_day: laterDay });
   assert.deepEqual(calls[1].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_template_id: template,
-    p_template_revision: 5, p_expected_configuration_revision: 1, p_operation_id: operation });
+    p_template_revision: 5, p_expected_configuration_revision: 1, p_operation_id: operation, p_event_day: laterDay });
 });
 
 test('applying a template rejects published destinations, mismatched source revisions and stale configuration results', async () => {

@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadMyAccessSpaces, type MyAccessSpaces } from './access-passphrases.ts';
-export type TeamRole = 'owner' | 'admin' | 'member';
+export type TeamRole = 'owner' | 'admin' | 'member' | 'guest';
 export type EventRole = 'lead' | 'runner' | 'viewer';
+export const teamRoleLabels: Record<TeamRole, string> = { owner: '创建者', admin: '管理者', member: '一般者', guest: '访客' };
+export const eventRoleLabels: Record<EventRole, string> = { lead: '管理者', runner: '一般者', viewer: '访客' };
 export interface TeamRow { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
 export interface EventRow { id: string; team_id: string; name: string; status: string; starts_at: string | null; role: EventRole | null; isGuest?: boolean; privacy?: 'low' | 'high'; canViewMemberProfiles?: boolean }
 export interface WorkspaceSelection { teamId: string; eventId: string | null }

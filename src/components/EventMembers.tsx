@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, ChevronDown, Copy, Link, Plus, RefreshCw, ShieldCheck, UserRound, Users, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { canClearMemberAttempt, clearMemberAttempt, createInvitationToken, formatInvitationLink, invokeMemberOperation, loadEventMembers, readMemberAttempt, saveMemberAttempt, type EventMember, type MemberAttempt, type MemberRole, type MemberRoster, type MemberStatus } from '../lib/member-operations.ts';
+import { eventRoleLabels as roleNames, teamRoleLabels } from '../lib/workspace-selection.ts';
 import './event-members.css';
 
 interface Props {
@@ -15,7 +16,6 @@ interface Props {
   onBusyChange?: (busy: boolean) => void;
 }
 type MemberEdit = { member: EventMember; role: MemberRole; status: MemberStatus };
-const roleNames = { lead: '领队', runner: '跑摊人', viewer: '查看者' };
 const inviteNames = { pending: '待接受', accepted: '已接受', revoked: '已撤销', expired: '已过期' };
 const dateLabel = (value: string) => new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }).format(new Date(value));
 // Both panels share the same saved operation. Do not discard it while its
@@ -122,7 +122,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
           clearMemberAttempt(window.sessionStorage, projectRef, attempt);
           setPending(null);
           window.dispatchEvent(new Event('stallrun-member-progress'));
-          setError(result.error.code === '42501' ? '当前权限不允许这项操作，请刷新后核对。' : result.error.code === '22023' && result.error.message?.includes('event guest must join the team') ? '外来参与者需要先通过团队合言葉加入团队，才能被设为活动领队。' : '本次操作未完成，请刷新成员状态后再试。');
+          setError(result.error.code === '42501' ? '当前权限不允许这项操作，请刷新后核对。' : '本次操作未完成，请刷新成员状态后再试。');
         } else if (replay && ['42501', '40001'].includes(result.error.code)) {
           setCannotVerify(attempt.id);
           setError('权限或成员状态已变化，暂时无法核对原操作。可以继续保留原操作，或核对现状后结束本机核对。');
@@ -193,12 +193,12 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     {pending && <div className="members-pending" role="status"><strong>上次「{pendingLabel}」等待核对</strong><p>{pending.kind === 'accept_invitation' ? '请回到邀请入口，继续核对上次加入结果。' : otherEvent ? '这项操作属于另一场活动。重试会核对原活动，不会改为当前活动。' : '请先核对原操作，再进行其他成员操作。'}</p>{pending.kind !== 'accept_invitation' && <div className="members-actions"><button type="button" className="secondary" disabled={busy || inFlightMemberAttempts.has(pending.id)} onClick={() => execute(pending, true)}>{busy ? '正在核对…' : '重试原操作'}</button>{cannotVerify === pending.id && <EndMemberRecovery key={pending.id} disabled={busy || inFlightMemberAttempts.has(pending.id)} onEnd={endRecovery} />}</div>}</div>}
     {loading ? <p className="members-subtle" role="status">正在读取成员…</p> : roster && <>
       <ul className="members-list">{roster.members.map(member => {
-        const canEdit = roster.canManage && member.userId !== userId && (roster.canManageLeads || member.role !== 'lead') && (member.status === 'active' || roster.canManageLeads);
-        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}</p></div></div>{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div>
+        const canEdit = roster.canManage && !member.teamRole && member.userId !== userId && (roster.canManageLeads || member.role !== 'lead') && (member.status === 'active' || roster.canManageLeads);
+        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{member.teamRole ? teamRoleLabels[member.teamRole] : roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}</p></div></div>{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div>
           {canEdit && edit?.member.userId === member.userId && <form className="member-edit" onSubmit={updateMember}>
             <label>活动角色<select aria-label={`调整 ${member.displayName} 的活动角色`} value={edit.role} disabled={controlsDisabled || edit.status === 'revoked'} onChange={event => setEdit({ ...edit, role: event.target.value as MemberRole })}>{(roster.canManageLeads ? ['lead', 'runner', 'viewer'] as const : ['runner', 'viewer'] as const).map(role => <option key={role} value={role}>{roleNames[role]}</option>)}</select></label>
-            {edit.status === 'revoked' && <p className="members-warning">确认撤销「{member.displayName}」的活动成员资格？对方的其他活动身份不变；团队拥有者或管理员仍保留团队管理访问权限。</p>}
-            {removesLastLead && <p className="members-warning">活动至少需要保留一位有效领队。</p>}
+            {edit.status === 'revoked' && <p className="members-warning">确认撤销「{member.displayName}」的活动成员资格？对方仍可参与已有权限的其他活动。</p>}
+            {removesLastLead && <p className="members-warning">活动至少需要保留一位有效管理者。</p>}
             <div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled || removesLastLead || (edit.status === edit.member.status && edit.role === edit.member.role)}>{busy ? '正在保存…' : edit.status === 'revoked' ? '确认撤销成员' : member.status === 'revoked' ? '确认恢复成员' : '保存角色'}</button>{member.status === 'active' && edit.status === 'active' && <button type="button" className="text-button member-danger" disabled={controlsDisabled} onClick={() => setEdit({ ...edit, role: edit.member.role, status: 'revoked' })}>撤销成员资格</button>}<button type="button" className="text-button" disabled={busy} onClick={() => setEdit(null)}>取消</button></div>
           </form>}
         </li>;
@@ -207,11 +207,11 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
       {roster.canManage && <div className="members-invites">
         <div className="members-heading"><h4><Link size={16} />邀请协作者</h4><button type="button" className="secondary" disabled={controlsDisabled} aria-expanded={inviteOpen} onClick={() => { setInviteOpen(value => !value); setError(''); }}><Plus size={14} />生成邀请</button></div>
         <p className="members-subtle">每条链接限一人使用，24 小时内有效。邀请授予活动权限，本站仍沿用现有访问范围。</p>
-        {inviteOpen && <form className="member-edit" onSubmit={createInvitation}><label>加入后的活动角色<select aria-label="邀请的活动角色" value={inviteRole} disabled={controlsDisabled} onChange={event => setInviteRole(event.target.value as 'runner' | 'viewer')}><option value="runner">跑摊人</option><option value="viewer">查看者</option></select></label><div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled}>{busy ? '正在生成…' : '生成单次邀请'}</button><button type="button" className="text-button" disabled={busy} onClick={() => setInviteOpen(false)}>收起</button></div></form>}
+        {inviteOpen && <form className="member-edit" onSubmit={createInvitation}><label>加入后的活动角色<select aria-label="邀请的活动角色" value={inviteRole} disabled={controlsDisabled} onChange={event => setInviteRole(event.target.value as 'runner' | 'viewer')}><option value="runner">{roleNames.runner}</option><option value="viewer">{roleNames.viewer}</option></select></label><div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled}>{busy ? '正在生成…' : '生成单次邀请'}</button><button type="button" className="text-button" disabled={busy} onClick={() => setInviteOpen(false)}>收起</button></div></form>}
         {createdLink && <div className="members-share"><div className="members-heading"><strong><Check size={15} />{linkUnavailable ? '邀请已失效' : '邀请已准备好'} · {roleNames[createdLink.role]}</strong><button type="button" className="text-button" aria-label="收起邀请链接" onClick={() => setCreatedLink(null)}><X size={15} /></button></div><label>邀请链接<input readOnly value={createdLink.link} onFocus={event => event.currentTarget.select()} /></label><div className="members-actions"><button type="button" className="secondary" disabled={linkUnavailable} onClick={copyLink}><Copy size={14} />复制链接</button><small>日本时间 {dateLabel(createdLink.expiresAt)} 前有效</small></div><p className="members-subtle">{linkUnavailable ? '这条邀请已被使用、撤销或过期，请生成新的邀请。' : createdLink.teamId !== teamId || createdLink.eventId !== eventId ? '这是上次原活动的邀请，请确认后自行分享。' : '请自行分享给协作者。离开页面后不再显示完整链接；如未保存，可撤销后重新生成。'}</p></div>}
         {roster.invitations.length > 0 && <ul className="members-invitation-list">{roster.invitations.map(invitation => <li key={invitation.invitationId}><div className="member-row"><div><strong>{roleNames[invitation.role]}邀请</strong><p>{invitation.status === 'pending' && Date.parse(invitation.expiresAt) <= Date.now() ? '已过期' : inviteNames[invitation.status]} · {dateLabel(invitation.expiresAt)}</p></div>{invitation.status === 'pending' && <button type="button" className="text-button" disabled={controlsDisabled} onClick={() => setRevokeInvitationId(invitation.invitationId)}>撤销</button>}</div>{revokeInvitationId === invitation.invitationId && <div className="member-edit"><p>确认撤销这条邀请？尚未接受的人将无法通过它加入。</p><div className="members-actions"><button type="button" className="secondary" disabled={controlsDisabled} onClick={() => execute({ id: operationId(), userId, kind: 'revoke_invitation', input: { teamId, eventId, invitationId: invitation.invitationId } })}>确认撤销邀请</button><button type="button" className="text-button" disabled={busy} onClick={() => setRevokeInvitationId(null)}>取消</button></div></div>}</li>)}</ul>}
       </div>}
-      {!roster.canManage && <p className="members-subtle"><ShieldCheck size={14} />成员邀请与权限调整由活动领队或团队管理员处理。</p>}
+      {!roster.canManage && <p className="members-subtle"><ShieldCheck size={14} />成员邀请与权限调整由活动管理者处理。</p>}
     </>}
     {error && <p className="environment-error" role="alert">{error}</p>}
     {message && <p className="environment-message" role="status">{message}</p>}

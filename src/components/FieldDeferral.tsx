@@ -3,7 +3,7 @@ import { Bell, Check, Clock3, X } from 'lucide-react';
 import { FieldTimeWheel } from './FieldPreferences.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
-  defaultDeferralSelection, deferralTimeWindow, fieldTokyoDateTime, fieldTokyoTimestamp,
+  defaultDeferralTime, deferralTimeWindow, fieldTokyoDateTime, fieldTokyoTimestamp,
   type DeferralTimeStep, type FieldDeferral as Deferral, type FieldDeferralAudience, type FieldDeferralInput,
   type FieldDeferralOutcome, type FieldDeferralResolution,
 } from '../lib/field-deferrals.ts';
@@ -11,6 +11,7 @@ import './field-deferral.css';
 
 type RecipientOption = { id: string; name: string };
 type FieldDeferralProps = {
+  eventDay?: string | null;
   startsAt: string | null;
   endsAt: string | null;
   defaultTime: string;
@@ -36,17 +37,12 @@ function displayRangeTime(value: number) {
   return `${day.slice(5).replace('-', '/')} ${time}`;
 }
 
-export default function FieldDeferral({ startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
+export default function FieldDeferral({ eventDay, startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
   checkSide, confirmSide, existing, outcome, members = [], venues = [], purchaseControl, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
-  const range = deferralTimeWindow(startsAt, endsAt);
-  const [selection, setSelection] = useState(() => {
-    if (!existing) return defaultDeferralSelection(range, defaultTime, step);
-    const timestamp = Date.parse(existing.dueAt);
-    if (range) return defaultDeferralSelection(range, fieldTokyoDateTime(timestamp).time, step, timestamp);
-    const tick = step * 60_000;
-    return fieldTokyoDateTime(Math.floor(timestamp / tick) * tick);
-  });
+  const range = deferralTimeWindow(startsAt, endsAt, eventDay);
+  const day = eventDay ?? fieldTokyoDateTime(startsAt ?? existing?.dueAt ?? Date.now()).day;
+  const [time, setTime] = useState(() => defaultDeferralTime(day, range, existing ? fieldTokyoDateTime(existing.dueAt).time : defaultTime, step));
   const [note, setNote] = useState(existing?.signingNote ?? outcome?.signingNote ?? '');
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -56,10 +52,8 @@ export default function FieldDeferral({ startsAt, endsAt, defaultTime, step, lea
   const expectedRevision = useRef(existing?.revision ?? null);
   const recipientsId = useId();
   const confirmRef = useRef<HTMLButtonElement>(null);
-  const due = fieldTokyoTimestamp(selection.day, selection.time);
-  const valid = Number.isFinite(due) && (!range || (due >= range.min && due <= range.max)) && Number(selection.time.slice(3)) % step === 0;
-  const minimumDay = range ? fieldTokyoDateTime(range.min).day : undefined;
-  const maximumDay = range ? fieldTokyoDateTime(range.max).day : undefined;
+  const due = fieldTokyoTimestamp(day, time);
+  const valid = Number.isFinite(due) && (!range || (due >= range.min && due <= range.max)) && Number(time.slice(3)) % step === 0;
 
   async function save(audience: FieldDeferralAudience) {
     if (!valid || disabled || pending.current) return;
@@ -86,7 +80,7 @@ export default function FieldDeferral({ startsAt, endsAt, defaultTime, step, lea
     try {
       await onResolve(resolution, expectedRevision.current ?? undefined);
       expectedRevision.current = null;
-      setSelection(defaultDeferralSelection(range, defaultTime, step));
+      setTime(defaultDeferralTime(day, range, defaultTime, step));
       setRecipientsOpen(false);
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法更新签名状态，请重试。'); }
@@ -109,25 +103,16 @@ export default function FieldDeferral({ startsAt, endsAt, defaultTime, step, lea
   const showAll = '全体成员'.includes(query);
   const controlSide = checkSide ?? confirmSide ?? 'right';
 
-  function changeDate(event: FormEvent<HTMLInputElement>) {
-    const day = event.currentTarget.value;
-    setSelection(previous => previous.day === day ? previous : { ...previous, day });
-  }
-
   return <section className="field-deferral-picker" data-no-swipe aria-label="滞后时间">
     <div className="field-deferral-heading">
       <strong><Clock3 size={15} />{existing ? '调整滞后时间' : '设置滞后时间'}</strong>
       {onCancel && <button className="field-icon-button" type="button" aria-label="收起滞后设置" onClick={onCancel}><X size={17} /></button>}
     </div>
-    {(!range || minimumDay !== maximumDay) && <label className="field-deferral-date">日期（日本时间）
-      <input type="date" aria-label="滞后日期" min={minimumDay} max={maximumDay} value={selection.day} disabled={busy || disabled}
-        onInput={changeDate} onChange={changeDate} />
-    </label>}
     <div className="field-deferral-clock-row">
       {controlSide === 'left' && purchaseControl}
       <fieldset className="field-deferral-wheel" disabled={busy || disabled}>
         <legend className="field-deferral-visually-hidden">日本时间</legend>
-        <FieldTimeWheel value={selection.time} step={step} disabled={busy || disabled} onChange={time => setSelection(previous => ({ ...previous, time }))} />
+        <FieldTimeWheel value={time} step={step} disabled={busy || disabled} onChange={setTime} />
       </fieldset>
       <button type="button" ref={confirmRef} className="field-deferral-confirm" {...gesture}
         aria-label="确认滞后，单击提醒自己，双击提醒全体，长按或按方向下键选择对象"
@@ -138,10 +123,10 @@ export default function FieldDeferral({ startsAt, endsAt, defaultTime, step, lea
       </button>
       {controlSide === 'right' && purchaseControl}
     </div>
-    <p className="field-deferral-help">{range ? `日本时间 ${displayRangeTime(range.min)}–${displayRangeTime(range.max)}` : '日本时间'}{leadMinutes > 0 && ` · 提前 ${leadMinutes} 分钟提醒`}</p>
+    <p className="field-deferral-help">{day.slice(5).replace('-', '/')}（日本时间）{range && ` · 活动允许 ${displayRangeTime(range.min)}–${displayRangeTime(range.max)}`}{leadMinutes > 0 && ` · 提前 ${leadMinutes} 分钟提醒`}</p>
     <p className="field-deferral-help">点确认提醒自己，双击提醒全体，长按选对象。</p>
     {existing && <p className="field-deferral-help">当前提醒 {existing.audienceLabel}</p>}
-    {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{range ? '请选择活动允许范围内的时间。' : '请选择有效的日期和时间。'}</p>}
+    {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{range ? '请选择活动当天允许范围内的时间。' : '请选择有效的时间。'}</p>}
     {!existing && outcome && <p className="field-deferral-outcome" role="status">
       {outcome.resolution === 'signed' ? '已签名' : '签名安排已取消'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
     </p>}

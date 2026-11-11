@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { generateBoothUnits } from '../src/domain/booths.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { eventFieldHash, eventFieldLocation, loadEventBooths, loadEventFieldMap, loadEventMaps, publishEventMap } from '../src/lib/event-maps.ts';
+import { defaultEventMap, eventFieldHash, eventFieldLocation, loadEventBooths, loadEventFieldMap, loadEventMaps, publishEventMap } from '../src/lib/event-maps.ts';
 
 function reply(rows: unknown[], total: number) {
   return Response.json(rows, { headers: { 'content-range': `*/${total}` } });
@@ -22,11 +22,21 @@ test('map metadata is scoped to the chosen activity and omits template contents'
     assert.equal(url.pathname, '/rest/v1/event_maps');
     assert.equal(url.searchParams.get('team_id'), 'eq.team');
     assert.equal(url.searchParams.get('event_id'), 'eq.event');
-    assert.equal(url.searchParams.get('select'), 'id,name,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)');
+    assert.equal(url.searchParams.get('select'), 'id,name,event_day,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)');
     assert.equal(init?.method, 'GET');
     return reply([], 0);
   });
   assert.deepEqual(await loadEventMaps(client, 'team', 'event', new AbortController().signal), []);
+});
+
+test('the default map selects today, the next scheduled day or the last available day', () => {
+  const maps = [
+    { id: 'second', name: '东厅', event_day: '2026-11-14', hall: null, template: null },
+    { id: 'first', name: '东厅', event_day: '2026-11-12', hall: null, template: null },
+  ];
+  assert.equal(defaultEventMap(maps, '2026-11-12')?.id, 'first');
+  assert.equal(defaultEventMap(maps, '2026-11-13')?.id, 'second');
+  assert.equal(defaultEventMap(maps, '2026-11-15')?.id, 'second');
 });
 
 test('booth reads include the map ID on every page, even under a server row cap', async () => {

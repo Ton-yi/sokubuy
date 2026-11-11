@@ -4,7 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowLeft, Camera, Check, ChevronDown, ClipboardList, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Minus, Plus, Search, Settings, Share2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
-import { executeFieldOperation, loadFieldOperations, subscribeFieldOperations, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
+import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
+import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { loadFieldPhotos, saveFieldPhoto } from '../lib/field-photos.ts';
@@ -14,7 +15,8 @@ import EventMapSelector from './EventMapSelector.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
 import FieldPreferences from './FieldPreferences.tsx';
 import FieldPushSettings from './FieldPushSettings.tsx';
-import FieldPurchaseEditor, { fieldInteger, fieldMoney, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
+import FieldPurchaseEditor, { FieldPartialCompletion, FieldTaskAssignment, fieldInteger, fieldMoney, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
+import FieldSettlementReview from './FieldSettlementReview.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
 import FieldDeferral, { FieldEventSchedule } from './FieldDeferral.tsx';
 import FieldChat from './FieldChat.tsx';
@@ -33,7 +35,7 @@ type Props = {
   onRetryMap: () => void;
   onBack: () => void;
 };
-type Sheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: boolean }
+type Sheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string }
   | { kind: 'booth'; code: string }
   | { kind: 'image'; id: string; image: 'booth' | 'demand' | 'actual' }
   | { kind: 'settle'; revision: string }
@@ -160,8 +162,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
   const [readError, setReadError] = useState('');
+  const [accessLost, setAccessLost] = useState(false);
   const [writeError, setWriteError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [preparingMark, setPreparingMark] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [tab, setTab] = useState<FieldTab>(() => location.view === 'chat' ? 'chat'
     : location.view === 'deferred' ? 'tasks' : preferences.rotate && landscape() ? 'map' : 'tasks');
@@ -184,7 +188,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const mapViewport = useRef<HTMLDivElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
-  const read = useRef<AbortController>(undefined);
   const write = useRef<AbortController>(undefined);
   const retry = useRef<{ key: string; id: string }>(undefined);
   const mounted = useRef(true);
@@ -194,6 +197,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
   const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? rows.find(row => row.taskId === sheet.id) : undefined;
   const taskState = task && states.get(task.taskId);
+  const taskDetailOpen = sheet?.kind === 'task';
   const rowsByBooth = useMemo(() => {
     const groups = new Map<string, CloudDemandTask[]>();
     for (const row of rows) {
@@ -218,22 +222,42 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const inDeferred = deferred && preferences.deferral.enabled && tab === 'tasks';
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
-  const refresh = useCallback(async () => {
-    read.current?.abort();
-    const request = new AbortController();
-    read.current = request;
+  const reads = useMemo(() => createFieldRefresh(async signal => {
     try {
-      const [currentRows, snapshot] = await Promise.all([
-        loadCloudDemandTasks(client, teamId, eventId, request.signal),
-        loadFieldOperations(client, teamId, eventId, request.signal, userId),
-      ]);
-      if (request.signal.aborted) return;
-      setData(previous => previous && BigInt(previous.snapshot.revision) > BigInt(snapshot.revision) ? previous : { rows: currentRows, snapshot });
-      setReadError('');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const [demandResult, fieldResult] = await Promise.allSettled([
+          loadCloudDemandTasks(client, teamId, eventId, signal),
+          loadFieldOperations(client, teamId, eventId, signal, userId),
+        ]);
+        if (signal.aborted) return;
+        if (fieldResult.status === 'rejected') throw fieldResult.reason;
+        if (demandResult.status === 'rejected') throw demandResult.reason;
+        const currentRows = demandResult.value;
+        const snapshot = fieldResult.value;
+        const currentStates = new Map(snapshot.tasks.map(state => [state.taskId, state]));
+        // Import and purchase can commit between these reads. Only present a pair
+        // after the demand rows and the snapshot agree on the visible task state.
+        if (currentRows.length !== currentStates.size || !currentRows.every(row => {
+          const state = currentStates.get(row.taskId);
+          return state && row.assignedTo === state.assignedTo && row.executionStatus === state.executionStatus && row.resultStatus === state.resultStatus;
+        })) continue;
+        setData(previous => previous && BigInt(previous.snapshot.revision) > BigInt(snapshot.revision) ? previous : { rows: currentRows, snapshot });
+        setReadError('');
+        setAccessLost(false);
+        return;
+      }
+      setReadError('共享待办正在更新，请稍候或重试。');
     } catch (cause) {
-      if (!request.signal.aborted) setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
+      if (signal.aborted) return;
+      if (cause instanceof FieldReadAccessError) {
+        setData(undefined);
+        setSheet(undefined);
+        setAccessLost(true);
+      }
+      setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
     }
-  }, [client, teamId, eventId, userId]);
+  }), [client, teamId, eventId, userId]);
+  const { refresh } = reads;
 
   useEffect(() => {
     mounted.current = true;
@@ -250,7 +274,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     document.addEventListener('visibilitychange', connectivity);
     return () => {
       mounted.current = false;
-      read.current?.abort();
+      reads.stop();
       write.current?.abort();
       clearTimeout(debounce);
       clearInterval(poll);
@@ -259,7 +283,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       window.removeEventListener('offline', connectivity);
       document.removeEventListener('visibilitychange', connectivity);
     };
-  }, [client, eventId, refresh]);
+  }, [client, eventId, reads, refresh]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -271,7 +295,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           ? [{ id: row.userId, name: row.displayName }] : []));
     });
     return () => request.abort();
-  }, [client, teamId, eventId]);
+  }, [client, teamId, eventId, taskDetailOpen]);
 
   useEffect(() => {
     if (!preferences.rotate) return;
@@ -361,7 +385,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setWriteError('');
   }
 
-  async function save(command: FieldOperation, close = false) {
+  async function save(command: FieldOperation, close = false, preparingEditor = false) {
     if (write.current || !online) return false;
     const key = JSON.stringify(command);
     const id = retry.current?.key === key ? retry.current.id : operationId();
@@ -369,14 +393,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const request = new AbortController();
     write.current = request;
     setBusy(true);
+    if (preparingEditor) setPreparingMark(true);
     setWriteError('');
     try {
-      await executeFieldOperation(client, teamId, eventId, id, command, { expectedUserId: userId, signal: request.signal });
+      const receipt = await executeFieldOperation(client, teamId, eventId, id, command, { expectedUserId: userId, signal: request.signal });
       if (request.signal.aborted || !mounted.current) return false;
       retry.current = undefined;
       if (close) setSheet(undefined);
+      if (preparingEditor && command.type === 'mark') {
+        setSheet(current => current?.kind === 'task' && current.id === command.taskId
+          ? { ...current, confirmedVersion: receipt.taskVersion } : current);
+      }
       setNotice({ body: command.type === 'claim' ? '领取已同步' : command.type === 'add' ? '已加入共享待办'
-        : command.type === 'finalize' ? '结算已确认' : command.type === 'mark' ? '任务标记已同步' : '现场记录已同步',
+        : command.type === 'finalize' ? '结算已确认' : command.type === 'mark' ? '任务标记已同步'
+          : command.type === 'handoff' ? command.assigneeId ? '任务已转交' : '任务已释放' : '现场记录已同步',
         signingTask: command.type === 'record' && command.quantity > 0 && preferences.deferral.enabled ? command.taskId : undefined });
       await refresh();
       return true;
@@ -388,7 +418,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       return false;
     } finally {
       if (write.current === request) write.current = undefined;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        if (preparingEditor) setPreparingMark(false);
+      }
     }
   }
 
@@ -440,6 +473,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function perform(row: CloudDemandTask, action: FieldAction, target: HTMLElement) {
     const state = states.get(row.taskId);
+    const canRecord = state && canWrite && (!state.assignedTo || state.assignedTo === userId);
     const taskSheet = (intent: PurchaseIntent, focus?: string) => openSheet({ kind: 'task', id: row.taskId, intent }, target, focus);
     if (action === 'detail') { taskSheet('detail'); return; }
     if (action === 'select') { changeSelection(row.taskId); return; }
@@ -450,12 +484,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (action === 'camera') { beginPhoto(row.taskId); return; }
     if (action === 'focus-price') { taskSheet('price', '[data-field-price]:enabled'); return; }
     if (action === 'focus-note') { taskSheet('note', '[data-field-note]:enabled'); return; }
-    if (action === 'edit-partial' || action === 'complete-partial') {
-      taskSheet('partial', '[data-field-price]:enabled');
+    if (action === 'complete-partial') {
+      if (!canRecord || state.executionStatus === 'done') { taskSheet('detail'); return; }
+      taskSheet('complete-partial', '[data-field-quantity]:enabled');
       return;
     }
-    if (action === 'edit-unavailable') { taskSheet('unavailable', '[data-field-note]:enabled'); return; }
-    if (!state || !canWrite || (state.assignedTo && state.assignedTo !== userId)) {
+    if (action === 'edit-partial' || action === 'edit-unavailable') {
+      const mark = action === 'edit-partial' ? 'partial' : 'unavailable';
+      taskSheet(mark, mark === 'partial' ? '[data-field-price]:enabled' : '[data-field-note]:enabled');
+      if (canRecord && state.executionStatus !== 'done' && state.provisional !== mark) {
+        void save({ type: 'mark', taskId: row.taskId, version: state.version, mark }, false, true);
+      }
+      return;
+    }
+    if (!canRecord) {
       taskSheet('detail');
       return;
     }
@@ -476,7 +518,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!preferences.deferral.enabled || !deferrals.snapshot) return undefined;
     const settings = preferences.deferral;
     const existing = allDeferrals.get(row.taskId);
-    return <FieldDeferral startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
+    const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
+    return <FieldDeferral key={`${row.taskId}:${eventDay ?? ''}`} eventDay={eventDay} startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} checkSide={settings.checkSide} existing={existing}
       outcome={detail ? deferralOutcomes.get(row.taskId) : undefined}
@@ -508,8 +551,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chooseTab('chat');
   }
 
+  const selectedDay = maps.find(map => map.id === mapId)?.event_day ?? null;
+  const dayMaps = selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps;
+  const dayMapIds = new Set(dayMaps.map(map => map.id));
+  const dayRows = selectedDay ? rows.filter(row => (row.eventDay ?? (dayMapIds.has(row.eventMapId) ? selectedDay : null)) === selectedDay) : rows;
   const normalized = query.normalize('NFKC').trim().toLowerCase();
-  const shown = rows.filter(row => {
+  const shown = (inDeferred ? rows : dayRows).filter(row => {
     const state = states.get(row.taskId);
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
     if (!inDeferred && filter === 'pending' && state?.executionStatus === 'done') return false;
@@ -522,9 +569,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
   });
   const progress = data?.snapshot;
+  const canManageEvent = progress?.canManageEvent || progress?.canFinalize;
   const activeNav = preferences.nav.filter(item => item.visible);
   const editable = canWrite && Boolean(taskState && (!taskState.assignedTo || taskState.assignedTo === userId));
-  const activeDate = deferrals.snapshot?.startsAt ?? progress?.startsAt;
+  const activeDate = selectedDay ? `${selectedDay}T12:00:00+09:00` : deferrals.snapshot?.startsAt ?? progress?.startsAt;
   const errors = writeError && <p role="alert" className="field-error">{writeError}</p>;
   const capture = pendingPhoto && <button type="button" className="secondary" disabled={busy} onClick={() => void uploadPhoto(pendingPhoto)}>重试上传同一张照片</button>;
 
@@ -547,6 +595,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       busy={busy} />;
   }
 
+  if (accessLost) return <main className="main-content">
+    <section className="panel event-maps" aria-label="活动现场">
+      <h1>活动现场</h1>
+      <p role="alert">当前账号无法进入这场活动。</p>
+      <div className="map-draft-actions">
+        <button type="button" className="secondary" onClick={onBack}>返回活动工作区</button>
+        <button type="button" className="text-button" onClick={() => void refresh()}>重新读取权限</button>
+      </div>
+    </section>
+  </main>;
+
   return <div className="field-page live-field-page" ref={root}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
     <div className="field-frame" inert={Boolean(sheet)}>
@@ -565,7 +624,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <section hidden={tab !== 'map'} aria-label="活动地图">
           {maps.length > 1 && <div className="field-map-picker"><EventMapSelector maps={maps} selectedMapId={mapId} disabled={busy}
             onChange={id => { setZoom(1); setActiveBooth(undefined); onMapChange(id); }} /></div>}
-          <FieldTeamTools client={client} teamId={teamId} eventId={eventId} userId={userId} maps={maps} tasks={rows} mapId={mapId}
+          <FieldTeamTools client={client} teamId={teamId} eventId={eventId} userId={userId} maps={dayMaps} tasks={dayRows} mapId={mapId} eventDay={selectedDay}
             onNavigate={(id, code) => {
               chooseTab('map');
               if (code) setActiveBooth({ mapId: id, code });
@@ -621,7 +680,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <div className="live-field-summary">
             <strong>{progress?.finalized ? '结算已完成' : '购买对照'}</strong>
             {progress && <><span>已知金额 {fieldMoney(progress.knownTotalMinor)} · 待记录 {progress.remainingCount} · 待补价 {progress.pendingPriceCount}</span>
-              {progress.canFinalize && !progress.finalized && <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', revision: progress.revision }, event.currentTarget)}>核对结算</button>}</>}
+              {canManageEvent && <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', revision: progress.revision }, event.currentTarget)}>
+                {progress.finalized ? '查看结算' : '核对结算'}</button>}</>}
           </div>
           {rows.map(row => {
             const actual = states.get(row.taskId)?.purchase;
@@ -669,16 +729,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
     {sheet && <FieldSheet title={sheet.kind === 'task' ? task ? task.boothCode + ' · ' + task.itemName : '任务详情'
       : sheet.kind === 'booth' ? sheet.code : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
-        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? '任务图片' : '购买结算'} close={closeSheet} restoreTo={opener.current} label="现场操作">
+        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? '任务图片' : '购买结算'} close={closeSheet} restoreTo={opener.current} label="现场操作"
+      dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy}>
       {errors}{capture}
       {sheet.kind === 'settings' && <div className="live-field-form"><FieldPushSettings client={client} userId={userId} />
         <FieldPreferences value={preferences} onChange={setPreferences} /></div>}
       {sheet.kind === 'event' && <div className="live-field-form">
-        {activity && <p>{[activity.venueName, activity.hallName].filter(Boolean).join(' · ')}</p>}
+        {maps.length > 1 ? <EventMapSelector maps={maps} selectedMapId={mapId} disabled={busy} onChange={id => {
+          setZoom(1); setSelected(null); closeSheet(); onMapChange(id);
+        }} /> : activity && <p>{[activity.venueName, activity.hallName].filter(Boolean).join(' · ')}</p>}
         {deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
           scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
       </div>}
-      {sheet.kind === 'task' && task && <div className="live-field-detail">
+      {sheet.kind === 'task' && task && (sheet.intent === 'complete-partial' && taskState && editable
+        ? <FieldPartialCompletion key={task.taskId} task={task} state={taskState} busy={busy} onSave={command => void save(command, true)} />
+        : <div className="live-field-detail">
         <p className="field-fixture-customer">{task.customerName} · {task.hallName}</p>
         <div className="field-original"><span>原需求<strong>{task.quantityRequested} {task.unitLabel}</strong></span><span>预期单价<strong>{fieldMoney(task.maxUnitPriceMinor)}</strong></span></div>
         {task.note && <p className="field-request-note">{task.note}</p>}
@@ -693,15 +758,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {!editable && taskState && <p className="field-notice">{taskState.assignedTo && taskState.assignedTo !== userId
           ? (members.find(member => member.id === taskState.assignedTo)?.name ?? '队友') + '负责此任务'
           : progress?.finalized ? '本场购买已结算' : '当前只能查看此任务'}</p>}
-        {editable && taskState && !taskState.assignedTo && <button className="secondary" disabled={busy} onClick={() => void save({
+        {taskState?.provisional && <p className="field-notice">已暂记{taskState.provisional === 'partial' ? '少货' : '无货'}，仍在待办。</p>}
+        {editable && taskState && !taskState.assignedTo && taskState.executionStatus !== 'done' && <button className="secondary" disabled={busy} onClick={() => void save({
           type: 'claim', items: [{ taskId: task.taskId, version: taskState.version }],
         })}>领取任务</button>}
+        {canWrite && taskState?.assignedTo && taskState.executionStatus !== 'done' && (taskState.assignedTo === userId || canManageEvent)
+          && <FieldTaskAssignment key={taskState.taskId + ':' + taskState.assignedTo} state={taskState} members={members}
+            busy={busy} onSave={command => void save(command)} />}
         {taskState ? <FieldPurchaseEditor key={task.taskId + ':' + sheet.intent} task={task} state={taskState} intent={sheet.intent} canEdit={editable}
-          busy={busy} onSave={command => void save(command, true)} /> : <p role="status">正在读取购买记录…</p>}
+          busy={busy} preparingMark={preparingMark} confirmedVersion={sheet.confirmedVersion}
+          onSave={command => void save(command, true)} /> : <p role="status">正在读取购买记录…</p>}
         {preferences.deferral.enabled && (deferrals.snapshot?.canWrite || deferralRows.has(task.taskId) || deferralOutcomes.has(task.taskId)) &&
           <details className="live-field-detail-defer" open={sheet.showDeferral || deferralRows.has(task.taskId) || deferralOutcomes.has(task.taskId) || undefined}>
           <summary>滞后与返摊签名</summary>{deferralPanel(task, editable, true)}</details>}
-      </div>}
+      </div>)}
       {sheet.kind === 'image' && task && (sheet.image === 'actual'
         ? <PhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />
         : <Gallery images={sheet.image === 'booth' ? task.boothImage : task.requestImage} />)}
@@ -715,12 +785,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </div>}
       {sheet.kind === 'add' && activity && <AddOrder activity={activity} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
         busy={busy} onSave={command => void save(command, true)} />}
-      {sheet.kind === 'settle' && progress && <div className="live-field-form">
-        <p>当前合计 {fieldMoney(progress.totalMinor)} · 待记录 {progress.remainingCount} · 待补价 {progress.pendingPriceCount}</p>
-        <p>确认后，本场购买记录会冻结。请先核对数量与价格。</p>
-        {sheet.revision !== progress.revision && <p role="status" className="field-notice">购买记录已更新，请返回对照重新核对。</p>}
-        <button type="button" className="field-primary" disabled={!online || busy || progress.totalMinor === null || progress.finalized || sheet.revision !== progress.revision}
-          onClick={() => void save({ type: 'finalize', expectedRevision: sheet.revision }, true)}>确认结算</button>
+      {sheet.kind === 'settle' && progress && canManageEvent && <div className="live-field-form">
+        <p>{progress.finalized ? '正式结算' : '已知金额'} {fieldMoney(progress.finalized ? progress.totalMinor : progress.knownTotalMinor)}
+          {!progress.finalized && ` · 待记录 ${progress.remainingCount} · 待补价 ${progress.pendingPriceCount}`}</p>
+        {!progress.finalized && <p>确认后，本场购买记录会冻结。</p>}
+        {!progress.finalized && sheet.revision !== progress.revision && <p role="status" className="field-notice">购买记录已更新，请返回对照重新核对。</p>}
+        <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId} revision={sheet.revision}
+          settlementId={progress.settlementId} busy={busy}
+          ready={online && progress.canFinalize && progress.totalMinor !== null && sheet.revision === progress.revision}
+          onConfirm={() => void save({ type: 'finalize', expectedRevision: sheet.revision }, true)} />
       </div>}
     </FieldSheet>}
   </div>;

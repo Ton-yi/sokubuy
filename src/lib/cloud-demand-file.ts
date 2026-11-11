@@ -15,6 +15,7 @@ export interface CloudDemandImage { url: string; alt: string }
 export interface CloudDemandCustomer { customerRef: string; displayName: string }
 export interface CloudDemandBooth {
   boothRef: string;
+  eventDay?: string;
   venueName: string;
   hallName: string;
   boothCode: string;
@@ -80,6 +81,14 @@ function integer(value: unknown, label: string, min: number, max: number): numbe
   return value;
 }
 
+function calendarDay(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid(label, '应为 YYYY-MM-DD');
+  const date = new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value || value.startsWith('0000')) invalid(label, '日期无效');
+  return value;
+}
+
 function httpsURL(value: unknown, label: string): string {
   const raw = text(value, label, 2048);
   if (!/^https:\/\/[^/]/i.test(raw) || /[\s\\]/u.test(raw)) invalid(label, '应为完整的 HTTPS 网址');
@@ -131,16 +140,18 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
   const customerRefs = ensureUnique(customers.map(row => row.customerRef), '客户编号');
   const booths = entries(data.booths, '摊位目录', 1, maxEntries).map((item, index): CloudDemandBooth => {
     const label = `摊位第 ${index + 1} 项`;
-    const row = object(item, label, ['boothRef', 'venueName', 'hallName', 'boothCode', 'boothImage', 'boothURL']);
+    const row = object(item, label, ['boothRef', 'eventDay', 'venueName', 'hallName', 'boothCode', 'boothImage', 'boothURL']);
+    const eventDay = calendarDay(row.eventDay, `${label}活动日期`);
     return {
       boothRef: identifier(row.boothRef, `${label}引用`), venueName: text(row.venueName, `${label}会场名`, 200),
+      ...(eventDay ? { eventDay } : {}),
       hallName: text(row.hallName, `${label}展厅名`, 120), boothCode: text(row.boothCode, `${label}摊位号`, 80),
       boothImage: images(row.boothImage, `${label}图片`, bundled),
       boothURL: row.boothURL == null ? null : httpsURL(row.boothURL, `${label}链接`),
     };
   });
   const boothRefs = ensureUnique(booths.map(row => row.boothRef), '摊位引用');
-  ensureUnique(booths.map(row => JSON.stringify([row.venueName, row.hallName, row.boothCode])), '同一会场和展厅的摊位号');
+  ensureUnique(booths.map(row => JSON.stringify([row.eventDay, row.venueName, row.hallName, row.boothCode])), '同一天同一展厅的摊位号');
 
   function references(row: Record<string, unknown>, label: string) {
     const boothRef = identifier(row.boothRef, `${label}摊位引用`);

@@ -4,6 +4,7 @@ import { readCloudRows } from './cloud-rows.ts';
 import type { HallRow } from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { Venue } from './venues.ts';
+import { fieldTokyoTimestamp } from './field-deferrals.ts';
 
 type CatalogueMetadata = { team_id: string; revision: number; created_by: string | null; saved_by: string | null; created_at: string; updated_at: string };
 export type MapCatalogVenue = Venue & CatalogueMetadata;
@@ -15,18 +16,42 @@ export type MapAssetCapabilities = {
 };
 export type EventMapConfigurationRow = {
   team_id: string; event_id: string; venue_id: string; venue_name: string; hall_id: string; hall_name: string;
+  event_day?: string | null;
   configuration_revision: number; draft_id: string | null; draft_revision: number | null; draft_name: string | null;
   source_template_id: string | null; source_template_revision: number | null; source_template_name: string | null; source_applied_at: string | null;
   published_map_id: string | null; updated_at: string; updated_by: string | null; draft: unknown;
 };
 export type EventMapHallConfiguration = {
   teamId: string; eventId: string; venue: Pick<Venue, 'id' | 'name'>; hall: HallRow;
+  eventDay: string | null;
   configurationRevision: number; draft?: CloudMapDraft; publishedMapId?: string;
   source?: CloudMapTemplateSource & { templateName: string }; updatedAt: string; updatedBy?: string;
 };
 export type SaveMapHallInput = { id: string; venueId: string; name: string; expectedRevision: number; operationId: string };
 export type SaveMapVenueInput = { id: string; name: string; address: string; description: string; expectedRevision: number; operationId: string };
-export type ApplyMapTemplateInput = { hallId: string; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
+export type ApplyMapTemplateInput = { hallId: string; eventDay?: string | null; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
+export type EventDays = { days: string[]; revision: string };
+
+const isEventDay = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(fieldTokyoTimestamp(value, '12:00'));
+
+function decodeEventDays(value: unknown): EventDays {
+  const row = record(value);
+  if (!Array.isArray(row.days) || !row.days.every(isEventDay) || new Set(row.days).size !== row.days.length ||
+    typeof row.revision !== 'string' || !/^\d+$/.test(row.revision)) throw new Error('活动日期资料无法核对，请重新读取。');
+  return { days: [...row.days].sort(), revision: row.revision };
+}
+
+export async function loadEventDays(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal) {
+  const selected = eventScope(scope);
+  return decodeEventDays(await rpc(client, selected, 'get_event_days', { p_team_id: selected.teamId, p_event_id: selected.eventId }, signal));
+}
+
+export async function saveEventDays(client: SupabaseClient, scope: CloudMapScope, dates: readonly string[], revision: string, signal?: AbortSignal) {
+  const selected = eventScope(scope);
+  if (!dates.every(isEventDay) || new Set(dates).size !== dates.length) throw new Error('请填写有效且不重复的活动日期。');
+  return decodeEventDays(await rpc(client, selected, 'set_event_days', { p_team_id: selected.teamId,
+    p_event_id: selected.eventId, p_days: [...dates], p_expected_revision: revision }, signal));
+}
 
 /** Only persisted cloud bindings decide where a template can be applied; old labels are historical text. */
 export function activityMapTemplateChoices(templates: readonly CloudMapDraft[], halls: readonly Pick<HallRow, 'id'>[], targetHallId: string) {
@@ -169,6 +194,17 @@ export async function loadMapCatalog(client: SupabaseClient, scope: CloudMapScop
   return { venues, halls };
 }
 
+export async function loadActivityMapAssets(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<{ catalog: MapCatalog; templates: CloudMapDraft[] }> {
+  const selected = { ...scope };
+  if (!selected.eventId) throw new Error('请先选择活动。');
+  const result = record(await rpc(client, selected, 'list_activity_map_assets', { p_team_id: selected.teamId, p_event_id: selected.eventId }, signal));
+  if (!Array.isArray(result.venues) || !Array.isArray(result.halls) || !Array.isArray(result.templates)) throw new Error('活动可用地图资料无法核对。');
+  const venues = result.venues.map(row => decodeVenue(row, selected));
+  const halls = result.halls.map(row => decodeHall(row, selected));
+  const templates = result.templates.map(row => decodeCloudMapDraftRow(row, { ...selected, eventId: undefined }));
+  return { catalog: { venues, halls }, templates };
+}
+
 export async function saveMapVenue(client: SupabaseClient, scope: CloudMapScope, input: SaveMapVenueInput, signal?: AbortSignal): Promise<MapCatalogVenue> {
   const selected = { ...scope }, snapshot = { ...input };
   requireIds(snapshot.id, snapshot.operationId);
@@ -196,6 +232,7 @@ export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapSc
   const selected = eventScope(scope), row = record(value) as unknown as EventMapConfigurationRow;
   if (row.team_id !== selected.teamId.toLowerCase() || row.event_id !== selected.eventId.toLowerCase() ||
     !isId(row.venue_id) || !isId(row.hall_id) || !isName(row.venue_name) || !isName(row.hall_name, 120) || !positive(row.configuration_revision) ||
+    row.event_day != null && !isEventDay(row.event_day) ||
     !isDate(row.updated_at) || row.updated_by !== null && !isId(row.updated_by) || row.published_map_id !== null && !isId(row.published_map_id)) throw new Error('云端活动地图配置范围或版本无效。');
   const draft = row.draft === null ? undefined : decodeCloudMapDraftRow(row.draft, selected);
   if (draft ? draft.id !== row.draft_id || draft.revision !== row.draft_revision || draft.file.name !== row.draft_name || draft.location?.hallId !== row.hall_id ||
@@ -208,7 +245,7 @@ export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapSc
   if (draft && (source?.templateId !== draft.source?.templateId || source?.templateRevision !== draft.source?.templateRevision || source?.appliedAt !== draft.source?.appliedAt)) throw new Error('云端活动地图与来源模板版本不一致。');
   return { teamId: row.team_id, eventId: row.event_id, venue: { id: row.venue_id, name: row.venue_name },
     hall: { id: row.hall_id, name: row.hall_name, venue_id: row.venue_id }, configurationRevision: row.configuration_revision,
-    draft, publishedMapId: row.published_map_id ?? undefined, source, updatedAt: row.updated_at, updatedBy: row.updated_by ?? undefined };
+    eventDay: row.event_day ?? null, draft, publishedMapId: row.published_map_id ?? undefined, source, updatedAt: row.updated_at, updatedBy: row.updated_by ?? undefined };
 }
 
 export async function loadEventMapConfiguration(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<EventMapHallConfiguration[]> {
@@ -216,23 +253,23 @@ export async function loadEventMapConfiguration(client: SupabaseClient, scope: C
   const bearer = await mapRequestBearer(client, selected.userId, signal);
   const rows = await readCloudRows<unknown>(async (from, to) => {
     await mapRequestBearer(client, selected.userId, signal);
-    const request = client.rpc('list_event_map_configuration', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
-      .setHeader('Authorization', bearer).order('venue_name').order('hall_name').order('hall_id').range(from, to);
+    const request = client.rpc('list_event_map_configuration_for_days', { p_team_id: selected.teamId, p_event_id: selected.eventId }, { count: 'exact' })
+      .setHeader('Authorization', bearer).order('event_day').order('venue_name').order('hall_name').order('hall_id').range(from, to);
     const result = await (signal ? request.abortSignal(signal) : request);
     await mapRequestBearer(client, selected.userId, signal);
     return result;
   }, '活动地图配置暂时无法读取，请重试。');
   const configurations = rows.map(row => decodeEventMapConfigurationRow(row, selected));
-  if (new Set(configurations.map(row => row.hall.id)).size !== configurations.length) throw new Error('活动地图配置包含重复展厅，请重新读取。');
+  if (new Set(configurations.map(row => `${row.eventDay ?? ''}:${row.hall.id}`)).size !== configurations.length) throw new Error('同一天包含重复展厅配置，请重新读取。');
   return configurations;
 }
 
-export async function attachEventMapHall(client: SupabaseClient, scope: CloudMapScope, input: { hallId: string; operationId: string }, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+export async function attachEventMapHall(client: SupabaseClient, scope: CloudMapScope, input: { hallId: string; eventDay?: string | null; operationId: string }, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
   const selected = eventScope({ ...scope }), snapshot = { ...input };
   requireIds(snapshot.hallId, snapshot.operationId);
-  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'attach_event_map_hall', { p_team_id: selected.teamId,
-    p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_operation_id: snapshot.operationId }, signal), selected);
-  if (row.hall.id !== snapshot.hallId) throw new Error('活动新增展厅的结果无法核对，请重新读取。');
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'attach_event_map_hall_for_day', { p_team_id: selected.teamId,
+    p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal), selected);
+  if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay) throw new Error('活动新增展厅的结果无法核对，请重新读取。');
   return row;
 }
 
@@ -241,10 +278,10 @@ export async function applyMapTemplateRevision(client: SupabaseClient, scope: Cl
   requireIds(snapshot.hallId, snapshot.templateId, snapshot.operationId);
   validateRevision(snapshot.templateRevision);
   validateRevision(snapshot.expectedConfigurationRevision);
-  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_event_map_template', { p_team_id: selected.teamId,
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_event_map_template_for_day', { p_team_id: selected.teamId,
     p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_template_id: snapshot.templateId, p_template_revision: snapshot.templateRevision,
-    p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId }, signal), selected);
-  if (row.hall.id !== snapshot.hallId || !row.draft || row.publishedMapId || row.configurationRevision !== snapshot.expectedConfigurationRevision + 1 ||
+    p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal), selected);
+  if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay || !row.draft || row.publishedMapId || row.configurationRevision !== snapshot.expectedConfigurationRevision + 1 ||
     row.source?.templateId !== snapshot.templateId || row.source.templateRevision !== snapshot.templateRevision) throw new Error('套用模板的来源或活动配置版本无法核对，请重新读取。');
   return row;
 }

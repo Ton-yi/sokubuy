@@ -26,7 +26,8 @@ try {
     create publication supabase_realtime;
   `);
   for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql',
-    'event-maps.sql', 'demand-import.sql', 'field-operations.sql', 'verify-field-operations.sql']) {
+    'event-maps.sql', 'demand-import.sql', 'field-operations.sql', 'verify-field-operations.sql',
+    'field-handoff-settlement.sql', 'verify-field-handoff-settlement.sql']) {
     const results = await db.exec(await readFile(new URL('../database/' + file, import.meta.url), 'utf8'));
     const verification = results.at(-1)?.rows[0]?.verification;
     if (verification) console.log(verification);

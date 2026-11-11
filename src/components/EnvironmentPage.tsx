@@ -5,7 +5,7 @@ import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type WorkspaceInput as SetupInput, type WorkspaceAttempt as SetupAttempt } from '../lib/workspace-attempt.ts';
 import { canClearRejectedEventAttempt, clearEventAttempt, readEventAttempt, saveEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
-import { authorizeWorkspaceSelection, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { authorizeWorkspaceSelection, eventRoleLabels, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, teamRoleLabels, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import type { EventMapLocation } from '../lib/event-maps.ts';
 import EventMembers from './EventMembers.tsx';
@@ -20,9 +20,7 @@ import TeamEventAccessPanel from './AccessPassphrases.tsx';
 import { createAccessSettingsDraftCache } from '../lib/access-passphrases.ts';
 import './environment-page.css';
 
-const teamRoles = { owner: '拥有者', admin: '管理员', member: '成员' };
-const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoles[team.role];
-const eventRoles = { lead: '领队', runner: '跑摊人', viewer: '查看者' };
+const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
 function sameSetupInput(first: SetupInput, second: SetupInput): boolean {
   return first.teamName === second.teamName && first.eventName === second.eventName && first.displayName === second.displayName;
 }
@@ -559,8 +557,11 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setReload(value => value + 1);
   }
 
-  function joinedByPassphrase(value: WorkspaceSelection) {
+  function joinedByPassphrase(joined: WorkspaceSelection) {
     if (!user || verifiedUserId.current !== user.id || cloudConfig.status !== 'configured') return;
+    const value = !joined.eventId && selectedEvent?.team_id === joined.teamId
+      ? { ...joined, eventId: selectedEvent.id }
+      : joined;
     retainedSelection.current = { userId: user.id, value };
     setSelectionMessage('');
     try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, value); }
@@ -670,7 +671,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
             {selectedTeam && <div className="environment-current-workspace" aria-label="当前工作区">
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
-              <p>{selectedTeam.name} · {selectedTeam.membershipKind === 'event_guest' ? '活动外来参与者' : `团队${teamRoles[selectedTeam.role]}`}{selectedEvent ? ` · ${selectedEvent.role ? eventRoles[selectedEvent.role] : '团队管理权限'}` : ''}</p>
+              <p>{selectedTeam.name} · {selectedTeam.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[selectedTeam.role]}{selectedEvent && selectedTeam.membershipKind === 'event_guest' && selectedEvent.role ? ` · ${eventRoleLabels[selectedEvent.role]}` : ''}</p>
               {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>在下方查看这场活动的地图和成员。刷新后会重新核对访问权限。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
             </div>}
             {selectedTeam && !selectedEvents.length && <p className="environment-local-note">加入团队不会自动加入其中的每一场活动。请使用活动合言葉加入，或联系活动管理者邀请你；活动发布地图后即可进入现场。</p>}
@@ -714,12 +715,12 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
         canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
         onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
-      {selectedTeam.membershipKind !== 'event_guest' ? <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
+      {(selectedTeam.membershipKind !== 'event_guest' || selectedEvent?.role === 'lead') && <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
         scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
         mapWorkspace={mapWorkspace} onMapWorkspaceChange={onMapWorkspaceChange}
         publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
         onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
-        onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} /> : <p className="environment-local-note">你通过活动合言葉参与这场活动，可查看活动已发布的地图。团队模板库由正式团队成员管理。</p>}
+        onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />}
       {(!managementOnly || selectedTeam.membershipKind === 'event_guest') && selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
         canManage={canCreateEvent || selectedEvent.role === 'lead'}
         preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}

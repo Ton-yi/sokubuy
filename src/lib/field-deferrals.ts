@@ -60,30 +60,28 @@ export function fieldTokyoDateTime(value: string | number): { day: string; time:
 }
 
 export function fieldTokyoTimestamp(day: string, time: string): number {
-  if (!dayPattern.test(day) || !clockPattern.test(time)) return NaN;
+  if (!dayPattern.test(day) || day.startsWith('0000') || !clockPattern.test(time)) return NaN;
   const value = Date.parse(`${day}T${time}:00+09:00`);
   return fieldTokyoDateTime(value).day === day ? value : NaN;
 }
 
-export function deferralTimeWindow(startsAt: string | null, endsAt: string | null) {
+export function deferralTimeWindow(startsAt: string | null, endsAt: string | null, eventDay?: string | null) {
   if (!startsAt || !endsAt) return null;
+  if (eventDay && (eventDay < fieldTokyoDateTime(startsAt).day || eventDay > fieldTokyoDateTime(endsAt).day)) return null;
   const min = Date.parse(startsAt) + hour;
   const max = Date.parse(endsAt) + hour;
   return Number.isFinite(min) && Number.isFinite(max) && min < max ? { min, max } : null;
 }
 
-export function defaultDeferralSelection(window: { min: number; max: number } | null, defaultTime: string, step: DeferralTimeStep, now = Date.now()) {
-  const candidateDay = fieldTokyoDateTime(window ? Math.min(window.max, Math.max(now, window.min)) : now).day;
-  const candidate = fieldTokyoTimestamp(candidateDay, clockPattern.test(defaultTime) ? defaultTime : '12:00');
+export function defaultDeferralTime(day: string, window: { min: number; max: number } | null, defaultTime: string, step: DeferralTimeStep) {
+  const candidate = fieldTokyoTimestamp(day, clockPattern.test(defaultTime) ? defaultTime : '12:00');
   const tick = step * minute;
-  if (!window) {
-    const aligned = Math.floor(candidate / tick) * tick;
-    return fieldTokyoDateTime(aligned < now ? aligned + 24 * hour : aligned);
-  }
-  const earliest = Math.ceil(window.min / tick) * tick;
-  const latest = Math.floor(window.max / tick) * tick;
-  if (earliest > latest) return fieldTokyoDateTime(window.min);
-  return fieldTokyoDateTime(Math.min(latest, Math.max(earliest, Math.round((Number.isFinite(candidate) ? candidate : earliest) / tick) * tick)));
+  const start = fieldTokyoTimestamp(day, '00:00');
+  const end = fieldTokyoTimestamp(day, '23:59');
+  const earliest = Math.ceil(Math.max(start, window?.min ?? start) / tick) * tick;
+  const latest = Math.floor(Math.min(end, window?.max ?? end) / tick) * tick;
+  const aligned = Math.floor(candidate / tick) * tick;
+  return fieldTokyoDateTime(earliest <= latest ? Math.min(latest, Math.max(earliest, aligned)) : aligned).time;
 }
 
 export function fieldDeferralStatus(row: FieldDeferral, now = Date.now()): 'pending' | 'upcoming' | 'due' {

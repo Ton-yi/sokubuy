@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { TeamRole } from './workspace-selection.ts';
 
 export type MemberRole = 'lead' | 'runner' | 'viewer';
 export type MemberStatus = 'active' | 'revoked';
-export interface EventMember { userId: string; displayName: string; role: MemberRole; status: MemberStatus }
+export interface EventMember { userId: string; displayName: string; role: MemberRole; status: MemberStatus; teamRole?: TeamRole }
 export interface EventInvitation { invitationId: string; role: 'runner' | 'viewer'; status: 'pending' | 'accepted' | 'revoked' | 'expired'; expiresAt: string }
 export interface MemberRoster { canManage: boolean; canManageLeads: boolean; members: EventMember[]; invitations: EventInvitation[] }
 interface Context { teamId: string; eventId: string }
@@ -138,7 +139,9 @@ export function parseMemberRoster(value: unknown): MemberRoster {
   const members = row.members.map(value => {
     const member = object(value);
     if (!isId(member.userId) || typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80 || !isRole(member.role) || !isStatus(member.status) || (!row.canManage && member.status !== 'active')) throw new Error('成员清单无法核对，请刷新后重试。');
-    return { userId: member.userId, displayName: member.displayName, role: member.role, status: member.status };
+    if (member.teamRole != null && !['owner', 'admin', 'member', 'guest'].includes(String(member.teamRole))) throw new Error('成员清单无法核对，请刷新后重试。');
+    return { userId: member.userId, displayName: member.displayName, role: member.role, status: member.status,
+      ...(member.teamRole == null ? {} : { teamRole: member.teamRole as TeamRole }) };
   });
   const invitations = row.invitations.map(value => {
     const invitation = object(value);

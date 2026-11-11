@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { HTMLAttributes, PointerEvent as ReactPointerEvent } from 'react';
-import { classifySwipe } from '../lib/swipe.ts';
+import { classifyTaskCardSwipe } from '../lib/swipe.ts';
 import type { FieldSide } from '../lib/field-preferences.ts';
 
 type Options = {
@@ -96,7 +96,8 @@ export function useFieldGesture(options: Options): Handlers {
       const x = event.clientX - active.x;
       const y = event.clientY - active.y;
       if (active.phase === 'tap' && Math.hypot(x, y) > movementTolerance) {
-        active.phase = latest.current.onSwipe && Math.abs(x) > Math.abs(y) * 1.4 ? 'swipe' : 'cancelled';
+        if (latest.current.onSwipe && Math.abs(x) > Math.abs(y) * 1.25) active.phase = 'swipe';
+        else if (!latest.current.onSwipe || Math.abs(y) > Math.abs(x) * 1.25) active.phase = 'cancelled';
       }
       if (active.phase === 'swipe') latest.current.onOffset?.(x);
     },
@@ -109,8 +110,8 @@ export function useFieldGesture(options: Options): Handlers {
       const y = event.clientY - active.y;
       const durationMs = event.timeStamp - active.startedAt;
       if (active.phase === 'swipe' || Math.hypot(x, y) > movementTolerance) {
-        const direction = classifySwipe({ x, y, durationMs }, 'horizontal');
-        if (direction === 'left' || direction === 'right') onSwipe?.(direction, target);
+        const direction = classifyTaskCardSwipe({ x, y, durationMs }, active.phase === 'swipe');
+        if (direction) onSwipe?.(direction, target);
         return;
       }
       if (onHold && durationMs >= holdDelay) {

@@ -38,6 +38,20 @@ test('cloud demand files reject ambiguous identifiers and detached booth notes',
   assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, booths: [{ ...input.booths[0], eventBoothId: 'forged' }] })), /未定义的字段/);
 });
 
+test('cloud demand files distinguish same-hall booth codes across activity dates', () => {
+  const input = sample();
+  const first = { ...input.booths[0], eventDay: '2026-11-13' };
+  const second = { ...first, boothRef: 'two', eventDay: '2026-11-16' };
+  const result = parseCloudDemandFile(JSON.stringify({ ...input, booths: [first, second] }));
+  assert.deepEqual(result.booths.map(row => [row.boothRef, row.eventDay, row.boothCode]), [
+    ['one', '2026-11-13', first.boothCode], ['two', '2026-11-16', first.boothCode],
+  ]);
+  assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, booths: [first, { ...second, eventDay: first.eventDay }] })), /同一天同一展厅/);
+  for (const eventDay of ['2026-02-29', '2026-11-31', '2026-1-01', '0000-01-01', null]) {
+    assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, booths: [{ ...first, eventDay }] })), /活动日期/);
+  }
+});
+
 test('only the hosted built-in file can resolve relative fixture images', async t => {
   assert.throws(() => parseCloudDemandFile(fixture), /HTTPS/);
   for (const url of ['http://example.com/foo', 'https://user:password@example.com/foo', 'https://\\example.com/foo', 'https://[2001:db8::1]/foo', '//example.com/foo', 'data:image/png;base64,ABC']) {

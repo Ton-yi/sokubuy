@@ -11,6 +11,7 @@ type Props = FieldPresenceScope & {
   maps: readonly EventMapRow[];
   tasks: readonly CloudDemandTask[];
   mapId: string;
+  eventDay?: string | null;
   onNavigate: (mapId: string, boothCode?: string) => void;
   onRescueDraft: (body: string) => void;
 };
@@ -38,8 +39,16 @@ function readRoute(storageKey: string): Stop[] {
   }
 }
 
-function RoutePlan({ storageKey, maps, tasks, onNavigate }: Pick<Props, 'maps' | 'tasks' | 'onNavigate'> & { storageKey: string }) {
-  const [route, setRoute] = useState(() => readRoute(storageKey));
+function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Props, 'maps' | 'tasks' | 'onNavigate'> & { storageKey: string; legacyKey?: string }) {
+  const [route, setRoute] = useState(() => {
+    try {
+      if (legacyKey && localStorage.getItem(storageKey) === null) {
+        const mapIds = new Set(maps.map(map => map.id));
+        return readRoute(legacyKey).filter(stop => mapIds.has(stop.mapId));
+      }
+    } catch { /* Local route preferences can be unavailable. */ }
+    return readRoute(storageKey);
+  });
   const [candidate, setCandidate] = useState('');
   const [storageFailed, setStorageFailed] = useState(false);
   const available = useMemo(() => {
@@ -218,16 +227,17 @@ function TeamPresence({ client, teamId, eventId, userId, maps, mapId }: Omit<Pro
   </section>;
 }
 
-export default function FieldTeamTools({ client, teamId, eventId, userId, maps, tasks, mapId, onNavigate, onRescueDraft }: Props) {
+export default function FieldTeamTools({ client, teamId, eventId, userId, maps, tasks, mapId, eventDay, onNavigate, onRescueDraft }: Props) {
   const [panel, setPanel] = useState<'route' | 'team' | null>(null);
-  const storageKey = `stallrun-field-route:${teamId}:${eventId}:${userId}`;
+  const legacyKey = `stallrun-field-route:${teamId}:${eventId}:${userId}`;
+  const storageKey = eventDay ? `${legacyKey}:${eventDay}` : legacyKey;
   return <section className="field-team-tools" aria-label="现场协作工具" data-no-swipe>
     <div className="field-team-buttons">
       <button aria-expanded={panel === 'route'} onClick={() => setPanel(value => value === 'route' ? null : 'route')}><Route size={17} />路线</button>
       <button aria-expanded={panel === 'team'} onClick={() => setPanel(value => value === 'team' ? null : 'team')}><MapPin size={17} />场馆标记</button>
       <button onClick={() => onRescueDraft('需要现场支援：')}><LifeBuoy size={17} />呼叫救援</button>
     </div>
-    {panel === 'route' && <RoutePlan key={storageKey} storageKey={storageKey} maps={maps} tasks={tasks} onNavigate={onNavigate} />}
+    {panel === 'route' && <RoutePlan key={storageKey} storageKey={storageKey} legacyKey={eventDay ? legacyKey : undefined} maps={maps} tasks={tasks} onNavigate={onNavigate} />}
     {panel === 'team' && <TeamPresence key={storageKey} client={client} teamId={teamId} eventId={eventId} userId={userId} maps={maps} mapId={mapId} />}
   </section>;
 }

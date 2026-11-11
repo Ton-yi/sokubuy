@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe } from '../src/lib/swipe.ts';
+import { classifySwipe, classifyTaskCardSwipe, shouldDismissFieldSheet } from '../src/lib/swipe.ts';
 
 test('swipes follow the selected axis and sign', () => {
   assert.equal(classifySwipe({ x: -100, y: 10, durationMs: 240 }, 'horizontal'), 'left');
@@ -35,4 +35,19 @@ test('deliberate slow drags work while stationary holds and short drags do not',
   assert.equal(classifySwipe({ x: 0, y: 120, durationMs: 10000 }, 'vertical'), 'down');
   assert.equal(classifySwipe({ x: 0, y: 0, durationMs: 50000 }, 'vertical'), null);
   assert.equal(classifySwipe({ x: 0, y: 59.9, durationMs: 10000 }, 'vertical'), null);
+});
+
+test('task actions follow physical swipe direction and accept short horizontal flicks', () => {
+  assert.equal(classifyTaskCardSwipe({ x: -60, y: 5, durationMs: 400 }, true), 'left');
+  assert.equal(classifyTaskCardSwipe({ x: 30, y: -7, durationMs: 40 }, true), 'right');
+  assert.equal(classifyTaskCardSwipe({ x: 30, y: 5, durationMs: 350 }, true), null);
+  assert.equal(classifyTaskCardSwipe({ x: -60, y: 52, durationMs: 400 }, false), null);
+});
+
+test('task sheet closes on a fast downward flick or long pull and ignores a short slow pull or reversal', () => {
+  assert.equal(shouldDismissFieldSheet(26, .7, 520), true);
+  assert.equal(shouldDismissFieldSheet(115, .1, 520), true);
+  assert.equal(shouldDismissFieldSheet(26, .1, 520), false);
+  assert.equal(shouldDismissFieldSheet(115, -.3, 520), false);
+  assert.equal(shouldDismissFieldSheet(-90, .8, 520), false);
 });

@@ -1,0 +1,82 @@
+/** Run the combined field schema and hosted-compatible rollback fixture locally. */
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+
+const db = new PGlite({ extensions: { pgcrypto } });
+const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
+let stage = 'Supabase service doubles';
+
+try {
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    create schema auth;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as
+      $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+    create function auth.jwt() returns jsonb language sql stable as
+      $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
+    grant usage on schema auth to anon,authenticated,service_role;
+    grant execute on function auth.uid(),auth.jwt() to anon,authenticated,service_role;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+    create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets(id),
+      name text not null,owner_id text,metadata jsonb,archived_at timestamptz,is_delete_marker boolean,unique(bucket_id,name));
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to authenticated;
+    grant select,insert,update,delete on storage.objects to authenticated;
+    create publication supabase_realtime;
+    create schema vault;
+    create table vault.secrets(id uuid default gen_random_uuid(),name text primary key,secret text);
+    create view vault.decrypted_secrets as select id,name,secret as decrypted_secret from vault.secrets;
+    create function vault.create_secret(p_secret text,p_name text) returns uuid language sql as
+      $$insert into vault.secrets(name,secret) values(p_name,p_secret) returning id$$;
+  `);
+  // The fresh baseline already includes the optional-price schema. The separate
+  // upgrade fixture exercises that historical migration against old rows.
+  for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql',
+    'event-maps.sql', 'map-drafts.sql', 'demand-import.sql']) {
+    stage = file;
+    await db.exec(await read('database/' + file));
+  }
+  const names = await readdir(new URL('../supabase/migrations/', import.meta.url));
+  for (const suffix of ['_map_groups.sql', '_map_draw_presets.sql', '_team_map_assets.sql', '_team_map_asset_indexes.sql',
+    '_access_passphrases.sql', '_access_passphrase_six_bytes.sql', '_stallrun_field_operations.sql',
+    '_stallrun_field_presence.sql', '_stallrun_field_chat.sql', '_stallrun_field_deferrals.sql',
+    '_stallrun_field_notifications.sql', '_stallrun_field_deferral_outcomes.sql']) {
+    stage = suffix;
+    const matches = names.filter(name => name.endsWith(suffix));
+    assert.equal(matches.length, 1, 'Expected one migration matching ' + suffix);
+    await db.exec(await read('supabase/migrations/' + matches[0]));
+  }
+  stage = 'membership-roles.sql';
+  const membership = await read('database/' + stage);
+  assert.equal(await read('supabase/migrations/20261111035002_stallrun_membership_roles.sql'), membership);
+  await db.exec(membership);
+
+  stage = 'event dates and handoff migration';
+  const sources = await Promise.all(['event-days.sql', 'event-day-field.sql', 'field-handoff-settlement.sql']
+    .map(file => read('database/' + file)));
+  const combined = 'begin;\n\n' + sources.map(sql => sql.replace('\nbegin;\n', '\n').replace(/commit;\n$/, '').trimEnd()).join('\n\n') + '\n\ncommit;\n';
+  const migration = await read('supabase/migrations/20261111043246_stallrun_event_dates_and_handoff.sql');
+  assert.equal(migration, combined);
+  await db.exec(migration);
+
+  stage = 'verify-field-integration.sql';
+  const results = await db.exec(await read('database/' + stage));
+  const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
+  assert.ok(verification, 'Integration fixture must report success.');
+  for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
+    const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
+    assert.equal(count, 0, table + ' fixtures must all roll back.');
+  }
+  console.log(verification);
+} catch (error) {
+  console.error(stage + ':', [error.message, error.detail, error.where].filter(Boolean).join('\n'));
+  process.exitCode = 1;
+} finally {
+  await db.close();
+}

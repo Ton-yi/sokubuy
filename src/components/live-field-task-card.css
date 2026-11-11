@@ -3,6 +3,7 @@
   --task-muted: var(--field-muted, #6a7a70);
   --task-line: var(--field-line, #dfe7df);
   --task-check-size: 44px;
+  --task-more-size: 44px;
   --task-image-size: clamp(56px, 16vw, 78px);
   display: grid;
   grid-template-columns: var(--task-check-size) minmax(0, 1fr);
@@ -10,6 +11,10 @@
   align-items: start;
   gap: 3px;
   color: var(--task-ink);
+}
+
+.live-field-task[data-selecting='true'] {
+  --task-more-size: 0px;
 }
 
 .live-field-task[data-check-side='right'] {
@@ -40,28 +45,84 @@
   box-shadow: 0 0 0 1px #a9c4a1;
 }
 
-.live-field-task__row {
+.live-field-task__slide {
+  --task-swipe-width: min(var(--task-rail-width), max(0px, calc(100% - 58px)));
+  --task-swipe-min: 0px;
+  --task-swipe-max: 0px;
+  --task-swipe-rest: 0px;
+  --task-swipe-position: clamp(var(--task-swipe-min), calc(var(--task-swipe-rest) + var(--task-swipe-offset)), var(--task-swipe-max));
+  position: relative;
+  overflow: hidden;
+  overflow: clip;
+  border-radius: 11px;
+  background: inherit;
+}
+
+.live-field-task__slide[data-swipe-direction='left'] {
+  --task-swipe-min: calc(-1 * var(--task-swipe-width));
+}
+
+.live-field-task__slide[data-swipe-direction='right'] {
+  --task-swipe-max: var(--task-swipe-width);
+}
+
+.live-field-task__slide[data-swipe-open='true'][data-swipe-direction='left'] {
+  --task-swipe-rest: var(--task-swipe-min);
+}
+
+.live-field-task__slide[data-swipe-open='true'][data-swipe-direction='right'] {
+  --task-swipe-rest: var(--task-swipe-max);
+}
+
+.live-field-task__rail {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
   display: grid;
-  grid-template-columns: var(--task-image-size) minmax(0, 1fr) auto;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  width: var(--task-swipe-width);
+  gap: 4px;
+  padding: 4px;
+  background: #eef3e9;
+}
+
+.live-field-task__slide[data-swipe-direction='left'] .live-field-task__rail {
+  inset-inline: auto 0;
+}
+
+.live-field-task__row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--task-image-size) minmax(0, 1fr) var(--task-more-size);
   grid-template-areas: 'image body more';
   align-items: start;
   gap: 7px;
   padding: 8px 4px 8px 8px;
+  background: inherit;
+  transform: translateX(var(--task-swipe-position));
+  transition: transform 170ms cubic-bezier(.22,.72,.3,1);
+}
+
+.live-field-task__slide[data-swiping='true'] .live-field-task__row {
+  transition: none;
 }
 
 .live-field-task__row[data-image-side='right'] {
-  grid-template-columns: minmax(0, 1fr) var(--task-image-size) auto;
+  grid-template-columns: minmax(0, 1fr) var(--task-image-size) var(--task-more-size);
   grid-template-areas: 'body image more';
 }
 
 .live-field-task__row[data-thumbnail='false'] {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--task-more-size);
   grid-template-areas: 'body more';
 }
 
 .live-field-task__check,
 .live-field-task__thumbnail,
-.live-field-task__body {
+.live-field-task__body,
+.live-field-task__more {
   touch-action: pan-y;
   user-select: none;
   -webkit-touch-callout: none;
@@ -217,6 +278,16 @@
   background: #edf3e9;
 }
 
+.live-field-task__slide > .live-field-task__more {
+  position: absolute;
+  inset: 8px 4px auto auto;
+  background: #f4f7ef;
+}
+
+.live-field-task__slide button:focus-visible {
+  outline-offset: -3px;
+}
+
 .live-field-task__panel {
   display: flex;
   flex-wrap: wrap;
@@ -225,10 +296,6 @@
   border-top: 1px solid var(--task-line);
   border-radius: 0 0 12px 12px;
   background: #f8faf5;
-}
-
-.live-field-task__panel[data-direction='left'] {
-  justify-content: flex-end;
 }
 
 .live-field-task__panel[data-mode='defer'] {
@@ -254,8 +321,14 @@
   background: #eaf2e6;
 }
 
-.live-field-task__panel[data-mode='icons'] .live-field-task__action {
+.live-field-task__rail .live-field-task__action {
+  min-width: 0;
   flex-direction: column;
   justify-content: center;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-field-task__row { transition: none; }
 }

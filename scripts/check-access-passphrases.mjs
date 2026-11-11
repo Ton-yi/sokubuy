@@ -64,5 +64,12 @@ try {
   const bytesResult=await db.exec(await readFile(new URL('../database/verify-access-passphrase-six-bytes.sql',import.meta.url),'utf8'));
   console.log(bytesResult.find(row=>row.rows?.[0]?.verification)?.rows[0].verification);
   assert.equal((await db.query('select count(*)::int as count from auth.users')).rows[0].count,0,'Six-byte fixtures must all roll back.');
+  for (const file of ['demand-import.sql','field-operations.sql','field-presence.sql','field-deferrals.sql','field-chat.sql','field-notifications.sql','field-deferral-outcomes.sql']) {
+    await db.exec(await readFile(new URL('../database/'+file,import.meta.url),'utf8'));
+  }
+  await db.exec(await readFile(new URL('../database/membership-roles.sql',import.meta.url),'utf8'));
+  const roleResult=await db.exec(await readFile(new URL('../database/verify-membership-roles.sql',import.meta.url),'utf8'));
+  console.log(roleResult.find(row=>row.rows?.[0]?.verification)?.rows[0].verification);
+  assert.equal((await db.query('select count(*)::int as count from auth.users')).rows[0].count,0,'Membership fixtures must all roll back.');
 } catch(error) { console.error(error.message,error.code??'',error.detail??'',error.where??''); process.exitCode=1; }
 finally { await db.close(); }

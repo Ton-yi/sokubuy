@@ -12,6 +12,7 @@ import type { FixtureHall, FixtureImage } from '../lib/fixture-rehearsal.ts';
 import { SharedDemandTasks } from './CloudDemandImport.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
+import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import { useSwipe } from './useSwipe.ts';
 import './field-page.css';
 
@@ -47,20 +48,15 @@ const noSharedRows: readonly CloudDemandTask[] = [];
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus }: {
+export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false }: {
   title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
-  label?: string; initialFocus?: string;
+  label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
   const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
-  const dismissSwipe = useSwipe({
-    axis: 'vertical',
-    captureOnStart: true,
-    onSwipe: direction => { if (direction === 'down') closeRef.current(); },
-    onOffset: ({ y }) => { if (panel.current) panel.current.style.transform = `translateY(${Math.max(0, Math.min(y, 360))}px)`; },
-  });
+  useFieldSheetDrag(panel, close, dragBody, dismissDisabled);
   useEffect(() => {
     const previous = restoreTo ?? document.activeElement;
     const overflow = document.body.style.overflow;
@@ -84,8 +80,9 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
     };
   }, [initialFocus, restoreTo]);
   return <div className="field-backdrop" onClick={close}>
-    <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={event => event.stopPropagation()}>
-      <div className="field-sheet-grip" {...dismissSwipe}>
+    <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
+      data-drag-body={dragBody || undefined} onClick={event => event.stopPropagation()}>
+      <div className="field-sheet-grip">
         <div className="field-sheet-handle" />
         <header><div><small>{label} · 下滑收起</small><h2 id={titleId}>{title}</h2></div><button data-no-swipe className="field-icon-button" onClick={close} aria-label={'关闭' + label}><X size={21} /></button></header>
       </div>
@@ -380,7 +377,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
       <nav className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
       <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
-    {boothCode !== null && <FieldSheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current}>
+    {boothCode !== null && <FieldSheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current} dragBody dismissDisabled={busy}>
       {sharedRequests && <section className="field-shared-booth" aria-label="此摊位的共享购买需求">
         <h3>共享购买需求{sharedRequests.status === 'ready' ? ` · ${selectedSharedRows.length} 项` : ''}<small>只读</small></h3>
         {sharedRequests.status === 'ready' ? selectedSharedRows.length ? <SharedDemandTasks rows={selectedSharedRows} /> : <p>这个摊位暂无共享购买需求。</p>

@@ -11,6 +11,7 @@ interface Props {
 type VenueGroup = { id: string; name: string; maps: EventMapRow[] };
 const order = new Intl.Collator('zh-CN', { numeric: true });
 const hallName = (map: EventMapRow) => map.hall?.name ?? map.name;
+const dateLabel = (day: string) => day || '未设置日期';
 
 function groupMaps(maps: readonly EventMapRow[]) {
   const venues = new Map<string, VenueGroup>();
@@ -32,7 +33,9 @@ function groupMaps(maps: readonly EventMapRow[]) {
 
 export default function EventMapSelector({ maps, selectedMapId, onChange, disabled }: Props) {
   const selected = maps.find(map => map.id === selectedMapId);
-  const venues = groupMaps(maps);
+  const selectedDay = selected?.event_day ?? '';
+  const days = [...new Set(maps.map(map => map.event_day ?? ''))].sort();
+  const venues = groupMaps(maps.filter(map => !selected || (map.event_day ?? '') === selectedDay));
   const venueName = (group: VenueGroup) => {
     const matches = venues.filter(option => option.name === group.name);
     return matches.length === 1 ? group.name : `${group.name}（${matches.indexOf(group) + 1}）`;
@@ -42,7 +45,7 @@ export default function EventMapSelector({ maps, selectedMapId, onChange, disabl
       <select value="" disabled={disabled} onChange={event => onChange(event.currentTarget.value)}>
         <option value="" disabled>选择会场和展厅</option>
         {venues.map(group => <optgroup key={group.id} label={venueName(group)}>
-          {group.maps.map(map => <option key={map.id} value={map.id}>{hallName(map)}</option>)}
+          {group.maps.map(map => <option key={map.id} value={map.id}>{[map.event_day, hallName(map)].filter(Boolean).join(' · ')}</option>)}
         </optgroup>)}
       </select>
     </label>
@@ -51,6 +54,17 @@ export default function EventMapSelector({ maps, selectedMapId, onChange, disabl
   if (!venue) return null;
 
   return <div className="event-map-selector" role="group" aria-label="选择活动地图">
+    {days.length > 1 ? <label>活动日期
+      <select value={selectedDay} disabled={disabled} onChange={event => {
+        const next = maps.filter(map => (map.event_day ?? '') === event.currentTarget.value);
+        const sameHall = next.find(map => map.hall?.id === selected.hall?.id);
+        const sameVenue = next.find(map => map.hall?.venue?.id === selected.hall?.venue?.id);
+        const map = sameHall ?? sameVenue ?? next[0];
+        if (map) onChange(map.id);
+      }}>
+        {days.map(day => <option key={day} value={day}>{dateLabel(day)}</option>)}
+      </select>
+    </label> : selectedDay && <div><span>活动日期</span><strong>{dateLabel(selectedDay)}</strong></div>}
     {venues.length > 1 ? <label>会场
       <select value={venue.id} title={venueName(venue)} disabled={disabled} onChange={event => {
         const next = venues.find(group => group.id === event.currentTarget.value);

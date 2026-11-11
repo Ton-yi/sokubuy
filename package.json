@@ -1,6 +1,6 @@
 {
   "name": "stallrun",
-  "version": "0.1.33",
+  "version": "0.1.34",
   "private": true,
   "type": "module",
   "engines": {
@@ -26,7 +26,8 @@
     "test:map-presets": "node scripts/check-map-draw-presets.mjs",
     "test:team-maps": "node scripts/check-team-map-assets.mjs",
     "test:access": "node scripts/check-access-passphrases.mjs",
-    "test:field": "node scripts/check-field-operations.mjs && node scripts/check-field-presence.mjs && node scripts/check-field-chat.mjs && node scripts/check-field-deferrals.mjs && node scripts/check-field-notifications.mjs"
+    "test:field": "node scripts/check-field-operations.mjs && node scripts/check-field-presence.mjs && node scripts/check-field-chat.mjs && node scripts/check-field-deferrals.mjs && node scripts/check-field-notifications.mjs && npm run test:field:integration",
+    "test:field:integration": "node scripts/check-field-integration.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",

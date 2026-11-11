@@ -8,6 +8,7 @@ import { mapRequestBearer } from './map-request-auth.ts';
 export type EventMapRow = {
   id: string;
   name: string;
+  event_day?: string | null;
   hall: { id: string; name: string; venue: { id: string; name: string } | null } | null;
   template: { version: number } | null;
 };
@@ -18,6 +19,7 @@ export type EventMapLocation = { teamId: string; eventId: string; mapId: string;
 type Background = MapTemplateBackground & { path?: string };
 type PublishMapInput = Omit<EventMapLocation, 'mapId'> & {
   operationId: string;
+  eventDay?: string | null;
   location: { venueId: string; hallId: string; hallName: string };
   file: MapTemplateFile;
   image?: TemplateImage;
@@ -50,10 +52,17 @@ export function eventFieldHash({ teamId, eventId, mapId, taskId, view }: EventMa
 }
 
 const mapReadErrors = ['地图暂时无法读取。', '地图清单有变化，请重新读取。'] as const;
+const tokyoDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.format(new Date())) {
+  const days = [...new Set(maps.flatMap(map => map.event_day ? [map.event_day] : []))].sort();
+  const day = days.find(date => date >= today) ?? days.at(-1);
+  return maps.find(map => map.event_day === day) ?? maps[0];
+}
 
 export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal): Promise<EventMapRow[]> {
   return readCloudRows((from, to) => client.from('event_maps')
-    .select('id,name,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
+    .select('id,name,event_day,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
     .eq('team_id', teamId).eq('event_id', eventId)
     .order('name').order('id').range(from, to).abortSignal(signal)
     .overrideTypes<EventMapRow[], { merge: false }>(), ...mapReadErrors);
@@ -99,8 +108,9 @@ export async function publishEventMap(client: SupabaseClient, input: PublishMapI
     background = { ...background, path };
   }
   await checkOwner();
-  const request = client.rpc('publish_event_map', {
+  const request = client.rpc(input.eventDay === undefined ? 'publish_event_map' : 'publish_event_map_for_day', {
     p_team_id: teamId, p_event_id: eventId, p_operation_id: operationId,
+    ...(input.eventDay === undefined ? {} : { p_event_day: input.eventDay }),
     p_venue_id: location.venueId, p_hall_id: location.hallId, p_hall_name: location.hallName,
     p_name: file.name, p_cells: file.cells, p_rules: file.numbering, p_background: background ?? {}, p_groups: file.groups ?? [],
   });
@@ -108,7 +118,7 @@ export async function publishEventMap(client: SupabaseClient, input: PublishMapI
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await checkOwner();
   if (error?.code === '42501') throw new Error('当前账号无权发布这场活动的地图。');
-  if (error?.code === '23505') throw new Error('这个展厅已有本场活动的已发布地图。请在「活动地图」里查看。');
+  if (error?.code === '23505') throw new Error('这个展厅在所选日期已有已发布地图。请在「活动地图」里查看。');
   if (error?.code === '23503') throw new Error('云端会场或底图暂不可用，请核对所选会场后重试。');
   if (error?.code === '22023') throw new Error('地图内容不符合发布要求。请核对展厅、摊位和底图后重新保存。');
   if (error || !data || typeof data.id !== 'string' || typeof data.hall_id !== 'string' ||

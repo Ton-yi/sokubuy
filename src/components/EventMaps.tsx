@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MapPin, RefreshCw, Smartphone } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint } from '../domain/booths.ts';
-import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import { defaultEventMap, loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import EventMapSelector from './EventMapSelector.tsx';
 import './event-maps.css';
 
@@ -77,7 +77,7 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
     return () => request.abort();
   }, [client, teamId, eventId, refresh, publishedMapId]);
 
-  const selected = maps.status === 'ready' ? maps.rows.find(map => map.id === selectedId) ?? maps.rows[0] : undefined;
+  const selected = maps.status === 'ready' ? maps.rows.find(map => map.id === selectedId) ?? defaultEventMap(maps.rows) : undefined;
   return <section className="panel event-maps" aria-label="活动地图">
     <div className="environment-section-title">
       <div><span className="eyebrow">03 / MAPS</span><h2><MapPin size={18} />活动地图</h2></div>

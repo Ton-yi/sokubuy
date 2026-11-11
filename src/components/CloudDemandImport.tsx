@@ -30,12 +30,12 @@ const taskStatuses = { assigned: '已分配', en_route: '前往中', queuing: '�
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 const locationSort = new Intl.Collator('ja-JP', { numeric: true });
 const budget = (amount: number | null) => amount === null ? '未设上限' : yen.format(amount);
-const locationLabel = ({ venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
-  [venueName, hallName, boothCode].filter(Boolean).join(' · ');
+const locationLabel = ({ eventDay, venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
+  [eventDay, venueName, hallName, boothCode].filter(Boolean).join(' · ');
 const errorMessage = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
 
 function mapLabel(map: EventMapRow) {
-  return [map.hall?.venue?.name, map.hall?.name ?? map.name].filter(Boolean).join(' · ');
+  return [map.event_day, map.hall?.venue?.name, map.hall?.name ?? map.name].filter(Boolean).join(' · ');
 }
 
 function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { onChoose: (booth: CloudDemandMatch) => void }) {
@@ -79,7 +79,7 @@ function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { on
     }}>重新读取</button></p>}
     {!maps && !error && <p role="status">正在读取已发布地图…</p>}
     {maps?.length === 0 && <p>请先发布这场活动的展厅地图。</p>}
-    {!!maps?.length && <label htmlFor={id + '-map'}>会场和展厅
+    {!!maps?.length && <label htmlFor={id + '-map'}>日期、会场和展厅
       <select id={id + '-map'} value={selectedMap} onChange={event => {
         setSelectedMap(event.currentTarget.value); setBooths(undefined); setSelectedBooth(''); setQuery(''); setError('');
       }}>
@@ -102,7 +102,7 @@ function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { on
       </label>
       <button type="button" className="secondary" disabled={!map || !booth} onClick={() => {
         if (map && booth) onChoose({
-          eventBoothId: booth.id, venueName: map.hall?.venue?.name ?? '', hallName: map.hall?.name ?? map.name, boothCode: booth.code,
+          eventBoothId: booth.id, eventDay: map.event_day, venueName: map.hall?.venue?.name ?? '', hallName: map.hall?.name ?? map.name, boothCode: booth.code,
         });
       }}>使用此摊位</button>
     </>}
@@ -132,7 +132,7 @@ function ImageLinks({ images, label }: { images?: CloudDemandImage[]; label: str
 export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }) {
   const [mapId, setMapId] = useState('');
   const id = useId();
-  const halls = useMemo(() => new Map(rows.map(row => [row.eventMapId, [row.venueName, row.hallName].filter(Boolean).join(' · ')])), [rows]);
+  const halls = useMemo(() => new Map(rows.map(row => [row.eventMapId, [row.eventDay, row.venueName, row.hallName].filter(Boolean).join(' · ')])), [rows]);
   const orderedHalls = [...halls].sort((left, right) => locationSort.compare(left[1], right[1]));
   const currentHall = halls.has(mapId) ? mapId : '';
   const selectedRows = currentHall ? rows.filter(row => row.eventMapId === currentHall) : rows;

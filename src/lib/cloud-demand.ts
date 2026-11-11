@@ -4,6 +4,7 @@ import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
 export type { CloudDemandImage } from './cloud-demand-file.ts';
 export type CloudDemandMatch = {
   eventBoothId: string;
+  eventDay?: string | null;
   venueName: string;
   hallName: string;
   boothCode: string;

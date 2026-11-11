@@ -9,7 +9,7 @@ const event = '60000000-0000-4000-8000-000000000003';
 const operation = '60000000-0000-4000-8000-000000000004';
 const other = '70000000-0000-4000-8000-000000000001';
 const passphrase = '東京の夏に集まる仲間たち2026';
-const settings = { teamId: team, eventId: event, enabled: true, revision: 2, privacy: 'high' };
+const settings = { teamId: team, eventId: event, enabled: true, revision: 2, joinRole: 'member' as const, passphrase: null };
 const teamRow = { id: team, name: 'Tokyo チーム', role: 'owner', isMine: true, canManage: true, membershipKind: 'member' };
 const eventRow = { id: event, teamId: team, name: '即売会', teamName: teamRow.name, role: 'runner', teamRole: 'member',
   status: 'draft', startsAt: null, isMine: false, canManage: false, isGuest: true, membershipKind: 'event_guest', privacy: 'high', canViewMemberProfiles: false };
@@ -23,7 +23,7 @@ function fixture(reply?: (name: string, args: Params) => { data: unknown; error:
     rpc(name: string, args: Params) { const call = { name, args: structuredClone(args), headers: {} as Record<string, string> }; calls.push(call); const request = {
       setHeader(key: string, value: string) { call.headers[key.toLowerCase()] = value; return request; }, abortSignal() { return request; },
       async then(resolve: (value: unknown) => unknown, reject: (cause: unknown) => unknown) {
-        try { await state.beforeResponse?.(); return resolve(reply?.(name, call.args) ?? { data: name === 'list_my_access_spaces' ? { teams: [teamRow], events: [eventRow] } : name === 'join_by_passphrase' ? joined : name === 'save_access_settings' ? { ...settings, teamId: args.p_team_id, eventId: args.p_event_id, enabled: args.p_enabled, privacy: args.p_privacy, revision: Number(args.p_expected_revision) + 1 } : settings, error: null }); }
+        try { await state.beforeResponse?.(); return resolve(reply?.(name, call.args) ?? { data: name === 'list_my_access_spaces' ? { teams: [teamRow], events: [eventRow] } : name === 'join_by_passphrase' ? joined : name === 'save_access_role_settings' ? { ...settings, teamId: args.p_team_id, eventId: args.p_event_id, enabled: args.p_enabled, joinRole: args.p_join_role, passphrase: args.p_passphrase, revision: Number(args.p_expected_revision) + 1 } : settings, error: null }); }
         catch (cause) { return reject(cause); }
       },
     }; return request; },
@@ -47,7 +47,7 @@ test('the minimum is six normalized UTF-8 bytes rather than six characters', () 
 });
 test('in-memory settings drafts stay within their original team, event and account and retain the CAS revision', () => {
   const cache = createAccessSettingsDraftCache();
-  const draft: AccessSettingsDraft = { settings: { ...settings, privacy: 'high' }, enabled: false, privacy: 'low', passphrase: 'retained-input', attempt: { key: 'unknown-request', id: operation } };
+  const draft: AccessSettingsDraft = { settings, enabled: false, joinRole: 'guest', passphrase: 'retained-input', attempt: { key: 'unknown-request', id: operation } };
   cache.write(user, draft);
   const read = cache.read(user, team, event)!;
   assert.deepEqual(read, draft); assert.equal(cache.hasDrafts(user), true);
@@ -56,7 +56,7 @@ test('in-memory settings drafts stay within their original team, event and accou
   read.passphrase = 'modified-copy'; read.settings.revision = 999;
   assert.equal(cache.read(user, team, event)?.passphrase, 'retained-input');
   assert.equal(cache.read(user, team, event)?.settings.revision, 2);
-  cache.write(user, { ...draft, settings: { ...draft.settings, eventId: null, privacy: null }, passphrase: 'team-input' });
+  cache.write(user, { ...draft, settings: { ...draft.settings, eventId: null }, passphrase: 'team-input' });
   cache.remove(user, team, event);
   assert.equal(cache.read(user, team, event), undefined); assert.equal(cache.read(user, team, null)?.passphrase, 'team-input');
   assert.equal(cache.hasDrafts(other), false);
@@ -79,24 +79,24 @@ test('personal list decoding rejects malformed or inconsistent guest authorizati
     { teams: [], events: [{ ...eventRow, teamId: 'bad' }] }, { teams: [], events: [{ ...eventRow, status: 'unknown' }] },
   ]) { const { client } = fixture(() => ({ data, error: null })); await assert.rejects(loadMyAccessSpaces(client, user)); }
 });
-test('settings commands pin exact scope, revision and operation ID and never return the stored phrase', async () => {
+test('settings commands pin exact scope, role, revision and operation ID and decode the normalized revealed phrase', async () => {
   const { client, calls } = fixture();
   assert.deepEqual(await loadAccessSettings(client, user, team, event), settings);
   const result = await saveAccessSettings(client, user, { teamId: team, eventId: event, expectedRevision: 2, enabled: true,
-    privacy: 'low', passphrase: `  ${passphrase}  `, operationId: operation });
-  assert.equal(result.revision, 3); assert.equal(result.privacy, 'low'); assert.equal('passphrase' in result, false);
+    joinRole: 'guest', passphrase: `  ${passphrase}  `, operationId: operation });
+  assert.equal(result.revision, 3); assert.equal(result.joinRole, 'guest'); assert.equal(result.passphrase, passphrase);
   assert.deepEqual(calls[1].args, { p_team_id: team, p_event_id: event, p_expected_revision: 2, p_enabled: true,
-    p_passphrase: passphrase, p_privacy: 'low', p_operation_id: operation });
+    p_passphrase: passphrase, p_join_role: 'guest', p_operation_id: operation });
 });
 test('settings can retain an existing secret or disable joining without exposing a placeholder as a secret', async () => {
   const { client, calls } = fixture();
-  await saveAccessSettings(client, user, { teamId: team, eventId: null, expectedRevision: 0, enabled: false, privacy: null, passphrase: null, operationId: operation });
+  await saveAccessSettings(client, user, { teamId: team, eventId: null, expectedRevision: 0, enabled: false, joinRole: 'member', passphrase: null, operationId: operation });
   assert.equal(calls[0].args.p_passphrase, null); assert.equal(calls[0].args.p_event_id, null);
-  await saveAccessSettings(client, user, { teamId: team, eventId: event, expectedRevision: 2, enabled: true, privacy: 'high', passphrase: null, operationId: operation });
+  await saveAccessSettings(client, user, { teamId: team, eventId: event, expectedRevision: 2, enabled: true, joinRole: 'member', passphrase: null, operationId: operation });
   assert.equal(calls[1].args.p_passphrase, null);
 });
 test('settings reject stale or cross-scope responses and surface conflicts without server detail', async () => {
-  const input = { teamId: team, eventId: event, expectedRevision: 2, enabled: true, privacy: 'high' as const, passphrase: null, operationId: operation };
+  const input = { teamId: team, eventId: event, expectedRevision: 2, enabled: true, joinRole: 'member' as const, passphrase: null, operationId: operation };
   for (const row of [{ ...settings, teamId: other, revision: 3 }, { ...settings, eventId: other, revision: 3 }, { ...settings, revision: 2 }]) {
     const { client } = fixture(() => ({ data: row, error: null })); await assert.rejects(saveAccessSettings(client, user, input));
   }
