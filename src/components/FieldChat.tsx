@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ImagePlus, Link2, Send, TriangleAlert, X } from 'lucide-react';
+import { AtSign, ImagePlus, Link2, Send, Settings, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
@@ -31,6 +31,30 @@ export type FieldChatProps = FieldChatScope & {
 
 const clock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
+
+function ChatDialog({ open, title, blocked = false, onClose, children }: {
+  open: boolean; title: string; blocked?: boolean; onClose: () => void; children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!open || !element) return;
+    const previous = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      if (previous instanceof HTMLElement && previous.isConnected && previous.getClientRects().length) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
+  if (!open) return null;
+  return <dialog className="field-chat-dialog" ref={dialog} aria-label={title} onCancel={event => {
+    event.preventDefault();
+    if (!blocked) onClose();
+  }}>
+    <header><h2>{title}</h2><button type="button" className="field-icon-button" aria-label={`关闭${title}`} disabled={blocked} onClick={onClose}><X size={20} /></button></header>
+    {children}
+  </dialog>;
+}
 
 function ChatImage({ client, scope, path, number }: {
   client: SupabaseClient; scope: FieldChatScope; path: string; number: number;
@@ -76,7 +100,7 @@ function ChatImage({ client, scope, path, number }: {
     }}>
       {url ? <img src={url} alt={`聊天图片 ${number}`} /> : failed ? '重试图片' : load ? '正在读取图片…' : '查看图片'}
     </button>
-    {enlarged && url && <dialog className="field-chat-lightbox" ref={dialog} onClose={() => { setEnlarged(false); target.current?.focus(); }} aria-label="聊天图片">
+    {enlarged && url && <dialog className="field-chat-lightbox" ref={dialog} onClose={() => { setEnlarged(false); target.current?.focus({ preventScroll: true }); }} aria-label="聊天图片">
       <button type="button" className="field-icon-button" aria-label="关闭图片" onClick={() => dialog.current?.close()}><X size={20} /></button>
       <img src={url} alt={`聊天图片 ${number}`} />
     </dialog>}
@@ -107,6 +131,7 @@ function RoomSelection(props: ChatDayProps) {
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [managerPanel, setManagerPanel] = useState<'venue' | 'main' | 'edit'>();
+  const [managerOpen, setManagerOpen] = useState(false);
   const [editorBusy, setEditorBusy] = useState(false);
   const [grants, setGrants] = useState<FieldChatMainGrant[]>();
   const controller = useRef<AbortController>(null);
@@ -130,6 +155,9 @@ function RoomSelection(props: ChatDayProps) {
     notified.current.add(message.id);
     if (!historical) mentionHandler.current?.(message);
   }, []);
+  useEffect(() => {
+    if (!active || !catalog?.canManage) { setManagerOpen(false); setManagerPanel(undefined); }
+  }, [active, catalog?.canManage]);
 
   useEffect(() => {
     if (!requestedRoomId) {
@@ -137,6 +165,8 @@ function RoomSelection(props: ChatDayProps) {
     } else if (catalog?.rooms.some(item => item.id === requestedRoomId) && handledRequest.current !== requestedRoomId) {
       handledRequest.current = requestedRoomId;
       setRoomId(requestedRoomId);
+      setManagerOpen(false);
+      setManagerPanel(undefined);
       onRequestedRoomConsumed?.();
     }
   }, [catalog, requestedRoomId, onRequestedRoomConsumed]);
@@ -257,10 +287,15 @@ function RoomSelection(props: ChatDayProps) {
   const roomControls = <div className="field-chat-room-controls">
     <select aria-label="聊天室" value={room?.id ?? ''} disabled={sending || managementBlocked} onChange={event => {
       setRoomId(event.target.value);
-      if (managerPanel === 'edit') setManagerPanel(undefined);
+      setManagerPanel(undefined);
+      setManagerOpen(false);
     }}>
       {catalog?.rooms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
     </select>
+    {catalog?.canManage && <button type="button" className="field-icon-button" aria-label="聊天室管理" aria-haspopup="dialog"
+      onClick={() => setManagerOpen(true)}><Settings size={18} /></button>}
+    <ChatDialog open={active && Boolean(catalog?.canManage) && managerOpen} title="聊天室管理" blocked={managementBlocked}
+      onClose={() => { setManagerOpen(false); setManagerPanel(undefined); }}>
     {catalog?.canManage && <div className="field-chat-room-actions">
       {editRoom && <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'edit'}
         onClick={() => openPanel('edit')}>{editRoom.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室'}</button>}
@@ -319,6 +354,7 @@ function RoomSelection(props: ChatDayProps) {
         });
       }}>刷新聊天室</button>
     </>}
+    </ChatDialog>
   </div>;
 
   if (!room) return <section className="field-chat" hidden={!active} aria-label="活动聊天">
@@ -336,12 +372,14 @@ function ChatRoom({
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
   const [status, setStatus] = useState<'loading' | 'connected' | 'refreshing' | 'offline' | 'denied'>('loading');
   const [error, setError] = useState('');
+  const [errorOpen, setErrorOpen] = useState(false);
   const [older, setOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [body, setBody] = useState('');
   const [task, setTask] = useState<SharedTask | null>(null);
   const [kind, setKind] = useState<FieldChatMessage['kind']>('message');
   const [files, setFiles] = useState<File[]>([]);
+  const hasAttachments = kind === 'rescue' || Boolean(task) || files.length > 0 || Boolean(error);
   const [selected, setSelected] = useState<Mention[]>([]);
   const [mentions, setMentions] = useState<FieldChatMember[]>([]);
   const [halls, setHalls] = useState<FieldChatHall[]>([]);
@@ -495,6 +533,10 @@ function ChatRoom({
     onSharedDraftConsumed?.();
   }, [sharedDraft, pending, onSharedDraftConsumed]);
 
+  useEffect(() => {
+    if (!active || !error) setErrorOpen(false);
+  }, [active, error]);
+
   useLayoutEffect(() => {
     const log = transcript.current;
     if (!active || !log) return;
@@ -504,7 +546,17 @@ function ChatRoom({
     } else if (followEnd.current && !touchingTranscript.current) {
       log.scrollTop = log.scrollHeight;
     }
-  }, [messages, active]);
+  }, [messages, active, hasAttachments]);
+
+  useLayoutEffect(() => {
+    const log = transcript.current;
+    if (!active || !log || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (log.clientHeight > 0 && followEnd.current && !touchingTranscript.current && restoreScroll.current === null) log.scrollTop = log.scrollHeight;
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [active]);
 
   useEffect(() => {
     if (sending || !pending || !messages.some(message => message.id === pending.operationId && message.authorId === userId)) return;
@@ -563,7 +615,7 @@ function ChatRoom({
     setBody(next);
     const cursor = position + addition.length;
     findMention(next, cursor);
-    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(cursor, cursor); });
+    requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
   function insertMention(value: Mention) {
     if (!query) return;
@@ -572,7 +624,7 @@ function ChatRoom({
     setSelected(current => [...current.filter(item => item.id !== value.id || item.kind !== value.kind), value]);
     const cursor = query.start + inserted.length;
     setQuery(undefined);
-    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(cursor, cursor); });
+    requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
   function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
     const next = [...files, ...Array.from(event.target.files ?? [])];
@@ -667,13 +719,15 @@ function ChatRoom({
   const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
 
   return <section className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe>
+    <div className="field-chat-toolbar">
+    {roomControls}
     <header className="field-chat-heading">
       <h2>活动聊天</h2>
       <span role="status">{status === 'loading' ? '正在读取…' : status === 'connected' ? '已连接' :
         status === 'refreshing' ? '定时同步' : status === 'denied' ? '无法访问' : '等待重新连接'}</span>
       {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
     </header>
-    {roomControls}
+    </div>
     <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off"
       onTouchStart={() => { touchingTranscript.current = true; }}
       onTouchEnd={event => {
@@ -685,7 +739,10 @@ function ChatRoom({
         followEnd.current = fieldChatAtEnd(event.currentTarget);
       }}
       onWheel={event => { if (event.deltaY < 0) followEnd.current = false; }}
-      onScroll={event => { followEnd.current = fieldChatAtEnd(event.currentTarget); }}>
+      onScroll={event => {
+        // Hidden tabs report zero-sized logs; that is not a return to the end.
+        if (active && event.currentTarget.clientHeight > 0) followEnd.current = fieldChatAtEnd(event.currentTarget);
+      }}>
       {older && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
       {!messages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
@@ -707,6 +764,8 @@ function ChatRoom({
       </article>)}
     </div>
     {canCompose && <form className="field-chat-compose" onSubmit={submit}>
+      {hasAttachments && <div className="field-chat-attachments" aria-label="消息附件与提示">
+      {error && <button type="button" className="field-chat-compose-error" title={error} onClick={() => setErrorOpen(true)}><TriangleAlert size={16} /><span role="alert">{error}</span></button>}
       {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />救援请求 · @全体成员
         <button type="button" className="field-icon-button" aria-label="切换为普通消息" disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
       </div>}
@@ -714,6 +773,7 @@ function ChatRoom({
       {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
         <button type="button" className="field-icon-button" aria-label={`移除图片 ${index + 1}`} disabled={editorDisabled} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={16} /></button>
       </div>)}
+      </div>}
       {query && !editorDisabled && <div className="field-chat-mentions" aria-label="选择提及对象">
         {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertMention(item)}>
           <span>@{item.label}</span>{item.kind === 'hall' && <small>展厅 · {item.venueName}</small>}
@@ -721,7 +781,7 @@ function ChatRoom({
         {!matching.length && <p>没有匹配的成员或展厅。</p>}
         {mentionError && <button type="button" onClick={refreshMentionOptions}>{mentionError} 重试</button>}
       </div>}
-      <textarea ref={input} value={body} onChange={editBody} rows={2} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
+      <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
         disabled={editorDisabled} enterKeyHint="send" onKeyDown={composeKey}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
           composing.current = false;
@@ -733,7 +793,7 @@ function ChatRoom({
         <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
         <button type="submit" className="field-chat-send" disabled={!canSend || sending}><Send size={17} />{sending ? '发送中…' : pending ? '重试发送' : '发送'}</button>
       </div>
-      {error && <p className="field-error" role="alert">{error}</p>}
     </form>}
+    <ChatDialog open={active && Boolean(error) && errorOpen} title="发送提示" onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>
   </section>;
 }

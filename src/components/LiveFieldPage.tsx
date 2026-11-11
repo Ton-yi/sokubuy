@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowLeft, Camera, Check, ChevronDown, ClipboardList, History, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Minus, Pencil, Plus, Settings, Share2 } from 'lucide-react';
@@ -60,7 +60,7 @@ type Sheet = TaskSheet
   | { kind: 'image'; id: string; image: 'booth' | 'demand' | 'actual' }
   | SettlementSheet
   | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | SettlementSheet }
-  | { kind: 'settings' | 'event' | 'add' | 'log' };
+  | { kind: 'settings' | 'event' | 'add' | 'log' | 'status' };
 type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 type Notice = { body: string; signingTask?: string };
 type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
@@ -195,6 +195,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const opener = useRef<HTMLElement | SVGElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const mainViewport = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (tab === 'chat' && mainViewport.current) mainViewport.current.scrollTop = 0;
+  }, [tab]);
   const mapViewport = useRef<HTMLDivElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
@@ -770,19 +773,29 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     </section>
   </main>;
 
-  return <div className="field-page live-field-page" ref={root}
+  const pageFeedback = <>
+    {!online && <p className="field-notice" role="status">网络已断开。可继续录入已读取任务的购买结果，保存后等待联网同步。</p>}
+    {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
+    {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
+  </>;
+  const pageStatus = readError || writeError || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : pendingPhoto ? '照片等待重新上传' : '');
+  const topbar = <header className="field-topbar" onFocusCapture={() => setChromeHidden(false)}>
+    <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
+    <div><button type="button" className="live-field-event-heading" title={activity?.eventName} onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
+      <strong>{activity?.eventName ?? '活动现场'}</strong>
+      {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}<ChevronDown size={15} />
+    </button></div>
+    <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
+  </header>;
+
+  return <div className="field-page live-field-page" ref={root} data-panel={tab}
+    data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
-    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={chromeHidden}>
-      <header className="field-topbar" onFocusCapture={() => setChromeHidden(false)}>
-        <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
-        <div><button type="button" className="live-field-event-heading" title={activity?.eventName} onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
-          <strong>{activity?.eventName ?? '活动现场'}</strong>
-          {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}<ChevronDown size={15} />
-        </button></div>
-        <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
-      </header>
-      <main className="field-main" ref={mainViewport}
+    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={tab === 'tasks' || tab === 'chat' ? false : chromeHidden}>
+      {tab !== 'tasks' && topbar}
+      <main className="field-main" ref={mainViewport} data-panel={tab}
         onTouchStartCapture={event => {
+          if (tab === 'tasks' || tab === 'chat') { chromeTouch.current = undefined; return; }
           const touch = event.touches[0];
           chromeTouch.current = event.touches.length === 1 && !chromeSwipeExcluded(event.target) && !document.activeElement?.matches(fieldEditableTarget)
             ? { id: touch.identifier, swipe: startFieldChromeSwipe(touch.clientX, touch.clientY) } : undefined;
@@ -794,16 +807,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           if (next !== undefined) setChromeHidden(next);
         }} onTouchEndCapture={() => { chromeTouch.current = undefined; }} onTouchCancelCapture={() => { chromeTouch.current = undefined; }}
         onWheelCapture={event => {
+          if (tab === 'tasks' || tab === 'chat') return;
           if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || chromeSwipeExcluded(event.target) || document.activeElement?.matches(fieldEditableTarget)) return;
           const wheel = chromeWheel.current;
           const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientHeight : 1);
           const next = moveFieldChromeWheel(wheel, delta, event.timeStamp);
           if (next !== undefined) setChromeHidden(next);
         }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
-        {!online && <p className="field-notice" role="status">网络已断开。可继续录入已读取任务的购买结果，保存后等待联网同步。</p>}
-        {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
-        {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
-        {!sheet && errors}{!sheet && capture}
+        {tab === 'tasks' && topbar}
+        {tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
+          onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
+          : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>}
         <section hidden={tab !== 'map'} aria-label="活动地图">
           {dayWithoutMap ? <p className="field-notice">这一天暂无可显示的地图。可从「待办」查看任务。</p> : <>
           {maps.length > 1 && <div className="field-map-picker"><EventMapSelector maps={maps} selectedMapId={mapId} eventDays={eventDays} disabled={busy}
@@ -908,7 +922,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </button>;
           })}
         </section>
-        <section hidden={tab !== 'chat'} aria-label="活动聊天">
+        <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
             eventDay={chatDay} requestedRoomId={reminderRoom ?? location.chatRoomId}
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}
@@ -965,10 +979,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
     {sheet && <FieldSheet title={sheet.kind === 'task' ? task ? task.boothCode + ' · ' + task.itemName : '任务详情'
       : sheet.kind === 'booth' ? sheet.code : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
-        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? '任务图片' : sheet.kind === 'log' ? '操作记录'
+        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? '任务图片' : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态'
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : '编辑摊位与需求' : '购买结算'} close={closeSheet} restoreTo={opener.current} label="现场操作"
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy}>
       {errors}{capture}
+      {sheet.kind === 'status' && pageFeedback}
       {sheet.kind === 'settings' && <div className="live-field-form"><FieldPushSettings client={client} userId={userId} />
         <FieldPreferences value={preferences} onChange={setPreferences} /></div>}
       {sheet.kind === 'event' && <div className="live-field-form">
