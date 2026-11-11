@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { ChevronDown, Cloud, LogOut, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { ChevronDown, ClipboardList, Cloud, LogOut, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type WorkspaceInput as SetupInput, type WorkspaceAttempt as SetupAttempt } from '../lib/workspace-attempt.ts';
@@ -26,6 +26,8 @@ import { createAccessSettingsDraftCache } from '../lib/access-passphrases.ts';
 import { EventDayAccessDenied, loadMyEventDayScope } from '../lib/event-day-access.ts';
 import './environment-page.css';
 
+const TaskManagementPage = lazy(() => import('./TaskManagementPage.tsx'));
+
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
 const emptySetupInput: SetupInput = { teamName: '', eventName: '', displayName: '', eventDays: [''] };
 function sameSetupInput(first: SetupInput, second: SetupInput): boolean {
@@ -50,7 +52,8 @@ function clearAuthReturn() {
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
-export default function EnvironmentPage({ client: providedClient, renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace, onMapWorkspaceChange, managementOnly = false }: {
+export default function EnvironmentPage({ client: providedClient, renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
+  onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false }: {
   client?: SupabaseClient;
   renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void;
   onEventField: (location: EventMapLocation) => void;
@@ -58,6 +61,9 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   mapWorkspace: boolean;
   managementOnly?: boolean;
   onMapWorkspaceChange: (open: boolean) => void;
+  taskManagement?: { teamId: string; eventId: string };
+  onTaskManagement: (location: { teamId: string; eventId: string }) => void;
+  onCloseTaskManagement: () => void;
 }) {
   const [authReturn] = useState(readAuthReturn);
   const pendingAuthReturn = useRef(authReturn.present);
@@ -707,6 +713,28 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo} />;
   }
 
+  if (taskManagement) {
+    const team = teams.find(candidate => candidate.id === taskManagement.teamId);
+    const activity = events.find(candidate => candidate.id === taskManagement.eventId && candidate.team_id === taskManagement.teamId);
+    const allowed = team && activity && (team.role === 'owner' || team.role === 'admin' || activity.role === 'lead');
+    if (client && user && !loading && !readError && allowed) {
+      return <Suspense fallback={<p className="main-content" role="status">正在打开任务管理…</p>}>
+        <TaskManagementPage key={`${user.id}:${team.id}:${activity.id}`} client={client} userId={user.id}
+          teamId={team.id} eventId={activity.id} eventName={activity.name} onBack={() => {
+            chooseWorkspace({ teamId: team.id, eventId: activity.id });
+            onCloseTaskManagement();
+          }} />
+      </Suspense>;
+    }
+    return renderWorkspace(<section className="panel">
+      <h1>任务管理</h1>
+      {loading ? <p role="status">正在确认活动权限…</p>
+        : <p role="alert">{readError || '当前账号无法管理这场活动。'}</p>}
+      {readError && <button type="button" className="secondary" onClick={() => setReload(value => value + 1)}>重试</button>}
+      <button type="button" className="text-button" onClick={onCloseTaskManagement}>返回活动工作区</button>
+    </section>);
+  }
+
   return renderWorkspace(<div className={`environment-page${managementOnly ? ' environment-page--management' : ''}`}>
     {mapWorkspace && !loading && !selectedTeam && <p className="environment-message" role="status">
       请选择一个团队后进入地图编辑器。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回地图与模板</button>
@@ -783,7 +811,12 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
               <p>{selectedTeam.name} · {selectedTeam.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[selectedTeam.role]}{selectedEvent && selectedTeam.membershipKind === 'event_guest' && selectedEvent.role ? ` · ${eventRoleLabels[selectedEvent.role]}` : ''}</p>
-              {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>在下方选举办日，查看当天地图和购买清单。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
+              {selectedEvent ? <>
+                <span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span>
+                <p>在下方选举办日，查看当天地图和购买清单。</p>
+                {(canCreateEvent || selectedEvent.role === 'lead') && <button type="button" className="secondary" disabled={busy}
+                  onClick={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}><ClipboardList size={16} />任务管理</button>}
+              </> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
             </div>}
             {selectedTeam && !selectedEvents.length && <p className="environment-local-note">此团队当前没有可访问的活动。</p>}
             {canCreateEvent && <button className="secondary environment-add-event" disabled={busy || Boolean(pendingEvent)} aria-expanded={eventOpen} aria-controls="team-event-form" onClick={() => { setEventOpen(value => !value); setEventError(''); }}><Plus size={15} />在这个团队新建活动<ChevronDown size={14} /></button>}

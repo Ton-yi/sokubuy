@@ -322,7 +322,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     },
     onRejected() { void refresh(); },
   });
-  const canSavePurchase = (state?: FieldTaskState) => Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && state);
+  const canSavePurchase = (state?: FieldTaskState) => Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && state && !state.settlementFrozen);
 
   useEffect(() => {
     mounted.current = true;
@@ -719,6 +719,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
   });
   const progress = data?.snapshot;
+  const selectedDayFrozen = progress?.frozenDays?.includes(selectedDay);
   const dayProgress = selectedDay && progress ? dayRows.reduce((total, row) => {
     const purchase = states.get(row.taskId)?.purchase;
     if (!purchase) total.remainingCount++;
@@ -730,7 +731,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const canManageEvent = progress?.canManageEvent || progress?.canFinalize;
   const activeNav = preferences.nav.filter(item => item.visible);
   const editable = canWrite && Boolean(taskState);
-  const purchaseEditable = editable || canSavePurchase(taskState);
+  const purchaseEditable = canSavePurchase(taskState);
   const taskRecovery = taskState && purchaseQueue.tasks.get(taskState.taskId);
   const recoveredDraft = taskRecovery?.pending?.draft ?? taskRecovery?.draft;
   const purchaseSyncing = taskState?.taskId === purchaseQueue.syncingTaskId;
@@ -890,7 +891,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           {commentSearchError}
           {selected && <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
             {!inDeferred && eventDays && eventDays.length > 1 && <button type="button" className="secondary"
-              disabled={busy || !canWrite || !selected.size || [...selected].some(id => !dayRows.some(row => row.taskId === id))}
+              disabled={busy || !canWrite || !selected.size || [...selected].some(id => states.get(id)?.settlementFrozen
+                || states.get(id)?.settlementLocationLocked || !dayRows.some(row => row.taskId === id))}
               onClick={event => openSheet({ kind: 'location', ids: [...selected], mode: 'day' }, event.currentTarget)}>批量改日</button>}
             <button type="button" className="text-button" onClick={() => setSelected(null)}>结束多选</button></div>}
           <div className="field-task-list">{sorted.map(card)}</div>
@@ -904,7 +906,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           </section>}
           {!sorted.length && !shownReminders.length && <p className="field-empty" role="status">{!data && !readError ? '正在读取共享任务…'
             : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && taskPurchaseFilter === 'all' ? '没有滞后任务' : '没有符合条件的待办'}</p>}
-          {canWrite && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
+          {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
         </section>
         <section hidden={tab !== 'differences'} className="field-differences" aria-label="购买对照">
@@ -1023,7 +1025,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onTask={id => openTask(id)} />}
       {sheet.kind === 'location' && (locationItems.length === sheet.ids.length && locationRows[0]
         ? <FieldTaskLocationEditor client={client} userId={userId} teamId={teamId} eventId={eventId} items={locationItems}
-          sourceDay={locationRows[0].eventDay ?? null} dates={eventDays ?? []}
+          sourceDay={locationRows[0].eventDay ?? null} dates={eventDays ?? []} lockedDates={progress?.frozenDays}
+          lockLocation={locationItems.some(item => states.get(item.taskId)?.settlementFrozen || states.get(item.taskId)?.settlementLocationLocked)}
           boothCode={sheet.mode === 'day' ? undefined : locationRows[0].boothCode}
           images={sheet.mode === 'task' ? locationRows[0].requestImage : undefined} allowRemove={sheet.mode === 'booth'}
           onCancel={() => setSheet(sheet.back)} onSaved={type => {
@@ -1050,7 +1053,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             openSheet({ kind: 'location', mode: 'task', ids: [task.taskId], back: sheet })}><Pencil size={15} />编辑摊位与需求图</button>}
           {canWrite && <button className="secondary" onClick={() => beginPhoto(task.taskId)}><Camera size={15} />拍照</button>}
         </div>
-        {!purchaseEditable && taskState && <p className="field-notice">{progress?.finalized ? '本场购买已结算' : '当前只能查看此任务'}</p>}
+        {!purchaseEditable && taskState && <p className="field-notice">{taskState.settlementFrozen ? '当天账目已结算。请从对照提出更正。'
+          : progress?.finalized ? '本场购买已结算' : '当前只能查看此任务'}</p>}
         {taskState?.provisional && <p className="field-notice">已暂记{taskState.provisional === 'partial' ? '少货' : '无货'}，仍在待办。</p>}
         {!!taskState?.assigneeIds?.length && <p className="field-fixture-customer">已指派给 {taskState.assigneeIds.map(id =>
           assignmentMembers.find(member => member.id === id)?.name ?? (id === userId ? '我' : '活动成员')).join('、')}</p>}
@@ -1077,7 +1081,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       {sheet.kind === 'booth' && <div className="field-task-list">
         {rowsByBooth.get(sheet.code)?.map(card)}
         {!rowsByBooth.has(sheet.code) && <p className="field-shared-empty">此摊位没有共享需求。</p>}
-        {canWrite && activity && <button className="secondary" onClick={() => {
+        {canWrite && !selectedDayFrozen && activity && <button className="secondary" onClick={() => {
           setActiveBooth({ mapId, code: sheet.code });
           setSheet({ kind: 'add' });
         }}>为此摊位添加临时订单</button>}
@@ -1086,6 +1090,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         busy={busy} onSave={command => void save(command, true)} />}
       {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
         revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
+        scope={sheet.scope} eventDays={eventDays} onRevision={refresh}
         onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id], back: sheet }) : undefined}
         onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids, back: sheet }) : undefined} />}
     </FieldSheet>}

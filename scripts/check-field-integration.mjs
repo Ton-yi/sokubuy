@@ -139,7 +139,22 @@ try {
     await verify(file);
   }
 
-  for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
+  stage = 'formal daily settlement migration';
+  const settlementSources = await Promise.all(['field-formal-settlement.sql', 'field-formal-settlement-transfer.sql',
+    'field-formal-settlement-guards.sql'].map(file => read('database/' + file)));
+  const settlementMigrations = names.filter(name => name.endsWith('_stallrun_formal_daily_settlement.sql'));
+  assert.equal(settlementMigrations.length, 1, 'Expected one formal daily settlement migration.');
+  const settlementMigration = await read('supabase/migrations/' + settlementMigrations[0]);
+  assert.equal(settlementMigration, 'begin;\n\n' + settlementSources.map(sql =>
+    sql.replace(/^begin;\s*\n|\nbegin;\n/, '\n').replace(/\bcommit;\s*$/i, '').trim()).join('\n\n') + '\n\ncommit;\n');
+  await db.exec(settlementMigration);
+  await verify('verify-field-formal-settlement.sql');
+  await verify('verify-field-formal-settlement-transfer.sql');
+  await verify('verify-field-task-assignment.sql');
+  await verify('verify-field-task-comments.sql');
+
+  for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
+    'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

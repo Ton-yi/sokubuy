@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
 
 export type { CloudDemandImage } from './cloud-demand-file.ts';
 export type FieldDemandImage = CloudDemandImage & { path?: string };
@@ -103,14 +104,18 @@ export async function commitCloudDemand(
 }
 
 export async function loadCloudDemandTasks(
-  client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal,
+  client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal, expectedUserId?: string,
 ): Promise<CloudDemandTask[]> {
   const tasks: CloudDemandTask[] = [];
   let after: string | null = null;
   while (true) {
-    const result = await client.rpc('list_demand_tasks', {
+    const bearer = expectedUserId ? await mapRequestBearer(client, expectedUserId, signal) : undefined;
+    const request = client.rpc('list_demand_tasks', {
       p_team_id: teamId, p_event_id: eventId, p_after: after,
     }).abortSignal(signal);
+    if (bearer) request.setHeader('Authorization', bearer);
+    const result = await request;
+    if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
     if (result.error?.code === '42501') throw new Error('当前账号不能读取这场活动的共享待办。');
     if (result.error || !Array.isArray(result.data)) throw new Error('暂时无法读取共享待办，请刷新重试。');
     const rows = result.data as CloudDemandTask[];

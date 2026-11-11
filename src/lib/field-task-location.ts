@@ -57,7 +57,7 @@ export async function saveTaskLocation(scope: FieldTaskLocationScope, command: F
   await mapRequestBearer(scope.client, scope.userId, signal);
   if (error?.code === '42501') throw new Error('当前账号无法编辑这项任务所属的活动日。');
   if (error?.code === '40001') throw new Error('任务刚刚有更新。请关闭编辑，重新打开后核对。');
-  if (error?.code === '23514') throw new Error('这场活动已结算或任务当前无法移动。');
+  if (error?.code === '23514') throw new Error('摊位或目标日期受结算保护。请到「对照」核对。');
   if (error && ['22023', '22P02'].includes(error.code)) throw new Error('请核对摊位号、日期和图片。');
   if (error) throw new Error('任务编辑尚未确认。可重试同一次操作。');
 }

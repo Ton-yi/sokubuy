@@ -8,6 +8,8 @@ type TaskVersion = { taskId: string; version: string };
 export type FieldTaskState = TaskVersion & {
   assignedTo: string | null;
   assigneeIds?: string[];
+  settlementFrozen?: boolean;
+  settlementLocationLocked?: boolean;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | PurchaseResult;
   provisional: ProvisionalResult;
@@ -31,6 +33,7 @@ export type FieldOperationsSnapshot = {
   canFinalize: boolean;
   canManageEvent?: boolean;
   finalized: boolean;
+  frozenDays?: (string | null)[];
   settlementId: string | null;
   remainingCount: number;
   pendingPriceCount: number;

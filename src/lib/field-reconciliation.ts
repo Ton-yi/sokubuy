@@ -40,6 +40,10 @@ export type ReconciliationLine = {
   recorderName: string | null;
   reconciledAt: string | null;
   reviewRevision: string | null;
+  originalActualMinor?: string | null;
+  originalQuantity?: number | null;
+  originalUnitPriceMinor?: number | null;
+  originalResultStatus?: PurchaseResult | null;
   proposal: {
     quantity: number;
     unitPriceMinor: number | null;
@@ -125,23 +129,64 @@ function csvCell(value: string | number | bigint | null) {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
-export function exportReconciliation(report: ReconciliationReport, eventId: string, eventDay: string | null) {
+type FormalCsvVersion = {
+  version: number;
+  createdAt: string;
+  createdByName: string;
+  reason: string | null;
+  adjustments: readonly {
+    taskId: string;
+    kind: 'correction' | 'transfer_out' | 'transfer_in';
+    previousActualMinor: string;
+    nextActualMinor: string;
+    deltaMinor: string;
+    previousBoothCode?: string | null;
+    nextBoothCode?: string | null;
+    sourceDay?: string | null;
+    targetDay?: string | null;
+    transferId?: string;
+  }[];
+};
+
+export function exportReconciliation(report: ReconciliationReport, eventId: string, eventDay: string | null, formal?: FormalCsvVersion) {
   const header = ['活动', '活动编号', '活动日序', '活动日期', '场馆', '展厅', '摊位', '商品', '单位',
     '计划数量', '计划单价（JPY）', '原计划使用金额（JPY）', '实际数量', '实际单价（JPY）', '补正金额（JPY）',
     '实际使用金额（JPY）', '购买结果', '现场记录', '核对状态', '购买人', '购买人编号', '购买时间',
     '录入人', '录入人编号', '确认时间', '客户', '外部客户编号', '客户来源系统', '需求编号'];
   const money = (value: string | null) => value === null ? null : BigInt(value);
-  const rows = [header, ...report.lines.map(line => [
+  const lines = report.lines.map(line => [
     report.eventName, eventId, line.dayNumber, line.eventDay, line.venueName, line.hallName, line.boothCode, line.itemName, line.unitLabel,
     line.quantityRequested, line.referencePriceMinor, money(line.plannedMinor), line.quantity, line.unitPriceMinor, money(line.correctionMinor),
     money(line.actualMinor), line.resultStatus ? ledgerResultLabels[line.resultStatus] : null, line.note, ledgerStatus(line),
     line.buyerName, line.buyerId, line.boughtAt, line.recorderName, line.recorderId, line.reconciledAt,
     line.customerName, line.customerRef, line.customerSource, line.requestId,
-  ])];
+  ]);
+  const rows = [header, ...lines];
+  if (formal) {
+    const version = [formal.version, formal.createdAt, formal.createdByName, formal.reason];
+    const extra = ['版本号', '结算时间', '结算人', '版本说明', '行类型', '任务编号', '更正前实际金额（JPY）', '更正后实际金额（JPY）',
+      '本次调整金额（JPY）', '移出日期', '移入日期', '关联移账编号', '更正前摊位', '更正后摊位', '原购买数量',
+      '原购买单价（JPY）', '原购买金额（JPY）', '原购买结果'];
+    rows[0] = [...header, ...extra];
+    for (const [index, line] of lines.entries()) {
+      const original = report.lines[index];
+      rows[index + 1] = [...line, ...version, '结算项目', original.taskId, ...Array<null>(8).fill(null),
+        original.originalQuantity ?? null, original.originalUnitPriceMinor ?? null, money(original.originalActualMinor ?? null),
+        original.originalResultStatus ? ledgerResultLabels[original.originalResultStatus] : null];
+    }
+    const eventFields = [report.eventName, eventId, null, eventDay, ...Array<null>(header.length - 4).fill(null)];
+    const labels = { correction: '更正', transfer_out: '移出', transfer_in: '移入' };
+    for (const entry of formal.adjustments) {
+      rows.push([...eventFields, ...version, labels[entry.kind], entry.taskId, BigInt(entry.previousActualMinor),
+        BigInt(entry.nextActualMinor), BigInt(entry.deltaMinor), entry.sourceDay ?? null, entry.targetDay ?? null, entry.transferId ?? null,
+        entry.previousBoothCode ?? null, entry.nextBoothCode ?? null, null, null, null, null]);
+    }
+    if (rows.length === 1) rows.push([...eventFields, ...version, '正式账目', ...Array<null>(extra.length - version.length - 1).fill(null)]);
+  }
   const url = URL.createObjectURL(new Blob(['\uFEFF', rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `stallrun-settlement-${eventId}${eventDay ? '-' + eventDay : ''}.csv`;
+  anchor.download = `stallrun-settlement-${eventId}${eventDay ? '-' + eventDay : ''}${formal ? '-v' + formal.version : ''}.csv`;
   document.body.append(anchor);
   anchor.click();
   anchor.remove();

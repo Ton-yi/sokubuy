@@ -13,6 +13,8 @@ type Props = FieldTaskLocationScope & {
   dates: readonly string[];
   boothCode?: string;
   images?: readonly FieldDemandImage[];
+  lockLocation?: boolean;
+  lockedDates?: readonly (string | null)[];
   allowRemove?: boolean;
   onSaved: (type: FieldTaskLocationCommand['type']) => void;
   onCancel: () => void;
@@ -44,7 +46,7 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId }: 
   </>;
 }
 
-export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove,
+export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove, lockLocation, lockedDates,
   client, teamId, eventId, userId, onSaved, onCancel }: Props) {
   const scope = { client, teamId, eventId, userId };
   const [initialItems] = useState(items);
@@ -61,7 +63,8 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   const attempt = useRef<{ payload: string; id: string }>(undefined);
   const stale = initialItems.length !== items.length || initialItems.some((item, index) =>
     items[index]?.taskId !== item.taskId || items[index]?.version !== item.version);
-  const changed = day !== (sourceDay ?? '') || code.trim() !== (boothCode ?? '') || picturesChanged;
+  const changed = (!lockLocation && (day !== (sourceDay ?? '') || code.trim() !== (boothCode ?? ''))) || picturesChanged;
+  const targetLocked = !lockLocation && day !== (sourceDay ?? '') && Boolean(lockedDates?.includes(day || null));
   const withinLimit = initialItems.length > 0 && initialItems.length <= 100;
 
   useEffect(() => () => request.current?.abort(), []);
@@ -78,11 +81,12 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   }
 
   async function submit(type: FieldTaskLocationCommand['type']) {
-    if (request.current || !withinLimit || (stale && !attempt.current) || (type === 'relocate' && (!changed || (boothCode !== undefined && !code.trim())))) return;
+    if (request.current || !withinLimit || (stale && !attempt.current) || (type === 'remove' && lockLocation)
+      || (type === 'relocate' && (!changed || targetLocked || (!lockLocation && boothCode !== undefined && !code.trim())))) return;
     const command: FieldTaskLocationCommand = { type, items: initialItems };
     if (type === 'relocate') {
-      if (day !== (sourceDay ?? '')) command.targetDay = day || null;
-      if (boothCode !== undefined && code.trim() !== boothCode) command.boothCode = code.trim();
+      if (!lockLocation && day !== (sourceDay ?? '')) command.targetDay = day || null;
+      if (!lockLocation && boothCode !== undefined && code.trim() !== boothCode) command.boothCode = code.trim();
       if (picturesChanged) {
         command.requestImages = pictures.map(image => image.value);
         if (!('targetDay' in command) && !('boothCode' in command)) command.type = 'images';
@@ -120,12 +124,14 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   return <form className="live-field-form field-task-location-editor" onSubmit={save}>
     {items.length > 1 && <p className="field-notice">将调整 {items.length} 项任务。</p>}
     {!withinLimit && <p role="alert" className="field-error">每次最多调整 100 项任务。</p>}
-    {boothCode !== undefined && <label>摊位号<input value={code} onChange={event => setCode(event.target.value)}
+    {lockLocation && <p className="field-notice">此任务的摊位与日期受结算保护。需要调整时请到「对照」。</p>}
+    {!lockLocation && boothCode !== undefined && <label>摊位号<input value={code} onChange={event => setCode(event.target.value)}
       maxLength={80} required disabled={busy || removing || stale} /></label>}
-    {dates.some(date => date !== sourceDay) && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}
+    {!lockLocation && dates.some(date => date !== sourceDay) && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}
       disabled={busy || removing || stale}>
       {sourceDay === null && <option value="">未指定日期</option>}
-      {dates.map((date, index) => <option key={date} value={date}>第 {index + 1} 天 · {date}</option>)}
+      {dates.map((date, index) => <option key={date} value={date} disabled={date !== sourceDay && lockedDates?.includes(date)}>
+        第 {index + 1} 天 · {date}{date !== sourceDay && lockedDates?.includes(date) ? ' · 已结算' : ''}</option>)}
     </select></label>}
     {images && <section className="field-task-location-pictures" aria-label="需求图">
       <strong>需求图</strong>
@@ -149,10 +155,10 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
       <button type="button" className="secondary" disabled={busy || (stale && !attempt.current)} onClick={() => void submit('remove')}>确认删除</button>
       <button type="button" className="text-button" disabled={busy} onClick={() => setRemoving(false)}>取消删除</button>
     </div> : <div className="live-field-detail-actions">
-      <button type="submit" className="field-primary" disabled={busy || !changed || !withinLimit || (stale && !attempt.current)}>
+      <button type="submit" className="field-primary" disabled={busy || !changed || targetLocked || !withinLimit || (stale && !attempt.current)}>
         {busy ? '正在保存…' : '保存调整'}</button>
       <button type="button" className="secondary" disabled={busy} onClick={onCancel}>返回</button>
-      {allowRemove && <button type="button" className="text-button field-task-location-delete" disabled={busy || !withinLimit || stale}
+      {allowRemove && !lockLocation && <button type="button" className="text-button field-task-location-delete" disabled={busy || !withinLimit || stale}
         onClick={() => setRemoving(true)}>删除摊位</button>}
     </div>}
   </form>;

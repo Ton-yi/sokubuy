@@ -29,6 +29,11 @@ const commandLabels: Record<string, string> = {
   field_reconciliation_propose: '提出补正',
   field_reconciliation_confirm: '确认对照',
   field_finalize: '确认正式结算',
+  field_formal_settlement_freeze: '确认并冻结当日结算',
+  field_formal_settlement_propose: '提出结算后更正',
+  field_formal_settlement_propose_transfer: '提出结算后移日',
+  field_formal_settlement_approve: '批准正式结算更正',
+  field_formal_settlement_reject: '驳回正式结算更正',
 };
 
 function taskContext(task: TaskActivitySubject) {
@@ -68,14 +73,14 @@ function TaskActivityTimelineEntry({ entry, onTask }: { entry: TaskActivityEntry
   </li>;
 }
 
-export default function FieldTaskActivityLog(props: TaskActivityScope & { onTask?: (taskId: string) => void }) {
-  const { client, userId, teamId, eventId, eventDay, onTask } = props;
-  return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}`}
-    client={client} userId={userId} teamId={teamId} eventId={eventId} eventDay={eventDay} onTask={onTask} />;
+type Props = TaskActivityScope & { taskId?: string; onTask?: (taskId: string) => void };
+
+export default function FieldTaskActivityLog(props: Props) {
+  const { userId, teamId, eventId, eventDay, taskId } = props;
+  return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}`} {...props} />;
 }
 
-function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, onTask }:
-  TaskActivityScope & { onTask?: (taskId: string) => void }) {
+function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, taskId, onTask }: Props) {
   const [kind, setKind] = useState<TaskActivityKind | null>(null);
   const [before, setBefore] = useState<string | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -91,7 +96,11 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, onT
     void loadTaskActivity({ client, userId, teamId, eventId, eventDay }, kind, before, controller.signal)
       .then(page => {
         if (controller.signal.aborted) return;
-        setEntries(current => before ? [...current, ...page.entries] : page.entries);
+        const visible = taskId ? page.entries.flatMap(entry => {
+          const tasks = entry.tasks.filter(task => task.taskId === taskId);
+          return tasks.length ? [{ ...entry, tasks, taskCount: tasks.length }] : [];
+        }) : page.entries;
+        setEntries(current => before ? [...current, ...visible] : visible);
         setNextBefore(page.nextBefore);
       })
       .catch((reason: unknown) => {
@@ -101,7 +110,7 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, onT
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [client, userId, teamId, eventId, eventDay, kind, before, refresh]);
+  }, [client, userId, teamId, eventId, eventDay, taskId, kind, before, refresh]);
 
   function reset(nextKind: TaskActivityKind | null) {
     setEntries([]);
@@ -129,7 +138,8 @@ function TaskActivityLogContent({ client, userId, teamId, eventId, eventDay, onT
     {error && <div className="field-error" role="alert">
       {error} <button type="button" className="secondary" onClick={() => setRefresh(value => value + 1)}>重试</button>
     </div>}
-    {!loading && !error && entries.length === 0 && <p className="field-activity-log-message">暂无符合条件的操作记录。</p>}
+    {!loading && !error && entries.length === 0 && <p className="field-activity-log-message">{taskId && nextBefore
+      ? '当前页没有这项任务的操作。' : '暂无符合条件的操作记录。'}</p>}
     {!loading && !error && nextBefore && <button type="button" className="secondary field-activity-log-more"
       onClick={() => setBefore(nextBefore)}>查看更多</button>}
   </section>;

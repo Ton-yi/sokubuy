@@ -9,7 +9,18 @@ const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management';
+type TaskManagementLocation = { teamId: string; eventId: string };
+const taskManagementPattern = /^#task-management\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+function taskManagementLocation(hash: string): TaskManagementLocation | undefined {
+  const match = taskManagementPattern.exec(hash);
+  return match ? { teamId: match[1].toLowerCase(), eventId: match[2].toLowerCase() } : undefined;
+}
+
+function taskManagementHash({ teamId, eventId }: TaskManagementLocation) {
+  return `#task-management/${teamId}/${eventId}`;
+}
 const navigation = [
   { id: 'overview' as Page, label: '项目概览', icon: LayoutDashboard },
   { id: 'model' as Page, label: '底层模型', icon: Boxes },
@@ -39,7 +50,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.40</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.41</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -62,6 +73,7 @@ function pageFromHash(): Page {
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (hash === '#field' || eventFieldLocation(hash)) return 'field';
+  if (taskManagementLocation(hash)) return 'task-management';
   if (hash === '#fixture') return 'fixture';
   if (hash === '#map-editor') return 'map-editor';
   return navigation.find(item => `#${item.id}` === window.location.hash)?.id ?? 'overview';
@@ -70,6 +82,7 @@ function pageFromHash(): Page {
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
   const [page, setPage] = useState<Page>(pageFromHash);
   const [fieldLocation, setFieldLocation] = useState(() => eventFieldLocation(window.location.hash));
+  const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
   const [lastFieldMap, setLastFieldMap] = useState(fieldLocation);
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
@@ -79,20 +92,23 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     function onHashChange() {
       const next = pageFromHash();
       if (mapDraftLocked && next !== page && !((page === 'environment' || page === 'maps') && next === 'map-editor')) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search + (page === 'field' && fieldLocation ? eventFieldHash(fieldLocation) : `#${page}`));
+        const previousHash = page === 'field' && fieldLocation ? eventFieldHash(fieldLocation)
+          : page === 'task-management' && taskLocation ? taskManagementHash(taskLocation) : `#${page}`;
+        window.history.replaceState(null, '', window.location.pathname + window.location.search + previousHash);
         setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。');
         return;
       }
       setNavigationError('');
       const location = eventFieldLocation(window.location.hash);
       setFieldLocation(location);
+      setTaskLocation(taskManagementLocation(window.location.hash));
       if (location) setLastFieldMap(location);
       setPage(next);
       window.scrollTo({ top: 0 });
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [mapDraftLocked, page, fieldLocation]);
+  }, [mapDraftLocked, page, fieldLocation, taskLocation]);
   function navigate(next: Page, ref?: string) {
     if (mapDraftLocked && next !== page) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
     setNavigationError('');
@@ -103,6 +119,14 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
     setNavigationError('');
     window.location.hash = eventFieldHash(location);
+  }
+  function openTaskManagement(location: TaskManagementLocation) {
+    if (mapDraftLocked) {
+      setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入任务管理。');
+      return;
+    }
+    setNavigationError('');
+    window.location.hash = taskManagementHash(location);
   }
   function openMapWorkspace(open: boolean) {
     const next = open ? 'map-editor' : 'maps';
@@ -134,7 +158,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.40</div>
+          <div className="version-badge"><span className="status-dot" /> StallRun v0.1.41</div>
           <p>为移动中的购买，<br />建立安定的秩序。</p>
         </div>
       </aside>
@@ -156,7 +180,8 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   if (workspaceVisible) workspaceMode.current = page;
   // Keep account input in memory while visiting an authorized activity map. This
   // does not preserve a session or bypass the field page's own authorization.
-  const retainWorkspace = workspaceVisible || (page === 'field' && Boolean(fieldLocation));
+  const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
+  const retainWorkspace = workspaceVisible || taskManagementVisible || (page === 'field' && Boolean(fieldLocation));
   let content: ReactNode;
   if (page === 'fixture') content = <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开测试演练…</div>}>
     <FixtureFieldPage onBack={() => navigate('import')} />
@@ -171,11 +196,12 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   else if (page === 'lab') content = frame(<RuleLab selectedRef={selectedRef} />);
   else content = frame(<RoadmapPage />);
   return <>
-    {retainWorkspace && <div hidden={!workspaceVisible} inert={!workspaceVisible}>
+    {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
       <EnvironmentPage client={workspaceClient} renderWorkspace={frame} onDemo={() => navigate('field')}
         onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={workspaceMode.current !== 'environment'}
-        onMapWorkspaceChange={openMapWorkspace} />
+        onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
+        onTaskManagement={openTaskManagement} onCloseTaskManagement={() => navigate('environment')} />
     </div>}
-    {!workspaceVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
+    {!workspaceVisible && !taskManagementVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
   </>;
 }
