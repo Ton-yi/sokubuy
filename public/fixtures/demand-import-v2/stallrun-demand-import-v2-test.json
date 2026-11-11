@@ -27,6 +27,7 @@
   "booths": [
     {
       "boothRef": "B-123-01",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東１２３",
       "boothCode": "A-07a",
@@ -40,12 +41,14 @@
     },
     {
       "boothRef": "B-123-02",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東１２３",
       "boothCode": "A-07b"
     },
     {
       "boothRef": "B-123-03",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東１２３",
       "boothCode": "B-14",
@@ -58,18 +61,21 @@
     },
     {
       "boothRef": "B-123-04",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東１２３",
       "boothCode": "C-03"
     },
     {
       "boothRef": "B-123-05",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東１２３",
       "boothCode": "D-24"
     },
     {
       "boothRef": "B-123-06",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東１２３",
       "boothCode": "F-12",
@@ -77,6 +83,7 @@
     },
     {
       "boothRef": "B-456-01",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東４５６",
       "boothCode": "A-07a",
@@ -89,30 +96,35 @@
     },
     {
       "boothRef": "B-456-02",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東４５６",
       "boothCode": "C-18"
     },
     {
       "boothRef": "B-456-03",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東４５６",
       "boothCode": "E-28a"
     },
     {
       "boothRef": "B-456-04",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東４５６",
       "boothCode": "E-28b"
     },
     {
       "boothRef": "B-456-05",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東４５６",
       "boothCode": "G-31"
     },
     {
       "boothRef": "B-456-06",
+      "day": 1,
       "venueName": "東京ビッグサイト",
       "hallName": "東４５６",
       "boothCode": "H-40"

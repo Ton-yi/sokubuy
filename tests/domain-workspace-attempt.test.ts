@@ -32,6 +32,18 @@ test('a pending workspace operation restores the same ID and input only in its p
   assert.equal(readWorkspaceAttempt(storage, project, attempt.userId), null);
 });
 
+test('first activity dates survive pending workspace creation and invalid calendars are rejected', () => {
+  const storage = memoryStorage();
+  const dates = ['2026-11-15', '2026-11-19'];
+  const dated = { ...attempt, input: { ...attempt.input, eventDays: dates } };
+  saveWorkspaceAttempt(storage, project, dated);
+  assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), dated);
+  for (const eventDays of [[], ['2026-02-29'], [dates[0], dates[0]], [...dates].reverse()]) {
+    assert.throws(() => saveWorkspaceAttempt(storage, project, { ...attempt, input: { ...attempt.input, eventDays } }), /无法恢复/);
+  }
+  assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), dated);
+});
+
 test('corrupted, future-version, or cross-account saved operations remain unavailable for replay', () => {
   const storage = memoryStorage();
   for (const invalid of ['{broken', JSON.stringify({ schemaVersion: 2, attempt }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, userId: otherUser } }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, input: { ...attempt.input, displayName: '' } } })]) {

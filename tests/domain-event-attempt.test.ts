@@ -41,6 +41,17 @@ test('a pending event creation cannot be replaced by another operation or change
   }
 });
 
+test('a dated creation retry restores the same nonconsecutive days and rejects changes to the saved operation', () => {
+  const storage = memoryStorage();
+  const dates = ['2026-11-15', '2026-11-19'];
+  const dated = { ...attempt, input: { ...attempt.input, eventDays: dates } };
+  saveEventAttempt(storage, project, dated);
+  assert.deepEqual(readEventAttempt(storage, project, user), dated);
+  assert.throws(() => saveEventAttempt(storage, project, { ...dated, input: { ...dated.input, eventDays: ['2026-11-15'] } }), /上次活动/);
+  assert.throws(() => saveEventAttempt(storage, project, { ...dated, input: { ...dated.input, eventDays: [...dates].reverse() } }), /无法恢复/);
+  assert.deepEqual(readEventAttempt(storage, project, user), dated);
+});
+
 test('clearing a stale completed operation never removes a newer event creation', () => {
   const storage = memoryStorage();
   saveEventAttempt(storage, project, attempt);

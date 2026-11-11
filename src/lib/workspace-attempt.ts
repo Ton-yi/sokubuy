@@ -1,4 +1,6 @@
-export interface WorkspaceInput { teamName: string; eventName: string; displayName: string }
+import { validEventDates } from './event-calendar.ts';
+
+export interface WorkspaceInput { teamName: string; eventName: string; displayName: string; eventDays?: string[] }
 export interface WorkspaceAttempt { id: string; userId: string; input: WorkspaceInput }
 interface AttemptStorage {
   getItem(key: string): string | null;
@@ -24,7 +26,9 @@ function checkedAttempt(value: unknown, userId: string): WorkspaceAttempt {
     const text = input[field];
     if (typeof text !== 'string' || !text.trim() || text.length > limit) throw new Error('创建进度无法恢复。');
   }
-  return { id: attempt.id, userId, input: { teamName: input.teamName, eventName: input.eventName, displayName: input.displayName } };
+  if (input.eventDays !== undefined && !validEventDates(input.eventDays)) throw new Error('创建进度无法恢复。');
+  return { id: attempt.id, userId, input: { teamName: input.teamName, eventName: input.eventName, displayName: input.displayName,
+    ...(input.eventDays ? { eventDays: [...input.eventDays] } : {}) } };
 }
 
 export function readWorkspaceAttempt(storage: AttemptStorage, projectRef: string, userId: string): WorkspaceAttempt | null {

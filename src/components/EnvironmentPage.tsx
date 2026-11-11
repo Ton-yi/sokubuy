@@ -8,6 +8,9 @@ import { canClearRejectedEventAttempt, clearEventAttempt, readEventAttempt, save
 import { authorizeWorkspaceSelection, eventRoleLabels, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, teamRoleLabels, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import type { EventMapLocation } from '../lib/event-maps.ts';
+import { sameEventDates, validEventDates } from '../lib/event-calendar.ts';
+import ActivityCalendar, { type ActivityDayContext } from './ActivityCalendar.tsx';
+import ActivityDateFields from './ActivityDateFields.tsx';
 import EventMembers from './EventMembers.tsx';
 import EventMaps from './EventMaps.tsx';
 import CloudDemandImport from './CloudDemandImport.tsx';
@@ -21,8 +24,10 @@ import { createAccessSettingsDraftCache } from '../lib/access-passphrases.ts';
 import './environment-page.css';
 
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
+const emptySetupInput: SetupInput = { teamName: '', eventName: '', displayName: '', eventDays: [''] };
 function sameSetupInput(first: SetupInput, second: SetupInput): boolean {
-  return first.teamName === second.teamName && first.eventName === second.eventName && first.displayName === second.displayName;
+  return first.teamName === second.teamName && first.eventName === second.eventName && first.displayName === second.displayName &&
+    sameEventDates(first.eventDays, second.eventDays);
 }
 const eventLabels: Record<string, string> = {
   draft: '准备中', prepared: '已准备', active: '进行中', settling: '核对中', closed: '已结束', archived: '已归档',
@@ -65,7 +70,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const [readError, setReadError] = useState('');
   const [reload, setReload] = useState(0);
   const [setupOpen, setSetupOpen] = useState(false);
-  const [setupInput, setSetupInput] = useState<SetupInput>({ teamName: '', eventName: '', displayName: '' });
+  const [setupInput, setSetupInput] = useState<SetupInput>(emptySetupInput);
   const [creating, setCreating] = useState(false);
   const [setupError, setSetupError] = useState('');
   const [setupMessage, setSetupMessage] = useState('');
@@ -80,6 +85,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const [selectionMessage, setSelectionMessage] = useState('');
   const [eventOpen, setEventOpen] = useState(false);
   const [eventName, setEventName] = useState('');
+  const [eventDates, setEventDates] = useState<string[]>(['']);
   const [eventCreating, setEventCreating] = useState(false);
   const [eventError, setEventError] = useState('');
   const [eventMessage, setEventMessage] = useState('');
@@ -93,9 +99,10 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const [demandBusy, setDemandBusy] = useState(false);
   const [fixtureBusy, setFixtureBusy] = useState(false);
   const [accessBusy, setAccessBusy] = useState(false);
+  const [calendarBusy, setCalendarBusy] = useState(false);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
-  const childBusy = useRef({ members: false, join: false, venue: false, demand: false, fixture: false, access: false });
+  const childBusy = useRef({ members: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false });
   const venueFormOpen = useRef(false);
   const demandDraftOpen = useRef(false);
   const mapEditorOpen = useRef(false);
@@ -106,8 +113,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
   const onDemandDraft = useCallback((open: boolean) => { demandDraftOpen.current = open; }, []);
   const updateNavigationLock = useCallback(() => {
-    const { venue, demand, fixture, access } = childBusy.current;
-    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access);
+    const { venue, demand, fixture, access, calendar } = childBusy.current;
+    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access || calendar);
   }, [onMapDraftLockChange]);
   const onMapEditorLock = useCallback((locked: boolean) => {
     mapEditorLocked.current = locked;
@@ -134,6 +141,11 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const onAccessBusy = useCallback((value: boolean) => {
     childBusy.current.access = value;
     setAccessBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onCalendarBusy = useCallback((value: boolean) => {
+    childBusy.current.calendar = value;
+    setCalendarBusy(value);
     updateNavigationLock();
   }, [updateNavigationLock]);
   const onAccessDraft = useCallback((value: boolean) => {
@@ -214,7 +226,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           setupUserId.current = confirmed.id;
           setupAttempt.current = null;
           setUncertainAttempt(null);
-          setSetupInput({ teamName: '', eventName: '', displayName: '' });
+          setSetupInput(emptySetupInput);
           setSetupOpen(false);
           setSetupError('');
           setSetupMessage('');
@@ -223,6 +235,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           accessSettingsDraftCache.current = createAccessSettingsDraftCache();
           setPendingEvent(null);
           setEventName('');
+          setEventDates(['']);
           setEventOpen(false);
           setEventError('');
           setEventMessage('');
@@ -288,7 +301,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if ((mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access) &&
+      if ((mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) &&
         verifiedUserId.current && session?.user.id === verifiedUserId.current &&
         (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
@@ -309,13 +322,14 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         setupUserId.current = null;
         setupAttempt.current = null;
         setUncertainAttempt(null);
-        setSetupInput({ teamName: '', eventName: '', displayName: '' });
+        setSetupInput(emptySetupInput);
         setSetupOpen(false);
         setSetupError('');
         setSetupMessage('');
         setPendingEvent(null);
         setEventOpen(false);
         setEventName('');
+        setEventDates(['']);
         setEventError('');
         setEventMessage('');
         setSelectionMessage('');
@@ -358,7 +372,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     }
   }
 
-  function editSetup(field: keyof SetupInput, value: string) {
+  function editSetup(field: keyof Omit<SetupInput, 'eventDays'>, value: string) {
     setupAttempt.current = null;
     setSetupInput(current => ({ ...current, [field]: value }));
     setSetupError('');
@@ -370,11 +384,13 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     if (uncertainAttempt && !retry) { setSetupError('请先核对上次提交的结果，再创建其他团队。'); return; }
     const input = retry?.input ?? {
       teamName: setupInput.teamName.trim(), eventName: setupInput.eventName.trim(), displayName: setupInput.displayName.trim(),
+      eventDays: setupInput.eventDays,
     };
     if (!input.teamName || !input.eventName || !input.displayName) {
       setSetupError('请填写团队名称、活动名称和你的显示名。');
       return;
     }
+    if (!retry && !validEventDates(input.eventDays)) { setSetupError('请按先后顺序填写有效且不同的日期。'); return; }
     const previous = setupAttempt.current;
     const attempt = retry ?? (previous?.userId === user.id && sameSetupInput(previous.input, input) ? previous : { id: operationId(), userId: user.id, input });
     if (attempt.userId !== user.id) return;
@@ -400,21 +416,29 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setSetupError('');
     setSetupMessage('');
     try {
-      const result = await client.rpc('create_team_and_event', {
+      const args = {
         p_operation_id: attempt.id,
         p_team_name: attempt.input.teamName,
         p_event_name: attempt.input.eventName,
         p_display_name: attempt.input.displayName,
-      });
+      };
+      const result = attempt.input.eventDays
+        ? await client.rpc('create_team_and_event_with_days', { ...args, p_days: attempt.input.eventDays })
+        : await client.rpc('create_team_and_event', args);
       if (!mounted.current || verifiedUserId.current !== attempt.userId || authVersion.current !== authTicket) return;
       if (result.error) {
+        if (canClearRejectedEventAttempt(Boolean(retry), result.status, result.error.code)) {
+          clearWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
+          setupAttempt.current = null;
+          setUncertainAttempt(null);
+        }
         if (['PGRST202', '42883', '42501'].includes(result.error.code)) {
           setSetupError('创建命令尚未在当前环境部署或授权，已有活动仍可查看。');
         } else if (!result.status || result.status >= 500) {
           setUncertainAttempt(attempt);
           setSetupError('尚未收到明确的创建结果。可以重试上次内容，系统会核对同一次创建操作。');
         } else {
-          setSetupError('创建未完成，请检查名称和登录状态后重试。');
+          setSetupError('创建未完成，请检查名称、举办日期和登录状态后重试。');
         }
         return;
       }
@@ -432,7 +456,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       }
       setupAttempt.current = null;
       setUncertainAttempt(null);
-      setSetupInput({ teamName: '', eventName: '', displayName: '' });
+      setSetupInput(emptySetupInput);
       setSetupOpen(false);
       retainedSelection.current = { userId: attempt.userId, value: { teamId: result.data.teamId, eventId: result.data.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, attempt.userId, retainedSelection.current.value); }
@@ -454,11 +478,11 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const selectedEvent = events.find(activity => activity.id === selection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const workspaceBusy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy;
+  const workspaceBusy = submitting || creating || eventCreating || membersBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy || calendarBusy;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
 
   function chooseWorkspace(value: WorkspaceSelection | null) {
-    if (mapEditorLocked.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access) return;
+    if (mapEditorLocked.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) return;
     const authorized = authorizeWorkspaceSelection(value, teams, events);
     setSelection(authorized);
     if (user) retainedSelection.current = { userId: user.id, value: authorized };
@@ -488,7 +512,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       if (!retry && (!selectedTeam || !canCreateEvent || !eventName.trim())) {
         setEventError('请选择你管理的团队并填写活动名称。'); return;
       }
-      attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim() } };
+      if (!retry && !validEventDates(eventDates)) { setEventError('请按先后顺序填写有效且不同的日期。'); return; }
+      attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(), eventDays: [...eventDates] } };
       if (attempt.userId !== userId) return;
       saveEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
     } catch (cause) {
@@ -502,14 +527,17 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setEventMessage('');
     const current = () => mounted.current && verifiedUserId.current === userId && authVersion.current === authTicket;
     try {
-      const result = await client.rpc('create_team_event', { p_operation_id: attempt.id, p_team_id: attempt.input.teamId, p_event_name: attempt.input.eventName });
+      const args = { p_operation_id: attempt.id, p_team_id: attempt.input.teamId, p_event_name: attempt.input.eventName };
+      const result = attempt.input.eventDays
+        ? await client.rpc('create_team_event_with_days', { ...args, p_days: attempt.input.eventDays })
+        : await client.rpc('create_team_event', args);
       if (!current()) return;
       if (result.error) {
         if (canClearRejectedEventAttempt(Boolean(retry), result.status, result.error.code)) {
           // A definite first response rejects this attempt. A replay failure cannot prove an earlier lost response did not commit.
           clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
           setPendingEvent(null);
-          setEventError(result.error.code === '42501' ? '你目前没有权限在这个团队新建活动，请刷新后核对。' : ['PGRST202', '42883'].includes(result.error.code) ? '活动创建暂时不可用，请稍后重试。' : '活动未建立，请检查名称并刷新后重试。');
+          setEventError(result.error.code === '42501' ? '你目前没有权限在这个团队新建活动，请刷新后核对。' : ['PGRST202', '42883'].includes(result.error.code) ? '活动创建暂时不可用，请稍后重试。' : '活动未建立，请检查名称和举办日期后重试。');
         } else setEventError(result.error.code === '42501' ? '你目前无权核对这次创建。原操作已保留，请确认团队权限后再重试。' : '尚未收到明确的创建结果。请重试上次内容，避免重复建立。');
         return;
       }
@@ -522,6 +550,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       setPendingEvent(null);
       setEventOpen(false);
       setEventName('');
+      setEventDates(['']);
       setEventMessage(value.duplicate ? '已找到上次建立的活动。' : '活动已建立，你已成为活动领队。');
       retainedSelection.current = { userId, value: { teamId: value.teamId, eventId: value.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, retainedSelection.current.value); }
@@ -591,6 +620,17 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     catch { setSelectionMessage('已选中测试活动，浏览器暂时无法记住选择。'); }
     setMessage('云端测试活动和两张展厅地图已就绪，可在下方预览 v2 清单。');
     setReload(value => value + 1);
+  }
+
+  function teamMaps(day?: ActivityDayContext) {
+    if (!client || !user || !selectedTeam || cloudConfig.status !== 'configured' ||
+      (selectedTeam.membershipKind === 'event_guest' && selectedEvent?.role !== 'lead')) return null;
+    return <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
+      activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
+      mapWorkspace={mapWorkspace} onMapWorkspaceChange={onMapWorkspaceChange}
+      publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
+      onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
+      onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />;
   }
 
   const invitation = <>
@@ -672,15 +712,17 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
               <span className="eyebrow">当前工作区</span>
               <h3>{selectedEvent?.name ?? '尚未选择活动'}</h3>
               <p>{selectedTeam.name} · {selectedTeam.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[selectedTeam.role]}{selectedEvent && selectedTeam.membershipKind === 'event_guest' && selectedEvent.role ? ` · ${eventRoleLabels[selectedEvent.role]}` : ''}</p>
-              {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>在下方查看这场活动的地图和成员。刷新后会重新核对访问权限。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
+              {selectedEvent ? <><span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span><p>在下方选举办日，查看当天地图和购买清单。</p></> : <p>选择一场活动后，可查看当前准备状态和你的角色。</p>}
             </div>}
-            {selectedTeam && !selectedEvents.length && <p className="environment-local-note">加入团队不会自动加入其中的每一场活动。请使用活动合言葉加入，或联系活动管理者邀请你；活动发布地图后即可进入现场。</p>}
+            {selectedTeam && !selectedEvents.length && <p className="environment-local-note">此团队当前没有可访问的活动。</p>}
             {canCreateEvent && <button className="secondary environment-add-event" disabled={busy || Boolean(pendingEvent)} aria-expanded={eventOpen} aria-controls="team-event-form" onClick={() => { setEventOpen(value => !value); setEventError(''); }}><Plus size={15} />在这个团队新建活动<ChevronDown size={14} /></button>}
           </>}
           {selectionMessage && <p className="environment-message" role="status">{selectionMessage}</p>}
           {eventOpen && (canCreateEvent || pendingEvent) && <form id="team-event-form" className="environment-setup-form environment-event-form" onSubmit={event => { event.preventDefault(); void createEvent(pendingEvent ?? undefined); }}>
             <p>{pendingEvent ? '核对上次活动创建结果，重试会沿用同一次操作。' : `在「${selectedTeam?.name}」中新建活动，你将成为活动领队。`}</p>
-            <label>活动名称<input required maxLength={200} value={pendingEvent?.input.eventName ?? eventName} onChange={event => setEventName(event.target.value)} disabled={busy || Boolean(pendingEvent)} placeholder="例如，冬季即売会 第二天" /></label>
+            <label>活动名称<input required maxLength={200} value={pendingEvent?.input.eventName ?? eventName} onChange={event => setEventName(event.target.value)} disabled={busy || Boolean(pendingEvent)} placeholder="例如，冬季即売会" /></label>
+            {(!pendingEvent || pendingEvent.input.eventDays) && <ActivityDateFields dates={pendingEvent?.input.eventDays ?? eventDates}
+              disabled={busy || Boolean(pendingEvent)} onChange={dates => { setEventDates(dates); setEventError(''); }} />}
             {pendingEvent && <div className="environment-setup-uncertain"><p>上次提交 · {teams.find(team => team.id === pendingEvent.input.teamId)?.name ?? '原团队'} / {pendingEvent.input.eventName}</p><p>结果确认前先保留这次操作，避免重复建立活动。</p></div>}
             <div className="environment-form-actions"><button className="primary" disabled={busy}>{eventCreating ? '正在核对并创建…' : pendingEvent ? '重试上次活动创建' : '建立活动'}</button>{!pendingEvent && <button type="button" className="text-button" disabled={busy} onClick={() => setEventOpen(false)}>收起</button>}</div>
           </form>}
@@ -692,6 +734,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
               <p>一次建立一个新团队和它的第一场活动。你会成为团队拥有者与活动领队。</p>
               <label>团队名称<input required maxLength={120} value={setupInput.teamName} onChange={event => editSetup('teamName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，同一跑摊组" /></label>
               <label>首场活动名称<input required maxLength={200} value={setupInput.eventName} onChange={event => editSetup('eventName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，冬季即売会" /></label>
+              {(!pendingAttempt || pendingAttempt.input.eventDays) && <ActivityDateFields dates={pendingAttempt?.input.eventDays ?? setupInput.eventDays ?? ['']}
+                disabled={busy || Boolean(pendingAttempt)} onChange={dates => { setupAttempt.current = null; setSetupInput(current => ({ ...current, eventDays: dates })); setSetupError(''); setSetupMessage(''); }} />}
               <label>你的显示名<input required maxLength={80} value={setupInput.displayName} onChange={event => editSetup('displayName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="团队成员将看到这个名字" autoComplete="nickname" /></label>
               {pendingAttempt && <div className="environment-setup-uncertain"><p>上次提交的结果尚未确认。先刷新活动或重试上次内容，核对完成后再建立其他团队。</p><p>上次内容 · {pendingAttempt.input.teamName} / {pendingAttempt.input.eventName} / {pendingAttempt.input.displayName}</p><button type="button" className="secondary" disabled={busy} onClick={() => createWorkspace(pendingAttempt)}>重试上次内容</button></div>}
               <button className="primary" disabled={busy || Boolean(pendingAttempt)}>{creating ? '正在核对并创建…' : pendingAttempt ? '请先核对上次创建' : '建立团队与活动'}</button>
@@ -702,31 +746,31 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         </> : <div className="environment-empty"><Users size={28} /><h3>{client ? '登录后查看活动' : '活动将在云端独立保存'}</h3><p>团队成员关系决定可访问的活动及操作权限。</p></div>}
       </section>
     </div>
-    {client && user && !loading && <TeamEventAccessPanel key={`access:${user.id}`} client={client} userId={user.id}
-      settingsDraftCache={accessSettingsDraftCache.current}
-      teamId={selectedTeam?.membershipKind === 'event_guest' ? undefined : selectedTeam?.id} eventId={selectedEvent?.id}
-      refreshKey={reload} disabled={busy && !accessBusy} onJoined={joinedByPassphrase} onSelect={chooseWorkspace} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
     </>}
     {!loading && !readError && user && client && selectedTeam && cloudConfig.status === 'configured' && <>
+      {selectedEvent ? <ActivityCalendar key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} userId={user.id}
+        teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name} canEdit={canCreateEvent || selectedEvent.role === 'lead'}
+        disabled={busy} onBusyChange={onCalendarBusy}>{day => <>
+          {teamMaps(day)}
+          {(!managementOnly || selectedTeam.membershipKind === 'event_guest') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}
+            client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} day={day.date} dayNumber={day.number}
+            canManage={canCreateEvent || selectedEvent.role === 'lead'}
+            preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
+            publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
+          {!managementOnly && <CloudDemandImport key={`demand:${selectedEvent.id}`} client={client}
+            teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
+            canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
+            onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
+        </>}</ActivityCalendar> : teamMaps()}
+      {!managementOnly && selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
       {!managementOnly && canCreateEvent && <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
         userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
         onReady={openCloudFixture} onBusyChange={onFixtureBusy} />}
-      {!managementOnly && selectedEvent && <CloudDemandImport key={`demand:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client}
-        teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name}
-        canManage={(canCreateEvent || selectedEvent.role === 'lead') && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
-        onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
-      {(selectedTeam.membershipKind !== 'event_guest' || selectedEvent?.role === 'lead') && <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
-        scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
-        mapWorkspace={mapWorkspace} onMapWorkspaceChange={onMapWorkspaceChange}
-        publishedMapId={lastPublished?.eventId === selectedEvent?.id ? lastPublished?.mapId : undefined}
-        onPublish={(eventId, mapId) => setLastPublished({ eventId, mapId })}
-        onBusyChange={onVenueBusy} onVenueFormOpen={onVenueFormOpen} onMapOpen={onMapEditorOpen} onMapLock={onMapEditorLock} />}
-      {(!managementOnly || selectedTeam.membershipKind === 'event_guest') && selectedEvent && <EventMaps key={`maps:${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} teamId={selectedTeam.id} eventId={selectedEvent.id}
-        canManage={canCreateEvent || selectedEvent.role === 'lead'}
-        preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
-        publishedMapId={lastPublished?.eventId === selectedEvent.id ? lastPublished.mapId : undefined} disabled={busy} onEventField={onEventField} />}
-      {!managementOnly && selectedEvent && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
     </>}
+    {!managementOnly && client && user && !loading && <TeamEventAccessPanel key={`access:${user.id}`} client={client} userId={user.id}
+      settingsDraftCache={accessSettingsDraftCache.current}
+      teamId={selectedTeam?.membershipKind === 'event_guest' ? undefined : selectedTeam?.id} eventId={selectedEvent?.id}
+      refreshKey={reload} disabled={busy && !accessBusy} onJoined={joinedByPassphrase} onSelect={chooseWorkspace} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
     {!managementOnly && <p className="environment-local-note">活动工作区中的正式导入和共享待办保存在云端。规则演练和现场演练的购买记录保存在当前浏览器。</p>}
   </div>);
 }

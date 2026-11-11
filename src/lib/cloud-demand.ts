@@ -4,6 +4,7 @@ import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
 export type { CloudDemandImage } from './cloud-demand-file.ts';
 export type CloudDemandMatch = {
   eventBoothId: string;
+  day?: number | null;
   eventDay?: string | null;
   venueName: string;
   hallName: string;
@@ -67,7 +68,15 @@ export async function previewCloudDemand(
     p_team_id: teamId, p_event_id: eventId, p_document: document, p_overrides: overrides,
   }).abortSignal(signal);
   if (error?.code === '42501') throw new Error('当前账号不能在这场活动导入需求。');
-  if (error?.code === '22023') throw new Error('云端校验未通过。请核对清单内容和手动选择的摊位。');
+  if (error?.code === '22023') {
+    if (error.message === 'Each booth in a multi-day activity requires a day number.') {
+      throw new Error('多日活动的每个摊位都需要填写日序 day，或者明确选择旧清单的导入日。');
+    }
+    if (error.message === 'The booth day number does not match an activity day.') {
+      throw new Error('清单中的日序超出活动的举办天数。请核对 day 字段和活动日期。');
+    }
+    throw new Error('云端校验未通过。请核对清单内容和手动选择的摊位。');
+  }
   if (error || typeof data?.batchId !== 'string' || !Array.isArray(data.rows)) {
     throw new Error('暂时无法生成云端预览。请稍后重试。');
   }

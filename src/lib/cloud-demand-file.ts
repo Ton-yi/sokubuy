@@ -15,6 +15,7 @@ export interface CloudDemandImage { url: string; alt: string }
 export interface CloudDemandCustomer { customerRef: string; displayName: string }
 export interface CloudDemandBooth {
   boothRef: string;
+  day?: number;
   eventDay?: string;
   venueName: string;
   hallName: string;
@@ -140,18 +141,20 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
   const customerRefs = ensureUnique(customers.map(row => row.customerRef), '客户编号');
   const booths = entries(data.booths, '摊位目录', 1, maxEntries).map((item, index): CloudDemandBooth => {
     const label = `摊位第 ${index + 1} 项`;
-    const row = object(item, label, ['boothRef', 'eventDay', 'venueName', 'hallName', 'boothCode', 'boothImage', 'boothURL']);
+    const row = object(item, label, ['boothRef', 'day', 'eventDay', 'venueName', 'hallName', 'boothCode', 'boothImage', 'boothURL']);
+    if ('day' in row && 'eventDay' in row) invalid(label, '请只填写活动日序 day 或旧版活动日期 eventDay');
+    const day = row.day === undefined ? undefined : integer(row.day, `${label}活动日序 day`, 1, 366);
     const eventDay = calendarDay(row.eventDay, `${label}活动日期`);
     return {
       boothRef: identifier(row.boothRef, `${label}引用`), venueName: text(row.venueName, `${label}会场名`, 200),
-      ...(eventDay ? { eventDay } : {}),
+      ...(day ? { day } : {}), ...(eventDay ? { eventDay } : {}),
       hallName: text(row.hallName, `${label}展厅名`, 120), boothCode: text(row.boothCode, `${label}摊位号`, 80),
       boothImage: images(row.boothImage, `${label}图片`, bundled),
       boothURL: row.boothURL == null ? null : httpsURL(row.boothURL, `${label}链接`),
     };
   });
   const boothRefs = ensureUnique(booths.map(row => row.boothRef), '摊位引用');
-  ensureUnique(booths.map(row => JSON.stringify([row.eventDay, row.venueName, row.hallName, row.boothCode])), '同一天同一展厅的摊位号');
+  ensureUnique(booths.map(row => JSON.stringify([row.day ?? row.eventDay, row.venueName, row.hallName, row.boothCode])), '同一天同一展厅的摊位号');
 
   function references(row: Record<string, unknown>, label: string) {
     const boothRef = identifier(row.boothRef, `${label}摊位引用`);

@@ -54,8 +54,9 @@ function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { map
   </>;
 }
 
-export default function EventMaps({ client, teamId, eventId, publishedMapId, preferredMapId, disabled, canManage = false, onEventField }: Props & {
-  publishedMapId?: string; preferredMapId?: string; disabled: boolean; canManage?: boolean; onEventField: (location: EventMapLocation) => void;
+export default function EventMaps({ client, teamId, eventId, publishedMapId, preferredMapId, day, dayNumber, disabled, canManage = false, onEventField }: Props & {
+  publishedMapId?: string; preferredMapId?: string; day?: string | null; dayNumber?: number;
+  disabled: boolean; canManage?: boolean; onEventField: (location: EventMapLocation) => void;
 }) {
   const [maps, setMaps] = useState<ReadState<EventMapRow>>({ status: 'loading' });
   const selectionHint = publishedMapId ?? preferredMapId;
@@ -77,10 +78,12 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
     return () => request.abort();
   }, [client, teamId, eventId, refresh, publishedMapId]);
 
-  const selected = maps.status === 'ready' ? maps.rows.find(map => map.id === selectedId) ?? defaultEventMap(maps.rows) : undefined;
+  const visibleMaps = maps.status === 'ready' ? maps.rows.filter(map => day === undefined || (map.event_day ?? null) === day) : [];
+  const selected = visibleMaps.find(map => map.id === selectedId) ?? defaultEventMap(visibleMaps);
+  const heading = dayNumber ? `第${dayNumber}天地图` : '活动地图';
   return <section className="panel event-maps" aria-label="活动地图">
     <div className="environment-section-title">
-      <div><span className="eyebrow">03 / MAPS</span><h2><MapPin size={18} />活动地图</h2></div>
+      <div><h2><MapPin size={18} />{heading}</h2></div>
       <button type="button" className="text-button" disabled={maps.status === 'loading'} onClick={() => {
         setMaps({ status: 'loading' });
         setRefresh(value => value + 1);
@@ -89,7 +92,7 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
     {maps.status === 'loading' && <p className="environment-loading" role="status">正在读取活动地图…</p>}
     {maps.status === 'error' && <p className="environment-error" role="alert">活动地图暂时无法读取，请刷新后重试。</p>}
     {maps.status === 'ready' && (selected ? <>
-      <EventMapSelector maps={maps.rows} selectedMapId={selected.id} onChange={setSelectedId} />
+      <EventMapSelector maps={visibleMaps} selectedMapId={selected.id} showDate={day === undefined} onChange={setSelectedId} />
       <dl className="event-map-meta">
         <div><dt>地图</dt><dd>{selected.name}</dd></div>
         <div><dt>发布快照</dt><dd>{selected.template ? `v${selected.template.version}` : '暂不可读'}</dd></div>
@@ -102,7 +105,7 @@ export default function EventMaps({ client, teamId, eventId, publishedMapId, pre
       {disabled && <p className="event-map-note" role="status">当前地图编辑或云端操作尚未完成，完成后即可进入现场。</p>}
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>当前没有可进入的已发布地图</h3><p>{canManage ? '请在「活动模板管理」选择模板，保存并发布本场活动的展厅地图，再回到这里刷新。' : '请刷新地图，或联系活动管理者核对成员资格及地图发布状态。只有已发布地图可以进入活动现场。'}</p>
+      <MapPin size={22} /><h3>{dayNumber ? '当天暂无已发布地图' : '当前没有可进入的已发布地图'}</h3><p>{canManage ? '请在当天的地图配置中套用活动模板，保存并发布展厅地图。' : '可以联系活动管理者核对地图发布状态。'}</p>
     </div>)}
   </section>;
 }

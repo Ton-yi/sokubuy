@@ -14,6 +14,9 @@ interface ActivityProps {
 
 interface Props extends ActivityProps {
   eventName: string;
+  day?: string | null;
+  dayNumber?: number;
+  dayCount?: number;
   canManage: boolean;
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
@@ -30,15 +33,19 @@ const taskStatuses = { assigned: '已分配', en_route: '前往中', queuing: '�
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 const locationSort = new Intl.Collator('ja-JP', { numeric: true });
 const budget = (amount: number | null) => amount === null ? '未设上限' : yen.format(amount);
-const locationLabel = ({ eventDay, venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
-  [eventDay, venueName, hallName, boothCode].filter(Boolean).join(' · ');
+const locationLabel = ({ day, eventDay, venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
+  [day ? `第 ${day} 天` : undefined, eventDay, venueName, hallName, boothCode].filter(Boolean).join(' · ');
 const errorMessage = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
 
 function mapLabel(map: EventMapRow) {
   return [map.event_day, map.hall?.venue?.name, map.hall?.name ?? map.name].filter(Boolean).join(' · ');
 }
 
-function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { onChoose: (booth: CloudDemandMatch) => void }) {
+function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: ActivityProps & {
+  day?: string | null;
+  dayNumber?: number | null;
+  onChoose: (booth: CloudDemandMatch) => void;
+}) {
   const id = useId();
   const [maps, setMaps] = useState<EventMapRow[]>();
   const [selectedMap, setSelectedMap] = useState('');
@@ -51,12 +58,12 @@ function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { on
   useEffect(() => {
     const request = new AbortController();
     void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
-      if (!request.signal.aborted) setMaps(rows);
+      if (!request.signal.aborted) setMaps(day === undefined ? rows : rows.filter(row => (row.event_day ?? null) === day));
     }).catch(() => {
       if (!request.signal.aborted) setError('无法读取已发布地图。');
     });
     return () => request.abort();
-  }, [client, teamId, eventId, reload]);
+  }, [client, teamId, eventId, day, reload]);
 
   useEffect(() => {
     if (!selectedMap) return;
@@ -102,7 +109,8 @@ function BoothPicker({ client, teamId, eventId, onChoose }: ActivityProps & { on
       </label>
       <button type="button" className="secondary" disabled={!map || !booth} onClick={() => {
         if (map && booth) onChoose({
-          eventBoothId: booth.id, eventDay: map.event_day, venueName: map.hall?.venue?.name ?? '', hallName: map.hall?.name ?? map.name, boothCode: booth.code,
+          eventBoothId: booth.id, day: dayNumber, eventDay: map.event_day,
+          venueName: map.hall?.venue?.name ?? '', hallName: map.hall?.name ?? map.name, boothCode: booth.code,
         });
       }}>使用此摊位</button>
     </>}
@@ -177,12 +185,14 @@ export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }
   </>;
 }
 
-export default function CloudDemandImport({ client, teamId, eventId, eventName, canManage, disabled, onBusyChange, onDraftChange }: Props) {
+export default function CloudDemandImport({ client, teamId, eventId, eventName, day, dayNumber, dayCount = 0,
+  canManage, disabled, onBusyChange, onDraftChange }: Props) {
   const heading = useId();
   const [draft, setDraft] = useState<Draft>();
   const [review, setReview] = useState<Review>();
   const [overrides, setOverrides] = useState<Overrides>(new Map());
   const [picker, setPicker] = useState<string>();
+  const [assignLegacyDay, setAssignLegacyDay] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -195,8 +205,18 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
   callbacks.current = { onBusyChange, onDraftChange };
   const hasDraft = Boolean(draft);
   const controlsDisabled = Boolean(busy || disabled);
-  const clearDraft = () => { setDraft(undefined); setReview(undefined); setOverrides(new Map()); setPicker(undefined); };
+  const needsLegacyDay = dayCount > 1 && Boolean(draft?.document.booths.some(booth => booth.day === undefined && booth.eventDay === undefined));
+  const clearDraft = () => { setDraft(undefined); setReview(undefined); setOverrides(new Map()); setPicker(undefined); setAssignLegacyDay(false); };
   const refreshTasks = () => setReload(value => value + 1);
+
+  useEffect(() => {
+    setReview(undefined);
+    setOverrides(new Map());
+    setPicker(undefined);
+    setAssignLegacyDay(false);
+    setError('');
+    setNotice('');
+  }, [day, dayNumber, dayCount]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -249,15 +269,17 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
     await run('正在读取清单…', async signal => {
       const document = await load(signal);
       if (signal.aborted) return;
-      setDraft({ name, document }); setReview(undefined); setOverrides(new Map()); setPicker(undefined);
+      setDraft({ name, document }); setReview(undefined); setOverrides(new Map()); setPicker(undefined); setAssignLegacyDay(false);
     });
   }
 
   function preview() {
-    if (!draft || !canManage) return;
+    if (!draft || !canManage || (needsLegacyDay && (!assignLegacyDay || dayNumber === undefined))) return;
     const selected = overrides;
+    const document = needsLegacyDay ? { ...draft.document, booths: draft.document.booths.map(booth =>
+      booth.day === undefined && booth.eventDay === undefined ? { ...booth, day: dayNumber } : booth) } : draft.document;
     void run('正在核对摊位…', async signal => {
-      const result = await previewCloudDemand(client, teamId, eventId, draft.document,
+      const result = await previewCloudDemand(client, teamId, eventId, document,
         Object.fromEntries([...selected].map(([ref, match]) => [ref, match.eventBoothId])), signal);
       if (signal.aborted) return;
       setReview({ result, overrides: selected }); setPicker(undefined);
@@ -284,16 +306,18 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
   const readyCount = rows.filter(row => row.status === 'ready').length;
   const duplicateCount = rows.filter(row => row.status === 'duplicate').length;
   const choiceChanged = Boolean(review && review.overrides !== overrides);
+  const visibleTasks = taskState?.rows.filter(row => day === undefined || (row.eventDay ?? null) === day) ?? [];
+  const dayLabel = dayNumber === undefined ? '' : ` · 第 ${dayNumber} 天${day ? `（${day}）` : ''}`;
 
   return <section className="panel cloud-demand" aria-labelledby={heading}>
     <header className="cloud-demand-heading">
       <span className="eyebrow"><Cloud size={14} aria-hidden="true" /> CLOUD / V2</span>
-      <h2 id={heading}>云端需求与共享待办</h2>
-      <p>{eventName} · {canManage ? '确认后写入这场活动，活动成员可读取同一份清单。' : '活动成员查看同一份云端清单，此处只读，不会导入或修改需求。'}</p>
+      <h2 id={heading}>{dayNumber === undefined ? '云端需求与共享待办' : '当日购买清单'}</h2>
+      <p>{eventName}{dayLabel}</p>
     </header>
     {canManage && <div className="cloud-demand-import">
       <h3>导入 v2 清单</h3>
-      <p>先与活动已发布的摊位核对，确认后生成共享待办。</p>
+      <p>在每个摊位填写 <code>day</code>，例如 <code>1</code> 代表活动第 1 天。预览会按当天发布的摊位匹配。</p>
       <div className="cloud-demand-actions">
         <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => {
           if (!fileInput.current) return;
@@ -307,14 +331,23 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
           if (file) void readDraft(file.name, () => readCloudDemandFile(file));
           else callbacks.current.onBusyChange?.(false);
         }} />
-        <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => void readDraft('東京ビッグサイト · v2 测试清单', loadBuiltInCloudDemandFile)}>
-          <FileJson size={15} aria-hidden="true" />加载 v2 测试清单
+        <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => void readDraft(`東京ビッグサイト · v2 测试清单${dayLabel}`, async signal => {
+          const document = await loadBuiltInCloudDemandFile(signal);
+          return !dayNumber || dayNumber === 1 ? document : { ...document, booths: document.booths.map(booth => ({ ...booth, day: dayNumber })),
+            requests: document.requests.map(row => ({ ...row, externalRequestId: `${row.externalRequestId}/day-${dayNumber}` })) };
+        })}>
+          <FileJson size={15} aria-hidden="true" />{dayNumber === undefined ? '加载 v2 测试清单' : `加载第 ${dayNumber} 天测试清单`}
         </button>
       </div>
       {draft && <>
         <p className="cloud-demand-source">{draft.name} · {draft.document.requests.length} 条需求</p>
+        {needsLegacyDay && (dayNumber === undefined
+          ? <p className="cloud-demand-error" role="alert">请先选择导入日期，或在文件中补齐各摊位的日序。</p>
+          : <label><input type="checkbox" checked={assignLegacyDay} disabled={controlsDisabled} onChange={event => {
+            setAssignLegacyDay(event.currentTarget.checked); setReview(undefined); setOverrides(new Map()); setPicker(undefined);
+          }} />将旧清单中缺少日序的摊位补为第 {dayNumber} 天</label>)}
         <div className="cloud-demand-actions">
-          <button className="primary" type="button" disabled={controlsDisabled} onClick={preview}><ScanLine size={15} aria-hidden="true" />
+          <button className="primary" type="button" disabled={controlsDisabled || (needsLegacyDay && !assignLegacyDay)} onClick={preview}><ScanLine size={15} aria-hidden="true" />
             {choiceChanged ? '应用选择并重新预览' : review ? '重新预览' : '核对并预览'}
           </button>
           <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => { clearDraft(); setError(''); }}>清除当前清单</button>
@@ -336,11 +369,11 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
               <strong>{row.itemName}</strong>
               <p>{row.quantityRequested} {row.unitLabel} · 单位预算 {budget(row.maxUnitPriceMinor)}</p>
               <p>原始摊位 · {locationLabel(row)}</p>
-              {(selected || matched) && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel(selected ?? matched!)}</p>}
+              {(selected || matched) && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel({ ...(selected ?? matched!), day: row.day })}</p>}
               {row.status === 'conflict' && <p className="cloud-demand-error">客户、需求或摊位资料与云端记录不同。请核对源清单。</p>}
               {needsChoice && (row.candidates?.length ?? 0) > 0 && <div className="cloud-demand-candidates">
-                {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => selectBooth(row.boothRef, candidate)}>
-                  {locationLabel(candidate)}
+                {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => selectBooth(row.boothRef, { ...candidate, day: row.day })}>
+                  {locationLabel({ ...candidate, day: row.day })}
                 </button>)}
               </div>}
               {(needsChoice || selected) && <div className="cloud-demand-actions">
@@ -350,7 +383,8 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
                   const next = new Map(current); next.delete(row.boothRef); return next;
                 })}>取消此手动选择</button>}
               </div>}
-              {!controlsDisabled && picker === row.externalRequestId && <BoothPicker client={client} teamId={teamId} eventId={eventId} onChoose={match => selectBooth(row.boothRef, match)} />}
+              {!controlsDisabled && picker === row.externalRequestId && <BoothPicker client={client} teamId={teamId} eventId={eventId}
+                day={row.eventDay} dayNumber={row.day} onChoose={match => selectBooth(row.boothRef, match)} />}
             </li>;
           })}
         </ol>
@@ -363,14 +397,14 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
     </div>}
     <div className="cloud-demand-tasks">
       <div className="cloud-demand-tasks-heading">
-        <h3><ClipboardList size={17} aria-hidden="true" />活动共享待办 {taskState && !taskState.error && <small>{taskState.rows.length} 项</small>}</h3>
+        <h3><ClipboardList size={17} aria-hidden="true" />{dayNumber === undefined ? '活动共享待办' : '当日共享待办'} {taskState && !taskState.error && <small>{visibleTasks.length} 项</small>}</h3>
         <button type="button" className="secondary" disabled={taskLoading} onClick={refreshTasks}><RefreshCw size={14} aria-hidden="true" />刷新共享待办</button>
       </div>
       {taskLoading && <p role="status">正在读取云端待办…</p>}
       {taskState?.error && <p role="alert" className="cloud-demand-error">{taskState.error}</p>}
-      {taskState && !taskState.error && (taskState.rows.length > 0
-        ? <SharedDemandTasks rows={taskState.rows} />
-        : !taskLoading && <p>本活动还没有共享待办。领队或管理员确认导入后，待办会显示在这里。</p>)}
+      {taskState && !taskState.error && (visibleTasks.length > 0
+        ? <SharedDemandTasks rows={visibleTasks} />
+        : !taskLoading && <p>{dayNumber === undefined ? '本活动' : '当天'}还没有共享待办。</p>)}
     </div>
   </section>;
 }

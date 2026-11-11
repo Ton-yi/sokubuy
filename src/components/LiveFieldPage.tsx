@@ -31,6 +31,7 @@ type Props = {
   activity?: FieldActivity;
   mapError?: string;
   maps: readonly EventMapRow[];
+  eventDays?: readonly string[];
   onMapChange: (id: string) => void;
   onRetryMap: () => void;
   onBack: () => void;
@@ -157,7 +158,7 @@ function AddOrder({ activity, boothCode, busy, onSave }: {
   </form>;
 }
 
-export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, onMapChange, onRetryMap, onBack }: Props) {
+export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, eventDays, onMapChange, onRetryMap, onBack }: Props) {
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
@@ -551,10 +552,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chooseTab('chat');
   }
 
-  const selectedDay = maps.find(map => map.id === mapId)?.event_day ?? null;
+  const activeMap = maps.find(map => map.id === mapId);
+  const selectedDay = activeMap?.event_day ?? activity?.eventDay ?? null;
+  const dayIndex = selectedDay ? eventDays?.indexOf(selectedDay) ?? -1 : -1;
+  const dayName = dayIndex >= 0 ? `第${dayIndex + 1}天` : undefined;
   const dayMaps = selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps;
   const dayMapIds = new Set(dayMaps.map(map => map.id));
-  const dayRows = selectedDay ? rows.filter(row => (row.eventDay ?? (dayMapIds.has(row.eventMapId) ? selectedDay : null)) === selectedDay) : rows;
+  const dayRows = rows.filter(row => {
+    if (selectedDay) return row.eventDay === selectedDay || (row.eventDay == null && (dayMapIds.has(row.eventMapId) || row.eventMapId === mapId));
+    if (activeMap || activity?.eventDay === null) return row.eventDay == null;
+    return row.eventMapId === mapId;
+  });
   const normalized = query.normalize('NFKC').trim().toLowerCase();
   const shown = (inDeferred ? rows : dayRows).filter(row => {
     const state = states.get(row.taskId);
@@ -569,6 +577,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
   });
   const progress = data?.snapshot;
+  const dayProgress = selectedDay && progress ? dayRows.reduce((total, row) => {
+    const purchase = states.get(row.taskId)?.purchase;
+    if (!purchase) total.remainingCount++;
+    else if (purchase.amountMinor === null) total.pendingPriceCount++;
+    else total.knownTotalMinor += purchase.amountMinor;
+    return total;
+  }, { knownTotalMinor: 0, remainingCount: 0, pendingPriceCount: 0 }) : undefined;
+  const displayedProgress = dayProgress ?? progress;
   const canManageEvent = progress?.canManageEvent || progress?.canFinalize;
   const activeNav = preferences.nav.filter(item => item.visible);
   const editable = canWrite && Boolean(taskState && (!taskState.assignedTo || taskState.assignedTo === userId));
@@ -613,7 +629,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
         <div><button type="button" className="live-field-event-heading" onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
           <strong>{activity?.eventName ?? '活动现场'}</strong>
-          {activeDate && <span>{tokyoDate.format(new Date(activeDate))}</span>}<ChevronDown size={15} />
+          {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}<ChevronDown size={15} />
         </button></div>
         <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
       </header>
@@ -622,7 +638,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
         {!sheet && errors}{!sheet && capture}
         <section hidden={tab !== 'map'} aria-label="活动地图">
-          {maps.length > 1 && <div className="field-map-picker"><EventMapSelector maps={maps} selectedMapId={mapId} disabled={busy}
+          {maps.length > 1 && <div className="field-map-picker"><EventMapSelector maps={maps} selectedMapId={mapId} eventDays={eventDays} disabled={busy}
             onChange={id => { setZoom(1); setActiveBooth(undefined); onMapChange(id); }} /></div>}
           <FieldTeamTools client={client} teamId={teamId} eventId={eventId} userId={userId} maps={dayMaps} tasks={dayRows} mapId={mapId} eventDay={selectedDay}
             onNavigate={(id, code) => {
@@ -678,12 +694,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </section>
         <section hidden={tab !== 'differences'} className="field-differences" aria-label="购买对照">
           <div className="live-field-summary">
-            <strong>{progress?.finalized ? '结算已完成' : '购买对照'}</strong>
-            {progress && <><span>已知金额 {fieldMoney(progress.knownTotalMinor)} · 待记录 {progress.remainingCount} · 待补价 {progress.pendingPriceCount}</span>
-              {canManageEvent && <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', revision: progress.revision }, event.currentTarget)}>
-                {progress.finalized ? '查看结算' : '核对结算'}</button>}</>}
+            <strong>{dayName ? `${dayName}购买对照` : selectedDay ? '当日购买对照' : '购买对照'}</strong>
+            {displayedProgress && <span>已知金额 {fieldMoney(Number.isSafeInteger(displayedProgress.knownTotalMinor) ? displayedProgress.knownTotalMinor : null)} · 待记录 {displayedProgress.remainingCount} · 待补价 {displayedProgress.pendingPriceCount}</span>}
+            {progress && canManageEvent &&
+              <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', revision: progress.revision }, event.currentTarget)}>
+                {progress.finalized ? '查看活动结算' : '核对活动结算'}</button>}
           </div>
-          {rows.map(row => {
+          {dayRows.map(row => {
             const actual = states.get(row.taskId)?.purchase;
             return <button type="button" className="field-difference-card" key={row.taskId} onClick={event => openSheet({ kind: 'task', id: row.taskId, intent: 'detail' }, event.currentTarget)}>
               <div><strong>{row.boothCode} · {row.itemName}</strong><span>{row.hallName} · {row.customerName}</span></div>
@@ -735,7 +752,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       {sheet.kind === 'settings' && <div className="live-field-form"><FieldPushSettings client={client} userId={userId} />
         <FieldPreferences value={preferences} onChange={setPreferences} /></div>}
       {sheet.kind === 'event' && <div className="live-field-form">
-        {maps.length > 1 ? <EventMapSelector maps={maps} selectedMapId={mapId} disabled={busy} onChange={id => {
+        {maps.length > 1 ? <EventMapSelector maps={maps} selectedMapId={mapId} eventDays={eventDays} disabled={busy} onChange={id => {
           setZoom(1); setSelected(null); closeSheet(); onMapChange(id);
         }} /> : activity && <p>{[activity.venueName, activity.hallName].filter(Boolean).join(' · ')}</p>}
         {deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}

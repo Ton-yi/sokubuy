@@ -1,4 +1,6 @@
-export interface EventInput { teamId: string; eventName: string }
+import { sameEventDates, validEventDates } from './event-calendar.ts';
+
+export interface EventInput { teamId: string; eventName: string; eventDays?: string[] }
 export interface EventAttempt { id: string; userId: string; input: EventInput }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -10,10 +12,12 @@ function checked(value: unknown, userId: string): EventAttempt {
   const attempt = value as Partial<EventAttempt> | null;
   if (!attempt || typeof attempt.id !== 'string' || !uuid.test(attempt.id) || attempt.userId !== userId ||
     !attempt.input || typeof attempt.input.teamId !== 'string' || !uuid.test(attempt.input.teamId) ||
-    typeof attempt.input.eventName !== 'string' || !attempt.input.eventName.trim() || attempt.input.eventName.length > 200) {
+    typeof attempt.input.eventName !== 'string' || !attempt.input.eventName.trim() || attempt.input.eventName.length > 200 ||
+    (attempt.input.eventDays !== undefined && !validEventDates(attempt.input.eventDays))) {
     throw new Error('活动创建进度无法恢复。');
   }
-  return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName } };
+  return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName,
+    ...(attempt.input.eventDays ? { eventDays: [...attempt.input.eventDays] } : {}) } };
 }
 export function readEventAttempt(storage: StorageLike, projectRef: string, userId: string): EventAttempt | null {
   const raw = storage.getItem(eventAttemptKey(projectRef, userId));
@@ -25,7 +29,8 @@ export function readEventAttempt(storage: StorageLike, projectRef: string, userI
 export function saveEventAttempt(storage: StorageLike, projectRef: string, attempt: EventAttempt): void {
   const value = checked(attempt, attempt.userId);
   const previous = readEventAttempt(storage, projectRef, attempt.userId);
-  if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName)) {
+  if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName ||
+    !sameEventDates(previous.input.eventDays, value.input.eventDays))) {
     throw new Error('请先核对上次活动的创建结果。');
   }
   storage.setItem(eventAttemptKey(projectRef, attempt.userId), JSON.stringify({ schemaVersion: 1, attempt: value }));

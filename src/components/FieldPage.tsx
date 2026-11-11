@@ -22,6 +22,7 @@ type DraftEntry = { value: Draft; initial: string; recordId: string | null };
 type CommandInput = Command extends infer C ? C extends Command ? Omit<C, 'opId' | 'expectedVersion'> : never : never;
 export interface FieldActivity extends ActivityRehearsal {
   eventName: string;
+  eventDay?: string | null;
   venueName?: string;
   hallName: string;
   background?: FieldMapBackground;

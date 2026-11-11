@@ -8,6 +8,14 @@ const db = new PGlite({ extensions: { pgcrypto } });
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 let stage = 'Supabase service doubles';
 
+async function verify(file) {
+  stage = file;
+  const results = await db.exec(await read('database/' + file));
+  const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
+  assert.ok(verification, 'Integration fixture must report success.');
+  console.log(verification);
+}
+
 try {
   await db.exec(`
     create role anon;
@@ -64,16 +72,23 @@ try {
   const migration = await read('supabase/migrations/20261111043246_stallrun_event_dates_and_handoff.sql');
   assert.equal(migration, combined);
   await db.exec(migration);
+  await verify('verify-field-integration.sql');
 
-  stage = 'verify-field-integration.sql';
-  const results = await db.exec(await read('database/' + stage));
-  const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
-  assert.ok(verification, 'Integration fixture must report success.');
+  stage = 'activity day workspaces migration';
+  const workspaces = await Promise.all(['create-activity-with-days.sql', 'activity-map-templates.sql', 'demand-day-order.sql']
+    .map(file => read('database/' + file)));
+  const workspacesMigration = await read('supabase/migrations/20261111053010_stallrun_activity_day_workspaces.sql');
+  assert.equal(workspacesMigration, 'begin;\n\n' + workspaces.map(sql => sql.replace('\nbegin;\n', '\n').replace(/commit;\n$/, '').trimEnd()).join('\n\n') + '\n\ncommit;\n');
+  await db.exec(workspacesMigration);
+
+  for (const file of ['verify-create-activity-with-days.sql',
+    'verify-activity-map-templates.sql', 'verify-demand-day-order.sql']) {
+    await verify(file);
+  }
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records', 'public.settlement_versions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }
-  console.log(verification);
 } catch (error) {
   console.error(stage + ':', [error.message, error.detail, error.where].filter(Boolean).join('\n'));
   process.exitCode = 1;

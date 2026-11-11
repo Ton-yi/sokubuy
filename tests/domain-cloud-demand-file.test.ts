@@ -52,6 +52,19 @@ test('cloud demand files distinguish same-hall booth codes across activity dates
   }
 });
 
+test('cloud demand files accept positive day ordinals and separate the same booth on different days', () => {
+  const input = sample();
+  const first = { ...input.booths[0], day: 1 };
+  const second = { ...first, boothRef: 'two', day: 2 };
+  const parsed = parseCloudDemandFile(JSON.stringify({ ...input, booths: [first, second] }));
+  assert.deepEqual(parsed.booths.map(row => [row.boothRef, row.day]), [['one', 1], ['two', 2]]);
+  assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, booths: [first, { ...second, day: 1 }] })), /同一天同一展厅/);
+  for (const day of [0, -1, 1.2, 367, '1', null]) {
+    assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, booths: [{ ...first, day }] })), /活动日序 day/);
+  }
+  assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, booths: [{ ...first, eventDay: '2026-11-13' }] })), /请只填写活动日序/);
+});
+
 test('only the hosted built-in file can resolve relative fixture images', async t => {
   assert.throws(() => parseCloudDemandFile(fixture), /HTTPS/);
   for (const url of ['http://example.com/foo', 'https://user:password@example.com/foo', 'https://\\example.com/foo', 'https://[2001:db8::1]/foo', '//example.com/foo', 'data:image/png;base64,ABC']) {
@@ -64,6 +77,7 @@ test('only the hosted built-in file can resolve relative fixture images', async 
   assert.equal(mock.mock.calls[0].arguments[0], '/fixtures/demand-import-v2/stallrun-demand-import-v2-test.json');
   assert.equal(document.requests.length, 18);
   assert.equal(document.booths.length, 12);
+  assert.ok(document.booths.every(row => row.day === 1));
   assert.equal(document.booths[0].boothImage[0].url, 'https://s.bbeday.cc/fixtures/demand-import-v2/assets/a07a-e123-booth.png');
   assert.ok(document.requests[0].requestImage.every(image => image.url.startsWith('https://s.bbeday.cc/fixtures/demand-import-v2/assets/')));
   assert.deepEqual(document.booths.filter(row => row.boothCode === 'A-07a').map(row => row.hallName), ['東１２３', '東４５６']);

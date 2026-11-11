@@ -56,6 +56,17 @@
 .environment-add-event { margin-top: 16px; min-height: 44px; }
 .environment-event-form { padding: 16px; border-radius: 10px; background: #fafcf7; border: 1px solid #e5ebdf; }
 .environment-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.environment-date-fields { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid #dfe9d7; border-radius: 9px; }
+.environment-date-fields legend { padding: 0 5px; color: #527144; font-size: 13px; }
+.environment-date-fields > label { width: min(100%, 7rem); }
+.environment-date-fields input { min-width: 0; width: 100%; }
+.environment-date-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 10px; }
+.environment-activity-calendar { margin: 20px 0; }
+.environment-activity-calendar h2 { display: flex; align-items: center; gap: 8px; font-size: 19px; color: #3f5738; }
+.environment-day-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.environment-day-nav > * { display: grid; gap: 3px; padding: 9px 13px; border: 1px solid #dfe9d7; border-radius: 8px; background: #fafcf7; color: #527144; text-align: left; }
+.environment-day-nav button[aria-pressed="true"] { border-color: #93af83; background: #eaf2e3; color: #345b2a; }
+.environment-day-nav span { color: #566951; font-size: 12px; }
 @media(max-width:640px) { .environment-workspace-picker select { font-size: 16px; } .environment-form-actions .primary { min-height: 44px; } }
 .environment-management-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
 .environment-management-heading h1 { margin: 9px 0 8px; font-size: 29px; font-weight: 550; letter-spacing: -.03em; }

@@ -19,8 +19,7 @@ export type MapManagementActivityHall = {
 export type MapManagementActivity = {
   id: string;
   name: string;
-  days?: readonly string[];
-  day?: string | null;
+  dayNumber: number;
   halls: readonly MapManagementActivityHall[];
 };
 
@@ -29,6 +28,7 @@ export type MapManagementProps = {
   venues: readonly Venue[];
   halls: readonly HallRow[];
   templates: readonly CloudMapDraft[];
+  activityTemplates?: readonly CloudMapDraft[];
   activity?: MapManagementActivity;
   loading?: boolean;
   busy?: boolean;
@@ -36,7 +36,7 @@ export type MapManagementProps = {
   canEdit?: boolean;
   canEditActivity?: boolean;
   activityOnly?: boolean;
-  initialTab?: 'venues' | 'activity';
+  initialTab?: 'venues' | 'activity' | 'templates';
   onRetry?: () => void | Promise<void>;
   onCreateVenue?: (input: VenueInput) => Promise<Venue>;
   onEditVenue?: (venue: Venue, input: VenueInput) => Promise<Venue>;
@@ -45,8 +45,7 @@ export type MapManagementProps = {
   onCreateTemplate?: (hall: HallRow | undefined, kind: 'blank' | 'image') => void | Promise<void>;
   onEditTemplate: (template: CloudMapDraft) => void | Promise<void>;
   onAddActivityHall?: (hall: HallRow) => Promise<void>;
-  onActivityDayChange?: (day: string) => void;
-  onSaveActivityDays?: (days: readonly string[]) => Promise<void>;
+  onAddActivityTemplate?: (template: CloudMapDraft) => Promise<void>;
   onCreateActivityDraft?: (hall: HallRow) => void | Promise<void>;
   onOpenActivityDraft?: (draft: CloudMapDraft) => void | Promise<void>;
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow) => Promise<void>;
@@ -59,9 +58,9 @@ export type MapManagementProps = {
 type ModalState =
   | { kind: 'venue'; venue?: Venue }
   | { kind: 'hall'; venue: Venue; hall?: HallRow }
-  | { kind: 'preview'; template: CloudMapDraft; activityDraft?: boolean }
+  | { kind: 'preview'; template: CloudMapDraft; activityDraft?: boolean; activityTemplate?: boolean }
   | { kind: 'pick'; target: MapManagementActivityHall }
-  | { kind: 'days' }
+  | { kind: 'activity-template'; returnTo?: MapManagementActivityHall }
   | { kind: 'add-hall' };
 
 const blankVenue = { name: '', address: '', description: '' };
@@ -70,6 +69,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
 const compareNamedRows = (a: { name: string; id: string }, b: { name: string; id: string }) =>
   nameOrder.compare(a.name, b.name) || a.id.localeCompare(b.id);
+const templateKey = (template: CloudMapDraft) => `${template.id}:${template.revision}`;
 
 /** Renders the saved geometry, including actual a/b split directions. No preview data is synthesized. */
 export function MapGeometryPreview({ file, large = false }: { file: MapTemplateFile; large?: boolean }) {
@@ -136,10 +136,10 @@ function TemplateCard({ template, blocked, canEdit, selected, onPreview, onEdit 
   </article>;
 }
 
-export default function MapManagement({ teamName, venues, halls, templates, activity, loading = false, busy = false, error,
+export default function MapManagement({ teamName, venues, halls, templates, activityTemplates = [], activity, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onCreateTemplate, onEditTemplate, onAddActivityHall, onCreateActivityDraft, onOpenActivityDraft, onApplyTemplate,
-  onViewPublished, onAssignTemplate, onBusyChange, onDialogOpenChange, onActivityDayChange, onSaveActivityDays }: MapManagementProps) {
+  onViewPublished, onAssignTemplate, onBusyChange, onDialogOpenChange, onAddActivityTemplate }: MapManagementProps) {
   const [tab, setTab] = useState(initialTab);
   const [venueId, setVenueId] = useState('');
   const [hallId, setHallId] = useState('');
@@ -148,8 +148,7 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
   const [venueInput, setVenueInput] = useState(blankVenue);
   const [hallName, setHallName] = useState('');
   const [candidateId, setCandidateId] = useState('');
-  const [draftDays, setDraftDays] = useState<string[]>([]);
-  const [newDay, setNewDay] = useState('');
+  const [sourceHallId, setSourceHallId] = useState('');
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState('');
   const actionInFlight = useRef(false);
@@ -163,7 +162,7 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
   const hallIds = new Set(halls.map(hall => hall.id));
   const unassignedTemplates = templates.filter(template => !template.hallId || !hallIds.has(template.hallId));
   const displayedTemplates = unassigned ? unassignedTemplates : templates.filter(template => !!selectedHall && template.hallId === selectedHall.id);
-  const activeTab = (activityOnly || tab === 'activity') && activity ? 'activity' : 'venues';
+  const activeTab = activity ? tab === 'templates' && canEditActivity ? 'templates' : activityOnly || tab === 'activity' ? 'activity' : 'venues' : 'venues';
   const addedHallIds = new Set(activity?.halls.map(row => row.hall.id) ?? []);
   const availableHalls = halls.filter(hall => !addedHallIds.has(hall.id));
   const venueGroups = activity?.halls.reduce<Map<string, { venue: Pick<Venue, 'id' | 'name'>; rows: MapManagementActivityHall[] }>>((groups, row) => {
@@ -172,10 +171,13 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
     return groups;
   }, new Map());
   const pickerTarget = modal?.kind === 'pick' ? activity?.halls.find(row => row.hall.id === modal.target.hall.id) : undefined;
-  const choices = activityMapTemplateChoices(templates, halls, pickerTarget?.hall.id ?? '');
-  const candidates = choices.matching;
-  const candidate = [...candidates, ...choices.unassigned].find(template => template.id === candidateId);
-  const candidateNeedsAssignment = Boolean(candidate && choices.unassigned.some(template => template.id === candidate.id));
+  const pinned = new Set(activityTemplates.map(templateKey));
+  const sources = templates.filter(template => !template.eventId && template.revision > 0 && !('localOnly' in template && template.localOnly) &&
+    !pinned.has(templateKey(template)) && (template.hallId ? hallIds.has(template.hallId) : Boolean(onAssignTemplate)));
+  const candidates = modal?.kind === 'activity-template' ? sources : activityMapTemplateChoices(activityTemplates, halls, pickerTarget?.hall.id ?? '').matching;
+  const candidate = candidates.find(template => templateKey(template) === candidateId);
+  const sourceHall = halls.find(hall => hall.id === sourceHallId);
+  const candidateNeedsAssignment = modal?.kind === 'activity-template' && Boolean(candidate && !candidate.hallId);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDialogOpenChange?.(!!modal); return () => onDialogOpenChange?.(false); }, [!!modal, onDialogOpenChange]);
@@ -195,9 +197,9 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
     if (blocked) return;
     setActionError('');
     setCandidateId('');
+    setSourceHallId('');
     if (next.kind === 'venue') setVenueInput(next.venue ? { name: next.venue.name, address: next.venue.address ?? '', description: next.venue.description ?? '' } : blankVenue);
     if (next.kind === 'hall') setHallName(next.hall?.name ?? '');
-    if (next.kind === 'days') { setDraftDays([...(activity?.days ?? [])]); setNewDay(''); }
     setModal(next);
   }
   function closeModal() { if (!blocked) { setModal(undefined); setActionError(''); } }
@@ -241,7 +243,10 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
       <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>地图工作区</h2><p>StallRun · {teamName}</p></div></div>
       <nav className="map-management-tabs" aria-label="地图管理页面">
         {!activityOnly && <button type="button" aria-current={activeTab === 'venues' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('venues'); setActionError(''); }}><Building2 size={16} />会场管理</button>}
-        {activity && <button type="button" aria-current={activeTab === 'activity' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('activity'); setActionError(''); }}><MapIcon size={16} />活动模板管理</button>}
+        {activity && <>
+          <button type="button" aria-current={activeTab === 'activity' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('activity'); setActionError(''); }}><MapIcon size={16} />当天地图</button>
+          {canEditActivity && <button type="button" aria-current={activeTab === 'templates' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('templates'); setActionError(''); }}><Layers3 size={16} />活动地图模板</button>}
+        </>}
       </nav>
     </header>
     {error && <div className="map-management-feedback"><p className="map-management-error" role="alert">{error}</p>{onRetry && <button className="map-management-link" type="button" disabled={blocked} onClick={() => void act(onRetry)}><RefreshCw size={14} />重新读取</button>}</div>}
@@ -271,21 +276,20 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
           : !loading && <div className="map-management-empty"><MapIcon size={28} /><strong>{unassigned ? '没有未分配的模板' : selectedHall ? '这个展厅还没有地图模板' : '选择一个展厅开始制作地图'}</strong><p>{unassigned ? '团队模板都已关联到展厅。' : selectedHall ? '上传场馆底图，或使用空白底图创建第一份模板。' : '会场、展厅和地图模板分别管理，后续可用于不同活动。'}</p></div>}
         <p className="map-management-footnote">团队模板可在活动的不同日期复用，每次套用会生成独立草稿。</p>
       </main>
-    </div> : activity && <div className="map-management-activity">
-      <div className="map-management-main-heading"><div><p className="map-management-breadcrumb">当前活动</p><h3>{activity.name}</h3><p className="map-management-muted">按活动日期管理会场和展厅地图。</p></div><div className="map-management-actions"><span className="map-management-completion">{activity.halls.filter(row => row.draft || row.published).length} / {activity.halls.length} 个展厅已配置</span>{canEditActivity && onAddActivityHall && <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !availableHalls.length} onClick={() => openModal({ kind: 'add-hall' })}><Plus size={15} />加入展厅</button>}</div></div>
-      <div className="map-management-actions map-management-days">
-        {activity.days?.length ? <label>活动日期（日本时间） <select value={activity.day ?? ''} disabled={blocked} onChange={event => onActivityDayChange?.(event.currentTarget.value)}>
-          {activity.days.map(day => <option key={day} value={day}>{day}</option>)}
-        </select></label> : <span className="map-management-muted">未设置活动日期</span>}
-        {canEditActivity && onSaveActivityDays && <button type="button" className="map-management-button" disabled={activityMutationDisabled} onClick={() => openModal({ kind: 'days' })}><Pencil size={14} />编辑活动日期</button>}
+    </div> : activity && (activeTab === 'templates' ? <div className="map-management-activity">
+      <div className="map-management-main-heading"><div><p className="map-management-breadcrumb">{activity.name}</p><h3>活动地图模板 <span>{activityTemplates.length}</span></h3></div>
+        {canEditActivity && onAddActivityTemplate && <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled} onClick={() => openModal({ kind: 'activity-template' })}><Plus size={15} />加入已有模板</button>}
       </div>
-      {!canEditActivity && <p className="map-management-permission">当前账号可以查看本活动的地图配置。</p>}
+      {activityTemplates.length ? <div className="map-management-template-grid">{activityTemplates.map(template => <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={false}
+        onPreview={() => openModal({ kind: 'preview', template, activityTemplate: true })} />)}</div> : !loading && <p className="map-management-empty-copy">这场活动还没有地图模板。加入模板后，各举办日都可使用同一修订。</p>}
+    </div> : <div className="map-management-activity">
+      <div className="map-management-main-heading"><div><p className="map-management-breadcrumb">{activity.name}</p><h3>第{activity.dayNumber}天地图配置</h3></div><div className="map-management-actions"><span className="map-management-completion">{activity.halls.filter(row => row.draft || row.published).length} / {activity.halls.length} 个展厅已配置</span>{canEditActivity && onAddActivityHall && <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !availableHalls.length} onClick={() => openModal({ kind: 'add-hall' })}><Plus size={15} />加入展厅</button>}</div></div>
       {venueGroups && [...venueGroups.values()].sort((a, b) => compareNamedRows(a.venue, b.venue)).map(group => <section className="map-management-venue-group" key={group.venue.id} aria-label={group.venue.name}>
         <div className="map-management-group-heading"><h4><Building2 size={17} />{group.venue.name}</h4><span>{group.rows.length} 个展厅</span></div>
         <div className="map-management-activity-grid">{[...group.rows].sort((a, b) => compareNamedRows(a.hall, b.hall)).map(row => <article className="map-management-activity-card" key={row.hall.id}>
           <div className="map-management-card-heading"><h4>{row.hall.name}</h4><span className="map-management-status" data-status={row.published ? 'published' : row.draft ? 'draft' : 'missing'}>{row.published ? '已发布' : row.draft ? '独立草稿' : '未配置'}</span></div>
           {row.draft && !row.published ? <button type="button" className="map-management-activity-preview" disabled={blocked} aria-label={`预览 ${row.draft.file.name}`} onClick={() => openModal({ kind: 'preview', template: row.draft!, activityDraft: true })}><MapGeometryPreview file={row.draft.file} /></button> : <div className="map-management-activity-placeholder">{row.published ? <><Check size={24} /><span>活动地图已发布</span></> : <><MapIcon size={24} /><span>尚未配置地图</span></>}</div>}
-          <div className="map-management-activity-copy"><strong>{row.published?.name ?? row.draft?.file.name ?? '为这个展厅准备地图'}</strong><p>{row.published ? `已发布地图${row.published.template ? ` · 版本 ${row.published.template.version}` : ''}` : row.draft ? `${draftCount(row.draft.file)} 个摊位 · 本活动独立草稿` : '可从对应展厅的团队模板库中选择。'}</p></div>
+          <div className="map-management-activity-copy"><strong>{row.published?.name ?? row.draft?.file.name ?? '为这个展厅准备地图'}</strong><p>{row.published ? `已发布地图${row.published.template ? ` · 版本 ${row.published.template.version}` : ''}` : row.draft ? `${draftCount(row.draft.file)} 个摊位 · 当天地图草稿` : '可套用本活动对应展厅的模板。'}</p></div>
           <div className="map-management-activity-actions">{row.published ? <>{onViewPublished && <button className="map-management-button" type="button" disabled={blocked} onClick={() => void act(() => onViewPublished(row.published!))}><Eye size={15} />查看已发布地图</button>}<small>发布后仅供查看</small></> : <>
             {row.draft && onOpenActivityDraft && canEditActivity && <button className="map-management-button is-primary" type="button" disabled={activityMutationDisabled} onClick={() => void act(() => onOpenActivityDraft(row.draft!))}><Pencil size={15} />编辑活动草稿</button>}
             {canEditActivity && onApplyTemplate && <button className="map-management-button" type="button" disabled={activityMutationDisabled} onClick={() => pickTemplate(row)}><Layers3 size={15} />{row.draft ? '更换模板' : '选择模板'}</button>}
@@ -293,20 +297,11 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
           </>}</div>
         </article>)}</div>
       </section>)}
-      {!activity.halls.length && !loading && <div className="map-management-empty"><Building2 size={28} /><strong>本活动尚未加入展厅</strong><p>{availableHalls.length ? '加入已有展厅，再为每个展厅选择地图模板。' : '先在会场管理中创建会场和展厅，再加入本活动。'}</p></div>}
-    </div>}
-    {modal && <Dialog title={modal.kind === 'venue' ? modal.venue ? '修改会场资料' : '新增会场' : modal.kind === 'hall' ? modal.hall ? '修改展厅名称' : '新增展厅' : modal.kind === 'preview' ? modal.template.file.name : modal.kind === 'pick' ? '选择地图模板' : modal.kind === 'days' ? '编辑活动日期' : '加入已有展厅'}
+      {!activity.halls.length && !loading && <div className="map-management-empty"><Building2 size={28} /><strong>当天尚未加入展厅</strong><p>{availableHalls.length ? '加入已有展厅，再为每个展厅选择地图模板。' : '先在会场管理中创建会场和展厅，再加入举办日。'}</p></div>}
+    </div>)}
+    {modal && <Dialog title={modal.kind === 'venue' ? modal.venue ? '修改会场资料' : '新增会场' : modal.kind === 'hall' ? modal.hall ? '修改展厅名称' : '新增展厅' : modal.kind === 'preview' ? modal.template.file.name : modal.kind === 'pick' ? '选择当天地图使用的模板' : modal.kind === 'activity-template' ? '加入活动地图模板' : '加入已有展厅'}
       subtitle={modal.kind === 'hall' ? modal.venue.name : modal.kind === 'pick' ? `${modal.target.venue.name} / ${modal.target.hall.name}` : modal.kind === 'preview' ? modal.template.location ? `${modal.template.location.venueName} / ${modal.template.location.hallName}` : '未分配模板' : undefined}
       blocked={blocked} onClose={closeModal}>
-      {modal.kind === 'days' && <div className="map-management-form">
-        <p className="map-management-muted">可分别添加不连续的日期。每一天单独配置展厅，并可套用同一份地图模板。</p>
-        <div className="map-management-actions"><label>添加日期<input type="date" value={newDay} disabled={blocked}
-          onInput={event => setNewDay(event.currentTarget.value)} onChange={event => setNewDay(event.currentTarget.value)} /></label>
-          <button type="button" className="map-management-button" disabled={blocked || !newDay || draftDays.includes(newDay)} onClick={() => { setDraftDays([...draftDays, newDay].sort()); setNewDay(''); }}><Plus size={14} />添加</button></div>
-        {draftDays.map(day => <div className="map-management-add-hall" key={day}><span>{day}</span><button type="button" className="map-management-link" disabled={blocked} aria-label={`移除 ${day}`} onClick={() => setDraftDays(draftDays.filter(value => value !== day))}>移除</button></div>)}
-        {localError}<div className="map-management-dialog-actions"><button type="button" className="map-management-button" disabled={blocked} onClick={closeModal}>取消</button>
-          <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !onSaveActivityDays} onClick={() => { if (onSaveActivityDays) void act(() => onSaveActivityDays(newDay && !draftDays.includes(newDay) ? [...draftDays, newDay].sort() : draftDays), () => setModal(undefined)); }}>{pending ? '正在保存…' : '保存日期'}</button></div>
-      </div>}
       {modal.kind === 'venue' && <form className="map-management-form" onSubmit={submitVenue}>
         <label>会场名称<input autoFocus required maxLength={200} value={venueInput.name} disabled={blocked} onChange={event => setVenueInput({ ...venueInput, name: event.currentTarget.value })} placeholder="例如 東京ビッグサイト" /></label>
         <label>地址<input maxLength={300} value={venueInput.address} disabled={blocked} onChange={event => setVenueInput({ ...venueInput, address: event.currentTarget.value })} /></label>
@@ -318,27 +313,51 @@ export default function MapManagement({ teamName, venues, halls, templates, acti
         <p className="map-management-muted">展厅属于「{modal.venue.name}」。地图将通过展厅 ID 关联。</p>
         {localError}<div className="map-management-dialog-actions"><button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>取消</button><button className="map-management-button is-primary" type="submit" disabled={mutationDisabled || !hallName.trim()}>{pending ? '正在保存…' : '保存展厅'}</button></div>
       </form>}
-      {modal.kind === 'preview' && <><MapGeometryPreview file={modal.template.file} large /><div className="map-management-preview-meta"><span>{draftCount(modal.template.file)} 个摊位</span><span>修订 {modal.template.revision}</span><span>{modal.template.file.background ? `底图 ${modal.template.file.background.width} × ${modal.template.file.background.height}` : '空白底图'}</span></div>{localError}<div className="map-management-dialog-actions"><button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>关闭预览</button>{(modal.activityDraft ? canEditActivity && onOpenActivityDraft : canEdit) && <button className="map-management-button is-primary" type="button" disabled={blocked} onClick={() => void act(() => modal.activityDraft ? onOpenActivityDraft?.(modal.template) : onEditTemplate(modal.template), () => setModal(undefined))}><Pencil size={15} />编辑{modal.activityDraft ? '活动草稿' : '模板'}</button>}</div></>}
-      {modal.kind === 'pick' && <>
+      {modal.kind === 'preview' && <><MapGeometryPreview file={modal.template.file} large /><div className="map-management-preview-meta"><span>{draftCount(modal.template.file)} 个摊位</span><span>修订 {modal.template.revision}</span><span>{modal.template.file.background ? `底图 ${modal.template.file.background.width} × ${modal.template.file.background.height}` : '空白底图'}</span></div>{localError}<div className="map-management-dialog-actions"><button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>关闭预览</button>{!modal.activityTemplate && (modal.activityDraft ? canEditActivity && onOpenActivityDraft : canEdit) && <button className="map-management-button is-primary" type="button" disabled={blocked} onClick={() => void act(() => modal.activityDraft ? onOpenActivityDraft?.(modal.template) : onEditTemplate(modal.template), () => setModal(undefined))}><Pencil size={15} />编辑{modal.activityDraft ? '活动草稿' : '模板'}</button>}</div></>}
+      {(modal.kind === 'pick' || modal.kind === 'activity-template') && <>
         {pickerTarget?.published ? <p className="map-management-permission">这个展厅的地图已发布，不能更换模板。</p> : <>
-          <p className="map-management-picker-note">选择模板并预览，确认后套用为本活动的独立草稿。</p>
-          {candidates.length || choices.unassigned.length ? <div className="map-management-picker-layout"><div className="map-management-picker-list">
-            <h4 className="map-management-picker-section">本展厅模板 · {candidates.length}</h4>
-            {candidates.map(template => <TemplateCard key={template.id} template={template} canEdit={false} blocked={blocked} selected={candidate?.id === template.id} onPreview={() => setCandidateId(template.id)} />)}
-            {!candidates.length && <p className="map-management-muted">本展厅尚未归档模板，可从下方未分配模板选择。</p>}
-            {!!choices.unassigned.length && <><h4 className="map-management-picker-section">未分配模板 · {choices.unassigned.length}</h4><p className="map-management-muted">先明确归档到此展厅，再套用。已归属其他展厅的模板不会混入。</p>{choices.unassigned.map(template => <TemplateCard key={template.id} template={template} canEdit={false} blocked={blocked} selected={candidate?.id === template.id} onPreview={() => setCandidateId(template.id)} />)}</>}
-          </div><div className="map-management-picker-preview">{candidate ? <><h4>{candidate.file.name}</h4><MapGeometryPreview file={candidate.file} large /><p className="map-management-muted">{draftCount(candidate.file)} 个摊位 · 修订 {candidate.revision}</p>{candidateNeedsAssignment && <p className="map-management-picker-assignment">这份共享模板尚未归档。确认后会将其归属设为「{modal.target.venue.name} / {modal.target.hall.name}」，团队模板库也会同步显示此归属。</p>}</> : <div className="map-management-empty"><Eye size={25} /><p>选择左侧模板以预览地图。</p></div>}</div></div> : <div className="map-management-empty"><Layers3 size={26} /><strong>这个展厅还没有团队模板</strong><p>先到会场管理，为「{modal.target.hall.name}」制作模板。尚未同步的本机模板需要先保存到团队。</p></div>}
-          {pickerTarget?.draft && <p className="map-management-picker-note">套用将更新本活动的独立草稿，请先确认当前草稿的修改已保留。</p>}
-          {localError}<div className="map-management-dialog-actions"><button type="button" className="map-management-button" disabled={blocked} onClick={closeModal}>取消</button>{candidateNeedsAssignment ? <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !canEdit || !candidate || !pickerTarget || !onAssignTemplate} onClick={() => { if (candidate && pickerTarget && !pickerTarget.published && onAssignTemplate) void act(async () => { const saved = await onAssignTemplate(candidate, pickerTarget.hall); if (mounted.current) setCandidateId(saved.id); }); }}>{pending ? '正在归档…' : '归档到本展厅并选择'}</button> : <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !candidate || !pickerTarget || !onApplyTemplate} onClick={() => { if (candidate && pickerTarget && !pickerTarget.published && onApplyTemplate) void act(() => onApplyTemplate(candidate, pickerTarget.hall), () => setModal(undefined)); }}>{pending ? '正在套用…' : '确认套用'}</button>}</div>
+          <p className="map-management-picker-note">{modal.kind === 'activity-template' ? '选择要加入活动的模板修订。加入后可在多个举办日使用。' : '选择活动模板并预览，确认后会生成当天的地图草稿。'}</p>
+          {candidates.length ? <div className="map-management-picker-layout">
+            <div className="map-management-picker-list">
+              {candidates.map(template => <TemplateCard key={templateKey(template)} template={template} canEdit={false} blocked={blocked}
+                selected={candidateId === templateKey(template)} onPreview={() => setCandidateId(templateKey(template))} />)}
+            </div>
+            <div className="map-management-picker-preview">{candidate ? <>
+              <h4>{candidate.file.name}</h4><MapGeometryPreview file={candidate.file} large />
+              <p className="map-management-muted">{draftCount(candidate.file)} 个摊位 · 修订 {candidate.revision}</p>
+              {candidateNeedsAssignment && <label className="map-management-picker-assignment">归档到展厅<select value={sourceHallId} disabled={blocked} onChange={event => setSourceHallId(event.currentTarget.value)}>
+                <option value="">选择展厅</option>{halls.map(hall => <option key={hall.id} value={hall.id}>{venues.find(venue => venue.id === hall.venue_id)?.name} / {hall.name}</option>)}
+              </select></label>}
+            </> : <div className="map-management-empty"><Eye size={25} /><p>选择模板以预览地图。</p></div>}</div>
+          </div> : <div className="map-management-empty"><Layers3 size={26} /><strong>{modal.kind === 'activity-template' ? '暂无可加入的团队模板修订' : '这个展厅还没有活动模板'}</strong>
+            <p>{modal.kind === 'activity-template' ? '可在会场管理制作并保存新的团队模板。' : '先将对应展厅的团队模板加入活动。'}</p></div>}
+          {pickerTarget?.draft && <p className="map-management-picker-note">套用将更新当天地图草稿，请先确认已保存需要保留的修改。</p>}
+          {localError}<div className="map-management-dialog-actions">
+            <button type="button" className="map-management-button" disabled={blocked} onClick={closeModal}>取消</button>
+            {modal.kind === 'pick' && onAddActivityTemplate && <button type="button" className="map-management-button" disabled={activityMutationDisabled}
+              onClick={() => openModal({ kind: 'activity-template', returnTo: modal.target })}>加入活动模板</button>}
+            {modal.kind === 'activity-template' ? <button type="button" className="map-management-button is-primary"
+              disabled={activityMutationDisabled || !candidate || !onAddActivityTemplate || (candidateNeedsAssignment && (!sourceHall || !onAssignTemplate))}
+              onClick={() => {
+                if (!candidate || !onAddActivityTemplate) return;
+                void act(async () => {
+                  const template = candidateNeedsAssignment && sourceHall && onAssignTemplate ? await onAssignTemplate(candidate, sourceHall) : candidate;
+                  await onAddActivityTemplate(template);
+                }, () => modal.returnTo ? openModal({ kind: 'pick', target: modal.returnTo }) : setModal(undefined));
+              }}>{pending ? '正在加入…' : candidateNeedsAssignment ? '归档并加入活动' : '加入活动'}</button> :
+              <button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled || !candidate || !pickerTarget || !onApplyTemplate}
+                onClick={() => { if (candidate && pickerTarget && !pickerTarget.published && onApplyTemplate) void act(() => onApplyTemplate(candidate, pickerTarget.hall), () => setModal(undefined)); }}>
+                {pending ? '正在套用…' : '确认套用'}</button>}
+          </div>
         </>}
       </>}
       {modal.kind === 'add-hall' && <>
-        <p className="map-management-picker-note">从团队已有会场中选择展厅加入「{activity?.name}」。</p>
+        <p className="map-management-picker-note">选择「{activity?.name}」第{activity?.dayNumber}天使用的展厅。</p>
         <div className="map-management-add-halls">{venues.map(venue => {
           const rows = availableHalls.filter(hall => hall.venue_id === venue.id);
-          return !!rows.length && <section key={venue.id}><h4><Building2 size={16} />{venue.name}</h4>{rows.map(hall => <div className="map-management-add-hall" key={hall.id}><span>{hall.name}</span><button type="button" className="map-management-button" disabled={activityMutationDisabled || !onAddActivityHall} onClick={() => { if (onAddActivityHall) void act(() => onAddActivityHall(hall)); }}><Plus size={14} />加入活动</button></div>)}</section>;
+          return !!rows.length && <section key={venue.id}><h4><Building2 size={16} />{venue.name}</h4>{rows.map(hall => <div className="map-management-add-hall" key={hall.id}><span>{hall.name}</span><button type="button" className="map-management-button" disabled={activityMutationDisabled || !onAddActivityHall} onClick={() => { if (onAddActivityHall) void act(() => onAddActivityHall(hall)); }}><Plus size={14} />加入当天</button></div>)}</section>;
         })}</div>
-        {!availableHalls.length && <p className="map-management-empty-copy">所有已有展厅都已加入本活动。可到会场管理创建更多展厅。</p>}
+        {!availableHalls.length && <p className="map-management-empty-copy">所有已有展厅都已加入当天。可到会场管理创建更多展厅。</p>}
         {localError}<div className="map-management-dialog-actions"><button type="button" className="map-management-button" disabled={blocked} onClick={closeModal}>完成</button></div>
       </>}
     </Dialog>}

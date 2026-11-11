@@ -53,6 +53,31 @@ export async function saveEventDays(client: SupabaseClient, scope: CloudMapScope
     p_event_id: selected.eventId, p_days: [...dates], p_expected_revision: revision }, signal));
 }
 
+export async function listEventMapTemplates(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<CloudMapDraft[]> {
+  const selected = eventScope(scope);
+  const rows = await rpc(client, selected, 'list_event_map_templates', { p_team_id: selected.teamId, p_event_id: selected.eventId }, signal);
+  if (!Array.isArray(rows)) throw new Error('活动地图模板暂时无法核对，请重新读取。');
+  const templates = rows.map(row => decodeCloudMapDraftRow(row, { ...selected, eventId: null }));
+  if (new Set(templates.map(template => `${template.id}:${template.revision}`)).size !== templates.length) {
+    throw new Error('活动地图模板中包含重复版本，请重新读取。');
+  }
+  return templates;
+}
+
+export async function addEventMapTemplate(client: SupabaseClient, scope: CloudMapScope, template: CloudMapDraft, signal?: AbortSignal): Promise<CloudMapDraft> {
+  const selected = eventScope(scope);
+  requireIds(template.id);
+  validateRevision(template.revision);
+  if (template.eventId || template.teamId !== selected.teamId || !template.hallId) throw new Error('请先将团队模板关联到展厅。');
+  const result = await rpc(client, selected, 'add_event_map_template', { p_team_id: selected.teamId, p_event_id: selected.eventId,
+    p_template_id: template.id, p_template_revision: template.revision }, signal);
+  const added = decodeCloudMapDraftRow(result, { ...selected, eventId: null });
+  if (added.id !== template.id || added.revision !== template.revision || added.hallId !== template.hallId) {
+    throw new Error('加入活动地图模板的结果无法核对，请重新读取。');
+  }
+  return added;
+}
+
 /** Only persisted cloud bindings decide where a template can be applied; old labels are historical text. */
 export function activityMapTemplateChoices(templates: readonly CloudMapDraft[], halls: readonly Pick<HallRow, 'id'>[], targetHallId: string) {
   const knownHalls = new Set(halls.map(hall => hall.id));

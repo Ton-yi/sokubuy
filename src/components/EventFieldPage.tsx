@@ -6,6 +6,7 @@ import EventMapSelector from './EventMapSelector.tsx';
 import type { FieldActivity } from './FieldPage.tsx';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
+import { loadEventDays } from '../lib/map-management.ts';
 
 type Account = { userId: string } | { error: string };
 type Directory = { userId: string } & ({ maps: EventMapRow[] } | { error: true });
@@ -21,6 +22,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   const client = providedClient ?? getSupabaseClient();
   const [account, setAccount] = useState<Account>();
   const [directory, setDirectory] = useState<Directory>();
+  const [calendar, setCalendar] = useState<{ userId: string; days: string[] }>();
   const [mapLoad, setMapLoad] = useState<MapLoad>();
   const [authRetry, setAuthRetry] = useState(0);
   const [directoryRetry, setDirectoryRetry] = useState(0);
@@ -35,6 +37,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       active = false;
       setAccount({ error: '账号已变更，请回到活动工作区重新进入。' });
       setDirectory(undefined);
+      setCalendar(undefined);
       setMapLoad(undefined);
     }
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
@@ -62,6 +65,11 @@ export default function EventFieldPage({ client: providedClient, location, onMap
       if (!request.signal.aborted) setDirectory({ userId, maps });
     }).catch(() => {
       if (!request.signal.aborted) setDirectory({ userId, error: true });
+    });
+    void loadEventDays(client, { teamId, eventId, userId, localScope: `field:${userId}:${eventId}` }, request.signal).then(({ days }) => {
+      if (!request.signal.aborted) setCalendar({ userId, days });
+    }).catch(() => {
+      if (!request.signal.aborted) setCalendar(undefined);
     });
     return () => request.abort();
   }, [client, userId, teamId, eventId, directoryRetry]);
@@ -104,7 +112,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   if (client && userId) return <LiveFieldPage key={userId} client={client} userId={userId} location={location}
     activity={current && 'activity' in current ? current.activity : undefined}
     mapError={current && 'error' in current ? current.error : mapList && 'error' in mapList ? '地图列表暂时无法读取。' : undefined}
-    maps={maps ?? []} onMapChange={switchMap} onRetryMap={() => {
+    maps={maps ?? []} eventDays={calendar?.userId === userId ? calendar.days : undefined} onMapChange={switchMap} onRetryMap={() => {
       setMapLoad(undefined);
       setMapRetry(value => value + 1);
       setDirectoryRetry(value => value + 1);
