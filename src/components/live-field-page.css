@@ -94,6 +94,10 @@ body.field-document-lock {
   padding:7px var(--live-field-content-right) 7px var(--live-field-content-left);
   border-bottom:1px solid var(--field-line);
 }
+.live-field-floating-search .live-field-task-search > select { width:auto; }
+@media (min-width:361px) {
+  .live-field-floating-search .field-search { flex-basis:130px; }
+}
 .live-field-page .live-field-nav {
   top:auto;
   bottom:0;
