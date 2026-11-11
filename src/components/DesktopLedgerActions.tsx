@@ -1,0 +1,158 @@
+import { useState, type FormEvent } from 'react';
+import { ArrowRight, Download } from 'lucide-react';
+import {
+  exportReconciliation, ledgerMoney, ledgerStatus, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
+} from '../lib/field-reconciliation.ts';
+import { formalTime, type FormalCommand, type FormalReport } from '../lib/field-formal-settlement.ts';
+import type { FieldOperation } from '../lib/field-operations.ts';
+import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import FieldFormalSettlement, { PendingFormalProposals } from './FieldFormalSettlement.tsx';
+import FieldPhotoGallery from './FieldPhotoGallery.tsx';
+import FieldPurchaseEditor, { fieldInteger } from './FieldPurchaseEditor.tsx';
+import { LedgerTask } from './FieldSettlementReview.tsx';
+import './desktop-ledger-actions.css';
+
+type SaveDraft = (command: ReconciliationCommand) => Promise<boolean>;
+type SubmitFormal = (command: FormalCommand) => Promise<boolean>;
+type RecordPurchase = (command: Extract<FieldOperation, { type: 'record' }>) => Promise<boolean>;
+
+function QuickUnitPrice({ line, busy, onSave }: { line: ReconciliationLine; busy: boolean; onSave: SaveDraft }) {
+  const [price, setPrice] = useState('');
+  const [error, setError] = useState('');
+  const actual = line.proposal ?? line;
+  const quantity = actual.quantity;
+  const unitPrice = fieldInteger(price.trim());
+  const total = quantity !== null && unitPrice !== null ? BigInt(quantity) * BigInt(unitPrice) : null;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !line.taskId || !line.purchaseId || quantity === null || quantity <= 0) return;
+    if (unitPrice === null || total === null || total > BigInt(Number.MAX_SAFE_INTEGER)) {
+      setError('请填写有效的日元单价。');
+      return;
+    }
+    setError('');
+    void onSave({ type: 'propose', taskId: line.taskId, purchaseId: line.purchaseId,
+      reviewRevision: line.reviewRevision, quantity, unitPriceMinor: unitPrice, note: actual.note ?? '', cancelled: false });
+  }
+
+  return <form className="live-field-form desktop-ledger-price" onSubmit={submit}>
+    <label>实际单价（日元）<input value={price} onChange={event => setPrice(event.target.value)}
+      inputMode="numeric" placeholder="输入收据上的单价" disabled={busy} required /></label>
+    <p className="field-ledger-caption">实付金额 {ledgerMoney(total)} · 保存后进入待确认补正</p>
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <button type="submit" className="field-primary" disabled={busy}>保存单价</button>
+  </form>;
+}
+
+type LineDetailProps = {
+  line: ReconciliationLine;
+  day: string | null;
+  formal?: FormalReport;
+  draftWritable: boolean;
+  frozen: boolean;
+  busy: boolean;
+  transferDays: readonly string[];
+  onSave?: SaveDraft;
+  onSubmit?: SubmitFormal;
+  feedback?: { error?: string; notice?: string };
+  onOpenTask?: () => void;
+  onNext?: () => void;
+  task?: ManagedTask;
+  onRecord?: RecordPurchase;
+  quickPrice?: boolean;
+  statusLabel?: string;
+  scope?: TaskManagementScope;
+};
+
+export function DesktopLedgerLineDetail(props: LineDetailProps) {
+  return <LedgerLine key={props.line.requestId} {...props} />;
+}
+
+function LedgerLine({
+  line, day, formal, draftWritable, frozen, busy, transferDays, onSave, onSubmit, feedback, onOpenTask, onNext,
+  task, onRecord, quickPrice, statusLabel, scope,
+}: LineDetailProps) {
+  const [recording, setRecording] = useState(false);
+  const [showPhotos, setShowPhotos] = useState(false);
+  const draftSave = draftWritable && !frozen ? onSave : undefined;
+  const actual = line.proposal ?? line;
+  const showQuickPrice = Boolean(quickPrice && draftSave && line.purchaseId && line.taskId &&
+    actual.quantity !== null && actual.quantity > 0 && actual.unitPriceMinor === null);
+  const latest = formal?.days.find(item => item.day === day)?.latestVersion;
+  const version = formal?.version;
+  const formalAction = frozen && onSubmit && formal && version && latest?.id === version.id && line.taskId
+    ? { line, day, versionId: version.id, proposals: formal.proposals, transferDays, busy, onSubmit, submitError: feedback?.error }
+    : undefined;
+  const hasFormalProposal = Boolean(formalAction && formal?.proposals.some(proposal => proposal.taskId === line.taskId));
+  const hasPendingFormalProposal = Boolean(formalAction && formal?.proposals.some(proposal =>
+    proposal.taskId === line.taskId && proposal.status === 'pending'));
+  const canRecord = draftWritable && !frozen && !line.purchaseId && task && task.row.taskId === line.taskId &&
+    !task.state.purchase && !task.state.settlementFrozen && onRecord;
+  const location = [line.eventDay, line.venueName, line.hallName].filter(Boolean).join(' · ');
+  const purchaseTime = line.boughtAt && Number.isFinite(Date.parse(line.boughtAt)) ? formalTime(line.boughtAt) : null;
+
+  return <div className="desktop-ledger-actions">
+    <header className="desktop-ledger-detail-header">
+      <div>
+        <h3>{line.boothCode} · {line.itemName}</h3>
+        {location && <p>{location}</p>}
+      </div>
+      <span>{statusLabel ?? (frozen ? '正式账目' : ledgerStatus(line))}</span>
+    </header>
+    <LedgerTask line={line} focused={false} frozen={frozen} busy={busy} feedback={feedback}
+      onSave={draftSave} formalAction={hasPendingFormalProposal ? undefined : formalAction}
+      hideTitle hideDraftCorrection={showQuickPrice} requirePricedConfirmation />
+    {hasFormalProposal && formal && onSubmit && line.taskId && <section className="field-formal" aria-label="当前任务的更正申请">
+      <PendingFormalProposals report={formal} taskId={line.taskId} busy={busy} onSubmit={onSubmit} />
+    </section>}
+    {purchaseTime && <p className="field-ledger-caption">购买时间 {purchaseTime}（日本时间）</p>}
+    {scope && line.taskId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
+      <summary>查看现场实拍</summary>
+      {showPhotos && <FieldPhotoGallery {...scope} taskId={line.taskId} />}
+    </details>}
+    {showQuickPrice && draftSave && <QuickUnitPrice key={line.reviewRevision ?? line.purchaseId} line={line} busy={busy} onSave={draftSave} />}
+    {canRecord && task && onRecord && (recording
+      ? <div className="desktop-ledger-record">
+        <p className="field-ledger-caption">本账号将记为购买人。</p>
+        <FieldPurchaseEditor task={task.row} state={task.state} intent="detail" canEdit busy={busy}
+          onSave={async command => { if (await onRecord(command)) setRecording(false); }} />
+        <button type="button" className="text-button" disabled={busy} onClick={() => setRecording(false)}>返回</button>
+      </div>
+      : <button type="button" className="field-primary" disabled={busy} onClick={() => setRecording(true)}>补录购买</button>)}
+    {(onOpenTask || onNext) && <div className="live-field-detail-actions desktop-ledger-detail-links">
+      {onOpenTask && <button type="button" className="text-button" disabled={busy} onClick={onOpenTask}>在任务管理查看</button>}
+      {onNext && <button type="button" className="secondary" disabled={busy} onClick={onNext}>下一项<ArrowRight size={15} aria-hidden /></button>}
+    </div>}
+  </div>;
+}
+
+type DayActionsProps = {
+  report: FormalReport;
+  day: string | null;
+  eventId: string;
+  selectedVersion: string | null;
+  busy: boolean;
+  loading: boolean;
+  canFreeze: boolean;
+  feedback?: { text: string; error?: boolean };
+  visibleReport?: ReconciliationReport;
+  onSelectVersion: (id: string | null) => void;
+  onSubmit: SubmitFormal;
+};
+
+export function DesktopLedgerDayActions({
+  report, day, eventId, selectedVersion, busy, loading, canFreeze, feedback, visibleReport, onSelectVersion, onSubmit,
+}: DayActionsProps) {
+  const latest = report.days.find(item => item.day === day)?.latestVersion;
+  const frozen = latest && report.version?.id === (selectedVersion ?? latest.id) ? report.version : undefined;
+  const canExport = Boolean(visibleReport && (latest ? frozen : visibleReport.lines.length > 0));
+  return <div className="desktop-ledger-actions desktop-ledger-day-actions">
+    <FieldFormalSettlement report={report} day={day} selectedVersion={selectedVersion} busy={busy} loading={loading}
+      canFreeze={canFreeze} feedback={feedback} summarizing={false} onOpenDay={() => {}}
+      onSelectVersion={onSelectVersion} onSubmit={onSubmit} />
+    {canExport && visibleReport && <button type="button" className="secondary desktop-ledger-export" disabled={busy || loading}
+      onClick={() => exportReconciliation(visibleReport, eventId, day, frozen)}><Download size={16} aria-hidden />
+      {frozen ? `导出 V${frozen.version} CSV` : '导出对照草稿 CSV'}</button>}
+  </div>;
+}

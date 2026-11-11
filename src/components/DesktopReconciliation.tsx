@@ -1,0 +1,278 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CalendarCheck, ChevronDown, ListTodo, Search, X } from 'lucide-react';
+import { ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
+import { formalDayLabel, signedFormalMoney } from '../lib/field-formal-settlement.ts';
+import {
+  desktopLedgerIsFrozen, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus,
+  desktopQueueKinds, type DesktopQueueKind,
+} from '../lib/desktop-reconciliation.ts';
+import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts';
+import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import { DesktopLedgerDayActions, DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
+import FieldFormalSettlement from './FieldFormalSettlement.tsx';
+import { useDesktopReconciliation } from './useDesktopReconciliation.ts';
+import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
+import './desktop-reconciliation.css';
+
+type Props = {
+  scope: TaskManagementScope;
+  days: readonly string[];
+  tasks: readonly ManagedTask[];
+  day: string;
+  hall: string;
+  selectedTaskId: string | null;
+  onDayChange: (value: string) => void;
+  onHallChange: (value: string) => void;
+  onSelectTask: (id: string | null) => void;
+  onOpenTask: (id: string) => void;
+  revision?: string;
+  onRevision?: () => void | Promise<void>;
+  active?: boolean;
+  refreshKey?: number;
+};
+
+const all = 'all';
+const undated = 'undated';
+const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
+const hallKey = (venue: string | null, hall: string | null) => JSON.stringify([venue ?? '', hall ?? '']);
+const hallLabel = (venue: string | null, hall: string | null) => [venue, hall].filter(Boolean).join(' · ') || '未定位展厅';
+
+function compareLines(a: ReconciliationLine, b: ReconciliationLine) {
+  return collator.compare(a.eventDay ?? '', b.eventDay ?? '') || collator.compare(a.venueName ?? '', b.venueName ?? '')
+    || collator.compare(a.hallName ?? '', b.hallName ?? '') || collator.compare(a.boothCode, b.boothCode)
+    || collator.compare(a.itemName, b.itemName) || a.requestId.localeCompare(b.requestId);
+}
+
+function unknownLabel(unknown: number) {
+  return unknown > 0 ? `${unknown} 项金额待定` : undefined;
+}
+
+export default function DesktopReconciliation({ scope, days, tasks, day, hall, selectedTaskId, onDayChange, onHallChange,
+  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey }: Props) {
+  const { client, teamId, eventId, userId } = scope;
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<DesktopQueueKind>('price');
+  const [orphanRequest, setOrphanRequest] = useState<string>();
+  const [versionSelection, setVersionSelection] = useState<{ day: string | null; id: string | null }>();
+  const [settlementOpen, setSettlementOpen] = useState(false);
+  const settlementId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const priorActive = useRef(false);
+  const pendingJump = useRef<string | null>(null);
+  const selectedIndex = useRef(0);
+  const selectedDay = !day || day === all ? undefined : day === undated ? null : day;
+  const selectedHall = hall || all;
+  const versionId = versionSelection?.day === selectedDay ? versionSelection?.id ?? null : null;
+  const { report, lines, loading, error, reload, busy, feedback, saveDraft, savePurchase, submitFormal, formalForDay } =
+    useDesktopReconciliation({ client, teamId, eventId, userId, day: selectedDay, versionId, revision, onRevision, active, refreshKey });
+
+  const calendar = useMemo(() => {
+    const dated = [...new Set([...days, ...(report?.days.flatMap(item => item.day ? [item.day] : []) ?? [])])].sort();
+    return [...dated, ...(selectedDay === null || report?.days.some(item => item.day === null)
+      || lines.some(line => line.eventDay === null) ? [null] : [])];
+  }, [days, report, lines, selectedDay]);
+  const visibleHalls = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const { row } of tasks) {
+      if (selectedDay === undefined || (row.eventDay ?? null) === selectedDay || hallKey(row.venueName, row.hallName) === selectedHall) {
+        options.set(hallKey(row.venueName, row.hallName), hallLabel(row.venueName, row.hallName));
+      }
+    }
+    for (const line of lines) {
+      if (selectedDay === undefined || line.eventDay === selectedDay) {
+        options.set(hallKey(line.venueName, line.hallName), hallLabel(line.venueName, line.hallName));
+      }
+    }
+    return [...options.entries()].sort(([, a], [, b]) => collator.compare(a, b));
+  }, [lines, tasks, selectedDay, selectedHall]);
+  const scoped = useMemo(() => lines.filter(line =>
+    (selectedDay === undefined || line.eventDay === selectedDay)
+    && (selectedHall === all || selectedHall === hallKey(line.venueName, line.hallName))).sort(compareLines), [lines, selectedDay, selectedHall]);
+  const terms = taskSearchTerms(query);
+  const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: selectedDay ?? null },
+    terms.join(' '), active && Boolean(report));
+  const taskMap = useMemo(() => new Map(tasks.map(task => [task.row.taskId, task])), [tasks]);
+  const searched = scoped.filter(line => {
+    const id = line.taskId;
+    const task = id ? taskMap.get(id) : undefined;
+    return matchesTaskSearch(terms, [line.boothCode, line.itemName, line.venueName, line.hallName, line.buyerName, line.recorderName,
+      line.customerName, line.note, line.proposal?.note, task?.row.note, task?.row.boothCustomerNote,
+      ...(id ? commentSearch.matches.get(id) ?? [] : [])]);
+  });
+  const queueRows = new Map(desktopQueueKinds.map(([key]) => [key, searched.filter(line =>
+    desktopLedgerMatchesQueue(line, key, formalForDay(line.eventDay)))]));
+  const rows = queueRows.get(kind) ?? [];
+  const directSelection = rows.find(line => selectedTaskId ? line.taskId === selectedTaskId : line.requestId === orphanRequest);
+  const current = directSelection ?? rows[Math.min(selectedIndex.current, rows.length - 1)];
+  const currentIndex = current ? rows.indexOf(current) : -1;
+  const currentFormal = current && formalForDay(current.eventDay);
+  const currentTask = current?.taskId ? taskMap.get(current.taskId) : undefined;
+  const frozen = Boolean(current && desktopLedgerIsFrozen(current, currentFormal));
+  const metrics = desktopLedgerMetrics(scoped, formalForDay);
+  const categoryLabel = desktopQueueKinds.find(([key]) => key === kind)?.[1] ?? '全部账目';
+  const dayFormal = selectedDay === undefined ? undefined : formalForDay(selectedDay);
+  const settleScope = dayFormal ?? report;
+  const dayReport = settleScope && selectedDay !== undefined ? {
+    eventName: settleScope.version?.eventName ?? settleScope.eventName,
+    revision: settleScope.revision,
+    lines: lines.filter(line => line.eventDay === selectedDay),
+  } : undefined;
+
+  useEffect(() => {
+    if (active && !priorActive.current) pendingJump.current = selectedTaskId;
+    priorActive.current = active;
+    if (!active || !pendingJump.current || loading) return;
+    const explicit = scoped.find(line => line.taskId === pendingJump.current);
+    pendingJump.current = null;
+    if (!explicit) return;
+    if (!desktopLedgerMatchesQueue(explicit, kind, formalForDay(explicit.eventDay))) setKind('all');
+    if (!searched.some(line => line.taskId === explicit.taskId)) setQuery('');
+  }, [active, selectedTaskId, loading, scoped, kind, formalForDay, searched]);
+
+  useEffect(() => {
+    if (directSelection && currentIndex >= 0) selectedIndex.current = currentIndex;
+  }, [directSelection, currentIndex]);
+
+  function openDay(value: string | null | undefined) {
+    setVersionSelection(undefined);
+    selectedIndex.current = 0;
+    onDayChange(value === undefined ? all : value ?? undated);
+  }
+
+  function chooseLine(line: ReconciliationLine, index: number) {
+    selectedIndex.current = index;
+    setOrphanRequest(line.taskId ? undefined : line.requestId);
+    onSelectTask(line.taskId);
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }));
+    }
+  }
+
+  function chooseQueue(key: DesktopQueueKind) {
+    selectedIndex.current = 0;
+    setKind(key);
+  }
+
+  const rowFeedback = feedback?.taskId && feedback.taskId === current?.taskId
+    ? feedback.error ? { error: feedback.text } : { notice: feedback.text } : undefined;
+  const settlementFeedback = settlementOpen && selectedDay !== undefined && settleScope && !feedback?.taskId ? feedback : undefined;
+
+  return <section className="desktop-ledger" aria-label="桌面对照">
+    <header className="desktop-ledger-heading">
+      <div className="desktop-ledger-context">
+        <label><span>活动日</span><select value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
+          const value = event.target.value;
+          openDay(value === all ? undefined : value === undated ? null : value);
+        }}>
+          <option value={all}>全部活动日</option>
+          {calendar.map(value => <option key={value ?? undated} value={value ?? undated}>
+            {formalDayLabel(value, value ? days.indexOf(value) + 1 : undefined)}</option>)}
+        </select></label>
+        <label><span>展厅</span><select value={selectedHall} onChange={event => {
+          selectedIndex.current = 0;
+          onHallChange(event.target.value);
+        }}>
+          <option value={all}>全部展厅</option>
+          {selectedHall !== all && !visibleHalls.some(([key]) => key === selectedHall) && <option value={selectedHall}>所选展厅</option>}
+          {visibleHalls.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        </select></label>
+      </div>
+      <button type="button" className="secondary desktop-ledger-settlement-button" aria-expanded={settlementOpen} aria-controls={settlementId}
+        onClick={() => setSettlementOpen(value => !value)}>
+        <CalendarCheck size={16} aria-hidden />按日结算<ChevronDown size={14} aria-hidden />
+      </button>
+    </header>
+
+    {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">{error}
+      <button type="button" className="text-button" onClick={() => void reload()}>重试</button></div>}
+    {feedback && !rowFeedback && !settlementFeedback && <p className={feedback.error ? 'task-management-inline-error' : 'task-management-success'}
+      role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    {settlementOpen && <div id={settlementId} className="desktop-ledger-settlement desktop-ledger-surface">
+      {loading && !settleScope ? <p className="desktop-ledger-empty" role="status">正在读取结算…</p> : null}
+      {selectedDay === undefined && report && <FieldFormalSettlement report={report} day={null} selectedVersion={null}
+        summarizing busy={busy} loading={loading} canFreeze={false} onOpenDay={openDay} onSelectVersion={() => {}}
+        onSubmit={submitFormal} />}
+      {selectedDay !== undefined && settleScope && <DesktopLedgerDayActions report={settleScope} day={selectedDay}
+        eventId={eventId} visibleReport={dayReport} selectedVersion={versionId} busy={busy || Boolean(error)} loading={loading}
+        canFreeze={!loading && !error && Boolean(dayReport)} feedback={settlementFeedback}
+        onSelectVersion={id => setVersionSelection({ day: selectedDay, id })} onSubmit={submitFormal} />}
+    </div>}
+
+    <div className="desktop-ledger-grid">
+      <aside className="desktop-ledger-surface desktop-ledger-queue" aria-label="待办队列">
+        <h2><ListTodo size={16} aria-hidden />待办队列</h2>
+        <div className="desktop-ledger-queue-list">
+          {desktopQueueKinds.map(([key, label]) => <button key={key} type="button" data-kind={key} aria-pressed={key === kind}
+            onClick={() => chooseQueue(key)}>
+            <span>{label}</span><strong>{report ? queueRows.get(key)?.length ?? 0 : '—'}</strong>
+          </button>)}
+        </div>
+      </aside>
+
+      <div className="desktop-ledger-list">
+        <dl className="desktop-ledger-metrics" aria-label="对照状态概览">
+          <div><dt>计划金额</dt><dd>{report ? ledgerMoney(metrics.planned) : '—'}
+            {report && metrics.plannedUnknown > 0 && <small>{unknownLabel(metrics.plannedUnknown)}</small>}</dd></div>
+          <div><dt>已记录实付</dt><dd>{report ? ledgerMoney(metrics.actual) : '—'}
+            {report && metrics.actualUnknown > 0 && <small>{unknownLabel(metrics.actualUnknown)}</small>}</dd></div>
+          <div><dt>已知实际与计划差额</dt><dd data-negative={metrics.delta !== null && metrics.delta < 0n || undefined}>
+            {report && metrics.delta !== null ? signedFormalMoney(metrics.delta.toString()) : '—'}
+            {report && metrics.deltaUnknown > 0 && <small>{unknownLabel(metrics.deltaUnknown)}</small>}</dd></div>
+          <div><dt>待核对与缺项</dt><dd>{report ? <>{metrics.pending} <span>项</span></> : '—'}</dd></div>
+        </dl>
+
+        <div className="desktop-ledger-search">
+          <Search size={18} aria-hidden />
+          <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、商品、现场记录或评论"
+            value={query} maxLength={180} onChange={event => {
+              selectedIndex.current = 0;
+              setQuery(event.target.value);
+            }} />
+          {query && <button type="button" className="text-button" aria-label="清除搜索" onClick={() => {
+            setQuery('');
+            searchRef.current?.focus();
+          }}><X size={16} aria-hidden /></button>}
+        </div>
+        {commentSearch.error && <p className="desktop-ledger-search-feedback" role="status">评论搜索暂不可用。
+          <button className="text-button" type="button" onClick={commentSearch.retry}>重试</button></p>}
+        <section className="desktop-ledger-surface desktop-ledger-table-panel" aria-label="对照清单">
+          <header><h2>{categoryLabel}</h2>
+            <span role="status">{loading && !report ? '读取中' : commentSearch.loading ? `${rows.length} 项 · 正在搜索评论` : `${rows.length} 项`}</span></header>
+          {rows.length > 0 && <div className="desktop-ledger-table-scroll"><table aria-label={categoryLabel}>
+            <thead><tr><th scope="col">摊位</th><th scope="col">商品</th><th scope="col">实付</th><th scope="col">对照</th></tr></thead>
+            <tbody>{rows.map((line, index) => {
+              const selected = current === line;
+              const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
+              return <tr key={line.requestId} data-selected={selected || undefined}>
+                <td><button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
+                  aria-label={`查看 ${line.boothCode || '未定位摊位'} · ${line.itemName}`} onClick={() => chooseLine(line, index)}>
+                  {line.boothCode || '未定位摊位'}</button>
+                  <small>{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
+                <td><strong>{line.itemName}</strong><small>{[line.buyerName, line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
+                <td className="desktop-ledger-money">{ledgerMoney(line.actualMinor)}</td>
+                <td><span className="desktop-ledger-status" data-status={status}>{status}</span></td>
+              </tr>;
+            })}</tbody>
+          </table></div>}
+          {rows.length === 0 && <p className="desktop-ledger-empty" role="status">
+            {loading && !report ? '正在读取账目…' : commentSearch.loading ? '正在搜索评论…' : error && !report ? '账目暂不可用。'
+              : terms.length > 0 ? '没有符合搜索条件的账目。' : kind === 'all' ? '当前范围暂无账目。' : '当前队列没有待处理项目。'}
+          </p>}
+        </section>
+      </div>
+
+      <aside ref={detailRef} className="desktop-ledger-surface desktop-ledger-detail" aria-label="当前账目明细">
+        {current ? <DesktopLedgerLineDetail key={`${current.requestId}:${currentFormal?.version?.id ?? 'draft'}`}
+          line={current} day={current.eventDay} formal={currentFormal} frozen={frozen} task={currentTask} scope={scope}
+          statusLabel={desktopLedgerStatus(current, currentFormal)}
+          draftWritable={Boolean(currentFormal) && !frozen && !loading && !error} busy={busy || loading}
+          transferDays={calendar.flatMap(value => value && value !== current.eventDay ? [value] : [])}
+          feedback={rowFeedback} onSave={saveDraft} onRecord={savePurchase} onSubmit={submitFormal} quickPrice={kind === 'price'}
+          onOpenTask={currentTask ? () => onOpenTask(currentTask.row.taskId) : undefined}
+          onNext={currentIndex >= 0 && currentIndex + 1 < rows.length ? () => chooseLine(rows[currentIndex + 1], currentIndex + 1) : undefined} />
+          : <><h2>账目明细</h2><p className="desktop-ledger-empty">选择一项账目查看明细。</p></>}
+      </aside>
+    </div>
+  </section>;
+}

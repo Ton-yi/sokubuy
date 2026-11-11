@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck, RotateCw, Search } from 'lucide-react';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
@@ -21,6 +21,8 @@ import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocation
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import './field-page.css';
 import './task-management.css';
+
+const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 
 type Props = TaskManagementScope & { eventName: string; onBack?: () => void };
 type DetailTab = 'edit' | 'comments' | 'history';
@@ -172,7 +174,8 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [metadataAttempt, setMetadataAttempt] = useState(0);
   const [calendar, setCalendar] = useState<string[]>();
   const [calendarError, setCalendarError] = useState(false);
-  const [page, setPage] = useState<'tasks' | 'log'>('tasks');
+  const [page, setPage] = useState<'tasks' | 'reconciliation' | 'log'>('tasks');
+  const [reconciliationOpened, setReconciliationOpened] = useState(false);
   const [query, setQuery] = useState('');
   const [day, setDay] = useState('');
   const [hall, setHall] = useState('');
@@ -333,6 +336,23 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     }
   }
 
+  function openReconciliation(taskId?: string) {
+    const target = taskId ? tasks.find(task => task.row.taskId === taskId) : undefined;
+    if (target) {
+      const { row } = target;
+      setActiveId(row.taskId);
+      if (day && day !== (row.eventDay ?? noDay)) setDay(row.eventDay ?? noDay);
+      if (hall && hall !== taskHallFilter(row)) setHall(taskHallFilter(row));
+    }
+    setReconciliationOpened(true);
+    setPage('reconciliation');
+  }
+
+  function openTaskFromReconciliation(taskId: string) {
+    setPage('tasks');
+    openTask(taskId);
+  }
+
   async function saved(message: string) {
     setNotice(message);
     await reader.refresh();
@@ -392,6 +412,8 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     const { row, state } = current;
     detail = <>
       <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks} />
+      <button type="button" className="text-button task-management-reconciliation-link"
+        onClick={() => openReconciliation(row.taskId)}>在对照中查看<ChevronRight size={15} /></button>
       <nav className="task-management-detail-tabs" aria-label="任务详情">
         {([['edit', '编辑'], ['comments', '评论'], ['history', '变更记录']] as const).map(([value, label]) =>
           <button type="button" key={value} aria-pressed={detailTab === value} onClick={() => setDetailTab(value)}>{label}</button>)}
@@ -422,12 +444,13 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       {onBack && <button type="button" className="text-button" onClick={onBack}><ArrowLeft size={17} />返回活动</button>}
       <nav aria-label="任务管理导航">
         <button type="button" aria-pressed={page === 'tasks'} onClick={() => setPage('tasks')}>任务管理</button>
+        {authorized && <button type="button" aria-pressed={page === 'reconciliation'} onClick={() => openReconciliation()}>对照</button>}
         <button type="button" aria-pressed={page === 'log'} onClick={() => setPage('log')}>操作日志</button>
       </nav>
       <button type="button" className="secondary task-management-refresh" onClick={refreshAll}><RotateCw size={15} />刷新</button>
     </div>
     <header className="task-management-heading">
-      <div><p>{eventName}</p><h1>{page === 'tasks' ? '任务管理' : '操作日志'}</h1></div>
+      <div><p>{eventName}</p><h1>{page === 'tasks' ? '任务管理' : page === 'reconciliation' ? '对照' : '操作日志'}</h1></div>
       {page === 'tasks' && authorized && <button type="button" className={review ? 'secondary' : 'primary'}
         disabled={!tasks.length} onClick={startReview}><ClipboardCheck size={18} />
         {review ? '重新开始核对' : '开始逐项核对'}</button>}
@@ -435,6 +458,16 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     {error && <p className="task-management-inline-error" role="alert">{error} {!denied &&
       <button type="button" className="text-button" onClick={refreshAll}>重试</button>}</p>}
     {!authorized && loading && <p className="task-management-empty" role="status">正在读取任务…</p>}
+    {authorized && reconciliationOpened && <div hidden={page !== 'reconciliation'} inert={page !== 'reconciliation'}>
+      <Suspense fallback={<p className="task-management-empty" role="status">正在打开对照…</p>}>
+        <DesktopReconciliation scope={scope} tasks={tasks} days={days} day={day || 'all'} hall={hall || 'all'}
+          active={page === 'reconciliation'} refreshKey={metadataAttempt}
+          onDayChange={value => setDay(value === 'all' ? '' : value)}
+          onHallChange={value => setHall(value === 'all' ? '' : value)}
+          selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
+          onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={reader.refresh} />
+      </Suspense>
+    </div>}
     {authorized && page === 'log' && <div className="task-management-surface task-management-log">
       <FieldTaskActivityLog {...scope} onTask={id => openTask(id, true)} />
     </div>}

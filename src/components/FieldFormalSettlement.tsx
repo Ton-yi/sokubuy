@@ -60,12 +60,16 @@ function DaySummary({ report, onOpenDay }: { report: FormalReport; onOpenDay: Fo
   </section>;
 }
 
-function PendingFormalProposals({ report, busy, onSubmit }: Pick<FormalPanelProps, 'report' | 'busy' | 'onSubmit'>) {
+export function PendingFormalProposals({ report, busy, onSubmit, taskId }: Pick<FormalPanelProps, 'report' | 'busy' | 'onSubmit'> & {
+  taskId?: string;
+}) {
   const [confirming, setConfirming] = useState<{ id: string; type: 'approve' | 'reject' }>();
   const items = new Map(report.version?.lines.map(line => [line.taskId, line]) ?? []);
+  const proposals = taskId ? report.proposals.filter(proposal => proposal.taskId === taskId) : report.proposals;
+  if (proposals.length === 0) return null;
   return <div className="field-formal-proposals">
     <h4>更正申请</h4>
-    {report.proposals.map(proposal => {
+    {proposals.map(proposal => {
       const item = items.get(proposal.taskId);
       const review = confirming?.id === proposal.id ? confirming : undefined;
       return <article key={proposal.id}>

@@ -1,0 +1,113 @@
+.desktop-ledger-actions {
+  display: grid;
+  min-width: 0;
+  gap: 13px;
+}
+
+.desktop-ledger-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+
+.desktop-ledger-detail-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.desktop-ledger-detail-header p {
+  margin: 4px 0 0;
+  color: var(--field-muted);
+  font-size: 12px;
+}
+
+.desktop-ledger-detail-header > span {
+  flex: none;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #edf3ea;
+  color: #315c44;
+  font-size: 11px;
+}
+
+.desktop-ledger-actions .field-ledger-task {
+  gap: 11px;
+  padding-bottom: 0;
+}
+
+.desktop-ledger-actions .field-ledger-details {
+  row-gap: 11px;
+}
+
+.desktop-ledger-actions .field-ledger-details > div:nth-child(-n + 2) {
+  padding: 8px;
+  border-radius: 8px;
+  background: #f4f7f2;
+}
+
+.desktop-ledger-actions .field-ledger-details dd {
+  margin-top: 3px;
+}
+
+.desktop-ledger-actions .field-primary {
+  justify-self: start;
+  width: auto;
+  min-height: 39px;
+  padding: 9px 13px;
+  font-size: 13px;
+}
+
+.desktop-ledger-price,
+.desktop-ledger-record {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  background: #f7faf5;
+}
+
+.desktop-ledger-actions .field-detail fieldset {
+  min-width: 0;
+}
+
+.desktop-ledger-detail-links {
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--field-line);
+}
+
+.desktop-ledger-export {
+  justify-self: start;
+}
+
+.desktop-ledger-evidence {
+  border: 1px solid var(--field-line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.desktop-ledger-evidence summary {
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.desktop-ledger-evidence p {
+  margin: 5px 0 0;
+}
+
+.desktop-ledger-evidence .live-field-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 6px;
+}
+
+.desktop-ledger-evidence .live-field-gallery img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 5px;
+}

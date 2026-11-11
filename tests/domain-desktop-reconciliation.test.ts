@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus, loadDesktopLedger } from '../src/lib/desktop-reconciliation.ts';
+import type { FormalReport, FormalVersion } from '../src/lib/field-formal-settlement.ts';
+import type { ReconciliationLine } from '../src/lib/field-reconciliation.ts';
+
+const openDay = '2026-11-10';
+const closedDay = '2026-11-11';
+const userId = '00000000-0000-4000-8000-000000000021';
+const unrecorded: ReconciliationLine = {
+  requestId: 'request', taskId: 'task', boothId: 'booth', boothCode: 'A-12', eventDay: openDay, dayNumber: 1,
+  venueName: '会场', hallName: '展厅', itemName: '商品', unitLabel: '件', quantityRequested: 1, referencePriceMinor: 300,
+  plannedMinor: '300', correctionMinor: null, actualMinor: null, quantity: null, unitPriceMinor: null,
+  resultStatus: null, note: null, customerName: null, customerRef: null, customerSource: null, purchaseId: null,
+  buyerId: null, buyerName: null, boughtAt: null, recorderId: null, recorderName: null, reconciledAt: null,
+  reviewRevision: null, proposal: null,
+};
+const latest: FormalVersion = {
+  id: 'latest', version: 2, day: closedDay, kind: 'correction', createdAt: '2026-11-12T00:00:00Z', createdByName: '管理者',
+  reason: null, previousId: 'first', plannedMinor: '300', actualMinor: '200', correctionMinor: '-100', eventName: '活动',
+  lines: [{ ...unrecorded, taskId: 'closed', eventDay: closedDay, purchaseId: 'purchase', quantity: 1, unitPriceMinor: 200,
+    actualMinor: '200', resultStatus: 'purchased', recorderId: 'recorder' }],
+  adjustments: [],
+};
+const summary: FormalReport = {
+  eventName: '活动', revision: '4', canManage: true, legacyFinalized: false, version: null, versions: [], proposals: [],
+  days: [
+    { day: openDay, dayNumber: 1, latestVersion: null, blockers: { unrecorded: 1, unpriced: 0, unconfirmed: 0 } },
+    { day: closedDay, dayNumber: 2, latestVersion: latest, blockers: { unrecorded: 0, unpriced: 0, unconfirmed: 0 } },
+  ],
+};
+
+function ledgerClient(getData: (name: string, args: Record<string, unknown>) => unknown): SupabaseClient {
+  return {
+    auth: { async getSession() { return { data: { session: { user: { id: userId }, access_token: 'test-token' } } }; } },
+    rpc(name: string, args: Record<string, unknown>) {
+      const result = Promise.resolve({ data: getData(name, args), error: null });
+      return {
+        setHeader() { return this; },
+        abortSignal() { return this; },
+        then: result.then.bind(result),
+      };
+    },
+  } as unknown as SupabaseClient;
+}
+
+test('reconciliation queues distinguish a missing price from a valid zero-quantity purchase and count known differences', () => {
+  const unpriced = { ...unrecorded, quantity: 1, purchaseId: 'pending-price' };
+  const cancelled = { ...unrecorded, quantity: 0, purchaseId: 'cancelled', actualMinor: '0' };
+  assert.equal(desktopLedgerStatus(unrecorded), '待记录');
+  assert.equal(desktopLedgerStatus(unpriced), '待补价');
+  assert.equal(desktopLedgerMatchesQueue(cancelled, 'price'), false);
+  assert.equal(desktopLedgerStatus(cancelled), '待核对');
+  assert.equal(desktopLedgerStatus(latest.lines[0], summary), '已结算');
+  assert.deepEqual(desktopLedgerMetrics([unrecorded, unpriced, cancelled, latest.lines[0]], () => summary), {
+    planned: 1200n, actual: 200n, delta: -400n, pending: 3, plannedUnknown: 0, actualUnknown: 2, deltaUnknown: 2,
+  });
+});
+
+test('a whole-event ledger uses immutable frozen lines and retries when the draft revision does not match', async () => {
+  let draftReads = 0;
+  const client = ledgerClient((name, args) => {
+    if (name === 'field_reconciliation_report') return { eventName: '活动', revision: ++draftReads === 1 ? '3' : '4',
+      lines: [unrecorded, { ...latest.lines[0], actualMinor: '9000' }] };
+    return args.p_version_id ? { ...summary, version: latest, versions: [latest] } : summary;
+  });
+  const result = await loadDesktopLedger({ client, userId, teamId: 'team', eventId: 'event' }, undefined, null, '4',
+    new AbortController().signal);
+  assert.equal(draftReads, 2);
+  assert.deepEqual(result.lines.map(line => line.actualMinor), [null, '200']);
+  assert.equal(result.dayReports.get(closedDay)?.version?.id, 'latest');
+  assert.equal(result.dayReports.get(openDay)?.version, null);
+});
+
+test('an exact historical version never uses current draft lines or the latest frozen snapshot', async () => {
+  const previous: FormalVersion = { ...latest, id: 'first', version: 1, kind: 'freeze', previousId: null, actualMinor: '300',
+    lines: [{ ...latest.lines[0], actualMinor: '300' }] };
+  const client = ledgerClient((name, args) => {
+    assert.equal(name, 'field_formal_settlement_report');
+    if (args.p_version_id === null) return summary;
+    assert.equal(args.p_version_id, 'first');
+    return { ...summary, version: previous, versions: [latest, previous] };
+  });
+  const result = await loadDesktopLedger({ client, userId, teamId: 'team', eventId: 'event' }, closedDay, 'first', undefined,
+    new AbortController().signal);
+  assert.equal(result.lines[0].actualMinor, '300');
+  assert.equal(result.dayReports.get(closedDay)?.version?.id, 'first');
+  assert.equal(result.dayReports.has(openDay), false);
+});

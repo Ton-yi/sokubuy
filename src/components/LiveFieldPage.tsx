@@ -11,7 +11,7 @@ import { moveFieldChromeSwipe, startFieldChromeSwipe, type FieldChromeSwipe } fr
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
-import { loadFieldPhotos, saveFieldPhoto } from '../lib/field-photos.ts';
+import { saveFieldPhoto } from '../lib/field-photos.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
@@ -31,6 +31,7 @@ import FieldMentionToast from './FieldMentionToast.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import FieldPhotoGallery, { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldTaskNotifications } from './useFieldTaskNotifications.ts';
 import FieldTeamTools from './FieldTeamTools.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
@@ -111,31 +112,6 @@ function DeferredCheckbox({ run, disabled, version }: { run: (gesture: FieldGest
     disabled, scope: version,
   });
   return <button type="button" className="field-icon-button live-field-deferred-check" aria-label="购买确认" disabled={disabled} {...handlers}><Check size={20} /></button>;
-}
-
-function PhotoGallery({ client, teamId, eventId, userId, taskId }: {
-  client: SupabaseClient; teamId: string; eventId: string; userId: string; taskId: string;
-}) {
-  const [photos, setPhotos] = useState<string[]>();
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const request = new AbortController();
-    setPhotos(undefined);
-    setError('');
-    void loadFieldPhotos(client, { teamId, eventId, userId, taskId }, request.signal).then(value => {
-      if (!request.signal.aborted) setPhotos(value);
-    }).catch(cause => { if (!request.signal.aborted) setError(cause.message); });
-    return () => request.abort();
-  }, [client, teamId, eventId, userId, taskId]);
-  return error ? <p className="field-error" role="alert">{error}</p>
-    : !photos ? <p role="status">正在读取照片…</p>
-      : <Gallery images={photos.map((url, index) => ({ url, alt: '实拍图 ' + (index + 1) }))} />;
-}
-
-function Gallery({ images }: { images: readonly { url: string; alt: string }[] }) {
-  return images.length ? <div className="live-field-gallery">{images.map((image, index) => <a key={image.url + index}
-    href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={image.alt || '任务图片 ' + (index + 1)}
-      loading="lazy" referrerPolicy="no-referrer" /></a>)}</div> : <p className="field-shared-empty">这项任务还没有此类图片。</p>;
 }
 
 function BoothThumbnail({ unit }: { unit?: FieldActivity['map']['units'][number] }) {
@@ -1075,8 +1051,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           taskId={task.taskId} canWrite={online && Boolean(data?.snapshot.canWrite) && !readError} focusCommentId={sheet.focusCommentId} />
       </div>)}
       {sheet.kind === 'image' && task && (sheet.image === 'actual'
-        ? <PhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />
-        : sheet.image === 'booth' ? <Gallery images={task.boothImage} />
+        ? <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />
+        : sheet.image === 'booth' ? <FieldImageGallery images={task.boothImage} />
           : <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={task.requestImage} />)}
       {sheet.kind === 'booth' && <div className="field-task-list">
         {rowsByBooth.get(sheet.code)?.map(card)}

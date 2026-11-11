@@ -19,7 +19,8 @@ const boothLocation = (line: ReconciliationLine) => [
   line.dayNumber ? '第 ' + line.dayNumber + ' 天' : null, line.eventDay, line.venueName, line.hallName,
 ].filter(Boolean).join(' · ') || '未定位活动日或场馆';
 
-function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, frozen, formalAction }: {
+export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, frozen, formalAction, hideTitle,
+  hideDraftCorrection, requirePricedConfirmation }: {
   line: ReconciliationLine;
   focused: boolean;
   busy: boolean;
@@ -28,22 +29,27 @@ function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, frozen, for
   onEdit?: () => void;
   frozen: boolean;
   formalAction?: Parameters<typeof FrozenLedgerTaskActions>[0];
+  hideTitle?: boolean;
+  hideDraftCorrection?: boolean;
+  requirePricedConfirmation?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const target = useRef<HTMLElement>(null);
   const proposal = line.proposal;
   const commandBase = line.taskId && line.purchaseId
     ? { taskId: line.taskId, purchaseId: line.purchaseId, reviewRevision: line.reviewRevision } : null;
+  const canConfirm = (!line.recorderId || proposal) &&
+    (!requirePricedConfirmation || (proposal ? proposal.amountMinor : line.actualMinor) !== null);
 
   useEffect(() => {
     if (focused) target.current?.scrollIntoView({ block: 'nearest' });
   }, [focused]);
 
   return <article ref={target} className="field-ledger-task" data-focused={focused || undefined}>
-    <div className="field-ledger-task-title">
+    {!hideTitle && <div className="field-ledger-task-title">
       <div><strong>{line.itemName}</strong>{line.customerName && <small>{line.customerName}</small>}</div>
       <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
-    </div>
+    </div>}
     <dl className="field-ledger-details">
       <div><dt>计划</dt><dd>{line.quantityRequested} {line.unitLabel} · 单价 {ledgerMoney(line.referencePriceMinor)}
         <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>
@@ -72,11 +78,11 @@ function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, frozen, for
     {onSave && commandBase && (editing ? <ReconciliationEditor line={line} base={commandBase} busy={busy}
       onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
       : <div className="live-field-detail-actions">
-        {(!line.recorderId || proposal) && <button type="button" className="field-primary" disabled={busy}
+        {canConfirm && <button type="button" className="field-primary" disabled={busy}
           onClick={() => void onSave({ ...commandBase, type: 'confirm' })}>{proposal ? '确认补正' : '确认记录'}</button>}
-        <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>
+        {!hideDraftCorrection && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>
           {proposal ? '修改补正' : '提出补正'}
-        </button>
+        </button>}
       </div>)}
     {formalAction && <FrozenLedgerTaskActions key={formalAction.versionId} {...formalAction} />}
   </article>;

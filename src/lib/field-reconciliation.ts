@@ -87,8 +87,11 @@ export async function loadReconciliation({ client, userId, teamId, eventId }: Sc
 }
 
 export class ReconciliationError extends Error {
-  constructor(message: string, readonly reload: boolean) {
+  readonly reload: boolean;
+
+  constructor(message: string, reload: boolean) {
     super(message);
+    this.reload = reload;
   }
 }
 

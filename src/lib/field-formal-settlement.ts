@@ -85,7 +85,12 @@ export type FormalCommand =
 export type FormalReceipt = { revision: string; versionId?: string; proposalId?: string };
 
 export class FormalSettlementError extends Error {
-  constructor(message: string, readonly reload: boolean) { super(message); }
+  readonly reload: boolean;
+
+  constructor(message: string, reload: boolean) {
+    super(message);
+    this.reload = reload;
+  }
 }
 
 const revisionPattern = /^\d+$/u;
