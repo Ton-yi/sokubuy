@@ -1,9 +1,21 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadMyAccessSpaces, type MyAccessSpaces } from './access-passphrases.ts';
 export type TeamRole = 'owner' | 'admin' | 'member' | 'guest';
-export type EventRole = 'lead' | 'runner' | 'viewer';
+export type EventRole = 'owner' | 'lead' | 'runner' | 'viewer';
 export const teamRoleLabels: Record<TeamRole, string> = { owner: '拥有者', admin: '管理者', member: '一般者', guest: '一般者' };
-export const eventRoleLabels: Record<EventRole, string> = { lead: '管理者', runner: '一般者', viewer: '一般者' };
+export const eventRoleLabels: Record<EventRole, string> = { owner: '拥有者', lead: '管理者', runner: '一般者', viewer: '一般者' };
+
+export function isEventRole(value: unknown): value is EventRole {
+  return value === 'owner' || value === 'lead' || value === 'runner' || value === 'viewer';
+}
+
+export function isEventManager(role: EventRole | null | undefined): boolean {
+  return role === 'owner' || role === 'lead';
+}
+
+export function initialEventRole(teamRole: TeamRole): EventRole {
+  return teamRole === 'owner' ? 'owner' : teamRole === 'admin' ? 'lead' : 'runner';
+}
 export interface TeamRow { id: string; name: string; role: TeamRole; membershipKind?: 'member' | 'event_guest' }
 export interface EventRow { id: string; team_id: string; name: string; status: string; starts_at: string | null; role: EventRole | null; isGuest?: boolean; privacy?: 'low' | 'high'; canViewMemberProfiles?: boolean }
 export interface WorkspaceSelection { teamId: string; eventId: string | null }

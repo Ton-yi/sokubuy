@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { EventRole, TeamRole, WorkspaceSelection } from './workspace-selection.ts';
+import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
 export type JoinRole = Exclude<TeamRole, 'owner'>;
@@ -24,7 +24,6 @@ const isName = (value: unknown): value is string => typeof value === 'string' &&
 const isPrivacy = (value: unknown): value is OutsiderPrivacy => value === 'low' || value === 'high';
 const isJoinRole = (value: unknown): value is JoinRole => value === 'admin' || value === 'member' || value === 'guest';
 const isTeamRole = (value: unknown): value is TeamRole => value === 'owner' || isJoinRole(value);
-const isEventRole = (value: unknown): value is EventRole => value === 'lead' || value === 'runner' || value === 'viewer';
 const statuses = new Set(['draft', 'prepared', 'active', 'settling', 'closed', 'archived']);
 const isDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const record = (value: unknown): Record<string, unknown> => {
@@ -128,12 +127,13 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
   });
   const events = result.events.map(value => {
     const row = record(value);
-    if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(row.role) || !isTeamRole(row.teamRole) ||
+    const role = row.activityRole ?? row.role;
+    if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
       typeof row.status !== 'string' || !statuses.has(row.status) || (row.startsAt !== null && !isDate(row.startsAt)) ||
       typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || typeof row.isGuest !== 'boolean' ||
       !['member', 'event_guest'].includes(String(row.membershipKind)) || row.isGuest !== (row.membershipKind === 'event_guest') ||
-      !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && row.role !== 'lead' && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
-    return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role: row.role, teamRole: row.teamRole,
+      !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
+    return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
       status: row.status, startsAt: row.startsAt as string | null, isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
       membershipKind: row.membershipKind as 'member' | 'event_guest', privacy: row.privacy, canViewMemberProfiles: row.canViewMemberProfiles };
   });

@@ -4,7 +4,7 @@ import { ArrowRight, CalendarDays, Check, ChevronRight, Pencil, RefreshCw, Users
 import { MemberRpcFailure } from '../lib/member-operations.ts';
 import { authorizedDirectoryActivity, loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
   teamDirectoryTab, type TeamActivityDirectory, type TeamActivityEntry, type TeamDirectoryTab } from '../lib/workspace-directory.ts';
-import { eventRoleLabels, teamRoleLabels, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
+import { eventRoleLabels, isEventManager, teamRoleLabels, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
 import './workspace-directory.css';
 
 const tabNames: Record<TeamDirectoryTab, string> = { participating: '参与', managing: '管理', owned: '拥有' };
@@ -114,7 +114,7 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onRenamed
   const available = events.filter(event => event.team_id === team.id);
   const rows: TeamActivityEntry[] = currentDirectory?.events ?? available.map(event => ({
     id: event.id, name: event.name, status: event.status, startsAt: event.starts_at, days: [],
-    canEnter: true, canManage: event.role === 'lead', membershipMode: 'legacy',
+    canEnter: true, canManage: isEventManager(event.role), membershipMode: 'legacy',
   }));
 
   async function saveName(event: FormEvent) {

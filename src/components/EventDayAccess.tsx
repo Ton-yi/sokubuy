@@ -8,7 +8,7 @@ import {
 } from '../lib/event-day-access.ts';
 import { fieldTokyoDateTime } from '../lib/field-deferrals.ts';
 import type { EventMember } from '../lib/member-operations.ts';
-import { eventRoleLabels, teamRoleLabels } from '../lib/workspace-selection.ts';
+import { eventRoleLabels } from '../lib/workspace-selection.ts';
 import './event-day-access.css';
 
 type Account = { client: SupabaseClient; userId: string };
@@ -268,7 +268,7 @@ export function EventDayRoster(props: Viewer) {
     {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">正在读取名册…</p>
       : !rows?.length ? <p>当前日期没有可见成员。</p>
       : <ul className="day-access-list">{rows.map(member => <li key={member.userId}><strong>{member.displayName}</strong>
-        <span>{member.teamRole ? teamRoleLabels[member.teamRole] : eventRoleLabels[member.role]}</span></li>)}</ul>}
+        <span>{eventRoleLabels[member.role]}</span></li>)}</ul>}
   </section>;
 }
 

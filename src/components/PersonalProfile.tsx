@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { Camera, Check, Pencil, UserRound, X } from 'lucide-react';
+import { Camera, Check, Copy, Pencil, UserRound, X } from 'lucide-react';
 import { accountAvatarPath, accountAvatarTypes, accountDisplayName, checkAccountAvatar, loadAccountAvatar,
   saveAccountProfile, uploadAccountAvatar } from '../lib/account-profile.ts';
 import { operationId } from '../lib/id.ts';
@@ -8,13 +8,19 @@ import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
 import './personal-profile.css';
 
-export type PersonalProfileProps = { client: SupabaseClient; user: User; onUpdated: (user: User) => void; onBusyChange?: (busy: boolean) => void };
+export type PersonalProfileProps = {
+  client: SupabaseClient;
+  user: User;
+  onUpdated: (user: User) => void;
+  onBusyChange?: (busy: boolean) => void;
+  onEditChange?: (editing: boolean) => void;
+};
 
 export default function PersonalProfile(props: PersonalProfileProps) {
   return <ProfileContent key={props.user.id} {...props} />;
 }
 
-function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfileProps) {
+function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }: PersonalProfileProps) {
   const name = accountDisplayName(user);
   const path = accountAvatarPath(user);
   const [editing, setEditing] = useState(false);
@@ -26,12 +32,13 @@ function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfi
   const [avatarRetry, setAvatarRetry] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [copyNotice, setCopyNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | undefined>(undefined);
   const attempt = useRef<{ file: File; path: string; uploaded: boolean } | undefined>(undefined);
   const pickFile = useRef<HTMLInputElement>(null);
-  const busyCallback = useRef(onBusyChange);
-  busyCallback.current = onBusyChange;
+  const callbacks = useRef({ onBusyChange, onEditChange });
+  callbacks.current = { onBusyChange, onEditChange };
 
   useEffect(() => {
     if (!editing) setDraftName(name);
@@ -61,12 +68,31 @@ function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfi
     const { data } = client.auth.onAuthStateChange((_event, session) => {
       if (session?.user.id !== user.id) active.current?.abort();
     });
-    return () => { data.subscription.unsubscribe(); active.current?.abort(); busyCallback.current?.(false); };
+    return () => {
+      data.subscription.unsubscribe();
+      active.current?.abort();
+      callbacks.current.onBusyChange?.(false);
+      callbacks.current.onEditChange?.(false);
+    };
   }, [client, user.id]);
+
+  function changeEditing(value: boolean) {
+    setEditing(value);
+    callbacks.current.onEditChange?.(value);
+  }
 
   function cancel() {
     if (active.current) return;
-    setEditing(false); setFile(undefined); setError(''); setAvatarError(''); setDraftName(name); attempt.current = undefined;
+    changeEditing(false); setFile(undefined); setError(''); setAvatarError(''); setDraftName(name); attempt.current = undefined;
+  }
+
+  async function copyAccountId() {
+    try {
+      await navigator.clipboard.writeText(user.id);
+      setCopyNotice('已复制账号 ID。');
+    } catch {
+      setCopyNotice('可选中或长按账号 ID 复制。');
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -74,7 +100,7 @@ function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfi
     if (active.current || cloudConfig.status !== 'configured') return;
     const controller = new AbortController();
     active.current = controller;
-    setBusy(true); setError(''); setNotice(''); busyCallback.current?.(true);
+    setBusy(true); setError(''); setNotice(''); callbacks.current.onBusyChange?.(true);
     try {
       const displayName = normalizeAccessDisplayName(draftName);
       let avatarPath: string | undefined;
@@ -90,14 +116,14 @@ function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfi
       const saved = await saveAccountProfile(client, cloudConfig, user.id, { displayName, avatarPath }, controller.signal);
       if (controller.signal.aborted) return;
       onUpdated(saved);
-      setEditing(false); setFile(undefined); attempt.current = undefined;
+      changeEditing(false); setFile(undefined); attempt.current = undefined;
       setNotice('个人资料已保存。');
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存，请重试。');
     } finally {
       if (active.current === controller) {
         active.current = undefined;
-        setBusy(false); busyCallback.current?.(false);
+        setBusy(false); callbacks.current.onBusyChange?.(false);
       }
     }
   }
@@ -112,9 +138,15 @@ function ProfileContent({ client, user, onUpdated, onBusyChange }: PersonalProfi
           onClick={() => pickFile.current?.click()}><Camera size={16} aria-hidden="true" /></button>}
       </div>
       <div className="personal-profile-heading"><span>个人档案</span><h2>{name || '设置你的名称'}</h2>{user.email && <p>{user.email}</p>}</div>
-      {!editing && <button type="button" className="personal-profile-edit" onClick={() => { setEditing(true); setNotice(''); }}>
+      {!editing && <button type="button" className="personal-profile-edit" onClick={() => { changeEditing(true); setNotice(''); }}>
         <Pencil size={15} aria-hidden="true" />编辑资料</button>}
     </div>
+    <details className="personal-profile-account-id">
+      <summary>账号 ID</summary>
+      <div><code>{user.id}</code><button type="button" className="text-button" aria-label="复制账号 ID" onClick={() => void copyAccountId()}>
+        <Copy size={14} aria-hidden="true" />复制</button></div>
+      <p className="personal-profile-notice" role="status">{copyNotice}</p>
+    </details>
     {editing && <form className="personal-profile-form" onSubmit={event => void save(event)}>
       <label>显示名称<input autoComplete="nickname" value={draftName} required maxLength={160} disabled={busy}
         onChange={event => setDraftName(event.currentTarget.value)} placeholder="填写你的名称" /></label>

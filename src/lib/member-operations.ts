@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { TeamRole } from './workspace-selection.ts';
+import { isEventRole as isRole, type EventRole, type TeamRole } from './workspace-selection.ts';
 
-export type MemberRole = 'lead' | 'runner' | 'viewer';
+export type MemberRole = EventRole;
 export type MemberStatus = 'active' | 'revoked';
 export interface EventMember { userId: string; displayName: string; role: MemberRole; status: MemberStatus; teamRole?: TeamRole }
 export interface EventInvitation { invitationId: string; role: 'runner' | 'viewer'; status: 'pending' | 'accepted' | 'revoked' | 'expired'; expiresAt: string }
@@ -26,7 +26,6 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[0-9a-f]{64}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 const isToken = (value: unknown): value is string => typeof value === 'string' && tokenPattern.test(value);
-const isRole = (value: unknown): value is MemberRole => value === 'lead' || value === 'runner' || value === 'viewer';
 const isStatus = (value: unknown): value is MemberStatus => value === 'active' || value === 'revoked';
 const isInviteRole = (value: unknown): value is 'runner' | 'viewer' => value === 'runner' || value === 'viewer';
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
@@ -138,9 +137,10 @@ export function parseMemberRoster(value: unknown): MemberRoster {
   if (typeof row.canManage !== 'boolean' || typeof row.canManageLeads !== 'boolean' || (row.canManageLeads && !row.canManage) || !Array.isArray(row.members) || !Array.isArray(row.invitations)) throw new Error('成员清单无法核对，请刷新后重试。');
   const members = row.members.map(value => {
     const member = object(value);
-    if (!isId(member.userId) || typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80 || !isRole(member.role) || !isStatus(member.status) || (!row.canManage && member.status !== 'active')) throw new Error('成员清单无法核对，请刷新后重试。');
+    const role = member.activityRole ?? member.role;
+    if (!isId(member.userId) || typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80 || !isRole(role) || !isStatus(member.status) || (!row.canManage && member.status !== 'active')) throw new Error('成员清单无法核对，请刷新后重试。');
     if (member.teamRole != null && !['owner', 'admin', 'member', 'guest'].includes(String(member.teamRole))) throw new Error('成员清单无法核对，请刷新后重试。');
-    return { userId: member.userId, displayName: member.displayName, role: member.role, status: member.status,
+    return { userId: member.userId, displayName: member.displayName, role, status: member.status,
       ...(member.teamRole == null ? {} : { teamRole: member.teamRole as TeamRole }) };
   });
   const invitations = row.invitations.map(value => {
@@ -167,8 +167,9 @@ export function parseMemberOperationData(attempt: MemberAttempt, value: unknown)
     if (row.userId !== attempt.input.targetUserId || row.role !== attempt.input.role || row.status !== attempt.input.status) return fail();
     return { userId: attempt.input.targetUserId, role: attempt.input.role, status: attempt.input.status, duplicate: row.duplicate };
   }
-  if (!isId(row.teamId) || !isId(row.eventId) || !isRole(row.role)) return fail();
-  return { teamId: row.teamId, eventId: row.eventId, role: row.role, duplicate: row.duplicate };
+  const role = row.activityRole ?? row.role;
+  if (!isId(row.teamId) || !isId(row.eventId) || !isRole(role)) return fail();
+  return { teamId: row.teamId, eventId: row.eventId, role, duplicate: row.duplicate };
 }
 export class MemberRpcFailure extends Error {
   readonly code: string;

@@ -178,6 +178,17 @@ test('RPC dispatch uses exact command inputs without transmitting a caller-suppl
     assert.equal(result.error, null);
   }
 });
+test('owner roster entries retain the independent role for subsequent member edits', async () => {
+  const roster = parseMemberRoster({ canManage: true, canManageLeads: true, invitations: [],
+    members: [{ userId: otherUser, displayName: '活动拥有者', role: 'lead', activityRole: 'owner', status: 'active' }] });
+  const owner = roster.members[0];
+  assert.equal(owner.role, 'owner');
+  const change: MemberAttempt = { id, userId, kind: 'update_member', input: { teamId, eventId,
+    targetUserId: owner.userId, expectedRole: owner.role, expectedStatus: owner.status, role: 'lead', status: 'active' } };
+  const { client, calls } = rpcClient({ userId: otherUser, role: 'lead', status: 'active', duplicate: false });
+  await invokeMemberOperation(client, change);
+  assert.equal(calls[0].args.p_expected_role, 'owner');
+});
 
 test('an invalid or mismatched successful response remains unconfirmed without discarding recovery evidence', async () => {
   const storage = memoryStorage();

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EventMember } from './member-operations.ts';
+import { isEventRole } from './workspace-selection.ts';
 
 type Context = { client: SupabaseClient; userId: string; teamId: string; eventId: string };
 export type EventDayScope = { full: boolean; days: string[]; visibleDays: string[] };
@@ -57,10 +58,10 @@ export function loadMyEventDayScope(client: SupabaseClient, userId: string, team
 }
 
 export async function loadEventDayRoster(client: SupabaseClient, userId: string, teamId: string, eventId: string, day: string | null, signal?: AbortSignal): Promise<EventMember[]> {
-  const members = await request<Omit<EventMember, 'status'>[]>(client, userId, 'get_event_day_roster', {
+  const members = await request<(Omit<EventMember, 'status'> & { activityRole?: unknown })[]>(client, userId, 'get_event_day_roster', {
     ...scope(teamId, eventId), p_day: day,
   }, signal);
-  return members.map(member => ({ ...member, status: 'active' }));
+  return members.map(({ activityRole, ...member }) => ({ ...member, role: isEventRole(activityRole) ? activityRole : member.role, status: 'active' }));
 }
 
 export async function loadEventDayReminders(context: Context, signal?: AbortSignal) {

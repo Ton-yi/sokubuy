@@ -79,6 +79,13 @@ test('personal list decoding rejects malformed or inconsistent guest authorizati
     { teams: [], events: [{ ...eventRow, teamId: 'bad' }] }, { teams: [], events: [{ ...eventRow, status: 'unknown' }] },
   ]) { const { client } = fixture(() => ({ data, error: null })); await assert.rejects(loadMyAccessSpaces(client, user)); }
 });
+test('activity owner survives the legacy manager wire role and remains independent of team role', async () => {
+  const owner = { ...eventRow, role: 'lead', activityRole: 'owner', canManage: true, canViewMemberProfiles: true };
+  const { client } = fixture(() => ({ data: { teams: [], events: [owner] }, error: null }));
+  const spaces = await loadMyAccessSpaces(client, user);
+  assert.equal(spaces.events[0].role, 'owner');
+  assert.equal(spaces.events[0].teamRole, 'member');
+});
 test('settings commands pin exact scope, role, revision and operation ID and decode the normalized revealed phrase', async () => {
   const { client, calls } = fixture();
   assert.deepEqual(await loadAccessSettings(client, user, team, event), settings);

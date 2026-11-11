@@ -5,7 +5,7 @@ import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type WorkspaceInput as SetupInput, type WorkspaceAttempt as SetupAttempt } from '../lib/workspace-attempt.ts';
 import { canClearRejectedEventAttempt, clearEventAttempt, readEventAttempt, saveEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
-import { authorizeWorkspaceSelection, eventRoleLabels, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, teamRoleLabels, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { authorizeWorkspaceSelection, eventRoleLabels, initialEventRole, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, teamRoleLabels, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import type { EventMapLocation } from '../lib/event-maps.ts';
 import { blankDayHours, resolveEventHours, sameEventDates, sameEventHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
@@ -129,6 +129,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const accessDraftOpen = useRef(false);
   const childBusy = useRef({ members: false, team: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false });
   const venueFormOpen = useRef(false);
+  const profileFormOpen = useRef(false);
   const demandDraftOpen = useRef(false);
   const mapEditorOpen = useRef(false);
   const mapEditorLocked = useRef(false);
@@ -136,6 +137,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const [lastPublished, setLastPublished] = useState<{ eventId: string; mapId: string }>();
   const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
   const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
+  const onProfileFormOpen = useCallback((open: boolean) => { profileFormOpen.current = open; }, []);
   const onDemandDraft = useCallback((open: boolean) => { demandDraftOpen.current = open; }, []);
   const updateNavigationLock = useCallback(() => {
     const { venue, demand, fixture, access, calendar, team, directory, profile } = childBusy.current;
@@ -224,7 +226,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     // The operating-system file picker temporarily moves focus away from the editor.
     const refresh = () => {
       if (verifiedUserId.current && !mutation.current && !Object.values(childBusy.current).some(Boolean)
-        && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && document.visibilityState === 'visible') {
+        && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && document.visibilityState === 'visible') {
         setReload(value => value + 1);
       }
     };
@@ -343,7 +345,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if ((mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) &&
+      if ((profileFormOpen.current || mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) &&
         verifiedUserId.current && session?.user.id === verifiedUserId.current &&
         (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
@@ -502,7 +504,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       }
       try {
         clearWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
-        setSetupMessage(result.data.duplicate ? '已找到上次建立的团队与活动。' : '团队与首场活动已建立，你已成为该团队的拥有者及活动领队。');
+        setSetupMessage(result.data.duplicate ? '已找到上次建立的团队与活动。' : '团队与首场活动已建立，你是团队与活动的拥有者。');
       } catch {
         setSetupMessage('团队与活动已建立。浏览器暂时无法清除创建进度，下次进入时可再核对同一次操作。');
       }
@@ -534,7 +536,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const selectedEvent = events.find(activity => activity.id === currentSelection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
-  const canManageEvent = selectedEvent?.role === 'lead';
+  const canManageEvent = isEventManager(selectedEvent?.role);
   const profilePage = !managementOnly && !workspaceLocation;
   const teamPage = !managementOnly && Boolean(workspaceLocation && !workspaceLocation.eventId);
   const workspaceBusy = submitting || creating || eventCreating || membersBusy || teamBusy || directoryBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy || calendarBusy || profileBusy;
@@ -690,7 +692,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       setEventDates(['']);
       setEventHours([]);
       setEventMemberIds([]);
-      setEventMessage(value.duplicate ? '已找到上次建立的活动。' : '活动已建立，你已成为活动管理者。');
+      setEventMessage(value.duplicate ? '已找到上次建立的活动。' : '活动已建立。');
       retainedSelection.current = { userId, value: { teamId: value.teamId, eventId: value.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, retainedSelection.current.value); }
       catch { setSelectionMessage('已选中新活动，但浏览器未能保存选择，下次打开页面时请重新选择。'); }
@@ -764,7 +766,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
 
   function teamMaps(day?: ActivityDayContext) {
     if (!client || !user || !selectedTeam || cloudConfig.status !== 'configured' ||
-      (selectedTeam.membershipKind === 'event_guest' && selectedEvent?.role !== 'lead')) return null;
+      (selectedTeam.membershipKind === 'event_guest' && !canManageEvent)) return null;
     return <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
       activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
       mapWorkspace={mapWorkspace} onMapWorkspaceChange={open => {
@@ -788,7 +790,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   if (taskManagement) {
     const team = teams.find(candidate => candidate.id === taskManagement.teamId);
     const activity = events.find(candidate => candidate.id === taskManagement.eventId && candidate.team_id === taskManagement.teamId);
-    const allowed = team && activity?.role === 'lead';
+    const allowed = team && activity && isEventManager(activity.role);
     if (client && user && !loading && !readError && allowed) {
       return <Suspense fallback={<p className="main-content" role="status">正在打开任务管理…</p>}>
         <TaskManagementPage key={`${user.id}:${team.id}:${activity.id}`} client={client} userId={user.id}
@@ -855,7 +857,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           <div className="environment-profile-top">
             <PersonalProfile key={user.id} client={client} user={user} onUpdated={updated => {
               if (updated.id === verifiedUserId.current) setUser(updated);
-            }} onBusyChange={onProfileBusy} />
+            }} onBusyChange={onProfileBusy} onEditChange={onProfileFormOpen} />
             <div className="environment-profile-actions">
               <button type="button" className="text-button" disabled={busy || accessDraft} onClick={refreshWorkspace}><RefreshCw size={15} />刷新</button>
               <button type="button" className="secondary" disabled={busy} onClick={signOut}><LogOut size={15} />退出登录</button>
@@ -908,7 +910,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
                 {pendingEvent ? <p className="environment-setup-uncertain">重试会使用原来的举办日和成员选择。</p>
                   : <fieldset className="environment-member-selection" disabled={busy}>
                     <legend>选择参加活动的团队成员</legend>
-                    <p>你会自动成为活动管理者。所选成员按团队角色取得初始活动权限。</p>
+                    <p>你会自动加入，初始身份为活动{eventRoleLabels[initialEventRole(selectedTeam.role)]}。所选成员也会沿用各自的团队角色。</p>
                     {roster?.error ? <><p className="environment-error" role="alert">{roster.error}</p>
                       <button type="button" className="text-button" onClick={() => setRosterReload(value => value + 1)}>重新读取名单</button></>
                       : !roster?.members ? <p role="status">正在读取团队成员…</p>
@@ -919,7 +921,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
                               setEventMemberIds(ids => checked ? [...ids, member.userId] : ids.filter(id => id !== member.userId));
                             }} />
                             <span>{member.displayName}</span>
-                            <small>{member.role === 'owner' || member.role === 'admin' ? '活动管理者' : '活动一般者'}</small>
+                            <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
                           </label>)}</div>}
                   </fieldset>}
                 {eventError && <p className="environment-error" role="alert">{eventError}</p>}

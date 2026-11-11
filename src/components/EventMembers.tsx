@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, ChevronDown, Copy, Link, Plus, RefreshCw, ShieldCheck, UserRound, Users, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { canClearMemberAttempt, clearMemberAttempt, createInvitationToken, formatInvitationLink, invokeMemberOperation, loadEventMembers, readMemberAttempt, saveMemberAttempt, type EventMember, type MemberAttempt, type MemberRole, type MemberRoster, type MemberStatus } from '../lib/member-operations.ts';
-import { eventRoleLabels as roleNames, teamRoleLabels } from '../lib/workspace-selection.ts';
+import { eventRoleLabels as roleNames, isEventManager } from '../lib/workspace-selection.ts';
 import './event-members.css';
 
 interface Props {
@@ -89,8 +89,8 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
 
   const otherEvent = pending && pending.kind !== 'accept_invitation' && (pending.input.teamId !== teamId || pending.input.eventId !== eventId);
   const pendingLabel = pending?.kind === 'create_invitation' ? '生成邀请' : pending?.kind === 'revoke_invitation' ? '撤销邀请' : pending?.kind === 'update_member' ? '调整成员' : '接受邀请';
-  const activeLeadCount = roster?.members.filter(member => member.role === 'lead' && member.status === 'active').length ?? 0;
-  const removesLastLead = edit?.member.role === 'lead' && edit.member.status === 'active' && activeLeadCount <= 1 && (edit.role !== 'lead' || edit.status !== 'active');
+  const activeManagerCount = roster?.members.filter(member => isEventManager(member.role) && member.status === 'active').length ?? 0;
+  const removesLastManager = edit && isEventManager(edit.member.role) && edit.member.status === 'active' && activeManagerCount <= 1 && (!isEventManager(edit.role) || edit.status !== 'active');
   const controlsDisabled = busy || blocked || Boolean(pending);
   const createdInvitation = roster?.invitations.find(invitation => invitation.invitationId === createdLink?.invitationId);
   const linkExpired = Boolean(createdLink && Date.parse(createdLink.expiresAt) <= Date.now());
@@ -167,7 +167,7 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
   }
   function updateMember(event: React.FormEvent) {
     event.preventDefault();
-    if (!edit || controlsDisabled || removesLastLead) return;
+    if (!edit || controlsDisabled || removesLastManager) return;
     void execute({ id: operationId(), userId, kind: 'update_member', input: { teamId, eventId, targetUserId: edit.member.userId, expectedRole: edit.member.role, expectedStatus: edit.member.status, role: edit.role, status: edit.status } });
   }
   async function copyLink() {
@@ -192,16 +192,16 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     {pending && <div className="members-pending" role="status"><strong>上次「{pendingLabel}」等待核对</strong><p>{pending.kind === 'accept_invitation' ? '请回到邀请入口，继续核对上次加入结果。' : otherEvent ? '这项操作属于另一场活动。重试会核对原活动，不会改为当前活动。' : '请先核对原操作，再进行其他成员操作。'}</p>{pending.kind !== 'accept_invitation' && <div className="members-actions"><button type="button" className="secondary" disabled={busy || inFlightMemberAttempts.has(pending.id)} onClick={() => execute(pending, true)}>{busy ? '正在核对…' : '重试原操作'}</button>{cannotVerify === pending.id && <EndMemberRecovery key={pending.id} disabled={busy || inFlightMemberAttempts.has(pending.id)} onEnd={endRecovery} />}</div>}</div>}
     {loading ? <p className="members-subtle" role="status">正在读取成员…</p> : roster && <>
       <ul className="members-list">{roster.members.map(member => {
-        const canEdit = roster.canManage && !member.teamRole && member.userId !== userId && (roster.canManageLeads || member.role !== 'lead') && (member.status === 'active' || roster.canManageLeads);
-        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{member.teamRole ? teamRoleLabels[member.teamRole] : roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}</p></div></div>{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div>
+        const canEdit = roster.canManage && !member.teamRole && member.userId !== userId && (roster.canManageLeads || !isEventManager(member.role)) && (member.status === 'active' || roster.canManageLeads);
+        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}</p></div></div>{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div>
           {canEdit && edit?.member.userId === member.userId && <form className="member-edit" onSubmit={updateMember}>
             {roster.canManageLeads && <label>活动角色<select aria-label={`调整 ${member.displayName} 的活动角色`} value={edit.role === 'viewer' ? 'runner' : edit.role} disabled={controlsDisabled || edit.status === 'revoked'} onChange={event => {
-              const role = event.target.value === 'lead' ? 'lead' : member.role === 'viewer' ? 'viewer' : 'runner';
+              const role = event.target.value === 'owner' || event.target.value === 'lead' ? event.target.value : member.role === 'viewer' ? 'viewer' : 'runner';
               setEdit({ ...edit, role });
-            }}><option value="lead">{roleNames.lead}</option><option value="runner">{roleNames.runner}</option></select></label>}
+            }}><option value="owner">{roleNames.owner}</option><option value="lead">{roleNames.lead}</option><option value="runner">{roleNames.runner}</option></select></label>}
             {edit.status === 'revoked' && <p className="members-warning">确认撤销「{member.displayName}」的活动成员资格？对方仍可参与已有权限的其他活动。</p>}
-            {removesLastLead && <p className="members-warning">活动至少需要保留一位有效管理者。</p>}
-            <div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled || removesLastLead || (edit.status === edit.member.status && edit.role === edit.member.role)}>{busy ? '正在保存…' : edit.status === 'revoked' ? '确认撤销成员' : member.status === 'revoked' ? '确认恢复成员' : '保存角色'}</button>{member.status === 'active' && edit.status === 'active' && <button type="button" className="text-button member-danger" disabled={controlsDisabled} onClick={() => setEdit({ ...edit, role: edit.member.role, status: 'revoked' })}>撤销成员资格</button>}<button type="button" className="text-button" disabled={busy} onClick={() => setEdit(null)}>取消</button></div>
+            {removesLastManager && <p className="members-warning">活动至少需要保留一位拥有者或管理者。</p>}
+            <div className="members-actions"><button type="submit" className="primary" disabled={controlsDisabled || Boolean(removesLastManager) || (edit.status === edit.member.status && edit.role === edit.member.role)}>{busy ? '正在保存…' : edit.status === 'revoked' ? '确认撤销成员' : member.status === 'revoked' ? '确认恢复成员' : '保存角色'}</button>{member.status === 'active' && edit.status === 'active' && <button type="button" className="text-button member-danger" disabled={controlsDisabled} onClick={() => setEdit({ ...edit, role: edit.member.role, status: 'revoked' })}>撤销成员资格</button>}<button type="button" className="text-button" disabled={busy} onClick={() => setEdit(null)}>取消</button></div>
           </form>}
         </li>;
       })}</ul>

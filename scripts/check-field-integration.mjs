@@ -177,6 +177,19 @@ try {
   await verify('verify-field-chat-hall-mentions.sql');
   await verify('verify-field-formal-settlement.sql');
 
+  stage = 'activity owner roles';
+  const ownerRoles = await read('database/activity-owner-roles.sql');
+  const ownerMigrations = names.filter(name => name.endsWith('_stallrun_activity_owner_roles.sql'));
+  assert.equal(ownerMigrations.length, 1, 'Expected one activity owner migration.');
+  assert.equal(await read('supabase/migrations/' + ownerMigrations[0]), ownerRoles);
+  await db.exec(ownerRoles);
+  await verify('verify-activity-owner-roles.sql');
+  await verify('verify-team-management.sql');
+  await verify('verify-field-task-assignment.sql');
+  await verify('verify-field-task-comments.sql');
+  await verify('verify-field-chat-hall-mentions.sql');
+  await verify('verify-field-formal-settlement.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members']) {
