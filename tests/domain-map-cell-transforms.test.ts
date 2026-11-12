@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boothLabelPoint, generateBoothUnits } from '../src/domain/booths.ts';
-import { pasteMapBoothCell, pasteMapBoothCells, rotateMapBoothCellClockwise } from '../src/domain/map-cell-transforms.ts';
+import { pasteMapBoothCell, pasteMapBoothCells, pasteMapBoothGroup, rotateMapBoothCellClockwise } from '../src/domain/map-cell-transforms.ts';
 import { mapGroupBounds } from '../src/domain/map-groups.ts';
 import type { BoothCell, Rect } from '../src/domain/types.ts';
 
@@ -76,6 +76,50 @@ test('multiple-cell paste fails atomically for out-of-bounds geometry, overflow,
   assert.throws(() => pasteMapBoothCells([], sources, () => source.id, { x: .5, y: .5 }), /新的 ID/);
   assert.throws(() => pasteMapBoothCells([], [], () => 'new', { x: .5, y: .5 }), /请先复制/);
   assert.deepEqual({ sources, cells }, before);
+});
+
+test('pasting a group keeps its name, member order, geometry, and numbers while advancing map-wide prefixes', () => {
+  const otherA = { ...source, id: 'other-a', prefix: ' Ａ ', number: 7, geometry: { ...source.geometry, x: .36, y: .33 } };
+  const otherB: BoothCell = { ...source, id: 'other-b', prefix: 'B', number: 28, splitDirection: 'horizontal',
+    geometry: { x: .15, y: .1, width: .18, height: .08 } };
+  const sources = [source, otherA, otherB];
+  const sourceGroup = { id: 'source-group', name: '東１ 混合列', cellIds: [otherB.id, otherA.id, source.id] };
+  const cells = [...sources, { ...source, id: 'far-prefix', prefix: 'Ｄ', number: 12 }];
+  const groups = [sourceGroup];
+  const before = structuredClone({ cells, groups, sources, sourceGroup });
+  const pointer = { x: .62, y: .58 };
+  let sequence = 0;
+  const makeId = () => `new-${++sequence}`;
+  const result = pasteMapBoothGroup(cells, groups, sources, sourceGroup, makeId, pointer);
+  assert.deepEqual(result.group, { id: 'new-4', name: sourceGroup.name, cellIds: ['new-1', 'new-2', 'new-3'] });
+  assert.deepEqual(result.copiedCells.map(cell => [cell.id, cell.prefix, cell.number, cell.splitDirection, cell.splitReversed]), [
+    ['new-1', 'E', 28, 'horizontal', true], ['new-2', 'd', 7, 'diagonal', true], ['new-3', 'd', 1, 'diagonal', true],
+  ]);
+  const originals = [otherB, otherA, source];
+  for (const [index, cell] of result.copiedCells.entries()) {
+    near(cell.geometry.width, originals[index].geometry.width);
+    near(cell.geometry.height, originals[index].geometry.height);
+    near(cell.geometry.x - result.copiedCells[0].geometry.x, originals[index].geometry.x - otherB.geometry.x);
+    near(cell.geometry.y - result.copiedCells[0].geometry.y, originals[index].geometry.y - otherB.geometry.y);
+  }
+  const bounds = mapGroupBounds(result.copiedCells, result.group.cellIds)!;
+  near(center(bounds).x, pointer.x); near(center(bounds).y, pointer.y);
+  const next = pasteMapBoothGroup([...cells, ...result.copiedCells], [...groups, result.group], sources, sourceGroup, makeId, pointer);
+  assert.deepEqual(next.copiedCells.map(cell => [cell.prefix, cell.number]), [['F', 28], ['e', 7], ['e', 1]]);
+  assert.deepEqual({ cells, groups, sources, sourceGroup }, before);
+});
+
+test('group paste rejects missing members, off-artboard placement, and an ID collision with a group', () => {
+  const second = { ...source, id: 'second', geometry: { ...source.geometry, x: .4 } };
+  const sources = [source, second];
+  const sourceGroup = { id: 'source-group', name: '双排', cellIds: [source.id, second.id] };
+  const existing = { id: 'existing-group', name: '另一组', cellIds: ['first-other', 'second-other'] };
+  let sequence = 0;
+  assert.throws(() => pasteMapBoothGroup([], [], [source], sourceGroup, () => `new-${++sequence}`, { x: .5, y: .5 }), /成员不一致/);
+  assert.throws(() => pasteMapBoothGroup([], [], sources, sourceGroup, () => `new-${++sequence}`, { x: .02, y: .5 }), /超出画布/);
+  assert.equal(sequence, 0);
+  const ids = ['new-1', 'new-2', existing.id];
+  assert.throws(() => pasteMapBoothGroup([], [existing], sources, sourceGroup, () => ids[sequence++], { x: .5, y: .5 }), /新的 ID/);
 });
 
 test('clockwise rotation swaps rendered width and height and preserves the physical split labels', () => {

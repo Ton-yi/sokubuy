@@ -2,8 +2,8 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { ClipboardPaste, Copy, Group, Ungroup, Plus, X } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
-import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { pasteMapBoothCells, rotateMapBoothCellClockwise } from '../domain/map-cell-transforms.ts';
+import { validateMapTemplateFile, type MapTemplateFile, type MapTemplateGroup } from '../domain/map-template-file.ts';
+import { pasteMapBoothCells, pasteMapBoothGroup, rotateMapBoothCellClockwise } from '../domain/map-cell-transforms.ts';
 import { selectMapBooth, selectMapBoothsInRect } from '../domain/map-selection.ts';
 import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
@@ -51,7 +51,13 @@ type CanvasSize = { width: number; height: number };
 type Background = CanvasSize & { url?: string; opacity: number };
 type Point = Pick<Rect, 'x' | 'y'>;
 type Camera = Point & { fitKey?: number };
-type CellMenu = { position: Point; center?: Point; copyIds?: readonly string[] };
+type CellCopy = { ids: readonly string[]; groupId?: string };
+type CellClipboard = { cells: readonly BoothCell[]; group?: MapTemplateGroup };
+type CellMenu = { position: Point; center?: Point; copy?: CellCopy };
+
+function clipboardSelectionLabel(count: number, group?: string | MapTemplateGroup) {
+  return group ? '分组' : count === 1 ? '格子' : ` ${count} 个格子`;
+}
 type PanGesture = { pointerId: number; start: Point; camera: Point; scale: number; spaceRequired: boolean; zoom?: number };
 type Selection = { ids: readonly string[]; anchor?: string };
 const noSelection: Selection = { ids: [] };
@@ -192,7 +198,7 @@ export default function MapTemplateEditor({
   const suppressClick = useRef(false);
   const canvasRef = useRef<SVGSVGElement>(null);
   const canvasPointer = useRef<Point | null>(null);
-  const cellClipboard = useRef<readonly BoothCell[] | null>(null);
+  const cellClipboard = useRef<CellClipboard | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [cellMenu, setCellMenu] = useState<CellMenu>();
   const formRef = useRef<HTMLFormElement>(null);
@@ -334,14 +340,23 @@ export default function MapTemplateEditor({
       afterSelect?.();
     });
   }
+  function showGroupInspector(group: MapTemplateGroup) {
+    if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
+    setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false);
+    setSelectedGroupId(group.id); setContextGroupId(group.id); setMembersOpen(true); activatePanel('editor');
+    setSelection({ ids: group.cellIds, anchor: group.cellIds[0] }); rangeAnchor.current = null;
+    setConfirmDelete(false); setError('');
+  }
   function selectGroup(id: string, afterSelect?: () => void) {
     callGuard(() => {
-      const group = latestValue.current.groups?.find(item => item.id === id); if (!group) return;
-      if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
-      setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setSelectedGroupId(id); setContextGroupId(id); setMembersOpen(true); activatePanel('editor');
-      setSelection({ ids: group.cellIds, anchor: group.cellIds[0] }); rangeAnchor.current = null; setError(''); afterSelect?.(); });
+      const group = latestValue.current.groups?.find(item => item.id === id);
+      if (!group) return;
+      showGroupInspector(group);
+      afterSelect?.();
+    });
   }
   function beginGroupLabelGesture(event: PointerEvent<HTMLButtonElement>, id: string) {
+    if (event.button === 2 && id === selectedGroupId) return;
     event.stopPropagation();
     if (disabled || event.button !== 0 || !event.isPrimary || gesture.current || panGesture.current) return;
     const svg = canvasRef.current;
@@ -535,21 +550,37 @@ export default function MapTemplateEditor({
     const copy = nearestFreePatternCell(value.cells, prototype, prototype.id, { x: original.geometry.x + original.geometry.width, y: original.geometry.y });
     if (copy && applyCells([...value.cells, copy])) openBooth(copy); else setError('画布没有足够空位可以复制。');
   }
-  function copyCellsToClipboard(ids: readonly string[]) {
+  function copyCellsToClipboard({ ids, groupId }: CellCopy) {
     if (!cellActionsAvailable) return;
-    const selected = new Set(ids);
-    const cells = latestValue.current.cells.filter(cell => selected.has(cell.id));
+    const current = latestValue.current;
+    const group = groupId ? current.groups?.find(item => item.id === groupId) : undefined;
+    if (groupId && !group) return;
+    const selected = new Set(group?.cellIds ?? ids);
+    const cells = current.cells.filter(cell => selected.has(cell.id));
     if (!cells.length || cells.length !== selected.size) return;
-    cellClipboard.current = cells.map(cell => ({ ...cell, geometry: { ...cell.geometry } }));
-    notify(`已复制${cells.length === 1 ? '格子' : ` ${cells.length} 个格子`}。将鼠标移到地图上粘贴。`);
+    cellClipboard.current = {
+      cells: cells.map(cell => ({ ...cell, geometry: { ...cell.geometry } })),
+      group: group && { ...group, cellIds: [...group.cellIds] },
+    };
+    notify(`已复制${clipboardSelectionLabel(cells.length, group)}。将鼠标移到地图上粘贴。`);
   }
   function pasteCells(center: Point) {
-    const sources = cellClipboard.current;
-    if (!cellActionsAvailable || !sources) return;
+    const clipboard = cellClipboard.current;
+    if (!cellActionsAvailable || !clipboard) return;
     callGuard(() => {
       try {
         const current = latestValue.current;
-        const cells = pasteMapBoothCells(current.cells, sources, operationId, center);
+        if (clipboard.group) {
+          const groups = current.groups ?? [];
+          const { copiedCells, group } = pasteMapBoothGroup(current.cells, groups, clipboard.cells, clipboard.group, operationId, center);
+          if (applyFile({ ...current, cells: [...current.cells, ...copiedCells], groups: [...groups, group] })) {
+            showGroupInspector(group);
+            groupDoubleClick.current = null;
+            notify('已粘贴分组。');
+          }
+          return;
+        }
+        const cells = pasteMapBoothCells(current.cells, clipboard.cells, operationId, center);
         if (applyCells([...current.cells, ...cells])) {
           if (cells.length === 1) {
             showBoothInspector(cells[0]);
@@ -561,7 +592,7 @@ export default function MapTemplateEditor({
             rangeAnchor.current = null;
             groupDoubleClick.current = null;
           }
-          notify(`已粘贴${cells.length === 1 ? '格子' : ` ${cells.length} 个格子`}。`);
+          notify(`已粘贴${clipboardSelectionLabel(cells.length)}。`);
         }
       } catch (failure) { notify(failure instanceof Error ? failure.message : '暂时无法粘贴格子。'); }
     });
@@ -581,11 +612,12 @@ export default function MapTemplateEditor({
   }
   function openCellMenu(event: PointerEvent<SVGSVGElement>, boothId?: string): boolean {
     if (!cellActionsAvailable || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
-    const copyIds = !error && activeIds.length > 0 && (!boothId || activeIds.includes(boothId)) ? [...activeIds] : undefined;
+    const copy = !error && activeIds.length > 0 && (!boothId || activeIds.includes(boothId))
+      ? { ids: [...activeIds], groupId: selectedGroup?.id } : undefined;
     const center = cellClipboard.current ? position(event, canvas) ?? undefined : undefined;
     const parent = event.currentTarget.parentElement?.getBoundingClientRect();
-    if (!parent || (!copyIds && !center)) return false;
-    setCellMenu({ copyIds, center, position: {
+    if (!parent || (!copy && !center)) return false;
+    setCellMenu({ copy, center, position: {
       x: clamp(event.clientX - parent.left, 8, Math.max(8, parent.width - 176)),
       y: clamp(event.clientY - parent.top, 8, Math.max(8, parent.height - 106)),
     } });
@@ -605,7 +637,7 @@ export default function MapTemplateEditor({
     const key = event.key.toLowerCase();
     if (key === 'c' && activeIds.length > 0 && !error && window.getSelection()?.isCollapsed !== false) {
       event.preventDefault();
-      if (!event.repeat) { if (cellMenu) closeCellMenu(); copyCellsToClipboard(activeIds); }
+      if (!event.repeat) { if (cellMenu) closeCellMenu(); copyCellsToClipboard({ ids: activeIds, groupId: selectedGroup?.id }); }
       return true;
     }
     if (key !== 'v' || !cellClipboard.current) return false;
@@ -689,12 +721,9 @@ export default function MapTemplateEditor({
       return;
     }
     if (matrixOpen && !boothId) return;
-    const groupBounds = selectedGroup && mapGroupBounds(value.cells, selectedGroup.cellIds);
-    const inside = position(event, canvas);
-    const outsideGroup = Boolean(groupBounds && (!inside || inside.x < groupBounds.x || inside.x > groupBounds.x + groupBounds.width ||
-      inside.y < groupBounds.y || inside.y > groupBounds.y + groupBounds.height));
-    const clearOnBlank = pointer && !boothId && !target.closest('[data-gesture]') && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
-      (outsideGroup || (!selectedGroup && !draft && selection.ids.length > 1));
+    const kind = target.closest('[data-gesture]')?.getAttribute('data-gesture');
+    const clearOnBlank = pointer && !boothId && !kind && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      Boolean(activeIds.length || contextGroup || rangeAnchor.current);
     if (event.button === 2 && pointer && !panMode) {
       gesture.current = { pointerId: event.pointerId, kind: 'right', start, screenStart: { x: event.clientX, y: event.clientY },
         ids: selection.ids, cells: value.cells, toggleId: boothId ?? undefined };
@@ -707,7 +736,6 @@ export default function MapTemplateEditor({
       setPanning(true);
     } else {
       if (pendingGroup) { if (!boothId) callGuard(clearOnBlank ? clearSelection : () => undefined); return; }
-      const kind = target.closest('[data-gesture]')?.getAttribute('data-gesture');
       const dragBounds = kind || (boothId && activeIds.includes(boothId)) ? activeBounds ?? mapGroupBounds(value.cells, activeIds) : null;
       if (drawing && !boothId) gesture.current = { pointerId: event.pointerId, kind: 'draw', start, screenStart: { x: event.clientX, y: event.clientY } };
       else if ((pointer || (drawing && draft)) && !event.shiftKey && dragBounds) {
@@ -893,6 +921,7 @@ export default function MapTemplateEditor({
   const handleSize = 8 / (matrix ? Math.hypot(matrix.a, matrix.b) : 1);
   const previewSize = canvasRef.current?.getBoundingClientRect();
   const labelScale = previewSize ? Math.max(.001, Math.min(previewSize.width / viewport.width, previewSize.height / viewport.height)) : 1;
+  const clipboard = cellClipboard.current;
 
   return <div className={`map-template-editor${workspace ? ' map-template-editor--workspace' : ''}`}>
     <div className="map-editor-layout"><div className="map-editor-canvas">
@@ -950,12 +979,12 @@ export default function MapTemplateEditor({
       {cellMenu && cellActionsAvailable && <div ref={menuRef} className="map-editor-cell-context-menu" role="group" aria-label="格子操作"
         style={{ left: cellMenu.position.x, top: cellMenu.position.y }}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeCellMenu(); } }}>
-        {cellMenu.copyIds && <button type="button" aria-keyshortcuts="Control+C Meta+C" onClick={() => {
-          copyCellsToClipboard(cellMenu.copyIds!); closeCellMenu();
-        }}><Copy size={15} aria-hidden="true" />{cellMenu.copyIds.length === 1 ? '复制格子' : `复制 ${cellMenu.copyIds.length} 个格子`}<kbd>Ctrl+C</kbd></button>}
-        {cellMenu.center && <button type="button" aria-keyshortcuts="Control+V Meta+V" onClick={() => {
+        {cellMenu.copy && <button type="button" aria-keyshortcuts="Control+C Meta+C" onClick={() => {
+          copyCellsToClipboard(cellMenu.copy!); closeCellMenu();
+        }}><Copy size={15} aria-hidden="true" />复制{clipboardSelectionLabel(cellMenu.copy.ids.length, cellMenu.copy.groupId)}<kbd>Ctrl+C</kbd></button>}
+        {cellMenu.center && clipboard && <button type="button" aria-keyshortcuts="Control+V Meta+V" onClick={() => {
           pasteCells(cellMenu.center!); closeCellMenu();
-        }}><ClipboardPaste size={15} aria-hidden="true" />{cellClipboard.current?.length === 1 ? '粘贴格子' : `粘贴 ${cellClipboard.current?.length} 个格子`}<kbd>Ctrl+V</kbd></button>}
+        }}><ClipboardPaste size={15} aria-hidden="true" />粘贴{clipboardSelectionLabel(clipboard.cells.length, clipboard.group)}<kbd>Ctrl+V</kbd></button>}
       </div>}
       {actionPosition && pointer && !disabled && !draft && <div className="map-editor-floating-actions" style={{ left: actionPosition.x, top: actionPosition.y }}>
         {selectedGroup ? <button type="button" aria-label="解除分组" title="解除分组 · Ctrl+Shift+G" onClick={ungroup}><Ungroup size={20} /></button>

@@ -213,7 +213,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
     </div></div>}
     {notice && <p className="group-editor-help" role="status">{notice}</p>}
     <div className="group-editor-actions">
-      {onDuplicate && <button type="button" className="text-button" disabled={disabled} onClick={() => withPendingCheck(onDuplicate)}><Copy size={15} />复制分组</button>}
+      {onDuplicate && <button type="button" className="text-button" disabled={disabled} onClick={() => withPendingCheck(onDuplicate)}><Copy size={15} />就近复制分组</button>}
       {onUngroup && <button type="button" className="text-button" disabled={disabled} onClick={() => withPendingCheck(onUngroup)}><Ungroup size={15} />解除分组</button>}
       {onDelete && <button type="button" className="group-editor-delete" disabled={disabled} title="删除分组和摊位" aria-label="删除分组和摊位" onClick={() => withPendingCheck(onDelete)}><Trash2 size={16} /></button>}
     </div>
