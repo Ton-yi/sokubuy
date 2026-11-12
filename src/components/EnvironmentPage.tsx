@@ -11,6 +11,7 @@ import type { EventMapLocation } from '../lib/event-maps.ts';
 import { blankDayHours, resolveEventHours, sameEventDates, sameEventHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
 import { activityLocationArguments, carryActivityHallSelections, emptyActivityLocations, normalizeActivityLocations } from '../lib/activity-locations.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
+import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import ActivityCalendar, { type ActivityDayContext } from './ActivityCalendar.tsx';
 import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
@@ -34,6 +35,7 @@ import { ProfileDirectory, TeamDirectory } from './WorkspaceDirectory.tsx';
 import './environment-page.css';
 
 const TaskManagementPage = lazy(() => import('./TaskManagementPage.tsx'));
+const foregroundRefreshInterval = 15_000;
 
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
 const emptySetupInput: SetupInput = { teamName: '', eventName: '', displayName: '', eventDays: [''] };
@@ -239,30 +241,59 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   }, []);
 
   useEffect(() => {
-    // The operating-system file picker temporarily moves focus away from the editor.
-    const refresh = () => {
-      if (verifiedUserId.current && !mutation.current && !Object.values(childBusy.current).some(Boolean)
-        && !creationFormOpen.current && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && document.visibilityState === 'visible') {
-        setReload(value => value + 1);
-      }
-    };
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
-  }, []);
-
-  useEffect(() => {
     mounted.current = true;
     authVersion.current += 1;
     if (!client) return () => { mounted.current = false; };
     let active = true;
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let foregroundRead: AbortController | undefined;
+    let lastDirectoryCheck = -Infinity;
+    const workspaceClient = client;
+
+    async function readDirectory(userId: string, current: () => boolean, signal?: AbortSignal) {
+      const workspace = await loadAuthorizedWorkspace(workspaceClient, userId, signal);
+      if (!current()) return;
+      setTeams(workspace.teams);
+      setEvents(workspace.events);
+      setReadError('');
+      if (cloudConfig.status !== 'configured') return;
+      let candidate: WorkspaceSelection | null = null;
+      try {
+        candidate = retainedSelection.current?.userId === userId ? retainedSelection.current.value
+          : readWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId);
+      } catch { setSelectionMessage('无法恢复上次选择，你仍可以在本页重新选择。'); }
+      const authorized = authorizeWorkspaceSelection(candidate, workspace.teams, workspace.events);
+      retainedSelection.current = { userId, value: authorized };
+      setSelection(previous => previous?.teamId === authorized?.teamId && previous?.eventId === authorized?.eventId ? previous : authorized);
+      if (candidate && (!authorized || candidate.eventId !== authorized.eventId)) {
+        setSelectionMessage('上次选择已无法访问，请重新选择活动。');
+        try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, authorized); }
+        catch { /* The unauthorized choice stays cleared in memory. */ }
+      }
+    }
+
+    // Returning from the OS file picker also fires focus. Defer background reads while editing.
+    const canRefreshDirectory = () => document.visibilityState === 'visible' && !mutation.current && !Object.values(childBusy.current).some(Boolean)
+      && !creationFormOpen.current && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current
+      && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current;
+    function refreshDirectoryOnReturn() {
+      const userId = verifiedUserId.current;
+      const now = performance.now();
+      if (!userId || foregroundRead || now - lastDirectoryCheck < foregroundRefreshInterval || !canRefreshDirectory()) return;
+      const request = new AbortController();
+      foregroundRead = request;
+      lastDirectoryCheck = now;
+      const current = () => active && !request.signal.aborted && verifiedUserId.current === userId && canRefreshDirectory();
+      void withFieldRequestDeadline(request.signal, signal => readDirectory(userId, current, signal))
+        .catch(() => { /* Keep the visible directory until a successful recheck or an auth transition. */ })
+        .finally(() => { if (foregroundRead === request) foregroundRead = undefined; });
+    }
 
     async function restore(ticket: number) {
       const current = () => active && generation === ticket;
       try {
-        const result = await client!.auth.getUser();
+        const result = await workspaceClient.auth.getUser();
         if (!current()) return;
         const wasAuthReturn = pendingAuthReturn.current;
         if (wasAuthReturn) {
@@ -327,25 +358,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         verifiedUserId.current = confirmed?.id ?? null;
         setUser(confirmed);
         if (!confirmed) return;
-        const workspace = await loadAuthorizedWorkspace(client!, confirmed.id);
-        if (!current()) return;
-        setTeams(workspace.teams);
-        setEvents(workspace.events);
-        if (cloudConfig.status === 'configured') {
-          let candidate: WorkspaceSelection | null = null;
-          try {
-            candidate = retainedSelection.current?.userId === confirmed.id ? retainedSelection.current.value
-              : readWorkspaceSelection(window.localStorage, cloudConfig.projectRef, confirmed.id);
-          } catch { setSelectionMessage('无法恢复上次选择，你仍可以在本页重新选择。'); }
-          const authorized = authorizeWorkspaceSelection(candidate, workspace.teams, workspace.events);
-          retainedSelection.current = { userId: confirmed.id, value: authorized };
-          setSelection(authorized);
-          if (candidate && (!authorized || candidate.eventId !== authorized.eventId)) {
-            setSelectionMessage('上次选择已无法访问，请重新选择活动。');
-            try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, confirmed.id, authorized); }
-            catch { /* The unauthorized choice stays cleared in memory. */ }
-          }
-        }
+        lastDirectoryCheck = performance.now();
+        await readDirectory(confirmed.id, current);
       } catch {
         if (current()) { setReadError('活动暂时无法完整读取，请检查网络后刷新。'); setSelection(null); }
       } finally {
@@ -362,13 +376,14 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setEvents([]);
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
-      if (!active) return;
-      if ((creationFormOpen.current || profileFormOpen.current || mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) &&
-        verifiedUserId.current && session?.user.id === verifiedUserId.current &&
-        (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
+      if (!active || event === 'INITIAL_SESSION') return;
+      // Supabase can emit SIGNED_IN for the existing session when the tab becomes visible.
+      if (verifiedUserId.current && session?.user.id === verifiedUserId.current && (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
       authVersion.current += 1;
       verifiedUserId.current = null;
+      foregroundRead?.abort();
+      foregroundRead = undefined;
       if (event === 'SIGNED_OUT') {
         accessSettingsDraftCache.current.clear();
         accessSettingsDraftCache.current = createAccessSettingsDraftCache();
@@ -411,12 +426,17 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       // Leave the auth callback before requesting the verified user or application rows.
       timer = setTimeout(() => { void restore(ticket); }, 0);
     });
+    window.addEventListener('focus', refreshDirectoryOnReturn);
+    document.addEventListener('visibilitychange', refreshDirectoryOnReturn);
     void restore(generation);
     return () => {
       active = false;
       mounted.current = false;
       generation += 1;
       if (timer) clearTimeout(timer);
+      foregroundRead?.abort();
+      window.removeEventListener('focus', refreshDirectoryOnReturn);
+      document.removeEventListener('visibilitychange', refreshDirectoryOnReturn);
       subscription.unsubscribe();
     };
   }, [client, reload]);
@@ -800,7 +820,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   function teamMaps(day?: ActivityDayContext) {
     if (!client || !user || !selectedTeam || cloudConfig.status !== 'configured' ||
       (selectedTeam.membershipKind === 'event_guest' && !canManageEvent)) return null;
-    return <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
+    const mapAccessKey = `${selectedTeam.membershipKind}:${selectedTeam.role}:${selectedEvent?.role}`;
+    return <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
       activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
       mapWorkspace={mapWorkspace} onMapWorkspaceChange={open => {
         if (open && workspaceLocation) chooseWorkspace(workspaceLocation);

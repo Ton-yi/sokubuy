@@ -275,10 +275,11 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
   const numberSelectedInFilter = displayed.filter(({ row }) => selected.has(row.taskId)).length;
-  const writable = !!data?.snapshot.canWrite && !data.snapshot.finalized && !error;
+  const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
+  const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
   const anySelectedLocked = selectedTasks.some(({ state }) => state.settlementFrozen || state.settlementLocationLocked);
-  const canMoveSelection = writable && selectedTasks.length <= 100 && !anySelectedLocked
+  const canMoveSelection = canWrite && selectedTasks.length <= 100 && !anySelectedLocked
     && days.some(date => !lockedDates?.includes(date) && selectedTasks.some(({ row }) => row.eventDay !== date));
   const boothTasks = current ? tasks.filter(({ row }) => taskBoothGroup(row) === taskBoothGroup(current.row)) : [];
 
@@ -404,7 +405,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
     detail = <><h2>批量改日</h2>
       <FieldTaskLocationEditor {...scope} key={selectedTasks.map(({ row }) => row.taskId).join(',')}
-        items={selectedTasks.map(({ state }) => state)} dates={days} lockedDates={lockedDates}
+        items={selectedTasks.map(({ state }) => state)} dates={days} lockedDates={lockedDates} saveDisabled={!writable}
         sourceDay={sourceDays.size === 1 ? [...sourceDays][0] : null}
         onSaved={changedBatch} onCancel={() => setEditor('task')} />
     </>;
@@ -421,9 +422,9 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       {detailTab === 'edit' && <>
         {row.note && <p className="task-management-task-note">{row.note}</p>}
         {row.boothCustomerNote && <p className="task-management-task-note">{row.boothCustomerNote}</p>}
-        {writable && showLocation ? <FieldTaskLocationEditor {...scope} key={row.taskId}
+        {canWrite && showLocation ? <FieldTaskLocationEditor {...scope} key={row.taskId}
           items={[state]} sourceDay={row.eventDay ?? null} dates={days} boothCode={row.boothCode} images={row.requestImage}
-          lockLocation={state.settlementFrozen || state.settlementLocationLocked} lockedDates={lockedDates}
+          lockLocation={state.settlementFrozen || state.settlementLocationLocked} lockedDates={lockedDates} saveDisabled={!writable}
           onSaved={() => { setShowLocation(false); void saved('任务资料已保存。'); }}
           onCancel={() => setShowLocation(false)} />
           : <div className="task-management-location-summary">
@@ -494,7 +495,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
         </div>
         <div>
           {!!selectedTasks.length && <><span>已选 {selectedTasks.length} 项</span>
-            <button type="button" className="secondary" disabled={!canMoveSelection}
+            <button type="button" className="secondary" disabled={!writable || !canMoveSelection}
               title={anySelectedLocked ? '已选择受结算保护的任务，请到「对照」调整。'
                 : selectedTasks.length > 100 ? '每次最多调整 100 项任务。' : writable && !canMoveSelection ? '没有可移动到的活动日。' : undefined}
               onClick={() => { setEditor('batch'); setNotice(''); }}><CalendarDays size={16} />批量改日</button>

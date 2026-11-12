@@ -66,6 +66,6 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     status: activity.status, starts_at: activity.startsAt, role: activity.role, isGuest: activity.isGuest,
     privacy: activity.privacy, canViewMemberProfiles: activity.canViewMemberProfiles })) };
 }
-export async function loadAuthorizedWorkspace(client: SupabaseClient, userId: string): Promise<{ teams: TeamRow[]; events: EventRow[] }> {
-  return workspaceFromAccessSpaces(await loadMyAccessSpaces(client, userId));
+export async function loadAuthorizedWorkspace(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<{ teams: TeamRow[]; events: EventRow[] }> {
+  return workspaceFromAccessSpaces(await loadMyAccessSpaces(client, userId, signal));
 }
