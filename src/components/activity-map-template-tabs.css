@@ -1,0 +1,25 @@
+.activity-map-template-tabs {
+  display: flex;
+  gap: 12px;
+  border-bottom: 1px solid var(--mm-line);
+  margin-bottom: 14px;
+}
+
+.activity-map-template-tabs > button {
+  padding: 8px 9px;
+  min-height: 40px;
+  color: var(--mm-muted);
+  background: transparent;
+  border-bottom: 2px solid transparent;
+  font-size: 12px;
+}
+
+.activity-map-template-tabs > button[aria-selected=true] {
+  color: var(--mm-ink);
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+.activity-map-template-tabs > button:hover:not(:disabled) {
+  color: var(--mm-ink);
+}

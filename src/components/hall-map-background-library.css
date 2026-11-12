@@ -1,0 +1,90 @@
+.hall-map-background-library {
+  margin: 0 0 14px;
+  border: 1px solid var(--mm-line);
+  border-radius: 9px;
+  background: var(--mm-surface);
+}
+
+.hall-map-background-library-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 13px;
+  border-radius: inherit;
+  background: transparent;
+  text-align: start;
+}
+
+.hall-map-background-library-heading:hover {
+  background: var(--mm-soft);
+}
+
+.hall-map-background-library-chevron {
+  margin-inline-start: auto;
+}
+
+.hall-map-background-library-heading[aria-expanded=true] .hall-map-background-library-chevron {
+  transform: rotate(90deg);
+}
+
+.hall-map-background-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0 12px 12px;
+  list-style: none;
+}
+
+.hall-map-background-library-card {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  width: 100%;
+  height: 100%;
+  padding: 7px;
+  border: 1px solid var(--mm-line);
+  border-radius: 7px;
+  background: var(--mm-panel);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+button.hall-map-background-library-card:hover:not(:disabled) {
+  border-color: var(--mm-cell-line);
+}
+
+.hall-map-background-library-card strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.hall-map-background-library-card small,
+.hall-map-background-library-message {
+  color: var(--mm-muted);
+  font-size: 11px;
+}
+
+.hall-map-background-library-message {
+  padding: 0 13px 12px;
+}
+
+.hall-map-background-library-image {
+  display: grid;
+  place-items: center;
+  height: 66px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  color: var(--mm-muted);
+  background: var(--mm-surface);
+}
+
+.hall-map-background-library-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}

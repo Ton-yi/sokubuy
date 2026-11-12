@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
+import { groupAppliedActivityMapTemplates, loadAppliedActivityMapTemplates, updateAppliedActivityMapTemplates } from '../src/lib/activity-map-template-selection.ts';
 import type { CloudMapDraft, CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, cancelMapTemplateApplication, decodeEventMapConfigurationRow, deleteTeamMapAsset, loadEventDays,
   loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveEventDays, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
@@ -107,6 +108,30 @@ test('activity template choices use cloud hall IDs, separating unassigned legacy
   assert.deepEqual(choices.unassigned, [unassigned]);
   assert.equal(choices.matching[0].id, template);
   assert.equal(choices.unassigned[0].location?.hallName, '東１２３');
+});
+
+test('applied template tabs group exact used revisions by template and prefer the selected day', async () => {
+  const rowTemplate = { id: template, team_id: team, event_id: null, revision: 5, file: sharedTemplate.file,
+    location: { venueId: venue, venueName: venueRow.name, hallId: hall, hallName: hallRow.name },
+    venue_id: venue, hall_id: hall, image_hash: null, image_path: null, created_by: other, saved_by: user, created_at: now, saved_at: now,
+    source_template_id: null, source_template_revision: null, source_applied_at: null };
+  const rows = [{ event_day: firstDay, hall_id: hall, template: rowTemplate, published: false },
+    { event_day: laterDay, hall_id: hall, template: { ...rowTemplate, revision: 6 }, published: true }];
+  const { client, calls } = fixture(() => ({ data: rows, error: null }));
+  const uses = await loadAppliedActivityMapTemplates(client, activityScope);
+  assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event });
+  assert.equal(groupAppliedActivityMapTemplates(uses, other, firstDay).length, 0);
+  const [first, ...duplicate] = groupAppliedActivityMapTemplates(uses, hall, firstDay);
+  assert.equal(duplicate.length, 0);
+  assert.equal(first.template.revision, 5);
+  assert.deepEqual(first.uses.map(use => [use.eventDay, use.published]), [[firstDay, false], [laterDay, true]]);
+  assert.equal(groupAppliedActivityMapTemplates(uses, hall, laterDay)[0].template.revision, 6);
+  const cancelled = updateAppliedActivityMapTemplates(uses, hall, firstDay);
+  assert.deepEqual(cancelled, [uses[1]]);
+  assert.deepEqual(updateAppliedActivityMapTemplates(cancelled, hall, firstDay, uses[0]), [uses[1], uses[0]]);
+  assert.equal(groupAppliedActivityMapTemplates(cancelled, hall, firstDay)[0].template.revision, 6);
+  const duplicateRows = fixture(() => ({ data: [rows[0], rows[0]], error: null }));
+  await assert.rejects(loadAppliedActivityMapTemplates(duplicateRows.client, activityScope), /已套用模板暂时无法读取/);
 });
 
 test('explicit archiving saves the exact shared template revision to the selected cloud hall', async () => {

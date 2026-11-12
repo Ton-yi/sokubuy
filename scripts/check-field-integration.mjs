@@ -242,9 +242,33 @@ try {
   await verify('verify-activity-map-template-cancellation.sql');
   await verify('verify-team-map-asset-removal.sql');
 
+  stage = 'activity map venue attachment';
+  const activityMapVenues = await read('database/activity-map-venues.sql');
+  const activityMapVenueMigrations = names.filter(name => name.endsWith('_stallrun_activity_map_venues.sql'));
+  assert.equal(activityMapVenueMigrations.length, 1, 'Expected one activity map venue migration.');
+  assert.equal(await read('supabase/migrations/' + activityMapVenueMigrations[0]), activityMapVenues);
+  await db.exec(activityMapVenues);
+  await verify('verify-activity-map-venues.sql');
+
+  stage = 'activity applied map templates';
+  const appliedMapTemplates = await read('database/activity-applied-map-templates.sql');
+  const appliedMapTemplateMigrations = names.filter(name => name.endsWith('_stallrun_activity_applied_map_templates.sql'));
+  assert.equal(appliedMapTemplateMigrations.length, 1, 'Expected one applied activity map templates migration.');
+  assert.equal(await read('supabase/migrations/' + appliedMapTemplateMigrations[0]), appliedMapTemplates);
+  await db.exec(appliedMapTemplates);
+  await verify('verify-activity-applied-map-templates.sql');
+
+  stage = 'hall map backgrounds';
+  const hallMapBackgrounds = await read('database/hall-map-backgrounds.sql');
+  const hallMapBackgroundMigrations = names.filter(name => name.endsWith('_stallrun_hall_map_backgrounds.sql'));
+  assert.equal(hallMapBackgroundMigrations.length, 1, 'Expected one hall map backgrounds migration.');
+  assert.equal(await read('supabase/migrations/' + hallMapBackgroundMigrations[0]), hallMapBackgrounds);
+  await db.exec(hallMapBackgrounds);
+  await verify('verify-hall-map-backgrounds.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
-    'private.activity_initial_members', 'private.activity_initial_hall_plans']) {
+    'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

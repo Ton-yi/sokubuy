@@ -16,35 +16,31 @@
   margin: 8px 8px 0;
 }
 
-.map-management-day-map {
-  display: grid;
-  gap: 10px;
-  padding: 12px 14px;
-  margin-bottom: 14px;
-  border: 1px solid var(--mm-line);
-  border-radius: 9px;
-  background: var(--mm-surface);
-}
-
-.map-management-day-map-summary {
+.map-management-hall-actions {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  padding: 6px 9px 0;
 }
 
-.map-management-day-map-summary h4 {
-  font-size: 13px;
-  overflow-wrap: anywhere;
+.map-management-picker {
+  display: grid;
+  gap: 12px;
+  max-width: 600px;
+  margin-inline: auto;
 }
 
-.map-management-day-map-summary p {
-  color: var(--mm-muted);
-  font-size: 11px;
+.map-management-picker-options {
+  display: grid;
+  gap: 6px;
+  max-height: 50dvh;
+  overflow: auto;
 }
 
-.map-management-day-map .map-management-actions:empty {
-  display: none;
+.map-management-picker-options .map-management-row {
+  width: 100%;
+  min-height: 45px;
+  border: 1px solid var(--mm-line);
 }
 
 .map-management-template-actions:has(.map-management-button) {

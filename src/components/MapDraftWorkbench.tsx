@@ -6,12 +6,14 @@ import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile
 import { eventFieldHash, loadEventMaps, previewEventMapReplacement, publishEventMap, replaceEventMap,
   type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
-import { addEventMapTemplate, applyMapTemplateRevision, cancelMapTemplateApplication, deleteTeamMapAsset, listEventMapTemplates, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
+import { addEventMapTemplate, applyMapTemplateRevision, attachEventMapHall, cancelMapTemplateApplication, deleteTeamMapAsset, listEventMapTemplates, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
+import { attachActivityVenue, loadActivityVenues } from '../lib/activity-map-venues.ts';
+import { loadAppliedActivityMapTemplates, updateAppliedActivityMapTemplates, type AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
 import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts, reserveCloudMapPublication,
-  saveCloudMapDraft, CloudMapDraftConflict, type CloudMapDraft, type CloudMapScope } from '../lib/cloud-map-drafts.ts';
+  saveCloudMapDraft, CloudMapDraftConflict, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
@@ -19,6 +21,7 @@ import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
 import MapManagement, { type MapManagementActivityHall, type MapManagementProps } from './MapManagement.tsx';
 import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
+import HallMapBackgroundLibrary from './HallMapBackgroundLibrary.tsx';
 import type { ActivityDayContext } from './ActivityCalendar.tsx';
 import TemplateVenuePicker, { readLegacyTemplateDirectory, type TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-draft-workbench.css';
@@ -101,6 +104,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [configurations, setConfigurations] = useState<EventMapHallConfiguration[]>([]);
   const [activityMaps, setActivityMaps] = useState<EventMapRow[]>([]);
   const [activityTemplates, setActivityTemplates] = useState<CloudMapDraft[]>([]);
+  const [explicitActivityVenues, setExplicitActivityVenues] = useState<Pick<Venue, 'id' | 'name'>[]>([]);
+  const [appliedActivityTemplates, setAppliedActivityTemplates] = useState<AppliedActivityMapTemplate[]>([]);
   const activityDay = activityDayContext?.date ?? null;
   const activeConfigurations = configurations.filter(row => row.eventDay === activityDay);
   const activeDraftIds = new Set(activeConfigurations.flatMap(row => row.draft && !row.publishedMapId ? [row.draft.id] : []));
@@ -269,17 +274,26 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   useEffect(() => {
     const request = new AbortController(), signal = request.signal;
-    setConfigurations([]); setActivityMaps([]);
+    setConfigurations([]); setActivityMaps([]); setExplicitActivityVenues([]);
+    setAppliedActivityTemplates([]);
     setDrafts(current => current ? { ...current, activity: [] } : current);
     if (!activityCloudScope || !capabilities?.canReadActivity) { setActivityLoading(false); return () => request.abort(); }
     setActivityLoading(true);
     void Promise.all([loadTarget(activityCloudScope, signal), loadEventMapConfiguration(client, activityCloudScope, signal),
-      loadEventMaps(client, teamId, eventId!, signal)])
-      .then(async ([result, configured, maps]) => {
+      loadEventMaps(client, teamId, eventId!, signal),
+      loadActivityVenues(client, activityCloudScope, signal).catch(cause => {
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动会场暂时无法读取。');
+        return [];
+      }),
+      loadAppliedActivityMapTemplates(client, activityCloudScope, signal).catch(cause => {
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : '已套用的地图模板暂时无法读取。');
+        return [];
+      })])
+      .then(async ([result, configured, maps, attachedVenues, appliedTemplates]) => {
         await mapRequestBearer(client, userId, signal);
         if (signal.aborted) return;
         setDrafts(current => ({ template: current?.template ?? [], activity: result.rows }));
-        setConfigurations(configured); setActivityMaps(maps);
+        setConfigurations(configured); setActivityMaps(maps); setExplicitActivityVenues(attachedVenues); setAppliedActivityTemplates(appliedTemplates);
         if (result.warning) setLoadWarning('部分旧活动草稿尚未同步；原浏览器资料仍保留。');
       }).catch(cause => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : '活动地图配置暂时无法读取。'); })
       .finally(() => { if (!signal.aborted) setActivityLoading(false); });
@@ -493,16 +507,18 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setDialog(null);
   }
 
-  function newMap(target: Target, nextLocation: TemplateLocation | null, title?: string, image?: TemplateImage) {
+  function newMap(target: Target, nextLocation: TemplateLocation | null, title?: string, image?: TemplateImage, libraryBackground?: HallMapBackground) {
     const name = title?.trim() || (nextLocation ? `${nextLocation.hallName}摊位模板` : '未命名地图模板');
-    const background = image ? { name: image.name, width: image.width, height: image.height, opacity: 1 } : blankBackground;
+    const imageMetadata = libraryBackground?.background ?? image;
+    const background = imageMetadata ? { name: imageMetadata.name, width: imageMetadata.width, height: imageMetadata.height, opacity: 1 } : blankBackground;
+    const draft = newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [], background }, nextLocation ?? undefined, image);
     setMode(target);
     setLocation(nextLocation);
-    setEdit(newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [], background }, nextLocation ?? undefined, image));
+    setEdit(libraryBackground ? { ...draft, imageHash: libraryBackground.imageHash, imagePath: libraryBackground.imagePath } : draft);
     setDialog(null);
     creationFromManager.current = false;
     setError('');
-    notify(image ? '已载入底图，可以开始配置摊位。' : '已添加空白底图，可以开始配置摊位。');
+    notify(libraryBackground ? '已选用底图库图片。' : image ? '已载入底图，可以开始配置摊位。' : '已添加空白底图，可以开始配置摊位。');
     setTool('select');
     setMainMenuOpen(false);
     fitCanvas();
@@ -613,7 +629,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setError('');
     try {
       const saved = await saveCloudMapDraft(client, targetScope, {
-        id, revision: edit.localOnly ? 0 : edit.revision, file: edit.file, location: edit.location, image: edit.image,
+        id, revision: edit.localOnly ? 0 : edit.revision, file: edit.file, location: edit.location,
+        image: target === 'template' && edit.imagePath ? undefined : edit.image,
         imageHash: edit.imageHash, imagePath: edit.imagePath,
       }, request.controller.signal);
       if (!currentRequest()) return;
@@ -721,11 +738,34 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (kind === 'blank') newMap('template', next);
     else { creationFromManager.current = true; setCreateLocation(next); setCreateName(''); setDialog('image'); onWorkspaceChange(true); }
   }
+  function createManagedTemplateFromBackground(hall: HallRow, background: HallMapBackground) {
+    if (locked || entryDisabled || !capabilities?.canEditTemplates || !drafts) return;
+    try { newMap('template', managedLocation(hall), undefined, undefined, background); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '无法在此展厅新建地图模板。'); }
+  }
   function updateConfiguration(result: EventMapHallConfiguration) {
     const sameHall = (row: EventMapHallConfiguration) => row.hall.id === result.hall.id && row.eventDay === result.eventDay;
     setConfigurations(current => current.some(row => sameHall(row) && row.configurationRevision > result.configurationRevision)
       ? current : [...current.filter(row => !sameHall(row)), result]);
     if (result.draft) setDrafts(current => current ? { ...current, activity: [result.draft!, ...current.activity.filter(row => row.id !== result.draft!.id)] } : current);
+  }
+  async function attachManagedVenue(venue: Pick<Venue, 'id' | 'name'>) {
+    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法为活动添加会场。');
+    await managementMutation(async signal => {
+      const id = await attachActivityVenue(client, activityCloudScope, venue.id,
+        stableManagementOperation(`attach:venue:${eventId}:${venue.id}`), signal);
+      setExplicitActivityVenues(current => current.some(row => row.id === id) ? current : [...current, venue]);
+      notify(`已将「${venue.name}」加入活动。`);
+    });
+  }
+  async function attachManagedHall(hall: HallRow) {
+    if (!activityCloudScope || !capabilities?.canEditActivity || dirty) throw new Error('当前无法为活动添加展厅。');
+    await managementMutation(async signal => {
+      const result = await attachEventMapHall(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
+        operationId: stableManagementOperation(`attach:hall:${eventId}:${activityDay ?? ''}:${hall.id}`) }, signal);
+      updateConfiguration(result);
+      notify(`已将「${hall.name}」加入活动。`);
+    });
   }
   async function deleteManagedVenue(venue: Pick<Venue, 'id' | 'name'>) {
     const previous = catalog?.venues.find(row => row.id === venue.id);
@@ -734,6 +774,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       await deleteTeamMapAsset(client, templateCloudScope, { kind: 'venue', id: venue.id, expectedRevision: previous.revision,
         operationId: stableManagementOperation(`delete:venue:${venue.id}:${previous.revision}`) }, signal);
       setCatalog(current => current && { ...current, venues: current.venues.filter(row => row.id !== venue.id) });
+      setExplicitActivityVenues(current => current.filter(row => row.id !== venue.id));
       notify(`已删除会场「${venue.name}」。`);
     });
   }
@@ -776,6 +817,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         draftId: draft.id, expectedConfigurationRevision: configuration.configurationRevision,
         operationId: stableManagementOperation(`cancel:${eventId}:${activityDay ?? ''}:${hall.id}:${draft.id}:${configuration.configurationRevision}`) }, signal);
       updateConfiguration(result);
+      setAppliedActivityTemplates(current => updateAppliedActivityMapTemplates(current, hall.id, result.eventDay));
       setDrafts(value => value && { ...value, activity: value.activity.filter(row => row.id !== draft.id) });
       setEdit(value => value?.id === draft.id ? null : value);
       notify(`已取消第${activityDayContext?.number ?? 1}天「${hall.name}」的模板套用。`);
@@ -798,6 +840,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         templateRevision: template.revision, expectedConfigurationRevision,
         operationId: stableManagementOperation(`apply:${eventId}:${activityDay ?? ''}:${hall.id}:${template.id}:${template.revision}:${expectedConfigurationRevision}`) }, signal);
       updateConfiguration(result);
+      setAppliedActivityTemplates(current => updateAppliedActivityMapTemplates(current, hall.id, result.eventDay,
+        { eventDay: result.eventDay, template, published: false }));
       setActivityTemplates(current => current.some(row => row.id === template.id && row.revision === template.revision) ? current : [template, ...current]);
       notify(`已将「${template.file.name}」版本 ${template.revision} 套用为第${activityDayContext?.number ?? 1}天的地图草稿。`);
       if (openEditor && result.draft) { setMode('activity'); openDraft(result.draft); onWorkspaceChange(true); }
@@ -1061,30 +1105,54 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     render: (venueId, disabled, onBusyChange) => <FieldChatRoomEditor client={client} scope={{ teamId, eventId, userId }}
       eventDay={activityDay} venueId={venueId} disabled={disabled} onBusyChange={onBusyChange} />,
   } : undefined;
-  const publishedToday = activityMaps.filter(map => (map.event_day ?? null) === activityDay);
-  const activityHalls: MapManagementActivityHall[] = activeConfigurations.map(row => ({ hall: row.hall, venue: row.venue, draft: row.draft,
-    published: publishedToday.find(map => map.id === row.publishedMapId || map.hall?.id === row.hall.id) }));
-  for (const map of publishedToday) {
-    if (!map.hall?.venue || activityHalls.some(row => row.hall.id === map.hall?.id)) continue;
-    activityHalls.push({ hall: { id: map.hall.id, name: map.hall.name, venue_id: map.hall.venue.id }, venue: map.hall.venue, published: map });
+  const activityVenues = new Map(explicitActivityVenues.map(venue => [venue.id, venue]));
+  const attachedActivityHalls = new Map<string, HallRow>();
+  const activeActivityHalls = new Map<string, MapManagementActivityHall>();
+  for (const row of configurations) {
+    activityVenues.set(row.venue.id, row.venue);
+    attachedActivityHalls.set(row.hall.id, row.hall);
+    if (row.eventDay === activityDay) activeActivityHalls.set(row.hall.id, { hall: row.hall, venue: row.venue, draft: row.draft,
+      published: row.publishedMapId ? activityMaps.find(map => map.id === row.publishedMapId) : undefined });
+  }
+  for (const map of activityMaps) {
+    if (!map.hall?.venue) continue;
+    const venue = map.hall.venue;
+    const hall = { id: map.hall.id, name: map.hall.name, venue_id: venue.id };
+    activityVenues.set(venue.id, venue);
+    attachedActivityHalls.set(hall.id, hall);
+    if ((map.event_day ?? null) === activityDay) activeActivityHalls.set(hall.id, { ...activeActivityHalls.get(hall.id), hall, venue, published: map });
+  }
+  for (const venue of venues) {
+    if (activityVenues.has(venue.id)) activityVenues.set(venue.id, venue);
+  }
+  for (const hall of halls) {
+    if (attachedActivityHalls.has(hall.id)) attachedActivityHalls.set(hall.id, hall);
   }
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
-      <MapManagement teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []} activityTemplates={activityTemplates}
+      <MapManagement teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
+        appliedActivityTemplates={appliedActivityTemplates}
         venueChatEditor={venueChatEditor}
+        renderBackgroundLibrary={capabilities?.canReadTemplates ? (hall, disabled) => <HallMapBackgroundLibrary
+          key={`${teamId}:${userId}:${hall.id}`} client={client} scope={templateCloudScope} hallId={hall.id} disabled={disabled}
+          revisionKey={drafts?.template.filter(draft => draft.hallId === hall.id).map(draft => `${draft.id}:${draft.revision}`).join(',') ?? ''}
+          onCreate={capabilities.canEditTemplates ? background => createManagedTemplateFromBackground(hall, background) : undefined} /> : undefined}
         loading={catalogLoading || capabilitiesLoading || activityLoading} busy={Boolean(entryDisabled || locked)} error={error || loadWarning}
         canEdit={capabilities?.canEditTemplates ?? false} canEditActivity={capabilities?.canEditActivity ?? false}
         activityOnly={Boolean(activityView || (!capabilities?.canReadTemplates && capabilities?.canReadActivity))}
         initialTab={activityView ? 'activity' : 'venues'}
         activity={eventId && eventName && capabilities?.canReadActivity ? { id: eventId, name: eventName, dayNumber: activityDayContext?.number ?? 1,
           day: activityDay, days: activityDayContext?.numberedDays, onDayChange: activityDayContext?.onDayChange,
-          dayChangeDisabled: activityDayContext?.dayChangeDisabled, halls: activityHalls } : undefined}
+          dayChangeDisabled: activityDayContext?.dayChangeDisabled, venues: [...activityVenues.values()],
+          attachedHalls: [...attachedActivityHalls.values()], halls: [...activeActivityHalls.values()] } : undefined}
         onRetry={retryCloudRead}
         onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
+        onAttachVenue={capabilities?.canEditActivity ? attachManagedVenue : undefined}
         onEditVenue={capabilities?.canManageCatalogue ? editManagedVenue : undefined}
         onDeleteVenue={capabilities?.canManageCatalogue ? deleteManagedVenue : undefined}
         onCreateHall={capabilities?.canManageCatalogue ? createManagedHall : undefined}
+        onAttachHall={capabilities?.canEditActivity ? attachManagedHall : undefined}
         onEditHall={capabilities?.canManageCatalogue ? editManagedHall : undefined}
         onDeleteHall={capabilities?.canManageCatalogue ? deleteManagedHall : undefined}
         onCreateTemplate={capabilities?.canEditTemplates ? createManagedTemplate : undefined}

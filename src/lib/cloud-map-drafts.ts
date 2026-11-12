@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { MAP_TEMPLATE_FILE_FORMAT, serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { MapDraft, MapDraftVersion } from './map-drafts.ts';
 import { readTemplateImage, type TemplateImage } from './map-template-package.ts';
@@ -19,6 +19,13 @@ export type CloudMapDraftRow = {
   source_template_id: string | null; source_template_revision: number | null; source_applied_at: string | null;
   venue_id: string | null; hall_id: string | null;
 };
+export type HallMapBackground = {
+  background: MapTemplateBackground;
+  imageHash: string;
+  imagePath: string;
+  previewUrl?: string;
+};
+type HallMapBackgroundRow = { background: MapTemplateBackground; image_hash: string; image_path: string };
 
 const imageBucket = 'stallrun-map-drafts';
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -129,6 +136,33 @@ export async function loadCloudMapDraftVersions(client: SupabaseClient, scope: C
   const versions = rows.map(row => decodeCloudMapDraftRow(row, selectedScope));
   if (versions.some(version => version.id !== draftId) || new Set(versions.map(version => version.revision)).size !== versions.length) throw new Error('云端地图的版本记录与所选草稿不符。');
   return versions;
+}
+
+export async function loadHallMapBackgrounds(client: SupabaseClient, scope: CloudMapScope, hallId: string, signal: AbortSignal): Promise<HallMapBackground[]> {
+  const teamScope = { ...scope, eventId: null };
+  validateCloudMapScope(teamScope);
+  if (!uuid.test(hallId)) throw new Error('云端展厅编号无效。');
+  const bearer = await mapRequestBearer(client, teamScope.userId, signal);
+  const rows = await readCloudRows<HallMapBackgroundRow>(async (from, to) => {
+    await mapRequestBearer(client, teamScope.userId, signal);
+    const response = await client.rpc('list_hall_map_backgrounds', { p_team_id: teamScope.teamId, p_hall_id: hallId }, { count: 'exact' })
+      .setHeader('Authorization', bearer).order('saved_at', { ascending: false }).order('image_hash').range(from, to).abortSignal(signal);
+    await mapRequestBearer(client, teamScope.userId, signal);
+    return response;
+  }, '暂时无法读取此展厅的底图库。');
+  const backgrounds = rows.map(row => {
+    if (!row?.background || typeof row.image_hash !== 'string' || typeof row.image_path !== 'string') throw new Error('云端底图信息无效。');
+    validateMapTemplateFile({ format: MAP_TEMPLATE_FILE_FORMAT, name: '底图', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [], background: row.background });
+    return { background: row.background, imageHash: row.image_hash, imagePath: checkedImagePath(teamScope, row.image_hash, row.image_path) };
+  });
+  if (new Set(backgrounds.map(row => row.imageHash)).size !== backgrounds.length) throw new Error('底图库在读取过程中已更新，请重试。');
+  if (!backgrounds.length) return [];
+  const paths = backgrounds.map(row => row.imagePath);
+  const { data, error } = await client.storage.from(imageBucket).setHeader('Authorization', bearer).createSignedUrls(paths, 300);
+  await mapRequestBearer(client, teamScope.userId, signal);
+  if (error) return backgrounds;
+  const urls = new Map(data.flatMap(row => row.path && row.signedUrl && !row.error ? [[row.path, row.signedUrl]] : []));
+  return backgrounds.map(row => ({ ...row, previewUrl: urls.get(row.imagePath) }));
 }
 
 async function digest(input: BufferSource) {

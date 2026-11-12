@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { CloudMapDraftConflict, decodeCloudMapDraftRow, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { CloudMapDraftConflict, decodeCloudMapDraftRow, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import type { MapDraft } from '../src/lib/map-drafts.ts';
 
 const userId = '10000000-0000-4000-8000-000000000001';
@@ -23,6 +23,7 @@ function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined
   const rpcCalls: { name: string; args: Params; headers: Record<string, string> }[] = [];
   const uploads: { bucket: string; path: string; blob: Blob; options: Params }[] = [];
   const downloads: string[] = [];
+  const signRequests: { bucket: string; paths: string[]; expires: number; headers: Record<string, string> }[] = [];
   const client = {
     auth: { async getSession() { return { data: { session: { user: { id: accountId, is_anonymous: false }, access_token: 'test-owner-bearer' } }, error: null }; } },
     rpc(name: string, args: Params) {
@@ -46,9 +47,13 @@ function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined
         return { data: { path }, error: null };
       },
       async download(path: string) { downloads.push(path); return { data: null, error: { message: 'deliberate stop before image decode' } }; },
+      async createSignedUrls(paths: string[], expires: number) {
+        signRequests.push({ bucket, paths, expires, headers });
+        return { data: paths.map(path => ({ path, signedUrl: 'https://storage.example/signed', error: null })), error: null };
+      },
     }; return storage; } },
   } as unknown as SupabaseClient;
-  return { client, rpcCalls, uploads, downloads };
+  return { client, rpcCalls, uploads, downloads, signRequests };
 }
 
 function metadata(context: string | null = null, location?: unknown) {
@@ -185,6 +190,25 @@ test('another member reads the original creator path and preserves that referenc
   assert.equal(saved.imagePath, path);
   assert.equal(saved.createdBy, userId);
   assert.equal(saved.savedBy, second);
+});
+
+test('the hall library signs only same-team template images and retains the private reference for reuse', async () => {
+  const hash = 'a'.repeat(64);
+  const path = `${userId}/${teamId}/template/${hash}`;
+  const background = { name: '旧底图.png', width: 30, height: 20, opacity: .5 };
+  let imagePath = path;
+  const { client, rpcCalls, signRequests } = fakeClient(() => ({
+    data: [{ background, image_hash: hash, image_path: imagePath, saved_at: savedAt }], count: 1, error: null,
+  }), second);
+  const load = () => loadHallMapBackgrounds(client, { ...scope, eventId, userId: second }, third, new AbortController().signal);
+  assert.deepEqual(await load(), [{ background, imageHash: hash, imagePath: path, previewUrl: 'https://storage.example/signed' }]);
+  assert.deepEqual(rpcCalls[0].args, { p_team_id: teamId, p_hall_id: third });
+  assert.deepEqual(signRequests, [{ bucket: 'stallrun-map-drafts', paths: [path], expires: 300, headers: { authorization: 'Bearer test-owner-bearer' } }]);
+  for (const invalid of [`${userId}/${third}/template/${hash}`, `${userId}/${teamId}/${eventId}/${hash}`]) {
+    imagePath = invalid;
+    await assert.rejects(load, /范围/);
+  }
+  assert.equal(signRequests.length, 1);
 });
 
 test('an activity can reference a source template asset but never an unrelated activity asset', async () => {
