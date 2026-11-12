@@ -18,7 +18,7 @@ export const cellShapes = {
 export type CellShape = keyof typeof cellShapes;
 export type MatrixOrder = 'rows' | 'columns' | 'snake-rows' | 'snake-columns';
 export const MAX_BOOTH_MATRIX_CELLS = 500;
-const MAX_TEMPLATE_CELLS = 5000;
+export const MAX_TEMPLATE_CELLS = 5000;
 
 export type BoothMatrix = Rect & {
   rows: number; columns: number; gapX: number; gapY: number;

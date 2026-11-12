@@ -32,9 +32,9 @@ function centerMapCells(sources: readonly BoothCell[], center: Point): BoothCell
     x: placement.x + (source.geometry.x - bounds.x), y: placement.y + (source.geometry.y - bounds.y) } }));
 }
 
-function copyId(usedIds: Set<string>, makeId: () => string): string {
+function copyId(usedIds: Set<string>, makeId: () => string, existingIds?: ReadonlySet<string>): string {
   const id = makeId();
-  assertDomain(typeof id === 'string' && id.trim() && !usedIds.has(id), 'DUPLICATE_CELL', '副本需要新的 ID，不能与现有对象重复。');
+  assertDomain(typeof id === 'string' && id.trim() && !usedIds.has(id) && !existingIds?.has(id), 'DUPLICATE_CELL', '副本需要新的 ID，不能与现有对象重复。');
   usedIds.add(id);
   return id;
 }
@@ -67,28 +67,42 @@ export function pasteMapBoothCells(cells: readonly BoothCell[], sources: readonl
 /** Keep the group's name, member order, and numeric labels while assigning fresh prefixes and identities. */
 export function pasteMapBoothGroup(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], sources: readonly BoothCell[],
   sourceGroup: MapTemplateGroup, makeId: () => string, center: Point): { copiedCells: BoothCell[]; group: MapTemplateGroup } {
+  return prepareMapBoothGroupPaste(cells, groups, sources, sourceGroup)(makeId, center);
+}
+
+/** Reuse a group's source and destination indexes when placing several copies in one operation. */
+export function prepareMapBoothGroupPaste(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], sources: readonly BoothCell[], sourceGroup: MapTemplateGroup) {
   const members = new Map(sources.map(cell => [cell.id, cell]));
   const memberIds = new Set(sourceGroup.cellIds);
   assertDomain(memberIds.size >= 2 && memberIds.size === sourceGroup.cellIds.length && members.size === sources.length &&
     members.size === memberIds.size && sourceGroup.cellIds.every(id => members.has(id)),
     'INVALID_GROUP', '复制的分组格子与原分组成员不一致。');
-  const placed = centerMapCells(sourceGroup.cellIds.map(id => members.get(id)!), center);
-
+  const ordered = sourceGroup.cellIds.map(id => members.get(id)!);
   const usedPrefixes = new Set(cells.map(cell => normalizeMapPrefix(cell.prefix)));
-  const sourcePrefixes = [...new Set(placed.map(cell => normalizeMapPrefix(cell.prefix)))].sort(compareMapPrefixes);
-  const prefixMap = new Map<string, string>();
-  let after = [...usedPrefixes].sort(compareMapPrefixes).at(-1);
-  for (const sourcePrefix of sourcePrefixes) {
-    const prefix = nextFreeMapPrefix(usedPrefixes, after);
-    prefixMap.set(sourcePrefix, prefix);
-    usedPrefixes.add(prefix);
-    after = prefix;
-  }
-
+  const sourcePrefixes = [...new Set(ordered.map(cell => normalizeMapPrefix(cell.prefix)))].sort(compareMapPrefixes);
   const usedIds = new Set([...cells.map(cell => cell.id), ...groups.map(group => group.id), ...memberIds, sourceGroup.id]);
-  const copiedCells = placed.map(cell => ({ ...cell, prefix: prefixMap.get(normalizeMapPrefix(cell.prefix))!, id: copyId(usedIds, makeId) }));
-  const group = { ...sourceGroup, id: copyId(usedIds, makeId), cellIds: copiedCells.map(cell => cell.id) };
-  return { copiedCells, group };
+  let highestPrefix = [...usedPrefixes].sort(compareMapPrefixes).at(-1);
+
+  return (makeId: () => string, center: Point): { copiedCells: BoothCell[]; group: MapTemplateGroup } => {
+    const placed = centerMapCells(ordered, center);
+    const prefixMap = new Map<string, string>();
+    let after = highestPrefix;
+    for (const sourcePrefix of sourcePrefixes) {
+      const prefix = nextFreeMapPrefix([...usedPrefixes, ...prefixMap.values()], after);
+      prefixMap.set(sourcePrefix, prefix);
+      after = prefix;
+    }
+
+    const copyIds = new Set<string>();
+    const copiedCells = placed.map(cell => ({ ...cell, prefix: prefixMap.get(normalizeMapPrefix(cell.prefix))!, id: copyId(copyIds, makeId, usedIds) }));
+    const group = { ...sourceGroup, id: copyId(copyIds, makeId, usedIds), cellIds: copiedCells.map(cell => cell.id) };
+    for (const id of copyIds) usedIds.add(id);
+    for (const prefix of prefixMap.values()) {
+      usedPrefixes.add(prefix);
+      if (highestPrefix === undefined || compareMapPrefixes(prefix, highestPrefix) > 0) highestPrefix = prefix;
+    }
+    return { copiedCells, group };
+  };
 }
 
 const clockwiseSplit = {

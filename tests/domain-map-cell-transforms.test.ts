@@ -93,7 +93,7 @@ test('pasting a group keeps its name, member order, geometry, and numbers while 
   const result = pasteMapBoothGroup(cells, groups, sources, sourceGroup, makeId, pointer);
   assert.deepEqual(result.group, { id: 'new-4', name: sourceGroup.name, cellIds: ['new-1', 'new-2', 'new-3'] });
   assert.deepEqual(result.copiedCells.map(cell => [cell.id, cell.prefix, cell.number, cell.splitDirection, cell.splitReversed]), [
-    ['new-1', 'E', 28, 'horizontal', true], ['new-2', 'd', 7, 'diagonal', true], ['new-3', 'd', 1, 'diagonal', true],
+    ['new-1', 'F', 28, 'horizontal', true], ['new-2', 'E', 7, 'diagonal', true], ['new-3', 'E', 1, 'diagonal', true],
   ]);
   const originals = [otherB, otherA, source];
   for (const [index, cell] of result.copiedCells.entries()) {
@@ -105,7 +105,7 @@ test('pasting a group keeps its name, member order, geometry, and numbers while 
   const bounds = mapGroupBounds(result.copiedCells, result.group.cellIds)!;
   near(center(bounds).x, pointer.x); near(center(bounds).y, pointer.y);
   const next = pasteMapBoothGroup([...cells, ...result.copiedCells], [...groups, result.group], sources, sourceGroup, makeId, pointer);
-  assert.deepEqual(next.copiedCells.map(cell => [cell.prefix, cell.number]), [['F', 28], ['e', 7], ['e', 1]]);
+  assert.deepEqual(next.copiedCells.map(cell => [cell.prefix, cell.number]), [['H', 28], ['G', 7], ['G', 1]]);
   assert.deepEqual({ cells, groups, sources, sourceGroup }, before);
 });
 

@@ -8,10 +8,10 @@ function cell(prefix: string, number: number, id = `${prefix}-${number}`): Booth
   return { id, prefix, number, split: 'single', geometry: { x: .1, y: .1, width: .1, height: .1 } };
 }
 
-test('prefix order explicitly interleaves case-sensitive Latin letters before hiragana and katakana', () => {
+test('prefix order places all uppercase Latin letters before lowercase, then hiragana and katakana', () => {
   const shuffled = ['ン', 'b', 'あ', 'A', 'ア', 'z', 'ん', 'a', 'Z', 'B'];
-  assert.deepEqual(shuffled.sort(compareMapPrefixes), ['A', 'a', 'B', 'b', 'Z', 'z', 'あ', 'ん', 'ア', 'ン']);
-  assert.deepEqual(mapPrefixOrder.slice(0, 6), ['A', 'a', 'B', 'b', 'C', 'c']);
+  assert.deepEqual(shuffled.sort(compareMapPrefixes), ['A', 'B', 'Z', 'a', 'b', 'z', 'あ', 'ん', 'ア', 'ン']);
+  assert.equal(mapPrefixOrder.slice(0, 52).join(''), 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz');
   assert.ok(compareMapPrefixes('か', 'き') < 0);
   assert.ok(compareMapPrefixes('ワ', 'ヲ') < 0);
 });
@@ -32,12 +32,13 @@ test('prefix normalization folds width and whitespace while retaining case and k
 test('compound prefixes sort character by character and booth numbers are numeric', () => {
   assert.deepEqual(['Ab', 'Aa', 'AA', 'A'].sort(compareMapPrefixes), ['A', 'AA', 'Aa', 'Ab']);
   assert.deepEqual([cell('B', 1), cell('A', 10), cell('a', 1), cell('A', 2)].sort(compareMapBoothCells).map(value => value.id),
-    ['A-2', 'A-10', 'a-1', 'B-1']);
+    ['A-2', 'A-10', 'B-1', 'a-1']);
 });
 
 test('next free prefix follows the explicit sequence and treats normalized spellings as occupied', () => {
   assert.equal(nextFreeMapPrefix([]), 'A');
-  assert.equal(nextFreeMapPrefix(['Ａ', 'a', ' B '], 'A'), 'b');
+  assert.equal(nextFreeMapPrefix(['Ａ', 'a', ' B '], 'A'), 'C');
+  assert.equal(nextFreeMapPrefix([], 'Z'), 'a');
   assert.equal(nextFreeMapPrefix([], 'z'), 'あ');
   assert.equal(nextFreeMapPrefix([], 'ん'), 'ア');
   assert.equal(nextFreeMapPrefix(['ア', 'イ'], 'ん'), 'ウ');
@@ -55,7 +56,7 @@ test('same-prefix ranges include numeric endpoints in either direction and prese
 
 test('same-number cross-prefix ranges select only that number across the prefix interval', () => {
   const cells = [cell('c', 2), cell('C', 2), cell('B', 2), cell('a', 2), cell('A', 2), cell('B', 3), cell('b', 2)];
-  const expected = ['A-2', 'a-2', 'B-2', 'b-2', 'C-2'];
+  const expected = ['A-2', 'B-2', 'C-2'];
   assert.deepEqual(selectOrderedMapBoothRange(cells, 'A-2', 'C-2'), expected);
   assert.deepEqual(selectOrderedMapBoothRange(cells, 'C-2', 'A-2'), expected);
 });

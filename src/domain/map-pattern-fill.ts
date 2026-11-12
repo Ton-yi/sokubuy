@@ -1,6 +1,6 @@
 import { compareMapBoothCells, normalizeMapPrefix } from './map-order.ts';
-import { inferMapPattern } from './map-pattern.ts';
-import type { BoothCell, Rect } from './types.ts';
+import { inferMapPattern, mapPatternRectsOverlap } from './map-pattern.ts';
+import type { BoothCell } from './types.ts';
 
 export type MapPatternFillInput = {
   readonly cells: readonly BoothCell[];
@@ -13,9 +13,11 @@ export type MapPatternFillInput = {
 
 const tolerance = 1e-9;
 
-function overlaps(a: Rect, b: Rect): boolean {
-  return Math.max(a.x, b.x) < Math.min(a.x + a.width, b.x + b.width) - tolerance &&
-    Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height) - tolerance;
+export function mapPatternFillSteps(displacement: number, step: number, patternTolerance: number, max = 200): number {
+  if (!displacement || !Number.isFinite(displacement) || !Number.isFinite(step) || step <= 0) return 0;
+  const limit = Number.isFinite(max) ? Math.max(0, Math.min(200, Math.floor(max))) : 0;
+  // A small tolerance keeps the last preview from flickering at a complete step.
+  return Math.min(limit, Math.floor((Math.abs(displacement) + Math.min(patternTolerance, step * .01) + tolerance) / step));
 }
 
 /**
@@ -34,10 +36,7 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
   const displacement = delta[axis];
   const direction = Math.sign(displacement);
   const step = Math.abs(pattern.delta[axis]);
-  const limit = Number.isFinite(max) ? Math.max(0, Math.min(200, Math.floor(max))) : 0;
-  // Tiny pointer/layout differences should not make the last preview cell flicker
-  // in and out at an otherwise complete spatial step.
-  const count = Math.min(limit, Math.floor((Math.abs(displacement) + Math.min(pattern.tolerance, step * .01) + tolerance) / step));
+  const count = mapPatternFillSteps(displacement, step, pattern.tolerance, max);
   if (!direction || count < 1) return [];
 
   const edge = selected.reduce((current, cell) => direction * cell.geometry[axis] > direction * current.geometry[axis] ? cell : current);
@@ -54,7 +53,7 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
     if (!Number.isSafeInteger(number) || number < 0 || usedNumbers.has(number) ||
       geometry.x < -tolerance || geometry.y < -tolerance ||
       geometry.x + geometry.width > 1 + tolerance || geometry.y + geometry.height > 1 + tolerance ||
-      [...cells, ...result].some(cell => overlaps(cell.geometry, geometry))) break;
+      [...cells, ...result].some(cell => mapPatternRectsOverlap(cell.geometry, geometry))) break;
     const id = makeId(result.length);
     if (!id.trim() || usedIds.has(id)) break;
     usedIds.add(id);

@@ -4,7 +4,7 @@ import { Crosshair, Grid2X2, ListChecks } from 'lucide-react';
 import { buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
 import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { normalizeMapPrefix } from '../domain/map-order.ts';
+import { compareMapPrefixes, normalizeMapPrefix } from '../domain/map-order.ts';
 import type { BoothCell, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
@@ -232,7 +232,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     changeSelection(next);
   }
 
-  const prefixExamples = [...new Set(value.cells.map(cell => cell.prefix))];
+  const prefixExamples = [...new Set(value.cells.map(cell => cell.prefix))].sort(compareMapPrefixes);
   const numberExample = buildBoothCode({ prefix: 'A', number: 1 }, value.numbering);
   return <section className="map-batch" aria-label="批量摊位">
     {!canvasSelection && !matrixOnly && <div className="map-batch-modes" aria-label="批量模式" role="group">

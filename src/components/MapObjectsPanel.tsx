@@ -7,15 +7,15 @@ import './map-objects-panel.css';
 type Props = {
   value: MapTemplateFile;
   selectedCellIds: readonly string[];
-  selectedGroupId?: string;
+  selectedGroupIds: readonly string[];
   onSelectedCellIdsChange: (ids: readonly string[]) => void;
   onSelectCell: (id: string) => void;
-  onSelectGroup: (id: string) => void;
+  onSelectGroup: (id: string, additive: boolean) => void;
   disabled?: boolean;
 };
 const prefixLabel = (prefix: string) => prefix || '未分配';
 
-export default function MapObjectsPanel({ value, selectedCellIds, selectedGroupId, onSelectedCellIdsChange, onSelectCell, onSelectGroup, disabled = false }: Props) {
+export default function MapObjectsPanel({ value, selectedCellIds, selectedGroupIds, onSelectedCellIdsChange, onSelectCell, onSelectGroup, disabled = false }: Props) {
   const [query, setQuery] = useState('');
   const [ascending, setAscending] = useState(true);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -91,13 +91,13 @@ export default function MapObjectsPanel({ value, selectedCellIds, selectedGroupI
           {result.rows.slice(0, visibleCount).map(row => row.kind === 'heading'
             ? <li key="ungrouped-heading" className="map-objects-section-label">{row.label}</li>
             : row.kind === 'group'
-              ? <li key={`group:${row.id}`} className="map-objects-group" data-selected={selectedGroupId === row.id || undefined}>
+              ? <li key={`group:${row.id}`} className="map-objects-group" data-selected={selectedGroupIds.includes(row.id) || undefined}>
                 <button type="button" className="map-objects-collapse" aria-label={`${row.expanded ? '收起' : '展开'}分组 ${row.name}`}
                   aria-expanded={row.expanded} disabled={Boolean(normalizedQuery)} onClick={() => toggleGroup(row.id)}>
                   {row.expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 </button>
-                <button type="button" className="map-objects-group-select" aria-label={`查看分组 ${row.name}`} aria-pressed={selectedGroupId === row.id}
-                  disabled={disabled} onClick={() => onSelectGroup(row.id)}><Group size={14} aria-hidden="true" /><strong>{row.name || '未命名分组'}</strong><small>{row.count}</small></button>
+                <button type="button" className="map-objects-group-select" aria-label={`查看分组 ${row.name}`} aria-pressed={selectedGroupIds.includes(row.id)}
+                  disabled={disabled} onClick={event => onSelectGroup(row.id, event.ctrlKey || event.metaKey)}><Group size={14} aria-hidden="true" /><strong>{row.name || '未命名分组'}</strong><small>{row.count}</small></button>
               </li>
               : row.kind === 'prefix'
                 ? <li key={`prefix:${row.prefix}`} className="map-objects-prefix" ref={element => { if (element) prefixHeadings.current.set(row.prefix, element); else prefixHeadings.current.delete(row.prefix); }}>

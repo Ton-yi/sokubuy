@@ -400,6 +400,7 @@ export default function MapWorkspaceShell({
         <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
         <div><dt>移动时暂时关闭磁吸</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 拖动选区</span></dd></div>
         <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击或右键点击</span></dd></div>
+        <div><dt>多选分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击分组标签</span></dd></div>
         <div><dt>清除选区</dt><dd>点击画布空白处</dd></div>
         <div><dt>复制选中的格子或分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>C</kbd></dd></div>
         <div><dt>在鼠标位置粘贴</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>V</kbd></dd></div>
@@ -408,6 +409,7 @@ export default function MapWorkspaceShell({
         <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>解除分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>按规律补齐摊位</dt><dd>选中至少 3 格后，右键拖动</dd></div>
+        <div><dt>按规律续绘分组</dt><dd>选中至少 3 个等距分组后，右键拖动</dd></div>
         <div><dt>删除选中的摊位</dt><dd><kbd>Del</kbd><span>，可撤回</span></dd></div>
         <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
         <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>

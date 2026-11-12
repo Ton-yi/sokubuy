@@ -1,0 +1,114 @@
+import { DomainError } from './common.ts';
+import { MAX_TEMPLATE_CELLS } from './map-batch.ts';
+import { prepareMapBoothGroupPaste } from './map-cell-transforms.ts';
+import { mapGroupBounds } from './map-groups.ts';
+import { mapPatternFillSteps } from './map-pattern-fill.ts';
+import { analyzeMapPatternGeometry, isMapPatternRectOnCanvas, mapPatternRectsOverlap, type MapPatternGeometry, type MapPatternIssue } from './map-pattern.ts';
+import type { MapTemplateGroup } from './map-template-file.ts';
+import type { BoothCell, Rect } from './types.ts';
+
+type GroupLayout = { readonly group: MapTemplateGroup; readonly cells: readonly BoothCell[]; readonly bounds: Rect };
+export type MapGroupPattern = MapPatternGeometry & { readonly layouts: readonly GroupLayout[] };
+export type MapGroupPatternAnalysis = { readonly pattern: MapGroupPattern | null; readonly issue: MapPatternIssue | null };
+
+type MapGroupPatternFillInput = {
+  readonly cells: readonly BoothCell[];
+  readonly groups: readonly MapTemplateGroup[];
+  readonly selectedGroupIds: readonly string[];
+  readonly delta: Pick<Rect, 'x' | 'y'>;
+  /** Called once for each generated cell or group, with one index sequence. */
+  readonly makeId: (index: number) => string;
+  readonly max?: number;
+};
+
+export type MapGroupPatternFill = { readonly cells: BoothCell[]; readonly groups: MapTemplateGroup[] };
+
+function groupLayout(group: MapTemplateGroup, byId: ReadonlyMap<string, BoothCell>): GroupLayout | null {
+  const cells = group.cellIds.flatMap(id => {
+    const cell = byId.get(id);
+    return cell ? [cell] : [];
+  });
+  const bounds = mapGroupBounds(cells, group.cellIds);
+  return bounds ? { group, cells, bounds } : null;
+}
+
+function analyzeGroupLayouts(groups: readonly MapTemplateGroup[], selectedGroupIds: readonly string[], byId: ReadonlyMap<string, BoothCell>): MapGroupPatternAnalysis {
+  const fail = (issue: MapPatternIssue): MapGroupPatternAnalysis => ({ pattern: null, issue });
+  if (selectedGroupIds.length < 3) return fail('too-few');
+  const ids = new Set(selectedGroupIds);
+  const selected = groups.filter(group => ids.has(group.id));
+  if (ids.size !== selectedGroupIds.length || selected.length !== ids.size || new Set(selected.map(group => group.id)).size !== ids.size) return fail('identity');
+
+  const layouts: GroupLayout[] = [], memberIds = new Set<string>();
+  for (const group of selected) {
+    const layout = groupLayout(group, byId);
+    if (!layout || layout.cells.length < 2 || layout.cells.length !== group.cellIds.length) return fail('identity');
+    for (const cell of layout.cells) {
+      if (memberIds.has(cell.id)) return fail('identity');
+      if (!isMapPatternRectOnCanvas(cell.geometry)) return fail('bounds');
+      memberIds.add(cell.id);
+    }
+    layouts.push(layout);
+  }
+
+  // Near-aligned columns may have small x variation, so sort on the wider span.
+  const xs = layouts.map(layout => layout.bounds.x), ys = layouts.map(layout => layout.bounds.y);
+  const axis = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys) ? 'x' : 'y';
+  layouts.sort((a, b) => a.bounds[axis] - b.bounds[axis]);
+  const geometry = analyzeMapPatternGeometry(layouts.map(layout => layout.bounds));
+  return geometry.pattern ? { pattern: { ...geometry.pattern, layouts }, issue: null } : { pattern: null, issue: geometry.issue };
+}
+
+export function analyzeMapGroupPattern(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], selectedGroupIds: readonly string[]): MapGroupPatternAnalysis {
+  const byId = new Map(cells.map(cell => [cell.id, cell]));
+  return byId.size === cells.length ? analyzeGroupLayouts(groups, selectedGroupIds, byId) : { pattern: null, issue: 'identity' };
+}
+
+/** Extend complete independent groups from the selected row or column's drag-facing edge. */
+export function planMapGroupPatternFill({ cells, groups, selectedGroupIds, delta, makeId, max = 200 }: MapGroupPatternFillInput): MapGroupPatternFill {
+  const result: MapGroupPatternFill = { cells: [], groups: [] };
+  if (![delta.x, delta.y, max].every(Number.isFinite)) return result;
+  const byId = new Map(cells.map(cell => [cell.id, cell]));
+  if (byId.size !== cells.length) return result;
+  const { pattern } = analyzeGroupLayouts(groups, selectedGroupIds, byId);
+  if (!pattern) return result;
+
+  const axis = pattern.axis === 'horizontal' ? 'x' : 'y';
+  const direction = Math.sign(delta[axis]);
+  const step = Math.abs(pattern.delta[axis]);
+  const edge = direction < 0 ? pattern.layouts[0] : pattern.layouts[pattern.layouts.length - 1];
+  const capacity = Math.floor((MAX_TEMPLATE_CELLS - cells.length) / edge.cells.length);
+  const count = mapPatternFillSteps(delta[axis], step, pattern.tolerance, Math.min(max, capacity));
+  if (!count) return result;
+
+  const lane = axis === 'x' ? { x: 0, y: pattern.alignment, width: 1, height: edge.bounds.height }
+    : { x: pattern.alignment, y: 0, width: edge.bounds.width, height: 1 };
+  const occupied: Rect[] = [], groupedIds = new Set<string>();
+  for (const group of groups) {
+    const layout = groupLayout(group, byId);
+    if (!layout) continue;
+    if (mapPatternRectsOverlap(layout.bounds, lane)) occupied.push(layout.bounds);
+    for (const cell of layout.cells) groupedIds.add(cell.id);
+  }
+  for (const cell of cells) {
+    if (!groupedIds.has(cell.id) && mapPatternRectsOverlap(cell.geometry, lane)) occupied.push(cell.geometry);
+  }
+
+  const pasteGroup = prepareMapBoothGroupPaste(cells, groups, edge.cells, edge.group);
+  let identityIndex = 0;
+  for (let index = 1; index <= count; index += 1) {
+    const bounds = { ...edge.bounds, [axis]: edge.bounds[axis] + direction * step * index,
+      [axis === 'x' ? 'y' : 'x']: pattern.alignment };
+    if (!isMapPatternRectOnCanvas(bounds) || occupied.some(rect => mapPatternRectsOverlap(rect, bounds))) break;
+    try {
+      const { copiedCells, group } = pasteGroup(() => makeId(identityIndex++), { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+      result.cells.push(...copiedCells);
+      result.groups.push(group);
+      occupied.push(bounds);
+    } catch (failure) {
+      if (!(failure instanceof DomainError)) throw failure;
+      break;
+    }
+  }
+  return result;
+}

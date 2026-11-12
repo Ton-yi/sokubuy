@@ -129,8 +129,8 @@ test('duplicating a mixed-prefix group assigns distinct next free prefixes witho
   let index = 0;
   const snapshot = structuredClone({ cells, groups });
   const result = duplicateMapGroup(cells, groups, 'original', () => `copy-${++index}`);
-  assert.deepEqual(result.prefixMap, { A: 'b', a: 'C' });
-  assert.deepEqual(result.copiedCells.map(cell => [cell.id, cell.prefix, cell.number]), [['copy-1', 'b', 1], ['copy-2', 'C', 10]]);
+  assert.deepEqual(result.prefixMap, { A: 'C', a: 'b' });
+  assert.deepEqual(result.copiedCells.map(cell => [cell.id, cell.prefix, cell.number]), [['copy-1', 'C', 1], ['copy-2', 'b', 10]]);
   assert.deepEqual(result.group, { id: 'copy-3', name: '双排（副本）', cellIds: ['copy-1', 'copy-2'] });
   assert.equal(result.groups.length, 2); assert.equal(result.cells.length, 5);
   near(result.copiedCells[1].geometry.x - result.copiedCells[0].geometry.x, .15);

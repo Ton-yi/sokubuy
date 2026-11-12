@@ -1,6 +1,6 @@
 import type { BoothCell } from './types.ts';
 
-const latinPrefixes = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].flatMap(letter => [letter, letter.toLowerCase()]);
+const latinPrefixes = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'];
 const hiraganaPrefixes = [...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん'];
 const katakanaPrefixes = hiraganaPrefixes.map(letter => String.fromCodePoint(letter.codePointAt(0)! + 0x60));
 export const mapPrefixOrder: readonly string[] = [...latinPrefixes, ...hiraganaPrefixes, ...katakanaPrefixes];
@@ -35,7 +35,7 @@ export function compareMapBoothCells(a: BoothCell, b: BoothCell): number {
   return compareMapPrefixes(a.prefix, b.prefix) || a.number - b.number || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-/** The explicit single-character sequence continues as AA, Aa, AB, Ab, … when exhausted. */
+/** The single-character sequence continues as AA, AB, AC, … when exhausted. */
 export function nextFreeMapPrefix(usedPrefixes: Iterable<string>, after?: string): string {
   const used = new Set([...usedPrefixes].map(normalizeMapPrefix));
   const normalizedAfter = after === undefined ? undefined : normalizeMapPrefix(after);

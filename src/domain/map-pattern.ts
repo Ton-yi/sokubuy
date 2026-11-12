@@ -2,20 +2,23 @@ import { normalizeMapPrefix } from './map-order.ts';
 import type { BoothCell, Rect } from './types.ts';
 
 type Point = { readonly x: number; readonly y: number };
-export type MapBoothPattern = {
+export type MapPatternGeometry = {
   readonly axis: 'horizontal' | 'vertical';
   readonly delta: Point;
   readonly gap: number;
-  readonly last: BoothCell;
-  readonly numberStep: 1 | -1;
-  readonly cellIds: readonly string[];
   /** Shared row/column coordinate after accounting for small hand-placement differences. */
   readonly alignment: number;
   /** Maximum accepted hand-placement difference in normalized map coordinates. */
   readonly tolerance: number;
 };
+export type MapBoothPattern = MapPatternGeometry & {
+  readonly last: BoothCell;
+  readonly numberStep: 1 | -1;
+  readonly cellIds: readonly string[];
+};
 export type MapPatternIssue = 'too-few' | 'identity' | 'numbering' | 'prefix' | 'bounds' | 'size' | 'alignment' | 'spacing' | 'overlap';
 export type MapPatternAnalysis = { readonly pattern: MapBoothPattern | null; readonly issue: MapPatternIssue | null };
+type MapPatternGeometryAnalysis = { readonly pattern: MapPatternGeometry | null; readonly issue: MapPatternIssue | null };
 const epsilon = 1e-9;
 const mean = (values: readonly number[]) => values[0] + values.reduce((sum, value) => sum + value - values[0], 0) / values.length;
 const spread = (values: readonly number[]) => Math.max(...values) - Math.min(...values);
@@ -30,6 +33,8 @@ function overlaps(a: Rect, b: Rect): boolean {
     Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height) - 1e-9;
 }
 
+export { inCanvas as isMapPatternRectOnCanvas, overlaps as mapPatternRectsOverlap };
+
 export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalysis {
   const fail = (issue: MapPatternIssue): MapPatternAnalysis => ({ pattern: null, issue });
   if (cells.length < 3) return fail('too-few');
@@ -42,20 +47,34 @@ export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalys
   const numberStep = second.number - first.number;
   if ((numberStep !== 1 && numberStep !== -1) || !cells.every((cell, index) => Number.isSafeInteger(cell.number) && cell.number >= 0 &&
     (index === 0 || cell.number - cells[index - 1].number === numberStep))) return fail('numbering');
+  const geometry = fitPatternGeometry(cells.map(cell => cell.geometry));
+  if (!geometry.pattern) return { pattern: null, issue: geometry.issue };
+  return { issue: null, pattern: { ...geometry.pattern, last, numberStep, cellIds: cells.map(cell => cell.id) } };
+}
+
+/** Fit the spacing and alignment of an ordered row or column of rectangles. */
+export function analyzeMapPatternGeometry(rectangles: readonly Rect[]): MapPatternGeometryAnalysis {
+  if (rectangles.length < 3) return { pattern: null, issue: 'too-few' };
+  if (rectangles.some(rectangle => !inCanvas(rectangle))) return { pattern: null, issue: 'bounds' };
+  return fitPatternGeometry(rectangles);
+}
+
+function fitPatternGeometry(rectangles: readonly Rect[]): MapPatternGeometryAnalysis {
+  const fail = (issue: MapPatternIssue): MapPatternGeometryAnalysis => ({ pattern: null, issue });
   // At most 0.1 percentage point (roughly one pixel on a 1000px map), further
   // reduced for small booths. Large/unequal cells must not be mistaken for a row.
-  const tolerance = Math.min(.001, Math.min(...cells.flatMap(cell => [cell.geometry.width, cell.geometry.height])) * .02);
-  if (spread(cells.map(cell => cell.geometry.width)) > tolerance + epsilon ||
-    spread(cells.map(cell => cell.geometry.height)) > tolerance + epsilon) return fail('size');
-  const xs = cells.map(cell => cell.geometry.x), ys = cells.map(cell => cell.geometry.y);
+  const tolerance = Math.min(.001, Math.min(...rectangles.flatMap(rect => [rect.width, rect.height])) * .02);
+  if (spread(rectangles.map(rect => rect.width)) > tolerance + epsilon ||
+    spread(rectangles.map(rect => rect.height)) > tolerance + epsilon) return fail('size');
+  const xs = rectangles.map(rect => rect.x), ys = rectangles.map(rect => rect.y);
   const horizontal = spread(ys) <= tolerance + epsilon && spread(xs) > tolerance;
   const vertical = spread(xs) <= tolerance + epsilon && spread(ys) > tolerance;
   if (!horizontal && !vertical) return fail('alignment');
   const positions = horizontal ? xs : ys;
   // Fit every selected point; a noisy first gap does not decide the whole row.
-  const centerIndex = (cells.length - 1) / 2, centerPosition = mean(positions);
+  const centerIndex = (rectangles.length - 1) / 2, centerPosition = mean(positions);
   let numerator = 0, denominator = 0;
-  for (let index = 0; index < cells.length; index += 1) {
+  for (let index = 0; index < rectangles.length; index += 1) {
     numerator += (index - centerIndex) * (positions[index] - centerPosition);
     denominator += (index - centerIndex) ** 2;
   }
@@ -64,12 +83,13 @@ export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalys
     Math.abs(position - (centerPosition + (index - centerIndex) * step)) <= tolerance + epsilon) ||
     !positions.slice(1).every((position, index) => Math.sign(position - positions[index]) === Math.sign(step) &&
       Math.abs(position - positions[index] - step) <= tolerance + epsilon)) return fail('spacing');
-  if (cells.some((cell, index) => index > 0 && overlaps(cell.geometry, cells[index - 1].geometry))) return fail('overlap');
-  const size = horizontal ? last.geometry.width : last.geometry.height;
+  if (rectangles.some((rect, index) => index > 0 && overlaps(rect, rectangles[index - 1]))) return fail('overlap');
+  const last = rectangles[rectangles.length - 1];
+  const size = horizontal ? last.width : last.height;
   const gap = Math.abs(step) - size;
   if (gap < -epsilon) return fail('overlap');
   return { issue: null, pattern: { axis: horizontal ? 'horizontal' : 'vertical', delta: { x: horizontal ? step : 0, y: vertical ? step : 0 }, gap: Math.max(0, gap),
-    last, numberStep, cellIds: cells.map(cell => cell.id), alignment: mean(horizontal ? ys : xs), tolerance } };
+    alignment: mean(horizontal ? ys : xs), tolerance } };
 }
 
 export function inferMapPattern(cells: readonly BoothCell[]): MapBoothPattern | null {

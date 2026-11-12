@@ -100,6 +100,8 @@
 .map-editor-canvas { position: relative; }
 .map-editor-preview g[data-duplicate="true"] .map-editor-unit { fill: #ffd7ce; stroke: #d9513d; stroke-width: 2px; }
 .map-editor-group-boundary { fill: none; stroke: #8a68b4; stroke-width: 1px; stroke-dasharray: 3 4; opacity: .48; }
+[data-map-group][data-selected="true"] .map-editor-group-boundary, .map-editor-fill-group { fill: none; stroke: #8a68b4; stroke-width: 1.5px; stroke-dasharray: 4 3; }
+[data-map-group][data-selected="true"] .map-editor-group-boundary { opacity: .9; }
 .map-editor-selection--group { fill: none; stroke: #8760bc; stroke-dasharray: none; }
 .map-editor-preview .map-editor-resize-handle { fill: transparent; stroke: none; }
 .map-editor-resize-n, .map-editor-resize-s { cursor: ns-resize; }
