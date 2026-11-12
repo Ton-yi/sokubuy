@@ -67,40 +67,36 @@ export function pasteMapBoothCells(cells: readonly BoothCell[], sources: readonl
 /** Keep the group's name, member order, and numeric labels while assigning fresh prefixes and identities. */
 export function pasteMapBoothGroup(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], sources: readonly BoothCell[],
   sourceGroup: MapTemplateGroup, makeId: () => string, center: Point): { copiedCells: BoothCell[]; group: MapTemplateGroup } {
-  return prepareMapBoothGroupPaste(cells, groups, sources, sourceGroup)(makeId, center);
+  const copy = prepareMapBoothGroupCopy(cells, groups, sources, sourceGroup);
+  const usedPrefixes = new Set(cells.map(cell => normalizeMapPrefix(cell.prefix)));
+  const sourcePrefixes = [...new Set(sources.map(cell => normalizeMapPrefix(cell.prefix)))].sort(compareMapPrefixes);
+  const prefixMap = new Map<string, string>();
+  let after = [...usedPrefixes].sort(compareMapPrefixes).at(-1);
+  for (const sourcePrefix of sourcePrefixes) {
+    const prefix = nextFreeMapPrefix(usedPrefixes, after);
+    prefixMap.set(sourcePrefix, prefix);
+    usedPrefixes.add(prefix);
+    after = prefix;
+  }
+  return copy(makeId, center, source => prefixMap.get(normalizeMapPrefix(source))!);
 }
 
-/** Reuse a group's source and destination indexes when placing several copies in one operation. */
-export function prepareMapBoothGroupPaste(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], sources: readonly BoothCell[], sourceGroup: MapTemplateGroup) {
+/** Reuse a group's layout and identity checks when placing copies with caller-assigned prefixes. */
+export function prepareMapBoothGroupCopy(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], sources: readonly BoothCell[], sourceGroup: MapTemplateGroup) {
   const members = new Map(sources.map(cell => [cell.id, cell]));
   const memberIds = new Set(sourceGroup.cellIds);
   assertDomain(memberIds.size >= 2 && memberIds.size === sourceGroup.cellIds.length && members.size === sources.length &&
     members.size === memberIds.size && sourceGroup.cellIds.every(id => members.has(id)),
     'INVALID_GROUP', '复制的分组格子与原分组成员不一致。');
   const ordered = sourceGroup.cellIds.map(id => members.get(id)!);
-  const usedPrefixes = new Set(cells.map(cell => normalizeMapPrefix(cell.prefix)));
-  const sourcePrefixes = [...new Set(ordered.map(cell => normalizeMapPrefix(cell.prefix)))].sort(compareMapPrefixes);
   const usedIds = new Set([...cells.map(cell => cell.id), ...groups.map(group => group.id), ...memberIds, sourceGroup.id]);
-  let highestPrefix = [...usedPrefixes].sort(compareMapPrefixes).at(-1);
 
-  return (makeId: () => string, center: Point): { copiedCells: BoothCell[]; group: MapTemplateGroup } => {
+  return (makeId: () => string, center: Point, assignPrefix: (source: string) => string): { copiedCells: BoothCell[]; group: MapTemplateGroup } => {
     const placed = centerMapCells(ordered, center);
-    const prefixMap = new Map<string, string>();
-    let after = highestPrefix;
-    for (const sourcePrefix of sourcePrefixes) {
-      const prefix = nextFreeMapPrefix([...usedPrefixes, ...prefixMap.values()], after);
-      prefixMap.set(sourcePrefix, prefix);
-      after = prefix;
-    }
-
     const copyIds = new Set<string>();
-    const copiedCells = placed.map(cell => ({ ...cell, prefix: prefixMap.get(normalizeMapPrefix(cell.prefix))!, id: copyId(copyIds, makeId, usedIds) }));
+    const copiedCells = placed.map(cell => ({ ...cell, prefix: assignPrefix(cell.prefix), id: copyId(copyIds, makeId, usedIds) }));
     const group = { ...sourceGroup, id: copyId(copyIds, makeId, usedIds), cellIds: copiedCells.map(cell => cell.id) };
     for (const id of copyIds) usedIds.add(id);
-    for (const prefix of prefixMap.values()) {
-      usedPrefixes.add(prefix);
-      if (highestPrefix === undefined || compareMapPrefixes(prefix, highestPrefix) > 0) highestPrefix = prefix;
-    }
     return { copiedCells, group };
   };
 }

@@ -409,7 +409,7 @@ export default function MapWorkspaceShell({
         <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>解除分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>按规律补齐摊位</dt><dd>选中至少 3 格后，右键拖动</dd></div>
-        <div><dt>按规律续绘分组</dt><dd>选中至少 3 个近似等距的分组后，右键拖动</dd></div>
+        <div><dt>按规律续绘分组</dt><dd>选中至少 3 个前缀连续、近似等距的分组后，右键拖动</dd></div>
         <div><dt>删除选中的摊位</dt><dd><kbd>Del</kbd><span>，可撤回</span></dd></div>
         <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
         <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>

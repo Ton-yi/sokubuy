@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyMapBoothRange, compareMapBoothCells, compareMapPrefixes, mapPrefixOrder, nextFreeMapPrefix,
-  normalizeMapPrefix, selectOrderedMapBoothRange } from '../src/domain/map-order.ts';
+  normalizeMapPrefix, selectOrderedMapBoothRange, stepMapPrefix } from '../src/domain/map-order.ts';
 import type { BoothCell } from '../src/domain/types.ts';
 
 function cell(prefix: string, number: number, id = `${prefix}-${number}`): BoothCell {
@@ -45,6 +45,15 @@ test('next free prefix follows the explicit sequence and treats normalized spell
   assert.equal(nextFreeMapPrefix([], 'ン'), 'AA');
   assert.equal(nextFreeMapPrefix(['AA', 'Aa'], 'ン'), 'AB');
   assert.equal(nextFreeMapPrefix(['Ab'], 'AB'), 'AC');
+});
+
+test('an exact prefix step is reversible across case, kana and compound prefix boundaries', () => {
+  for (const [before, after] of [['Z', 'a'], ['z', 'あ'], ['う', 'え'], ['ん', 'ア'], ['ン', 'AA'], ['Az', 'BA'], ['zz', 'AAA']]) {
+    assert.equal(stepMapPrefix(before, 1), after);
+    assert.equal(stepMapPrefix(after, -1), before);
+  }
+  assert.equal(stepMapPrefix(' Ａ ', -1), undefined);
+  assert.equal(stepMapPrefix('東', 1), undefined);
 });
 
 test('same-prefix ranges include numeric endpoints in either direction and preserve case boundaries', () => {

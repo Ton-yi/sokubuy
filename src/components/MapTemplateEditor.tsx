@@ -21,7 +21,7 @@ import { duplicateMapGroup, mapGroupBounds, pruneMapGroups, removeMapGroupMember
 import { planMapGroupNormalization } from '../domain/map-group-normalization.ts';
 import { analyzeMapPattern, inferMapPattern, extrapolateMapPattern, nearestFreePatternCell, type MapPatternIssue } from '../domain/map-pattern.ts';
 import { planMapPatternFill } from '../domain/map-pattern-fill.ts';
-import { analyzeMapGroupPattern, planMapGroupPatternFill } from '../domain/map-group-pattern-fill.ts';
+import { analyzeMapGroupPattern, planMapGroupPatternFill, type MapGroupPatternFill } from '../domain/map-group-pattern-fill.ts';
 import { mapGroupSnapReferences, resizeRectFromHandle, snapMapRect, type MapSnapGuide } from '../domain/map-snapping.ts';
 import './map-template-editor.css';
 
@@ -151,7 +151,7 @@ type EditorGesture = {
   toggleId?: string; moved?: boolean; fillChecked?: boolean; fillIssue?: MapPatternIssue; clearSelectionOnClick?: boolean;
   groupIds?: readonly string[]; groups?: readonly MapTemplateGroup[]; groupClick?: { id: string; toggle: boolean };
 };
-type FillPreview = { cells: readonly BoothCell[]; groups: readonly MapTemplateGroup[] };
+type FillPreview = { cells: readonly BoothCell[]; groups: readonly MapTemplateGroup[]; stop?: MapGroupPatternFill['stop'] };
 
 export default function MapTemplateEditor({
   value, onChange, onCellEditChange, background, disabled = false, workspace = false, zoom = 1, fitKey,
@@ -850,9 +850,12 @@ export default function MapTemplateEditor({
     return { cells: planMapPatternFill({ cells, selectedIds: current.ids ?? [], delta, makeId }), groups: [] };
   }
   function finishFill(current: EditorGesture, preview?: FillPreview) {
+    const stop = preview?.stop;
+    const stopped = stop?.reason === 'prefix-in-use' ? `前缀「${stop.prefix}」已被使用，续绘到此停止。`
+      : stop?.reason === 'prefix-boundary' ? '这个方向已到前缀顺序的起点。' : '';
     if (!preview?.cells.length) {
-      notify(current.groupIds?.length ? '未生成新分组。请沿原排列方向拖动至少一个间距，并避开已有格子和边界。'
-        : '未生成新格子。请沿原排列方向拖动至少一个间距，并避开已有编号和格子。');
+      notify(stopped || (current.groupIds?.length ? '未生成新分组。请沿原排列方向拖动至少一个间距，并避开已有格子和边界。'
+        : '未生成新格子。请沿原排列方向拖动至少一个间距，并避开已有编号和格子。'));
       return;
     }
     const ids = new Map(preview.cells.map(cell => [cell.id, operationId()]));
@@ -863,7 +866,7 @@ export default function MapTemplateEditor({
       const next = preview.groups.map(group => ({ ...group, id: operationId(), cellIds: group.cellIds.map(id => ids.get(id)!) }));
       if (applyFile({ ...file, cells: [...file.cells, ...cells], groups: [...groups, ...next] })) {
         showGroupSelection([...groups.filter(group => current.groupIds?.includes(group.id)), ...next]);
-        notify(`已续绘 ${next.length} 个分组。`);
+        notify(`已续绘 ${next.length} 个分组。${stopped}`);
       }
     } else if (applyCells([...file.cells, ...cells])) {
       updateSelection([...selection.ids, ...cells.map(cell => cell.id)]);
@@ -894,7 +897,8 @@ export default function MapTemplateEditor({
         if (!analysis.pattern) {
           current.fillIssue = analysis.issue ?? 'too-few';
           notify(groupFill ? (current.fillIssue === 'too-few' ? '请先选中至少三个分组，再按住右键拖动续绘。'
-            : '请选中尺寸接近、沿横向或纵向等距排列的分组。') : patternIssueMessage[current.fillIssue]);
+            : current.fillIssue === 'prefix' ? '每组需要使用一个前缀，且前缀须沿排列方向连续。'
+            : '请选中尺寸接近、沿横向或纵向近似等距排列的分组。') : patternIssueMessage[current.fillIssue]);
         }
         else { current.kind = 'fill'; setNotice(''); }
       }
@@ -1016,8 +1020,8 @@ export default function MapTemplateEditor({
       const ids = new Set(selectedGroup.cellIds); if (applyCells(latestValue.current.cells.filter(cell => !ids.has(cell.id)))) closeInspector();
     }} onViewMembers={() => { setMembersOpen(true); activatePanel('members'); }} onPendingChange={setPendingGroup} registerBeforeLeave={guard => { groupGuard.current = guard; }} />
     : selectedGroupIds.length > 1 ? <p className="map-editor-note">{selectedGroupIds.length >= 3
-      ? '沿分组的排列方向按住右键拖动续绘。'
-      : '选中至少三个等距分组后，可右键拖动续绘。'}</p>
+      ? '分组前缀连续且近似等距时，沿排列方向按住右键拖动续绘。'
+      : '选中至少三个前缀连续、近似等距的分组后，可右键拖动续绘。'}</p>
     : boothPanel ?? (selection.ids.length > 1 ? <>
       <button type="button" className="secondary" onClick={makeGroup}><Group size={16} />组成分组</button>
       <MapBatchPanel key="selection-edit" value={value} disabled={disabled} onChange={next => applyFile(next)} onPreviewChange={() => undefined} selectedCellIds={selection.ids}

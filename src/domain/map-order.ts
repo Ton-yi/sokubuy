@@ -35,6 +35,28 @@ export function compareMapBoothCells(a: BoothCell, b: BoothCell): number {
   return compareMapPrefixes(a.prefix, b.prefix) || a.number - b.number || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+/** Move exactly one step in the generated prefix sequence, without skipping used values. */
+export function stepMapPrefix(prefix: string, direction: 1 | -1): string | undefined {
+  const normalized = normalizeMapPrefix(prefix);
+  const index = mapPrefixOrder.indexOf(normalized);
+  if (index >= 0) {
+    return mapPrefixOrder[index + direction] ?? (direction === 1 ? latinPrefixes[0].repeat(2) : undefined);
+  }
+  const digits = [...normalized].map(letter => latinPrefixes.indexOf(letter));
+  if (digits.length < 2 || digits.some(digit => digit < 0)) return undefined;
+  if (direction === 1) return nextFreeMapPrefix([], normalized);
+
+  const lastDigit = latinPrefixes.length - 1;
+  for (let position = digits.length - 1; position >= 0; position -= 1) {
+    if (digits[position] > 0) {
+      digits[position] -= 1;
+      return digits.map(digit => latinPrefixes[digit]).join('');
+    }
+    digits[position] = lastDigit;
+  }
+  return digits.length === 2 ? mapPrefixOrder.at(-1) : latinPrefixes[lastDigit].repeat(digits.length - 1);
+}
+
 /** The single-character sequence continues as AA, AB, AC, … when exhausted. */
 export function nextFreeMapPrefix(usedPrefixes: Iterable<string>, after?: string): string {
   const used = new Set([...usedPrefixes].map(normalizeMapPrefix));
