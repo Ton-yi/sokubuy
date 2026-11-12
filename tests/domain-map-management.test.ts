@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
 import type { CloudMapDraft, CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
-import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, decodeEventMapConfigurationRow, loadEventDays,
+import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, cancelMapTemplateApplication, decodeEventMapConfigurationRow, deleteTeamMapAsset, loadEventDays,
   loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveEventDays, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
 
 const user = '10000000-0000-4000-8000-000000000001';
@@ -54,7 +54,7 @@ function fixture(reply?: (name: string, args: Params) => Response | undefined) {
     calls.push(call);
     let first = 0, last = 499;
     const builder = {
-      select: () => builder, eq: () => builder, order: () => builder, abortSignal: () => builder,
+      select: () => builder, eq: () => builder, is: () => builder, order: () => builder, abortSignal: () => builder,
       range(from: number, to: number) { first = from; last = to; return builder; },
       setHeader(key: string, value: string) { call.headers[key.toLowerCase()] = value; return builder; },
       async then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
@@ -183,6 +183,21 @@ test('venue saving validates the response identity and expected version', async 
   }
 });
 
+test('team catalogue deletion validates identity, dependencies, and team-only scope', async () => {
+  const input = { kind: 'hall' as const, id: hall, expectedRevision: 2, operationId: operation };
+  const success = fixture(() => ({ data: { kind: 'hall', id: hall, removed: true }, error: null }));
+  await deleteTeamMapAsset(success.client, scope, input);
+  assert.deepEqual(success.calls[0].args, { p_team_id: team, p_kind: 'hall', p_asset_id: hall,
+    p_expected_revision: 2, p_operation_id: operation });
+  await assert.rejects(deleteTeamMapAsset(success.client, activityScope, input), /当前团队/);
+  assert.equal(success.calls.length, 1);
+
+  const blocked = fixture(() => ({ data: { kind: 'hall', id: hall, removed: false, reason: 'hall_used_by_activity' }, error: null }));
+  await assert.rejects(deleteTeamMapAsset(blocked.client, scope, input), /进行中的活动/);
+  const wrongAsset = fixture(() => ({ data: { kind: 'hall', id: other, removed: true }, error: null }));
+  await assert.rejects(deleteTeamMapAsset(wrongAsset.client, scope, input), /无法核对删除结果/);
+});
+
 test('activity configuration decodes an independent draft with stable shared template provenance', async () => {
   const { client } = fixture(name => name === 'list_event_map_configuration_for_days' ? { data: [configuration(true)], error: null } : undefined);
   const [result] = await loadEventMapConfiguration(client, activityScope);
@@ -255,6 +270,18 @@ test('applying to a new activity hall makes one call and expects the attached co
   assert.equal(calls[0].args.p_expected_configuration_revision, 0);
   const wrongRevision = fixture(() => ({ data: { ...configuration(true, laterDay), configuration_revision: 1 }, error: null }));
   await assert.rejects(applyMapTemplateRevision(wrongRevision.client, activityScope, input), /版本无法核对/);
+});
+
+test('cancelling a template binds its draft, exact activity day, and configuration revision', async () => {
+  const input = { hallId: hall, draftId: draft, eventDay: laterDay, expectedConfigurationRevision: 2, operationId: operation };
+  const { client, calls } = fixture(() => ({ data: { ...configuration(false, laterDay), configuration_revision: 3 }, error: null }));
+  const cancelled = await cancelMapTemplateApplication(client, activityScope, input);
+  assert.equal(cancelled.draft, undefined);
+  assert.equal(cancelled.eventDay, laterDay);
+  assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_draft_id: draft,
+    p_expected_configuration_revision: 2, p_operation_id: operation, p_event_day: laterDay });
+  const mismatched = fixture(() => ({ data: { ...configuration(false, firstDay), configuration_revision: 3 }, error: null }));
+  await assert.rejects(cancelMapTemplateApplication(mismatched.client, activityScope, input), /配置无法核对/);
 });
 
 test('applying a template rejects published destinations, mismatched source revisions and stale configuration results', async () => {

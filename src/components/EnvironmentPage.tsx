@@ -987,6 +987,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       {selectedEvent && dayScope ? <ActivityCalendar key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} userId={user.id}
         teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name} canEdit={canManageEvent}
         allowedDays={dayScope.full ? undefined : dayScope.days} onCalendarChange={refreshDayScope}
+        compactDayNavigation={!managementOnly && dayScope.full && (selectedTeam.membershipKind !== 'event_guest' || canManageEvent)}
         disabled={busy} onBusyChange={onCalendarBusy}>{day => <>
           {teamMaps(day)}
           {(!managementOnly || selectedTeam.membershipKind === 'event_guest') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}

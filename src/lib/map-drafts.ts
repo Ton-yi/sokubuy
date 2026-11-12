@@ -27,6 +27,15 @@ export async function readMapDrafts(scope: string): Promise<MapDraft[]> {
   return rows.map(toMapDraft);
 }
 
+export function removeLocalMapDraft(scope: string, id: string, expectedRevision?: number): Promise<void> {
+  return db.transaction('rw', drafts, async () => {
+    const draft = await drafts.get([scope, id]);
+    if (!draft) return;
+    if (expectedRevision !== undefined && draft.revision !== expectedRevision) throw new Error('本机模板已在另一页面更新，请重新读取。');
+    await drafts.delete([scope, id]);
+  });
+}
+
 export async function readMapDraftLastSavedAt(scope: string, id: string): Promise<string | undefined> {
   return (await drafts.get([scope, id]))?.savedAt;
 }

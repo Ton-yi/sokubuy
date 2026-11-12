@@ -6,10 +6,10 @@ import { MAP_TEMPLATE_FILE_FORMAT, validateMapTemplateFile, type MapTemplateFile
 import { eventFieldHash, loadEventMaps, previewEventMapReplacement, publishEventMap, replaceEventMap,
   type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
-import { addEventMapTemplate, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, listEventMapTemplates, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
+import { addEventMapTemplate, applyMapTemplateRevision, cancelMapTemplateApplication, deleteTeamMapAsset, listEventMapTemplates, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
-import { readMapDrafts, readMapDraftVersions } from '../lib/map-drafts.ts';
+import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
 import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, migrateLocalMapDrafts, reserveCloudMapPublication,
   saveCloudMapDraft, CloudMapDraftConflict, type CloudMapDraft, type CloudMapScope } from '../lib/cloud-map-drafts.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
@@ -685,10 +685,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (!capabilities?.canManageCatalogue) throw new Error('当前账号不能管理团队目录。');
     const known = halls.find(row => row.venue_id === venue.id && row.name.trim().normalize('NFC') === name.trim().normalize('NFC'));
     if (known) return known;
-    const id = stableManagementOperation(`hall:id:${venue.id}:${name.trim().normalize('NFC')}`);
+    const createKey = `hall:id:${venue.id}:${name.trim().normalize('NFC')}`;
+    const id = stableManagementOperation(createKey);
     return managementMutation(async signal => {
       const result = await saveMapHall(client, templateCloudScope, { id, venueId: venue.id, name, expectedRevision: 0,
         operationId: stableManagementOperation(`hall:new:${id}`) }, signal);
+      managementAttempts.current.delete(createKey);
       setCatalog(current => current ? { ...current, halls: [...current.halls.filter(row => row.id !== result.id), result] } : current);
       return result;
     });
@@ -720,36 +722,63 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     else { creationFromManager.current = true; setCreateLocation(next); setCreateName(''); setDialog('image'); onWorkspaceChange(true); }
   }
   function updateConfiguration(result: EventMapHallConfiguration) {
-    setConfigurations(current => [...current.filter(row => row.hall.id !== result.hall.id || row.eventDay !== result.eventDay), result]);
+    const sameHall = (row: EventMapHallConfiguration) => row.hall.id === result.hall.id && row.eventDay === result.eventDay;
+    setConfigurations(current => current.some(row => sameHall(row) && row.configurationRevision > result.configurationRevision)
+      ? current : [...current.filter(row => !sameHall(row)), result]);
     if (result.draft) setDrafts(current => current ? { ...current, activity: [result.draft!, ...current.activity.filter(row => row.id !== result.draft!.id)] } : current);
   }
-  async function addManagedActivityHall(hall: HallRow) {
-    if (dirty || !activityCloudScope || !capabilities?.canEditActivity) throw new Error('请先完成当前编辑并确认活动管理权限。');
+  async function deleteManagedVenue(venue: Pick<Venue, 'id' | 'name'>) {
+    const previous = catalog?.venues.find(row => row.id === venue.id);
+    if (!previous || !capabilities?.canManageCatalogue || dirty) throw new Error('请确认团队会场权限并重新读取目录。');
     return managementMutation(async signal => {
-      const result = await attachEventMapHall(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
-        operationId: stableManagementOperation(`attach:${eventId}:${activityDay ?? ''}:${hall.id}`) }, signal);
+      await deleteTeamMapAsset(client, templateCloudScope, { kind: 'venue', id: venue.id, expectedRevision: previous.revision,
+        operationId: stableManagementOperation(`delete:venue:${venue.id}:${previous.revision}`) }, signal);
+      setCatalog(current => current && { ...current, venues: current.venues.filter(row => row.id !== venue.id) });
+      notify(`已删除会场「${venue.name}」。`);
+    });
+  }
+  async function deleteManagedHall(hall: HallRow) {
+    const previous = catalog?.halls.find(row => row.id === hall.id);
+    if (!previous || !capabilities?.canManageCatalogue || dirty) throw new Error('请确认团队展厅权限并重新读取目录。');
+    return managementMutation(async signal => {
+      await deleteTeamMapAsset(client, templateCloudScope, { kind: 'hall', id: hall.id, expectedRevision: previous.revision,
+        operationId: stableManagementOperation(`delete:hall:${hall.id}:${previous.revision}`) }, signal);
+      setCatalog(current => current && { ...current, halls: current.halls.filter(row => row.id !== hall.id) });
+      setLoadAttempt(value => value + 1);
+      notify(`已删除展厅「${hall.name}」。`);
+    });
+  }
+  async function deleteManagedTemplate(template: CloudMapDraft) {
+    const current = drafts?.template.find(row => row.id === template.id && row.revision === template.revision);
+    if (!current || !capabilities?.canEditTemplates || dirty) throw new Error('请确认团队模板权限并重新读取目录。');
+    return managementMutation(async signal => {
+      if (current.localOnly) await removeLocalMapDraft(templateScope, template.id, template.revision);
+      else {
+        await deleteTeamMapAsset(client, templateCloudScope, { kind: 'template', id: template.id, expectedRevision: template.revision,
+          operationId: stableManagementOperation(`delete:template:${template.id}:${template.revision}`) }, signal);
+        await removeLocalMapDraft(templateScope, template.id).catch(() => { /* The archived server template remains unavailable. */ });
+      }
+      signal.throwIfAborted();
+      setDrafts(value => value && { ...value, template: value.template.filter(row => row.id !== template.id) });
+      setActivityTemplates(value => value.filter(row => row.id !== template.id));
+      setEdit(value => value?.id === template.id ? null : value);
+      notify(`已删除地图模板「${template.file.name}」。`);
+    });
+  }
+  async function unapplyTemplate(hall: HallRow) {
+    const configuration = activeConfigurations.find(row => row.hall.id === hall.id);
+    const draft = configuration?.draft;
+    if (dirty || !activityCloudScope || !capabilities?.canEditActivity || !draft || !configuration.source || configuration.publishedMapId) {
+      throw new Error('请先核对当前日期和待取消的未发布地图草稿。');
+    }
+    return managementMutation(async signal => {
+      const result = await cancelMapTemplateApplication(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
+        draftId: draft.id, expectedConfigurationRevision: configuration.configurationRevision,
+        operationId: stableManagementOperation(`cancel:${eventId}:${activityDay ?? ''}:${hall.id}:${draft.id}:${configuration.configurationRevision}`) }, signal);
       updateConfiguration(result);
-    });
-  }
-  async function addManagedActivityTemplate(template: CloudMapDraft) {
-    if (dirty || !activityCloudScope || !capabilities?.canEditActivity) throw new Error('请先完成当前编辑并确认活动管理权限。');
-    return managementMutation(async signal => {
-      const added = await addEventMapTemplate(client, activityCloudScope, template, signal);
-      setActivityTemplates(current => [added, ...current.filter(row => row.id !== added.id || row.revision !== added.revision)]);
-      notify(`已将「${added.file.name}」修订 ${added.revision} 加入活动地图模板。`);
-    });
-  }
-  async function assignManagedTemplate(template: CloudMapDraft, hall: HallRow) {
-    if (dirty || !capabilities?.canEditTemplates) throw new Error('请先完成当前编辑，再归档团队模板。');
-    const venue = venues.find(row => row.id === hall.venue_id);
-    if (!venue || !halls.some(row => row.id === hall.id && row.venue_id === venue.id)) throw new Error('展厅资料已变化，请重新读取。');
-    return managementMutation(async signal => {
-      const saved = await assignMapTemplateHall(client, templateCloudScope, template, hall, venue,
-        stableManagementOperation(`archive:${template.id}:${template.revision}:${hall.id}`), signal);
-      setDrafts(current => current ? { ...current, template: [saved, ...current.template.filter(row => row.id !== saved.id)] } : current);
-      setEdit(current => current?.id === saved.id && !current.dirty ? editSaved(saved) : current);
-      notify(`已将「${saved.file.name}」归档到「${hall.name}」。请确认套用此修订。`);
-      return saved;
+      setDrafts(value => value && { ...value, activity: value.activity.filter(row => row.id !== draft.id) });
+      setEdit(value => value?.id === draft.id ? null : value);
+      notify(`已取消第${activityDayContext?.number ?? 1}天「${hall.name}」的模板套用。`);
     });
   }
   async function applyTemplate(template: CloudMapDraft, hall: HallRow, openEditor = false) {
@@ -898,7 +927,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const background = edit?.file.background;
   const previewUrl = imageBlob && imagePreview?.blob === imageBlob ? imagePreview.url : undefined;
   const selectors = { scope, venues, halls, allowLocalVenue: false, cloudCatalogue: true,
-    onCreateVenue: capabilities?.canManageCatalogue ? async (name: string) => createManagedVenue({ id: stableManagementOperation(`venue:picker:${name}`), name, address: '', description: '' }) : undefined,
+    onCreateVenue: capabilities?.canManageCatalogue ? async (name: string) => {
+      const createKey = `venue:picker:${name}`;
+      const venue = await createManagedVenue({ id: stableManagementOperation(createKey), name, address: '', description: '' });
+      managementAttempts.current.delete(createKey);
+      return venue;
+    } : undefined,
     onCreateHall: capabilities?.canManageCatalogue ? createManagedHall : undefined };
   const switchableTemplates = drafts && (eventId && capabilities?.canEditActivity ? ['template', 'activity'] as const : ['template'] as const).flatMap(target => (target === 'activity' ? activeDrafts ?? [] : drafts.template).map(draft => ({
     id: draft.id, name: draft.file.name, target, draft,
@@ -1044,21 +1078,23 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         activityOnly={Boolean(activityView || (!capabilities?.canReadTemplates && capabilities?.canReadActivity))}
         initialTab={activityView ? 'activity' : 'venues'}
         activity={eventId && eventName && capabilities?.canReadActivity ? { id: eventId, name: eventName, dayNumber: activityDayContext?.number ?? 1,
-          halls: activityHalls } : undefined}
+          day: activityDay, days: activityDayContext?.numberedDays, onDayChange: activityDayContext?.onDayChange,
+          dayChangeDisabled: activityDayContext?.dayChangeDisabled, halls: activityHalls } : undefined}
         onRetry={retryCloudRead}
         onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
         onEditVenue={capabilities?.canManageCatalogue ? editManagedVenue : undefined}
+        onDeleteVenue={capabilities?.canManageCatalogue ? deleteManagedVenue : undefined}
         onCreateHall={capabilities?.canManageCatalogue ? createManagedHall : undefined}
         onEditHall={capabilities?.canManageCatalogue ? editManagedHall : undefined}
+        onDeleteHall={capabilities?.canManageCatalogue ? deleteManagedHall : undefined}
         onCreateTemplate={capabilities?.canEditTemplates ? createManagedTemplate : undefined}
         onEditTemplate={openManagedTemplate}
-        onAddActivityHall={capabilities?.canEditActivity ? addManagedActivityHall : undefined}
-        onAddActivityTemplate={capabilities?.canEditActivity ? addManagedActivityTemplate : undefined}
+        onDeleteTemplate={capabilities?.canEditTemplates ? deleteManagedTemplate : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
         onApplyTemplate={capabilities?.canEditActivity ? (template, hall) => applyTemplate(template, hall) : undefined}
+        onUnapplyTemplate={capabilities?.canEditActivity ? unapplyTemplate : undefined}
         onPreviewReplacement={capabilities?.canPublishActivity ? previewPublishedReplacement : undefined}
         onReplacePublished={capabilities?.canPublishActivity ? replacePublished : undefined}
-        onAssignTemplate={capabilities?.canEditTemplates && capabilities?.canEditActivity ? assignManagedTemplate : undefined}
         onViewPublished={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       {!activityView && capabilities?.canEditTemplates && <div className="map-draft-actions" aria-label="导入现有地图模板">

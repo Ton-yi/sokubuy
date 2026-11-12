@@ -7,7 +7,7 @@ export type VenueHistoryEvent = { id: string; name: string; status: string; star
 
 export function loadVenues(client: SupabaseClient, teamId: string, signal: AbortSignal): Promise<Venue[]> {
   return readCloudRows((from, to) => client.from('venues')
-    .select('id,name,address,description,created_at', { count: 'exact' }).eq('team_id', teamId)
+    .select('id,name,address,description,created_at', { count: 'exact' }).eq('team_id', teamId).is('archived_at', null)
     .order('created_at', { ascending: false }).order('id').range(from, to).abortSignal(signal)
     .overrideTypes<Venue[], { merge: false }>(), '会场清单暂时无法读取，请重试。');
 }

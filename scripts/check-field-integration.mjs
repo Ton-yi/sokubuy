@@ -221,6 +221,27 @@ try {
   await verify('verify-activity-map-templates.sql');
   await verify('verify-activity-initial-halls.sql');
 
+  stage = 'team map asset removal';
+  const mapAssetRemoval = await read('database/team-map-asset-removal.sql');
+  const mapAssetRemovalMigrations = names.filter(name => name.endsWith('_stallrun_team_map_asset_removal.sql'));
+  assert.equal(mapAssetRemovalMigrations.length, 1, 'Expected one team map asset removal migration.');
+  assert.equal(await read('supabase/migrations/' + mapAssetRemovalMigrations[0]), mapAssetRemoval);
+  await db.exec(mapAssetRemoval);
+  await verify('verify-team-map-asset-removal.sql');
+  await verify('verify-activity-map-template-apply.sql');
+  await verify('verify-activity-initial-halls.sql');
+  await verify('verify-activity-map-templates.sql');
+  await verify('verify-field-chat-named-rooms.sql');
+
+  stage = 'activity map template cancellation';
+  const templateCancellation = await read('database/activity-map-template-cancellation.sql');
+  const templateCancellationMigrations = names.filter(name => name.endsWith('_stallrun_activity_map_template_cancellation.sql'));
+  assert.equal(templateCancellationMigrations.length, 1, 'Expected one activity map template cancellation migration.');
+  assert.equal(await read('supabase/migrations/' + templateCancellationMigrations[0]), templateCancellation);
+  await db.exec(templateCancellation);
+  await verify('verify-activity-map-template-cancellation.sql');
+  await verify('verify-team-map-asset-removal.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans']) {

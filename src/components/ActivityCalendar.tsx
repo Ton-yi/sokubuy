@@ -1,19 +1,29 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CalendarDays, MessageCircle, Pencil, RefreshCw } from 'lucide-react';
+import { CalendarDays, ChevronDown, MessageCircle, Pencil, RefreshCw } from 'lucide-react';
 import { blankDayHours, displayDayHours, eventDayTimes, resolveEventHours, validateDayHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
 import { fieldTokyoDateTime } from '../lib/field-deferrals.ts';
 import { loadEventDays, saveEventDayHours, saveEventSchedule, type EventDays } from '../lib/map-management.ts';
 import ActivityDateFields, { DayHoursFields } from './ActivityDateFields.tsx';
 import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 
-export type ActivityDayContext = { date: string | null; number: number; count: number; revision: string; days: readonly string[]; calendarDays: readonly string[] };
+export type ActivityDayContext = {
+  date: string | null;
+  number: number;
+  count: number;
+  revision: string;
+  days: readonly string[];
+  calendarDays: readonly string[];
+  numberedDays: readonly { date: string; number: number }[];
+  onDayChange: (date: string) => void;
+  dayChangeDisabled: boolean;
+};
 type ScheduleDraft = { dates: string[]; hourEdits: Map<string, DayHours> };
 const hoursKey = (date: string, index: number) => date || `:${index}`;
 
-export default function ActivityCalendar({ client, teamId, eventId, userId, name, canEdit, allowedDays, disabled, onBusyChange, onCalendarChange, children }: {
+export default function ActivityCalendar({ client, teamId, eventId, userId, name, canEdit, allowedDays, disabled, compactDayNavigation, onBusyChange, onCalendarChange, children }: {
   client: SupabaseClient; teamId: string; eventId: string; userId: string; name: string; canEdit: boolean;
-  allowedDays?: readonly string[]; onCalendarChange?: () => void;
+  allowedDays?: readonly string[]; compactDayNavigation?: boolean; onCalendarChange?: () => void;
   disabled: boolean; onBusyChange: (busy: boolean) => void; children: (day: ActivityDayContext) => ReactNode;
 }) {
   const [calendar, setCalendar] = useState<EventDays>();
@@ -27,16 +37,20 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   const localScope = `${userId}:${teamId}:${eventId}`;
   const now = Date.now();
   const today = fieldTokyoDateTime(now).day;
-  const visibleDays = calendar?.days.filter(date => !allowedDays || allowedDays.includes(date)) ?? [];
+  const numberedDays = calendar?.days.flatMap((date, index) =>
+    !allowedDays || allowedDays.includes(date) ? [{ date, number: index + 1 }] : []) ?? [];
+  const visibleDays = numberedDays.map(option => option.date);
   const activeHours = calendar?.schedules?.find(schedule => {
     if (!visibleDays.includes(schedule.date)) return false;
     const times = eventDayTimes(schedule);
     return times?.startsAt && times.endsAt && now >= Date.parse(times.startsAt) && now <= Date.parse(times.endsAt);
   });
   const day = selected && visibleDays.includes(selected) ? selected : activeHours?.date ?? visibleDays.find(date => date >= today) ?? visibleDays.at(-1) ?? null;
-  const dayNumber = day && calendar ? calendar.days.indexOf(day) + 1 : 1;
+  const dayNumber = numberedDays.find(option => option.date === day)?.number ?? 1;
   const schedule = calendar?.schedules?.find(value => value.date === day);
+  const timeLabel = displayDayHours(schedule);
   const editable = canEdit && allowedDays === undefined;
+  const dayChangeDisabled = disabled || Boolean(scheduleDraft || hours);
   const savedHours = new Map(calendar?.days.map(date => [date, blankDayHours]));
   for (const value of calendar?.schedules ?? []) {
     savedHours.set(value.date, { openTime: value.openTime ?? '', closeTime: value.closeTime ?? '' });
@@ -58,6 +72,12 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   useEffect(() => () => {
     if (request.current) { request.current.abort(); onBusyChange(false); }
   }, [onBusyChange]);
+
+  function onDayChange(date: string) {
+    if (dayChangeDisabled || request.current || !visibleDays.includes(date)) return;
+    setSelected(date);
+    if (date !== day) setChatDay(undefined);
+  }
 
   function changeDates(dates: string[]) {
     setScheduleDraft(current => {
@@ -134,6 +154,16 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     }
   }
 
+  const dayNavigation = <div className="environment-day-nav" role="group" aria-label="选择活动举办日">
+    {numberedDays.map(({ date, number }) => {
+      const hoursLabel = displayDayHours(calendar?.schedules?.find(value => value.date === date));
+      return <button type="button" key={date} aria-pressed={day === date} disabled={dayChangeDisabled} onClick={() => onDayChange(date)}>
+        <strong>第{number}天</strong><span>{date}</span>{hoursLabel && <span>{hoursLabel}</span>}
+      </button>;
+    })}
+    {calendar && !calendar.days.length && !allowedDays && <span className="environment-undated"><strong>第1天</strong><span>日期待定</span></span>}
+  </div>;
+
   return <section className="environment-activity-day" aria-label={`${name}举办日`}>
     <header className="panel environment-activity-calendar">
       <div className="environment-section-title"><h2><CalendarDays size={20} aria-hidden="true" />举办日</h2>
@@ -142,18 +172,10 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
         }}><Pencil size={14} />{calendar.days.length ? '编辑举办日期' : '设置举办日期'}</button>}
       </div>
       {calendar ? <>
-        <div className="environment-day-nav" role="group" aria-label="选择活动举办日">
-          {visibleDays.map(date => {
-            const timeLabel = displayDayHours(calendar.schedules?.find(value => value.date === date));
-            return <button type="button" key={date} aria-pressed={day === date}
-              disabled={disabled || Boolean(scheduleDraft || hours)} onClick={() => {
-                setSelected(date);
-                if (date !== day) setChatDay(undefined);
-              }}><strong>第{calendar.days.indexOf(date) + 1}天</strong><span>{date}</span>
-              {timeLabel && <span>{timeLabel}</span>}</button>;
-          })}
-          {!calendar.days.length && !allowedDays && <span className="environment-undated"><strong>第1天</strong><span>日期待定</span></span>}
-        </div>
+        {compactDayNavigation && day && numberedDays.length > 1 ? <>
+          <p>第{dayNumber}天 · {day}{timeLabel ? ` · ${timeLabel}` : ''}</p>
+          <details><summary className="text-button">全部举办日与时间<ChevronDown size={14} aria-hidden="true" /></summary>{dayNavigation}</details>
+        </> : dayNavigation}
         {!visibleDays.length && allowedDays && <p className="environment-loading" role="status">当前账号没有可打开的举办日。</p>}
         {scheduleDraft && <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void save(); }}>
           <ActivityDateFields dates={scheduleDraft.dates} hours={draftHours} disabled={disabled} onChange={changeDates}
@@ -187,6 +209,6 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
       }}><RefreshCw size={14} />重新读取举办日</button>}
     </header>
     {calendar && (day || allowedDays === undefined) && children({ date: day, number: dayNumber, count: Math.max(1, calendar.days.length),
-      revision: calendar.revision, days: visibleDays, calendarDays: calendar.days })}
+      revision: calendar.revision, days: visibleDays, calendarDays: calendar.days, numberedDays, onDayChange, dayChangeDisabled })}
   </section>;
 }
