@@ -398,7 +398,9 @@ export default function MapWorkspaceShell({
         {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
         <div><dt>选取时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
         <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
-        <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击，或右键单击摊位</span></dd></div>
+        <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击或右键点击</span></dd></div>
+        <div><dt>复制选中的单格</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>C</kbd></dd></div>
+        <div><dt>在鼠标位置粘贴格子</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>V</kbd></dd></div>
         <div><dt>选取同前缀编号范围</dt><dd><kbd>Shift</kbd><span> + 点击</span></dd></div>
         <div><dt>范围选取（首尾连续点击）</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd></dd></div>
         <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>

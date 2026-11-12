@@ -127,7 +127,7 @@ export default function BoothEditForm({ draft, mode = 'edit', disabled, error, c
         <button type="button" className="text-button" disabled={disabled} onClick={onCancelDelete}>取消</button>
       </div>
     </div> : <div className="booth-edit-actions">
-      <button type="button" className="text-button booth-edit-copy" disabled={disabled || !canCopy} onClick={onCopy}><Copy size={15} />复制格子</button>
+      <button type="button" className="text-button booth-edit-copy" disabled={disabled || !canCopy} onClick={onCopy}><Copy size={15} />就近复制格子</button>
       <button type="button" className="booth-edit-delete" aria-label="删除摊位" title="删除摊位" disabled={disabled} onClick={onAskDelete}><Trash2 size={16} /></button>
     </div>}
   </form>;
