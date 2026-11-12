@@ -137,18 +137,8 @@
 }
 .map-editor-cell-context-menu > button:hover:not(:disabled) { background: var(--ws-hover, #edf3ee); }
 .map-editor-cell-context-menu kbd { margin-inline-start: auto; color: var(--ws-muted, #62726a); font: inherit; font-size: 10px; white-space: nowrap; }
-.map-editor-cell-rotate {
-  position: absolute; z-index: 3; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  transform: translate(-50%, -50%); border: 1px solid #a6b8aa; border-radius: 50%;
-  color: #55705e; background: #fbfdfbf2; box-shadow: 0 1px 4px #263c341a; touch-action: manipulation;
-}
-.map-editor-cell-rotate > svg { width: 14px; height: 14px; }
-.map-editor-cell-rotate:hover:not(:disabled), .map-editor-cell-rotate:focus-visible {
-  color: var(--ws-accent, #285449); border-color: #739684; background: #eaf3ec;
-}
 @media (pointer: coarse) {
   .map-editor-cell-context-menu > button { min-height: 42px; }
-  .map-editor-cell-rotate { width: 30px; height: 30px; }
 }
 .map-editor-local-notice { position: absolute; left: 50%; bottom: 84px; z-index: 3; transform: translateX(-50%); max-width: min(90%, 520px); padding: 9px 13px; border: 1px solid #a6c2b0; border-radius: 10px; background: #f2faf3f5; color: #31583f; font-size: 12px; box-shadow: 0 3px 12px #233b3010; pointer-events: none; }
 @media (max-width: 760px) { .map-editor-local-notice { top: 66px; bottom: auto; } }

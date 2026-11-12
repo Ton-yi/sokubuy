@@ -1,5 +1,5 @@
 import { useId, useRef, type KeyboardEventHandler, type Ref } from 'react';
-import { Copy, Trash2 } from 'lucide-react';
+import { Copy, RotateCw, Trash2 } from 'lucide-react';
 import type { CellShape } from '../domain/map-batch.ts';
 import type { Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
@@ -27,6 +27,7 @@ type Props = {
   prefixRef: Ref<HTMLInputElement>;
   onChange: (draft: BoothEditDraft, historyGroup?: string) => void;
   onCopy: () => void;
+  onRotate?: () => void;
   onAskDelete: () => void;
   onCancelDelete: () => void;
   onDelete: () => void;
@@ -49,7 +50,7 @@ export function displayBoothPercent(value: string): string {
 }
 
 export default function BoothEditForm({ draft, mode = 'edit', disabled, error, confirmDelete, canCopy, boothLabel, prefixSuggestions = [],
-  formRef, prefixRef, onChange, onCopy, onAskDelete, onCancelDelete, onDelete, onKeyDown }: Props) {
+  formRef, prefixRef, onChange, onCopy, onRotate, onAskDelete, onCancelDelete, onDelete, onKeyDown }: Props) {
   const id = useId();
   const historyGroups = useRef(new Map<string, string>());
 
@@ -128,6 +129,8 @@ export default function BoothEditForm({ draft, mode = 'edit', disabled, error, c
       </div>
     </div> : <div className="booth-edit-actions">
       <button type="button" className="text-button booth-edit-copy" disabled={disabled || !canCopy} onClick={onCopy}><Copy size={15} />就近复制格子</button>
+      {onRotate && <button type="button" className="booth-edit-rotate" aria-label="顺时针旋转 90°" title="顺时针旋转 90°"
+        disabled={disabled || Boolean(error)} onClick={onRotate}><RotateCw size={16} aria-hidden="true" /></button>}
       <button type="button" className="booth-edit-delete" aria-label="删除摊位" title="删除摊位" disabled={disabled} onClick={onAskDelete}><Trash2 size={16} /></button>
     </div>}
   </form>;

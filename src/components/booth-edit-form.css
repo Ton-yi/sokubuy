@@ -23,11 +23,16 @@
   border-radius: 7px; color: #9b523c; background: transparent;
 }
 .booth-edit-delete:hover:not(:disabled), .booth-edit-delete-confirm-button { color: #9b4536; background: #f5e8df; }
+.booth-edit-rotate {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  border-radius: 7px; color: #55705e; background: transparent;
+}
+.booth-edit-rotate:hover:not(:disabled) { color: #285449; background: #eaf3ec; }
 .booth-edit-delete-confirm { display: grid; gap: 6px; }
 .booth-edit-delete-confirm .map-editor-note { margin: 0; }
 @media (pointer: coarse) {
   .map-template-editor .booth-edit-geometry-row input:not([type="range"]),
   .map-template-editor .booth-edit-geometry-row input[type="range"] { min-height: 34px; }
   .map-template-editor .booth-edit-geometry-row input:not([type="range"]) { font-size: 16px; }
-  .booth-edit-actions .text-button, .booth-edit-delete { min-width: 44px; min-height: 44px; }
+  .booth-edit-actions .text-button, .booth-edit-delete, .booth-edit-rotate { min-width: 44px; min-height: 44px; }
 }
