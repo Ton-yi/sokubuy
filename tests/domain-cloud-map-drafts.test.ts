@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { CloudMapDraftConflict, decodeCloudMapDraftRow, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { CloudMapDraftConflict, decodeCloudMapDraftRow, deleteHallMapBackground, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import type { MapDraft } from '../src/lib/map-drafts.ts';
 
 const userId = '10000000-0000-4000-8000-000000000001';
@@ -209,6 +209,24 @@ test('the hall library signs only same-team template images and retains the priv
     await assert.rejects(load, /范围/);
   }
   assert.equal(signRequests.length, 1);
+});
+
+test('background deletion verifies the exact team, hall and image returned by the removal command', async () => {
+  const input = { hallId: third, imageHash: 'a'.repeat(64), operationId: id };
+  const signal = new AbortController().signal;
+  let responseHallId = third;
+  const { client, rpcCalls, uploads, downloads } = fakeClient(name => name === 'delete_hall_map_background' ? {
+    data: { teamId, hallId: responseHallId, imageHash: input.imageHash, removed: true }, error: null,
+  } : undefined);
+  await deleteHallMapBackground(client, scope, input, signal);
+  assert.deepEqual(rpcCalls[0], { name: 'delete_hall_map_background', args: {
+    p_team_id: teamId, p_hall_id: third, p_image_hash: input.imageHash, p_operation_id: id,
+  }, headers: { authorization: 'Bearer test-owner-bearer' } });
+  responseHallId = second;
+  await assert.rejects(deleteHallMapBackground(client, scope, input, signal), /无法核对/);
+  await assert.rejects(deleteHallMapBackground(client, { ...scope, eventId }, input, signal), /当前团队/);
+  assert.equal(rpcCalls.length, 2);
+  assert.equal(uploads.length + downloads.length, 0);
 });
 
 test('an activity can reference a source template asset but never an unrelated activity asset', async () => {

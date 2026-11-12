@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { decodeCloudMapDraftRow, validateCloudMapScope, type CloudMapDraft, type CloudMapScope } from './cloud-map-drafts.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import { fieldTokyoTimestamp } from './field-deferrals.ts';
+import { decodeEventMapConfigurationRow, type EventMapHallConfiguration } from './map-management.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type AppliedActivityMapTemplate = {
@@ -11,6 +12,44 @@ export type AppliedActivityMapTemplate = {
 };
 
 type AppliedTemplateRow = { event_day: string | null; hall_id: string; published: boolean; template: unknown };
+
+export type ActivityTemplateRemovalDraft = { hallId: string; eventDay: string | null; draftId: string; configurationRevision: number };
+type RemoveAppliedTemplateInput = { templateId: string; expectedDrafts: readonly ActivityTemplateRemovalDraft[]; operationId: string };
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const isEventDay = (day: string | null) => day === null || typeof day === 'string' && Number.isFinite(fieldTokyoTimestamp(day, '12:00'));
+
+export async function removeAppliedActivityMapTemplate(client: SupabaseClient, scope: CloudMapScope, input: RemoveAppliedTemplateInput, signal?: AbortSignal):
+  Promise<{ templateId: string; configurations: EventMapHallConfiguration[] }> {
+  const selected = { ...scope }, snapshot = structuredClone(input);
+  validateCloudMapScope(selected);
+  if (!selected.eventId || !uuid.test(snapshot.templateId) || !uuid.test(snapshot.operationId) || snapshot.expectedDrafts.some(draft =>
+    !uuid.test(draft.hallId) || !uuid.test(draft.draftId) || !isEventDay(draft.eventDay) || !Number.isSafeInteger(draft.configurationRevision) || draft.configurationRevision < 1)) {
+    throw new Error('请核对活动和待移除的地图模板。');
+  }
+  const expected = new Map(snapshot.expectedDrafts.map(draft => [`${draft.hallId}:${draft.eventDay ?? ''}`, draft.configurationRevision + 1]));
+  if (expected.size !== snapshot.expectedDrafts.length) throw new Error('待移除的活动地图草稿重复。');
+
+  const bearer = await mapRequestBearer(client, selected.userId, signal);
+  const request = client.rpc('remove_applied_activity_map_template', { p_team_id: selected.teamId, p_event_id: selected.eventId,
+    p_template_id: snapshot.templateId, p_expected_drafts: snapshot.expectedDrafts, p_operation_id: snapshot.operationId }).setHeader('Authorization', bearer);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  await mapRequestBearer(client, selected.userId, signal);
+  if (error?.code === '23505') throw new Error('此模板仍用于本活动的已发布地图，请先更换对应地图。');
+  if (error?.code === '40001') throw new Error('活动地图草稿已更新，请重新读取后移除模板。');
+  if (error?.code === '42501') throw new Error('当前账号无权从此活动移除地图模板。');
+  if (error) throw new Error('活动模板移除结果尚未确认，请重试。');
+  const resultError = '活动模板移除结果无法核对，请重新读取。';
+  if (!data || data.templateId !== snapshot.templateId || !Array.isArray(data.configurations)) throw new Error(resultError);
+  const configurations = data.configurations.map((row: unknown) => decodeEventMapConfigurationRow(row, selected));
+  for (const row of configurations) {
+    const key = `${row.hall.id}:${row.eventDay ?? ''}`;
+    if (row.draft || row.source || row.publishedMapId || expected.get(key) !== row.configurationRevision) throw new Error(resultError);
+    expected.delete(key);
+  }
+  if (expected.size) throw new Error(resultError);
+  return { templateId: snapshot.templateId, configurations };
+}
 
 export async function loadAppliedActivityMapTemplates(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<AppliedActivityMapTemplate[]> {
   const selected = { ...scope };
@@ -29,7 +68,7 @@ export async function loadAppliedActivityMapTemplates(client: SupabaseClient, sc
 
   const seen = new Set<string>();
   return rows.map(row => {
-    if (!row || (row.event_day !== null && (typeof row.event_day !== 'string' || !Number.isFinite(fieldTokyoTimestamp(row.event_day, '12:00')))) ||
+    if (!row || !isEventDay(row.event_day) ||
       typeof row.hall_id !== 'string' || typeof row.published !== 'boolean') throw new Error(errorMessage);
     const key = `${row.event_day ?? ''}:${row.hall_id}`;
     const template = decodeCloudMapDraftRow(row.template, { ...selected, eventId: null });

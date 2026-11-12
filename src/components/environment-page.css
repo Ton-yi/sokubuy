@@ -113,6 +113,7 @@
   gap: 12px;
 }
 .environment-home-links { margin: 0 0 16px; }
+.environment-team-map-links > span { color: var(--environment-muted); font-size: 12px; overflow-wrap: anywhere; }
 .environment-activity-heading h1 { margin: 4px 0 12px; overflow-wrap: anywhere; }
 .environment-activity-heading p { color: var(--environment-muted); }
 .environment-activity-heading .pill { margin-right: 8px; }

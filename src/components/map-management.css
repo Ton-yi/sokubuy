@@ -43,6 +43,13 @@
   border: 1px solid var(--mm-line);
 }
 
+.map-management-picker-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
 .map-management-template-actions:has(.map-management-button) {
   align-items: center;
   justify-content: flex-start;

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { version as appVersion } from '../package.json';
 import { ArrowRight, ArrowUpRight, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, Database, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
@@ -11,9 +11,35 @@ const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management';
 type TaskManagementLocation = { teamId: string; eventId: string };
 const taskManagementPattern = /^#task-management\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+function teamMapsLocation(hash: string): string | undefined {
+  return teamMapsPattern.exec(hash)?.[1].toLowerCase();
+}
+
+function teamMapsHash(teamId: string): string {
+  return `#team-maps/${teamId}`;
+}
+
+function workspaceViewHash(page: Page): string | undefined {
+  if (page === 'map-editor') {
+    const origin: unknown = window.history.state?.mapEditorOrigin;
+    return typeof origin === 'string' && (origin === '#maps' || origin === '#environment' || workspaceRoute(origin) || teamMapsLocation(origin))
+      ? origin : '#maps';
+  }
+  if (page === 'maps') return '#maps';
+  if (page === 'team-maps') {
+    const teamId = teamMapsLocation(window.location.hash);
+    return teamId && teamMapsHash(teamId);
+  }
+  if (page === 'environment') {
+    const location = workspaceRoute(window.location.hash);
+    return location ? workspaceHash(location) : '#environment';
+  }
+}
 
 function taskManagementLocation(hash: string): TaskManagementLocation | undefined {
   const match = taskManagementPattern.exec(hash);
@@ -75,6 +101,7 @@ function pageFromHash(): Page {
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
+  if (teamMapsLocation(hash)) return 'team-maps';
   if (hash === '#field' || eventFieldLocation(hash)) return 'field';
   if (taskManagementLocation(hash)) return 'task-management';
   if (hash === '#fixture') return 'fixture';
@@ -86,23 +113,25 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   const [page, setPage] = useState<Page>(pageFromHash);
   const [fieldLocation, setFieldLocation] = useState(() => eventFieldLocation(window.location.hash));
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
-  const [workspaceLocation, setWorkspaceLocation] = useState(() => workspaceRoute(window.location.hash));
+  const [viewHash, setViewHash] = useState(() => workspaceViewHash(page) ?? '#environment');
+  const workspaceLocation = workspaceRoute(viewHash);
+  const teamMapsTeamId = teamMapsLocation(viewHash);
   const [lastFieldMap, setLastFieldMap] = useState(fieldLocation);
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const [navigationError, setNavigationError] = useState('');
-  const workspaceMode = useRef<Page>(page === 'maps' || page === 'map-editor' ? page : 'environment');
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();
-      const nextWorkspace = workspaceRoute(window.location.hash);
-      const switchesWorkspace = page === 'environment' && next === 'environment' &&
-        (nextWorkspace?.teamId !== workspaceLocation?.teamId || nextWorkspace?.eventId !== workspaceLocation?.eventId);
-      if (mapDraftLocked && (next !== page || switchesWorkspace) && !((page === 'environment' || page === 'maps') && next === 'map-editor')) {
+      const nextViewHash = workspaceViewHash(next);
+      const switchesWorkspace = nextViewHash !== undefined && nextViewHash !== viewHash;
+      const opensCurrentEditor = (page === 'environment' || page === 'maps' || page === 'team-maps') &&
+        next === 'map-editor' && !switchesWorkspace;
+      if (mapDraftLocked && (next !== page || switchesWorkspace) && !opensCurrentEditor) {
         const previousHash = page === 'field' && fieldLocation ? eventFieldHash(fieldLocation)
           : page === 'task-management' && taskLocation ? taskManagementHash(taskLocation)
-            : page === 'environment' && workspaceLocation ? workspaceHash(workspaceLocation) : `#${page}`;
-        window.history.replaceState(null, '', window.location.pathname + window.location.search + previousHash);
+            : page === 'environment' || page === 'maps' || page === 'team-maps' ? viewHash : `#${page}`;
+        window.history.replaceState(page === 'map-editor' ? { mapEditorOrigin: viewHash } : null, '', previousHash);
         setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。');
         return;
       }
@@ -110,14 +139,14 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       const location = eventFieldLocation(window.location.hash);
       setFieldLocation(location);
       setTaskLocation(taskManagementLocation(window.location.hash));
-      if (next === 'environment') setWorkspaceLocation(nextWorkspace);
+      if (nextViewHash !== undefined) setViewHash(nextViewHash);
       if (location) setLastFieldMap(location);
       setPage(next);
       window.scrollTo({ top: 0 });
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [mapDraftLocked, page, fieldLocation, taskLocation, workspaceLocation]);
+  }, [mapDraftLocked, page, fieldLocation, taskLocation, viewHash]);
   function navigate(next: Page, ref?: string) {
     if (mapDraftLocked && (next !== page || (next === 'environment' && workspaceLocation))) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再切换页面。'); return; }
     setNavigationError('');
@@ -128,6 +157,11 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     if (mapDraftLocked) { setNavigationError('请先完成当前操作，再切换团队或活动。'); return; }
     setNavigationError('');
     window.location.hash = workspaceHash(location);
+  }
+  function openTeamMaps(teamId: string) {
+    if (mapDraftLocked) { setNavigationError('请先完成当前操作，再进入团队地图管理。'); return; }
+    setNavigationError('');
+    window.location.hash = teamMapsHash(teamId);
   }
   function openEventField(location: EventMapLocation) {
     if (mapDraftLocked) { setNavigationError('当前地图编辑或云端操作尚未完成，请完成后再进入现场。'); return; }
@@ -143,15 +177,15 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     window.location.hash = taskManagementHash(location);
   }
   function openMapWorkspace(open: boolean) {
-    if (!open && workspaceLocation) {
-      const hash = workspaceHash(workspaceLocation);
-      if (window.location.hash !== hash) window.history.pushState(null, '', hash);
-      setPage('environment');
+    if (open) {
+      if (page === 'map-editor') return;
+      window.history.pushState({ mapEditorOrigin: viewHash }, '', '#map-editor');
+      setPage('map-editor');
       return;
     }
-    const next = open ? 'map-editor' : 'maps';
-    if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`);
-    setPage(next);
+    if (page !== 'map-editor') return;
+    window.history.pushState(null, '', viewHash);
+    setPage(pageFromHash());
   }
   function switchEventField(mapId: string) {
     if (!fieldLocation || mapId === fieldLocation.mapId) return;
@@ -163,8 +197,8 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     window.scrollTo({ top: 0 });
   }
   function frame(content: ReactNode) {
-    if (page === 'environment' || page === 'maps' || page === 'map-editor' || page === 'task-management') {
-      const label = page === 'task-management' ? '任务管理' : page === 'maps' || page === 'map-editor' ? '地图与模板'
+    if (page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor' || page === 'task-management') {
+      const label = page === 'task-management' ? '任务管理' : page === 'team-maps' ? '团队地图管理' : page === 'maps' || page === 'map-editor' ? '地图与模板'
         : workspaceLocation?.eventId ? '活动' : workspaceLocation ? '团队' : '个人档案';
       return <div className="stallrun-workspace">
         <header className="stallrun-workspace-bar">
@@ -209,8 +243,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     </div>;
   }
 
-  const workspaceVisible = page === 'environment' || page === 'maps' || page === 'map-editor';
-  if (workspaceVisible) workspaceMode.current = page;
+  const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
   // Keep account input in memory while visiting an authorized activity map. This
   // does not preserve a session or bypass the field page's own authorization.
   const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
@@ -231,8 +264,8 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   return <>
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
       <EnvironmentPage client={workspaceClient} renderWorkspace={frame} onDemo={() => navigate('field')}
-        workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} onProfile={() => navigate('environment')}
-        onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={workspaceMode.current !== 'environment'}
+        workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} teamMapsTeamId={teamMapsTeamId} onOpenTeamMaps={openTeamMaps} onProfile={() => navigate('environment')}
+        onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={viewHash === '#maps'}
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
         onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ ...taskLocation }) : navigate('environment')} />
     </div>}

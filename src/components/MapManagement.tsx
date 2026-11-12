@@ -3,6 +3,7 @@ import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, Fold
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
+import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import type { EventMapRow, HallRow, MapReplacementPreview } from '../lib/event-maps.ts';
 import { operationId } from '../lib/id.ts';
@@ -45,7 +46,7 @@ export type MapManagementProps = {
   templates: readonly CloudMapDraft[];
   appliedActivityTemplates?: readonly AppliedActivityMapTemplate[];
   activity?: MapManagementActivity;
-  renderBackgroundLibrary?: (hall: HallRow, disabled: boolean) => ReactNode;
+  renderBackgroundLibrary?: (hall: HallRow, disabled: boolean, inActivity: boolean, onBusyChange: (busy: boolean) => void) => ReactNode;
   venueChatEditor?: VenueChatEditor;
   loading?: boolean;
   busy?: boolean;
@@ -66,6 +67,9 @@ export type MapManagementProps = {
   onDeleteVenue?: (venue: VenueLabel) => Promise<void>;
   onDeleteHall?: (hall: HallRow) => Promise<void>;
   onDeleteTemplate?: (template: CloudMapDraft) => Promise<void>;
+  onRemoveActivityVenue?: (venue: VenueLabel) => Promise<void>;
+  onRemoveActivityHall?: (hall: HallRow) => Promise<void>;
+  onRemoveActivityTemplate?: (template: CloudMapDraft) => Promise<void>;
   onOpenActivityDraft?: (draft: CloudMapDraft) => void | Promise<void>;
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow) => Promise<void>;
   onUnapplyTemplate?: (hall: HallRow) => Promise<void>;
@@ -76,20 +80,23 @@ export type MapManagementProps = {
   onDialogOpenChange?: (open: boolean) => void;
 };
 
-type ModalState =
+type PickerModal = { kind: 'pick-venue' } | { kind: 'pick-hall'; venue: VenueLabel } | { kind: 'pick-template'; hall: HallRow };
+type ModalState = PickerModal
   | { kind: 'venue'; venue?: Venue; attachToActivity?: boolean }
-  | { kind: 'pick-venue' }
   | { kind: 'venue-chat'; venue: VenueLabel }
   | { kind: 'hall'; venue: VenueLabel; hall?: HallRow; attachToActivity?: boolean }
-  | { kind: 'pick-hall'; venue: VenueLabel }
   | { kind: 'preview'; template: CloudMapDraft; activityDraft?: boolean; editable?: boolean }
   | { kind: 'apply'; template: CloudMapDraft; hall: HallRow; day: string | null; dayNumber: number }
   | { kind: 'unapply'; hall: HallRow; draft: CloudMapDraft; dayNumber: number; day: string | null }
-  | { kind: 'delete-template'; template: CloudMapDraft }
-  | { kind: 'delete-venue'; venue: VenueLabel }
-  | { kind: 'delete-hall'; hall: HallRow };
+  | { kind: 'delete-template'; template: CloudMapDraft; picker?: PickerModal }
+  | { kind: 'delete-venue'; venue: VenueLabel; picker?: PickerModal }
+  | { kind: 'delete-hall'; hall: HallRow; picker?: PickerModal }
+  | { kind: 'remove-activity-template'; template: CloudMapDraft }
+  | { kind: 'remove-activity-venue'; venue: VenueLabel }
+  | { kind: 'remove-activity-hall'; hall: HallRow };
 
 type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void> };
+type DeleteAction = { label: string; onClick: () => void };
 
 const blankVenue = { name: '', address: '', description: '' };
 const draftCount = (file: MapTemplateFile) => file.cells.reduce((count, cell) => count + (cell.split === 'double' ? 2 : 1), 0);
@@ -152,8 +159,25 @@ function Dialog({ title, subtitle, blocked, onClose, children }: {
   </dialog>;
 }
 
-function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, onDelete, apply, uses, onUnapply }: {
-  template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; onDelete?: () => void;
+function DeleteButton({ action, disabled }: { action: DeleteAction; disabled: boolean }) {
+  return <button type="button" className="map-management-icon map-management-danger" disabled={disabled}
+    aria-label={action.label} title={action.label} onClick={action.onClick}><Trash2 size={14} /></button>;
+}
+
+function CatalogueOption({ name, detail, icon, action, disabled, onSelect, deleteAction, deleteDisabled }: {
+  name: string; detail?: string; icon?: ReactNode; action?: ReactNode; disabled: boolean; onSelect: () => void;
+  deleteAction?: DeleteAction; deleteDisabled: boolean;
+}) {
+  return <div className="map-management-picker-option">
+    <button className="map-management-row" type="button" disabled={disabled} onClick={onSelect}>
+      {icon}<span><strong>{name}</strong>{detail && <small>{detail}</small>}</span>{action}
+    </button>
+    {deleteAction && <DeleteButton action={deleteAction} disabled={deleteDisabled} />}
+  </div>;
+}
+
+function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, deleteAction, apply, uses, onUnapply }: {
+  template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; deleteAction?: DeleteAction;
   apply?: { label: string; onClick: () => void };
   uses?: string;
   onUnapply?: () => void;
@@ -168,8 +192,7 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, onDelete,
     <div className="map-management-template-actions">
       <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>
       {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}><Pencil size={14} />编辑模板<ArrowRight size={13} /></button>}
-      {onDelete && <button type="button" className="map-management-icon map-management-danger" disabled={blocked}
-        aria-label={`删除地图模板 ${template.file.name}`} title="删除地图模板" onClick={onDelete}><Trash2 size={14} /></button>}
+      {deleteAction && <DeleteButton action={deleteAction} disabled={blocked} />}
       {apply && <button type="button" className="map-management-button" disabled={blocked} onClick={apply.onClick}><ArrowRight size={14} />{apply.label}</button>}
       {onUnapply && <button type="button" className="map-management-button map-management-danger" disabled={blocked} onClick={onUnapply}>取消套用</button>}
     </div>
@@ -179,7 +202,7 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, onDelete,
 export default function MapManagement({ teamName, venues, halls, templates, appliedActivityTemplates = [], activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onUnapplyTemplate,
-  onPreviewReplacement, onReplacePublished, onViewPublished, onBusyChange, onDialogOpenChange }: MapManagementProps) {
+  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onReplacePublished, onViewPublished, onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const [tab, setTab] = useState(initialTab);
   const [venueId, setVenueId] = useState('');
   const [hallId, setHallId] = useState('');
@@ -189,13 +212,13 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const [hallName, setHallName] = useState('');
   const [replacementPreview, setReplacementPreview] = useState<MapReplacementPreview>();
   const [pending, setPending] = useState(false);
-  const [chatPending, setChatPending] = useState(false);
+  const [auxiliaryPending, setAuxiliaryPending] = useState(false);
   const [actionError, setActionError] = useState('');
   const actionInFlight = useRef(false);
   const mounted = useRef(true);
   const venueAttempt = useRef<VenueInput | undefined>(undefined);
   const headingId = useId();
-  const blocked = busy || loading || pending || chatPending;
+  const blocked = busy || loading || pending || auxiliaryPending;
   const activeTab = !activity ? 'venues' : activityOnly ? 'activity' : tab;
   const activityView = activeTab === 'activity';
   const showUnassigned = !activityView && unassigned;
@@ -216,20 +239,21 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const teamTemplateKeys = new Set(templates.map(templateKey));
   const availableTeamTemplateIds = new Set(templates.filter(template => !('localOnly' in template && template.localOnly)).map(template => template.id));
   const displayedTemplates = showUnassigned ? unassignedTemplates : templates.filter(template => selectedHall && template.hallId === selectedHall.id);
-  const venueChoices = modal?.kind === 'pick-venue' ? venues.filter(venue => !attachedVenueIds.has(venue.id)) : [];
-  const hallChoices = modal?.kind === 'pick-hall' ? halls.filter(hall => hall.venue_id === modal.venue.id && !attachedHallIds.has(hall.id)) : [];
+  const hallChoices = modal?.kind === 'pick-hall' ? halls.filter(hall => hall.venue_id === modal.venue.id) : [];
+  const templateChoices = modal?.kind === 'pick-template' ? activityMapTemplateChoices(templates, halls, modal.hall.id).matching : [];
+  const returnPicker = modal && 'picker' in modal ? modal.picker : undefined;
   const applyHall = modal?.kind === 'apply' ? modal.hall : undefined;
   const applyConfiguration = hallConfigurations.get(applyHall?.id ?? '');
   const applyPublished = applyConfiguration?.published;
   const isApplied = modal?.kind === 'apply' && isDraftSource(modal.template, applyConfiguration);
   const applyDateChanged = modal?.kind === 'apply' && ((activity?.day ?? null) !== modal.day || activity?.dayNumber !== modal.dayNumber);
   const chatVenue = modal?.kind === 'venue' || modal?.kind === 'venue-chat' ? modal.venue : undefined;
-  const setChatBusy = useCallback((saving: boolean) => {
-    setChatPending(saving);
+  const setAuxiliaryBusy = useCallback((saving: boolean) => {
+    setAuxiliaryPending(saving);
     onBusyChange?.(saving);
   }, [onBusyChange]);
   const roomEditor = canEditActivity && chatVenue && venueChatEditor?.venueIds.has(chatVenue.id)
-    ? venueChatEditor.render(chatVenue.id, blocked, setChatBusy) : null;
+    ? venueChatEditor.render(chatVenue.id, blocked, setAuxiliaryBusy) : null;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDialogOpenChange?.(!!modal); return () => onDialogOpenChange?.(false); }, [!!modal, onDialogOpenChange]);
@@ -253,7 +277,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     if (next.kind === 'hall') setHallName(next.hall?.name ?? '');
     setModal(next);
   }
-  function closeModal() { if (!blocked) { setModal(undefined); setActionError(''); } }
+  function closeModal() { if (!blocked) { setModal(returnPicker); setActionError(''); } }
   function chooseVenue(id: string) { setVenueId(id); setHallId(''); setUnassigned(false); }
   function chooseHall(id: string) { setHallId(id); setUnassigned(false); }
 
@@ -299,7 +323,12 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     openModal({ kind: 'unapply', hall: selectedHall, draft, dayNumber: activity.dayNumber, day: activity.day ?? null });
   }
 
-  function renderTemplate(template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[] = []) {
+  function previewActivityTemplate(template: CloudMapDraft, hall: HallRow) {
+    if (!activity) return;
+    openModal({ kind: 'apply', template, hall, day: activity.day ?? null, dayNumber: activity.dayNumber });
+  }
+
+  function renderTemplate(template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[] = [], inAppliedTab = false) {
     const editable = !activityView || teamTemplateKeys.has(templateKey(template));
     const deletable = canEdit && editable && onDeleteTemplate && template.revision > 0;
     const applied = activityView && isDraftSource(template, selectedConfiguration);
@@ -310,12 +339,18 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       const day = number ? `第${number}天` : use.eventDay ?? '日期待定';
       return use.template.revision === template.revision ? day : `${day}（修订 ${use.template.revision}）`;
     });
-    const showTemplate = () => applicable && selectedHall && activity
-      ? openModal({ kind: 'apply', template, hall: selectedHall, day: activity.day ?? null, dayNumber: activity.dayNumber })
+    const showTemplate = () => applicable && selectedHall
+      ? previewActivityTemplate(template, selectedHall)
       : openModal({ kind: 'preview', template, editable });
+    let deleteAction: DeleteAction | undefined;
+    if (activityView && inAppliedTab && canEditActivity && onRemoveActivityTemplate) {
+      deleteAction = { label: `从本活动移除地图模板 ${template.file.name}`, onClick: () => openModal({ kind: 'remove-activity-template', template }) };
+    } else if (!activityView && deletable) {
+      deleteAction = { label: `从团队删除地图模板 ${template.file.name}`, onClick: () => openModal({ kind: 'delete-template', template }) };
+    }
     return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && editable}
       onPreview={showTemplate} onEdit={() => void act(() => onEditTemplate(template))}
-      onDelete={deletable ? () => openModal({ kind: 'delete-template', template }) : undefined}
+      deleteAction={deleteAction}
       uses={usageDays.length ? `已套用 · ${usageDays.join('、')}` : undefined}
       onUnapply={applied && canEditActivity && onUnapplyTemplate ? unapplyCurrentDraft : undefined}
       apply={applicable ? { label: selectedConfiguration?.published ? '更换已发布地图' : '套用模板', onClick: showTemplate } : undefined} />;
@@ -336,7 +371,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       }
       case 'delete-template':
         return {
-          title: '删除地图模板', label: '确认删除',
+          title: '从团队删除地图模板', label: '确认从团队删除',
           summary: 'localOnly' in modal.template && modal.template.localOnly
             ? `从当前浏览器删除本机模板「${modal.template.file.name}」。`
             : `从团队模板库删除「${modal.template.file.name}」。各活动仍可查看已生成的独立草稿和发布地图。`,
@@ -344,21 +379,39 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         };
       case 'delete-hall':
         return {
-          title: '删除展厅', label: '确认删除', summary: `从团队目录删除展厅「${modal.hall.name}」。`,
+          title: '从团队删除展厅', label: '确认从团队删除', summary: `从团队目录删除展厅「${modal.hall.name}」，团队活动将无法再选用。`,
           execute: onDeleteHall ? () => onDeleteHall(modal.hall) : undefined,
         };
       case 'delete-venue':
         return {
-          title: '删除会场', label: '确认删除', summary: `从团队目录删除会场「${modal.venue.name}」。`,
+          title: '从团队删除会场', label: '确认从团队删除', summary: `从团队目录删除会场「${modal.venue.name}」，团队活动将无法再选用。`,
           execute: onDeleteVenue ? () => onDeleteVenue(modal.venue) : undefined,
+        };
+      case 'remove-activity-venue':
+        return {
+          title: '从本活动移除会场', label: '确认从活动移除',
+          summary: `移除「${modal.venue.name}」及其在本活动各举办日关联的展厅。会场和展厅仍保存在团队目录。`,
+          execute: onRemoveActivityVenue ? () => onRemoveActivityVenue(modal.venue) : undefined,
+        };
+      case 'remove-activity-hall':
+        return {
+          title: '从本活动移除展厅', label: '确认从活动移除',
+          summary: `移除「${modal.hall.name}」在本活动各举办日的关联。展厅仍保存在团队目录。`,
+          execute: onRemoveActivityHall ? () => onRemoveActivityHall(modal.hall) : undefined,
+        };
+      case 'remove-activity-template':
+        return {
+          title: '从本活动移除地图模板', label: '确认从活动移除',
+          summary: `移除「${modal.template.file.name}」在本活动各举办日的套用，清除对应的未发布活动草稿及其中的修改。团队模板仍可使用。`,
+          execute: onRemoveActivityTemplate ? () => onRemoveActivityTemplate(modal.template) : undefined,
         };
     }
   }
   const confirmation = confirmationForModal();
 
-  return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || chatPending}>
+  return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
     <header className="map-management-header">
-      <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>地图工作区</h2>
+      <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>{activityView ? '地图工作区' : '团队地图管理'}</h2>
         <p>{activityView && activity ? activity.name : `StallRun · ${teamName}`}</p>
       </div></div>
       {activityView && activity && (activity.days?.length ? <label className="map-management-day-select">
@@ -384,9 +437,10 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           <div className="map-management-heading-icons">
             {!showUnassigned && selectedVenueDetails && onEditVenue && <button className="map-management-icon" type="button"
               aria-label={`修改会场 ${selectedVenueDetails.name}`} disabled={blocked} onClick={() => openModal({ kind: 'venue', venue: selectedVenueDetails })}><Pencil size={14} /></button>}
-            {!showUnassigned && selectedVenueDetails && onDeleteVenue && <button className="map-management-icon map-management-danger" type="button"
-              aria-label={`删除会场 ${selectedVenueDetails.name}`} title="删除会场" disabled={blocked}
-              onClick={() => openModal({ kind: 'delete-venue', venue: selectedVenueDetails })}><Trash2 size={14} /></button>}
+            {!showUnassigned && (activityView ? selectedVenue && onRemoveActivityVenue && <DeleteButton disabled={activityMutationDisabled}
+              action={{ label: `从本活动移除会场 ${selectedVenue.name}`, onClick: () => openModal({ kind: 'remove-activity-venue', venue: selectedVenue }) }} />
+              : selectedVenueDetails && onDeleteVenue && <DeleteButton disabled={blocked}
+                action={{ label: `从团队删除会场 ${selectedVenueDetails.name}`, onClick: () => openModal({ kind: 'delete-venue', venue: selectedVenueDetails }) }} />)}
             {(activityView ? onAttachVenue : onCreateVenue) && <button className="map-management-icon" type="button" aria-label={activityView ? '添加会场到活动' : '新增会场'} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-venue' : 'venue' })}><Plus size={17} /></button>}
           </div>
@@ -413,9 +467,10 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           <div className="map-management-heading-icons">
             {!showUnassigned && selectedVenueDetails && selectedCatalogueHall && onEditHall && <button className="map-management-icon" type="button"
               aria-label={`修改展厅 ${selectedCatalogueHall.name}`} disabled={blocked} onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails, hall: selectedCatalogueHall })}><Pencil size={14} /></button>}
-            {!showUnassigned && selectedCatalogueHall && onDeleteHall && <button className="map-management-icon map-management-danger" type="button"
-              aria-label={`删除展厅 ${selectedCatalogueHall.name}`} title="删除展厅" disabled={blocked}
-              onClick={() => openModal({ kind: 'delete-hall', hall: selectedCatalogueHall })}><Trash2 size={14} /></button>}
+            {!showUnassigned && (activityView ? selectedHall && onRemoveActivityHall && <DeleteButton disabled={activityMutationDisabled}
+              action={{ label: `从本活动移除展厅 ${selectedHall.name}`, onClick: () => openModal({ kind: 'remove-activity-hall', hall: selectedHall }) }} />
+              : selectedCatalogueHall && onDeleteHall && <DeleteButton disabled={blocked}
+                action={{ label: `从团队删除展厅 ${selectedCatalogueHall.name}`, onClick: () => openModal({ kind: 'delete-hall', hall: selectedCatalogueHall }) }} />)}
             {!showUnassigned && selectedVenueDetails && (activityView ? onAttachHall : onCreateHall) && <button className="map-management-icon" type="button"
               aria-label={activityView ? `添加${selectedVenueDetails.name}的展厅到活动` : `为${selectedVenueDetails.name}新增展厅`} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-hall' : 'hall', venue: selectedVenueDetails })}><Plus size={17} /></button>}
@@ -452,15 +507,20 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             <p className="map-management-breadcrumb">{showUnassigned ? '团队模板库' : [selectedVenue?.name, selectedHall?.name].filter(Boolean).join(' / ') || '团队模板库'}</p>
             <h3>{showUnassigned ? '未分配模板' : '地图模板'} {!activityView && <span>{displayedTemplates.length}</span>}</h3>
           </div>
-          {canEdit && onCreateTemplate && (!activityView || selectedCatalogueHall) && <div className="map-management-actions">
-            <button className="map-management-button" type="button" disabled={mutationDisabled}
-              onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'image'))}><ImagePlus size={15} />上传底图</button>
-            <button className="map-management-button is-primary" type="button" disabled={mutationDisabled}
-              onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'blank'))}><FilePlus2 size={15} />
-              {activityView ? '新建地图模板' : showUnassigned || !selectedHall ? '未归档空白模板' : '空白模板'}</button>
-          </div>}
+          <div className="map-management-actions">
+            {canEdit && onCreateTemplate && (!activityView || selectedCatalogueHall) && <>
+              <button className="map-management-button" type="button" disabled={mutationDisabled}
+                onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'image'))}><ImagePlus size={15} />上传底图</button>
+              <button className="map-management-button is-primary" type="button" disabled={mutationDisabled}
+                onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'blank'))}><FilePlus2 size={15} />
+                {activityView ? '新建地图模板' : showUnassigned || !selectedHall ? '未归档空白模板' : '空白模板'}</button>
+            </>}
+            {activityView && selectedCatalogueHall && (canChooseActivityTemplate || canEdit && onDeleteTemplate) &&
+              <button className="map-management-icon" type="button" aria-label="打开团队地图模板一览" title="从团队模板库选择" disabled={blocked}
+                onClick={() => openModal({ kind: 'pick-template', hall: selectedCatalogueHall })}><Plus size={17} /></button>}
+          </div>
         </div>
-        {activityView && selectedHall && renderBackgroundLibrary?.(selectedHall, blocked)}
+        {!showUnassigned && selectedHall && renderBackgroundLibrary?.(selectedHall, blocked, activityView, setAuxiliaryBusy)}
         {activityView && selectedHall ? <ActivityMapTemplateTabs key={selectedHall.id} hallId={selectedHall.id}
           currentDay={activity?.day ?? null} templates={templates} appliedTemplates={appliedActivityTemplates}
           loading={loading} disabled={blocked} renderTemplate={renderTemplate} />
@@ -472,11 +532,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       </main>
     </div>
     {modal && <Dialog title={confirmation?.title ?? (modal.kind === 'venue-chat' ? '场馆聊天室'
-      : modal.kind === 'pick-venue' ? '添加会场到活动' : modal.kind === 'pick-hall' ? '添加展厅到活动'
+      : modal.kind === 'pick-venue' ? '添加会场到活动' : modal.kind === 'pick-hall' ? '添加展厅到活动' : modal.kind === 'pick-template' ? '团队地图模板一览'
       : modal.kind === 'venue' ? modal.venue ? '修改会场资料' : '新增会场'
       : modal.kind === 'hall' ? modal.hall ? '修改展厅名称' : '新增展厅' : modal.kind === 'preview' || modal.kind === 'apply' ? modal.template.file.name : '确认操作')}
       subtitle={modal.kind === 'venue-chat' ? [venueChatEditor?.dayLabel, modal.venue.name].filter(Boolean).join(' · ')
-        : modal.kind === 'hall' || modal.kind === 'pick-hall' ? modal.venue.name : modal.kind === 'apply'
+        : modal.kind === 'hall' || modal.kind === 'pick-hall' ? modal.venue.name : modal.kind === 'pick-template' ? modal.hall.name : modal.kind === 'apply'
           ? [shownVenues.find(venue => venue.id === modal.hall.venue_id)?.name, modal.hall.name, `第${modal.dayNumber}天`, modal.day].filter(Boolean).join(' / ')
           : modal.kind === 'preview' ? modal.template.location ? `${modal.template.location.venueName} / ${modal.template.location.hallName}` : '未分配模板' : undefined}
       blocked={blocked} onClose={closeModal}>
@@ -486,31 +546,49 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         <div className="map-management-dialog-actions">
           <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>取消</button>
           <button className="map-management-button map-management-danger is-danger" type="button" disabled={blocked || !confirmation.execute}
-            onClick={() => { if (confirmation.execute) void act(confirmation.execute, () => setModal(undefined)); }}>
+            onClick={() => { if (confirmation.execute) void act(confirmation.execute, () => setModal(returnPicker)); }}>
             {pending ? '正在处理…' : confirmation.label}
           </button>
         </div>
       </div>}
       {modal.kind === 'venue-chat' && roomEditor}
       {modal.kind === 'pick-venue' && <div className="map-management-picker">
-        {venueChoices.length ? <div className="map-management-picker-options">{venueChoices.map(venue => <button key={venue.id} type="button"
-          className="map-management-row" disabled={activityMutationDisabled} onClick={() => void act(() => onAttachVenue!(venue), () => {
-            chooseVenue(venue.id); setModal(undefined);
-          })}><Building2 size={16} /><span><strong>{venue.name}</strong>{venue.address && <small>{venue.address}</small>}</span><Plus size={15} /></button>)}</div>
-          : <p className="map-management-muted">团队目录中没有其他可添加的会场。</p>}
+        {venues.length ? <div className="map-management-picker-options">{venues.map(venue => {
+          const attached = attachedVenueIds.has(venue.id);
+          return <CatalogueOption key={venue.id} name={venue.name} detail={attached ? '已加入本活动' : venue.address ?? undefined} icon={<Building2 size={16} />}
+            action={attached ? undefined : <Plus size={15} />} disabled={activityMutationDisabled || attached}
+            onSelect={() => void act(() => onAttachVenue!(venue), () => { chooseVenue(venue.id); setModal(undefined); })}
+            deleteDisabled={blocked} deleteAction={onDeleteVenue ? { label: `从团队删除会场 ${venue.name}`,
+              onClick: () => openModal({ kind: 'delete-venue', venue, picker: modal }) } : undefined} />;
+        })}</div> : <p className="map-management-muted">团队目录暂无会场。</p>}
         {localError}
         {onCreateVenue && <div className="map-management-dialog-actions"><button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled}
           onClick={() => openModal({ kind: 'venue', attachToActivity: true })}><Plus size={15} />新建会场</button></div>}
       </div>}
       {modal.kind === 'pick-hall' && <div className="map-management-picker">
-        {hallChoices.length ? <div className="map-management-picker-options">{hallChoices.map(hall => <button key={hall.id} type="button"
-          className="map-management-row" disabled={activityMutationDisabled} onClick={() => void act(() => onAttachHall!(hall), () => {
-            chooseHall(hall.id); setModal(undefined);
-          })}><span><strong>{hall.name}</strong></span><Plus size={15} /></button>)}</div>
-          : <p className="map-management-muted">这个会场没有其他可添加的展厅。</p>}
+        {hallChoices.length ? <div className="map-management-picker-options">{hallChoices.map(hall => {
+          const attached = attachedHallIds.has(hall.id);
+          return <CatalogueOption key={hall.id} name={hall.name} detail={attached ? '已加入本活动' : undefined}
+            action={attached ? undefined : <Plus size={15} />} disabled={activityMutationDisabled || attached}
+            onSelect={() => void act(() => onAttachHall!(hall), () => { chooseHall(hall.id); setModal(undefined); })}
+            deleteDisabled={blocked} deleteAction={onDeleteHall ? { label: `从团队删除展厅 ${hall.name}`,
+              onClick: () => openModal({ kind: 'delete-hall', hall, picker: modal }) } : undefined} />;
+        })}</div> : <p className="map-management-muted">这个会场暂无展厅。</p>}
         {localError}
         {onCreateHall && <div className="map-management-dialog-actions"><button type="button" className="map-management-button is-primary" disabled={activityMutationDisabled}
           onClick={() => openModal({ kind: 'hall', venue: modal.venue, attachToActivity: true })}><Plus size={15} />新建展厅</button></div>}
+      </div>}
+      {modal.kind === 'pick-template' && <div className="map-management-picker">
+        {templateChoices.length ? <div className="map-management-picker-options">{templateChoices.map(template => {
+          const published = appliedActivityTemplates.some(use => use.published && use.eventDay === (activity?.day ?? null) && templateKey(use.template) === templateKey(template));
+          const applicable = canChooseActivityTemplate && !isDraftSource(template, selectedConfiguration) && !published;
+          return <CatalogueOption key={templateKey(template)} name={template.file.name} detail={`修订 ${template.revision}`}
+            icon={<MapIcon size={16} />} action={applicable ? <ArrowRight size={15} /> : <Eye size={15} />} disabled={blocked}
+            onSelect={() => applicable ? previewActivityTemplate(template, modal.hall) : openModal({ kind: 'preview', template })}
+            deleteDisabled={mutationDisabled} deleteAction={canEdit && onDeleteTemplate ? { label: `从团队删除地图模板 ${template.file.name}`,
+              onClick: () => openModal({ kind: 'delete-template', template, picker: modal }) } : undefined} />;
+        })}</div> : <p className="map-management-muted">这个展厅暂无地图模板。</p>}
+        {localError}
       </div>}
       {modal.kind === 'venue' && <form className="map-management-form" onSubmit={submitVenue}>
         <label>会场名称<input autoFocus required maxLength={200} value={venueInput.name} disabled={blocked} onChange={event => setVenueInput({ ...venueInput, name: event.currentTarget.value })} placeholder="例如 東京ビッグサイト" /></label>

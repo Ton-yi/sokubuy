@@ -165,6 +165,26 @@ export async function loadHallMapBackgrounds(client: SupabaseClient, scope: Clou
   return backgrounds.map(row => ({ ...row, previewUrl: urls.get(row.imagePath) }));
 }
 
+export async function deleteHallMapBackground(client: SupabaseClient, scope: CloudMapScope,
+  input: { hallId: string; imageHash: string; operationId: string }, signal: AbortSignal): Promise<void> {
+  const selectedScope = { ...scope };
+  const { hallId, imageHash, operationId } = input;
+  validateCloudMapScope(selectedScope);
+  if (selectedScope.eventId || !uuid.test(hallId) || !sha256Hex.test(imageHash) || !uuid.test(operationId)) {
+    throw new Error('请选择当前团队展厅的底图。');
+  }
+  const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
+  const { data, error } = await client.rpc('delete_hall_map_background', {
+    p_team_id: selectedScope.teamId, p_hall_id: hallId, p_image_hash: imageHash, p_operation_id: operationId,
+  }).setHeader('Authorization', bearer).abortSignal(signal);
+  await mapRequestBearer(client, selectedScope.userId, signal);
+  if (error?.code === '42501') throw new Error('当前账号无法删除此展厅的底图。');
+  if (error?.code === '23503') throw new Error('这张底图已不在当前展厅的底图库，请重新读取。');
+  if (error) throw new Error('底图删除尚未确认，可重试同一次操作。');
+  if (data?.teamId !== selectedScope.teamId.toLowerCase() || data.hallId !== hallId.toLowerCase() ||
+    data.imageHash !== imageHash || data.removed !== true) throw new Error('无法核对底图删除结果，请重新读取。');
+}
+
 async function digest(input: BufferSource) {
   if (!globalThis.crypto?.subtle) throw new Error('云端保存需要通过 HTTPS 打开 StallRun。');
   return new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', input));

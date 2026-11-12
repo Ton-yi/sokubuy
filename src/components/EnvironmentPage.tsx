@@ -68,7 +68,7 @@ function clearAuthReturn() {
 
 export default function EnvironmentPage({ client: providedClient, renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
-  workspaceLocation, onOpenWorkspace, onProfile }: {
+  workspaceLocation, onOpenWorkspace, teamMapsTeamId, onOpenTeamMaps, onProfile }: {
   client?: SupabaseClient;
   renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void;
   onEventField: (location: EventMapLocation) => void;
@@ -81,6 +81,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   onCloseTaskManagement: () => void;
   workspaceLocation?: WorkspaceSelection;
   onOpenWorkspace: (location: WorkspaceSelection) => void;
+  teamMapsTeamId?: string;
+  onOpenTeamMaps: (teamId: string) => void;
   onProfile: () => void;
 }) {
   const [authReturn] = useState(readAuthReturn);
@@ -554,7 +556,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   }
 
   const pendingAttempt = uncertainAttempt?.userId === user?.id ? uncertainAttempt : null;
-  const currentSelection = managementOnly ? selection : workspaceLocation;
+  const currentSelection = teamMapsTeamId ? { teamId: teamMapsTeamId, eventId: null } : managementOnly ? selection : workspaceLocation;
   const selectedTeam = teams.find(team => team.id === currentSelection?.teamId &&
     (managementOnly || currentSelection?.eventId || team.membershipKind !== 'event_guest'));
   const selectedEvent = events.find(activity => activity.id === currentSelection?.eventId && activity.team_id === selectedTeam?.id);
@@ -840,6 +842,25 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     </section>);
   }
 
+  if (teamMapsTeamId) {
+    return renderWorkspace(<div className="environment-page">
+      <nav className="environment-home-links environment-team-map-links" aria-label="团队地图管理导航">
+        <button type="button" className="text-button" disabled={busy}
+          onClick={() => onOpenWorkspace({ teamId: teamMapsTeamId, eventId: null })}>
+          <ArrowLeft size={16} aria-hidden />返回团队主页
+        </button>
+        {selectedTeam && <span>{selectedTeam.name}</span>}
+      </nav>
+      {loading ? <p className="environment-loading" role="status">正在确认团队权限…</p>
+        : readError ? <section className="panel">
+          <p className="environment-error" role="alert">{readError}</p>
+          <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button>
+        </section>
+        : selectedTeam && client && user && cloudConfig.status === 'configured' ? teamMaps()
+        : <p className="environment-error" role="alert">当前账号无法进入此团队的地图管理。</p>}
+    </div>);
+  }
+
   return renderWorkspace(<div className={`environment-page${managementOnly ? ' environment-page--management' : ''}`}>
     {mapWorkspace && !loading && !selectedTeam && <p className="environment-message" role="status">
       请选择一个团队后进入地图编辑器。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回地图与模板</button>
@@ -932,7 +953,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         </> : teamPage && client && selectedTeam ? <>
           <TeamDirectory key={`${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam}
             events={selectedEvents} disabled={busy && !directoryBusy} onRenamed={refreshWorkspace}
-            onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} onBusyChange={onDirectoryBusy} />
+            onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
+            onBusyChange={onDirectoryBusy} />
           {canCreateEvent && <section className="panel environment-new-activity">
             <button type="button" className="secondary" disabled={busy || Boolean(pendingEvent && pendingEvent.input.teamId !== selectedTeam.id)}
               aria-expanded={eventOpen || pendingEvent?.input.teamId === selectedTeam.id} onClick={() => setEventOpen(value => !value)}>
@@ -1009,7 +1031,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           {scopeRead?.key === scopeKey ? <><p role="alert">暂时无法核对活动日权限。</p>
             <button type="button" className="text-button" onClick={() => { setScopeRead(undefined); refreshDayScope(); }}>重新读取</button></>
             : <p role="status">正在读取活动日权限…</p>}
-        </div> : teamMaps()}
+        </div> : managementOnly && teamMaps()}
       {!managementOnly && selectedEvent && dayScope?.full && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
       {!managementOnly && selectedEvent && dayScope?.full && dayScope.days.length > 0 && canManageEvent &&
         <EventDayAccessManager key={`day-access:${user.id}:${selectedEvent.id}`} client={client} userId={user.id} teamId={selectedTeam.id}

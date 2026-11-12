@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
-import { groupAppliedActivityMapTemplates, loadAppliedActivityMapTemplates, updateAppliedActivityMapTemplates } from '../src/lib/activity-map-template-selection.ts';
+import { groupAppliedActivityMapTemplates, loadAppliedActivityMapTemplates, removeAppliedActivityMapTemplate, updateAppliedActivityMapTemplates } from '../src/lib/activity-map-template-selection.ts';
 import type { CloudMapDraft, CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, cancelMapTemplateApplication, decodeEventMapConfigurationRow, deleteTeamMapAsset, loadEventDays,
   loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveEventDays, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
@@ -132,6 +132,26 @@ test('applied template tabs group exact used revisions by template and prefer th
   assert.equal(groupAppliedActivityMapTemplates(cancelled, hall, firstDay)[0].template.revision, 6);
   const duplicateRows = fixture(() => ({ data: [rows[0], rows[0]], error: null }));
   await assert.rejects(loadAppliedActivityMapTemplates(duplicateRows.client, activityScope), /已套用模板暂时无法读取/);
+});
+
+test('activity template removal verifies the exact cleared date and hall revisions', async () => {
+  const expectedDrafts = [
+    { hallId: hall, eventDay: firstDay, draftId: draft, configurationRevision: 2 },
+    { hallId: hall, eventDay: laterDay, draftId: other, configurationRevision: 5 },
+  ];
+  const cleared = [{ ...configuration(false, firstDay), configuration_revision: 3 }, { ...configuration(false, laterDay), configuration_revision: 6 }];
+  const request = { templateId: template, operationId: operation, expectedDrafts };
+  const { client, calls } = fixture(() => ({ data: { templateId: template, configurations: cleared }, error: null }));
+  const result = await removeAppliedActivityMapTemplate(client, activityScope, request);
+  assert.deepEqual(result.configurations.map(row => [row.eventDay, row.configurationRevision]), [[firstDay, 3], [laterDay, 6]]);
+  assert.equal(calls[0].name, 'remove_applied_activity_map_template');
+  assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event, p_template_id: template,
+    p_operation_id: operation, p_expected_drafts: expectedDrafts });
+
+  const missing = fixture(() => ({ data: { templateId: template, configurations: [cleared[0]] }, error: null }));
+  await assert.rejects(removeAppliedActivityMapTemplate(missing.client, activityScope, request), /移除结果无法核对/);
+  const published = fixture(() => ({ data: null, error: { code: '23505' } }));
+  await assert.rejects(removeAppliedActivityMapTemplate(published.client, activityScope, request), /仍用于本活动的已发布地图/);
 });
 
 test('explicit archiving saves the exact shared template revision to the selected cloud hall', async () => {

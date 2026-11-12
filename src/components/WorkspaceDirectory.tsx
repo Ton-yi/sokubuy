@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowRight, CalendarDays, Check, ChevronRight, Pencil, RefreshCw, Users } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, ChevronRight, Map, Pencil, RefreshCw, Users } from 'lucide-react';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
 import { authorizedDirectoryActivity, loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
   teamDirectoryTab, type TeamActivityDirectory, type TeamActivityEntry, type TeamDirectoryTab } from '../lib/workspace-directory.ts';
@@ -63,9 +63,9 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, disabled = fa
   </div>;
 }
 
-export function TeamDirectory({ client, userId, team, events, onEvent, onRenamed, disabled = false, onBusyChange }: {
+export function TeamDirectory({ client, userId, team, events, onEvent, onOpenMaps, onRenamed, disabled = false, onBusyChange }: {
   client: SupabaseClient; userId: string; team: TeamRow; events: EventRow[];
-  onEvent: (teamId: string, eventId: string) => void; onRenamed: () => void;
+  onEvent: (teamId: string, eventId: string) => void; onOpenMaps: () => void; onRenamed: () => void;
   disabled?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
   const nameId = useId();
@@ -147,8 +147,11 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onRenamed
 
   return <section className="workspace-directory workspace-directory-section" aria-label="团队主页">
     <div className="workspace-directory-team-heading"><div><span className="workspace-directory-context">{teamRoleLabels[role]}</span><h1>{teamName}</h1></div>
-      {canRename && <button type="button" className="text-button" disabled={disabled || saving} aria-expanded={editing}
-        onClick={() => { setEditing(value => !value); setName(teamName); setSaveError(''); setNotice(''); }}><Pencil size={15} aria-hidden />修改名称</button>}
+      <div className="workspace-directory-team-actions">
+        {canRename && <button type="button" className="text-button" disabled={disabled || saving} aria-expanded={editing}
+          onClick={() => { setEditing(value => !value); setName(teamName); setSaveError(''); setNotice(''); }}><Pencil size={15} aria-hidden />修改名称</button>}
+        <button type="button" className="secondary" disabled={disabled || saving} onClick={onOpenMaps}><Map size={16} aria-hidden />团队地图管理</button>
+      </div>
     </div>
     {editing && <form className="workspace-directory-rename" onSubmit={saveName}>
       <label htmlFor={nameId}>团队名称<input id={nameId} value={name} maxLength={120} required disabled={disabled || saving || !canRename}
