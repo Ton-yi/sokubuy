@@ -50,7 +50,9 @@ export type RecordedResult = Exclude<ResultStatus, 'not_recorded'>;
 export type ExceptionFlag = 'partial_purchase' | 'over_purchase' | 'price_exceeds_limit';
 /** Foundation demo is one task per request. Multi-request booth task aggregation is a later adapter. */
 export interface PurchaseTask {
-  readonly id: string; readonly requestId: string; readonly assignedTo: string | null;
+  readonly id: string; readonly requestId: string;
+  /** Retained in saved exercises and v1 exports for compatibility. */
+  readonly assignedTo: string | null;
   readonly executionStatus: ExecutionStatus; readonly resultStatus: ResultStatus;
   readonly exceptionFlags: readonly ExceptionFlag[];
 }
@@ -90,7 +92,6 @@ export interface WorkbenchState {
 }
 export interface CommandBase { readonly opId: string; readonly expectedVersion: number }
 export type Command =
-  | (CommandBase & { readonly type: 'claim_task'; readonly taskId: string; readonly online: boolean })
   | (CommandBase & { readonly type: 'set_task_status'; readonly taskId: string; readonly status: Exclude<ExecutionStatus, 'done'> })
   | (CommandBase & { readonly type: 'record_purchase'; readonly taskId: string; readonly recordId: string;
       readonly quantity: number; readonly unitPriceJpy: number | null; readonly result: RecordedResult;

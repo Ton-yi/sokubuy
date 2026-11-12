@@ -190,6 +190,19 @@ try {
   await verify('verify-field-chat-hall-mentions.sql');
   await verify('verify-field-formal-settlement.sql');
 
+  stage = 'retire field task claiming';
+  const sharedTasks = await read('database/retire-field-task-claiming.sql');
+  const sharedTaskMigrations = names.filter(name => name.endsWith('_stallrun_retire_field_task_claiming.sql'));
+  assert.equal(sharedTaskMigrations.length, 1, 'Expected one migration retiring task claiming.');
+  assert.equal(await read('supabase/migrations/' + sharedTaskMigrations[0]), sharedTasks);
+  await db.exec(sharedTasks);
+  await verify('verify-retire-field-task-claiming.sql');
+  await verify('verify-field-task-assignment.sql');
+  await verify('verify-field-task-comments.sql');
+  await verify('verify-field-task-activity-log.sql');
+  await verify('verify-field-formal-settlement.sql');
+  await verify('verify-field-formal-settlement-transfer.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members']) {

@@ -111,7 +111,7 @@ function inspectImport(state: WorkbenchState, input: string) {
     const unit = matchBoothLabel(state.map, raw.boothCode);
     if (!unit) return { ...row, status: 'unmatched', message: '当前地图没有匹配的摊位，请核对展厅、编号及 a／b 后缀。' };
     pending.push({ source: raw, boothCode: unit.code });
-    return { ...row, normalizedBoothCode: unit.code, status: 'ready', message: '将新增一条需求和一项待领取任务。' };
+    return { ...row, normalizedBoothCode: unit.code, status: 'ready', message: '将新增一条需求和一项待办任务。' };
   });
   const blocked = rows.some(row => row.status !== 'ready' && row.status !== 'unchanged');
   const frozen = state.settlements.some(s => s.status === 'finalized');

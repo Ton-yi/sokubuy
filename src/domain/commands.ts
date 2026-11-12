@@ -6,9 +6,6 @@ function taskById(state: WorkbenchState, taskId: string): PurchaseTask {
   const task = state.tasks.find(item => item.id === taskId);
   assertDomain(task, 'TASK_NOT_FOUND', '找不到指定任务。'); return task;
 }
-function canWork(task: PurchaseTask, actor: Actor): void {
-  assertDomain(actor.role === 'leader' || task.assignedTo === actor.id, 'FORBIDDEN', '只能操作自己领取的任务。');
-}
 function leaderOnly(actor: Actor): void { assertDomain(actor.role === 'leader', 'FORBIDDEN', '只有领队可以创建或确认结算。'); }
 function latestRecordIds(state: WorkbenchState): string[] { return latestRecords(state.records).map(record => record.id).sort(); }
 function ensureNotFinalized(state: WorkbenchState, requestId: string): void {
@@ -28,24 +25,18 @@ export function applyCommand(state: WorkbenchState, command: Command, actor: Act
   assertDomain(command.expectedVersion === state.revision, 'VERSION_CONFLICT', '数据版本已变化，请刷新后重新确认操作。');
   const revision = integer(state.revision + 1, '状态版本');
   let next: WorkbenchState = state;
-  if (command.type === 'claim_task') {
+  if (command.type === 'set_task_status') {
     const task = taskById(state, command.taskId);
-    assertDomain(command.online === true, 'ONLINE_REQUIRED', '领取任务需要在线确认，离线时不能新领取任务。');
-    assertDomain(task.executionStatus !== 'done', 'TASK_COMPLETED', '已结束的任务不能领取。');
-    assertDomain(task.assignedTo === null || task.assignedTo === actor.id, 'ALREADY_CLAIMED', '任务已经由其他成员领取。');
-    next = { ...state, tasks: state.tasks.map(item => item.id === task.id ? { ...item, assignedTo: actor.id } : item) };
-  } else if (command.type === 'set_task_status') {
-    const task = taskById(state, command.taskId); canWork(task, actor);
     assertDomain(['assigned', 'en_route', 'queuing', 'buying'].includes(command.status), 'INVALID_TASK_STATUS', '执行状态无效；结束状态由购买记录产生。');
     assertDomain(task.executionStatus !== 'done', 'TASK_COMPLETED', '已结束任务只能通过购买记录进行有历史的更正。');
     next = { ...state, tasks: state.tasks.map(item => item.id === task.id ? { ...item, executionStatus: command.status } : item) };
   } else if (command.type === 'record_purchase') {
-    const task = taskById(state, command.taskId); canWork(task, actor); ensureNotFinalized(state, task.requestId);
+    const task = taskById(state, command.taskId); ensureNotFinalized(state, task.requestId);
     assertDomain(!state.records.some(item => item.id === command.recordId), 'DUPLICATE_RECORD', '购买记录 ID 已存在。');
     const request = state.requests.find(item => item.id === task.requestId);
     assertDomain(request && request.eventId === state.eventId && request.eventMapId === state.map.id && request.hallId === state.map.hallId, 'REQUEST_SCOPE_MISMATCH', '购买需求不属于当前活动地图。');
     const record = createPurchaseRecord(request, { id: command.recordId, taskId: task.id, quantity: command.quantity, unitPriceJpy: command.unitPriceJpy, result: command.result, reason: command.reason, note: command.note, recordedBy: actor.id, recordedAt: command.occurredAt, revision });
-    next = { ...state, records: [...state.records, record], tasks: state.tasks.map(item => item.id === task.id ? { ...item, assignedTo: item.assignedTo ?? actor.id, executionStatus: 'done', resultStatus: record.result, exceptionFlags: record.exceptionFlags } : item) };
+    next = { ...state, records: [...state.records, record], tasks: state.tasks.map(item => item.id === task.id ? { ...item, executionStatus: 'done', resultStatus: record.result, exceptionFlags: record.exceptionFlags } : item) };
   } else if (command.type === 'create_settlement') {
     leaderOnly(actor); nonempty(command.settlementId, '结算 ID'); timestamp(command.occurredAt);
     assertDomain(!state.settlements.some(item => item.status === 'finalized'), 'SETTLEMENT_FROZEN', '本活动已有最终结算；更正须走未来独立调整流程。');

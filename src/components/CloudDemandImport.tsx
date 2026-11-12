@@ -29,7 +29,7 @@ type Review = { result: CloudDemandPreview; overrides: Overrides };
 type ReadState = { rows: CloudDemandTask[]; error?: string };
 
 const statuses = { ready: '可导入', duplicate: '已导入', unmatched: '未匹配', ambiguous: '待确认', conflict: '内容冲突' };
-const taskStatuses = { assigned: '已分配', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已记录' };
+const taskStatuses = { assigned: '待处理', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已记录' };
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 const locationSort = new Intl.Collator('ja-JP', { numeric: true });
 const budget = (amount: number | null) => amount === null ? '未设上限' : yen.format(amount);
@@ -166,7 +166,7 @@ export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }
           const boothURL = httpsLink(row.boothURL);
           const hasDetails = Boolean(row.note || row.boothCustomerNote || row.requestImage?.length || row.boothImage?.length || boothURL);
           return <li key={row.taskId} className="cloud-demand-row">
-            <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{row.assignedTo ? taskStatuses[row.executionStatus] : '待领取'}</small></div>
+            <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{taskStatuses[row.executionStatus]}</small></div>
             <strong>{row.itemName}</strong>
             <p>{row.quantityRequested} {row.unitLabel} · 单位预算 {budget(row.maxUnitPriceMinor)}</p>
             {hasDetails && <details className="cloud-demand-details">

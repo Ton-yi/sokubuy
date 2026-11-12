@@ -6,7 +6,6 @@ type ProvisionalResult = 'partial' | 'unavailable' | null;
 type TaskVersion = { taskId: string; version: string };
 
 export type FieldTaskState = TaskVersion & {
-  assignedTo: string | null;
   assigneeIds?: string[];
   settlementFrozen?: boolean;
   settlementLocationLocked?: boolean;

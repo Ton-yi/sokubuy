@@ -73,7 +73,7 @@ function FixtureImport({ openFixture }: { openFixture: () => void }) {
       <span className="import-kicker">V2 / 内置测试</span>
       <h2 id="fixture-import-title">東京ビッグサイト · 测试清单</h2>
       <p>東１２３、東４５６ · {description}</p>
-      <p>在本机演练同一摊位的多位客户需求。导入、领取和购买记录都保存在当前浏览器。</p>
+      <p>在本机演练同一摊位的多位客户需求。导入和购买记录都保存在当前浏览器。</p>
     </div>
     <div className="fixture-import-actions">
       <button type="button" className="secondary" disabled={Boolean(action)} onClick={openFixture}>载入本机图片演练包 <ArrowRight size={15} aria-hidden="true" /></button>
@@ -84,7 +84,7 @@ function FixtureImport({ openFixture }: { openFixture: () => void }) {
       </>}
     </div>
     <div id="fixture-reset-confirm" className="fixture-import-confirm import-alert" role="group" aria-label="确认重置测试演练" hidden={!confirmReset}>
-      <p>将清除此测试清单的领取进度和购买记录，并恢复内置需求。</p>
+      <p>将清除此测试清单的购买记录，并恢复内置需求。</p>
       <div className="fixture-import-actions">
         <button type="button" className="secondary" onClick={() => void run('reset')}>确认重置</button>
         <button type="button" className="text-button" onClick={() => { setConfirmReset(false); resetButton.current?.focus(); }}>取消</button>
@@ -188,7 +188,7 @@ export default function ImportLab({ openTasks, openFixture }: { openTasks: (ref?
     <header className="page-heading">
       <span className="eyebrow"><span className="status-dot" /> LOCAL IMPORT · 本机演练</span>
       <h1>需求导入</h1>
-      <p>把购买清单中的每一行匹配到活动摊位。确认后，每条新需求会成为一项可领取的本机任务。</p>
+      <p>把购买清单中的每一行匹配到活动摊位。确认后，可直接为每项需求记录购买结果。</p>
       <a className="text-button" href="#environment">前往活动工作区导入云端清单 <ArrowRight size={14} aria-hidden="true" /></a>
     </header>
 
@@ -239,8 +239,8 @@ export default function ImportLab({ openTasks, openFixture }: { openTasks: (ref?
         {saved ? <div className="import-complete" role="status">
           <CheckCircle2 size={27} aria-hidden="true" />
           <h3>已保存到本机</h3>
-          <p>新增 {saved.added} 项待领取任务{saved.skipped > 0 ? '，跳过 ' + saved.skipped + ' 项已导入需求' : ''}。</p>
-          <button type="button" className="primary" onClick={() => openTasks(saved.firstRef)}>前往规则演练领取 <ArrowRight size={15} /></button>
+          <p>新增 {saved.added} 项任务{saved.skipped > 0 ? '，跳过 ' + saved.skipped + ' 项已导入需求' : ''}。</p>
+          <button type="button" className="primary" onClick={() => openTasks(saved.firstRef)}>打开已导入任务 <ArrowRight size={15} /></button>
         </div> : preview ? <>
           <p className="import-counts" role="status">共 {preview.rows.length} 行 · 待导入 {preview.readyCount} · 已导入 {skipped} · 待处理 {issues}</p>
           <ol className="import-rows" aria-label="逐行预览">

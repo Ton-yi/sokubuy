@@ -214,19 +214,18 @@ test('differences distinguish unrecorded quantities, unknown budgets, and safe b
 });
 
 test('execution status does not pretend that a purchase result has been recorded', () => {
-  let state = createDemoState();
-  state = run(state, { type: 'claim_task', taskId: 'task-1', online: true }, DEMO_ACTORS.runner);
-  state = run(state, { type: 'set_task_status', taskId: 'task-1', status: 'queuing' }, DEMO_ACTORS.runner);
+  const state = run(createDemoState(), { type: 'set_task_status', taskId: 'task-1', status: 'queuing' }, DEMO_ACTORS.runner);
   assert.equal(state.tasks[0].executionStatus, 'queuing');
   assert.equal(state.tasks[0].resultStatus, 'not_recorded');
+  assert.equal(state.tasks[0].assignedTo, null);
   assert.equal(state.records.length, 0);
 });
 
 test('same operation is applied exactly once and a changed payload cannot reuse its ID', () => {
   const initial = createDemoState();
-  const command: Command = { type: 'claim_task', taskId: 'task-1', online: true, opId: 'one-op', expectedVersion: 0 };
+  const command: Command = { type: 'set_task_status', taskId: 'task-1', status: 'queuing', opId: 'one-op', expectedVersion: 0 };
   const first = applyCommand(initial, command, DEMO_ACTORS.runner);
-  const second = applyCommand(first.state, { expectedVersion: 0, online: true, taskId: 'task-1', opId: 'one-op', type: 'claim_task' }, DEMO_ACTORS.runner);
+  const second = applyCommand(first.state, { expectedVersion: 0, status: 'queuing', taskId: 'task-1', opId: 'one-op', type: 'set_task_status' }, DEMO_ACTORS.runner);
   assert.equal(second.duplicate, true);
   assert.equal(second.state, first.state);
   assert.equal(second.state.revision, 1);
@@ -248,16 +247,29 @@ test('purchase command retry appends no extra record even after another operatio
   assert.throws(() => applyCommand(updated, { ...command, quantity: 1, result: 'partial', reason: 'retry changed' }, DEMO_ACTORS.leader), expectCode('OP_ID_REUSED'));
 });
 
-test('stale revisions, offline claims, other event actors, and unowned tasks are rejected', () => {
+test('shared local purchases still reject stale revisions, other event actors and unauthorized settlement', () => {
   const initial = createDemoState();
-  assert.throws(() => run(initial, { type: 'claim_task', taskId: 'task-1', online: false }, DEMO_ACTORS.runner), expectCode('ONLINE_REQUIRED'));
-  assert.throws(() => run(initial, { type: 'claim_task', taskId: 'task-1', online: true }, { ...DEMO_ACTORS.runner, eventId: 'other-event' }), expectCode('FORBIDDEN'));
-  assert.throws(() => run(initial, { type: 'set_task_status', taskId: 'task-1', status: 'buying' }, DEMO_ACTORS.runner), expectCode('FORBIDDEN'));
-  const state = run(initial, { type: 'claim_task', taskId: 'task-1', online: true }, DEMO_ACTORS.runner);
-  assert.throws(() => applyCommand(state, { type: 'claim_task', taskId: 'task-2', online: true, opId: 'old', expectedVersion: 0 }, DEMO_ACTORS.otherRunner), expectCode('VERSION_CONFLICT'));
-  assert.throws(() => run(state, { type: 'claim_task', taskId: 'task-1', online: true }, DEMO_ACTORS.otherRunner), expectCode('ALREADY_CLAIMED'));
-  assert.throws(() => run(state, { type: 'record_purchase', taskId: 'task-1', recordId: 'bad', quantity: 2, unitPriceJpy: 1500, result: 'purchased', occurredAt: NOW }, DEMO_ACTORS.otherRunner), expectCode('FORBIDDEN'));
+  const purchase = { type: 'record_purchase', taskId: 'task-1', recordId: 'shared-receipt', quantity: 2,
+    unitPriceJpy: 1500, result: 'purchased', occurredAt: NOW } as const;
+  assert.throws(() => run(initial, purchase, { ...DEMO_ACTORS.runner, eventId: 'other-event' }), expectCode('FORBIDDEN'));
+  const state = run(initial, purchase, DEMO_ACTORS.runner);
+  assert.equal(state.tasks[0].assignedTo, null);
+  assert.equal(state.records[0].recordedBy, DEMO_ACTORS.runner.id);
+  assert.throws(() => applyCommand(state, { ...purchase, taskId: 'task-2', opId: 'old', expectedVersion: 0 }, DEMO_ACTORS.otherRunner), expectCode('VERSION_CONFLICT'));
   assert.throws(() => run(state, { type: 'create_settlement', settlementId: 'bad', occurredAt: NOW }, DEMO_ACTORS.runner), expectCode('FORBIDDEN'));
+});
+
+test('saved exercises with a legacy task owner accept purchases and corrections by another runner', () => {
+  const demo = createDemoState();
+  const oldTask = { ...demo.tasks[0], assignedTo: DEMO_ACTORS.runner.id };
+  const saved = { ...demo, tasks: [oldTask, ...demo.tasks.slice(1)] };
+  const purchase = { type: 'record_purchase', taskId: oldTask.id, quantity: 2, unitPriceJpy: 1500, result: 'purchased', occurredAt: NOW } as const;
+  const bought = run(saved, { ...purchase, recordId: 'old-owner' }, DEMO_ACTORS.runner);
+  const corrected = run(bought, { ...purchase, recordId: 'new-recorder', unitPriceJpy: 1400 }, DEMO_ACTORS.otherRunner);
+  assert.equal(corrected.tasks[0].assignedTo, DEMO_ACTORS.runner.id);
+  assert.deepEqual(corrected.records.map(record => [record.recordedBy, record.totalJpy]), [
+    [DEMO_ACTORS.runner.id, 3000], [DEMO_ACTORS.otherRunner.id, 2800],
+  ]);
 });
 
 test('settlement snapshots copy all three layers and are finalized immutably', () => {

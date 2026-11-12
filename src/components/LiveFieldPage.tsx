@@ -266,8 +266,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         if (currentRows.length !== currentStates.size || !currentRows.every(row => {
           const state = currentStates.get(row.taskId);
           return state && (!row.taskVersion || row.taskVersion === state.version)
-            && row.executionStatus === state.executionStatus && row.resultStatus === state.resultStatus
-            && (state.assigneeIds !== undefined || row.assignedTo === state.assignedTo);
+            && row.executionStatus === state.executionStatus && row.resultStatus === state.resultStatus;
         })) continue;
         setData(previous => previous && BigInt(previous.snapshot.revision) > BigInt(snapshot.revision) ? previous : { rows: currentRows, snapshot });
         setReadError('');
@@ -680,7 +679,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const shown = (inDeferred ? rows : dayRows).filter(row => {
     const state = states.get(row.taskId);
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
-    if (!inDeferred && assignedToMe && !(state?.assigneeIds?.includes(userId) ?? state?.assignedTo === userId)) return false;
+    if (!inDeferred && assignedToMe && !state?.assigneeIds?.includes(userId)) return false;
     return matchesFieldTask(row, state, searchTerms, taskPurchaseFilter, commentSearch.matches.get(row.taskId));
   });
   const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || taskPurchaseFilter === 'all'

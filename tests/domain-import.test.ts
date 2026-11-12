@@ -138,35 +138,33 @@ test('reusing a source reference with changed content never overwrites original 
   assert.deepEqual(state, before);
 });
 
-test('committing a stale preview after a task claim requires a new preview', () => {
+test('committing a stale preview after updating a task requires a new preview', () => {
   const state = createDemoState();
   const input = file(state, [example]);
   assert.equal(previewDemoImport(state, input).canCommit, true);
-  const claimed = applyCommand(state, {
-    type: 'claim_task', opId: 'claim-between-preview-and-commit', expectedVersion: state.revision,
-    online: true, taskId: state.tasks[0].id,
+  const updated = applyCommand(state, {
+    type: 'set_task_status', opId: 'update-between-preview-and-commit', expectedVersion: state.revision,
+    status: 'queuing', taskId: state.tasks[0].id,
   }, DEMO_ACTORS.runner).state;
-  assert.throws(() => commitDemoImport(claimed, input, state.revision, NOW), { code: 'VERSION_CONFLICT' });
-  assert.equal(previewDemoImport(claimed, input).canCommit, true);
-  const next = commitDemoImport(claimed, input, claimed.revision, NOW);
-  assert.equal(next.tasks[0].assignedTo, DEMO_ACTORS.runner.id);
-  assert.throws(() => commitDemoImport(next, input, claimed.revision, NOW), { code: 'VERSION_CONFLICT' });
+  assert.throws(() => commitDemoImport(updated, input, state.revision, NOW), { code: 'VERSION_CONFLICT' });
+  assert.equal(previewDemoImport(updated, input).canCommit, true);
+  const next = commitDemoImport(updated, input, updated.revision, NOW);
+  assert.equal(next.tasks[0].executionStatus, 'queuing');
+  assert.throws(() => commitDemoImport(next, input, updated.revision, NOW), { code: 'VERSION_CONFLICT' });
 });
 
-test('a local runner can claim an imported request, record a partial purchase and preserve its original values', () => {
+test('a local runner can directly record a partial purchase for an imported request and preserve its original values', () => {
   const initial = createDemoState();
   const state = commitDemoImport(initial, file(initial, [example]), initial.revision, NOW);
   const request = state.requests.find(item => item.itemName === example.itemName)!;
   const task = state.tasks.find(item => item.requestId === request.id)!;
-  const claimed = applyCommand(state, {
-    type: 'claim_task', opId: 'claim-import', expectedVersion: state.revision, online: true, taskId: task.id,
-  }, DEMO_ACTORS.runner).state;
-  const bought = applyCommand(claimed, {
-    type: 'record_purchase', opId: 'buy-import', expectedVersion: claimed.revision, taskId: task.id,
+  const bought = applyCommand(state, {
+    type: 'record_purchase', opId: 'buy-import', expectedVersion: state.revision, taskId: task.id,
     recordId: 'receipt-import', quantity: 1, unitPriceJpy: 1400, result: 'partial', reason: '限购一册', occurredAt: NOW,
   }, DEMO_ACTORS.runner).state;
   assert.deepEqual(bought.requests.find(item => item.id === request.id), request);
   assert.equal(bought.records[0].requestId, request.id);
+  assert.equal(bought.records[0].recordedBy, DEMO_ACTORS.runner.id);
   assert.equal(bought.records[0].totalJpy, 1400);
   assert.equal(bought.tasks.find(item => item.id === task.id)?.resultStatus, 'partial');
   assert.equal(previewDemoImport(bought, file(bought, [example])).rows[0].status, 'unchanged');

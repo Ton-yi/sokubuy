@@ -36,7 +36,7 @@ const navigation = [
 const models = [
   { name: '场地与地图', code: 'MAP', icon: MapPin, description: '把可编辑的地图与每次活动的固定版本分开。', entities: ['Venue / Hall', 'MapTemplate / TemplateVersion', 'EventMap / EventBooth'], rule: '模板发布后不可原地修改。活动保存已选版本的独立快照；摊位格子与 a / b 购买单元分别建模。', detail: '同一个编号在不同展厅可以重复。匹配时必须同时带上活动地图和展厅上下文。' },
   { name: '需求与执行', code: 'PURCHASE', icon: Layers3, description: '保留客户要什么，以及现场实际买到了什么。', entities: ['SourceRequest', 'BoothTask', 'PurchaseRecord'], rule: '原始需求保持不变；实际数量、价格、缺货与异常原因记入新的现场记录。', detail: '前往、排队、购买中是执行状态；买到、部分买到、无货是结果。两条状态轴独立。' },
-  { name: '协作与同步', code: 'SYNC', icon: GitBranch, description: '每一次操作都有身份、版本和唯一编号。', entities: ['TeamMember / EventMember', 'OperationReceipt', 'EventChange'], rule: '任务领取必须由服务端原子确认。断网可以保留记录，无法保证临时抢领成功。', detail: '浏览器待发送队列与服务端幂等回执相配合。实时消息用来提示更新，重连后依然要拉取增量。' },
+  { name: '协作与同步', code: 'SYNC', icon: GitBranch, description: '每一次操作都有身份、版本和唯一编号。', entities: ['TeamMember / EventMember', 'OperationReceipt', 'EventChange'], rule: '当天成员可直接记录购买，提交时核对任务版本。断网时可保留购买草稿。', detail: '浏览器待发送队列与服务端幂等回执相配合。实时消息用来提示更新，重连后依然要拉取增量。' },
   { name: '结算与交接', code: 'SETTLEMENT', icon: ShieldCheck, description: '最终结果可追溯、可重复导出。', entities: ['SettlementVersion', 'SettlementLine', 'Versioned export contract'], rule: '结算确认会冻结当时的购买结果。后续更正须另建版本；本轮演练会冻结后续写入。', detail: '其他主系统尚未提供，先保留通用导入与导出契约。具体字段映射之后由适配器处理。' },
 ];
 
@@ -44,7 +44,7 @@ const stages = [
   { n: '01', title: '基础与独立测试库', tag: '已建立', done: true, text: '领域演练、18 张业务表、行级权限与团队引导已部署；邮箱回调配置已核验。', items: ['日本摊位编号与地图快照', '本机导入及原需求差异对照', '东京 staging 与受控创建事务'] },
   { n: '02', title: '团队与活动工作区', tag: 'M1 · 协作已接入', done: false, text: '团队可创建活动、邀请成员并管理活动角色，真实账号协作待试用。', items: ['团队与活动选择、已有团队新增活动', '成员名册、邀请加入、角色与撤销', '两个账号的隔离与恢复验收'] },
   { n: '03', title: '地图与云端需求', tag: 'M2 · 云端共享待办', done: false, text: '在活动工作区预览 v2 清单，确认摊位后保存到云端。同场活动的成员可查看共享待办。', items: ['两个展厅的同号摊位核对', '云端预览、重复检查与确认导入', '活动成员读取同一份待办'] },
-  { n: '04', title: '在线购买协作', tag: 'M3 · 现场已接入', done: false, text: '手机领取、记录购买与更正，核对负责人和实际差异。双设备与弱网同步待验收。', items: ['原子领取与批量冲突处理', '数量和价格差异允许保存', '操作回执、重试与一致快照'] },
+  { n: '04', title: '在线购买协作', tag: 'M3 · 现场已接入', done: false, text: '手机记录购买与更正，可核对指派人员、实际购买人及差异。双设备与弱网同步待验收。', items: ['多人指派与进展通知', '数量和价格差异允许保存', '操作回执、重试与一致快照'] },
   { n: '05', title: '弱网与 PWA', tag: 'M4 · 安装已接入', done: false, text: '手机可从主屏幕独立启动。弱网同步按活动数据接入进度继续验证。', items: ['主屏幕安装与独立窗口', '草稿与待发送操作原子保存', '重连、账号分区缓存与真机弱网'] },
   { n: '06', title: '结算与小规模试用', tag: 'M5 · 基础结算已接入', done: false, text: '可复核原需求与实际结果，确认后冻结结算。后续细化客户明细、结算后更正及导出。', items: ['按活动版本核对与冻结', '客户明细、结算后更正与导出', '两台手机完成一场脱敏演练'] },
 ];

@@ -11,7 +11,7 @@ const request: CloudDemandTask = {
   eventBoothId: booth.id, boothCode: booth.code, venueName: '東京ビッグサイト', hallName: '東１２３',
   customerRef: 'customer-1', customerName: '客户', itemName: '画集', quantityRequested: 2, unitLabel: '本',
   maxUnitPriceMinor: 1000, priority: 'normal', requestImage: [], note: '购买需求备注', boothCustomerNote: '摊位备注',
-  boothImage: [], boothURL: null, assignedTo: null, executionStatus: 'assigned', resultStatus: 'not_recorded',
+  boothImage: [], boothURL: null, executionStatus: 'assigned', resultStatus: 'not_recorded',
 };
 
 test('shared map demand counts require both the current published map and its exact booth identity', () => {

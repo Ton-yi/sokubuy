@@ -102,7 +102,6 @@ test('published diagonal booth clicks attach separate idempotent rehearsal reque
     [['A-01a', map.id, map.hallId, map.eventId], ['A-01b', map.id, map.hallId, map.eventId]]);
   const taskId = state.tasks[0].id;
   const actor = { ...DEMO_ACTORS.runner, eventId: map.eventId };
-  state = applyCommand(state, { type: 'claim_task', taskId, online: true, opId: 'claim', expectedVersion: state.revision }, actor).state;
   state = applyCommand(state, { type: 'record_purchase', taskId, recordId: 'purchase', quantity: 1, unitPriceJpy: 1800,
     result: 'partial', opId: 'buy', expectedVersion: state.revision, occurredAt: NOW }, actor).state;
   assert.deepEqual(buildFieldBooths(state, 'all', '').map(({ code, recorded }) => [code, recorded]), [['A-01a', 1], ['A-01b', 0]]);

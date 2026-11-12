@@ -59,7 +59,6 @@ export type CloudDemandTask = CloudDemandMatch & {
   boothCustomerNote: string | null;
   boothImage: CloudDemandImage[];
   boothURL: string | null;
-  assignedTo: string | null;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
 };

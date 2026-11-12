@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowRight, Check, Download, FlaskConical, LockKeyhole, MapPin, RotateCcw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Download, FlaskConical, MapPin, RotateCcw, ShieldCheck } from 'lucide-react';
 import { applyCommand, buildBoothCode, comparePurchaseDifferences, createExportEnvelope, derivePurchaseResult, DomainError, latestRecords, type Actor, type Command, type PurchaseRequest, type PurchaseRecord, type WorkbenchState } from '../domain/index.ts';
 import { DEMO_ACTORS } from '../data/demo.ts';
 import { commitDemo, loadDemo, resetDemo } from '../lib/demo-store.ts';
@@ -79,7 +79,20 @@ export default function RuleLab({ selectedRef }: { selectedRef?: string }){
     if (!window.confirm('重置会清除这个浏览器内的导入需求、购买记录和结算，恢复为三条初始示例。确定重置吗？')) return;
     setBusy(true);try{const next=await resetDemo();setState(next);setTaskId('task-1');populateForm(next,'task-1');setMessage('已重置为三条示例需求。');setError('')}catch{setError('本机存储无法写入。')}finally{setBusy(false)}}
   function exportDemo(){if(!state)return;const blob=new Blob([JSON.stringify(createExportEnvelope(state,new Date().toISOString()),null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='stallrun-foundation-demo.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
-  function probeConflict(){if(!state)return;try{applyCommand(state,{type:'claim_task',taskId,online:true,opId:operationId(),expectedVersion:state.revision-1},DEMO_ACTORS.runner);setError('未能触发预期冲突。')}catch(e){setMessage('旧版本操作已被拒绝：'+(e instanceof DomainError?e.code:'错误'));setError('')}}
+  function probeConflict() {
+    if (!state || state.revision === 0) return;
+    setMessage('');
+    setError('');
+    try {
+      applyCommand(state, {
+        type: 'set_task_status', taskId, status: 'en_route', opId: operationId(), expectedVersion: state.revision - 1,
+      }, DEMO_ACTORS.runner);
+      setError('未能触发预期冲突。');
+    } catch (cause) {
+      if (cause instanceof DomainError && cause.code === 'VERSION_CONFLICT') setMessage('旧版本操作已被拒绝 · VERSION_CONFLICT');
+      else setError(cause instanceof Error ? cause.message : '无法验证版本冲突。');
+    }
+  }
   const task=state?.tasks.find(t=>t.id===taskId);const request=state?.requests.find(r=>r.id===task?.requestId);const settlement=state?.settlements.find(s => s.status === 'finalized') ?? state?.settlements.at(-1);
   const frozen = settlement?.status === 'finalized';
   const records = state ? latestRecords(state.records) : [];
@@ -98,9 +111,9 @@ export default function RuleLab({ selectedRef }: { selectedRef?: string }){
     setZeroResult(outcome);
     setQuantity('0');
   }
-  return <><div className="page-heading lab-heading"><div><span className="eyebrow">DOMAIN LAB</span><h1>让规则实际跑一次。</h1><p>本机示例演练 · 数据保存在此浏览器，尚未连接云端。</p></div><button className="secondary" onClick={reset} disabled={busy}><RotateCcw size={15}/> 重置演练</button></div><section className="panel numbering-panel"><div><span className="eyebrow">01 / MAP</span><h2>日本摊位编号</h2><p>保留大小写与平／片假名差异，按规则补零。</p></div><div className="numbering-inputs"><label>前缀<input value={prefix} onChange={e=>setPrefix(e.target.value)} maxLength={8}/></label><label>号码<input type="number" min="1" max="99999" value={number} onChange={e=>setNumber(e.target.value)}/></label><label>拼接方式<select value={format} onChange={e=>setFormat(e.target.value as typeof format)}><option value="hyphenated">前缀-号码后缀</option><option value="compact">前缀号码后缀</option></select></label><div className="code-preview"><small>生成的单元 a</small><strong>{boothCode}</strong></div></div></section><div className="section-head"><div><span className="eyebrow">02 / PURCHASE</span><h2>需求 → 领取 → 现场记录</h2></div><span className="pill">修订 {state?.revision??0}</span></div>{!state?<div className="panel">{error||'正在打开本机演练数据…'}</div>:<><div className="purchase-lab"><div className={'task-list'+(state.requests.length>3?' with-imports':'')}>{state.requests.map(r=>{const t=state.tasks.find(x=>x.requestId===r.id)!;return <button className={'task-card '+(t.id===taskId?'selected':'')} key={r.id} disabled={busy} onClick={()=>{setTaskId(t.id);populateForm(state,t.id)}}><div><span className="booth-label"><MapPin size={13}/>{r.boothCode}</span><small>{labels[t.resultStatus]}</small></div><h3>{r.itemName}</h3>{r.importSource&&<p className="source-ref">需求编号 {r.importSource.ref}</p>}<p>需求 {r.quantityRequested} 件 · 单价上限 {r.maxUnitPriceJpy===null?'未设置':fmt(r.maxUnitPriceJpy)}</p><span className="task-owner">{t.assignedTo?'已由示例跑摊人领取':'待领取'}<ArrowRight size={14}/></span></button>})}</div><section className="panel purchase-form"><div className="form-title"><span className="eyebrow">{request?.boothCode}</span><h2>{request?.itemName}</h2>{request?.importSource&&<span className="source-ref">需求编号 {request.importSource.ref}</span>}</div><p className="form-note">{request?.note}</p>{!task?.assignedTo?<div className="claim-box"><LockKeyhole size={22}/><h3>先确定任务归属</h3><p>此按钮在本机演练领取规则。真实多人使用时，需要服务端确认。</p><button className="primary" disabled={busy||frozen} onClick={()=>run({type:'claim_task',taskId,online:true})}>领取示例任务 <ArrowRight size={15}/></button></div>:<form onSubmit={event => {
+  return <><div className="page-heading lab-heading"><div><span className="eyebrow">DOMAIN LAB</span><h1>让规则实际跑一次。</h1><p>本机示例演练 · 数据保存在此浏览器，尚未连接云端。</p></div><button className="secondary" onClick={reset} disabled={busy}><RotateCcw size={15}/> 重置演练</button></div><section className="panel numbering-panel"><div><span className="eyebrow">01 / MAP</span><h2>日本摊位编号</h2><p>保留大小写与平／片假名差异，按规则补零。</p></div><div className="numbering-inputs"><label>前缀<input value={prefix} onChange={e=>setPrefix(e.target.value)} maxLength={8}/></label><label>号码<input type="number" min="1" max="99999" value={number} onChange={e=>setNumber(e.target.value)}/></label><label>拼接方式<select value={format} onChange={e=>setFormat(e.target.value as typeof format)}><option value="hyphenated">前缀-号码后缀</option><option value="compact">前缀号码后缀</option></select></label><div className="code-preview"><small>生成的单元 a</small><strong>{boothCode}</strong></div></div></section><div className="section-head"><div><span className="eyebrow">02 / PURCHASE</span><h2>需求 → 现场记录</h2></div><span className="pill">修订 {state?.revision??0}</span></div>{!state?<div className="panel">{error||'正在打开本机演练数据…'}</div>:<><div className="purchase-lab"><div className={'task-list'+(state.requests.length>3?' with-imports':'')}>{state.requests.map(r=>{const t=state.tasks.find(x=>x.requestId===r.id)!;return <button className={'task-card '+(t.id===taskId?'selected':'')} key={r.id} disabled={busy} onClick={()=>{setTaskId(t.id);populateForm(state,t.id)}}><div><span className="booth-label"><MapPin size={13}/>{r.boothCode}</span><small>{labels[t.resultStatus]}</small></div><h3>{r.itemName}</h3>{r.importSource&&<p className="source-ref">需求编号 {r.importSource.ref}</p>}<p>需求 {r.quantityRequested} 件 · 单价上限 {r.maxUnitPriceJpy===null?'未设置':fmt(r.maxUnitPriceJpy)}</p></button>})}</div><section className="panel purchase-form"><div className="form-title"><span className="eyebrow">{request?.boothCode}</span><h2>{request?.itemName}</h2>{request?.importSource&&<span className="source-ref">需求编号 {request.importSource.ref}</span>}</div><p className="form-note">{request?.note}</p>{task && request && <form onSubmit={event => {
             event.preventDefault();
-            if (!request) return;
+            if (busy || frozen) return;
             try {
               const value = parseFieldPurchase({ quantity, price, reason, zeroResult }, request.quantityRequested);
               void run({ type: 'record_purchase', taskId, recordId: operationId(), ...value, reason, occurredAt: new Date().toISOString() });
