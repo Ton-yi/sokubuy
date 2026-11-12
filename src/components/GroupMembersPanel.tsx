@@ -112,7 +112,7 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
         aria-pressed={multiSelect} disabled={disabled} onClick={() => setMultiSelect(previous => !previous)}><ListChecks size={16} aria-hidden="true" /></button>
     </div>
     <div className="group-members-selection-actions">
-      {multiSelect ? <label><input type="checkbox" checked={allVisible} disabled={disabled || !filtered.length} onChange={toggleVisible} />全选筛选结果</label>
+      {multiSelect ? <label><input type="checkbox" data-map-clipboard-selection checked={allVisible} disabled={disabled || !filtered.length} onChange={toggleVisible} />全选筛选结果</label>
         : <span>{query ? `${filtered.length} 个匹配` : 'Ctrl／⌘ 多选 · Shift 连选'}</span>}
       <div className="group-members-picked-actions"><span className="group-members-selected-count" title={hiddenSelected ? `${hiddenSelected} 个已选格子被当前筛选隐藏，选区仍保留` : undefined}>
         <strong>{selectedInGroup}</strong> 已选{hiddenSelected ? ` · ${hiddenSelected} 隐藏` : ''}
@@ -123,7 +123,7 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
     <div className="group-members-list" role="listbox" aria-label="组内摊位" aria-multiselectable="true">
       {filtered.slice(0, visibleCount).map(({ cell, label }) => <div key={cell.id} className="group-members-row" role="option" aria-selected={selected.has(cell.id)}
         tabIndex={disabled ? -1 : 0} onClick={event => pick(cell.id, event)} onDoubleClick={() => { if (!disabled) onLocateCell?.(cell.id); }} onKeyDown={event => rowKeys(event, cell.id)}>
-        {multiSelect && <input type="checkbox" aria-label={`选取 ${label}`} checked={selected.has(cell.id)} disabled={disabled}
+        {multiSelect && <input type="checkbox" data-map-clipboard-selection aria-label={`选取 ${label}`} checked={selected.has(cell.id)} disabled={disabled}
           onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onChange={event => {
             const native = event.nativeEvent as globalThis.MouseEvent;
             if (native.shiftKey) pick(cell.id, native);

@@ -279,7 +279,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
           </div>
           {filteredChoices.length ? <div className="map-batch-selection map-batch-wide">
             {filteredChoices.slice(0, visibleCount).map(cell => <label key={cell.id}>
-              <input type="checkbox" checked={selection.has(cell.id)} onChange={event => selectCell(cell.id, event.currentTarget.checked)} />
+              <input type="checkbox" data-map-clipboard-selection checked={selection.has(cell.id)} onChange={event => selectCell(cell.id, event.currentTarget.checked)} />
               <code>{cell.label}</code>
             </label>)}
             {filteredChoices.length > visibleCount && <button type="button" className="text-button" onClick={() => setVisibleCount(count => count + 60)}>再显示 60 格</button>}

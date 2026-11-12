@@ -606,7 +606,7 @@ export default function MapTemplateEditor({
   }
   function clipboardKeys(event: globalThis.KeyboardEvent): boolean {
     const target = event.target instanceof Element ? event.target : null;
-    const selectionCheckbox = target?.matches('input[data-map-selection-checkbox]');
+    const selectionCheckbox = target?.matches('input[data-map-selection-checkbox], input[data-map-clipboard-selection]');
     if (!cellActionsAvailable || event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
       (!event.ctrlKey && !event.metaKey) || gesture.current || panGesture.current ||
       document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]') ||
