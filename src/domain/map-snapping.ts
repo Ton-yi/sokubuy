@@ -1,4 +1,5 @@
-import type { Rect } from './types.ts';
+import { mapGroupBounds, type MapBoothGroup } from './map-groups.ts';
+import type { BoothCell, Rect } from './types.ts';
 
 export type ResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 export interface MapSnapGuide {
@@ -16,6 +17,8 @@ export interface MapSnapOptions {
   /** Thresholds use map coordinates, so callers can keep the screen tolerance constant at any zoom. */
   readonly thresholdX: number;
   readonly thresholdY: number;
+  /** Unselected group bounds that can define equal gaps when moving an entire group. */
+  readonly spacingGroups?: readonly Rect[];
 }
 
 const EPSILON = 1e-9;
@@ -55,7 +58,7 @@ type SnapCandidate = {
   readonly value: number;
   readonly reference: Rect;
   readonly priority: number;
-  readonly spacingGuides?: readonly MapSnapGuide[];
+  readonly spacing?: { readonly guides: readonly MapSnapGuide[]; readonly obstacles: readonly Rect[] };
 };
 
 function closestCandidate(candidates: readonly SnapCandidate[], threshold: number, valid: (candidate: SnapCandidate) => boolean): SnapCandidate | undefined {
@@ -86,12 +89,13 @@ function sameLane(a: Rect, b: Rect, axis: 'x' | 'y', threshold: number): boolean
     Math.abs(a[cross] + a[size] / 2 - b[cross] - b[size] / 2) <= tolerance;
 }
 
-function spacingCandidates(rect: Rect, others: readonly Rect[], axis: 'x' | 'y', options: MapSnapOptions): SnapCandidate[] {
-  if (options.mode !== 'move') return [];
+function spacingCandidates(rect: Rect, references: readonly Rect[], axis: 'x' | 'y', options: MapSnapOptions,
+  obstacles: readonly Rect[], priority: number): SnapCandidate[] {
   const size = axis === 'x' ? 'width' : 'height';
   const cross = axis === 'x' ? 'y' : 'x', crossSize = axis === 'x' ? 'height' : 'width';
   const crossThreshold = axis === 'x' ? options.thresholdY : options.thresholdX;
-  const lane = others.filter(other => sameLane(rect, other, axis, crossThreshold))
+  const threshold = Math.max(0, finite(axis === 'x' ? options.thresholdX : options.thresholdY, 0));
+  const lane = references.filter(other => sameLane(rect, other, axis, crossThreshold))
     .sort((a, b) => a[axis] - b[axis] || a[size] - b[size] || a[cross] - b[cross]);
   const candidates: SnapCandidate[] = [];
   for (let index = 1; index < lane.length; index += 1) {
@@ -106,29 +110,26 @@ function spacingCandidates(rect: Rect, others: readonly Rect[], axis: 'x' | 'y',
       start: before[axis] + before[size], end: after[axis] };
     for (const side of ['before', 'after'] as const) {
       const target = side === 'before' ? before[axis] - gap - rect[size] : after[axis] + after[size] + gap;
-      const threshold = Math.max(0, finite(axis === 'x' ? options.thresholdX : options.thresholdY, 0));
       if (Math.abs(target - rect[axis]) > threshold + EPSILON || target < -EPSILON || target + rect[size] > 1 + EPSILON) continue;
       const moved = { ...rect, [axis]: target };
-      // A third booth in the proposed space must never be jumped over or covered by spacing magnetism.
-      if (others.some(other => overlaps(moved, other))) continue;
+      if (obstacles.some(other => overlaps(moved, other))) continue;
       const addedGuide: MapSnapGuide = { kind: 'spacing', gap, axis: cross, value: lineValue,
         start: side === 'before' ? target + rect[size] : after[axis] + after[size],
         end: side === 'before' ? before[axis] : target };
       candidates.push({ delta: target - rect[axis], value: target, reference: side === 'before' ? before : after,
-        priority: 2, spacingGuides: [referenceGuide, addedGuide] });
+        priority, spacing: { guides: [referenceGuide, addedGuide], obstacles } });
     }
     // When inserting between two existing booths, equalize the two remaining
     // edge gaps after subtracting the dragged booth/group's own size.
     const insetGap = (gap - rect[size]) / 2;
     const target = before[axis] + before[size] + insetGap;
-    const threshold = Math.max(0, finite(axis === 'x' ? options.thresholdX : options.thresholdY, 0));
     if (insetGap >= -EPSILON && Math.abs(target - rect[axis]) <= threshold + EPSILON &&
       target >= -EPSILON && target + rect[size] <= 1 + EPSILON &&
-      !others.some(other => overlaps({ ...rect, [axis]: target }, other))) {
+      !obstacles.some(other => overlaps({ ...rect, [axis]: target }, other))) {
       const shared: Omit<MapSnapGuide, 'start' | 'end'> = { kind: 'spacing', gap: Math.max(0, insetGap), axis: cross, value: lineValue };
-      candidates.push({ delta: target - rect[axis], value: target, reference: before, priority: 2,
-        spacingGuides: [{ ...shared, start: before[axis] + before[size], end: target },
-          { ...shared, start: target + rect[size], end: after[axis] }] });
+      candidates.push({ delta: target - rect[axis], value: target, reference: before, priority, spacing: { obstacles,
+        guides: [{ ...shared, start: before[axis] + before[size], end: target },
+          { ...shared, start: target + rect[size], end: after[axis] }] } });
     }
   }
   return candidates;
@@ -164,10 +165,32 @@ function candidatesForAxis(rect: Rect, others: readonly Rect[], axis: 'x' | 'y',
   return candidates;
 }
 
+/** Snapshot bounds of the groups that will stay stationary during the gesture. */
+export function mapGroupSnapReferences(cells: readonly BoothCell[], groups: readonly MapBoothGroup[], movingCellIds: readonly string[]): readonly Rect[] {
+  const moving = new Set(movingCellIds);
+  const byId = new Map(cells.map(cell => [cell.id, cell]));
+  return groups.flatMap(group => {
+    if (group.cellIds.some(id => moving.has(id))) return [];
+    const members = group.cellIds.flatMap(id => {
+      const cell = byId.get(id);
+      return cell ? [cell] : [];
+    });
+    if (members.length < 2 || members.length !== group.cellIds.length) return [];
+    const bounds = mapGroupBounds(members, group.cellIds);
+    return bounds ? [bounds] : [];
+  });
+}
+
+function validReference(rect: Rect): boolean {
+  return [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) && rect.width > 0 && rect.height > 0;
+}
+
 /** Exclude selected cells from `others`; groups can pass their rectangular bounds as `rect`. */
 export function snapMapRect(rect: Rect, others: readonly Rect[], options: MapSnapOptions): { rect: Rect; guides: readonly MapSnapGuide[] } {
   const original = boundedRect(rect);
-  const references = others.filter(other => [other.x, other.y, other.width, other.height].every(Number.isFinite) && other.width > 0 && other.height > 0);
+  const references = others.filter(validReference);
+  const groupReferences = options.mode === 'move' ? (options.spacingGroups ?? []).filter(validReference) : [];
+  const groupObstacles = groupReferences.length >= 2 ? [...references, ...groupReferences] : references;
   const handle = options.handle ?? 'se';
   const validDelta = (axis: 'x' | 'y', delta: number): boolean => {
     const size = original[axis === 'x' ? 'width' : 'height'];
@@ -178,16 +201,21 @@ export function snapMapRect(rect: Rect, others: readonly Rect[], options: MapSna
     return length >= Math.min(MIN_SIZE, size) - EPSILON &&
       (backwards ? start + delta >= -EPSILON : start + size + delta <= 1 + EPSILON);
   };
-  let xSnap = closestCandidate([...candidatesForAxis(original, references, 'x', options), ...spacingCandidates(original, references, 'x', options)], options.thresholdX,
-    candidate => validDelta('x', candidate.delta));
-  let ySnap = closestCandidate([...candidatesForAxis(original, references, 'y', options), ...spacingCandidates(original, references, 'y', options)], options.thresholdY,
-    candidate => validDelta('y', candidate.delta));
-  if (options.mode === 'move' && (xSnap?.spacingGuides || ySnap?.spacingGuides)) {
-    const combined = { ...original, x: original.x + (xSnap?.delta ?? 0), y: original.y + (ySnap?.delta ?? 0) };
-    if (references.some(other => overlaps(combined, other))) {
-      if (xSnap?.spacingGuides) xSnap = undefined;
-      if (ySnap?.spacingGuides) ySnap = undefined;
+  function snapAxis(axis: 'x' | 'y') {
+    const candidates = candidatesForAxis(original, references, axis, options);
+    if (options.mode === 'move') {
+      candidates.push(...spacingCandidates(original, references, axis, options, references, 2));
+      if (groupReferences.length >= 2) {
+        candidates.push(...spacingCandidates(original, groupReferences, axis, options, groupObstacles, -1));
+      }
     }
+    return closestCandidate(candidates, axis === 'x' ? options.thresholdX : options.thresholdY, candidate => validDelta(axis, candidate.delta));
+  }
+  let xSnap = snapAxis('x'), ySnap = snapAxis('y');
+  if (xSnap?.spacing || ySnap?.spacing) {
+    const combined = { ...original, x: original.x + (xSnap?.delta ?? 0), y: original.y + (ySnap?.delta ?? 0) };
+    if (xSnap?.spacing?.obstacles.some(other => overlaps(combined, other))) xSnap = undefined;
+    if (ySnap?.spacing?.obstacles.some(other => overlaps(combined, other))) ySnap = undefined;
   }
   const dx = xSnap?.delta ?? 0, dy = ySnap?.delta ?? 0;
   let result: Rect;
@@ -197,9 +225,9 @@ export function snapMapRect(rect: Rect, others: readonly Rect[], options: MapSna
     result = resizeRectFromHandle(original, dx, dy, handle, Math.min(MIN_SIZE, original.width, original.height));
   }
   const guides: MapSnapGuide[] = [];
-  if (xSnap?.spacingGuides) guides.push(...xSnap.spacingGuides);
+  if (xSnap?.spacing) guides.push(...xSnap.spacing.guides);
   else if (xSnap) guides.push({ axis: 'x', value: xSnap.value, start: Math.min(result.y, xSnap.reference.y), end: Math.max(result.y + result.height, xSnap.reference.y + xSnap.reference.height) });
-  if (ySnap?.spacingGuides) guides.push(...ySnap.spacingGuides);
+  if (ySnap?.spacing) guides.push(...ySnap.spacing.guides);
   else if (ySnap) guides.push({ axis: 'y', value: ySnap.value, start: Math.min(result.x, ySnap.reference.x), end: Math.max(result.x + result.width, ySnap.reference.x + ySnap.reference.width) });
   return { rect: result, guides };
 }

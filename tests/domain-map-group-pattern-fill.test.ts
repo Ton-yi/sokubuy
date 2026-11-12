@@ -6,10 +6,10 @@ import { mapGroupBounds } from '../src/domain/map-groups.ts';
 import type { MapTemplateGroup } from '../src/domain/map-template-file.ts';
 import type { BoothCell } from '../src/domain/types.ts';
 
-function group(prefix: string, x: number, y: number, numbers: readonly [number, number]): { group: MapTemplateGroup; cells: BoothCell[] } {
+function group(prefix: string, x: number, y: number, numbers: readonly [number, number], width = .08): { group: MapTemplateGroup; cells: BoothCell[] } {
   const cells: BoothCell[] = [
     { id: `${prefix}-first`, prefix, number: numbers[0], split: 'double', splitDirection: 'diagonal', splitReversed: true,
-      geometry: { x, y, width: .08, height: .04 } },
+      geometry: { x, y, width, height: .04 } },
     { id: `${prefix}-second`, prefix, number: numbers[1], split: 'single', geometry: { x: x + .015, y: y + .065, width: .05, height: .04 } },
   ];
   return { group: { id: `group-${prefix}`, name: `展厅列 ${prefix}`, cellIds: [cells[1].id, cells[0].id] }, cells };
@@ -61,6 +61,25 @@ test('vertical fill tolerates small alignment differences, copies the nearest ed
   assert.ok(downward.groups.every(group => group.name === columnGroups[2].name));
   near(mapGroupBounds(downward.cells, downward.groups[1].cellIds)!.y, .85);
   assert.deepEqual(fill({ ...options, delta: { x: 1, y: 0 } }), { cells: [], groups: [] });
+});
+
+test('group fill tolerates wider manual placement errors and extends with the midpoint of edge gaps', () => {
+  const noisyRow = [group('A', .18, .2, [1, 2]), group('B', .3284, .2012, [1, 2]),
+    group('C', .4768, .1998, [1, 2]), group('D', .6286, .2001, [1, 2], .0805)];
+  const rowCells = noisyRow.flatMap(entry => entry.cells), rowGroups = noisyRow.map(entry => entry.group);
+  const ids = rowGroups.map(group => group.id);
+  const pattern = analyzeMapGroupPattern(rowCells, rowGroups, ids).pattern;
+  assert.ok(pattern);
+  near(pattern.gap, .0701);
+
+  for (const [drag, expected] of [[.16, .7792], [-.16, .0299]]) {
+    const result = fill({ cells: rowCells, groups: rowGroups, selectedGroupIds: ids, delta: { x: drag, y: 0 } });
+    assert.equal(result.groups.length, 1);
+    near(mapGroupBounds(result.cells, result.groups[0].cellIds)!.x, expected);
+  }
+
+  const outlier = rowCells.map(cell => cell.prefix === 'D' ? { ...cell, geometry: { ...cell.geometry, x: cell.geometry.x + .001 } } : cell);
+  assert.equal(analyzeMapGroupPattern(outlier, rowGroups, ids).issue, 'spacing');
 });
 
 test('group fill stops at unrelated booth cells and at another group’s bounds even in its internal gap', () => {

@@ -3,7 +3,7 @@ import { MAX_TEMPLATE_CELLS } from './map-batch.ts';
 import { prepareMapBoothGroupPaste } from './map-cell-transforms.ts';
 import { mapGroupBounds } from './map-groups.ts';
 import { mapPatternFillSteps } from './map-pattern-fill.ts';
-import { analyzeMapPatternGeometry, isMapPatternRectOnCanvas, mapPatternRectsOverlap, type MapPatternGeometry, type MapPatternIssue } from './map-pattern.ts';
+import { analyzeMapGroupPatternGeometry, isMapPatternRectOnCanvas, mapPatternRectsOverlap, type MapPatternGeometry, type MapPatternIssue } from './map-pattern.ts';
 import type { MapTemplateGroup } from './map-template-file.ts';
 import type { BoothCell, Rect } from './types.ts';
 
@@ -55,7 +55,7 @@ function analyzeGroupLayouts(groups: readonly MapTemplateGroup[], selectedGroupI
   const xs = layouts.map(layout => layout.bounds.x), ys = layouts.map(layout => layout.bounds.y);
   const axis = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys) ? 'x' : 'y';
   layouts.sort((a, b) => a.bounds[axis] - b.bounds[axis]);
-  const geometry = analyzeMapPatternGeometry(layouts.map(layout => layout.bounds));
+  const geometry = analyzeMapGroupPatternGeometry(layouts.map(layout => layout.bounds));
   return geometry.pattern ? { pattern: { ...geometry.pattern, layouts }, issue: null } : { pattern: null, issue: geometry.issue };
 }
 
@@ -75,8 +75,8 @@ export function planMapGroupPatternFill({ cells, groups, selectedGroupIds, delta
 
   const axis = pattern.axis === 'horizontal' ? 'x' : 'y';
   const direction = Math.sign(delta[axis]);
-  const step = Math.abs(pattern.delta[axis]);
   const edge = direction < 0 ? pattern.layouts[0] : pattern.layouts[pattern.layouts.length - 1];
+  const step = pattern.gap + (axis === 'x' ? edge.bounds.width : edge.bounds.height);
   const capacity = Math.floor((MAX_TEMPLATE_CELLS - cells.length) / edge.cells.length);
   const count = mapPatternFillSteps(delta[axis], step, pattern.tolerance, Math.min(max, capacity));
   if (!count) return result;

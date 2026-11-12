@@ -392,7 +392,7 @@ export default function MapWorkspaceShell({
       <header><h2 id={`${popupId}-help-title`}>操作指南</h2>
         <button type="button" className="map-ws-icon" aria-label="关闭操作指南" onClick={() => guide.current?.close()}><X size={18} /></button>
       </header>
-      <p>拖动工具栏手柄可切换停靠位置。点击右下角的缩放百分比可让地图适合窗口。</p>
+      <p>在画布上滚动鼠标滚轮可围绕指针缩放。点击右下角的缩放百分比可让地图适合窗口。拖动工具栏手柄可切换停靠位置。</p>
       <h3>键盘快捷键</h3>
       <dl>
         {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
@@ -409,7 +409,7 @@ export default function MapWorkspaceShell({
         <div><dt>将所选格子组成分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>解除分组</dt><dd><kbd>Ctrl / ⌘</kbd><span> + </span><kbd>Shift</kbd><span> + </span><kbd>G</kbd></dd></div>
         <div><dt>按规律补齐摊位</dt><dd>选中至少 3 格后，右键拖动</dd></div>
-        <div><dt>按规律续绘分组</dt><dd>选中至少 3 个等距分组后，右键拖动</dd></div>
+        <div><dt>按规律续绘分组</dt><dd>选中至少 3 个近似等距的分组后，右键拖动</dd></div>
         <div><dt>删除选中的摊位</dt><dd><kbd>Del</kbd><span>，可撤回</span></dd></div>
         <div><dt>撤回摊位编辑</dt><dd><kbd>Ctrl / ⌘</kbd><span aria-hidden="true"> + </span><kbd>Z</kbd></dd></div>
         <div><dt>重做摊位编辑</dt><dd><kbd>Ctrl</kbd><span aria-hidden="true"> + </span><kbd>Y</kbd></dd></div>

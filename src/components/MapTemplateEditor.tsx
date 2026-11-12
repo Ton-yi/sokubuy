@@ -22,7 +22,7 @@ import { planMapGroupNormalization } from '../domain/map-group-normalization.ts'
 import { analyzeMapPattern, inferMapPattern, extrapolateMapPattern, nearestFreePatternCell, type MapPatternIssue } from '../domain/map-pattern.ts';
 import { planMapPatternFill } from '../domain/map-pattern-fill.ts';
 import { analyzeMapGroupPattern, planMapGroupPatternFill } from '../domain/map-group-pattern-fill.ts';
-import { resizeRectFromHandle, snapMapRect, type MapSnapGuide } from '../domain/map-snapping.ts';
+import { mapGroupSnapReferences, resizeRectFromHandle, snapMapRect, type MapSnapGuide } from '../domain/map-snapping.ts';
 import './map-template-editor.css';
 
 export type MapEditorTool = 'select' | 'range' | 'draw' | 'matrix' | 'pan' | 'settings' | 'browse';
@@ -147,6 +147,7 @@ type EditorGesture = {
   pointerId: number; start: Point; screenStart: Point;
   kind: 'draw' | 'marquee' | 'move' | 'resize' | 'fill' | 'right' | 'group-pick';
   geometry?: Rect; cells?: readonly BoothCell[]; ids?: readonly string[]; handle?: ResizeEdge;
+  spacingGroups?: readonly Rect[];
   toggleId?: string; moved?: boolean; fillChecked?: boolean; fillIssue?: MapPatternIssue; clearSelectionOnClick?: boolean;
   groupIds?: readonly string[]; groups?: readonly MapTemplateGroup[]; groupClick?: { id: string; toggle: boolean };
 };
@@ -236,6 +237,42 @@ export default function MapTemplateEditor({
   const activeRect = activeBounds && canvasRect(activeBounds, canvas);
   const selectedIds = new Set(marquee ? selectMapBoothsInRect(value.cells, marquee) : selection.ids);
   const editingCell = Boolean(gestureCells || gestureGeometry || pendingGroup || groupNormalization);
+  const zoomAtPointer = useEffectEvent((delta: number, clientX: number, clientY: number) => {
+    const svg = canvasRef.current, matrix = svg?.getScreenCTM();
+    if (!matrix || !onZoomChange || gesture.current || panGesture.current || groupNormalization) return;
+    const next = clamp(zoom * Math.exp(-delta * .0016), .25, 4);
+    if (next === zoom) return;
+    const anchor = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+    const ratio = 1 - zoom / next;
+    setCamera({
+      fitKey,
+      x: clamp(cameraPosition.x + (anchor.x - canvas.width / 2 - cameraPosition.x) * ratio, -canvas.width, canvas.width),
+      y: clamp(cameraPosition.y + (anchor.y - canvas.height / 2 - cameraPosition.y) * ratio, -canvas.height, canvas.height),
+    });
+    onZoomChange(next);
+  });
+  const wheelZoomAvailable = workspace && Boolean(onZoomChange);
+  useEffect(() => {
+    const svg = canvasRef.current;
+    if (!wheelZoomAvailable || !svg) return;
+    let frame = 0, delta = 0, clientX = 0, clientY = 0;
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? svg.clientHeight : 1;
+      delta += event.deltaY * unit;
+      clientX = event.clientX; clientY = event.clientY;
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        zoomAtPointer(delta, clientX, clientY);
+        delta = 0;
+      });
+    };
+    svg.addEventListener('wheel', wheel, { passive: false });
+    return () => { svg.removeEventListener('wheel', wheel); window.cancelAnimationFrame(frame); };
+  }, [wheelZoomAvailable]);
   function notify(message: string) { setNotice(message); setNoticeKey(key => key + 1); }
   useEffect(() => {
     if (!notice) return;
@@ -310,7 +347,7 @@ export default function MapTemplateEditor({
       const parent = svg.parentElement!.getBoundingClientRect();
       if (activeBounds && activeIds.length >= 2 && !draft && selectedGroupIds.length <= 1) {
         const screen = new DOMPoint((activeBounds.x + activeBounds.width / 2) * canvas.width, activeBounds.y * canvas.height).matrixTransform(matrix);
-        setActionPosition({ x: clamp(screen.x - parent.left, 30, parent.width - 30), y: Math.max(65, screen.y - parent.top - 54) });
+        setActionPosition({ x: clamp(screen.x - parent.left, 30, parent.width - 30), y: Math.max(65, screen.y - parent.top - 38) });
       } else setActionPosition(null);
     }
     locate(); const observer = new ResizeObserver(locate); if (canvasRef.current) observer.observe(canvasRef.current);
@@ -416,7 +453,8 @@ export default function MapTemplateEditor({
         const bounds = mapGroupBounds(current.cells, ids);
         if (!bounds) return;
         if (!groupClick) showGroupInspector(group);
-        gesture.current = { pointerId, kind: 'move', start, screenStart, geometry: bounds, cells: current.cells, ids, groupClick };
+        gesture.current = { pointerId, kind: 'move', start, screenStart, geometry: bounds, cells: current.cells, ids, groupClick,
+          spacingGroups: mapGroupSnapReferences(current.cells, current.groups ?? [], ids) };
       }
       suppressClick.current = false;
       svg.focus({ preventScroll: true }); svg.setPointerCapture(pointerId);
@@ -794,7 +832,8 @@ export default function MapTemplateEditor({
       else if ((pointer || (drawing && draft)) && !event.shiftKey && dragBounds) {
         const handle = target.closest('[data-handle]')?.getAttribute('data-handle') as ResizeEdge | null;
         gesture.current = { pointerId: event.pointerId, kind: handle ? 'resize' : 'move', start, screenStart: { x: event.clientX, y: event.clientY },
-          geometry: dragBounds, cells: current.cells, ids: activeIds, handle: handle ?? undefined };
+          geometry: dragBounds, cells: current.cells, ids: activeIds, handle: handle ?? undefined,
+          spacingGroups: !handle && selectedGroupIds.length ? mapGroupSnapReferences(current.cells, current.groups ?? [], activeIds) : undefined };
       } else if (pointer && !boothId) gesture.current = { pointerId: event.pointerId, kind: 'marquee', start, screenStart: { x: event.clientX, y: event.clientY },
         clearSelectionOnClick: clearOnBlank };
       else return;
@@ -871,6 +910,7 @@ export default function MapTemplateEditor({
       const result = event.ctrlKey || event.metaKey ? { rect: raw, guides: [] }
         : snapMapRect(raw, current.cells.filter(cell => !current.ids!.includes(cell.id)).map(cell => cell.geometry), {
           mode: current.kind, handle: current.handle, thresholdX: 6 / (canvas.width * scale), thresholdY: 6 / (canvas.height * scale),
+          spacingGroups: current.spacingGroups,
         });
       setGuides(result.guides); setGestureGeometry(result.rect);
       const cells = current.kind === 'move' ? translateMapCells(current.cells, current.ids, result.rect.x - current.geometry.x, result.rect.y - current.geometry.y)

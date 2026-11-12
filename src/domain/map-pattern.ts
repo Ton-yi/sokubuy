@@ -47,34 +47,53 @@ export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalys
   const numberStep = second.number - first.number;
   if ((numberStep !== 1 && numberStep !== -1) || !cells.every((cell, index) => Number.isSafeInteger(cell.number) && cell.number >= 0 &&
     (index === 0 || cell.number - cells[index - 1].number === numberStep))) return fail('numbering');
-  const geometry = fitPatternGeometry(cells.map(cell => cell.geometry));
+  const geometry = fitPatternGeometry(cells.map(cell => cell.geometry), 'booth');
   if (!geometry.pattern) return { pattern: null, issue: geometry.issue };
   return { issue: null, pattern: { ...geometry.pattern, last, numberStep, cellIds: cells.map(cell => cell.id) } };
 }
 
-/** Fit the spacing and alignment of an ordered row or column of rectangles. */
-export function analyzeMapPatternGeometry(rectangles: readonly Rect[]): MapPatternGeometryAnalysis {
+/** Fit the spacing and alignment of a row or column of group bounds in ascending axis order. */
+export function analyzeMapGroupPatternGeometry(rectangles: readonly Rect[]): MapPatternGeometryAnalysis {
   if (rectangles.length < 3) return { pattern: null, issue: 'too-few' };
   if (rectangles.some(rectangle => !inCanvas(rectangle))) return { pattern: null, issue: 'bounds' };
-  return fitPatternGeometry(rectangles);
+  return fitPatternGeometry(rectangles, 'group');
 }
 
-function fitPatternGeometry(rectangles: readonly Rect[]): MapPatternGeometryAnalysis {
+function fitPatternGeometry(rectangles: readonly Rect[], kind: 'booth' | 'group'): MapPatternGeometryAnalysis {
   const fail = (issue: MapPatternIssue): MapPatternGeometryAnalysis => ({ pattern: null, issue });
-  // At most 0.1 percentage point (roughly one pixel on a 1000px map), further
-  // reduced for small booths. Large/unequal cells must not be mistaken for a row.
-  const tolerance = Math.min(.001, Math.min(...rectangles.flatMap(rect => [rect.width, rect.height])) * .02);
-  if (spread(rectangles.map(rect => rect.width)) > tolerance + epsilon ||
-    spread(rectangles.map(rect => rect.height)) > tolerance + epsilon) return fail('size');
+  const sizeTolerance = Math.min(.001, Math.min(...rectangles.flatMap(rect => [rect.width, rect.height])) * .02);
+  if (spread(rectangles.map(rect => rect.width)) > sizeTolerance + epsilon ||
+    spread(rectangles.map(rect => rect.height)) > sizeTolerance + epsilon) return fail('size');
+  // Hand-aligned groups have twice the allowance for position, with the same size check.
+  const tolerance = kind === 'group' ? 2 * sizeTolerance : sizeTolerance;
   const xs = rectangles.map(rect => rect.x), ys = rectangles.map(rect => rect.y);
   const horizontal = spread(ys) <= tolerance + epsilon && spread(xs) > tolerance;
   const vertical = spread(xs) <= tolerance + epsilon && spread(ys) > tolerance;
   if (!horizontal && !vertical) return fail('alignment');
   const positions = horizontal ? xs : ys;
+  const sizes = rectangles.map(rect => horizontal ? rect.width : rect.height);
+  const step = kind === 'group' ? fitGroupPatternStep(positions, sizes, tolerance) : fitBoothPatternStep(positions, tolerance);
+  if (step === null) return fail('spacing');
+  if (rectangles.some((rect, index) => index > 0 && overlaps(rect, rectangles[index - 1]))) return fail('overlap');
+  const gap = Math.abs(step) - sizes[sizes.length - 1];
+  if (gap < -epsilon) return fail('overlap');
+  return { issue: null, pattern: { axis: horizontal ? 'horizontal' : 'vertical', delta: { x: horizontal ? step : 0, y: vertical ? step : 0 }, gap: Math.max(0, gap),
+    alignment: mean(horizontal ? ys : xs), tolerance } };
+}
+
+function fitGroupPatternStep(positions: readonly number[], sizes: readonly number[], tolerance: number): number | null {
+  const gaps = positions.slice(1).map((position, index) => position - positions[index] - sizes[index]);
+  const smallest = Math.min(...gaps), largest = Math.max(...gaps);
+  if (largest - smallest > 2 * (tolerance + epsilon)) return null;
+  // The midpoint minimizes the largest difference from an observed edge-to-edge gap.
+  return (smallest + largest) / 2 + sizes[sizes.length - 1];
+}
+
+function fitBoothPatternStep(positions: readonly number[], tolerance: number): number | null {
   // Fit every selected point; a noisy first gap does not decide the whole row.
-  const centerIndex = (rectangles.length - 1) / 2, centerPosition = mean(positions);
+  const centerIndex = (positions.length - 1) / 2, centerPosition = mean(positions);
   let numerator = 0, denominator = 0;
-  for (let index = 0; index < rectangles.length; index += 1) {
+  for (let index = 0; index < positions.length; index += 1) {
     numerator += (index - centerIndex) * (positions[index] - centerPosition);
     denominator += (index - centerIndex) ** 2;
   }
@@ -82,14 +101,8 @@ function fitPatternGeometry(rectangles: readonly Rect[]): MapPatternGeometryAnal
   if (Math.abs(step) <= tolerance || !positions.every((position, index) =>
     Math.abs(position - (centerPosition + (index - centerIndex) * step)) <= tolerance + epsilon) ||
     !positions.slice(1).every((position, index) => Math.sign(position - positions[index]) === Math.sign(step) &&
-      Math.abs(position - positions[index] - step) <= tolerance + epsilon)) return fail('spacing');
-  if (rectangles.some((rect, index) => index > 0 && overlaps(rect, rectangles[index - 1]))) return fail('overlap');
-  const last = rectangles[rectangles.length - 1];
-  const size = horizontal ? last.width : last.height;
-  const gap = Math.abs(step) - size;
-  if (gap < -epsilon) return fail('overlap');
-  return { issue: null, pattern: { axis: horizontal ? 'horizontal' : 'vertical', delta: { x: horizontal ? step : 0, y: vertical ? step : 0 }, gap: Math.max(0, gap),
-    alignment: mean(horizontal ? ys : xs), tolerance } };
+      Math.abs(position - positions[index] - step) <= tolerance + epsilon)) return null;
+  return step;
 }
 
 export function inferMapPattern(cells: readonly BoothCell[]): MapBoothPattern | null {
