@@ -1,5 +1,6 @@
 import { assertDomain } from './common.ts';
-import { normalizeMapPrefix } from './map-order.ts';
+import { mapGroupBounds } from './map-groups.ts';
+import { compareMapBoothCells, normalizeMapPrefix } from './map-order.ts';
 import type { BoothCell, Rect } from './types.ts';
 
 type Point = Pick<Rect, 'x' | 'y'>;
@@ -20,15 +21,40 @@ function centeredGeometry(size: Size, center: Point): Rect {
 
 /** Copy a single cell at the exact map point, with the next number for its prefix. */
 export function pasteMapBoothCell(cells: readonly BoothCell[], source: BoothCell, id: string, center: Point): BoothCell {
-  assertDomain(id.trim() && id !== source.id && !cells.some(cell => cell.id === id), 'DUPLICATE_CELL', '复制的格子需要新的 ID。');
-  const prefix = normalizeMapPrefix(source.prefix);
-  let highest = 0;
+  return pasteMapBoothCells(cells, [source], () => id, center)[0];
+}
+
+/** Keep the copied selection's relative layout and center its bounds at the map point. */
+export function pasteMapBoothCells(cells: readonly BoothCell[], sources: readonly BoothCell[], makeId: () => string, center: Point): BoothCell[] {
+  assertDomain(sources.length > 0, 'EMPTY_CELL_SELECTION', '请先复制要粘贴的摊位格子。');
+  const sourceIds = new Set(sources.map(cell => cell.id));
+  assertDomain(sourceIds.size === sources.length, 'DUPLICATE_CELL', '复制的摊位格子包含重复 ID。');
+  assertDomain(sources.every(({ geometry }) => [geometry.x, geometry.y, geometry.width, geometry.height].every(Number.isFinite) && geometry.width > 0 && geometry.height > 0),
+    'INVALID_GEOMETRY', '格子尺寸或中心坐标无效。');
+  const bounds = sources.length === 1 ? sources[0].geometry : mapGroupBounds(sources, [...sourceIds])!;
+  const placement = centeredGeometry(bounds, center);
+  const highestByPrefix = new Map<string, number>();
   for (const cell of cells) {
-    if (normalizeMapPrefix(cell.prefix) === prefix) highest = Math.max(highest, cell.number);
+    const prefix = normalizeMapPrefix(cell.prefix);
+    highestByPrefix.set(prefix, Math.max(highestByPrefix.get(prefix) ?? 0, cell.number));
   }
-  const number = highest + 1;
-  assertDomain(Number.isSafeInteger(number), 'INVALID_INTEGER', '当前前缀已达到可用编号上限。');
-  return { ...source, id, number, geometry: centeredGeometry(source.geometry, center) };
+  // Check every number before generating identities, so a later overflow cannot
+  // consume IDs or leave the caller with a partially planned selection.
+  const planned = [...sources].sort(compareMapBoothCells).map(source => {
+    const prefix = normalizeMapPrefix(source.prefix);
+    const number = (highestByPrefix.get(prefix) ?? 0) + 1;
+    assertDomain(Number.isSafeInteger(number), 'INVALID_INTEGER', '当前前缀已达到可用编号上限。');
+    highestByPrefix.set(prefix, number);
+    return { ...source, number, geometry: { ...source.geometry,
+      x: placement.x + (source.geometry.x - bounds.x), y: placement.y + (source.geometry.y - bounds.y) } };
+  });
+  const usedIds = new Set([...cells.map(cell => cell.id), ...sourceIds]);
+  return planned.map(source => {
+    const id = makeId();
+    assertDomain(typeof id === 'string' && id.trim() && !usedIds.has(id), 'DUPLICATE_CELL', '复制的格子需要新的 ID。');
+    usedIds.add(id);
+    return { ...source, id };
+  });
 }
 
 const clockwiseSplit = {

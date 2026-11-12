@@ -3,7 +3,7 @@ import { ClipboardPaste, Copy, Group, RotateCw, Ungroup, Plus, X } from 'lucide-
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
-import { pasteMapBoothCell, rotateMapBoothCellClockwise } from '../domain/map-cell-transforms.ts';
+import { pasteMapBoothCells, rotateMapBoothCellClockwise } from '../domain/map-cell-transforms.ts';
 import { selectMapBooth, selectMapBoothsInRect } from '../domain/map-selection.ts';
 import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
@@ -51,7 +51,7 @@ type CanvasSize = { width: number; height: number };
 type Background = CanvasSize & { url?: string; opacity: number };
 type Point = Pick<Rect, 'x' | 'y'>;
 type Camera = Point & { fitKey?: number };
-type CellMenu = { position: Point; center?: Point; copyId?: string };
+type CellMenu = { position: Point; center?: Point; copyIds?: readonly string[] };
 type PanGesture = { pointerId: number; start: Point; camera: Point; scale: number; spaceRequired: boolean; zoom?: number };
 type Selection = { ids: readonly string[]; anchor?: string };
 const noSelection: Selection = { ids: [] };
@@ -192,7 +192,7 @@ export default function MapTemplateEditor({
   const suppressClick = useRef(false);
   const canvasRef = useRef<SVGSVGElement>(null);
   const canvasPointer = useRef<Point | null>(null);
-  const cellClipboard = useRef<BoothCell | null>(null);
+  const cellClipboard = useRef<readonly BoothCell[] | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [cellMenu, setCellMenu] = useState<CellMenu>();
   const [rotationPosition, setRotationPosition] = useState<Point>();
@@ -544,23 +544,33 @@ export default function MapTemplateEditor({
     const copy = nearestFreePatternCell(value.cells, prototype, prototype.id, { x: original.geometry.x + original.geometry.width, y: original.geometry.y });
     if (copy && applyCells([...value.cells, copy])) openBooth(copy); else setError('画布没有足够空位可以复制。');
   }
-  function copyCellToClipboard(id: string) {
-    const cell = latestValue.current.cells.find(item => item.id === id);
-    if (!cellActionsAvailable || !cell) return;
-    cellClipboard.current = { ...cell, geometry: { ...cell.geometry } };
-    notify('已复制格子。将鼠标移到地图上粘贴。');
+  function copyCellsToClipboard(ids: readonly string[]) {
+    if (!cellActionsAvailable) return;
+    const selected = new Set(ids);
+    const cells = latestValue.current.cells.filter(cell => selected.has(cell.id));
+    if (!cells.length || cells.length !== selected.size) return;
+    cellClipboard.current = cells.map(cell => ({ ...cell, geometry: { ...cell.geometry } }));
+    notify(`已复制${cells.length === 1 ? '格子' : ` ${cells.length} 个格子`}。将鼠标移到地图上粘贴。`);
   }
-  function pasteCell(center: Point) {
-    const source = cellClipboard.current;
-    if (!cellActionsAvailable || !source) return;
+  function pasteCells(center: Point) {
+    const sources = cellClipboard.current;
+    if (!cellActionsAvailable || !sources) return;
     callGuard(() => {
       try {
         const current = latestValue.current;
-        const cell = pasteMapBoothCell(current.cells, source, operationId(), center);
-        if (applyCells([...current.cells, cell])) {
-          showBoothInspector(cell);
-          setCreatedId(cell.id);
-          notify('已粘贴格子。');
+        const cells = pasteMapBoothCells(current.cells, sources, operationId, center);
+        if (applyCells([...current.cells, ...cells])) {
+          if (cells.length === 1) {
+            showBoothInspector(cells[0]);
+            setCreatedId(cells[0].id);
+          } else {
+            if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
+            updateSelection(cells.map(cell => cell.id));
+            setContextGroupId(undefined);
+            rangeAnchor.current = null;
+            groupDoubleClick.current = null;
+          }
+          notify(`已粘贴${cells.length === 1 ? '格子' : ` ${cells.length} 个格子`}。`);
         }
       } catch (failure) { notify(failure instanceof Error ? failure.message : '暂时无法粘贴格子。'); }
     });
@@ -580,11 +590,11 @@ export default function MapTemplateEditor({
   }
   function openCellMenu(event: PointerEvent<SVGSVGElement>, boothId?: string): boolean {
     if (!cellActionsAvailable || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
-    const copyId = !error && singleSelectedCell && (!boothId || boothId === singleSelectedCell.id) ? singleSelectedCell.id : undefined;
+    const copyIds = !error && activeIds.length > 0 && (!boothId || activeIds.includes(boothId)) ? [...activeIds] : undefined;
     const center = cellClipboard.current ? position(event, canvas) ?? undefined : undefined;
     const parent = event.currentTarget.parentElement?.getBoundingClientRect();
-    if (!parent || (!copyId && !center)) return false;
-    setCellMenu({ copyId, center, position: {
+    if (!parent || (!copyIds && !center)) return false;
+    setCellMenu({ copyIds, center, position: {
       x: clamp(event.clientX - parent.left, 8, Math.max(8, parent.width - 176)),
       y: clamp(event.clientY - parent.top, 8, Math.max(8, parent.height - 106)),
     } });
@@ -595,14 +605,16 @@ export default function MapTemplateEditor({
     canvasRef.current?.focus({ preventScroll: true });
   }
   function clipboardKeys(event: globalThis.KeyboardEvent): boolean {
+    const target = event.target instanceof Element ? event.target : null;
+    const selectionCheckbox = target?.matches('input[data-map-selection-checkbox]');
     if (!cellActionsAvailable || event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
       (!event.ctrlKey && !event.metaKey) || gesture.current || panGesture.current ||
       document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]') ||
-      (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))) return false;
+      (!selectionCheckbox && target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))) return false;
     const key = event.key.toLowerCase();
-    if (key === 'c' && singleSelectedCell && !error && window.getSelection()?.isCollapsed !== false) {
+    if (key === 'c' && activeIds.length > 0 && !error && window.getSelection()?.isCollapsed !== false) {
       event.preventDefault();
-      if (!event.repeat) { if (cellMenu) closeCellMenu(); copyCellToClipboard(singleSelectedCell.id); }
+      if (!event.repeat) { if (cellMenu) closeCellMenu(); copyCellsToClipboard(activeIds); }
       return true;
     }
     if (key !== 'v' || !cellClipboard.current) return false;
@@ -611,7 +623,7 @@ export default function MapTemplateEditor({
     const cursor = canvasPointer.current, svg = canvasRef.current;
     const center = cursor && svg ? position({ currentTarget: svg, clientX: cursor.x, clientY: cursor.y }, canvas) : cellMenu?.center;
     if (cellMenu) closeCellMenu();
-    if (center) pasteCell(center); else notify('请将鼠标移到地图上再粘贴。');
+    if (center) pasteCells(center); else notify('请将鼠标移到地图上再粘贴。');
     return true;
   }
   function deleteBooth() {
@@ -633,9 +645,9 @@ export default function MapTemplateEditor({
   }
   const workspaceKeys = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (disabled || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [data-map-workspace-shortcuts-paused]')) return;
+    if (clipboardKeys(event)) return;
     const selectionDelete = event.key === 'Delete' && event.target instanceof Element && event.target.matches('input[data-map-selection-checkbox]');
     if (!selectionDelete && event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
-    if (clipboardKeys(event)) return;
     if ((event.key === ' ' || event.key === 'Enter') && event.target instanceof Element &&
       event.target.closest('.map-editor-cell-context-menu, .map-editor-cell-rotate')) return;
     if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
@@ -949,12 +961,12 @@ export default function MapTemplateEditor({
       {cellMenu && cellActionsAvailable && <div ref={menuRef} className="map-editor-cell-context-menu" role="group" aria-label="格子操作"
         style={{ left: cellMenu.position.x, top: cellMenu.position.y }}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeCellMenu(); } }}>
-        {cellMenu.copyId && <button type="button" aria-keyshortcuts="Control+C Meta+C" onClick={() => {
-          copyCellToClipboard(cellMenu.copyId!); closeCellMenu();
-        }}><Copy size={15} aria-hidden="true" />复制格子<kbd>Ctrl+C</kbd></button>}
+        {cellMenu.copyIds && <button type="button" aria-keyshortcuts="Control+C Meta+C" onClick={() => {
+          copyCellsToClipboard(cellMenu.copyIds!); closeCellMenu();
+        }}><Copy size={15} aria-hidden="true" />{cellMenu.copyIds.length === 1 ? '复制格子' : `复制 ${cellMenu.copyIds.length} 个格子`}<kbd>Ctrl+C</kbd></button>}
         {cellMenu.center && <button type="button" aria-keyshortcuts="Control+V Meta+V" onClick={() => {
-          pasteCell(cellMenu.center!); closeCellMenu();
-        }}><ClipboardPaste size={15} aria-hidden="true" />粘贴格子<kbd>Ctrl+V</kbd></button>}
+          pasteCells(cellMenu.center!); closeCellMenu();
+        }}><ClipboardPaste size={15} aria-hidden="true" />{cellClipboard.current?.length === 1 ? '粘贴格子' : `粘贴 ${cellClipboard.current?.length} 个格子`}<kbd>Ctrl+V</kbd></button>}
       </div>}
       {actionPosition && pointer && !disabled && !draft && <div className="map-editor-floating-actions" style={{ left: actionPosition.x, top: actionPosition.y }}>
         {selectedGroup ? <button type="button" aria-label="解除分组" title="解除分组 · Ctrl+Shift+G" onClick={ungroup}><Ungroup size={20} /></button>
