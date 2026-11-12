@@ -17,7 +17,7 @@ import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
-import MapManagement, { type MapManagementProps } from './MapManagement.tsx';
+import MapManagement, { type MapManagementActivityHall, type MapManagementProps } from './MapManagement.tsx';
 import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 import type { ActivityDayContext } from './ActivityCalendar.tsx';
 import TemplateVenuePicker, { readLegacyTemplateDirectory, type TemplateLocation } from './TemplateVenuePicker.tsx';
@@ -754,14 +754,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
   async function applyTemplate(template: CloudMapDraft, hall: HallRow, openEditor = false) {
     if (dirty || !activityCloudScope || !capabilities?.canEditActivity || ('localOnly' in template && template.localOnly) || template.hallId !== hall.id) throw new Error('请先保存并归档团队模板，再套用到本活动的对应展厅。');
+    const configuration = activeConfigurations.find(row => row.hall.id === hall.id);
+    if (configuration?.publishedMapId || activityMaps.some(map => map.hall?.id === hall.id && (map.event_day ?? null) === activityDay)) {
+      throw new Error('此展厅当天已有发布地图，请使用「替换已发布地图」。');
+    }
+    if (configuration?.draft && configuration.source?.templateId === template.id && configuration.source.templateRevision === template.revision) {
+      if (openEditor) openManagedActivityDraft(configuration.draft);
+      else notify(`当天展厅已套用「${template.file.name}」版本 ${template.revision}。`);
+      return;
+    }
+    const expectedConfigurationRevision = configuration?.configurationRevision ?? 0;
     return managementMutation(async signal => {
-      let configuration = activeConfigurations.find(row => row.hall.id === hall.id);
-      if (!configuration) configuration = await attachEventMapHall(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay,
-        operationId: stableManagementOperation(`attach:${eventId}:${activityDay ?? ''}:${hall.id}`) }, signal);
-      if (configuration.publishedMapId) throw new Error('此展厅已发布固定地图，不能覆盖。');
-      const result = await applyMapTemplateRevision(client, activityCloudScope, { hallId: hall.id, eventDay: configuration.eventDay, templateId: template.id,
-        templateRevision: template.revision, expectedConfigurationRevision: configuration.configurationRevision,
-        operationId: stableManagementOperation(`apply:${eventId}:${configuration.eventDay ?? ''}:${hall.id}:${template.id}:${template.revision}:${configuration.configurationRevision}`) }, signal);
+      const result = await applyMapTemplateRevision(client, activityCloudScope, { hallId: hall.id, eventDay: activityDay, templateId: template.id,
+        templateRevision: template.revision, expectedConfigurationRevision,
+        operationId: stableManagementOperation(`apply:${eventId}:${activityDay ?? ''}:${hall.id}:${template.id}:${template.revision}:${expectedConfigurationRevision}`) }, signal);
       updateConfiguration(result);
       setActivityTemplates(current => current.some(row => row.id === template.id && row.revision === template.revision) ? current : [template, ...current]);
       notify(`已将「${template.file.name}」版本 ${template.revision} 套用为第${activityDayContext?.number ?? 1}天的地图草稿。`);
@@ -777,7 +783,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
   function previewPublishedReplacement(template: CloudMapDraft, map: EventMapRow) {
     const target = mapReplacementTarget(template, map);
-    return managementMutation(signal => previewEventMapReplacement(client, target, signal));
+    return managementMutation(async signal => {
+      if (!activityTemplates.some(row => row.id === template.id && row.revision === template.revision)) {
+        const added = await addEventMapTemplate(client, activityCloudScope!, template, signal);
+        setActivityTemplates(current => [added, ...current.filter(row => row.id !== added.id || row.revision !== added.revision)]);
+      }
+      return previewEventMapReplacement(client, target, signal);
+    });
   }
   async function replacePublished(template: CloudMapDraft, map: EventMapRow, preview: MapReplacementPreview) {
     const target = mapReplacementTarget(template, map);
@@ -1015,6 +1027,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     render: (venueId, disabled, onBusyChange) => <FieldChatRoomEditor client={client} scope={{ teamId, eventId, userId }}
       eventDay={activityDay} venueId={venueId} disabled={disabled} onBusyChange={onBusyChange} />,
   } : undefined;
+  const publishedToday = activityMaps.filter(map => (map.event_day ?? null) === activityDay);
+  const activityHalls: MapManagementActivityHall[] = activeConfigurations.map(row => ({ hall: row.hall, venue: row.venue, draft: row.draft,
+    published: publishedToday.find(map => map.id === row.publishedMapId || map.hall?.id === row.hall.id) }));
+  for (const map of publishedToday) {
+    if (!map.hall?.venue || activityHalls.some(row => row.hall.id === map.hall?.id)) continue;
+    activityHalls.push({ hall: { id: map.hall.id, name: map.hall.name, venue_id: map.hall.venue.id }, venue: map.hall.venue, published: map });
+  }
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
@@ -1025,8 +1044,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         activityOnly={Boolean(activityView || (!capabilities?.canReadTemplates && capabilities?.canReadActivity))}
         initialTab={activityView ? 'activity' : 'venues'}
         activity={eventId && eventName && capabilities?.canReadActivity ? { id: eventId, name: eventName, dayNumber: activityDayContext?.number ?? 1,
-          halls: activeConfigurations.map(row => ({ hall: row.hall, venue: row.venue, draft: row.draft,
-            published: activityMaps.find(map => map.id === row.publishedMapId || (map.hall?.id === row.hall.id && (map.event_day ?? null) === row.eventDay)) })) } : undefined}
+          halls: activityHalls } : undefined}
         onRetry={retryCloudRead}
         onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
         onEditVenue={capabilities?.canManageCatalogue ? editManagedVenue : undefined}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canClearRejectedEventAttempt, clearEventAttempt, eventAttemptKey, readEventAttempt, saveEventAttempt, type EventAttempt } from '../src/lib/event-attempt.ts';
+import { carryActivityHallSelections, normalizeActivityLocations } from '../src/lib/activity-locations.ts';
 
 const project = 'abcdefghijklmnopqrst';
 const otherProject = 'tsrqponmlkjihgfedcba';
@@ -18,6 +19,33 @@ function memoryStorage() {
     removeItem: (key: string) => { values.delete(key); },
   };
 }
+
+test('activity hall drafts carry shared selections forward and save only venues and halls used on current dates', () => {
+  const first = '2026-11-15', second = '2026-11-19', extra = '2026-11-21';
+  const venue = '40000000-0000-4000-8000-000000000001';
+  const hall = '50000000-0000-4000-8000-000000000001';
+  const unusedHall = '50000000-0000-4000-8000-000000000002';
+  const draft = { dayHalls: [{ day: first, hallIds: [hall] }, { day: second, hallIds: [hall] }],
+    newVenues: [{ id: venue, name: '  東京ビッグサイト  ' }],
+    newHalls: [{ id: hall, venueId: venue, name: ' 東１ホール ' }, { id: unusedHall, venueId: venue, name: '' }] };
+  const carried = carryActivityHallSelections(draft, [first, second], [first, extra]);
+  const ready = normalizeActivityLocations(carried, [first, extra], true);
+  assert.deepEqual(ready, { dayHalls: [{ day: first, hallIds: [hall] }, { day: extra, hallIds: [hall] }],
+    newVenues: [{ id: venue, name: '東京ビッグサイト' }], newHalls: [{ id: hall, venueId: venue, name: '東１ホール' }] });
+  assert.throws(() => normalizeActivityLocations({ ...ready, dayHalls: [] }, [first, extra], true), /至少一个/);
+});
+
+test('creation retries preserve exact day-to-hall choices and permit a different day to remain empty', () => {
+  const storage = memoryStorage();
+  const eventDays = ['2026-11-15', '2026-11-19'];
+  const hall = '50000000-0000-4000-8000-000000000001';
+  const planned: EventAttempt = { ...attempt, input: { ...attempt.input, eventDays, eventHours: [null, null], memberIds: [],
+    locations: { dayHalls: [{ day: eventDays[0], hallIds: [hall] }, { day: eventDays[1], hallIds: [] }], newHalls: [], newVenues: [] } } };
+  saveEventAttempt(storage, project, planned);
+  assert.deepEqual(readEventAttempt(storage, project, user), planned);
+  assert.throws(() => saveEventAttempt(storage, project, { ...planned, input: { ...planned.input,
+    locations: { ...planned.input.locations!, dayHalls: [{ day: eventDays[1], hallIds: [hall] }] } } }), /上次活动/);
+});
 
 test('event creation retries preserve the operation and exact input within its project and account', () => {
   const storage = memoryStorage();

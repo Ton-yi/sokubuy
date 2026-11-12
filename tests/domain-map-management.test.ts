@@ -245,6 +245,18 @@ test('activity attachment and template application preserve configuration revisi
     p_template_revision: 5, p_expected_configuration_revision: 1, p_operation_id: operation, p_event_day: laterDay });
 });
 
+test('applying to a new activity hall makes one call and expects the attached configuration revision', async () => {
+  const { client, calls } = fixture();
+  const input = { hallId: hall, templateId: template, eventDay: laterDay,
+    templateRevision: 5, expectedConfigurationRevision: 0, operationId: operation };
+  assert.equal((await applyMapTemplateRevision(client, activityScope, input)).configurationRevision, 2);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'apply_event_map_template_for_day');
+  assert.equal(calls[0].args.p_expected_configuration_revision, 0);
+  const wrongRevision = fixture(() => ({ data: { ...configuration(true, laterDay), configuration_revision: 1 }, error: null }));
+  await assert.rejects(applyMapTemplateRevision(wrongRevision.client, activityScope, input), /版本无法核对/);
+});
+
 test('applying a template rejects published destinations, mismatched source revisions and stale configuration results', async () => {
   const input = { hallId: hall, templateId: template, templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation };
   for (const invalid of [{ ...configuration(true), published_map_id: other }, { ...configuration(true), configuration_revision: 4 },

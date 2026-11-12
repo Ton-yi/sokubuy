@@ -203,9 +203,27 @@ try {
   await verify('verify-field-formal-settlement.sql');
   await verify('verify-field-formal-settlement-transfer.sql');
 
+  stage = 'activity initial halls';
+  const initialHalls = await read('database/activity-initial-halls.sql');
+  const initialHallMigrations = names.filter(name => name.endsWith('_stallrun_activity_initial_halls.sql'));
+  assert.equal(initialHallMigrations.length, 1, 'Expected one activity initial halls migration.');
+  assert.equal(await read('supabase/migrations/' + initialHallMigrations[0]), initialHalls);
+  await db.exec(initialHalls);
+  await verify('verify-activity-initial-halls.sql');
+
+  stage = 'activity map template apply';
+  const templateApply = await read('database/activity-map-template-apply.sql');
+  const templateApplyMigrations = names.filter(name => name.endsWith('_stallrun_activity_map_template_apply.sql'));
+  assert.equal(templateApplyMigrations.length, 1, 'Expected one activity map template apply migration.');
+  assert.equal(await read('supabase/migrations/' + templateApplyMigrations[0]), templateApply);
+  await db.exec(templateApply);
+  await verify('verify-activity-map-template-apply.sql');
+  await verify('verify-activity-map-templates.sql');
+  await verify('verify-activity-initial-halls.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
-    'private.activity_initial_members']) {
+    'private.activity_initial_members', 'private.activity_initial_hall_plans']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

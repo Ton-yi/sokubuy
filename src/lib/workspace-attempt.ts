@@ -1,6 +1,7 @@
 import { validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
+import { normalizeActivityLocations, type ActivityLocationsInput } from './activity-locations.ts';
 
-export interface WorkspaceInput { teamName: string; eventName: string; displayName: string; eventDays?: string[]; eventHours?: (DayHours | null)[]; membershipMode?: 'selected' }
+export interface WorkspaceInput { teamName: string; eventName: string; displayName: string; eventDays?: string[]; eventHours?: (DayHours | null)[]; membershipMode?: 'selected'; locations?: ActivityLocationsInput }
 export interface WorkspaceAttempt { id: string; userId: string; input: WorkspaceInput }
 interface AttemptStorage {
   getItem(key: string): string | null;
@@ -31,10 +32,12 @@ function checkedAttempt(value: unknown, userId: string): WorkspaceAttempt {
   if (input.membershipMode !== undefined && (input.membershipMode !== 'selected' || !input.eventDays || !input.eventHours)) {
     throw new Error('创建进度无法恢复。');
   }
+  if (input.locations !== undefined && (!input.membershipMode || !input.eventDays)) throw new Error('创建进度无法恢复。');
   return { id: attempt.id, userId, input: { teamName: input.teamName, eventName: input.eventName, displayName: input.displayName,
     ...(input.eventDays ? { eventDays: [...input.eventDays] } : {}),
     ...(input.eventHours ? { eventHours: input.eventHours.map(hours => hours && { ...hours }) } : {}),
-    ...(input.membershipMode ? { membershipMode: input.membershipMode } : {}) } };
+    ...(input.membershipMode ? { membershipMode: input.membershipMode } : {}),
+    ...(input.locations !== undefined ? { locations: normalizeActivityLocations(input.locations, input.eventDays!, true) } : {}) } };
 }
 
 export function readWorkspaceAttempt(storage: AttemptStorage, projectRef: string, userId: string): WorkspaceAttempt | null {

@@ -9,8 +9,11 @@ import { authorizeWorkspaceSelection, eventRoleLabels, initialEventRole, isEvent
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
 import type { EventMapLocation } from '../lib/event-maps.ts';
 import { blankDayHours, resolveEventHours, sameEventDates, sameEventHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
+import { activityLocationArguments, carryActivityHallSelections, emptyActivityLocations, normalizeActivityLocations } from '../lib/activity-locations.ts';
+import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import ActivityCalendar, { type ActivityDayContext } from './ActivityCalendar.tsx';
 import ActivityDateFields from './ActivityDateFields.tsx';
+import ActivityLocationFields from './ActivityLocationFields.tsx';
 import EventMembers from './EventMembers.tsx';
 import TeamMembers from './TeamMembers.tsx';
 import { EventDayAccessManager, EventDayReminders, EventDayRoster, JoinEventDay } from './EventDayAccess.tsx';
@@ -36,7 +39,14 @@ const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_gue
 const emptySetupInput: SetupInput = { teamName: '', eventName: '', displayName: '', eventDays: [''] };
 function sameSetupInput(first: SetupInput, second: SetupInput): boolean {
   return first.teamName === second.teamName && first.eventName === second.eventName && first.displayName === second.displayName &&
-    first.membershipMode === second.membershipMode && sameEventDates(first.eventDays, second.eventDays) && sameEventHours(first.eventHours, second.eventHours);
+    first.membershipMode === second.membershipMode && sameEventDates(first.eventDays, second.eventDays) && sameEventHours(first.eventHours, second.eventHours) &&
+    JSON.stringify(first.locations) === JSON.stringify(second.locations);
+}
+
+function activityLocationError(code: string) {
+  if (code === '23503') return '有会场或展厅已变更，请重新读取目录后选择。';
+  if (code === '23505') return '该名称已存在。请选择目录中的会场或展厅，或使用其他名称。';
+  return undefined;
 }
 const eventLabels: Record<string, string> = {
   draft: '准备中', prepared: '已准备', active: '进行中', settling: '核对中', closed: '已结束', archived: '已归档',
@@ -89,6 +99,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupInput, setSetupInput] = useState<SetupInput>(emptySetupInput);
   const [setupHours, setSetupHours] = useState<(DayHours | undefined)[]>([]);
+  const [setupLocations, setSetupLocations] = useState(emptyActivityLocations);
   const [creating, setCreating] = useState(false);
   const [setupError, setSetupError] = useState('');
   const [setupMessage, setSetupMessage] = useState('');
@@ -105,6 +116,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const [eventName, setEventName] = useState('');
   const [eventDates, setEventDates] = useState<string[]>(['']);
   const [eventHours, setEventHours] = useState<(DayHours | undefined)[]>([]);
+  const [eventLocations, setEventLocations] = useState(emptyActivityLocations);
   const [eventMemberIds, setEventMemberIds] = useState<string[]>([]);
   const [eventRoster, setEventRoster] = useState<{ key: string; members?: TeamMember[]; error?: string }>();
   const [rosterReload, setRosterReload] = useState(0);
@@ -130,6 +142,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const childBusy = useRef({ members: false, team: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false });
   const venueFormOpen = useRef(false);
   const profileFormOpen = useRef(false);
+  const creationFormOpen = useRef(false);
+  creationFormOpen.current = setupOpen || eventOpen;
   const demandDraftOpen = useRef(false);
   const mapEditorOpen = useRef(false);
   const mapEditorLocked = useRef(false);
@@ -226,7 +240,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     // The operating-system file picker temporarily moves focus away from the editor.
     const refresh = () => {
       if (verifiedUserId.current && !mutation.current && !Object.values(childBusy.current).some(Boolean)
-        && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && document.visibilityState === 'visible') {
+        && !creationFormOpen.current && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && document.visibilityState === 'visible') {
         setReload(value => value + 1);
       }
     };
@@ -270,6 +284,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           setUncertainAttempt(null);
           setSetupInput(emptySetupInput);
           setSetupHours([]);
+          setSetupLocations(emptyActivityLocations());
           setSetupOpen(false);
           setSetupError('');
           setSetupMessage('');
@@ -280,6 +295,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           setEventName('');
           setEventDates(['']);
           setEventHours([]);
+          setEventLocations(emptyActivityLocations());
           setEventOpen(false);
           setEventError('');
           setEventMessage('');
@@ -345,7 +361,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setSelection(null);
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      if ((profileFormOpen.current || mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) &&
+      if ((creationFormOpen.current || profileFormOpen.current || mapEditorLocked.current || venueFormOpen.current || demandDraftOpen.current || accessDraftOpen.current || childBusy.current.venue || childBusy.current.demand || childBusy.current.fixture || childBusy.current.access || childBusy.current.calendar) &&
         verifiedUserId.current && session?.user.id === verifiedUserId.current &&
         (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) return;
       generation += 1;
@@ -368,6 +384,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         setUncertainAttempt(null);
         setSetupInput(emptySetupInput);
         setSetupHours([]);
+        setSetupLocations(emptyActivityLocations());
         setSetupOpen(false);
         setSetupError('');
         setSetupMessage('');
@@ -376,6 +393,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         setEventName('');
         setEventDates(['']);
         setEventHours([]);
+        setEventLocations(emptyActivityLocations());
         setEventError('');
         setEventMessage('');
         setSelectionMessage('');
@@ -438,8 +456,10 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     }
     if (!retry) {
       if (!validEventDates(input.eventDays)) { setSetupError('请按先后顺序填写有效且不同的日期。'); return; }
-      try { input.eventHours = resolveEventHours(setupHours, input.eventDays.length); }
-      catch (cause) { setSetupError(cause instanceof Error ? cause.message : '请核对举办日时间。'); return; }
+      try {
+        input.eventHours = resolveEventHours(setupHours, input.eventDays.length);
+        input.locations = normalizeActivityLocations(setupLocations, input.eventDays, true);
+      } catch (cause) { setSetupError(cause instanceof Error ? cause.message : '请核对举办日时间和展厅。'); return; }
     }
     const previous = setupAttempt.current;
     const attempt = retry ?? (previous?.userId === user.id && sameSetupInput(previous.input, input) ? previous : { id: operationId(), userId: user.id, input });
@@ -472,7 +492,10 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         p_event_name: attempt.input.eventName,
         p_display_name: attempt.input.displayName,
       };
-      const result = attempt.input.membershipMode === 'selected'
+      const result = attempt.input.locations
+        ? await client.rpc('create_team_and_event_with_halls', { ...args, p_days: attempt.input.eventDays, p_hours: attempt.input.eventHours,
+          ...activityLocationArguments(attempt.input.locations) }).setHeader('Authorization', await mapRequestBearer(client, attempt.userId))
+        : attempt.input.membershipMode === 'selected'
         ? await client.rpc('create_team_and_event_selected', { ...args, p_days: attempt.input.eventDays, p_hours: attempt.input.eventHours })
         : attempt.input.eventHours
         ? await client.rpc('create_team_and_event_with_schedule', { ...args, p_days: attempt.input.eventDays, p_hours: attempt.input.eventHours })
@@ -492,7 +515,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           setUncertainAttempt(attempt);
           setSetupError('尚未收到明确的创建结果。可以重试上次内容，系统会核对同一次创建操作。');
         } else {
-          setSetupError('创建未完成，请检查名称、举办日期和登录状态后重试。');
+          setSetupError(activityLocationError(result.error.code) ?? '创建未完成，请检查名称、举办日期和展厅后重试。');
         }
         return;
       }
@@ -512,6 +535,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       setUncertainAttempt(null);
       setSetupInput(emptySetupInput);
       setSetupHours([]);
+      setSetupLocations(emptyActivityLocations());
       setSetupOpen(false);
       retainedSelection.current = { userId: attempt.userId, value: { teamId: result.data.teamId, eventId: result.data.eventId } };
       try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, attempt.userId, retainedSelection.current.value); }
@@ -558,6 +582,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     setEventName('');
     setEventDates(['']);
     setEventHours([]);
+    setEventLocations(emptyActivityLocations());
     setEventMemberIds([]);
     setEventError('');
   }, [rosterKey]);
@@ -640,7 +665,8 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       if (!retry && !validEventDates(eventDates)) { setEventError('请按先后顺序填写有效且不同的日期。'); return; }
       if (!retry && !roster?.members) { setEventError('请先读取团队成员名单。'); return; }
       attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(),
-        eventDays: [...eventDates], eventHours: resolveEventHours(eventHours, eventDates.length), memberIds: [...eventMemberIds].sort() } };
+        eventDays: [...eventDates], eventHours: resolveEventHours(eventHours, eventDates.length), memberIds: [...eventMemberIds].sort(),
+        locations: normalizeActivityLocations(eventLocations, eventDates) } };
       if (attempt.userId !== userId) return;
       saveEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
     } catch (cause) {
@@ -655,7 +681,11 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     const current = () => mounted.current && verifiedUserId.current === userId && authVersion.current === authTicket;
     try {
       const args = { p_operation_id: attempt.id, p_team_id: attempt.input.teamId, p_event_name: attempt.input.eventName };
-      const result = attempt.input.memberIds
+      const result = attempt.input.locations
+        ? await client.rpc('create_team_event_with_halls', { ...args, p_days: attempt.input.eventDays,
+          p_hours: attempt.input.eventHours, p_member_ids: attempt.input.memberIds, ...activityLocationArguments(attempt.input.locations) })
+          .setHeader('Authorization', await mapRequestBearer(client, attempt.userId))
+        : attempt.input.memberIds
         ? await client.rpc('create_team_event_with_members', { ...args, p_days: attempt.input.eventDays,
           p_hours: attempt.input.eventHours, p_member_ids: attempt.input.memberIds })
         : attempt.input.eventHours
@@ -675,7 +705,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
           } else {
             setEventError(result.error.code === '42501' ? '你目前没有权限在这个团队新建活动，请刷新后核对。'
               : ['PGRST202', '42883'].includes(result.error.code) ? '活动创建暂时不可用，请稍后重试。'
-                : '活动未建立，请检查名称、举办日期和所选成员后重试。');
+                : activityLocationError(result.error.code) ?? '活动未建立，请检查名称、举办日期、所选展厅和成员后重试。');
           }
         } else setEventError(result.error.code === '42501' ? '你目前无权核对这次创建。原操作已保留，请确认团队权限后再重试。' : '尚未收到明确的创建结果。请重试上次内容，避免重复建立。');
         return;
@@ -691,6 +721,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       setEventName('');
       setEventDates(['']);
       setEventHours([]);
+      setEventLocations(emptyActivityLocations());
       setEventMemberIds([]);
       setEventMessage(value.duplicate ? '已找到上次建立的活动。' : '活动已建立。');
       retainedSelection.current = { userId, value: { teamId: value.teamId, eventId: value.eventId } };
@@ -883,7 +914,13 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
               {(!pendingAttempt || pendingAttempt.input.eventDays) && <ActivityDateFields dates={pendingAttempt?.input.eventDays ?? setupInput.eventDays ?? ['']}
                 hours={pendingAttempt ? pendingAttempt.input.eventHours?.map(hours => hours ?? blankDayHours) : setupHours}
                 onHoursChange={hours => { setupAttempt.current = null; setSetupHours(hours); setSetupError(''); setSetupMessage(''); }}
-                disabled={busy || Boolean(pendingAttempt)} onChange={dates => { setupAttempt.current = null; setSetupInput(current => ({ ...current, eventDays: dates })); setSetupError(''); setSetupMessage(''); }} />}
+                disabled={busy || Boolean(pendingAttempt)} onChange={dates => {
+                  setupAttempt.current = null;
+                  setSetupLocations(value => carryActivityHallSelections(value, setupInput.eventDays ?? [], dates));
+                  setSetupInput(current => ({ ...current, eventDays: dates })); setSetupError(''); setSetupMessage('');
+                }} />}
+              {!pendingAttempt && <ActivityLocationFields dates={setupInput.eventDays ?? []} value={setupLocations} disabled={busy}
+                onChange={value => { setupAttempt.current = null; setSetupLocations(value); setSetupError(''); }} />}
               <label>团队内显示名<input required maxLength={80} value={setupInput.displayName} onChange={event => editSetup('displayName', event.target.value)}
                 disabled={busy || Boolean(pendingAttempt)} autoComplete="nickname" /></label>
               {pendingAttempt && <p className="environment-setup-uncertain">重试会核对上次提交，保留原团队和活动资料。</p>}
@@ -906,8 +943,13 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
                   disabled={busy || Boolean(pendingEvent)} onChange={event => setEventName(event.currentTarget.value)} /></label>
                 {(!pendingEvent || pendingEvent.input.eventDays) && <ActivityDateFields dates={pendingEvent?.input.eventDays ?? eventDates}
                   hours={pendingEvent ? pendingEvent.input.eventHours?.map(hours => hours ?? blankDayHours) : eventHours}
-                  onHoursChange={setEventHours} disabled={busy || Boolean(pendingEvent)} onChange={setEventDates} />}
-                {pendingEvent ? <p className="environment-setup-uncertain">重试会使用原来的举办日和成员选择。</p>
+                  onHoursChange={setEventHours} disabled={busy || Boolean(pendingEvent)} onChange={dates => {
+                    setEventLocations(value => carryActivityHallSelections(value, eventDates, dates));
+                    setEventDates(dates); setEventError('');
+                  }} />}
+                {!pendingEvent && <ActivityLocationFields client={client} userId={user.id} teamId={selectedTeam.id}
+                  dates={eventDates} value={eventLocations} disabled={busy} onChange={value => { setEventLocations(value); setEventError(''); }} />}
+                {pendingEvent ? <p className="environment-setup-uncertain">重试会使用上次提交的举办日、展厅和成员选择。</p>
                   : <fieldset className="environment-member-selection" disabled={busy}>
                     <legend>选择参加活动的团队成员</legend>
                     <p>你会自动加入，初始身份为活动{eventRoleLabels[initialEventRole(selectedTeam.role)]}。所选成员也会沿用各自的团队角色。</p>

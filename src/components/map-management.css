@@ -12,3 +12,48 @@
 .map-management-picker-section{grid-column:1/-1;font-size:12px!important;padding:5px 1px;color:var(--mm-muted)}.map-management-picker-list>.map-management-muted{grid-column:1/-1}.map-management-picker-assignment{padding:11px 13px;border:1px solid #d9dfc9;border-radius:7px;background:#f5f5e9;color:#76704b;font-size:11px;line-height:1.8;overflow-wrap:anywhere}
 
 .map-management-venue-chat{display:grid;gap:8px;max-width:600px;margin:20px auto 0;padding-top:16px;border-top:1px solid var(--mm-line)}
+
+.map-management-chat-link {
+  margin: 8px 8px 0;
+}
+
+.map-management-day-map {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--mm-line);
+  border-radius: 9px;
+  background: var(--mm-surface);
+}
+
+.map-management-day-map-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.map-management-day-map-summary h4 {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.map-management-day-map-summary p {
+  color: var(--mm-muted);
+  font-size: 11px;
+}
+
+.map-management-day-map .map-management-actions:empty {
+  display: none;
+}
+
+.map-management-template-actions:has(.map-management-button) {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px 10px;
+}
+
+.map-management-template-actions .map-management-button {
+  margin-left: auto;
+}

@@ -362,11 +362,12 @@ export async function applyMapTemplateRevision(client: SupabaseClient, scope: Cl
   const selected = eventScope({ ...scope }), snapshot = { ...input };
   requireIds(snapshot.hallId, snapshot.templateId, snapshot.operationId);
   validateRevision(snapshot.templateRevision);
-  validateRevision(snapshot.expectedConfigurationRevision);
+  validateRevision(snapshot.expectedConfigurationRevision, true);
   const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_event_map_template_for_day', { p_team_id: selected.teamId,
     p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_template_id: snapshot.templateId, p_template_revision: snapshot.templateRevision,
     p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal), selected);
-  if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay || !row.draft || row.publishedMapId || row.configurationRevision !== snapshot.expectedConfigurationRevision + 1 ||
+  const expectedResultRevision = Math.max(1, snapshot.expectedConfigurationRevision) + 1;
+  if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay || !row.draft || row.publishedMapId || row.configurationRevision !== expectedResultRevision ||
     row.source?.templateId !== snapshot.templateId || row.source.templateRevision !== snapshot.templateRevision) throw new Error('套用模板的来源或活动配置版本无法核对，请重新读取。');
   return row;
 }
