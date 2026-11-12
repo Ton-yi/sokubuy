@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, reserveCloudMapPublication,
+import { loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions,
   saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 
 const userId = '10000000-0000-4000-8000-000000000001';
 const teamId = '10000000-0000-4000-8000-000000000002';
 const id = '10000000-0000-4000-8000-000000000004';
 const otherId = '20000000-0000-4000-8000-000000000001';
-const publication = '10000000-0000-4000-8000-000000000007';
 const scope: CloudMapScope = { userId, teamId, localScope: 'test:template' };
 const file: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: '原始地图', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] };
 const withBackground = (): MapTemplateFile => ({ ...file, background: { name: 'map.png', width: 30, height: 20, opacity: .5 } });
@@ -51,7 +50,7 @@ function clientFixture() {
           try {
             record.dispatchedBearer = bearer(record.headers);
             await state.onRpc?.(name);
-            const data = name.startsWith('list_') ? [] : name === 'reserve_map_draft_publication' ? publication : {
+            const data = name.startsWith('list_') ? [] : {
               id: args.p_draft_id, revision: Number(args.p_expected_revision) + 1, file: args.p_file,
               location: args.p_location, image_hash: args.p_image_hash, image_path: args.p_image_path, team_id: args.p_team_id, event_id: args.p_event_id,
               created_by: userId, saved_by: userId, created_at: '2026-11-09T06:00:00Z', saved_at: '2026-11-09T06:00:00Z',
@@ -93,7 +92,6 @@ test('all cloud map entry points reject a mismatched, anonymous or missing accou
       () => loadCloudMapDrafts(fixture.client, scope),
       () => loadCloudMapDraftVersions(fixture.client, scope, id),
       () => saveCloudMapDraft(fixture.client, scope, { id, revision: 0, file }),
-      () => reserveCloudMapPublication(fixture.client, scope, id, 1),
       () => loadCloudMapDraftImage(fixture.client, scope, { file: withBackground(), imageHash: 'a'.repeat(64) }),
     ];
     for (const operation of operations) await assert.rejects(operation);
@@ -111,7 +109,6 @@ test('an already aborted signal prevents RPC, upload and download across every m
     () => loadCloudMapDrafts(fixture.client, scope, controller.signal),
     () => loadCloudMapDraftVersions(fixture.client, scope, id, controller.signal),
     () => saveCloudMapDraft(fixture.client, scope, { id, revision: 0, file }, controller.signal),
-    () => reserveCloudMapPublication(fixture.client, scope, id, 1, controller.signal),
     () => loadCloudMapDraftImage(fixture.client, scope, { file: withBackground(), imageHash: 'a'.repeat(64) }, controller.signal),
   ]) await assert.rejects(operation, assertAbort);
   assert.equal(fixture.rpcCalls.length + fixture.uploads.length + fixture.downloads.length, 0);
@@ -168,7 +165,6 @@ test('RPC and storage requests pin the original owner bearer despite later SDK t
   for (const operation of [
     () => loadCloudMapDrafts(fixture.client, scope),
     () => loadCloudMapDraftVersions(fixture.client, scope, id),
-    () => reserveCloudMapPublication(fixture.client, scope, id, 1),
   ]) {
     fixture.state.session = { user: { id: userId, is_anonymous: false }, access_token: 'original-owner-token' };
     await operation();
@@ -185,7 +181,7 @@ test('a request finishing after abort or account switch never returns its result
     const entered = deferred(), release = deferred();
     const controller = new AbortController();
     fixture.state.onRpc = async () => { entered.resolve(); await release.promise; };
-    const pending = reserveCloudMapPublication(fixture.client, scope, id, 1, controller.signal);
+    const pending = loadCloudMapDraftVersions(fixture.client, scope, id, controller.signal);
     await entered.promise;
     if (abort) controller.abort();
     else fixture.state.session = null;

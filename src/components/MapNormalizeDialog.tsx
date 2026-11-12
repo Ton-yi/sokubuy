@@ -64,7 +64,7 @@ function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClos
       </section>
       {enabled && plan.result && <p className="map-normalize-preview" role="status">将调整 {plan.result.changed} 个格子{plan.result.adjusted ? `，其中 ${plan.result.adjusted} 个会向画布内移动以容纳新尺寸` : ''}。</p>}
       {enabled && plan.result && blocked && <section className="map-normalize-conflicts" aria-label="规格化冲突预览">
-        <p role="alert">应用后仍不能保存或发布。
+        <p role="alert">修正冲突后才能保存地图并套用到活动。
           {plan.result.overlapPairCount > 0 && ` ${plan.result.overlappingCellIds.length} 个格子会形成 ${plan.result.overlapPairCount} 对重叠。`}
           {plan.result.duplicateCodes.length > 0 && ` ${plan.result.duplicateCodes.length} 个摊位号重复：${plan.result.duplicateCodes.slice(0, 4).join('、')}${plan.result.duplicateCodes.length > 4 ? '…' : ''}。`}
           {!plan.result.overlapPairCount && !plan.result.duplicateCodes.length && ` ${plan.result.saveBlockReason}`}

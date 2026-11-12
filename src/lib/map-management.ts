@@ -31,6 +31,7 @@ export type EventMapHallConfiguration = {
 export type SaveMapHallInput = { id: string; venueId: string; name: string; expectedRevision: number; operationId: string };
 export type SaveMapVenueInput = { id: string; name: string; address: string; description: string; expectedRevision: number; operationId: string };
 export type ApplyMapTemplateInput = { hallId: string; eventDay?: string | null; templateId: string; templateRevision: number; expectedConfigurationRevision: number; operationId: string };
+type ApplySavedActivityMapInput = { hallId: string; eventDay?: string | null; draftId: string; draftRevision: number; expectedConfigurationRevision: number; operationId: string };
 export type CancelMapTemplateInput = { hallId: string; eventDay: string | null; draftId: string; expectedConfigurationRevision: number; operationId: string };
 export type EventDays = { days: string[]; revision: string; schedules?: EventDayHours[] };
 
@@ -195,7 +196,7 @@ function checkError(error: { code?: string } | null, fallback: string): void {
   if (!error) return;
   if (error.code === '42501') throw new Error('当前账号无权操作这份地图管理资料。');
   if (error.code === '40001') throw new Error('地图配置已在其他页面更新，请重新读取后操作。');
-  if (error.code === '23505') throw new Error('展厅或地图配置已存在；已发布地图不能被覆盖。');
+  if (error.code === '23505') throw new Error('展厅或地图配置已存在。更换活动地图时请先核对摊位匹配。');
   if (error.code === '23503') throw new Error('所选会场、展厅或模板版本已不可用，请重新读取。');
   if (error.code === '22023') throw new Error('地图管理资料不符合保存要求，请核对后重试。');
   throw new Error(fallback);
@@ -381,17 +382,46 @@ export async function attachEventMapHall(client: SupabaseClient, scope: CloudMap
   return row;
 }
 
-export async function applyMapTemplateRevision(client: SupabaseClient, scope: CloudMapScope, input: ApplyMapTemplateInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
-  const selected = eventScope({ ...scope }), snapshot = { ...input };
-  requireIds(snapshot.hallId, snapshot.templateId, snapshot.operationId);
-  validateRevision(snapshot.templateRevision);
+async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
+  snapshot: { hallId: string; eventDay?: string | null; sourceId: string; sourceRevision: number; expectedConfigurationRevision: number; operationId: string },
+  signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  const selected = eventScope({ ...scope });
+  requireIds(snapshot.hallId, snapshot.sourceId, snapshot.operationId);
+  validateRevision(snapshot.sourceRevision);
   validateRevision(snapshot.expectedConfigurationRevision, true);
-  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_event_map_template_for_day', { p_team_id: selected.teamId,
-    p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_template_id: snapshot.templateId, p_template_revision: snapshot.templateRevision,
-    p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal), selected);
+  if (snapshot.eventDay != null && !isEventDay(snapshot.eventDay)) throw new Error('请选择有效的活动日期。');
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_activity_map_for_day', { p_team_id: selected.teamId,
+    p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_source_id: snapshot.sourceId, p_source_revision: snapshot.sourceRevision,
+    p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal, error => {
+    if (!error) return;
+    if (error.code === '42501') throw new Error('当前账号或活动状态无法套用地图。');
+    if (error.code === '40001') throw new Error('地图或展厅配置已更新，请重新读取后套用。');
+    if (error.code === '23505') throw new Error('这个展厅当天已有活动地图，请先核对替换匹配。');
+    if (error.code === '23503') throw new Error('地图、底图或展厅暂不可用，请重新读取后套用。');
+    if (error.code === '22023' || error.code === '23514') throw new Error('地图内容或活动日期不符合套用要求，请核对摊位、展厅和底图。');
+    throw new Error('套用结果暂未确认，请重试同一份地图。');
+  }), selected);
   const expectedResultRevision = Math.max(1, snapshot.expectedConfigurationRevision) + 1;
-  if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay || !row.draft || row.publishedMapId || row.configurationRevision !== expectedResultRevision ||
-    row.source?.templateId !== snapshot.templateId || row.source.templateRevision !== snapshot.templateRevision) throw new Error('套用模板的来源或活动配置版本无法核对，请重新读取。');
+  if (row.hall.id !== snapshot.hallId || snapshot.eventDay && row.eventDay !== snapshot.eventDay ||
+    !row.publishedMapId || row.configurationRevision !== expectedResultRevision) throw new Error('套用的活动地图或配置版本无法核对，请重新读取。');
+  return row;
+}
+
+export async function applyMapTemplateRevision(client: SupabaseClient, scope: CloudMapScope, input: ApplyMapTemplateInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  const snapshot = { ...input };
+  const row = await applyActivityMap(client, scope, { ...snapshot, sourceId: snapshot.templateId, sourceRevision: snapshot.templateRevision }, signal);
+  if (row.draft || row.source?.templateId !== snapshot.templateId || row.source.templateRevision !== snapshot.templateRevision) {
+    throw new Error('套用模板的来源版本无法核对，请重新读取。');
+  }
+  return row;
+}
+
+export async function applySavedActivityMap(client: SupabaseClient, scope: CloudMapScope, input: ApplySavedActivityMapInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  const snapshot = { ...input };
+  const row = await applyActivityMap(client, scope, { ...snapshot, sourceId: snapshot.draftId, sourceRevision: snapshot.draftRevision }, signal);
+  if (row.draft && (row.draft.id !== snapshot.draftId || row.draft.revision !== snapshot.draftRevision)) {
+    throw new Error('套用的活动草稿版本无法核对，请重新读取。');
+  }
   return row;
 }
 

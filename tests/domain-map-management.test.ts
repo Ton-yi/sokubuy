@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
 import { groupAppliedActivityMapTemplates, loadAppliedActivityMapTemplates, removeAppliedActivityMapTemplate, updateAppliedActivityMapTemplates } from '../src/lib/activity-map-template-selection.ts';
 import type { CloudMapDraft, CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
-import { activityMapTemplateChoices, applyMapTemplateRevision, assignMapTemplateHall, attachEventMapHall, cancelMapTemplateApplication, decodeEventMapConfigurationRow, deleteTeamMapAsset, loadEventDays,
+import { activityMapTemplateChoices, applyMapTemplateRevision, applySavedActivityMap, assignMapTemplateHall, attachEventMapHall, cancelMapTemplateApplication, decodeEventMapConfigurationRow, deleteTeamMapAsset, loadEventDays,
   loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, loadMapHalls, saveEventDays, saveMapHall, saveMapVenue } from '../src/lib/map-management.ts';
 
 const user = '10000000-0000-4000-8000-000000000001';
@@ -15,6 +15,7 @@ const hall = '10000000-0000-4000-8000-000000000005';
 const template = '10000000-0000-4000-8000-000000000006';
 const draft = '10000000-0000-4000-8000-000000000007';
 const operation = '10000000-0000-4000-8000-000000000008';
+const eventMap = '10000000-0000-4000-8000-000000000009';
 const other = '20000000-0000-4000-8000-000000000001';
 const now = '2026-11-10T01:00:00.000Z';
 const firstDay = '2026-11-13';
@@ -44,6 +45,14 @@ function configuration(applied = false, day: unknown = null) {
       source_template_id: template, source_template_revision: 5, source_applied_at: now } : null };
 }
 
+function liveConfiguration(day: unknown = null, retainedDraft = false, revision = 2) {
+  const source = configuration(true, day);
+  return { ...configuration(retainedDraft, day), published_map_id: eventMap, configuration_revision: revision,
+    source_template_id: source.source_template_id, source_template_revision: source.source_template_revision,
+    source_template_name: source.source_template_name, source_applied_at: source.source_applied_at,
+    booth_count: 4, map_revision: '12' };
+}
+
 type Params = Record<string, unknown>;
 type Response = { data: unknown; error: { code?: string } | null; count?: number };
 function fixture(reply?: (name: string, args: Params) => Response | undefined) {
@@ -64,7 +73,8 @@ function fixture(reply?: (name: string, args: Params) => Response | undefined) {
           const response = reply?.(name, call.args) ?? { data: name === 'venues' ? [venueRow] : name === 'list_map_halls' ? [hallRow] :
             name === 'list_event_map_configuration_for_days' ? [configuration()] : name === 'get_map_asset_capabilities' ? capabilities :
             name === 'attach_event_map_hall_for_day' ? configuration(false, args.p_event_day) :
-            name === 'apply_event_map_template_for_day' ? configuration(true, args.p_event_day) :
+            name === 'apply_activity_map_for_day' ? liveConfiguration(args.p_event_day, false,
+              Math.max(1, Number(args.p_expected_configuration_revision)) + 1) :
             name === 'save_map_venue' ? { ...venueRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name } :
             { ...hallRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name }, error: null };
           return resolve(Array.isArray(response.data) ? { ...response, count: response.count ?? response.data.length, data: response.data.slice(first, last + 1) } : response);
@@ -151,7 +161,7 @@ test('activity template removal verifies the exact cleared date and hall revisio
   const missing = fixture(() => ({ data: { templateId: template, configurations: [cleared[0]] }, error: null }));
   await assert.rejects(removeAppliedActivityMapTemplate(missing.client, activityScope, request), /移除结果无法核对/);
   const published = fixture(() => ({ data: null, error: { code: '23505' } }));
-  await assert.rejects(removeAppliedActivityMapTemplate(published.client, activityScope, request), /仍用于本活动的已发布地图/);
+  await assert.rejects(removeAppliedActivityMapTemplate(published.client, activityScope, request), /仍用于本活动的地图/);
 });
 
 test('explicit archiving saves the exact shared template revision to the selected cloud hall', async () => {
@@ -290,7 +300,7 @@ test('configuration decoding rejects wrong scopes, inconsistent draft references
   }
 });
 
-test('activity attachment and template application preserve configuration revision guards', async () => {
+test('applying a saved template activates its exact revision and returns a live map without another draft', async () => {
   const { client, calls } = fixture();
   const attached = await attachEventMapHall(client, activityScope, { hallId: hall, eventDay: laterDay, operationId: operation });
   assert.equal(attached.configurationRevision, 1);
@@ -298,11 +308,14 @@ test('activity attachment and template application preserve configuration revisi
   assert.equal(attached.draft, undefined);
   const applied = await applyMapTemplateRevision(client, activityScope, { hallId: hall, templateId: template, eventDay: laterDay,
     templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation });
-  assert.equal(applied.draft?.id, draft);
+  assert.equal(applied.draft, undefined);
+  assert.equal(applied.publishedMapId, eventMap);
+  assert.equal(applied.source?.templateRevision, 5);
+  assert.equal(applied.configurationRevision, 2);
   assert.equal(applied.eventDay, laterDay);
   assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_operation_id: operation, p_event_day: laterDay });
-  assert.deepEqual(calls[1].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_template_id: template,
-    p_template_revision: 5, p_expected_configuration_revision: 1, p_operation_id: operation, p_event_day: laterDay });
+  assert.deepEqual(calls[1].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_source_id: template,
+    p_source_revision: 5, p_expected_configuration_revision: 1, p_operation_id: operation, p_event_day: laterDay });
 });
 
 test('applying to a new activity hall makes one call and expects the attached configuration revision', async () => {
@@ -311,10 +324,25 @@ test('applying to a new activity hall makes one call and expects the attached co
     templateRevision: 5, expectedConfigurationRevision: 0, operationId: operation };
   assert.equal((await applyMapTemplateRevision(client, activityScope, input)).configurationRevision, 2);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].name, 'apply_event_map_template_for_day');
+  assert.equal(calls[0].name, 'apply_activity_map_for_day');
   assert.equal(calls[0].args.p_expected_configuration_revision, 0);
-  const wrongRevision = fixture(() => ({ data: { ...configuration(true, laterDay), configuration_revision: 1 }, error: null }));
+  const wrongRevision = fixture(() => ({ data: liveConfiguration(laterDay, false, 1), error: null }));
   await assert.rejects(applyMapTemplateRevision(wrongRevision.client, activityScope, input), /版本无法核对/);
+});
+
+test('an existing activity draft is applied through the same command and returns its live map', async () => {
+  const { client, calls } = fixture();
+  const result = await applySavedActivityMap(client, activityScope, { hallId: hall, draftId: draft, draftRevision: 1,
+    expectedConfigurationRevision: 2, operationId: operation, eventDay: laterDay });
+  assert.equal(result.publishedMapId, eventMap);
+  assert.equal(result.configurationRevision, 3);
+  assert.equal(result.draft, undefined);
+  assert.equal(result.source?.templateId, template);
+  assert.deepEqual(calls.map(({ name, args }) => ({ name, args })), [{
+    name: 'apply_activity_map_for_day',
+    args: { p_team_id: team, p_event_id: event, p_hall_id: hall, p_source_id: draft, p_source_revision: 1,
+      p_expected_configuration_revision: 2, p_operation_id: operation, p_event_day: laterDay },
+  }]);
 });
 
 test('cancelling a template binds its draft, exact activity day, and configuration revision', async () => {
@@ -329,10 +357,11 @@ test('cancelling a template binds its draft, exact activity day, and configurati
   await assert.rejects(cancelMapTemplateApplication(mismatched.client, activityScope, input), /配置无法核对/);
 });
 
-test('applying a template rejects published destinations, mismatched source revisions and stale configuration results', async () => {
-  const input = { hallId: hall, templateId: template, templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation };
-  for (const invalid of [{ ...configuration(true), published_map_id: other }, { ...configuration(true), configuration_revision: 4 },
-    { ...configuration(true), source_template_id: other }]) {
+test('applying a template rejects a missing live map, intermediate drafts, stale revisions and mismatched source or day', async () => {
+  const input = { hallId: hall, templateId: template, templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation, eventDay: laterDay };
+  const live = liveConfiguration(laterDay);
+  for (const invalid of [{ ...live, published_map_id: null }, liveConfiguration(laterDay, true), { ...live, configuration_revision: 4 },
+    { ...live, source_template_id: other }, { ...live, source_template_revision: 6 }, liveConfiguration(firstDay)]) {
     const { client } = fixture(() => ({ data: invalid, error: null }));
     await assert.rejects(applyMapTemplateRevision(client, activityScope, input));
   }

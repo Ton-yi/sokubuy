@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { generateBoothUnits } from '../src/domain/booths.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { defaultEventMap, eventFieldHash, eventFieldLocation, FieldMapUnavailableError, loadEventBooths, loadEventFieldMap, loadEventMaps, loadEventMapVersionId, publishEventMap } from '../src/lib/event-maps.ts';
+import { defaultEventMap, eventFieldHash, eventFieldLocation, FieldMapUnavailableError, loadEventBooths, loadEventFieldMap, loadEventMaps, loadEventMapVersionId, replaceEventMap } from '../src/lib/event-maps.ts';
 
 function reply(rows: unknown[], total: number) {
   return Response.json(rows, { headers: { 'content-range': `*/${total}` } });
@@ -86,8 +86,11 @@ test('field map reads distinguish unavailable maps from failures that can be ret
     cause instanceof Error && !(cause instanceof FieldMapUnavailableError));
 });
 
-test('a duplicate private upload can resume the same publication request', async () => {
+test('a duplicate private upload can resume the same map replacement request', async () => {
   const requests: string[] = [];
+  const templateId = '00000000-0000-4000-8000-000000000005';
+  const expectedVersionId = '00000000-0000-4000-8000-000000000006';
+  const expectedUserId = '00000000-0000-4000-8000-000000000007';
   const client = clientWith(async (input, init) => {
     const url = new URL(String(input));
     requests.push(url.pathname);
@@ -96,33 +99,65 @@ test('a duplicate private upload can resume the same publication request', async
       return Response.json({ statusCode: '409', error: 'Duplicate', message: 'The resource already exists' }, { status: 409 });
     }
     const payload = JSON.parse(String(init?.body));
-    assert.equal(payload.p_operation_id, operationId);
-    assert.deepEqual(payload.p_background, { ...file.background, path });
-    assert.deepEqual(payload.p_cells, file.cells);
-    assert.deepEqual(payload.p_groups, []);
+    assert.deepEqual(payload, { p_team_id: scope.teamId, p_event_id: scope.eventId, p_map_id: scope.mapId, p_template_id: templateId,
+      p_template_revision: 3, p_expected_version_id: expectedVersionId, p_operation_id: operationId });
     return Response.json({ id: scope.mapId, hall_id: 'hall', booth_count: 2, revision: '1' });
   });
-  const published = await publishEventMap(client, { ...scope, operationId, file, location: { venueId: 'venue', hallId: 'hall', hallName: '东厅' },
-    image: { name: '会场.png', width: 800, height: 400, blob: new Blob(['image'], { type: 'image/png' }) } });
-  assert.equal(published.id, scope.mapId);
-  assert.deepEqual(requests, [`/storage/v1/object/stallrun-event-maps/${path}`, '/rest/v1/rpc/publish_event_map']);
+  Object.defineProperty(client, 'auth', { value: { getSession: async () => ({
+    data: { session: { user: { id: expectedUserId, is_anonymous: false }, access_token: 'member-token' } }, error: null,
+  }) } });
+  const applied = await replaceEventMap(client, { ...scope, operationId, expectedVersionId, expectedUserId, templateId, templateRevision: 3,
+    image: { name: '会场.png', width: 800, height: 400, blob: new Blob(['image'], { type: 'image/png' }) } }, new AbortController().signal);
+  assert.equal(applied.id, scope.mapId);
+  assert.deepEqual(requests, [`/storage/v1/object/stallrun-event-maps/${path}`, '/rest/v1/rpc/replace_event_map']);
 });
 
-test('publication sends named cell groups separately from booth geometry', async () => {
-  const grouped: MapTemplateFile = {
-    ...file,
-    cells: [0, 1].map(index => ({ ...file.cells[0], id: `cell-${index}`, number: index + 1,
-      geometry: { x: index / 2, y: 0, width: .5, height: 1 } })),
-    groups: [{ id: 'aisle', name: '东侧通道', cellIds: ['cell-1', 'cell-0'] }],
-  };
+function appliedFieldClient(background: unknown) {
+  const imageRequests: string[] = [];
+  const units = generateBoothUnits(file.cells, file.numbering);
   const client = clientWith(async (input, init) => {
-    assert.equal(new URL(String(input)).pathname, '/rest/v1/rpc/publish_event_map');
-    const payload = JSON.parse(String(init?.body));
-    assert.deepEqual(payload.p_groups, grouped.groups);
-    assert.deepEqual(payload.p_cells, grouped.cells);
-    return Response.json({ id: scope.mapId, hall_id: 'hall', booth_count: 4, revision: '1' });
+    const url = new URL(String(input));
+    if (url.pathname.startsWith('/storage/v1/')) {
+      imageRequests.push(url.pathname);
+      assert.equal(init?.cache, 'no-store');
+      return new Response('pinned image', { headers: { 'Content-Type': 'image/png' } });
+    }
+    if (url.pathname.endsWith('/event_booths')) {
+      return reply(units.map(unit => ({ id: unit.id, code: unit.code, geometry: unit.hitArea })), units.length);
+    }
+    assert.equal(url.pathname, '/rest/v1/event_maps');
+    if (url.searchParams.get('select') === 'template_version_id') return Response.json([{ template_version_id: 'version' }]);
+    return Response.json([{ id: scope.mapId, hall_id: 'hall', name: file.name, event_day: '2026-11-12', created_at: '2026-11-06T01:00:00+00:00',
+      template_version_id: 'version', template: { template_id: 'template' }, event: { name: '活动' }, hall: { name: '东厅', venue: null },
+      schema_version: 1, rules: file.numbering, units, background }]);
   });
-  await publishEventMap(client, { ...scope, operationId, file: grouped, location: { venueId: 'venue', hallId: 'hall', hallName: '东厅' } });
+  return { client, imageRequests };
+}
+
+test('an applied map reads the exact pinned private image without exposing storage metadata to the canvas', async () => {
+  for (const context of ['template', scope.eventId]) {
+    const pinnedPath = `${operationId}/${scope.teamId}/${context}/${'a'.repeat(64)}`;
+    const { client, imageRequests } = appliedFieldClient({ ...file.background, bucket: 'stallrun-map-drafts', path: pinnedPath });
+    const result = await loadEventFieldMap(client, scope, new AbortController().signal);
+    assert.deepEqual(imageRequests, [`/storage/v1/object/stallrun-map-drafts/${pinnedPath}`]);
+    assert.deepEqual(result.background, file.background);
+    assert.equal(await result.image?.text(), 'pinned image');
+    assert.deepEqual(result.map.units.map(unit => unit.code), ['A-01a', 'A-01b']);
+  }
+});
+
+test('invalid background references never dispatch a field image request', async () => {
+  for (const reference of [
+    { bucket: 'other-bucket', path },
+    { bucket: 'stallrun-map-drafts', path },
+    { bucket: 'stallrun-map-drafts', path: `${operationId}/${scope.mapId}/template/${'a'.repeat(64)}` },
+    { bucket: 'stallrun-map-drafts', path: `${operationId}/${scope.teamId}/${scope.mapId}/${'a'.repeat(64)}` },
+    { bucket: 'stallrun-map-drafts', path: `${operationId}/${scope.teamId}/template/bad-hash` },
+  ]) {
+    const { client, imageRequests } = appliedFieldClient({ ...file.background, ...reference });
+    await assert.rejects(loadEventFieldMap(client, scope, new AbortController().signal), /无法识别.*地图.*格式/u);
+    assert.deepEqual(imageRequests, []);
+  }
 });
 
 test('field links preserve the target task and notification view within a valid activity route', () => {

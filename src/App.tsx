@@ -60,7 +60,7 @@ const navigation = [
 ];
 
 const models = [
-  { name: '场地与地图', code: 'MAP', icon: MapPin, description: '把可编辑的地图与每次活动的固定版本分开。', entities: ['Venue / Hall', 'MapTemplate / TemplateVersion', 'EventMap / EventBooth'], rule: '模板发布后不可原地修改。活动保存已选版本的独立快照；摊位格子与 a / b 购买单元分别建模。', detail: '同一个编号在不同展厅可以重复。匹配时必须同时带上活动地图和展厅上下文。' },
+  { name: '场地与地图', code: 'MAP', icon: MapPin, description: '把可编辑的地图与每次活动的固定版本分开。', entities: ['Venue / Hall', 'MapTemplate / TemplateVersion', 'EventMap / EventBooth'], rule: '活动使用已套用地图的固定版本。摊位格子与 a / b 购买单元分别建模。', detail: '同一个编号在不同展厅可以重复。匹配时必须同时带上活动地图和展厅上下文。' },
   { name: '需求与执行', code: 'PURCHASE', icon: Layers3, description: '保留客户要什么，以及现场实际买到了什么。', entities: ['SourceRequest', 'BoothTask', 'PurchaseRecord'], rule: '原始需求保持不变；实际数量、价格、缺货与异常原因记入新的现场记录。', detail: '前往、排队、购买中是执行状态；买到、部分买到、无货是结果。两条状态轴独立。' },
   { name: '协作与同步', code: 'SYNC', icon: GitBranch, description: '每一次操作都有身份、版本和唯一编号。', entities: ['TeamMember / EventMember', 'OperationReceipt', 'EventChange'], rule: '当天成员可直接记录购买，提交时核对任务版本。断网时可保留购买草稿。', detail: '浏览器待发送队列与服务端幂等回执相配合。实时消息用来提示更新，重连后依然要拉取增量。' },
   { name: '结算与交接', code: 'SETTLEMENT', icon: ShieldCheck, description: '最终结果可追溯、可重复导出。', entities: ['SettlementVersion', 'SettlementLine', 'Versioned export contract'], rule: '结算确认会冻结当时的购买结果。后续更正须另建版本；本轮演练会冻结后续写入。', detail: '其他主系统尚未提供，先保留通用导入与导出契约。具体字段映射之后由适配器处理。' },

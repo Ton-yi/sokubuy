@@ -92,7 +92,7 @@
 .map-ws-member-count { color: var(--ws-muted); font-size: 11px; }
 .map-ws-save-group { align-items: center; gap: 3px; padding: 4px; }
 .map-ws-saved-label { max-width: 110px; overflow: hidden; padding: 0 5px 0 8px; color: var(--ws-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.map-ws-save, .map-ws-publish {
+.map-ws-save, .map-ws-apply {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -111,9 +111,9 @@
 .map-ws-save[data-can-save="false"] { color: var(--ws-muted); }
 .map-ws-autosave-indicator { width: 6px; height: 6px; flex: none; border: 1px solid #929f98; border-radius: 50%; }
 .map-ws-autosave-indicator[data-enabled="true"] { border-color: #52836b; background: #52836b; }
-.map-ws .map-ws-publish { min-width: 72px; color: white; background: var(--ws-accent); }
-.map-ws .map-ws-publish:hover:not(:disabled) { background: #1c4136; }
-.map-ws .map-ws-publish:disabled { color: #62726a; background: #e8ece9; opacity: 1; }
+.map-ws .map-ws-apply { min-width: 72px; color: white; background: var(--ws-accent); }
+.map-ws .map-ws-apply:hover:not(:disabled) { background: #1c4136; }
+.map-ws .map-ws-apply:disabled { color: #62726a; background: #e8ece9; opacity: 1; }
 
 .map-ws-popover {
   position: absolute;
@@ -357,11 +357,11 @@
   .map-ws-members-button { width: 34px; min-width: 34px; min-height: 35px; padding: 0; }
   .map-ws-members-button > svg:last-child, .map-ws-member-count, .map-ws-save span { display: none; }
   .map-ws-avatar { width: 23px; height: 23px; }
-  .map-ws-save, .map-ws-publish { min-height: 37px; padding: 0 6px; }
+  .map-ws-save, .map-ws-apply { min-height: 37px; padding: 0 6px; }
   .map-ws-save { width: 31px; }
   .map-ws-autosave-indicator { position: absolute; top: 6px; right: 4px; width: 4px; height: 4px; }
-  .map-ws .map-ws-publish { min-width: 45px; }
-  .map-ws-publish svg { display: none; }
+  .map-ws .map-ws-apply { min-width: 45px; }
+  .map-ws-apply svg { display: none; }
   .map-ws-members-popover { right: -76px; }
   .map-ws-message { top: calc(max(var(--ws-gap), env(safe-area-inset-top)) + 51px); }
   .map-ws-dock-zone:is(.map-ws-side-bottom, .map-ws-side-top, .map-ws-side-corner-horizontal, .map-ws-side-corner-vertical) { --ws-dock-gap: 7px; }

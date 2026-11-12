@@ -1,7 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { parseMapTemplateFile, serializeMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import type { TemplateImage } from './map-template-package.ts';
-import { operationId } from './id.ts';
 
 type DraftDetails = {
   location?: { venueId: string; venueName: string; hallId: string; hallName: string };
@@ -61,15 +60,4 @@ export async function saveMapDraft(scope: string, id: string, revision: number, 
     await drafts.put({ ...next, content, savedAt: new Date().toISOString() });
   });
   return { ...next, file };
-}
-
-export function reserveMapPublication(scope: string, id: string, revision: number): Promise<string> {
-  return db.transaction('rw', drafts, async () => {
-    const draft = await drafts.get([scope, id]);
-    if (!draft || draft.revision !== revision) throw new Error('草稿已在另一页面更新，请重新打开后再发布。');
-    if (draft.publicationId) return draft.publicationId;
-    const publicationId = operationId();
-    await drafts.put({ ...draft, publicationId });
-    return publicationId;
-  });
 }

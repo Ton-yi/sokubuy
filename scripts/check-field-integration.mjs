@@ -290,6 +290,14 @@ try {
   await db.exec(activityTemplateRemoval);
   await verify('verify-activity-map-template-removal.sql');
 
+  stage = 'one-step activity map apply';
+  const activityMapApply = await read('database/activity-map-apply.sql');
+  const activityMapApplyMigrations = names.filter(name => name.endsWith('_stallrun_activity_map_apply.sql'));
+  assert.equal(activityMapApplyMigrations.length, 1, 'Expected a single one-step activity map apply migration.');
+  assert.equal(await read('supabase/migrations/' + activityMapApplyMigrations[0]), activityMapApply);
+  await db.exec(activityMapApply);
+  await verify('verify-activity-map-apply.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals']) {

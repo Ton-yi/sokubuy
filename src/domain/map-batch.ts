@@ -46,7 +46,7 @@ export function previewBoothMatrix(
   integer(startNumber, '起始编号');
   const count = rows * columns;
   assertDomain(count <= MAX_BOOTH_MATRIX_CELLS, 'MATRIX_SIZE', `每批最多生成 ${MAX_BOOTH_MATRIX_CELLS} 个格子。`);
-  assertDomain(value.cells.length + count <= MAX_TEMPLATE_CELLS, 'MATRIX_SIZE', `每张地图最多可发布 ${MAX_TEMPLATE_CELLS} 个格子。`);
+  assertDomain(value.cells.length + count <= MAX_TEMPLATE_CELLS, 'MATRIX_SIZE', `每张地图最多可容纳 ${MAX_TEMPLATE_CELLS} 个格子。`);
   integer(startNumber + (count - 1), '末尾编号');
   assertDomain([x, y, width, height, gapX, gapY].every(Number.isFinite) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
     gapX >= 0 && gapX <= 1 && gapY >= 0 && gapY <= 1, 'INVALID_MATRIX_GEOMETRY', '起点须大于等于 0，格子宽高须大于 0，间距须在 0% 到 100% 之间。');

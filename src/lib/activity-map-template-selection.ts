@@ -35,7 +35,7 @@ export async function removeAppliedActivityMapTemplate(client: SupabaseClient, s
     p_template_id: snapshot.templateId, p_expected_drafts: snapshot.expectedDrafts, p_operation_id: snapshot.operationId }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await mapRequestBearer(client, selected.userId, signal);
-  if (error?.code === '23505') throw new Error('此模板仍用于本活动的已发布地图，请先更换对应地图。');
+  if (error?.code === '23505') throw new Error('此模板仍用于本活动的地图，请先更换对应地图。');
   if (error?.code === '40001') throw new Error('活动地图草稿已更新，请重新读取后移除模板。');
   if (error?.code === '42501') throw new Error('当前账号无权从此活动移除地图模板。');
   if (error) throw new Error('活动模板移除结果尚未确认，请重试。');

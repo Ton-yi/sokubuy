@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
-  History, Layers2, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, Upload, UsersRound, X,
+  History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, UsersRound, X,
 } from 'lucide-react';
 import './map-workspace-shell.css';
 
@@ -24,24 +24,20 @@ type Props = {
   onSave: () => void;
   autoSave?: boolean;
   onToggleAutoSave?: () => void;
-  onPublish: () => void;
   onDuplicate?: () => void;
   onReplaceBackground?: () => void;
   onImport?: (withImage: boolean) => void;
   onExport?: (withImage: boolean) => void;
-  onApply?: () => void;
+  applyAction?: { label: string; enabled: boolean; hint?: string; onClick: () => void };
   onDiscard?: () => void;
   onShowVersions?: () => void;
   onOpenPreferences?: () => void;
   canRename?: boolean;
   canSave?: boolean;
-  canPublish?: boolean;
   navigationLocked?: boolean;
   busy?: boolean;
   hasBackgroundImage?: boolean;
   savedLabel?: string;
-  publishLabel?: string;
-  publishHint?: string;
   notice?: string;
   noticeId?: number;
   error?: string;
@@ -105,9 +101,9 @@ function DockChoices({ value, onChange }: { value: DockSide; onChange: (side: Do
 
 export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
-  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onPublish, onDuplicate, onReplaceBackground, onImport, onExport, onApply, onDiscard, onShowVersions,
-  onOpenPreferences, canRename = true, canSave = true, canPublish = true, navigationLocked = false, busy = false,
-  hasBackgroundImage = false, savedLabel, publishLabel = '发布', publishHint, notice, noticeId, error, members = [],
+  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, onDiscard, onShowVersions,
+  onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
+  hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
   membersScopeLabel = '此浏览器', zoom, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
 }: Props) {
   const popupId = useId();
@@ -307,7 +303,6 @@ export default function MapWorkspaceShell({
               <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> 导出模板</button>
               {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> 导出模板和底图</button>}
             </>}
-            {onApply && <button type="button" disabled={locked} onClick={() => runPopupAction(onApply)}><Copy size={16} /> 套用到本场活动</button>}
             {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
             {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> 放弃未保存修改</button>}
             {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
@@ -368,7 +363,8 @@ export default function MapWorkspaceShell({
             onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label="保存草稿" title={saveTitle}>
             <Save size={15} /><span>保存</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
           </button>
-          <button type="button" className="map-ws-publish" disabled={busy || !canPublish} onClick={onPublish} title={publishHint || publishLabel}><Upload size={15} /><span>{publishLabel}</span></button>
+          {applyAction && <button type="button" className="map-ws-apply" disabled={busy || !applyAction.enabled}
+            onClick={applyAction.onClick} title={applyAction.hint ?? applyAction.label}><MapPin size={15} /><span>{applyAction.label}</span></button>}
         </div>
       </div>
     </header>

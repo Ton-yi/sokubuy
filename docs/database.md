@@ -1,6 +1,6 @@
 # 数据库基线与服务契约
 
-代码／契约实现 v0.1.26。既有托管功能含团队引导、活动工作区、成员协作、地图发布、私有草稿与 v2 需求导入；本轮增加团队地图资产和活动展厅配置，最终迁移与部署结果见交付状态。更新于 2026-11-10（日本时间）。
+活动地图套用契约更新于 v0.1.62。迁移与部署记录见交付状态。更新于 2026-11-12（日本时间）。
 
 **v0.1.3 基线和团队引导已部署到独立 staging PostgreSQL 17.11.0.011。v0.1.5 的可空实际单价只修改本地基线、演练和规划契约，尚未向远端执行增量迁移。云端购买入口实现前须审查并部署兼容迁移，不能对已有库重放 schema.sql。**
 
@@ -23,6 +23,7 @@ v0.1.6 单独部署 `database/workspace.sql`：已有团队新增活动与私有
 | `database/demand-import.sql` | v2 预览、确认和共享待办读取；客户与摊位附件、备注 | 已部署至 staging，迁移 `20261106031521` |
 | `database/map-drafts.sql` | 原有地图草稿、追加版本和私有底图底座 | 原按账号边界由 team-map-assets.sql 兼容扩展为团队资产 |
 | `database/team-map-assets.sql` | 团队模板／目录、统一能力、活动展厅配置与指定模板修订套用 | v0.1.26 增量；65 项断言、31 项拒绝路径与托管事务角色核验通过，最终部署另记 |
+| `database/activity-map-apply.sql` | 一次套用生成活动地图、摊位及来源记录 | v0.1.62 增量，回滚用例在 `database/verify-activity-map-apply.sql` |
 | `api/openapi.json` | OpenAPI 3.1 的 7 条未来 HTTP 路径及命令、数据契约 | 本地 v0.1.7-design 保留可空单价；全部路径仍为 planned，占位主机使用保留的 `.invalid` 域名 |
 | `scripts/check-schema.mjs` | 创建临时 PGlite 数据库，装载 DDL、验证约束与 RLS | 已执行；不会连接云数据库 |
 | `scripts/check-bootstrap.mjs` / `database/verify-bootstrap.sql` | 本地引导检查／真实数据库事务内角色模拟和回滚检查 | 已执行；不等于真实邮件或 Auth 会话验收 |
@@ -100,7 +101,7 @@ v0.1.5 的可空价差异仍没有远端迁移。v0.1.6 的工作区增量通过
 
 `get_map_asset_capabilities` 统一返回模板读写、目录管理、活动读取／编辑／发布能力；活动读取依 `can_read_event`，活动配置修改依 `can_manage_event`。细分权限管理界面后置，RPC 和私有 Storage 重新核验当前成员关系。
 
-`event_map_halls` 保存活动加入的展厅、当前草稿及配置修订。`attach_event_map_hall` 加入既有云端展厅，`apply_event_map_template` 按指定共享模板 ID、来源修订和期望配置修订创建活动独立草稿；`source_template_id`、`source_template_revision`、`source_applied_at` 持久记录来源。共享模板修订与下述发布链版本号分开，源内容不回写活动。已发布地图拒绝覆盖。
+`event_map_halls` 保存活动加入的展厅和配置修订。首次套用团队模板时记录 `applied_template_id`、`applied_template_revision`、`applied_template_at`，引用不可变来源版本。已有活动草稿沿用原关联与历史。已套用地图的版本独立保存，更换时核对原活动需求与新摊位的匹配。
 
 目录写入使用 `save_map_venue`／`save_map_hall` 的期望修订、操作 ID 和幂等回执。`save_map_draft` 新增可选 `p_image_path`，新客户端明确保留实际路径；旧调用可由服务端解析原图。新上传使用 `teamId/teamId/template-or-eventId/hash`，读取兼容原作者路径及活动沿用的源模板图片。文件仍为私有不可变对象，跨团队／无关活动路径被拒绝。
 
@@ -114,13 +115,13 @@ BoothCell 是编辑器格子，可是单格或 a/b 双格；BoothUnit 是订单�
 
 格子是归一化矩形，摊位点击区域可以是矩形或带斜线方向和分片标记的三角形。现场使用已存储的摊位编号和点击区域，沿用半开区间规则处理边界。发布命令在 SQL 端校验前缀、编号、重复与重叠，并根据格子和编号规则生成摊位。SHA-256 由数据库从快照生成。
 
-### 发布 RPC
+### 套用 RPC
 
-`publish_event_map` 接收团队、活动、操作 ID、会场与展厅、地图名称、格子、编号规则和底图元数据。活动处于 draft、prepared 或 active 时，活跃的团队拥有者、管理员和活动领队可以发布。每场活动的每个展厅可发布一份快照。同一会场、同名展厅会复用云端展厅 ID，其他活动仍各有自己的地图和摊位 ID。活动发布后会出现在会场履历中。
+`apply_activity_map_for_day` 接收团队、活动、举办日、展厅、已保存来源的 ID 和修订、期望配置修订及操作 ID。活动处于 draft、prepared 或 active 时，具备该活动管理权限的成员可套用。每个活动日和展厅最多一张活动地图。活动会在会场履历中出现。
 
-客户端提交 1 至 5000 个格子，格子 JSON 最多 2 MiB。数据库在一个事务内生成并写入版本、地图、全部摊位、活动变更和回执。响应返回 `id`、`hall_id`、`booth_count` 及十进制字符串 `revision`。同一活动的相同操作 ID、操作者和内容可重放原响应，重试时仍会核对权限。会场不可用或底图未上传时返回 `23503`，展厅已有活动地图时返回 `23505`，输入或重放参数无效时返回 `22023`，权限或活动状态不符时返回 `42501`。
+数据库从保存的修订读取 1 至 5000 个格子，在同一事务中写入活动配置、快照、地图、全部摊位、活动变更和回执。响应返回展厅配置、`published_map_id`、`booth_count` 和 `map_revision`。同一活动、操作 ID、操作者和内容可重放原响应，重试时重新核对权限。
 
-地图快照保存 `schemaVersion`、`cells`、`units`、`rules`、`background`。底图文件先通过私有 `stallrun-event-maps` 存储桶上传，接受 PNG、JPEG 或 WebP，最多 8 MiB。数据库核对 `teamId/eventId/operationId` 路径、上传者、文件大小和 MIME 类型。只有活动管理者可以上传。发布前由上传者在仍有管理权限时核对，发布后由有权查看活动的成员读取。无底图文件时可以保留画布宽高，现场仍能读取摊位编辑层。
+地图快照保存 `schemaVersion`、`cells`、`units`、`rules`、`background` 和可选的 `groups`。首次套用时引用已保存的不可变底图，现场按活动地图及举办日权限读取这一文件。历史活动底图与更换流程所上传的底图可从私有 `stallrun-event-maps` 读取。无底图文件时可保留画布宽高，现场仍能使用摊位层。
 
 ## 4. 原始需求、现场结果和结算
 

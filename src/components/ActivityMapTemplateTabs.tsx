@@ -18,7 +18,7 @@ type Props = {
   appliedTemplates: readonly AppliedActivityMapTemplate[];
   loading?: boolean;
   disabled?: boolean;
-  renderTemplate: (template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[], inAppliedTab: boolean) => ReactNode;
+  renderTemplate: (template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[]) => ReactNode;
 };
 
 export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, renderTemplate }: Props) {
@@ -54,7 +54,7 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
     </div>
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${activeTab}`} aria-busy={loading}>
       {shown.length ? <div className="map-management-template-grid">
-        {shown.map(({ template, uses }) => renderTemplate(template, uses, activeTab === 'applied'))}
+        {shown.map(({ template, uses }) => renderTemplate(template, uses))}
       </div> : !loading && <div className="map-management-empty">
         <MapIcon size={28} aria-hidden="true" />
         <strong>{activeTab === 'applied' ? '本活动还未套用此展厅的模板' : '这个展厅还没有地图模板'}</strong>

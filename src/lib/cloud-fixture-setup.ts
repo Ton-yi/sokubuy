@@ -1,14 +1,16 @@
 import Dexie, { type Table } from 'dexie';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { publishEventMap } from './event-maps.ts';
+import { loadCloudMapDrafts, saveCloudMapDraft } from './cloud-map-drafts.ts';
+import { loadEventMaps } from './event-maps.ts';
 import { loadFixtureRehearsal } from './fixture-rehearsal.ts';
 import { operationId } from './id.ts';
+import { applyMapTemplateRevision, loadEventMapConfiguration, loadMapHalls, saveMapHall } from './map-management.ts';
 import { createVenue, loadVenues } from './venues.ts';
 
 export const cloudFixtureName = '【测试】StallRun v2 云端清单';
 
 export interface CloudFixtureScope { projectRef: string; userId: string; teamId: string }
-type FixtureMapAttempt = { name: string; hallId: string; operationId: string; mapId?: string };
+type FixtureMapAttempt = { name: string; hallId: string; operationId: string; templateId?: string; mapId?: string };
 export interface CloudFixtureAttempt {
   key: string;
   operationId: string;
@@ -56,7 +58,7 @@ async function reserveSetup(scope: CloudFixtureScope, hallNames: readonly string
     Promise.all(hallNames.map(async name => ({
       name,
       hallId: await setupId(`stallrun.cloud-fixture.hall:${teamScope}:${name}`),
-      operationId: await setupId(`stallrun.cloud-fixture.publish:${key}:${name}`),
+      operationId: await setupId(`stallrun.cloud-fixture.apply:${key}:${name}`),
     }))),
   ]);
   return database.transaction('rw', attempts, async () => {
@@ -127,18 +129,50 @@ export async function prepareCloudFixture(
     if (current.eventId && current.eventId !== eventId) throw new Error('保存的测试活动与服务器创建结果不一致。');
     return { ...current, eventId };
   });
+  const templateScope = { ...scope, eventId: null, localScope: `${attempt.key}:templates` };
+  const activityScope = { ...scope, eventId, localScope: `${attempt.key}:${eventId}` };
+  const [catalogueHalls, templates, maps, configurations] = await Promise.all([
+    loadMapHalls(client, templateScope, venueId, signal),
+    loadCloudMapDrafts(client, templateScope, signal),
+    loadEventMaps(client, scope.teamId, eventId, signal),
+    loadEventMapConfiguration(client, activityScope, signal),
+  ]);
   for (const hall of halls) {
     const map = attempt.maps.find(row => row.name === hall.hallName);
     if (!map) throw new Error('测试地图的准备记录与当前样本不一致。');
     if (map.mapId) continue;
-    progress(`正在发布 ${hall.hallName} 测试地图…`);
+    progress(`正在套用 ${hall.hallName} 测试地图…`);
     await checkAccount(client, scope.userId, signal);
-    const published = await publishEventMap(client, {
-      teamId: scope.teamId, eventId, operationId: map.operationId, expectedUserId: scope.userId,
-      location: { venueId, hallId: map.hallId, hallName: hall.hallName }, file: hall.templateFile,
+    const name = hall.hallName;
+    const matchingHall = catalogueHalls.find(row => row.name === name);
+    const savedHall = matchingHall ?? await saveMapHall(client, templateScope, {
+      id: map.hallId, venueId, name, expectedRevision: 0, operationId: map.hallId,
     }, signal);
+    let mapId = maps.find(row => row.hall?.id === savedHall.id)?.id;
+    if (!mapId) {
+      let templateId = map.templateId;
+      if (!templateId) {
+        const candidateId = await setupId(`stallrun.cloud-fixture.template:${attempt.key}:${name}`);
+        attempt = await saveProgress(attempt.key, current => ({
+          ...current, maps: current.maps.map(row => row.name === name ? { ...row, templateId: row.templateId ?? candidateId } : row),
+        }));
+        templateId = attempt.maps.find(row => row.name === name)?.templateId;
+        if (!templateId) throw new Error('测试地图的来源模板无法核对，请重试。');
+      }
+      const template = templates.find(row => row.id === templateId) ?? await saveCloudMapDraft(client, templateScope, {
+        id: templateId, revision: 0, file: hall.templateFile,
+        location: { venueId, venueName, hallId: savedHall.id, hallName: savedHall.name },
+      }, signal);
+      const configuration = configurations.find(row => row.hall.id === savedHall.id && row.eventDay === null);
+      const result = await applyMapTemplateRevision(client, activityScope, { hallId: savedHall.id,
+        templateId: template.id, templateRevision: template.revision, eventDay: null,
+        expectedConfigurationRevision: configuration?.configurationRevision ?? 0, operationId: map.operationId,
+      }, signal);
+      mapId = result.publishedMapId;
+    }
+    if (!mapId) throw new Error('测试地图套用结果暂未确认，请重试核对。');
     attempt = await saveProgress(attempt.key, current => ({
-      ...current, maps: current.maps.map(row => row.name === hall.hallName ? { ...row, mapId: published.id } : row),
+      ...current, maps: current.maps.map(row => row.name === name ? { ...row, mapId } : row),
     }));
   }
   return eventId;

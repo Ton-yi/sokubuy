@@ -203,7 +203,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
         {plan.changes.map(change => <tr key={change.id}><td>{change.before}{change.beforeType !== change.afterType && <small>{change.beforeType}</small>}{change.beforeSize !== change.afterSize && <small>{change.beforeSize}</small>}</td>
           <td>{change.after}{change.beforeType !== change.afterType && <small>{change.afterType}</small>}{change.beforeSize !== change.afterSize && <small>{change.afterSize}</small>}</td></tr>)}
       </tbody></table></div>}
-      {Boolean(plan.duplicates?.length) && <p className="group-editor-warning" role="status">地图中有重复摊位号，修正后才能保存和发布。{plan.duplicates?.slice(0, 4).map(item => item.code).join('、')}</p>}
+      {Boolean(plan.duplicates?.length) && <p className="group-editor-warning" role="status">地图中有重复摊位号，修正后才能保存。{plan.duplicates?.slice(0, 4).map(item => item.code).join('、')}</p>}
     </>}
   </>;
 

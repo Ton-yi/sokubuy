@@ -12,7 +12,7 @@ type Account = { userId: string } | LoadError;
 type Directory = { userId: string } & ({ maps: EventMapRow[] } | LoadError);
 type MapLoad = { userId: string; mapId: string } & ({ activity: FieldActivity } | LoadError);
 
-const signIn = '请先登录，再从活动工作区打开已发布地图。';
+const signIn = '请先登录，再从活动工作区打开已套用的地图。';
 const authUnavailable = '暂时无法确认登录状态。恢复网络后会重新尝试。';
 const mapUnavailable = '当前账号已无法查看这张地图。请返回活动工作区或选择可用地图。';
 

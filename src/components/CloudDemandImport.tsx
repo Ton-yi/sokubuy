@@ -60,7 +60,7 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
     void loadEventMaps(client, teamId, eventId, request.signal).then(rows => {
       if (!request.signal.aborted) setMaps(day === undefined ? rows : rows.filter(row => (row.event_day ?? null) === day));
     }).catch(() => {
-      if (!request.signal.aborted) setError('无法读取已发布地图。');
+      if (!request.signal.aborted) setError('无法读取活动地图。');
     });
     return () => request.abort();
   }, [client, teamId, eventId, day, reload]);
@@ -84,8 +84,8 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
     {error && <p className="cloud-demand-error" role="alert">{error} <button className="text-button" type="button" onClick={() => {
       setError(''); setReload(value => value + 1);
     }}>重新读取</button></p>}
-    {!maps && !error && <p role="status">正在读取已发布地图…</p>}
-    {maps?.length === 0 && <p>请先发布这场活动的展厅地图。</p>}
+    {!maps && !error && <p role="status">正在读取活动地图…</p>}
+    {maps?.length === 0 && <p>请先为这场活动的展厅套用地图。</p>}
     {!!maps?.length && <label htmlFor={id + '-map'}>日期、会场和展厅
       <select id={id + '-map'} value={selectedMap} onChange={event => {
         setSelectedMap(event.currentTarget.value); setBooths(undefined); setSelectedBooth(''); setQuery(''); setError('');
@@ -101,7 +101,7 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
           setQuery(event.currentTarget.value); setSelectedBooth('');
         }} />
       </label>
-      <label htmlFor={id + '-booth'}>已发布摊位
+      <label htmlFor={id + '-booth'}>活动摊位
         <select id={id + '-booth'} value={selectedBooth} onChange={event => setSelectedBooth(event.currentTarget.value)}>
           <option value="">{filtered?.length ? '请选择摊位' : '无符合条件的摊位'}</option>
           {filtered?.map(row => <option key={row.id} value={row.id}>{row.code}</option>)}
@@ -317,7 +317,7 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
     </header>
     {canManage && <div className="cloud-demand-import">
       <h3>导入 v2 清单</h3>
-      <p>在每个摊位填写 <code>day</code>，例如 <code>1</code> 代表活动第 1 天。预览会按当天发布的摊位匹配。</p>
+      <p>在每个摊位填写 <code>day</code>，例如 <code>1</code> 代表活动第 1 天。预览会按当天已套用地图的摊位匹配。</p>
       <div className="cloud-demand-actions">
         <button className="secondary" type="button" disabled={controlsDisabled} onClick={() => {
           if (!fileInput.current) return;

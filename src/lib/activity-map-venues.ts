@@ -63,9 +63,9 @@ export async function detachActivityMapLocation(client: SupabaseClient, scope: C
   if (result.removed === true) return;
   if (result.removed === false) {
     const day = typeof result.eventDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(result.eventDay) ? `（${result.eventDay}）` : '';
-    if (result.reason === 'published_map') throw new Error(`此场地有已发布地图${day}，无法从活动移除。`);
+    if (result.reason === 'published_map') throw new Error(`此场地已有活动地图${day}，无法从活动移除。`);
     if (result.reason === 'active_tasks') throw new Error(`此场地仍关联活动任务${day}，无法从活动移除。`);
-    if (result.reason === 'unpublished_draft') throw new Error(`此场地有未发布的地图草稿${day}，请先处理草稿再移除。`);
+    if (result.reason === 'unpublished_draft') throw new Error(`此场地有待套用的地图草稿${day}，请先处理草稿再移除。`);
     if (result.reason === 'venue_chat') throw new Error(`此场地仍支持活动的会场聊天室${day}，无法从活动移除。`);
   }
   throw new Error('无法核对从活动移除场地的结果，请重新读取。');

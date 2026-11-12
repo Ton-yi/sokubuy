@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { serializeMapTemplateFile, validMapImageSize, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { validMapImageSize, type MapTemplateBackground } from '../domain/map-template-file.ts';
 import type { BoothHitArea, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { TemplateImage } from './map-template-package.ts';
@@ -16,15 +16,7 @@ export type EventMapRow = {
 export type EventBoothRow = { id: string; code: string; geometry: BoothHitArea & { rotation?: number } };
 export type HallRow = { id: string; name: string; venue_id: string };
 export type EventMapLocation = { teamId: string; eventId: string; mapId: string; taskId?: string; view?: 'deferred' | 'chat'; chatRoomId?: string };
-type Background = MapTemplateBackground & { path?: string };
-type PublishMapInput = Omit<EventMapLocation, 'mapId'> & {
-  operationId: string;
-  eventDay?: string | null;
-  location: { venueId: string; hallId: string; hallName: string };
-  file: MapTemplateFile;
-  image?: TemplateImage;
-  expectedUserId?: string;
-};
+type Background = MapTemplateBackground & { path?: string; bucket?: string };
 export type PublishedMap = { id: string; hall_id: string; booth_count: number; revision: string };
 export type MapReplacementPreview = {
   template_version_id: string;
@@ -37,6 +29,7 @@ type MapReplacementTarget = {
 };
 
 const imageBucket = 'stallrun-event-maps';
+const draftImageBucket = 'stallrun-map-drafts';
 const uuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const fieldPattern = new RegExp(`^#field/(${uuidPattern})/(${uuidPattern})/(${uuidPattern})(?:\\?([^#]+))?$`, 'i');
 const uuid = new RegExp(`^${uuidPattern}$`, 'i');
@@ -116,45 +109,6 @@ function isPublishedMap(value: unknown): value is PublishedMap {
   return typeof map.id === 'string' && typeof map.hall_id === 'string' && Number.isSafeInteger(map.booth_count) && typeof map.revision === 'string';
 }
 
-export async function publishEventMap(client: SupabaseClient, input: PublishMapInput, signal?: AbortSignal): Promise<PublishedMap> {
-  signal?.throwIfAborted();
-  const { teamId, eventId, operationId, expectedUserId } = input;
-  const location = { ...input.location };
-  const file = JSON.parse(serializeMapTemplateFile(input.file)) as MapTemplateFile;
-  const image = input.image && { ...input.image };
-  if (!file.cells.length) throw new Error('地图至少需要一个摊位。');
-  const bearer = expectedUserId ? await mapRequestBearer(client, expectedUserId, signal) : undefined;
-  async function checkOwner() {
-    signal?.throwIfAborted();
-    if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
-  }
-  let background: Background | undefined = file.background;
-  if (image) {
-    if (!background || background.width !== image.width || background.height !== image.height) throw new Error('底图尺寸与草稿不符，请重新上传底图。');
-    const path = `${teamId}/${eventId}/${operationId}`;
-    await uploadEventMapImage(client, path, image, bearer);
-    background = { ...background, path };
-  }
-  await checkOwner();
-  const request = client.rpc(input.eventDay === undefined ? 'publish_event_map' : 'publish_event_map_for_day', {
-    p_team_id: teamId, p_event_id: eventId, p_operation_id: operationId,
-    ...(input.eventDay === undefined ? {} : { p_event_day: input.eventDay }),
-    p_venue_id: location.venueId, p_hall_id: location.hallId, p_hall_name: location.hallName,
-    p_name: file.name, p_cells: file.cells, p_rules: file.numbering, p_background: background ?? {}, p_groups: file.groups ?? [],
-  });
-  if (bearer) request.setHeader('Authorization', bearer);
-  const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  await checkOwner();
-  if (error?.code === '42501') throw new Error('当前账号无权发布这场活动的地图。');
-  if (error?.code === '23505') throw new Error('这个展厅在所选日期已有已发布地图。请在「活动地图」里查看。');
-  if (error?.code === '23503') throw new Error('云端会场或底图暂不可用，请核对所选会场后重试。');
-  if (error?.code === '22023') throw new Error('地图内容不符合发布要求。请核对展厅、摊位和底图后重新保存。');
-  if (error || !isPublishedMap(data)) {
-    throw new Error('发布结果暂未确认。请重试发布同一份草稿。');
-  }
-  return data;
-}
-
 function replacementArgs({ teamId, eventId, mapId, templateId, templateRevision }: MapReplacementTarget) {
   return { p_team_id: teamId, p_event_id: eventId, p_map_id: mapId, p_template_id: templateId, p_template_revision: templateRevision };
 }
@@ -165,7 +119,7 @@ export async function previewEventMapReplacement(client: SupabaseClient, input: 
     .setHeader('Authorization', bearer).abortSignal(signal);
   await mapRequestBearer(client, input.expectedUserId, signal);
   if (error?.code === '42501') throw new Error('当前账号无权更换这场活动的地图。');
-  if (error?.code === '22023') throw new Error('模板内容不符合发布要求，请检查摊位和编号。');
+  if (error?.code === '22023') throw new Error('模板内容不符合套用要求，请检查摊位和编号。');
   if (error || !data || !uuid.test(data.template_version_id ?? '') || !Array.isArray(data.blocked) ||
     !data.blocked.every((code: unknown) => typeof code === 'string') ||
     !Number.isSafeInteger(data.matched_count) || !Number.isSafeInteger(data.booth_count)) {
@@ -224,13 +178,18 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   const row = result.data;
   if (!row?.event || !row.hall || !row.template) throw new FieldMapUnavailableError();
 
-  const { path, ...metadata } = row.background;
+  const { path, bucket = imageBucket, ...metadata } = row.background;
   const background = Object.keys(metadata).length ? metadata as MapTemplateBackground : undefined;
-  const [imageTeam, imageEvent, imageId, ...rest] = path?.split('/') ?? [];
+  const segments = typeof path === 'string' ? path.split('/') : [];
+  const [first, second, third, fourth] = segments;
+  const validPath = bucket === imageBucket
+    ? path === undefined || (segments.length === 3 && first === teamId && second === eventId && uuid.test(third))
+    : bucket === draftImageBucket && segments.length === 4 && uuid.test(first) && second === teamId &&
+      (third === 'template' || third === eventId) && /^[0-9a-f]{64}$/u.test(fourth);
   if (row.schema_version !== 1 || !Array.isArray(row.units) || !row.units.length || !row.rules ||
     (background && (!validMapImageSize(background.width, background.height) || typeof background.opacity !== 'number' || background.opacity < 0 || background.opacity > 1)) ||
-    (path && (!background || imageTeam !== teamId || imageEvent !== eventId || !uuid.test(imageId ?? '') || rest.length))) {
-    throw new Error('无法识别已发布地图的格式。');
+    !validPath || (path && !background)) {
+    throw new Error('无法识别活动地图的格式。');
   }
 
   const rows = await loadEventBooths(client, teamId, eventId, mapId, signal);
@@ -239,7 +198,7 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   if (versionId !== row.template_version_id) return undefined;
   const booths = new Map(rows.map(booth => [booth.code, booth]));
   const expected = row.units;
-  if (booths.size !== expected.length || expected.some(unit => !booths.has(unit.code))) throw new Error('发布地图的摊位编号不完整，请重试读取。');
+  if (booths.size !== expected.length || expected.some(unit => !booths.has(unit.code))) throw new Error('活动地图的摊位编号不完整，请重试读取。');
   const map: EventMapSnapshot = {
     id: row.id, eventId, hallId: row.hall_id, name: row.name, createdAt: new Date(row.created_at).toISOString(),
     templateId: row.template.template_id, templateVersionId: row.template_version_id, numbering: row.rules,
@@ -250,8 +209,13 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   };
   let image: Blob | undefined;
   if (path) {
-    const result = await client.storage.from(imageBucket).download(path, {}, { signal, cache: 'no-store' });
-    if (result.error || !result.data) throw new Error('已发布底图暂时无法读取，请重试。');
+    const result = await client.storage.from(bucket).download(path, {}, { signal, cache: 'no-store' });
+    if (result.error || !result.data) {
+      const currentVersion = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
+      if (!currentVersion) throw new FieldMapUnavailableError();
+      if (currentVersion !== row.template_version_id) return undefined;
+      throw new Error('活动地图底图暂时无法读取，请重试。');
+    }
     image = result.data;
   }
   return { map, eventDay: row.event_day ?? null, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, image };

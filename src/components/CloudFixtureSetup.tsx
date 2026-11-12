@@ -58,7 +58,7 @@ export default function CloudFixtureSetup({ client, projectRef, userId, teamId, 
     <div className="environment-current-workspace">
       <span className="eyebrow"><FlaskConical size={15} aria-hidden="true" /> 云端验收</span>
       <h3>准备独立测试活动</h3>
-      <p>在「{teamName}」下建立「{cloudFixtureName}」，并为東京ビッグサイト的東１２３、東４５６发布测试地图。准备完成后，可选择内置 v2 清单来试导入。</p>
+      <p>在「{teamName}」下建立「{cloudFixtureName}」，并为東京ビッグサイト的東１２３、東４５６套用测试地图。准备完成后，可选择内置 v2 清单来试导入。</p>
       <button type="button" className="secondary" disabled={disabled || Boolean(progress) || attempt === undefined} onClick={() => void open()}>
         {progress ? '正在准备…' : ready ? '打开云端测试活动' : attempt ? '继续准备云端测试活动' : '准备云端测试活动'}
       </button>

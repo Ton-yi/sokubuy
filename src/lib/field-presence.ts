@@ -28,7 +28,7 @@ export async function saveFieldPresence(client: SupabaseClient, scope: FieldPres
     ...presenceArgs(scope), p_hall_id: hallId,
   }).abortSignal(signal);
   if (error?.code === '42501') throw new Error('当前账号无法在当天标记展厅。');
-  if (error?.code === '22023') throw new Error('请选择当天已发布地图的展厅。');
+  if (error?.code === '22023') throw new Error('请选择当天已套用地图的展厅。');
   if (error || !Array.isArray(data)) throw new Error('暂时无法确认标记更新，请刷新查看。');
   return data as FieldVenueMark[];
 }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
-import { CloudMapDraftConflict, decodeCloudMapDraftRow, deleteHallMapBackground, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, reserveCloudMapPublication, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
+import { CloudMapDraftConflict, decodeCloudMapDraftRow, deleteHallMapBackground, loadCloudMapDraftImage, loadCloudMapDrafts, loadCloudMapDraftVersions, loadHallMapBackgrounds, migrateLocalMapDrafts, saveCloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import type { MapDraft } from '../src/lib/map-drafts.ts';
 
 const userId = '10000000-0000-4000-8000-000000000001';
@@ -12,7 +12,6 @@ const eventId = '10000000-0000-4000-8000-000000000003';
 const id = '10000000-0000-4000-8000-000000000004';
 const second = '10000000-0000-4000-8000-000000000005';
 const third = '10000000-0000-4000-8000-000000000006';
-const publicationId = '10000000-0000-4000-8000-000000000007';
 const scope: CloudMapScope = { userId, teamId, localScope: 'test:template' };
 const savedAt = '2026-11-06T06:00:00.000Z';
 const file: MapTemplateFile = { format: MAP_TEMPLATE_FILE_FORMAT, name: '地图', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] };
@@ -29,11 +28,11 @@ function fakeClient(onRpc?: (name: string, args: Params) => Response | undefined
     rpc(name: string, args: Params) {
       const headers: Record<string, string> = {};
       rpcCalls.push({ name, args, headers });
-      const response = onRpc?.(name, args) ?? (name === 'reserve_map_draft_publication' ? { data: publicationId, error: null } : {
+      const response = onRpc?.(name, args) ?? {
         data: { id: args.p_draft_id, revision: Number(args.p_expected_revision) + 1, file: args.p_file,
           location: args.p_location, image_hash: args.p_image_hash, image_path: args.p_image_path,
           ...metadata(args.p_event_id as string | null, args.p_location), saved_by: accountId, team_id: args.p_team_id, saved_at: savedAt }, error: null,
-      });
+      };
       const query = Object.assign(Promise.resolve(response), {
         order: () => query, range: () => query, abortSignal: () => query,
         setHeader: (name: string, value: string) => { headers[name.toLowerCase()] = value; return query; },
@@ -117,7 +116,7 @@ test('cloud draft save and history preserve groups and include them in replay id
   assert.deepEqual((await loadCloudMapDraftVersions(client, scope, id))[0].file.groups, grouped.groups);
 });
 
-test('cloud versions and publication reservation keep the exact event and draft context', async () => {
+test('cloud version reads keep the exact event and draft context', async () => {
   const { client, rpcCalls } = fakeClient((name, args) => name.startsWith('list_') ? {
     data: name === 'list_map_drafts' ? [row(2, 'a'.repeat(64), args.p_event_id as string | null)] : [row(2, undefined, args.p_event_id as string | null), row(1, undefined, args.p_event_id as string | null)],
     count: name === 'list_map_drafts' ? 1 : 2, error: null,
@@ -125,12 +124,10 @@ test('cloud versions and publication reservation keep the exact event and draft 
   const activityScope = { ...scope, eventId };
   const [draft] = await loadCloudMapDrafts(client, activityScope);
   const versions = await loadCloudMapDraftVersions(client, activityScope, draft.id);
-  const operation = await reserveCloudMapPublication(client, activityScope, draft.id, draft.revision);
   assert.equal(draft.image, undefined);
   assert.equal(draft.imageHash, 'a'.repeat(64));
   assert.deepEqual(versions.map(version => version.revision), [2, 1]);
-  assert.equal(operation, publicationId);
-  assert.deepEqual(rpcCalls[2].args, { p_team_id: teamId, p_event_id: eventId, p_draft_id: id, p_expected_revision: 2 });
+  assert.deepEqual(rpcCalls[1].args, { p_team_id: teamId, p_event_id: eventId, p_draft_id: id });
 });
 
 test('legacy migration never overwrites an existing cloud draft and isolates per-draft failures', async () => {

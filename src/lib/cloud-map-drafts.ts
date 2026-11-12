@@ -312,19 +312,6 @@ export async function saveCloudMapDraft(client: SupabaseClient, scope: CloudMapS
   return { ...saved, image: snapshot.image };
 }
 
-export async function reserveCloudMapPublication(client: SupabaseClient, scope: CloudMapScope, id: string, revision: number, signal?: AbortSignal): Promise<string> {
-  const selectedScope = { ...scope };
-  validateCloudMapScope(selectedScope);
-  if (!uuid.test(id) || !Number.isSafeInteger(revision) || revision < 1) throw new Error('云端地图的编号或版本无效。');
-  const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
-  const request = client.rpc('reserve_map_draft_publication', { ...scopeParameters(selectedScope), p_draft_id: id, p_expected_revision: revision }).setHeader('Authorization', bearer);
-  const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  await mapRequestBearer(client, selectedScope.userId, signal);
-  checkDraftError(error, '暂时无法核对云端草稿的发布版本，请重试。');
-  if (typeof data !== 'string' || !uuid.test(data)) throw new Error('云端地图发布编号无效，请重试。');
-  return data;
-}
-
 export async function migrateLocalMapDrafts(client: SupabaseClient, scope: CloudMapScope, localDrafts: readonly MapDraft[], cloudDrafts: readonly CloudMapDraft[], signal?: AbortSignal) {
   const drafts = new Map(cloudDrafts.map(draft => [draft.id, draft]));
   const failedIds: string[] = [];
