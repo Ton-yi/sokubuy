@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Crosshair, Grid2X2, ListChecks } from 'lucide-react';
+import { ArrowUpDown, Crosshair, Grid2X2, ListChecks } from 'lucide-react';
 import { buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
-import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
+import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, planBoothNumberReverse, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { compareMapPrefixes, normalizeMapPrefix } from '../domain/map-order.ts';
 import type { BoothCell, Rect } from '../domain/types.ts';
@@ -83,7 +83,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const [confirming, setConfirming] = useState(false);
-  const leaveAction = useRef<(() => void) | null>(null);
+  const leaveAction = useRef<((current: MapTemplateFile) => void) | null>(null);
   const leaveDialog = useRef<HTMLDialogElement>(null);
   const prefixList = useId();
 
@@ -108,7 +108,14 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
   }, [mode, value.cells, value.numbering]);
   const selectedIds = useMemo(() => choices.filter(cell => selection.has(cell.id)).map(cell => cell.id), [choices, selection]);
   const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
-  const filteredChoices = choices.filter(cell => cell.label.toLowerCase().includes(normalizedQuery));
+  const filteredChoices = useMemo(() => {
+    const selected: typeof choices = [];
+    const unselected: typeof choices = [];
+    for (const cell of choices) {
+      if (cell.label.toLowerCase().includes(normalizedQuery)) (selection.has(cell.id) ? selected : unselected).push(cell);
+    }
+    return [...selected, ...unselected];
+  }, [choices, normalizedQuery, selection]);
   const editChanges = useMemo(() => ({
     prefix: editPrefix.trim() || undefined, shape: editShape || undefined, startNumber: editNumber.trim() ? number(editNumber) : undefined,
   }), [editPrefix, editShape, editNumber]);
@@ -158,8 +165,8 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     else setLocalSelection(next);
   }
 
-  function beforeLeave(action: () => void) {
-    if (!pending) { action(); return; }
+  function beforeLeave(action: (current: MapTemplateFile) => void) {
+    if (!pending) { action(value); return; }
     leaveAction.current = action;
     setConfirming(true);
   }
@@ -173,17 +180,17 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     setConfirming(false);
   }
 
-  function continueAction() {
+  function continueAction(current: MapTemplateFile) {
     const action = leaveAction.current;
     leaveAction.current = null;
-    if (action) window.setTimeout(action, 0);
+    if (action) window.setTimeout(() => action(current), 0);
   }
 
   function discardAndLeave() {
     if (mode === 'matrix') { setMatrixPaused(true); setMatrixDirty(false); }
     resetEdits(); setFailure('');
     setNotice(mode === 'matrix' ? '已放弃尚未添加的矩阵。' : '已放弃尚未应用的批量修改。');
-    continueAction();
+    continueAction(value);
   }
 
   function stayHere() {
@@ -196,13 +203,13 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     commitBatch(true);
   }
 
-  function commitBatch(clearSelection: boolean): boolean {
-    if (disabled || !preview?.plan || preview.error) return false;
+  function commitBatch(clearSelection: boolean): MapTemplateFile | undefined {
+    if (disabled || !preview?.plan || preview.error) return;
     try {
       const result = mode === 'matrix' ? planBoothMatrix(value, matrixOptions(matrix), operationId) : preview.plan;
       if (onChange(result.value) === false) {
         setFailure('批量修改尚未应用，请检查错误后重试。');
-        return false;
+        return;
       }
       setNotice(mode === 'matrix'
         ? `已添加 ${result.previewCells.length} 个格子，生成 ${result.previewUnits.length} 个摊位。`
@@ -218,11 +225,31 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
         resetEdits();
         if (clearSelection) window.setTimeout(() => setSelectionDirect(new Set()), 0);
       }
-      return true;
+      return result.value;
     } catch (error) {
       setFailure(error instanceof Error ? error.message : '暂时无法应用这批摊位。');
-      return false;
     }
+  }
+
+  function reverseNumbers() {
+    beforeLeave(current => {
+      setNotice('');
+      setFailure('');
+      try {
+        const result = planBoothNumberReverse(current, selectedIds);
+        if (!result.previewCells.length) {
+          setNotice('所选格子中没有可互换的同前缀序号。');
+          return;
+        }
+        if (onChange(result.value) === false) {
+          setFailure('序号尚未倒转，请检查错误后重试。');
+          return;
+        }
+        setNotice(`已倒转 ${result.previewCells.length} 个格子的序号。`);
+      } catch (error) {
+        setFailure(error instanceof Error ? error.message : '暂时无法倒转序号。');
+      }
+    });
   }
 
   function selectCell(id: string, checked: boolean) {
@@ -287,6 +314,8 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
         </fieldset>
         <fieldset className="map-batch-fields" disabled={disabled || !selectedIds.length}>
           <legend>修改所选格子</legend>
+          <button type="button" className="text-button map-batch-wide" disabled={selectedIds.length < 2}
+            title="同一前缀内倒转已有的数字编号" onClick={reverseNumbers}><ArrowUpDown size={15} />倒转序号</button>
           <label>摊位编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
           <label>起始摊位编号数字<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
           <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker value={editShape} onChange={setEditShape} disabled={disabled || !selectedIds.length} allowUnchanged /></div>
@@ -317,7 +346,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
       {preview?.plan && <ul aria-label="批量修改后的摊位号">{preview.plan.previewUnits.slice(0, 100).map(unit => <li key={unit.id}>{unit.code}</li>)}</ul>}
       <div className="group-editor-stage-actions">
         <button type="button" className="primary" disabled={disabled || !preview?.plan || Boolean(preview.error)}
-          onClick={() => { if (commitBatch(false)) continueAction(); }}>{mode === 'matrix' ? '添加并继续' : '应用并继续'}</button>
+          onClick={() => { const current = commitBatch(false); if (current) continueAction(current); }}>{mode === 'matrix' ? '添加并继续' : '应用并继续'}</button>
         <button type="button" className="secondary" disabled={disabled} onClick={discardAndLeave}>放弃修改</button>
         <button type="button" className="text-button" onClick={stayHere}>继续编辑</button>
       </div>

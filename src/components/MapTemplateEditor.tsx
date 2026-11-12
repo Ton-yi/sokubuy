@@ -177,6 +177,7 @@ export default function MapTemplateEditor({
   function activatePanel(id: string) { setPanelActivation(previous => ({ id, revision: previous.revision + 1 })); }
   const pointer = tool === 'select' || tool === 'range' || tool === 'browse';
   const drawing = tool === 'draw' && !matrixOpen;
+  const canTemporarilyPan = pointer || drawing;
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [selection, setSelection] = useState<Selection>(noSelection);
   const [selectedGroupIds, setSelectedGroupIds] = useState<readonly string[]>([]);
@@ -188,7 +189,7 @@ export default function MapTemplateEditor({
   const groupDoubleClick = useRef<{ groupId: string; cellId: string } | null>(null);
   const groupGuard = useRef<((action: () => void) => void) | null>(null);
   const rangeAnchor = useRef<{ id: string; remove: boolean } | null>(null);
-  const panMode = workspace && (tool === 'pan' || (pointer && spaceHeld));
+  const panMode = workspace && (tool === 'pan' || (canTemporarilyPan && spaceHeld));
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, fitKey });
   const cameraPosition = camera.fitKey === fitKey ? camera : { x: 0, y: 0 };
   const [panning, setPanning] = useState(false);
@@ -428,7 +429,7 @@ export default function MapTemplateEditor({
     if (!start) return;
     event.preventDefault();
     const pointerId = event.pointerId, screenStart = { x: event.clientX, y: event.clientY };
-    if (workspace && spaceHeld && (pointer || tool === 'pan')) {
+    if (panMode && spaceHeld) {
       const matrix = svg.getScreenCTM(); if (!matrix) return;
       panGesture.current = { pointerId, start: screenStart, camera: cameraPosition, scale: Math.hypot(matrix.a, matrix.b), spaceRequired: true };
       setPanning(true); svg.focus({ preventScroll: true }); svg.setPointerCapture(pointerId);
@@ -729,10 +730,14 @@ export default function MapTemplateEditor({
   function deleteBooth() {
     if (original && applyCells(value.cells.filter(cell => cell.id !== original.id))) { setDraft(null); setConfirmDelete(false); setSelection(noSelection); }
   }
-  function releaseSpace() {
-    setSpaceHeld(false); const pan = panGesture.current;
-    if (pan?.spaceRequired) { panGesture.current = null; setPanning(false);
-      if (canvasRef.current?.hasPointerCapture(pan.pointerId)) canvasRef.current.releasePointerCapture(pan.pointerId); }
+  function releaseSpace(windowBlur: boolean) {
+    setSpaceHeld(false);
+    const pan = panGesture.current;
+    if (!pan?.spaceRequired) return;
+    panGesture.current = null;
+    setPanning(false);
+    // Keep the pan's pointer-up on the canvas when Space is released mid-drag.
+    if (windowBlur && canvasRef.current?.hasPointerCapture(pan.pointerId)) canvasRef.current.releasePointerCapture(pan.pointerId);
   }
   function cancelEditing() {
     if (cellMenu) { closeCellMenu(); return; }
@@ -758,7 +763,7 @@ export default function MapTemplateEditor({
       event.preventDefault(); if (event.shiftKey) ungroup(); else if (selection.ids.length >= 2) makeGroup(); return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    if ((event.code === 'Space' || event.key === ' ') && (pointer || tool === 'pan')) {
+    if ((event.code === 'Space' || event.key === ' ') && (canTemporarilyPan || tool === 'pan')) {
       event.preventDefault(); if (!gesture.current) setSpaceHeld(true); return;
     }
     if (event.repeat) return;
@@ -766,12 +771,12 @@ export default function MapTemplateEditor({
     const next = toolByShortcut.get(event.key.toUpperCase());
     if (next && !gesture.current && !panGesture.current) { event.preventDefault(); chooseTool(tool === next && !pointer ? 'select' : next); }
   });
-  const releasePanKey = useEffectEvent(() => releaseSpace());
+  const releasePanKey = useEffectEvent((windowBlur: boolean) => releaseSpace(windowBlur));
   useEffect(() => {
     if (!workspace) return;
     const keydown = (event: globalThis.KeyboardEvent) => workspaceKeys(event);
-    const keyup = (event: globalThis.KeyboardEvent) => { if (event.code === 'Space' || event.key === ' ') releasePanKey(); };
-    const blur = () => { canvasPointer.current = null; releasePanKey(); };
+    const keyup = (event: globalThis.KeyboardEvent) => { if (event.code === 'Space' || event.key === ' ') releasePanKey(false); };
+    const blur = () => { canvasPointer.current = null; releasePanKey(true); };
     window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); window.removeEventListener('blur', blur); };
   }, [workspace]);
@@ -821,7 +826,7 @@ export default function MapTemplateEditor({
       const matrix = event.currentTarget.getScreenCTM(); if (!matrix) return;
       const zooming = tool === 'pan' && spaceHeld && !boothId && onZoomChange;
       panGesture.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, camera: cameraPosition,
-        scale: Math.hypot(matrix.a, matrix.b), spaceRequired: pointer || Boolean(zooming), zoom: zooming ? zoom : undefined };
+        scale: Math.hypot(matrix.a, matrix.b), spaceRequired: tool !== 'pan' || Boolean(zooming), zoom: zooming ? zoom : undefined };
       setPanning(true);
     } else {
       if (pendingGroup && !selectedGroup) { if (!boothId) callGuard(clearOnBlank ? clearSelection : () => undefined); return; }
@@ -1059,7 +1064,7 @@ export default function MapTemplateEditor({
     <div className="map-editor-layout"><div className="map-editor-canvas">
       {!workspace && <div className="map-editor-actions"><button type="button" onClick={() => chooseTool(drawing ? 'select' : 'draw')}>绘制格子</button><button type="button" onClick={() => createCell(undefined, true)}>添加摊位</button></div>}
       <svg className="map-editor-preview" viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="img" aria-label="摊位格子预览" ref={canvasRef} tabIndex={disabled ? -1 : 0}
-        data-drawing={drawing} data-editing={Boolean(draft || selectedGroupIds.length)} data-select={pointer} data-picking={pickingMatrixOrigin} data-background={Boolean(background?.url)} data-pan={panMode} data-panning={panning}
+        data-drawing={drawing && !panMode} data-editing={Boolean(draft || selectedGroupIds.length)} data-select={pointer} data-picking={pickingMatrixOrigin} data-background={Boolean(background?.url)} data-pan={panMode} data-panning={panning}
         onKeyDown={canvasKeys} onPointerDown={beginGesture} onPointerMove={moveGesture} onPointerUp={finishGesture} onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}
         onPointerEnter={event => { if (event.pointerType === 'mouse') canvasPointer.current = { x: event.clientX, y: event.clientY }; }}
         onPointerLeave={() => { canvasPointer.current = null; }}

@@ -1,5 +1,6 @@
 import { generateBoothUnits } from './booths.ts';
 import { assertDomain, integer } from './common.ts';
+import { compareMapBoothCells, normalizeMapPrefix } from './map-order.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from './map-template-file.ts';
 import type { BoothCell, BoothUnit, Rect } from './types.ts';
 
@@ -95,4 +96,30 @@ export function planBoothEdits(value: MapTemplateFile, selection: readonly strin
   });
   const byId = new Map(previewCells.map(cell => [cell.id, cell]));
   return completePlan({ ...value, cells: value.cells.map(cell => byId.get(cell.id) ?? cell) }, previewCells);
+}
+
+export function planBoothNumberReverse(value: MapTemplateFile, selection: readonly string[]): BatchPlan {
+  const selected = new Set(selection);
+  const originals = value.cells.filter(cell => selected.has(cell.id));
+  assertDomain(originals.length >= 2 && originals.length === selected.size,
+    'EMPTY_CELL_EDITS', '请选择至少两个要倒转序号的摊位格子。');
+
+  const byPrefix = new Map<string, BoothCell[]>();
+  for (const cell of originals) {
+    const prefix = normalizeMapPrefix(cell.prefix);
+    const group = byPrefix.get(prefix) ?? [];
+    group.push(cell);
+    byPrefix.set(prefix, group);
+  }
+
+  const changed = new Map<string, BoothCell>();
+  for (const group of byPrefix.values()) {
+    group.sort(compareMapBoothCells);
+    group.forEach((cell, index) => {
+      const number = group[group.length - 1 - index].number;
+      if (cell.number !== number) changed.set(cell.id, { ...cell, number });
+    });
+  }
+  if (!changed.size) return { value, previewCells: [], previewUnits: [] };
+  return completePlan({ ...value, cells: value.cells.map(cell => changed.get(cell.id) ?? cell) }, [...changed.values()]);
 }

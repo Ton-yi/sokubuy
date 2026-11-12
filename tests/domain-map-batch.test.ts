@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planBoothEdits, planBoothMatrix, previewBoothMatrix, type BoothMatrix } from '../src/domain/map-batch.ts';
+import { planBoothEdits, planBoothMatrix, planBoothNumberReverse, previewBoothMatrix, type BoothMatrix } from '../src/domain/map-batch.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../src/domain/map-template-file.ts';
 import type { BoothCell } from '../src/domain/types.ts';
 
@@ -58,4 +58,40 @@ test('batch edits preserve cell identity and position, and revalidate duplicates
   assert.throws(() => planBoothEdits(value, selected, { startNumber: 7 }), /摊位号重复.*A008a/);
   assert.throws(() => planBoothEdits(value, ['missing'], { prefix: 'B' }), /选取/);
   assert.equal(value.cells[5].number, 12);
+});
+
+test('reversing booth numbers uses current numeric order and preserves the middle cell and other fields', () => {
+  const cells = planBoothMatrix(empty, { ...base, startNumber: 1, shape: 'diagonal-reversed' }, cellId).value.cells;
+  const value = { ...empty, cells, groups: [{ id: 'same-group', name: '行', cellIds: [cellId(0), cellId(4)] }] };
+  const result = planBoothNumberReverse(value, [4, 1, 0, 2, 3].map(cellId));
+
+  assert.deepEqual(result.value.cells.map(cell => cell.number), [5, 4, 3, 2, 1, 6]);
+  assert.deepEqual(result.value.cells, cells.map((cell, index) => ({ ...cell, number: index < 5 ? 5 - index : cell.number })));
+  assert.deepEqual(result.previewCells.map(cell => cell.id), [0, 1, 3, 4].map(cellId));
+  assert.strictEqual(result.value.cells[2], cells[2]);
+  assert.strictEqual(result.value.cells[5], cells[5]);
+  assert.strictEqual(result.value.groups, value.groups);
+  assert.deepEqual(cells.map(cell => cell.number), [1, 2, 3, 4, 5, 6]);
+});
+
+test('reversing preserves sparse numbers and keeps them within each normalized prefix', () => {
+  const cells = planBoothMatrix(empty, base, cellId).value.cells.map((cell, index) => ({
+    ...cell, prefix: ['A', 'B', 'Ａ', 'B', 'A', 'C'][index], number: [10, 1, 2, 30, 80, 9][index],
+  }));
+  const value = { ...empty, cells };
+  const result = planBoothNumberReverse(value, [1, 4, 2, 5, 3].map(cellId));
+
+  assert.deepEqual(result.value.cells.map(cell => [cell.prefix, cell.number]), [['A', 10], ['B', 30], ['Ａ', 80], ['B', 1], ['A', 2], ['C', 9]]);
+  assert.strictEqual(planBoothNumberReverse(value, [1, 2, 5].map(cellId)).value, value);
+  assert.throws(() => planBoothNumberReverse(value, [cellId(0), 'missing']), /至少两个/);
+});
+
+test('reversing rejects a collision with an unselected split-compatible booth code without changing the input', () => {
+  const cells = planBoothMatrix(empty, { ...base, startNumber: 1, rows: 1 }, cellId).value.cells.map((cell, index): BoothCell => ({
+    ...cell, number: index === 2 ? 2 : cell.number, ...(index === 1 ? { split: 'double', splitDirection: 'vertical' } : {}),
+  }));
+  const value = { ...empty, cells };
+
+  assert.throws(() => planBoothNumberReverse(value, [0, 1].map(cellId)), /摊位号重复.*A-02/);
+  assert.deepEqual(cells.map(cell => cell.number), [1, 2, 2]);
 });

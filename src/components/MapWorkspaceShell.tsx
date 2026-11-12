@@ -396,7 +396,7 @@ export default function MapWorkspaceShell({
       <h3>键盘快捷键</h3>
       <dl>
         {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
-        <div><dt>选取时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
+        <div><dt>选取或绘制时暂时平移</dt><dd><kbd>Space</kbd><span> + 拖动</span></dd></div>
         <div><dt>平移工具中缩放</dt><dd><kbd>Space</kbd><span> + 拖动空白处</span></dd></div>
         <div><dt>移动时暂时关闭磁吸</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 拖动选区</span></dd></div>
         <div><dt>增减选区</dt><dd><kbd>Ctrl / ⌘</kbd><span> + 点击或右键点击</span></dd></div>
