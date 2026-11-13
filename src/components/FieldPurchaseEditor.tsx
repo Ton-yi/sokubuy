@@ -28,6 +28,10 @@ export function fieldMoney(amount: number | null | undefined) {
   return amount == null ? '待补价' : yen.format(amount);
 }
 
+export function suggestedPurchasePrice(task: CloudDemandTask) {
+  return task.referenceUnitPriceMinor ?? (task.customerDemandId ? null : task.maxUnitPriceMinor);
+}
+
 function usePurchaseInput(initial: () => PurchaseDraftInput, recovery?: PurchaseEditorRecovery) {
   const draft = useRef(recovery?.draft);
   const [input, setInput] = useState<PurchaseDraftInput>(() => {
@@ -86,7 +90,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     quantity: intent === 'unavailable' || (!actual && state.provisional === 'unavailable' && intent !== 'partial') ? '0'
       : (intent === 'partial' || (!actual && state.provisional === 'partial')) && (!actual || actual.quantity >= task.quantityRequested || actual.quantity === 0) ? ''
         : String(actual?.quantity ?? task.quantityRequested),
-    price: String((actual ? actual.unitPriceMinor : task.maxUnitPriceMinor) ?? ''),
+    price: String((actual ? actual.unitPriceMinor : suggestedPurchasePrice(task)) ?? ''),
     note: actual?.note ?? '',
     cancelled: intent !== 'unavailable' && actual?.resultStatus === 'cancelled',
   }), recovery);
@@ -131,7 +135,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     <div className="field-result-preview"><div><span>实际金额</span><strong>{count === null ? '—' : fieldMoney(total)}</strong></div></div>
     <PurchaseRecoveryStatus recovery={recovery} draft={draft.current} storageFailed={storageFailed} busy={busy} />
     {!pending && reviewNeeded && <div className="field-notice" role="status">
-      当前共享结果为 {actual ? actual.quantity + ' ' + task.unitLabel + ' · ' + fieldMoney(actual.amountMinor) : '尚未记录'}。
+      当前共享结果为 {actual ? `${actual.quantity} · ${fieldMoney(actual.amountMinor)}` : '尚未记录'}。
       {canEdit && (!recovery?.rejected || recovery.onReview) && <button type="button" disabled={busy} onClick={() => {
         if (update({ ...input, version: state.version }, Boolean(recovery?.rejected))) recovery?.onReview?.();
       }}>核对后保留我的输入</button>}
@@ -166,11 +170,11 @@ export function FieldPartialCompletion({ task, state, busy, recovery, onSave }: 
       unitPriceMinor: null, note: '', resultStatus: 'partial' }, draft.current);
   }
 
-  if (limit < 1) return <p className="field-notice">这项需求只有 1 {task.unitLabel}。如果一件也没买到，请记录为无货。</p>;
+  if (limit < 1) return <p className="field-notice">需求数量为 1。如果没买到，请记录为无货。</p>;
   return <form className="live-field-form" onSubmit={submit}>
     <label>实际买到的数量<input data-field-quantity inputMode="numeric" value={input.quantity}
       onChange={event => update({ ...input, quantity: event.target.value })} disabled={busy || pending} required /></label>
-    <p className="field-shared-empty">填入 1 至 {limit} {task.unitLabel}。单价留待补录。</p>
+    <p className="field-shared-empty">数量可填 1 至 {limit}。单价留待补录。</p>
     <PurchaseRecoveryStatus recovery={recovery} draft={draft.current} storageFailed={storageFailed} busy={busy} />
     {!pending && reviewNeeded && <div className="field-notice" role="status">请核对当前任务后继续录入。
       {state.executionStatus !== 'done' && (!recovery?.rejected || recovery.onReview) && <button type="button" disabled={busy} onClick={() => {

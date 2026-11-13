@@ -4,6 +4,8 @@ import { mapRequestBearer } from './map-request-auth.ts';
 
 export type { CloudDemandImage } from './cloud-demand-file.ts';
 export type FieldDemandImage = CloudDemandImage & { path?: string };
+export type DemandPriority = 'high' | 'normal' | 'low';
+export type BoothTaskNote = { text: string; images: FieldDemandImage[]; version: string };
 export type CloudDemandMatch = {
   eventBoothId: string;
   day?: number | null;
@@ -52,11 +54,14 @@ export type CloudDemandTask = CloudDemandMatch & {
   quantityRequested: number;
   unitLabel: string;
   maxUnitPriceMinor: number | null;
-  priority: 'high' | 'normal' | 'low';
+  referenceUnitPriceMinor?: number | null;
+  customerDemandId?: string | null;
+  priority: DemandPriority;
   requestImage: FieldDemandImage[];
   boothIsMapped?: boolean;
   note: string | null;
   boothCustomerNote: string | null;
+  boothTaskNote?: BoothTaskNote | null;
   boothImage: CloudDemandImage[];
   boothURL: string | null;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';

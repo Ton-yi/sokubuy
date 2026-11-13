@@ -14,6 +14,7 @@ const time = new Intl.DateTimeFormat('zh-CN', {
 
 const commandLabels: Record<string, string> = {
   commit_demand_import: '导入任务',
+  task_entry_add: '添加任务',
   field_add: '追加临时订单',
   field_claim: '旧版领取记录',
   field_handoff: '旧版交接记录',
@@ -48,7 +49,7 @@ function taskDetails(task: TaskActivitySubject) {
   return [
     result,
     task.markCleared && '清除购买标记',
-    task.quantity !== undefined && `${task.quantity} 件`,
+    task.quantity !== undefined && `数量 ${task.quantity}`,
     task.assigneeCount !== undefined && (task.assigneeCount ? `已指派 ${task.assigneeCount} 人` : '清除指派'),
     task.imageCount !== undefined && `${task.imageCount} 张需求图`,
   ].filter(Boolean).join(' · ');

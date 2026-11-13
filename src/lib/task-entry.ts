@@ -1,0 +1,144 @@
+import type { BoothTaskNote, DemandPriority } from './cloud-demand.ts';
+import { withFieldRequestDeadline } from './field-operations.ts';
+import { demandImagePath, uploadDemandImage } from './field-task-location.ts';
+import { operationId } from './id.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
+import type { TaskManagementScope } from './task-management.ts';
+
+export type TaskEntryBooth = {
+  id: string;
+  code: string;
+  prefix: string;
+  number: number;
+  suffix: string;
+  note?: BoothTaskNote;
+};
+
+export type TaskEntryHall = {
+  id: string;
+  day: string | null;
+  name: string;
+  venueName: string;
+  mapId?: string | null;
+  canAdd?: boolean;
+  booths: TaskEntryBooth[];
+};
+
+export type TaskEntryCatalog = {
+  days: (string | null)[];
+  halls: TaskEntryHall[];
+  customers: string[];
+  canAdd: boolean;
+};
+
+export type TaskEntryDraft = {
+  boothId: string;
+  customerName: string;
+  priority: DemandPriority;
+  boothNote?: { text: string; images: File[]; version: string | null };
+  items: {
+    name: string;
+    referenceUnitPriceMinor: number | null;
+    quantity: number;
+    maxUnitPriceMinor: number | null;
+    images: File[];
+  }[];
+};
+
+type Upload = { file: File; path: string };
+type TaskEntryItem = Omit<TaskEntryDraft['items'][number], 'images'> & { taskId: string; images: string[] };
+type TaskEntryNote = Omit<NonNullable<TaskEntryDraft['boothNote']>, 'images'> & { images: string[] };
+
+type EntryAttempt = {
+  id: string;
+  signature: string;
+  uploads: Upload[];
+  command: { boothId: string; customerName: string; priority: DemandPriority; items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+};
+
+export class TaskEntryConflictError extends Error {}
+
+export async function loadTaskEntryCatalog(scope: TaskManagementScope, signal: AbortSignal): Promise<TaskEntryCatalog> {
+  const { client, teamId, eventId, userId } = scope;
+  const bearer = await mapRequestBearer(client, userId, signal);
+  const { data, error } = await client.rpc('task_entry_catalog', { p_team_id: teamId, p_event_id: eventId })
+    .setHeader('Authorization', bearer).abortSignal(signal);
+  await mapRequestBearer(client, userId, signal);
+  if (error?.code === '42501') throw new Error('当前账号无法读取录入所需的活动地图和客户。');
+  if (error || !Array.isArray(data?.days) || !Array.isArray(data.halls) || !Array.isArray(data.customers)
+    || typeof data.canAdd !== 'boolean') throw new Error('暂时无法读取活动摊位和客户。');
+  return data as TaskEntryCatalog;
+}
+
+export function createTaskEntryWriter(scope: TaskManagementScope) {
+  const fileIds = new WeakMap<File, string>();
+  const uploaded = new Set<string>();
+  let attempt: EntryAttempt | undefined;
+
+  function imageId(file: File) {
+    const existing = fileIds.get(file);
+    if (existing) return existing;
+    const id = operationId();
+    fileIds.set(file, id);
+    return id;
+  }
+
+  function prepare(draft: TaskEntryDraft): EntryAttempt {
+    const signature = JSON.stringify(draft, (_key, value: unknown) => value instanceof File ? imageId(value) : value);
+    if (attempt?.signature === signature) return attempt;
+
+    const uploads: Upload[] = [];
+    function imagePaths(files: File[], owner: string) {
+      return files.map(file => {
+        const fileName = demandImagePath(scope, owner, file, imageId(file)).split('/').pop();
+        const path = [scope.teamId, scope.eventId, draft.boothId, owner, fileName].join('/');
+        uploads.push({ file, path });
+        return path;
+      });
+    }
+    const items = draft.items.map(({ images, ...item }) => {
+      const taskId = operationId();
+      return { ...item, taskId, images: imagePaths(images, taskId) };
+    });
+    const { boothId, customerName, priority, boothNote } = draft;
+    const command: EntryAttempt['command'] = { boothId, customerName, priority, items };
+    if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(boothNote.images, 'note') };
+    return { id: operationId(), signature, uploads, command };
+  }
+
+  return async function save(draft: TaskEntryDraft, signal: AbortSignal): Promise<string[]> {
+    const current = prepare(draft);
+    attempt = current;
+    for (const { file, path } of current.uploads) {
+      if (uploaded.has(path)) continue;
+      await withFieldRequestDeadline(signal, deadline => uploadDemandImage(scope, path, file, deadline));
+      uploaded.add(path);
+    }
+    const { client, teamId, eventId, userId } = scope;
+    const taskIds = await withFieldRequestDeadline(signal, async deadline => {
+      const bearer = await mapRequestBearer(client, userId, deadline);
+      const { data, error } = await client.rpc('task_entry_add', {
+        p_team_id: teamId, p_event_id: eventId, p_operation_id: current.id, p_command: current.command,
+      }).setHeader('Authorization', bearer).abortSignal(deadline);
+      await mapRequestBearer(client, userId, deadline);
+      if (error?.code === '42501') throw new Error('当前账号无法在这个活动日添加任务。');
+      if (error?.code === '40001') throw new TaskEntryConflictError('摊位备注或活动地图刚刚有更新，请核对最新资料后重试。');
+      if (error?.code === '23514') throw new Error('活动或该活动日当前无法接收新任务，请检查结算状态。');
+      if (error?.code === '23503') {
+        for (const { path } of current.uploads) uploaded.delete(path);
+        throw new Error('有图片尚未保存成功，请保留当前输入并重试。');
+      }
+      if (error && ['22023', '22P02', '23505'].includes(error.code)) throw new Error('请核对摊位、客户、商品及图片后再保存。');
+      if (error || !Array.isArray(data?.taskIds) || data.taskIds.length !== current.command.items.length
+        || !data.taskIds.every((id: unknown) => typeof id === 'string')) {
+        throw new Error('暂时无法确认保存结果。可保留当前输入重试。');
+      }
+      return data.taskIds as string[];
+    });
+    if (attempt === current) {
+      attempt = undefined;
+      uploaded.clear();
+    }
+    return taskIds;
+  };
+}

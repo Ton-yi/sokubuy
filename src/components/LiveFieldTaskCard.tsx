@@ -201,7 +201,7 @@ export default function LiveFieldTaskCard({
   });
   const checkActionLabel = selecting ? (selected ? '取消选择' : '选择') : FIELD_ACTION_LABELS[preferences.checkbox.single];
   const summary = purchase
-    ? `${purchase.quantity} ${task.unitLabel} · ${purchase.amountMinor === null ? '待补价' : yen.format(purchase.amountMinor)}`
+    ? `${purchase.quantity} · ${purchase.amountMinor === null ? '待补价' : yen.format(purchase.amountMinor)}`
     : resultLabels[result];
   const railDirection = activeDirection ?? (selecting || activePanel === 'menu' ? undefined : motion?.direction);
   const sidebar = railDirection && preferences.swipe[railDirection];
@@ -264,7 +264,8 @@ export default function LiveFieldTaskCard({
               <span className="live-field-task__title"><strong className="live-field-task__heading">{heading}</strong>
                 <span className="live-field-task__item">{task.itemName}</span></span>
               {(task.customerName || location) && <span className="live-field-task__meta">{[task.customerName, location].filter(Boolean).join(' · ')}</span>}
-              <span className="live-field-task__line"><span>要买</span><span>{task.quantityRequested} {task.unitLabel}
+              <span className="live-field-task__line"><span>要买</span><span>{task.quantityRequested}
+                {task.referenceUnitPriceMinor != null && ` · 参考单价 ${yen.format(task.referenceUnitPriceMinor)}`}
                 {task.maxUnitPriceMinor !== null && ` · 单价上限 ${yen.format(task.maxUnitPriceMinor)}`}</span></span>
               <span className="live-field-task__line"><span>买到</span><span>{summary}</span></span>
               {(provisional || deferredLabel) && <span className="live-field-task__flags">

@@ -172,7 +172,7 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
     return {
       externalRequestId: identifier(row.externalRequestId, `${label}编号`), ...references(row, label),
       itemName: text(row.itemName, `${label}商品名`, 300), quantityRequested: integer(row.quantityRequested, `${label}购买数量`, 1, 1_000_000),
-      unitLabel: text(row.unitLabel, `${label}购买单位`, 24),
+      unitLabel: row.unitLabel === undefined ? '件' : text(row.unitLabel, `${label}购买单位`, 24),
       maxUnitPriceMinor: row.maxUnitPriceMinor === null ? null : integer(row.maxUnitPriceMinor, `${label}单价上限`, 0, Number.MAX_SAFE_INTEGER),
       requestImage: images(row.requestImage, `${label}图片`, bundled), priority,
       note: row.note === undefined ? '' : text(row.note, `${label}备注`, 2000, true, true),

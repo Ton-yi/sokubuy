@@ -97,7 +97,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
     const id = line.taskId;
     const task = id ? taskMap.get(id) : undefined;
     return matchesTaskSearch(terms, [line.boothCode, line.itemName, line.venueName, line.hallName, line.buyerName, line.recorderName,
-      line.customerName, line.note, line.proposal?.note, task?.row.note, task?.row.boothCustomerNote,
+      line.customerName, line.note, line.proposal?.note, task?.row.note, task?.row.boothCustomerNote, task?.row.boothTaskNote?.text,
       ...(id ? commentSearch.matches.get(id) ?? [] : [])]);
   });
   const queueRows = new Map(desktopQueueKinds.map(([key]) => [key, searched.filter(line =>

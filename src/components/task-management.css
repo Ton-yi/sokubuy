@@ -79,6 +79,13 @@
   line-height: 1.3;
 }
 
+.task-management-heading-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .task-management-reconciliation-link {
   align-self: flex-start;
   justify-content: flex-start;
@@ -408,6 +415,31 @@
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+
+.task-management-demand-summary,
+.task-management-booth-note {
+  display: grid;
+  gap: 5px;
+}
+
+.task-management-demand-summary small {
+  color: var(--field-muted);
+}
+
+.task-management-booth-note {
+  padding: 9px 11px;
+  border: 1px solid var(--management-line);
+  border-radius: 8px;
+  background: var(--management-mint);
+}
+
+.task-management-booth-note h3 {
+  font-size: 13px;
+}
+
+.task-management-booth-note p {
+  white-space: pre-wrap;
 }
 
 .task-management-detail-heading button {

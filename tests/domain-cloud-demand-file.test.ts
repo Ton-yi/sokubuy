@@ -20,12 +20,13 @@ function sample() {
 test('cloud demand files preserve source labels and distinguish unset prices from zero', () => {
   const input = sample();
   const document = parseCloudDemandFile(JSON.stringify({ ...input, requests: [input.requests[0],
-    { ...input.requests[0], externalRequestId: 'request-2', customerRef: 'buyer-2', maxUnitPriceMinor: null }],
+    { ...input.requests[0], externalRequestId: 'request-2', customerRef: 'buyer-2', maxUnitPriceMinor: null, unitLabel: undefined }],
     boothCustomerNotes: [{ boothRef: 'one', customerRef: 'buyer', note: '1 行目\n2 行目' }],
   }));
   assert.deepEqual(document.booths[0], { ...input.booths[0], boothImage: [], boothURL: null });
   assert.deepEqual(document.requests.map(row => row.maxUnitPriceMinor), [0, null]);
   assert.deepEqual(document.requests[0], { ...input.requests[0], requestImage: [], priority: 'normal', note: '' });
+  assert.equal(document.requests[1].unitLabel, '件');
   assert.equal(document.boothCustomerNotes[0].note, '1 行目\n2 行目');
 });
 

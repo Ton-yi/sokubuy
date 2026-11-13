@@ -21,7 +21,8 @@ import EventMapSelector from './EventMapSelector.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
 import FieldPreferences from './FieldPreferences.tsx';
 import FieldPushSettings from './FieldPushSettings.tsx';
-import FieldPurchaseEditor, { FieldPartialCompletion, FieldTaskAssignment, fieldInteger, fieldMoney, type PurchaseEditorRecovery, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
+import FieldPurchaseEditor, { FieldPartialCompletion, FieldTaskAssignment, fieldInteger, fieldMoney, suggestedPurchasePrice,
+  type PurchaseEditorRecovery, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
 import FieldTaskSearch from './FieldTaskSearch.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
@@ -132,7 +133,7 @@ function AddOrder({ activity, boothCode, busy, onSave }: {
     const priceInput = String(values.get('price') ?? '').trim();
     const unitPriceMinor = priceInput ? fieldInteger(priceInput) : null;
     if (!count || (priceInput && unitPriceMinor === null) || !activity.map.units.some(booth => booth.id === boothId)) {
-      setError('请选择摊位，并填写有效的数量和预期单价。');
+      setError('请选择摊位，并填写有效的数量和单价上限。');
       return;
     }
     setError('');
@@ -146,7 +147,7 @@ function AddOrder({ activity, boothCode, busy, onSave }: {
     <label>商品<input name="item" maxLength={300} required /></label>
     <div className="field-entry-grid">
       <label>数量<input name="quantity" inputMode="numeric" defaultValue="1" required /></label>
-      <label>预期单价（日元）<input name="price" inputMode="numeric" placeholder="可留空" /></label>
+      <label>单价上限（日元）<input name="price" inputMode="numeric" placeholder="可留空" /></label>
     </div>
     <label>客户<input name="customer" maxLength={200} placeholder="现场追加" /></label>
     <label>需求说明<textarea name="note" rows={2} maxLength={2000} /></label>
@@ -174,6 +175,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
   const [assignedToMe, setAssignedToMe] = useState(false);
   const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [showCombinedDemand, setShowCombinedDemand] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
@@ -226,6 +228,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return groups;
   }, [rows, mapId]);
+  const boothSheetRows = sheet?.kind === 'booth' ? rowsByBooth.get(sheet.code) : undefined;
   const boothUnits = useMemo(() => new Map(activity?.map.units.map(unit => [unit.id, unit])), [activity?.map]);
   const venues = useMemo(() => [...new Map(maps.flatMap(map => map.hall?.venue ? [[map.hall.venue.id, map.hall.venue] as const] : [])).values()], [maps]);
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
@@ -557,12 +560,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function changeSelection(id: string) {
+    setShowCombinedDemand(false);
     setSelected(previous => {
       const next = new Set(previous);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  }
+
+  function endSelection() {
+    setShowCombinedDemand(false);
+    setSelected(null);
   }
 
   function perform(row: CloudDemandTask, action: FieldAction, target: HTMLElement) {
@@ -606,7 +615,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (recovered) { taskSheet('detail'); return; }
       const full = action === 'complete-full';
       void save({ type: 'record', taskId: row.taskId, version: state.version, quantity: full ? row.quantityRequested : 0,
-        unitPriceMinor: full ? row.maxUnitPriceMinor : null, note: '',
+        unitPriceMinor: full ? suggestedPurchasePrice(row) : null, note: '',
         resultStatus: full ? 'purchased' : action === 'complete-cancelled' ? 'cancelled' : 'unavailable' });
     }
   }
@@ -738,6 +747,32 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   });
   const commentSearchError = commentSearch.error && <p className="field-error" role="status">评论搜索暂不可用。 <button type="button"
     className="text-button" onClick={commentSearch.retry}>重试</button></p>;
+  const selectedItems = selected && selected.size > 1 ? rows.filter(row => selected.has(row.taskId)) : [];
+  const sameBoothSelection = selectedItems.length > 1 && selectedItems.length === selected?.size
+    && selectedItems.every(row => row.eventBoothId && row.boothIsMapped !== false && row.eventBoothId === selectedItems[0].eventBoothId);
+
+  function combinedDemand() {
+    if (!sameBoothSelection) return null;
+    if (!showCombinedDemand) return <button type="button" className="text-button" onClick={() => setShowCombinedDemand(true)}>
+      按同一商品合计
+    </button>;
+    const total = selectedItems.reduce((sum, row) => sum + row.quantityRequested, 0);
+    return <section className="live-field-combined-demand" aria-label="同一商品需求合计" aria-live="polite">
+      <h3>同一商品 · 合计需求 {total}</h3>
+      <ul>{selectedItems.map(row => <li key={row.taskId}><span>{row.customerName} · {row.itemName}</span>
+        <span>× {row.quantityRequested}{row.maxUnitPriceMinor !== null && ` · 上限 ${fieldMoney(row.maxUnitPriceMinor)}`}</span></li>)}</ul>
+    </section>;
+  }
+
+  function boothNote(note: CloudDemandTask['boothTaskNote']) {
+    if (!note || (!note.text && !note.images.length)) return null;
+    return <section className="live-field-booth-note" aria-label="摊位备注">
+      <h3>摊位备注</h3>
+      {note.text && <p>{note.text}</p>}
+      {note.images.length > 0 && <FieldDemandGallery client={client} teamId={teamId} eventId={eventId}
+        userId={userId} images={note.images} label="备注图片" />}
+    </section>;
+  }
 
   function card(row: CloudDemandTask) {
     const state = states.get(row.taskId);
@@ -864,7 +899,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               disabled={busy || !canWrite || !selected.size || [...selected].some(id => states.get(id)?.settlementFrozen
                 || states.get(id)?.settlementLocationLocked || !dayRows.some(row => row.taskId === id))}
               onClick={event => openSheet({ kind: 'location', ids: [...selected], mode: 'day' }, event.currentTarget)}>批量改日</button>}
-            <button type="button" className="text-button" onClick={() => setSelected(null)}>结束多选</button></div>}
+            <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>}
+          {combinedDemand()}
           <div className="field-task-list">{sorted.map(card)}</div>
           {shownReminders.length > 0 && <section className="field-task-list live-field-reminders" aria-label="其他日期的返摊提醒">
             <h3>其他日期的返摊提醒</h3>
@@ -896,14 +932,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             const state = states.get(row.taskId);
             const actual = state?.purchase;
             const recorded = actual ? actual.resultStatus === 'unavailable' ? '无货' : actual.resultStatus === 'cancelled' ? '已取消'
-              : actual.quantity + ' ' + row.unitLabel : state?.provisional === 'partial' ? '暂记少货' : state?.provisional === 'unavailable' ? '暂记无货' : '尚未记录';
+              : actual.quantity : state?.provisional === 'partial' ? '暂记少货' : state?.provisional === 'unavailable' ? '暂记无货' : '尚未记录';
+            const reference = suggestedPurchasePrice(row);
             return <button type="button" className="field-difference-card" key={row.taskId}
               onClick={event => openSheet({ kind: 'settle', scope: 'day', taskId: row.taskId }, event.currentTarget)}>
               <div><strong>{row.boothCode} · {row.itemName}</strong><span>{row.hallName} · {row.customerName}</span></div>
-              <dl><div><dt>要买</dt><dd>{row.quantityRequested} {row.unitLabel}<span>预期单价 {fieldMoney(row.maxUnitPriceMinor)}</span></dd></div>
+              <dl><div><dt>要买</dt><dd>{row.quantityRequested}
+                {row.referenceUnitPriceMinor != null && <span>参考单价 {fieldMoney(row.referenceUnitPriceMinor)}</span>}
+                {row.maxUnitPriceMinor !== null && <span>单价上限 {fieldMoney(row.maxUnitPriceMinor)}</span>}</dd></div>
               <div><dt>买到</dt><dd>{recorded}
                 {actual && <span>{actual.quantity > 0 && '实际单价 ' + fieldMoney(actual.unitPriceMinor) + ' · '}金额 {fieldMoney(actual.amountMinor)}</span>}</dd></div></dl>
-              {actual && (actual.quantity !== row.quantityRequested || (actual.unitPriceMinor !== null && row.maxUnitPriceMinor !== null && actual.unitPriceMinor !== row.maxUnitPriceMinor)) &&
+              {actual && (actual.quantity !== row.quantityRequested || (actual.unitPriceMinor !== null && (
+                (reference !== null && actual.unitPriceMinor !== reference) ||
+                (row.maxUnitPriceMinor !== null && actual.unitPriceMinor > row.maxUnitPriceMinor)))) &&
                 <p className="field-delta">与原需求有差异</p>}
             </button>;
           })}
@@ -1012,9 +1053,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           busy={busy || purchaseSyncing} recovery={recovery} onSave={(command, draft) => void save(command, true, false, draft)} />
         : <div className="live-field-detail">
         <p className="field-fixture-customer">{task.customerName} · {task.hallName}</p>
-        <div className="field-original"><span>原需求<strong>{task.quantityRequested} {task.unitLabel}</strong></span><span>预期单价<strong>{fieldMoney(task.maxUnitPriceMinor)}</strong></span></div>
+        <div className="field-original"><span>需求数量<strong>{task.quantityRequested}</strong></span>
+          <span>参考单价<strong>{task.referenceUnitPriceMinor != null ? fieldMoney(task.referenceUnitPriceMinor) : '—'}</strong></span>
+          <span>单价上限<strong>{task.maxUnitPriceMinor !== null ? fieldMoney(task.maxUnitPriceMinor) : '—'}</strong></span></div>
         {task.note && <p className="field-request-note">{task.note}</p>}
         {task.boothCustomerNote && <p className="field-request-note">{task.boothCustomerNote}</p>}
+        {boothNote(task.boothTaskNote)}
         <div className="live-field-detail-actions">
           <button className="secondary" onClick={() => share(task)}><Share2 size={15} />分享到聊天</button>
           <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'demand' })}><ImageIcon size={15} />需求图</button>
@@ -1050,8 +1094,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         : sheet.image === 'booth' ? <FieldImageGallery images={task.boothImage} />
           : <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={task.requestImage} />)}
       {sheet.kind === 'booth' && <div className="field-task-list">
-        {rowsByBooth.get(sheet.code)?.map(card)}
-        {!rowsByBooth.has(sheet.code) && <p className="field-shared-empty">此摊位没有共享需求。</p>}
+        {boothNote(boothSheetRows?.find(row => row.boothTaskNote)?.boothTaskNote)}
+        {selected ? <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
+          <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>
+          : boothSheetRows && boothSheetRows.length > 1 && <button type="button" className="text-button" onClick={() => {
+            setShowCombinedDemand(false);
+            setSelected(new Set());
+          }}>选择同一商品</button>}
+        {sameBoothSelection && boothSheetRows?.[0]?.eventBoothId === selectedItems[0]?.eventBoothId && combinedDemand()}
+        {boothSheetRows?.map(card)}
+        {!boothSheetRows && <p className="field-shared-empty">此摊位没有共享需求。</p>}
         {canWrite && !selectedDayFrozen && activity && <button className="secondary" onClick={() => {
           setActiveBooth({ mapId, code: sheet.code });
           setSheet({ kind: 'add' });

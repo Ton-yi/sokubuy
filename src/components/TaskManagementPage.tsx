@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck, RotateCw, Search } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck, Plus, RotateCw, Search } from 'lucide-react';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { executeFieldOperation, FieldReadAccessError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -7,6 +7,8 @@ import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter
 import { operationId } from '../lib/id.ts';
 import { loadEventDays } from '../lib/map-management.ts';
 import type { EventMember } from '../lib/member-operations.ts';
+import { createTaskEntryWriter, loadTaskEntryCatalog, TaskEntryConflictError,
+  type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall } from '../lib/task-entry.ts';
 import {
   loadManagedTasks, managedTaskStatus, sortManagedTasks, taskBoothGroup, taskHallFilter,
   type ManagedTask, type ManagedTasks, type TaskManagementScope,
@@ -18,6 +20,8 @@ import {
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import TaskEntryPanel from './TaskEntryPanel.tsx';
+import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import './field-page.css';
 import './task-management.css';
@@ -27,7 +31,8 @@ const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 type Props = TaskManagementScope & { eventName: string; onBack?: () => void };
 type DetailTab = 'edit' | 'comments' | 'history';
 type ReviewFilter = 'all' | 'pending' | 'confirmed';
-type Editor = 'task' | 'batch';
+type Editor = 'task' | 'batch' | 'add';
+type EntryContext = { key: number; day?: string | null; hallId?: string; boothId?: string };
 type Rosters = Map<string | null, EventMember[] | null>;
 const noDay = 'undated';
 const noAssignee = 'unassigned';
@@ -35,6 +40,7 @@ const emptyTasks: ManagedTask[] = [];
 const statusLabels = Object.fromEntries(purchaseFilters) as Record<PurchaseFilter, string>;
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' });
 const nameSort = new Intl.Collator('zh-Hans', { numeric: true });
+const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 
 function dayLabel(day: string | null | undefined, days: readonly string[]) {
   if (!day) return '未指定日期';
@@ -134,12 +140,14 @@ function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }
   </form>;
 }
 
-function TaskSelectionCheck({ checked, indeterminate, onChange }: { checked: boolean; indeterminate: boolean; onChange: (checked: boolean) => void }) {
+function TaskSelectionCheck({ checked, indeterminate, disabled, onChange }: {
+  checked: boolean; indeterminate: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (input.current) input.current.indeterminate = indeterminate;
   }, [indeterminate]);
-  return <input type="checkbox" ref={input} aria-label="选择当前筛选结果" checked={checked}
+  return <input type="checkbox" ref={input} aria-label="选择当前筛选结果" checked={checked} disabled={disabled}
     onChange={event => onChange(event.currentTarget.checked)} />;
 }
 
@@ -174,6 +182,8 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [metadataAttempt, setMetadataAttempt] = useState(0);
   const [calendar, setCalendar] = useState<string[]>();
   const [calendarError, setCalendarError] = useState(false);
+  const [catalog, setCatalog] = useState<TaskEntryCatalog>();
+  const [catalogError, setCatalogError] = useState('');
   const [page, setPage] = useState<'tasks' | 'reconciliation' | 'log'>('tasks');
   const [reconciliationOpened, setReconciliationOpened] = useState(false);
   const [query, setQuery] = useState('');
@@ -186,12 +196,14 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [activeId, setActiveId] = useState<string>();
   const [detailTab, setDetailTab] = useState<DetailTab>('edit');
   const [editor, setEditor] = useState<Editor>('task');
+  const [entryContext, setEntryContext] = useState<EntryContext>({ key: 0 });
   const [showLocation, setShowLocation] = useState(true);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [review, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const detailRef = useRef<HTMLElement>(null);
+  const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
 
   const reader = useMemo(() => createFieldRefresh(async signal => {
     try {
@@ -212,6 +224,17 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     }
   }), [client, teamId, eventId, userId]);
 
+  const catalogReader = useMemo(() => createFieldRefresh(async signal => {
+    try {
+      const result = await withFieldRequestDeadline(signal, deadline => loadTaskEntryCatalog({ client, teamId, eventId, userId }, deadline));
+      if (signal.aborted) return;
+      setCatalog(result);
+      setCatalogError('');
+    } catch (cause) {
+      if (!signal.aborted) setCatalogError(cause instanceof Error ? cause.message : '暂时无法读取活动摊位和客户。');
+    }
+  }), [client, teamId, eventId, userId]);
+
   useEffect(() => {
     void reader.refresh();
     const unsubscribe = subscribeFieldOperations(client, eventId, () => { void reader.refresh(); });
@@ -227,6 +250,16 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   }, [client, eventId, reader]);
 
   const authorized = !!data;
+  useEffect(() => {
+    if (!authorized) return;
+    void catalogReader.refresh();
+    const refresh = () => { void catalogReader.refresh(); };
+    window.addEventListener('online', refresh);
+    return () => {
+      window.removeEventListener('online', refresh);
+      catalogReader.stop();
+    };
+  }, [authorized, catalogReader]);
   useEffect(() => {
     if (!authorized) return;
     const lifetime = new AbortController();
@@ -250,14 +283,16 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
 
   const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
   const taskDays = useMemo(() => [...new Set(tasks.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort(), [tasks]);
-  const days = calendar ?? taskDays;
+  const days = calendar ?? catalog?.days.filter((value): value is string => value !== null) ?? taskDays;
   const rosterKey = JSON.stringify([...taskDays, ...(tasks.some(({ row }) => !row.eventDay) ? [null] : [])]);
   const rosters = useTaskManagementRosters(scope, rosterKey, metadataAttempt);
   const memberNames = useMemo(() => new Map([...rosters.values()].flatMap(members =>
     members?.map(item => [item.userId, item.displayName] as const) ?? [])), [rosters]);
   const memberOptions = [...memberNames.entries()].sort((a, b) => nameSort.compare(a[1], b[1]));
-  const hallOptions = [...new Map(tasks.map(({ row }) =>
-    [taskHallFilter(row), [row.venueName, row.hallName].filter(Boolean).join(' · ')] as const)).entries()]
+  const hallOptions = [...new Map([
+    ...tasks.map(({ row }) => [taskHallFilter(row), [row.venueName, row.hallName].filter(Boolean).join(' · ')] as const),
+    ...(catalog?.halls.map(item => [taskEntryHallFilter(item), [item.venueName, item.name].filter(Boolean).join(' · ')] as const) ?? []),
+  ]).entries()]
     .sort((a, b) => nameSort.compare(a[1], b[1]));
   const terms = taskSearchTerms(query);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: day && day !== noDay ? day : null },
@@ -278,6 +313,9 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
+  const canAdd = !!catalog?.canAdd && writable && !catalogError;
+  const visibleHalls = visibleTaskEntryHalls(catalog, day, hall);
+  const showEmptyHalls = !terms.length && !member && status === 'all' && (!review || reviewFilter === 'all');
   const anySelectedLocked = selectedTasks.some(({ state }) => state.settlementFrozen || state.settlementLocationLocked);
   const canMoveSelection = canWrite && selectedTasks.length <= 100 && !anySelectedLocked
     && days.some(date => !lockedDates?.includes(date) && selectedTasks.some(({ row }) => row.eventDay !== date));
@@ -315,6 +353,35 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   function refreshAll() {
     setMetadataAttempt(value => value + 1);
     void reader.refresh();
+    void catalogReader.refresh();
+  }
+
+  function openEntry(location?: TaskEntryHall, booth?: TaskEntryBooth) {
+    const chosenHall = location ?? (hall && visibleHalls.length === 1 ? visibleHalls[0] : undefined);
+    const chosenDay = chosenHall ? chosenHall.day : day ? day === noDay ? null : day : undefined;
+    setEntryContext(previous => ({ key: previous.key + 1, day: chosenDay, hallId: chosenHall?.id, boothId: booth?.id }));
+    setEditor('add');
+    setNotice('');
+    window.requestAnimationFrame(() => {
+      detailRef.current?.scrollTo({ top: 0 });
+      if (window.matchMedia('(max-width: 850px)').matches) detailRef.current?.scrollIntoView({ block: 'start' });
+    });
+  }
+
+  async function saveEntry(draft: TaskEntryDraft, signal: AbortSignal) {
+    let taskIds: string[];
+    try {
+      taskIds = await entryWriter(draft, signal);
+    } catch (cause) {
+      if (cause instanceof TaskEntryConflictError) await catalogReader.refresh();
+      throw cause;
+    }
+    if (signal.aborted) return;
+    setActiveId(taskIds[0]);
+    setDetailTab('edit');
+    setShowLocation(false);
+    setNotice(`已添加 ${taskIds.length} 项商品。`);
+    await Promise.all([reader.refresh(), catalogReader.refresh()]);
   }
 
   function openTask(id: string, fromLog = false) {
@@ -384,7 +451,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
       <option value="">全部日期</option>
       {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
-      {tasks.some(({ row }) => !row.eventDay) && <option value={noDay}>未指定日期</option>}
+      {(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay)) && <option value={noDay}>未指定日期</option>}
     </select></label>
     <label>展厅<select value={hall} onChange={event => setHall(event.target.value)}>
       <option value="">全部展厅</option>
@@ -401,7 +468,12 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   </div>;
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
-  if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
+  if (editor === 'add' && catalog) {
+    detail = <TaskEntryPanel key={entryContext.key} catalog={catalog}
+      initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
+      lockedDays={lockedDates} onSave={saveEntry} onClose={() => setEditor('task')}
+      renderImages={images => <FieldDemandGallery {...scope} images={images} label="备注图片" />} />;
+  } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
     detail = <><h2>批量改日</h2>
       <FieldTaskLocationEditor {...scope} key={selectedTasks.map(({ row }) => row.taskId).join(',')}
@@ -420,8 +492,18 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
           <button type="button" key={value} aria-pressed={detailTab === value} onClick={() => setDetailTab(value)}>{label}</button>)}
       </nav>
       {detailTab === 'edit' && <>
+        <div className="task-management-demand-summary">
+          <strong>{row.customerName} · 需求 {row.quantityRequested}</strong>
+          <small>{row.referenceUnitPriceMinor != null && `参考单价 ${yen.format(row.referenceUnitPriceMinor)} · `}
+            单价上限 {row.maxUnitPriceMinor === null ? '未设置' : yen.format(row.maxUnitPriceMinor)}</small>
+        </div>
         {row.note && <p className="task-management-task-note">{row.note}</p>}
         {row.boothCustomerNote && <p className="task-management-task-note">{row.boothCustomerNote}</p>}
+        {row.boothTaskNote && (row.boothTaskNote.text || row.boothTaskNote.images.length > 0) && <section className="task-management-booth-note" aria-label="摊位备注">
+          <h3>摊位备注</h3>
+          {row.boothTaskNote.text && <p className="task-management-task-note">{row.boothTaskNote.text}</p>}
+          {row.boothTaskNote.images.length > 0 && <FieldDemandGallery {...scope} images={row.boothTaskNote.images} label="备注图片" />}
+        </section>}
         {canWrite && showLocation ? <FieldTaskLocationEditor {...scope} key={row.taskId}
           items={[state]} sourceDay={row.eventDay ?? null} dates={days} boothCode={row.boothCode} images={row.requestImage}
           lockLocation={state.settlementFrozen || state.settlementLocationLocked} lockedDates={lockedDates} saveDisabled={!writable}
@@ -452,9 +534,12 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     </div>
     <header className="task-management-heading">
       <div><p>{eventName}</p><h1>{page === 'tasks' ? '任务管理' : page === 'reconciliation' ? '对照' : '操作日志'}</h1></div>
-      {page === 'tasks' && authorized && <button type="button" className={review ? 'secondary' : 'primary'}
-        disabled={!tasks.length} onClick={startReview}><ClipboardCheck size={18} />
-        {review ? '重新开始核对' : '开始逐项核对'}</button>}
+      {page === 'tasks' && authorized && <div className="task-management-heading-actions">
+        <button type="button" className="secondary" disabled={!tasks.length} onClick={startReview}><ClipboardCheck size={18} />
+          {review ? '重新开始核对' : '开始逐项核对'}</button>
+        <button type="button" className="primary" disabled={!canAdd || editor === 'add'} onClick={() => openEntry()}>
+          <Plus size={17} />添加任务</button>
+      </div>}
     </header>
     {error && <p className="task-management-inline-error" role="alert">{error} {!denied &&
       <button type="button" className="text-button" onClick={refreshAll}>重试</button>}</p>}
@@ -487,6 +572,8 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       {persistenceError && <p className="task-management-inline-error" role="status">当前浏览器无法保存核对进度。此页仍可继续核对。</p>}
       {filterControls}
       {calendarError && <p className="task-management-inline-error" role="status">活动日暂时无法完整读取。<button className="text-button" type="button" onClick={refreshAll}>重试</button></p>}
+      {catalogError && <p className="task-management-inline-error" role="status">{catalogError}
+        <button className="text-button" type="button" onClick={() => { void catalogReader.refresh(); }}>重试</button></p>}
       {commentSearch.error && <p className="task-management-inline-error" role="status">评论搜索暂时不可用。
         <button type="button" className="text-button" onClick={commentSearch.retry}>重试</button></p>}
       <div className="task-management-meta">
@@ -505,15 +592,19 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       {notice && <p className="task-management-success" role="status"><Check size={16} />{notice}</p>}
       <div className="task-management-grid">
         <div className="task-management-surface task-management-table-wrap">
-          {displayed.length ? <table aria-label="购买任务" className="task-management-table">
+          {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
             <thead><tr>
-              <th scope="col"><TaskSelectionCheck checked={numberSelectedInFilter === displayed.length}
+              <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
                 indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
-                onChange={checked => selectTasks(displayed, checked)} /></th>
+                disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
               <th scope="col">摊位</th><th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
               {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
             </tr></thead>
-            <tbody>{displayed.map(task => {
+            <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={review ? 7 : 6}
+              dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall} activeTaskId={current?.row.taskId}
+              showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
+              onAddBooth={canAdd && editor !== 'add' ? openEntry : undefined}
+              onAddHall={canAdd && editor !== 'add' ? openEntry : undefined} renderTask={task => {
               const { row, state } = task;
               const assignees = state.assigneeIds ?? [];
               const taskStatus = managedTaskStatus(task);
@@ -523,8 +614,9 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
                   checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
                 <td><button type="button" className="task-management-booth" aria-current={isCurrent || undefined}
                   onClick={() => openTask(row.taskId)}>{row.boothCode || '未匹配'}</button>
-                  <small>{[row.hallName, dayLabel(row.eventDay, days)].filter(Boolean).join(' · ')}</small></td>
-                <td><strong className="task-management-item">{row.itemName}</strong><small>× {row.quantityRequested} {row.unitLabel}</small></td>
+                </td>
+                <td><strong className="task-management-item">{row.itemName}</strong>
+                  <small>{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small></td>
                 <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
                 <td>{assignees.length ? <div className="task-management-assignees">
                   {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
@@ -538,9 +630,9 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
                 <td><button type="button" className="task-management-row-edit" aria-label={'编辑 ' + row.itemName}
                   onClick={() => openTask(row.taskId)}><ChevronRight size={17} /></button></td>
               </tr>;
-            })}</tbody>
+            }} />
           </table> : <div className="task-management-empty">
-            <p>{tasks.length ? (commentSearch.loading ? '正在搜索…' : '没有匹配的任务。') : '本活动尚未导入任务。'}</p>
+            <p>{tasks.length ? (commentSearch.loading ? '正在搜索…' : '没有匹配的任务。') : '本活动还没有任务。'}</p>
             {tasks.length > 0 && !commentSearch.loading && <button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}
           </div>}
         </div>

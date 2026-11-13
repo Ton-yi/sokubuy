@@ -12,6 +12,8 @@ test('field search matches full-width booth and combines item and comment terms'
   assert.equal(matchesFieldTask(task, undefined, terms, 'all', ['买错']), true);
   assert.equal(matchesFieldTask(task, undefined, terms, 'all'), false);
   assert.equal(matchesFieldTask(task, undefined, taskSearchTerms('明信片'), 'all'), true);
+  assert.equal(matchesFieldTask({ ...task, boothTaskNote: { text: '摊位正门排队', images: [], version: '1' } },
+    undefined, taskSearchTerms('第一组 排队'), 'all'), true);
 });
 
 test('field search distinguishes provisional and recorded purchase statuses', () => {

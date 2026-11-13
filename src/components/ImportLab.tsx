@@ -248,7 +248,7 @@ export default function ImportLab({ openTasks, openFixture }: { openTasks: (ref?
               <div className="import-result-head"><small>第 {row.index + 1} 行</small><span className={'import-badge ' + row.status}>{statusLabels[row.status]}</span></div>
               <h3>{row.itemName || '缺少商品名称'}</h3>
               <p><span>摊位</span> {row.rawBoothCode || '未填写'}{row.normalizedBoothCode && row.rawBoothCode !== row.normalizedBoothCode && ' → ' + row.normalizedBoothCode}</p>
-              <p><span>需求</span> {row.quantityRequested === null ? '数量待核对' : row.quantityRequested + ' 件'}{row.maxUnitPriceJpy !== null ? ' · 单价上限 ¥' + row.maxUnitPriceJpy.toLocaleString('ja-JP') : (row.status === 'ready' || row.status === 'unchanged') && ' · 未设单价上限'}</p>
+              <p><span>需求数量</span> {row.quantityRequested ?? '待核对'}{row.maxUnitPriceJpy !== null ? ' · 单价上限 ¥' + row.maxUnitPriceJpy.toLocaleString('ja-JP') : (row.status === 'ready' || row.status === 'unchanged') && ' · 未设单价上限'}</p>
               {row.ref && <p><span>引用</span> <code>{row.ref}</code></p>}
               {row.message && <p className="import-row-message">{row.message}</p>}
             </li>)}

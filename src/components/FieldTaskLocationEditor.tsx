@@ -22,7 +22,8 @@ type Props = FieldTaskLocationScope & {
 };
 type ImageSelection = { value: string; file?: File; label: string };
 
-export function FieldDemandGallery({ images, client, teamId, eventId, userId }: FieldTaskLocationScope & { images: readonly FieldDemandImage[] }) {
+export function FieldDemandGallery({ images, client, teamId, eventId, userId, label = '需求图' }:
+  FieldTaskLocationScope & { images: readonly FieldDemandImage[]; label?: string }) {
   const [resolved, setResolved] = useState<FieldDemandImage[]>();
   const [error, setError] = useState('');
   const imageKey = JSON.stringify(images);
@@ -37,13 +38,13 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId }: 
     }).catch(cause => { if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '图片暂时无法打开。'); });
     return () => request.abort();
   }, [imageKey, client, teamId, eventId, userId]);
-  if (!images.length) return <p className="field-shared-empty">这项任务还没有需求图。</p>;
+  if (!images.length) return <p className="field-shared-empty">这项任务还没有{label}。</p>;
   return <>
     {error && <p role="alert" className="field-error">{error}</p>}
-    {!resolved && !error && <p role="status">正在读取需求图…</p>}
-    {resolved?.length === 0 && <p className="field-shared-empty">暂时无法打开这组需求图。</p>}
+    {!resolved && !error && <p role="status">正在读取{label}…</p>}
+    {resolved?.length === 0 && <p className="field-shared-empty">暂时无法打开这组{label}。</p>}
     <div className="live-field-gallery">{resolved?.map((image, index) => <a key={image.path ?? image.url + index}
-      href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={image.alt || `需求图 ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" /></a>)}</div>
+      href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={image.alt || `${label} ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" /></a>)}</div>
   </>;
 }
 

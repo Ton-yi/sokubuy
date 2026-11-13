@@ -39,7 +39,7 @@ export function sortManagedTasks(a: ManagedTask, b: ManagedTask): number {
 }
 
 export function taskBoothGroup(row: CloudDemandTask): string {
-  return JSON.stringify([row.eventDay ?? null, row.venueName, row.hallName, row.boothCode || row.taskId]);
+  return JSON.stringify([row.eventDay ?? null, row.eventBoothId || row.taskId]);
 }
 
 export function taskHallFilter(row: CloudDemandTask): string {

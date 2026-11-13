@@ -51,10 +51,10 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
       <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
     </div>}
     <dl className="field-ledger-details">
-      <div><dt>计划</dt><dd>{line.quantityRequested} {line.unitLabel} · 单价 {ledgerMoney(line.referencePriceMinor)}
+      <div><dt>计划</dt><dd>{line.quantityRequested} · 参考单价 {ledgerMoney(line.referencePriceMinor)}
         <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>
       <div><dt>实际</dt><dd>{line.resultStatus && line.quantity !== null
-        ? <>{line.quantity} {line.unitLabel} · {ledgerResultLabels[line.resultStatus]}
+        ? <>{line.quantity} · {ledgerResultLabels[line.resultStatus]}
           {line.quantity > 0 && ' · 单价 ' + ledgerMoney(line.unitPriceMinor)}
           <br />金额 {ledgerMoney(line.actualMinor)}</>
         : '尚未记录'}</dd></div>
@@ -63,12 +63,12 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
       <div><dt>录入人</dt><dd>{line.recorderName || '—'}</dd></div>
       {frozen && line.originalActualMinor !== undefined && (line.originalActualMinor !== line.actualMinor ||
         line.originalQuantity !== line.quantity || line.originalResultStatus !== line.resultStatus) &&
-        <div><dt>原购买记录</dt><dd>{line.originalQuantity ?? '—'} {line.unitLabel} · {ledgerMoney(line.originalActualMinor)}</dd></div>}
+        <div><dt>原购买记录</dt><dd>{line.originalQuantity ?? '—'} · {ledgerMoney(line.originalActualMinor)}</dd></div>}
     </dl>
     {line.note && <p className="field-ledger-note">{line.note}</p>}
     {proposal && <div className="field-ledger-proposal">
       <strong>{proposal.actorName} 提出的补正</strong>
-      <p>{proposal.quantity} {line.unitLabel} · {ledgerResultLabels[proposal.resultStatus]}
+      <p>{proposal.quantity} · {ledgerResultLabels[proposal.resultStatus]}
         {proposal.quantity > 0 && ' · 单价 ' + ledgerMoney(proposal.unitPriceMinor)} · 金额 {ledgerMoney(proposal.amountMinor)}</p>
       {proposal.note && <p className="field-ledger-note">{proposal.note}</p>}
     </div>}

@@ -298,6 +298,14 @@ try {
   await db.exec(activityMapApply);
   await verify('verify-activity-map-apply.sql');
 
+  stage = 'desktop task entry';
+  const taskEntry = await read('database/task-entry.sql');
+  const taskEntryMigrations = names.filter(name => name.endsWith('_stallrun_task_entry.sql'));
+  assert.equal(taskEntryMigrations.length, 1, 'Expected one desktop task entry migration.');
+  assert.equal(await read('supabase/migrations/' + taskEntryMigrations[0]), taskEntry);
+  await db.exec(taskEntry);
+  await verify('verify-task-entry.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals']) {

@@ -26,7 +26,7 @@ export function matchesTaskSearch(terms: readonly string[], values: readonly (st
 }
 
 export function matchesFieldTask(
-  row: Pick<CloudDemandTask, 'boothCode' | 'itemName' | 'customerName' | 'hallName' | 'venueName' | 'note' | 'boothCustomerNote' | 'executionStatus' | 'resultStatus'>,
+  row: Pick<CloudDemandTask, 'boothCode' | 'itemName' | 'customerName' | 'hallName' | 'venueName' | 'note' | 'boothCustomerNote' | 'boothTaskNote' | 'executionStatus' | 'resultStatus'>,
   state: Pick<FieldTaskState, 'executionStatus' | 'resultStatus' | 'provisional' | 'purchase'> | undefined,
   terms: readonly string[],
   status: PurchaseFilter,
@@ -38,5 +38,5 @@ export function matchesFieldTask(
     if (status !== result) return false;
   }
   return matchesTaskSearch(terms, [row.boothCode, row.itemName, row.customerName, row.hallName, row.venueName,
-    row.note, row.boothCustomerNote, state?.purchase?.note, ...comments]);
+    row.note, row.boothCustomerNote, row.boothTaskNote?.text, state?.purchase?.note, ...comments]);
 }

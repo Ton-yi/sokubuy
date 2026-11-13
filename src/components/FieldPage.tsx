@@ -190,7 +190,6 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   const request = selectedBooth?.requests.find(row => row.id === requestId) ?? selectedBooth?.requests[0];
   const requestMeta = request && fixture?.hall.requestsById.get(request.id);
   const boothMeta = boothCode ? fixture?.hall.boothsByCode.get(boothCode) : undefined;
-  const unitLabel = requestMeta?.unitLabel ?? '件';
   const task = state?.tasks.find(row => row.requestId === request?.id);
   const record = request ? records.get(request.id) : undefined;
   const entry = request ? drafts[request.id] : undefined;
@@ -343,14 +342,13 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
               {sharedRequests.status !== 'ready' && <p className="field-shared-empty">{sharedRequests.status === 'loading' ? '正在读取共享需求…' : '共享需求暂不可读，请使用上方刷新按钮重试。'}</p>}
             </section>}
             {sharedRequests && state.requests.length > 0 && <div className="field-section-heading"><h2>本机演练待办</h2><p>此设备的测试记录，不会更改共享清单。</p></div>}
-            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 原需 ${Number.isSafeInteger(booth.quantity) ? `${booth.quantity} 件` : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
+            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 需求数量 ${Number.isSafeInteger(booth.quantity) ? booth.quantity : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
             {!booths.some(booth => booth.requests.length) && !sharedRequests && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
           </section>
           <section className="field-differences" hidden={tab !== 'differences'}>
             <div className="field-section-heading"><h2>{sharedRequests && '本机演练 · '}原需求与现场结果</h2><p>{sharedRequests ? '此处仅对照本机演练结果，共享需求请在地图或待办中查看。' : '未记录的需求会保留在这里。'}</p></div>
             {state.requests.map(row => {
               const meta = fixture?.hall.requestsById.get(row.id);
-              const unit = meta?.unitLabel ?? '件';
               const actual = records.get(row.id);
               const delta = actual ? actual.quantity - row.quantityRequested : 0;
               const over = actual && actual.quantity > 0 && actual.unitPriceJpy !== null && row.maxUnitPriceJpy !== null
@@ -359,9 +357,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
                 <div><strong>{row.boothCode}</strong><span>{actual ? resultLabels[actual.result] : '尚未记录'}</span></div>
                 {meta && <p className="field-fixture-customer">{meta.customerName} · {meta.customerRef}</p>}
                 <h3>{row.itemName}</h3>
-                <dl><div><dt>原需求</dt><dd>{row.quantityRequested} {unit}<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div>
-                  <div><dt>实际记录</dt><dd>{actual ? `${actual.quantity} ${unit}` : '—'}<span>{actual ? actual.unitPriceJpy === null ? '单价待补' : `${money(actual.unitPriceJpy)} / ${unit}` : '等待录入'}</span></dd></div></dl>
-                {actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `${delta < 0 ? '少' : '多'} ${Math.abs(delta)} ${unit}`}{over > 0 ? ` · 每${unit}超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}
+                <dl><div><dt>原需求</dt><dd>{row.quantityRequested}<span>单价上限 {row.maxUnitPriceJpy === null ? '未设' : money(row.maxUnitPriceJpy)}</span></dd></div>
+                  <div><dt>实际记录</dt><dd>{actual?.quantity ?? '—'}<span>{actual ? actual.unitPriceJpy === null ? '单价待补' : `实际单价 ${money(actual.unitPriceJpy)}` : '等待录入'}</span></dd></div></dl>
+                {actual && <p className={delta || over ? 'field-delta' : 'field-matched'}>{delta === 0 ? '数量一致' : `数量${delta < 0 ? '少' : '多'} ${Math.abs(delta)}`}{over > 0 ? ` · 单价超预算 ${money(over)}` : ''}<b>{money(actual.totalJpy)}</b></p>}
               </button>;
             })}
           </section>
@@ -397,7 +395,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
           {request.note && <p className="field-request-note">{request.note}</p>}
           {requestMeta?.boothCustomerNote && <p className="field-fixture-note"><strong>客户在此摊位的备注</strong>{requestMeta.boothCustomerNote}</p>}
           {requestMeta && <FixtureImages images={requestMeta.images} label="购买需求图片" />}
-          <div className="field-original"><span>原需求 <strong>{request.quantityRequested} {unitLabel}</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>
+          <div className="field-original"><span>需求数量 <strong>{request.quantityRequested}</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>
           {frozen && <p className="field-notice">此演练已结算冻结，现场记录只供查看。</p>}
           <form onSubmit={save}>
             {stale && <div className="field-notice">这项记录已在其他页面更新。当前输入已保留。<button type="button" onClick={loadLatest} disabled={busy}>载入最新记录</button></div>}
@@ -406,7 +404,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
               <div className="field-entry-grid"><label>实际数量<div className="field-stepper"><button type="button" aria-label="减少购买数量" onClick={() => stepQuantity(-1)}><Minus size={18} /></button><input aria-label="实际购买数量" inputMode="numeric" pattern="[0-9０-９]*" value={entry.value.quantity} onChange={event => edit({ quantity: event.target.value })} required /><button type="button" aria-label="增加购买数量" onClick={() => stepQuantity(1)}><Plus size={18} /></button></div></label><label>实际单价 / 日元（选填）<div className="field-price"><span>¥</span><input aria-label="实际单价" inputMode="numeric" pattern="[0-9０-９]*" placeholder="可留空" value={entry.value.price} onChange={event => edit({ price: event.target.value })}  /></div></label></div>
               <label className="field-reason">现场说明（选填）<input value={entry.value.reason} onChange={event => edit({ reason: event.target.value })} placeholder="限购、价格变化，或其他备注" maxLength={500} /></label>
             </fieldset>
-            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity === 0 ? 0 : parsed.unitPriceJpy === null ? null : parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)} ${unitLabel}`}{parsed.quantity > 0 && parsed.unitPriceJpy !== null && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 每${unitLabel}超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
+            {parsed && <div className="field-result-preview"><div><span>{resultLabels[parsed.result]}</span><strong>{money(parsed.quantity === 0 ? 0 : parsed.unitPriceJpy === null ? null : parsed.quantity * parsed.unitPriceJpy)}</strong></div><p>{parsed.quantity === request.quantityRequested ? '数量与需求一致' : `数量${parsed.quantity < request.quantityRequested ? '少' : '多'} ${Math.abs(parsed.quantity - request.quantityRequested)}`}{parsed.quantity > 0 && parsed.unitPriceJpy !== null && request.maxUnitPriceJpy !== null && parsed.unitPriceJpy > request.maxUnitPriceJpy ? ` · 单价超预算 ${money(parsed.unitPriceJpy - request.maxUnitPriceJpy)}` : ''}</p></div>}
             <div className="field-save-area"><button type="submit" className="field-primary" disabled={busy || frozen || stale || Boolean(record && !dirty(entry))}>{busy ? '正在保存…' : frozen ? '已结算冻结' : record && !dirty(entry) ? '已保存' : record ? '保存更正记录' : '保存现场记录'}<Check size={19} /></button><small>单价与说明均可留空 · 仅保存在此设备</small></div>
           </form>
           <div className="field-feedback" aria-live="polite">{error && <p className="field-error" role="alert">{error}</p>}{message && <p className="field-success" role="status"><CheckCircle2 size={17} />{message}</p>}</div>

@@ -168,7 +168,7 @@ export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }
           return <li key={row.taskId} className="cloud-demand-row">
             <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{taskStatuses[row.executionStatus]}</small></div>
             <strong>{row.itemName}</strong>
-            <p>{row.quantityRequested} {row.unitLabel} · 单位预算 {budget(row.maxUnitPriceMinor)}</p>
+            <p>数量 {row.quantityRequested} · 单价上限 {budget(row.maxUnitPriceMinor)}</p>
             {hasDetails && <details className="cloud-demand-details">
               <summary>备注与参考资料</summary>
               {row.note && <p>需求备注 · {row.note}</p>}
@@ -367,7 +367,7 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
             return <li key={row.externalRequestId} className="cloud-demand-row">
               <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{statuses[row.status]}</small></div>
               <strong>{row.itemName}</strong>
-              <p>{row.quantityRequested} {row.unitLabel} · 单位预算 {budget(row.maxUnitPriceMinor)}</p>
+              <p>数量 {row.quantityRequested} · 单价上限 {budget(row.maxUnitPriceMinor)}</p>
               <p>原始摊位 · {locationLabel(row)}</p>
               {(selected || matched) && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel({ ...(selected ?? matched!), day: row.day })}</p>}
               {row.status === 'conflict' && <p className="cloud-demand-error">客户、需求或摊位资料与云端记录不同。请核对源清单。</p>}
