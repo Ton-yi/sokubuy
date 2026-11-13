@@ -20,7 +20,7 @@ const latest: FormalVersion = {
   id: 'latest', version: 2, day: closedDay, kind: 'correction', createdAt: '2026-11-12T00:00:00Z', createdByName: '管理者',
   reason: null, previousId: 'first', plannedMinor: '300', actualMinor: '200', correctionMinor: '-100', eventName: '活动',
   lines: [{ ...unrecorded, taskId: 'closed', eventDay: closedDay, purchaseId: 'purchase', quantity: 1, unitPriceMinor: 200,
-    actualMinor: '200', resultStatus: 'purchased', recorderId: 'recorder' }],
+    actualMinor: '200', resultStatus: 'purchased', recorderId: 'recorder', boothName: 'Circle  Original　Name' }],
   adjustments: [],
 };
 const summary: FormalReport = {
@@ -62,20 +62,21 @@ test('a whole-event ledger uses immutable frozen lines and retries when the draf
   let draftReads = 0;
   const client = ledgerClient((name, args) => {
     if (name === 'field_reconciliation_report') return { eventName: '活动', revision: ++draftReads === 1 ? '3' : '4',
-      lines: [unrecorded, { ...latest.lines[0], actualMinor: '9000' }] };
+      lines: [unrecorded, { ...latest.lines[0], actualMinor: '9000', boothName: 'New circle' }] };
     return args.p_version_id ? { ...summary, version: latest, versions: [latest] } : summary;
   });
   const result = await loadDesktopLedger({ client, userId, teamId: 'team', eventId: 'event' }, undefined, null, '4',
     new AbortController().signal);
   assert.equal(draftReads, 2);
   assert.deepEqual(result.lines.map(line => line.actualMinor), [null, '200']);
+  assert.deepEqual(result.lines.map(line => line.boothName), [undefined, 'Circle  Original　Name']);
   assert.equal(result.dayReports.get(closedDay)?.version?.id, 'latest');
   assert.equal(result.dayReports.get(openDay)?.version, null);
 });
 
 test('an exact historical version never uses current draft lines or the latest frozen snapshot', async () => {
   const previous: FormalVersion = { ...latest, id: 'first', version: 1, kind: 'freeze', previousId: null, actualMinor: '300',
-    lines: [{ ...latest.lines[0], actualMinor: '300' }] };
+    lines: [{ ...latest.lines[0], actualMinor: '300', boothName: undefined }] };
   const client = ledgerClient((name, args) => {
     assert.equal(name, 'field_formal_settlement_report');
     if (args.p_version_id === null) return summary;
@@ -85,6 +86,7 @@ test('an exact historical version never uses current draft lines or the latest f
   const result = await loadDesktopLedger({ client, userId, teamId: 'team', eventId: 'event' }, closedDay, 'first', undefined,
     new AbortController().signal);
   assert.equal(result.lines[0].actualMinor, '300');
+  assert.equal(result.lines[0].boothName, undefined);
   assert.equal(result.dayReports.get(closedDay)?.version?.id, 'first');
   assert.equal(result.dayReports.has(openDay), false);
 });

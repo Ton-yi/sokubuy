@@ -163,6 +163,7 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
   return <header className="task-management-detail-heading">
     <div>
       <h2>{row.boothCode || '未匹配摊位'} · {row.itemName}</h2>
+      {row.boothName && <p className="task-management-circle-name">{row.boothName}</p>}
       <p>{dayLabel(row.eventDay, days)} · {row.venueName} · {row.hallName}</p>
     </div>
     {review && boothTasks.length > 1 && <button type="button" className="secondary"
@@ -451,7 +452,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     <label>搜索
       <span className="task-management-search">
         <Search size={17} aria-hidden="true" />
-        <input type="search" value={query} placeholder="摊位号、商品名或评论" onChange={event => setQuery(event.target.value)} />
+        <input type="search" value={query} placeholder="摊位号、社团名、商品名或评论" onChange={event => setQuery(event.target.value)} />
       </span>
     </label>
     <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>

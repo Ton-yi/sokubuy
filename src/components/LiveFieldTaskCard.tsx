@@ -110,8 +110,7 @@ export default function LiveFieldTaskCard({
   const provisional = state?.provisional;
   const activePanel = selecting || (panel && panel !== 'menu' && !canOpen(panel)) ? null : panel;
   const activeDirection = activePanel && activePanel !== 'menu' ? activePanel : undefined;
-  const boothName = 'boothName' in task && typeof task.boothName === 'string' ? task.boothName.trim() : '';
-  const heading = [task.boothCode, boothName].filter(Boolean).join(' · ');
+  const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
   const location = [task.venueName, task.hallName].filter(Boolean).join(' · ');
 
   useLayoutEffect(() => {

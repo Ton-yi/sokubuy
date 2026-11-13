@@ -82,6 +82,43 @@
   font-size: 12px;
 }
 
+.task-entry-booth-name {
+  display: grid;
+  gap: 5px;
+  color: var(--field-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.task-entry-booth-name p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.task-entry-booth-name p span {
+  flex-shrink: 0;
+}
+
+.task-entry-booth-name strong {
+  color: var(--management-accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-entry-booth-name-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.task-entry-booth-name-confirm button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .task-entry-combo-input,
 .task-entry-note-input {
   position: relative;

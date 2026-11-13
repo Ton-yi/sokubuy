@@ -16,6 +16,7 @@ type Props = FieldPresenceScope & {
 };
 
 type Stop = { mapId: string; boothId: string; boothCode: string; visited: boolean };
+type AvailableStop = { stop: Stop; boothName?: string | null };
 const time = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
 const stopKey = (stop: Stop) => `${stop.mapId}/${stop.boothId}`;
 const mapName = (map: EventMapRow) => [map.hall?.venue?.name, map.hall?.name || map.name].filter(Boolean).join(' · ');
@@ -51,18 +52,19 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
   const [candidate, setCandidate] = useState('');
   const [storageFailed, setStorageFailed] = useState(false);
   const available = useMemo(() => {
-    const stops = new Map<string, Stop>();
+    const stops = new Map<string, AvailableStop>();
     const mapIds = new Set(maps.map(map => map.id));
     for (const row of tasks) {
       if (!mapIds.has(row.eventMapId)) continue;
       const stop = { mapId: row.eventMapId, boothId: row.eventBoothId, boothCode: row.boothCode, visited: false };
-      stops.set(stopKey(stop), stop);
+      stops.set(stopKey(stop), { stop, boothName: row.boothName });
     }
     return stops;
   }, [maps, tasks]);
   const added = new Set(route.map(stopKey));
-  const remaining = [...available.values()].filter(stop => !added.has(stopKey(stop)));
+  const remaining = [...available.values()].filter(({ stop }) => !added.has(stopKey(stop)));
   const next = route.find(stop => !stop.visited && available.has(stopKey(stop)));
+  const nextStop = next && available.get(stopKey(next));
 
   function update(nextRoute: Stop[]) {
     setRoute(nextRoute);
@@ -84,21 +86,25 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
 
   function navigate(stop: Stop) {
     const current = available.get(stopKey(stop));
-    if (current) onNavigate(current.mapId, current.boothCode);
+    if (current) onNavigate(current.stop.mapId, current.stop.boothCode);
   }
 
   return <section className="field-team-panel" aria-label="个人路线">
-    <div className="field-team-heading"><h2>个人路线</h2>{next && <button className="secondary" onClick={() => navigate(next)}>下一站 · {next.boothCode}</button>}</div>
+    <div className="field-team-heading"><h2>个人路线</h2>{nextStop && <button className="secondary" onClick={() => navigate(nextStop.stop)}>
+      <span>下一站 · {nextStop.stop.boothCode}{nextStop.boothName && <span className="live-field-circle-name"> · {nextStop.boothName}</span>}</span>
+    </button>}</div>
     <form className="field-team-inline" onSubmit={event => {
       event.preventDefault();
-      const stop = available.get(candidate);
+      const stop = available.get(candidate)?.stop;
       if (stop && !added.has(candidate) && route.length < 200) { update([...route, stop]); setCandidate(''); }
     }}>
       <label>追加路线站点<select value={candidate} onChange={event => setCandidate(event.target.value)}>
         <option value="">选择有需求的摊位</option>
         {maps.map(map => {
-          const stops = remaining.filter(stop => stop.mapId === map.id).sort((a, b) => a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true }));
-          return stops.length > 0 && <optgroup key={map.id} label={mapName(map)}>{stops.map(stop => <option key={stopKey(stop)} value={stopKey(stop)}>{stop.boothCode}</option>)}</optgroup>;
+          const stops = remaining.filter(({ stop }) => stop.mapId === map.id)
+            .sort((a, b) => a.stop.boothCode.localeCompare(b.stop.boothCode, 'ja', { numeric: true }));
+          return stops.length > 0 && <optgroup key={map.id} label={mapName(map)}>{stops.map(({ stop, boothName }) =>
+            <option key={stopKey(stop)} value={stopKey(stop)}>{[stop.boothCode, boothName].filter(Boolean).join(' · ')}</option>)}</optgroup>;
         })}
       </select></label>
       <button type="submit" className="secondary" disabled={!available.has(candidate) || added.has(candidate) || route.length >= 200}>追加</button>
@@ -106,10 +112,12 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
     {route.length ? <ol className="field-team-route">{route.map((stop, index) => {
       const key = stopKey(stop);
       const map = maps.find(entry => entry.id === stop.mapId);
-      const code = available.get(key)?.boothCode ?? stop.boothCode;
+      const current = available.get(key);
+      const code = current?.stop.boothCode ?? stop.boothCode;
       return <li key={key} className={stop.visited ? 'is-visited' : undefined}>
         <button className="field-team-stop" disabled={!available.has(key)} onClick={() => navigate(stop)}>
-          <strong>{code}</strong><small>{map ? mapName(map) : '地图暂不可用'}</small>
+          <strong>{code}{current?.boothName && <span className="live-field-circle-name"> · {current.boothName}</span>}</strong>
+          <small>{map ? mapName(map) : '地图暂不可用'}</small>
         </button>
         <label className="field-team-visited"><input type="checkbox" checked={stop.visited}
           onChange={event => update(route.map((value, position) => position === index ? { ...value, visited: event.target.checked } : value))} />到过</label>

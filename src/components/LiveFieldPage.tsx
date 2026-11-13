@@ -245,6 +245,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return groups;
   }, [rows, mapId]);
   const boothSheetRows = sheet?.kind === 'booth' ? rowsByBooth.get(sheet.code) : undefined;
+  const boothSheetName = boothSheetRows?.[0]?.boothName;
+  const activeBoothName = activeBooth?.mapId === mapId ? rowsByBooth.get(activeBooth.code)?.[0]?.boothName : undefined;
   const boothUnits = useMemo(() => new Map(activity?.map.units.map(unit => [unit.id, unit])), [activity?.map]);
   const joinedBooths = useMemo(() => fieldJoinedBooths(activity?.map, rows), [activity?.map, rows]);
   const venues = useMemo(() => [...new Map(maps.flatMap(map => map.hall?.venue ? [[map.hall.venue.id, map.hall.venue] as const] : [])).values()], [maps]);
@@ -879,6 +881,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             <div className="field-map-viewport" ref={mapViewport}>
               <FieldMapCanvas map={activity.map} zoom={zoom} published background={activity.background} joinedBooths={joinedBooths}
                 requestCount={code => rowsByBooth.get(code)?.length ?? 0}
+                requestLabel={code => {
+                  const booth = rowsByBooth.get(code);
+                  const name = booth?.[0]?.boothName;
+                  return `${name ? `${name}，` : ''}${booth?.length ?? 0} 项需求`;
+                }}
                 tone={code => {
                   const booth = rowsByBooth.get(code);
                   if (activeBooth?.mapId === mapId && activeBooth.code === code) return 'mine';
@@ -889,7 +896,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div>
           </div> : mapError ? <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p> : <p role="status">正在读取地图…</p>}
           {activeBooth?.mapId === mapId && activity && <button type="button" className="secondary live-field-route-stop"
-            onClick={() => openBooth(activeBooth.code)}>查看 {activeBooth.code} 摊位</button>}
+            onClick={() => openBooth(activeBooth.code)}>
+            <span>查看 {activeBooth.code} 摊位{activeBoothName && <span className="live-field-circle-name"> · {activeBoothName}</span>}</span>
+          </button>}
           </>}
         </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={inDeferred ? '滞后任务' : '待办任务'}>
@@ -955,6 +964,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             return <button type="button" className="field-difference-card" key={row.taskId}
               onClick={event => openSheet({ kind: 'settle', scope: 'day', taskId: row.taskId }, event.currentTarget)}>
               <div><strong>{row.boothCode} · {row.itemName}</strong><span>{row.hallName} · {row.customerName}</span></div>
+              {row.boothName && <span className="live-field-circle-name live-field-comparison-circle">{row.boothName}</span>}
               <dl><div><dt>要买</dt><dd>{row.quantityRequested}
                 {row.referenceUnitPriceMinor != null && <span>参考单价 {fieldMoney(row.referenceUnitPriceMinor)}</span>}
                 {row.maxUnitPriceMinor !== null && <span>单价上限 {fieldMoney(row.maxUnitPriceMinor)}</span>}</dd></div>
@@ -1065,7 +1075,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             setSheet(sheet.back);
             void refresh();
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
-      {sheet.kind === 'task' && task && (sheet.intent === 'complete-partial' && taskState && taskState.executionStatus !== 'done' &&
+      {sheet.kind === 'task' && task && <>
+        {task.boothName && <p className="live-field-booth-circle"><span>社团</span>
+          <strong className="live-field-circle-name">{task.boothName}</strong></p>}
+        {sheet.intent === 'complete-partial' && taskState && taskState.executionStatus !== 'done' &&
         purchaseEditable && partialOnly && !waitingForPurchaseRead
         ? <FieldPartialCompletion key={`${task.taskId}:${confirmedPurchase?.receiptId ?? ''}`} task={task} state={taskState}
           busy={busy || purchaseSyncing} recovery={recovery} onSave={(command, draft) => void save(command, true, false, draft)} />
@@ -1106,12 +1119,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <summary>旧购买备注</summary><p className="field-request-note">{taskState.purchase.note}</p></details>}
         <FieldTaskComments key={task.taskId} client={client} userId={userId} teamId={teamId} eventId={eventId}
           taskId={task.taskId} canWrite={online && Boolean(data?.snapshot.canWrite) && !readError} focusCommentId={sheet.focusCommentId} />
-      </div>)}
+      </div>}</>}
       {sheet.kind === 'image' && task && (sheet.image === 'actual'
         ? <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />
         : sheet.image === 'booth' ? <FieldImageGallery images={task.boothImage} />
           : <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={task.requestImage} />)}
       {sheet.kind === 'booth' && <div className="field-task-list">
+        {boothSheetName && <p className="live-field-booth-circle"><span>社团</span>
+          <strong className="live-field-circle-name">{boothSheetName}</strong></p>}
         {boothNote(boothSheetRows?.find(row => row.boothTaskNote)?.boothTaskNote)}
         {selected ? <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
           <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>

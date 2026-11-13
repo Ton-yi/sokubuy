@@ -14,6 +14,7 @@ export type ReconciliationLine = {
   taskId: string | null;
   boothId: string | null;
   boothCode: string;
+  boothName?: string | null;
   eventDay: string | null;
   dayNumber: number | null;
   venueName: string | null;
@@ -70,6 +71,11 @@ export function ledgerStatus(line: ReconciliationLine) {
   if (line.proposal) return '补正待确认';
   if (line.recorderId) return '已确认';
   return line.purchaseId ? '待核对' : '待记录';
+}
+
+export function ledgerBoothLabel({ boothCode, boothName }: Pick<ReconciliationLine, 'boothCode' | 'boothName'>) {
+  const code = boothCode || '未定位摊位';
+  return boothName ? `${code} · ${boothName}` : code;
 }
 
 export async function loadReconciliation({ client, userId, teamId, eventId }: Scope, eventDay: string | null, signal: AbortSignal) {
@@ -185,6 +191,10 @@ export function exportReconciliation(report: ReconciliationReport, eventId: stri
         entry.previousBoothCode ?? null, entry.nextBoothCode ?? null, null, null, null, null]);
     }
     if (rows.length === 1) rows.push([...eventFields, ...version, '正式账目', ...Array<null>(extra.length - version.length - 1).fill(null)]);
+  }
+  if (report.lines.some(line => line.boothName)) {
+    rows[0].push('社团名');
+    for (let index = 1; index < rows.length; index++) rows[index].push(report.lines[index - 1]?.boothName ?? null);
   }
   const url = URL.createObjectURL(new Blob(['\uFEFF', rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');

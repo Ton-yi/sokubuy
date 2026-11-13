@@ -45,6 +45,11 @@
 
 .task-management-group-prefixes,
 .task-management-group-meta,
+.task-management-circle-name {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .task-management-group-priority {
   color: var(--field-muted);
   font-size: 11px;

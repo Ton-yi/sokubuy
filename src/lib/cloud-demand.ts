@@ -64,6 +64,7 @@ export type CloudDemandTask = CloudDemandMatch & {
   note: string | null;
   boothCustomerNote: string | null;
   boothTaskNote?: BoothTaskNote | null;
+  boothName?: string | null;
   boothImage: CloudDemandImage[];
   boothURL: string | null;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';

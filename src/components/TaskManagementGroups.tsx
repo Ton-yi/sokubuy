@@ -9,6 +9,7 @@ type CustomerGroup = { id: string; name: string; tasks: ManagedTask[] };
 type BoothGroup = {
   id: string;
   code: string;
+  boothName?: string | null;
   booth?: TaskEntryBooth;
   joined: boolean;
   unmatched: boolean;
@@ -110,7 +111,8 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
     const boothId = JSON.stringify([hall.id, row.eventBoothId || row.taskId]);
     let booth = hall.booths.get(boothId);
     if (!booth) {
-      booth = { id: boothId, code: row.boothCode, booth: location?.booth, joined: !!row.joinedBoothIds, unmatched: row.boothIsMapped === false,
+      booth = { id: boothId, code: row.boothCode, boothName: row.boothName, booth: location?.booth,
+        joined: !!row.joinedBoothIds, unmatched: row.boothIsMapped === false,
         customers: new Map(), count: 0, recorded: 0 };
       hall.booths.set(boothId, booth);
     }
@@ -193,6 +195,7 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
                   <button type="button" className="task-management-group-toggle" aria-expanded={boothExpanded}
                     onClick={() => toggle(booth.id)}>
                     <ChevronRight size={15} /><strong>{booth.code || '未匹配摊位'}</strong>
+                    {booth.boothName && <span className="task-management-circle-name">{booth.boothName}</span>}
                     {booth.unmatched && booth.code && <span className="task-management-group-meta">未匹配地图</span>}
                     <span className="task-management-group-meta">{booth.customers.size} 笔需求 · {booth.count} 项商品</span>
                     {booth.recorded > 0 && <span className="task-management-group-meta">已记录 {booth.recorded}/{booth.count}</span>}

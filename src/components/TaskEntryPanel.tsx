@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { ChevronDown, ImagePlus, Plus, X } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
-import { taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
+import { splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
 import './task-entry.css';
 
@@ -25,6 +25,7 @@ type Suggestion = { key: string; label: string };
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 const maxImages = 10;
 const maxProducts = 50;
+const maxBoothName = 200;
 const blankProduct = (id: number): Product => ({ id, name: '', price: '', quantity: '1', cap: '', images: [] });
 
 function EntryCombobox({ label, labelEnd, message, hideOptions, value, onChange, onChoose, onConfirm,
@@ -205,12 +206,20 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     id: firstBooth.id,
     partnerId: initialJoinedBoothCode ? firstBooth.joinedBooth?.boothIds[1] : undefined,
   } : undefined);
-  const { match, joined, joinedRequested, suggestions } = useMemo(() => taskEntryBoothCandidates(hall?.booths ?? [], boothQuery), [hall?.booths, boothQuery]);
+  const boothInput = splitTaskEntryBoothInput(boothQuery);
+  const { match, joined, joinedRequested, suggestions } = useMemo(() => taskEntryBoothCandidates(hall?.booths ?? [], boothInput.code), [hall?.booths, boothInput.code]);
   const joinedMatch = joined && (!chosenBooth || (joined.left.id === chosenBooth.id
     && (!chosenBooth.partnerId || joined.right.id === chosenBooth.partnerId))) ? joined : undefined;
   const booth = joinedRequested ? joinedMatch?.left : chosenBooth ? hall?.booths.find(current => current.id === chosenBooth.id) : match;
   const boothNote = joinedMatch ? joinedMatch.left.joinedBooth?.note : booth?.note;
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
+  const existingBoothName = (joinedMatch ? joinedMatch.left.joinedBooth?.boothName : booth?.boothName) ?? null;
+  const { boothName } = boothInput;
+  const nameTooLong = boothName !== undefined && [...boothName].length > maxBoothName;
+  const nameChangeKey = existingBoothName && boothName && boothName !== existingBoothName
+    ? JSON.stringify([boothNoteKey, existingBoothName, boothName]) : undefined;
+  const [confirmedNameChange, setConfirmedNameChange] = useState<string>();
+  const nameChangeUnconfirmed = nameChangeKey && nameChangeKey !== confirmedNameChange;
   const occupiedHalves = joinedMatch ? [joinedMatch.left, joinedMatch.right].filter(half => half.hasIndependentTasks) : [];
   const boothWarning = joinedRequested
     ? !joinedMatch ? '同一个双格内需要有 a、b 两个半摊，请核对摊位号。'
@@ -239,22 +248,17 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
   useEffect(() => () => request.current?.abort(), []);
 
-  function chooseBooth(selected: TaskEntryBooth) {
-    setChosenBooth({ id: selected.id, partnerId: undefined });
-    setBoothQuery(selected.code);
-  }
-
-  function confirmBooth() {
-    if (joinedMatch) {
-      setChosenBooth({ id: joinedMatch.left.id, partnerId: joinedMatch.right.id });
-      setBoothQuery(joinedMatch.code);
-    } else if (booth) chooseBooth(booth);
+  function confirmBooth(suffix = boothInput.suffix) {
+    if (!booth) return;
+    setChosenBooth({ id: booth.id, partnerId: joinedMatch?.right.id });
+    setBoothQuery((joinedMatch?.code ?? booth.code) + suffix);
   }
 
   function changeHall(id: string) {
     setHallId(id);
     setChosenBooth(undefined);
     setBoothQuery('');
+    setConfirmedNameChange(undefined);
   }
 
   function updateProduct(id: number, changes: Partial<Product>) {
@@ -298,6 +302,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     setSaved('');
     setError('');
     if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
+    if (nameTooLong) { setError(`社团名最多 ${maxBoothName} 个字符。`); return; }
+    if (nameChangeUnconfirmed) { setError('请先确认更新社团名。'); return; }
     if (!customer.trim()) { setError('请填写客户名。'); return; }
     if (noteConflict) { setError('摊位备注有更新，请先选择要保存的文字。'); return; }
     if ((boothNote?.images.length ?? 0) + (note?.images.length ?? 0) > maxImages) {
@@ -320,10 +326,12 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       request.current = lifetime;
       setBusy(true);
       await onSave({ boothId: booth.id, ...(joinedMatch ? { joinedBoothId: joinedMatch.right.id } : {}),
+        ...(boothName !== undefined ? { boothName, expectedBoothName: existingBoothName } : {}),
         customerName: customer.trim(), priority, boothNote: draftNote, items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       if (!keepOpen) { onClose(); return; }
-      confirmBooth();
+      confirmBooth('');
+      setConfirmedNameChange(undefined);
       setProducts([blankProduct(nextId.current++)]);
       setNotes(previous => {
         const next = { ...previous };
@@ -343,7 +351,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   }
 
   const addNoteImages = (files: File[]) => addImages(files, note?.images ?? [], images => updateNote({ images }), boothNote?.images.length ?? 0);
-  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || !hall?.booths.length;
+  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameTooLong || !!nameChangeUnconfirmed || !hall?.booths.length;
 
   return <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
     <header className="task-entry-heading">
@@ -371,14 +379,27 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         </select></label>
       </div>
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
-      <EntryCombobox label="摊位" value={boothQuery} maxLength={80} placeholder="例如 F-08" disabled={busy || !hall || locked}
+      <EntryCombobox label="摊位" value={boothQuery} maxLength={81 + 2 * maxBoothName} placeholder="例如 F-08 青空工房" disabled={busy || !hall || locked}
         labelEnd={joinedMatch && !boothWarning && <span className="task-entry-joined-tag"
           title={`${joinedMatch.left.code} ＋ ${joinedMatch.right.code}`}>合摊</span>}
-        hideOptions={joinedRequested} message={boothWarning}
+        hideOptions={joinedRequested || (!!booth && !!boothInput.suffix)}
+        message={boothWarning ?? (nameTooLong ? `社团名最多 ${maxBoothName} 个字符。` : undefined)}
         suggestions={suggestions.map(option => ({ key: option.id, label: option.code }))} emptyText="没有匹配的摊位"
-        onChange={value => { setBoothQuery(value); setChosenBooth(undefined); setError(''); }}
-        onChoose={option => { setChosenBooth({ id: option.key, partnerId: undefined }); setBoothQuery(option.label); setError(''); }}
+        onChange={value => {
+          setBoothQuery(value);
+          if (splitTaskEntryBoothInput(value).code !== boothInput.code) setChosenBooth(undefined);
+          setConfirmedNameChange(undefined);
+          setError('');
+        }}
+        onChoose={option => { setChosenBooth({ id: option.key, partnerId: undefined }); setBoothQuery(option.label + boothInput.suffix); setError(''); }}
         onConfirm={confirmBooth} />
+      {booth && !boothWarning && (boothName ?? existingBoothName) && <div className="task-entry-booth-name">
+        <p><span>{nameChangeUnconfirmed ? '新社团名' : '社团名'}</span><strong>{boothName ?? existingBoothName}</strong></p>
+        {nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
+          <p><span>现有名称</span><strong>{existingBoothName}</strong></p>
+          <button type="button" className="secondary" onClick={() => { setConfirmedNameChange(nameChangeKey); setError(''); }}>确认随任务更新</button>
+        </div>}
+      </div>}
       <EntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
         suggestions={customers.map(name => ({ key: name, label: name }))}
         emptyText="输入客户名可新增"

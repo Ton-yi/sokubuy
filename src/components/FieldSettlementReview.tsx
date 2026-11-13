@@ -8,7 +8,7 @@ import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { FormalSettlementError, loadFormalSettlement, submitFormalSettlement,
   type FormalCommand, type FormalReport } from '../lib/field-formal-settlement.ts';
 import {
-  exportReconciliation, ledgerMetrics, ledgerMoney, ledgerResultLabels, ledgerStatus, ledgerTotal,
+  exportReconciliation, ledgerBoothLabel, ledgerMetrics, ledgerMoney, ledgerResultLabels, ledgerStatus, ledgerTotal,
   loadReconciliation, ReconciliationError, saveReconciliation,
   type LedgerMetric, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
@@ -20,7 +20,7 @@ const boothLocation = (line: ReconciliationLine) => [
 ].filter(Boolean).join(' · ') || '未定位活动日或场馆';
 
 export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, frozen, formalAction, hideTitle,
-  hideDraftCorrection, requirePricedConfirmation }: {
+  hideDraftCorrection, requirePricedConfirmation, showBoothName }: {
   line: ReconciliationLine;
   focused: boolean;
   busy: boolean;
@@ -32,6 +32,7 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
   hideTitle?: boolean;
   hideDraftCorrection?: boolean;
   requirePricedConfirmation?: boolean;
+  showBoothName?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const target = useRef<HTMLElement>(null);
@@ -47,7 +48,8 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
 
   return <article ref={target} className="field-ledger-task" data-focused={focused || undefined}>
     {!hideTitle && <div className="field-ledger-task-title">
-      <div><strong>{line.itemName}</strong>{line.customerName && <small>{line.customerName}</small>}</div>
+      <div><strong>{line.itemName}</strong>{line.customerName && <small>{line.customerName}</small>}
+        {showBoothName && line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}</div>
       <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
     </div>}
     <dl className="field-ledger-details">
@@ -257,7 +259,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       booths.set(key, rows);
     }
     return [...booths].filter(([, lines]) => (!search || lines.some(line =>
-      [line.boothCode, line.itemName, line.venueName, line.hallName, line.customerName, line.buyerName, line.recorderName]
+      [line.boothCode, line.boothName, line.itemName, line.venueName, line.hallName, line.customerName, line.buyerName, line.recorderName]
         .some(text => text?.toLowerCase().includes(search))))
       && (metric !== 'correctionMinor' || lines.some(line => line.correctionMinor !== null && BigInt(line.correctionMinor) !== 0n)));
   }, [visibleReport?.lines, query, metric]);
@@ -367,7 +369,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
           {frozenVersion ? `导出 V${frozenVersion.version} CSV` : '导出对照草稿 CSV'}</button>
       </div>
       {visibleReport.lines.length > 0 && <label className="field-search"><Search size={17} aria-hidden />
-        <input aria-label="搜索账目" placeholder="搜索摊位、商品或成员" value={query} onChange={event => setQuery(event.target.value)} />
+        <input aria-label="搜索账目" placeholder="搜索摊位、社团、商品或成员" value={query} onChange={event => setQuery(event.target.value)} />
       </label>}
       {focusTaskId && !focusedLine && <p className="field-notice" role="status">这项任务不在当前账目范围内。</p>}
       {!groups.length && <p className="field-shared-empty">{query.trim() ? '没有符合条件的账目。' :
@@ -375,12 +377,16 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       {groups.map(([key, lines]) => {
         const group = ledgerTotal(lines, metric);
         const first = lines[0];
+        const sharedName = lines.every(line => (line.boothName ?? null) === (first.boothName ?? null));
+        const boothName = sharedName ? first.boothName : undefined;
         const opened = key === activeBooth;
         const buyers = new Map(lines.flatMap(line => line.buyerId && line.buyerName ? [[line.buyerId, line.buyerName]] : []));
         const taskIds = lines.flatMap(line => line.taskId ?? []);
-        return <section className="field-ledger-booth" key={key} aria-label={first.boothCode}>
+        return <section className="field-ledger-booth" key={key} aria-label={ledgerBoothLabel({ boothCode: first.boothCode, boothName })}>
           <button type="button" className="field-ledger-booth-trigger" aria-expanded={opened} onClick={() => setExpanded(opened ? null : key)}>
-            <span><strong>{first.boothCode}</strong><small>{boothLocation(first)}</small></span>
+            <span><strong>{first.boothCode}</strong>
+              {boothName && <small className="field-ledger-circle-name">{boothName}</small>}
+              <small>{boothLocation(first)}</small></span>
             <span><strong>{ledgerMoney(group.amount)}</strong><small>{group.unknown > 0 && group.unknown + ' 项待定'}</small></span>
             <ChevronDown size={18} aria-hidden />
           </button>
@@ -389,6 +395,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
             {draftWritable && onEditBooth && taskIds.length > 0 && <button type="button" className="secondary" disabled={busy || !!readError || formalLoading}
               onClick={() => onEditBooth(taskIds)}>移动或删除这个摊位</button>}
             {lines.map(line => <LedgerTask key={line.requestId} line={line} focused={line.taskId === focusTaskId} busy={busy || !!readError || formalLoading}
+              showBoothName={!sharedName}
               feedback={!frozen && feedback && feedback.taskId === line.taskId ? feedback : undefined} onSave={draftWritable ? save : undefined}
               onEdit={draftWritable && onEditTask && line.taskId ? () => onEditTask(line.taskId!) : undefined} frozen={frozen}
               formalAction={latest && frozenVersion && formal && line.taskId ? { line, day: eventDay, versionId: frozenVersion.id,

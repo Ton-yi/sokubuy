@@ -11,6 +11,7 @@ export type TaskEntryJoinedBooth = {
   boothIds: [string, string];
   boothCodes: [string, string];
   hasTasks: boolean;
+  boothName?: string | null;
   note?: BoothTaskNote;
 };
 
@@ -23,6 +24,7 @@ export type TaskEntryBooth = {
   cellId?: string;
   hasIndependentTasks?: boolean;
   joinedBooth?: TaskEntryJoinedBooth;
+  boothName?: string | null;
   note?: BoothTaskNote;
 };
 
@@ -46,6 +48,8 @@ export type TaskEntryCatalog = {
 export type TaskEntryDraft = {
   boothId: string;
   joinedBoothId?: string;
+  boothName?: string;
+  expectedBoothName?: string | null;
   customerName: string;
   priority: DemandPriority;
   boothNote?: { text: string; images: File[]; version: string | null };
@@ -66,7 +70,7 @@ type EntryAttempt = {
   id: string;
   signature: string;
   uploads: Upload[];
-  command: { boothId: string; joinedBoothId?: string; customerName: string; priority: DemandPriority; items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+  command: Omit<TaskEntryDraft, 'items' | 'boothNote'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
 };
 
 export class TaskEntryConflictError extends Error {}
@@ -97,7 +101,11 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: TaskEntryDraft): EntryAttempt {
-    const signature = JSON.stringify(draft, (_key, value: unknown) => value instanceof File ? imageId(value) : value);
+    const { items: draftItems, boothNote, expectedBoothName, ...entry } = draft;
+    // A refreshed catalog may show the new name before the save receipt arrives.
+    // Replay that write with its original expected name and operation ID.
+    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote },
+      (_key, value: unknown) => value instanceof File ? imageId(value) : value);
     if (attempt?.signature === signature) return attempt;
 
     const uploads: Upload[] = [];
@@ -109,12 +117,11 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
         return path;
       });
     }
-    const items = draft.items.map(({ images, ...item }) => {
+    const items = draftItems.map(({ images, ...item }) => {
       const taskId = operationId();
       return { ...item, taskId, images: imagePaths(images, taskId) };
     });
-    const { boothId, joinedBoothId, customerName, priority, boothNote } = draft;
-    const command: EntryAttempt['command'] = { boothId, joinedBoothId, customerName, priority, items };
+    const command: EntryAttempt['command'] = { ...entry, expectedBoothName, items };
     if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(boothNote.images, 'note') };
     return { id: operationId(), signature, uploads, command };
   }
@@ -135,6 +142,10 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       }).setHeader('Authorization', bearer).abortSignal(deadline);
       await mapRequestBearer(client, userId, deadline);
       if (error?.code === '42501') throw new Error('当前账号无法在这个活动日添加任务。');
+      if (error?.code === '40001' && error.message === 'The booth circle name changed. Refresh before saving.') {
+        if (attempt === current) attempt = undefined;
+        throw new TaskEntryConflictError('这个摊位的社团名刚刚有更新，请核对后重试。');
+      }
       if (error?.code === '40001') throw new TaskEntryConflictError('摊位备注或活动地图刚刚有更新，请核对最新资料后重试。');
       if (error?.code === '23P01') throw new TaskEntryConflictError(draft.joinedBoothId
         ? '两个半摊中已有独立任务，请核对摊位后再录入合摊。' : '这个半摊已有合摊任务，请输入合摊编号。');

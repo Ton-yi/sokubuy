@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarCheck, ChevronDown, ListTodo, Search, X } from 'lucide-react';
-import { ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
+import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel, signedFormalMoney } from '../lib/field-formal-settlement.ts';
 import {
   desktopLedgerIsFrozen, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus,
@@ -96,7 +96,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const searched = scoped.filter(line => {
     const id = line.taskId;
     const task = id ? taskMap.get(id) : undefined;
-    return matchesTaskSearch(terms, [line.boothCode, line.itemName, line.venueName, line.hallName, line.buyerName, line.recorderName,
+    return matchesTaskSearch(terms, [line.boothCode, line.boothName, line.itemName, line.venueName, line.hallName, line.buyerName, line.recorderName,
       line.customerName, line.note, line.proposal?.note, task?.row.note, task?.row.boothCustomerNote, task?.row.boothTaskNote?.text,
       ...(id ? commentSearch.matches.get(id) ?? [] : [])]);
   });
@@ -224,7 +224,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
 
         <div className="desktop-ledger-search">
           <Search size={18} aria-hidden />
-          <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、商品、现场记录或评论"
+          <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、社团、商品或评论"
             value={query} maxLength={180} onChange={event => {
               selectedIndex.current = 0;
               setQuery(event.target.value);
@@ -246,8 +246,9 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
               const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
               return <tr key={line.requestId} data-selected={selected || undefined}>
                 <td><button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
-                  aria-label={`查看 ${line.boothCode || '未定位摊位'} · ${line.itemName}`} onClick={() => chooseLine(line, index)}>
+                  aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`} onClick={() => chooseLine(line, index)}>
                   {line.boothCode || '未定位摊位'}</button>
+                  {line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}
                   <small>{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
                 <td><strong>{line.itemName}</strong><small>{[line.buyerName, line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
                 <td className="desktop-ledger-money">{ledgerMoney(line.actualMinor)}</td>

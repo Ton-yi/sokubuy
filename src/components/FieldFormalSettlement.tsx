@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, CircleCheck, Clock3, LockKeyhole } from 'lucide-react';
-import { ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
+import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import {
   formalDayLabel, formalTime, formalVersionLabels, signedFormalMoney,
   type FormalCommand, type FormalDay, type FormalProposal, type FormalReport,
@@ -74,7 +74,8 @@ export function PendingFormalProposals({ report, busy, onSubmit, taskId }: Pick<
       const review = confirming?.id === proposal.id ? confirming : undefined;
       return <article key={proposal.id}>
         <div className="field-formal-proposal-heading">
-          <strong>{item ? `${item.boothCode} · ${item.itemName}` : proposal.kind === 'transfer' ? '跨日移账' : '账目更正'}</strong>
+          <strong className="field-ledger-circle-name">{item ? `${ledgerBoothLabel(item)} · ${item.itemName}`
+            : proposal.kind === 'transfer' ? '跨日移账' : '账目更正'}</strong>
           <span>{proposal.status === 'stale' ? '版本已更新' : '待处理'}</span>
         </div>
         <p>{proposal.createdByName} · {formalTime(proposal.createdAt)}</p>

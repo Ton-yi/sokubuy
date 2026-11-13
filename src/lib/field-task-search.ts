@@ -26,7 +26,7 @@ export function matchesTaskSearch(terms: readonly string[], values: readonly (st
 }
 
 export function matchesFieldTask(
-  row: Pick<CloudDemandTask, 'boothCode' | 'joinedBoothCodes' | 'itemName' | 'customerName' | 'hallName' | 'venueName' | 'note' | 'boothCustomerNote' | 'boothTaskNote' | 'executionStatus' | 'resultStatus'>,
+  row: Pick<CloudDemandTask, 'boothCode' | 'boothName' | 'joinedBoothCodes' | 'itemName' | 'customerName' | 'hallName' | 'venueName' | 'note' | 'boothCustomerNote' | 'boothTaskNote' | 'executionStatus' | 'resultStatus'>,
   state: Pick<FieldTaskState, 'executionStatus' | 'resultStatus' | 'provisional' | 'purchase'> | undefined,
   terms: readonly string[],
   status: PurchaseFilter,
@@ -37,6 +37,6 @@ export function matchesFieldTask(
     const result = state?.purchase?.resultStatus ?? state?.provisional ?? state?.resultStatus ?? row.resultStatus;
     if (status !== result) return false;
   }
-  return matchesTaskSearch(terms, [row.boothCode, ...(row.joinedBoothCodes ?? []), row.itemName, row.customerName, row.hallName, row.venueName,
+  return matchesTaskSearch(terms, [row.boothCode, ...(row.joinedBoothCodes ?? []), row.boothName, row.itemName, row.customerName, row.hallName, row.venueName,
     row.note, row.boothCustomerNote, row.boothTaskNote?.text, state?.purchase?.note, ...comments]);
 }

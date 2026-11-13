@@ -166,6 +166,10 @@ body.field-document-lock {
 .live-field-mention-dismiss:hover { background:#dfeedd; }
 .live-field-detail, .live-field-form { display:grid; gap:12px; }
 .live-field-detail .field-original { margin:0; }
+.live-field-circle-name { white-space:break-spaces; overflow-wrap:anywhere; }
+.live-field-booth-circle { display:flex; align-items:baseline; gap:8px; margin:0 0 8px; font-size:14px; }
+.live-field-booth-circle > span { flex:none; color:var(--field-muted); font-size:11px; }
+.live-field-comparison-circle { display:block; margin:4px 0 8px; font-size:12px; color:var(--field-muted); }
 .live-field-booth-note { display:grid; gap:8px; padding:12px; border:1px solid var(--field-line); border-radius:12px; }
 .live-field-booth-note h3 { font-size:14px; }
 .live-field-booth-note p { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }

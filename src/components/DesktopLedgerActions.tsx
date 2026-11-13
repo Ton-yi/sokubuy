@@ -96,6 +96,7 @@ function LedgerLine({
     <header className="desktop-ledger-detail-header">
       <div>
         <h3>{line.boothCode} · {line.itemName}</h3>
+        {line.boothName && <p className="field-ledger-circle-name">{line.boothName}</p>}
         {location && <p>{location}</p>}
       </div>
       <span>{statusLabel ?? (frozen ? '正式账目' : ledgerStatus(line))}</span>
