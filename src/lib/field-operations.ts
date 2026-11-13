@@ -115,6 +115,10 @@ export async function executeFieldOperation(
   if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'assign'
     ? '当前账号或所选队友已无法操作这项任务。' : '当前账号无权执行此操作。');
   if (error?.code === '40001') throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
+  if (error?.code === '23P01' && command.type === 'add') throw new FieldWriteRejectedError(
+    error.message === 'An independent booth task already uses one of these halves.'
+      ? '这个合摊的半摊已有独立任务，请刷新后核对摊位。'
+      : '该半摊已有合摊任务，请刷新后从地图打开合摊。');
   if (error?.code === '23514') throw new FieldWriteRejectedError(command.type === 'finalize'
     ? '还有需求未记录或价格待补，或活动已结算。请刷新并核对。'
     : '活动已结束或此记录不符合保存条件，请刷新并核对。');

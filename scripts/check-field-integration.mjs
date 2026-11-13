@@ -306,9 +306,18 @@ try {
   await db.exec(taskEntry);
   await verify('verify-task-entry.sql');
 
+  stage = 'joined activity booths';
+  const joinedBooths = await read('database/task-joined-booths.sql');
+  const joinedBoothMigrations = names.filter(name => name.endsWith('_stallrun_task_joined_booths.sql'));
+  assert.equal(joinedBoothMigrations.length, 1, 'Expected one joined activity booths migration.');
+  assert.equal(await read('supabase/migrations/' + joinedBoothMigrations[0]), joinedBooths);
+  await db.exec(joinedBooths);
+  await verify('verify-task-joined-booths.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
-    'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals']) {
+    'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
+    'private.task_joined_booths']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

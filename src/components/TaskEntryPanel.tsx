@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { ChevronDown, ImagePlus, Plus, X } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
+import { taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
 import './task-entry.css';
 
@@ -9,6 +10,7 @@ type Props = {
   initialDay?: string | null;
   initialHallId?: string;
   initialBoothId?: string;
+  initialJoinedBoothCode?: string;
   lockedDays?: readonly (string | null)[];
   renderImages?: (images: FieldDemandImage[]) => ReactNode;
   onSave: (draft: TaskEntryDraft, signal: AbortSignal) => Promise<void>;
@@ -24,25 +26,13 @@ const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'imag
 const maxImages = 10;
 const maxProducts = 50;
 const blankProduct = (id: number): Product => ({ id, name: '', price: '', quantity: '1', cap: '', images: [] });
-const normalizeBooth = (value: string) => value.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/gu, '-').replace(/\s/gu, '');
 
-function boothCandidates(booths: readonly TaskEntryBooth[], query: string) {
-  const code = normalizeBooth(query);
-  if (!code) return { match: undefined, suggestions: booths };
-  const parsed = /^([A-Za-zぁ-ゖァ-ヺー]+)-?(\d+)([a-z]?)$/u.exec(code);
-  const exact = booths.filter(booth => normalizeBooth(booth.code) === code);
-  const sameNumber = parsed ? booths.filter(booth => booth.prefix === parsed[1] && booth.number === Number(parsed[2])
-    && (!parsed[3] || booth.suffix === parsed[3])) : [];
-  const match = exact.length === 1 ? exact[0] : exact.length === 0 && sameNumber.length === 1 ? sameNumber[0] : undefined;
-  const suggestions = exact.length ? exact : sameNumber.length ? sameNumber : booths.filter(booth => {
-    const canonical = normalizeBooth(booth.code);
-    return canonical.includes(code) || canonical.replace('-', '').includes(code.replace('-', ''));
-  });
-  return { match, suggestions };
-}
-
-function EntryCombobox({ label, value, onChange, onChoose, onConfirm, suggestions, placeholder, emptyText, newValueHint, maxLength, disabled }: {
+function EntryCombobox({ label, labelEnd, message, hideOptions, value, onChange, onChoose, onConfirm,
+  suggestions, placeholder, emptyText, newValueHint, maxLength, disabled }: {
   label: string;
+  labelEnd?: ReactNode;
+  message?: string;
+  hideOptions?: boolean;
   value: string;
   onChange: (value: string) => void;
   onChoose: (option: Suggestion) => void;
@@ -60,7 +50,7 @@ function EntryCombobox({ label, value, onChange, onChoose, onConfirm, suggestion
   const [active, setActive] = useState(-1);
   const choices = suggestions.slice(0, 80);
   const focusedOption = choices[active];
-  const expanded = open && !disabled;
+  const expanded = open && !disabled && !hideOptions;
 
   function choose(option: Suggestion) {
     onChoose(option);
@@ -73,10 +63,11 @@ function EntryCombobox({ label, value, onChange, onChoose, onConfirm, suggestion
   }, [expanded, focusedOption?.key, active, id]);
 
   return <div className="task-entry-combo">
-    <label htmlFor={`${id}-input`}>{label}</label>
-    <div className="task-entry-combo-input">
-      <input ref={input} id={`${id}-input`} value={value} role="combobox" aria-autocomplete="list" aria-expanded={expanded}
+    <div className="task-entry-combo-heading"><label htmlFor={`${id}-input`}>{label}</label>{labelEnd}</div>
+    <div className="task-entry-combo-input" data-options-hidden={hideOptions || undefined}>
+      <input ref={input} id={`${id}-input`} value={value} role="combobox" aria-autocomplete={hideOptions ? 'none' : 'list'} aria-expanded={expanded}
         aria-controls={expanded ? `${id}-list` : undefined} aria-activedescendant={expanded && focusedOption ? `${id}-${active}` : undefined}
+        aria-invalid={message ? true : undefined} aria-describedby={message ? `${id}-message` : undefined}
         autoComplete="off" placeholder={placeholder} maxLength={maxLength} disabled={disabled}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onChange={event => {
           onChange(event.currentTarget.value);
@@ -88,7 +79,7 @@ function EntryCombobox({ label, value, onChange, onChoose, onConfirm, suggestion
           setActive(-1);
         }} onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (!hideOptions && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
             event.preventDefault();
             const down = event.key === 'ArrowDown';
             setOpen(true);
@@ -99,16 +90,16 @@ function EntryCombobox({ label, value, onChange, onChoose, onConfirm, suggestion
             event.stopPropagation();
             setOpen(false);
             setActive(-1);
-          } else if (expanded && event.key === 'Enter') {
+          } else if ((expanded || hideOptions) && event.key === 'Enter') {
             event.preventDefault();
-            if (focusedOption) choose(focusedOption);
+            if (expanded && focusedOption) choose(focusedOption);
             else {
               onConfirm?.();
               setOpen(false);
             }
           }
         }} />
-      <button type="button" className="task-entry-combo-arrow" tabIndex={-1} aria-label={`显示${label}列表`} disabled={disabled}
+      {!hideOptions && <button type="button" className="task-entry-combo-arrow" tabIndex={-1} aria-label={`显示${label}列表`} disabled={disabled}
         onMouseDown={event => event.preventDefault()} onClick={() => {
           if (expanded) setOpen(false);
           else {
@@ -116,8 +107,9 @@ function EntryCombobox({ label, value, onChange, onChoose, onConfirm, suggestion
             setOpen(true);
           }
           setActive(-1);
-        }}><ChevronDown size={15} aria-hidden="true" /></button>
+        }}><ChevronDown size={15} aria-hidden="true" /></button>}
     </div>
+    {message && <p className="task-entry-booth-warning" id={`${id}-message`} role="status">{message}</p>}
     {expanded && <div className="task-entry-options">
       <ul id={`${id}-list`} role="listbox" aria-label={`${label}选项`}>
         {choices.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active}
@@ -196,7 +188,7 @@ function amount(raw: string, label: string, min: number, max = Number.MAX_SAFE_I
   return value;
 }
 
-export default function TaskEntryPanel({ catalog, initialDay, initialHallId, initialBoothId, lockedDays,
+export default function TaskEntryPanel({ catalog, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
   renderImages, onSave, onClose }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
@@ -208,10 +200,22 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const [hallId, setHallId] = useState(firstHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
   const hall = halls.find(current => current.id === hallId);
   const firstBooth = firstHall?.booths.find(booth => booth.id === initialBoothId);
-  const [boothQuery, setBoothQuery] = useState(firstBooth?.code ?? '');
-  const [chosenBoothId, setChosenBoothId] = useState(firstBooth?.id ?? '');
-  const { match, suggestions } = useMemo(() => boothCandidates(hall?.booths ?? [], boothQuery), [hall?.booths, boothQuery]);
-  const booth = chosenBoothId ? hall?.booths.find(current => current.id === chosenBoothId) : match;
+  const [boothQuery, setBoothQuery] = useState(initialJoinedBoothCode ?? firstBooth?.code ?? '');
+  const [chosenBooth, setChosenBooth] = useState(() => firstBooth ? {
+    id: firstBooth.id,
+    partnerId: initialJoinedBoothCode ? firstBooth.joinedBooth?.boothIds[1] : undefined,
+  } : undefined);
+  const { match, joined, joinedRequested, suggestions } = useMemo(() => taskEntryBoothCandidates(hall?.booths ?? [], boothQuery), [hall?.booths, boothQuery]);
+  const joinedMatch = joined && (!chosenBooth || (joined.left.id === chosenBooth.id
+    && (!chosenBooth.partnerId || joined.right.id === chosenBooth.partnerId))) ? joined : undefined;
+  const booth = joinedRequested ? joinedMatch?.left : chosenBooth ? hall?.booths.find(current => current.id === chosenBooth.id) : match;
+  const boothNote = joinedMatch ? joinedMatch.left.joinedBooth?.note : booth?.note;
+  const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
+  const occupiedHalves = joinedMatch ? [joinedMatch.left, joinedMatch.right].filter(half => half.hasIndependentTasks) : [];
+  const boothWarning = joinedRequested
+    ? !joinedMatch ? '同一个双格内需要有 a、b 两个半摊，请核对摊位号。'
+      : occupiedHalves.length ? `${occupiedHalves.map(half => half.code).join('、')} 已有独立任务，无法合摊。` : undefined
+    : booth?.joinedBooth?.hasTasks ? `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。` : undefined;
   const [customer, setCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
   const [priority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
@@ -226,9 +230,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const notesId = useId();
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
   const customers = [...new Set(catalog.customers)].filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
-  const rawNote = booth ? notes[booth.id] : undefined;
+  const rawNote = boothNoteKey ? notes[boothNoteKey] : undefined;
   const changedNote = !!rawNote && (rawNote.text.trim() !== rawNote.original.trim() || rawNote.images.length > 0);
-  const sameNoteVersion = rawNote?.version === (booth?.note?.version ?? null);
+  const sameNoteVersion = rawNote?.version === (boothNote?.version ?? null);
   const note = changedNote || sameNoteVersion ? rawNote : undefined;
   const noteConflict = changedNote && !sameNoteVersion;
   const locked = lockedDays?.includes(day) ?? false;
@@ -236,13 +240,20 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   useEffect(() => () => request.current?.abort(), []);
 
   function chooseBooth(selected: TaskEntryBooth) {
-    setChosenBoothId(selected.id);
+    setChosenBooth({ id: selected.id, partnerId: undefined });
     setBoothQuery(selected.code);
+  }
+
+  function confirmBooth() {
+    if (joinedMatch) {
+      setChosenBooth({ id: joinedMatch.left.id, partnerId: joinedMatch.right.id });
+      setBoothQuery(joinedMatch.code);
+    } else if (booth) chooseBooth(booth);
   }
 
   function changeHall(id: string) {
     setHallId(id);
-    setChosenBoothId('');
+    setChosenBooth(undefined);
     setBoothQuery('');
   }
 
@@ -251,18 +262,18 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   }
 
   function updateNote(changes: Partial<Pick<Note, 'text' | 'images'>>) {
-    if (!booth) return;
-    const base = booth.note?.text ?? '';
-    setNotes(previous => ({ ...previous, [booth.id]: {
-      ...(note ?? { text: base, original: base, images: [], version: booth.note?.version ?? null }), ...changes,
+    if (!boothNoteKey || boothWarning) return;
+    const base = boothNote?.text ?? '';
+    setNotes(previous => ({ ...previous, [boothNoteKey]: {
+      ...(note ?? { text: base, original: base, images: [], version: boothNote?.version ?? null }), ...changes,
     } }));
   }
 
   function reconcileNote(keepText: boolean) {
-    if (!booth || !note) return;
-    const latest = booth.note?.text ?? '';
-    setNotes(previous => ({ ...previous, [booth.id]: {
-      ...note, text: keepText ? note.text : latest, original: latest, version: booth.note?.version ?? null,
+    if (!boothNoteKey || !note || boothWarning) return;
+    const latest = boothNote?.text ?? '';
+    setNotes(previous => ({ ...previous, [boothNoteKey]: {
+      ...note, text: keepText ? note.text : latest, original: latest, version: boothNote?.version ?? null,
     } }));
     setError('');
   }
@@ -283,13 +294,13 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current || unavailable) return;
+    if (request.current || unavailable || boothWarning) return;
     setSaved('');
     setError('');
-    if (!booth) { setError('请选择所选展厅地图上的摊位。'); return; }
+    if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
     if (!customer.trim()) { setError('请填写客户名。'); return; }
     if (noteConflict) { setError('摊位备注有更新，请先选择要保存的文字。'); return; }
-    if ((booth.note?.images.length ?? 0) + (note?.images.length ?? 0) > maxImages) {
+    if ((boothNote?.images.length ?? 0) + (note?.images.length ?? 0) > maxImages) {
       setError(`摊位备注最多可保存 ${maxImages} 张图片，请移除多余的待上传图片。`);
       return;
     }
@@ -303,19 +314,20 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           quantity: amount(product.quantity, `第 ${index + 1} 项商品的需求数量`, 1, 1_000_000)!,
           maxUnitPriceMinor: amount(product.cap, `第 ${index + 1} 项商品的单价上限`, 0), images: product.images.map(image => image.file) };
       });
-      const boothNote = note && changedNote ? {
+      const draftNote = note && changedNote ? {
         text: note.text.trim(), images: note.images.map(image => image.file), version: note.version,
       } : undefined;
       request.current = lifetime;
       setBusy(true);
-      await onSave({ boothId: booth.id, customerName: customer.trim(), priority, boothNote, items }, lifetime.signal);
+      await onSave({ boothId: booth.id, ...(joinedMatch ? { joinedBoothId: joinedMatch.right.id } : {}),
+        customerName: customer.trim(), priority, boothNote: draftNote, items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       if (!keepOpen) { onClose(); return; }
-      chooseBooth(booth);
+      confirmBooth();
       setProducts([blankProduct(nextId.current++)]);
       setNotes(previous => {
         const next = { ...previous };
-        delete next[booth.id];
+        delete next[boothNoteKey];
         return next;
       });
       setPriority('normal');
@@ -330,7 +342,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     }
   }
 
-  const addNoteImages = (files: File[]) => addImages(files, note?.images ?? [], images => updateNote({ images }), booth?.note?.images.length ?? 0);
+  const addNoteImages = (files: File[]) => addImages(files, note?.images ?? [], images => updateNote({ images }), boothNote?.images.length ?? 0);
+  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || !hall?.booths.length;
 
   return <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
     <header className="task-entry-heading">
@@ -359,10 +372,13 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       </div>
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
       <EntryCombobox label="摊位" value={boothQuery} maxLength={80} placeholder="例如 F-08" disabled={busy || !hall || locked}
+        labelEnd={joinedMatch && !boothWarning && <span className="task-entry-joined-tag"
+          title={`${joinedMatch.left.code} ＋ ${joinedMatch.right.code}`}>合摊</span>}
+        hideOptions={joinedRequested} message={boothWarning}
         suggestions={suggestions.map(option => ({ key: option.id, label: option.code }))} emptyText="没有匹配的摊位"
-        onChange={value => { setBoothQuery(value); setChosenBoothId(''); }}
-        onChoose={option => { setChosenBoothId(option.key); setBoothQuery(option.label); }}
-        onConfirm={() => { if (booth) chooseBooth(booth); }} />
+        onChange={value => { setBoothQuery(value); setChosenBooth(undefined); setError(''); }}
+        onChoose={option => { setChosenBooth({ id: option.key, partnerId: undefined }); setBoothQuery(option.label); setError(''); }}
+        onConfirm={confirmBooth} />
       <EntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
         suggestions={customers.map(name => ({ key: name, label: name }))}
         emptyText="输入客户名可新增"
@@ -406,15 +422,15 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       <div className="task-entry-note">
         <label htmlFor={notesId}>摊位备注</label>
         <div className="task-entry-note-input" {...imageEvents(addNoteImages)}>
-          <textarea id={notesId} rows={3} value={note?.text ?? booth?.note?.text ?? ''} maxLength={2000} disabled={!booth}
+          <textarea id={notesId} rows={3} value={note?.text ?? boothNote?.text ?? ''} maxLength={2000} disabled={!booth || !!boothWarning}
             placeholder="同摊任务共享，可粘贴或拖入图片" onChange={event => updateNote({ text: event.currentTarget.value })} />
-          {booth && <ImagePicker label="上传摊位备注图片" onFiles={addNoteImages} />}
+          {booth && !boothWarning && <ImagePicker label="上传摊位备注图片" onFiles={addNoteImages} />}
         </div>
-        {!!booth?.note?.images.length && renderImages?.(booth.note.images)}
+        {!!boothNote?.images.length && renderImages?.(boothNote.images)}
         <DraftImages images={note?.images ?? []} onRemove={id => updateNote({ images: note?.images.filter(image => image.id !== id) ?? [] })} />
-        {noteConflict && <div className="task-entry-note-conflict" role="status">
+        {noteConflict && !boothWarning && <div className="task-entry-note-conflict" role="status">
           <strong>摊位备注有更新</strong>
-          <p>{booth?.note?.text || '当前共享备注为空。'}</p>
+          <p>{boothNote?.text || '当前共享备注为空。'}</p>
           <div>
             <button type="button" className="secondary" onClick={() => reconcileNote(true)}>保留我的备注</button>
             <button type="button" className="secondary" onClick={() => reconcileNote(false)}>采用最新备注</button>
@@ -438,8 +454,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     {saved && <p className="task-entry-hint" role="status">{saved}</p>}
     <div className="task-entry-actions">
-      <button type="submit" className="primary" disabled={busy || unavailable || noteConflict || !hall?.booths.length}>{busy ? '正在添加…' : '添加任务'}</button>
-      <button type="submit" className="secondary" value="continue" disabled={busy || unavailable || noteConflict || !hall?.booths.length}>添加并继续</button>
+      <button type="submit" className="primary" disabled={saveDisabled}>{busy ? '正在添加…' : '添加任务'}</button>
+      <button type="submit" className="secondary" value="continue" disabled={saveDisabled}>添加并继续</button>
     </div>
   </form>;
 }

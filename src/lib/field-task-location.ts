@@ -58,6 +58,10 @@ export async function saveTaskLocation(scope: FieldTaskLocationScope, command: F
   if (error?.code === '42501') throw new Error('当前账号无法编辑这项任务所属的活动日。');
   if (error?.code === '40001') throw new Error('任务刚刚有更新。请关闭编辑，重新打开后核对。');
   if (error?.code === '23514') throw new Error('摊位或目标日期受结算保护。请到「对照」核对。');
+  if (error?.code === '23P01') throw new Error('目标摊位的合摊与独立半摊任务冲突。请选择其他摊位或核对已有任务。');
+  if (error?.code === '22023' && error.message === 'The destination map does not contain both booth halves.') {
+    throw new Error('目标地图找不到同一双格的两个半摊，任务保留在原位置。请重新选择摊位。');
+  }
   if (error && ['22023', '22P02'].includes(error.code)) throw new Error('请核对摊位号、日期和图片。');
   if (error) throw new Error('任务编辑尚未确认。可重试同一次操作。');
 }

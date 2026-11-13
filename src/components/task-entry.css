@@ -62,12 +62,32 @@
   gap: 5px;
 }
 
+.task-entry-combo-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-entry-joined-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--management-accent);
+  background: var(--management-mint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.task-entry-booth-warning {
+  color: #785b31;
+  font-size: 12px;
+}
+
 .task-entry-combo-input,
 .task-entry-note-input {
   position: relative;
 }
 
-.task-entry-combo-input input {
+.task-entry-combo-input:not([data-options-hidden]) input {
   padding-right: 34px;
 }
 

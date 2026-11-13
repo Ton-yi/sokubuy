@@ -32,7 +32,7 @@ type Props = TaskManagementScope & { eventName: string; onBack?: () => void };
 type DetailTab = 'edit' | 'comments' | 'history';
 type ReviewFilter = 'all' | 'pending' | 'confirmed';
 type Editor = 'task' | 'batch' | 'add';
-type EntryContext = { key: number; day?: string | null; hallId?: string; boothId?: string };
+type EntryContext = { key: number; day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
 type Rosters = Map<string | null, EventMember[] | null>;
 const noDay = 'undated';
 const noAssignee = 'unassigned';
@@ -203,6 +203,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [review, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const detailRef = useRef<HTMLElement>(null);
+  const entryOpen = useRef(false);
   const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
 
   const reader = useMemo(() => createFieldRefresh(async signal => {
@@ -237,8 +238,11 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
 
   useEffect(() => {
     void reader.refresh();
-    const unsubscribe = subscribeFieldOperations(client, eventId, () => { void reader.refresh(); });
-    const refresh = () => { void reader.refresh(); };
+    const refresh = () => {
+      void reader.refresh();
+      if (entryOpen.current) void catalogReader.refresh();
+    };
+    const unsubscribe = subscribeFieldOperations(client, eventId, refresh);
     window.addEventListener('online', refresh);
     window.addEventListener('focus', refresh);
     return () => {
@@ -247,9 +251,10 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
     };
-  }, [client, eventId, reader]);
+  }, [catalogReader, client, eventId, reader]);
 
   const authorized = !!data;
+  useEffect(() => { entryOpen.current = authorized && page === 'tasks' && editor === 'add'; }, [authorized, editor, page]);
   useEffect(() => {
     if (!authorized) return;
     void catalogReader.refresh();
@@ -356,12 +361,13 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     void catalogReader.refresh();
   }
 
-  function openEntry(location?: TaskEntryHall, booth?: TaskEntryBooth) {
+  function openEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string) {
     const chosenHall = location ?? (hall && visibleHalls.length === 1 ? visibleHalls[0] : undefined);
     const chosenDay = chosenHall ? chosenHall.day : day ? day === noDay ? null : day : undefined;
-    setEntryContext(previous => ({ key: previous.key + 1, day: chosenDay, hallId: chosenHall?.id, boothId: booth?.id }));
+    setEntryContext(previous => ({ key: previous.key + 1, day: chosenDay, hallId: chosenHall?.id, boothId: booth?.id, joinedBoothCode }));
     setEditor('add');
     setNotice('');
+    void catalogReader.refresh();
     window.requestAnimationFrame(() => {
       detailRef.current?.scrollTo({ top: 0 });
       if (window.matchMedia('(max-width: 850px)').matches) detailRef.current?.scrollIntoView({ block: 'start' });
@@ -471,6 +477,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   if (editor === 'add' && catalog) {
     detail = <TaskEntryPanel key={entryContext.key} catalog={catalog}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
+      initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={() => setEditor('task')}
       renderImages={images => <FieldDemandGallery {...scope} images={images} label="备注图片" />} />;
   } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {

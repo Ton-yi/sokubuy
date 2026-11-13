@@ -13,9 +13,11 @@ import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-defe
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
 import { saveFieldPhoto } from '../lib/field-photos.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
+import { fieldJoinedBooths, type FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
+import type { Rect } from '../domain/types.ts';
 import FieldMapCanvas from './FieldMapCanvas.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
@@ -111,20 +113,33 @@ function DeferredCheckbox({ run, disabled, version }: { run: (gesture: FieldGest
   return <button type="button" className="field-icon-button live-field-deferred-check" aria-label="购买确认" disabled={disabled} {...handlers}><Check size={20} /></button>;
 }
 
-function BoothThumbnail({ unit }: { unit?: FieldActivity['map']['units'][number] }) {
-  if (!unit) return <MapPin size={23} aria-hidden="true" />;
-  const { x, y, width, height } = unit.hitArea;
+function BoothThumbnail({ area }: { area?: Rect }) {
+  if (!area) return <MapPin size={23} aria-hidden="true" />;
+  const { x, y, width, height } = area;
   return <svg className="live-field-mini-map" viewBox="0 0 100 100" aria-hidden="true">
     <rect x="1" y="1" width="98" height="98" rx="10" fill="#eef3e9" stroke="#cfdbca" />
     <rect x={x * 94 + 3} y={y * 94 + 3} width={Math.max(width * 94, 4)} height={Math.max(height * 94, 4)} rx="2" fill="#315c44" />
   </svg>;
 }
 
-function AddOrder({ activity, boothCode, busy, onSave }: {
+function AddOrder({ activity, boothCode, joinedBooths, busy, onSave }: {
   activity: FieldActivity; boothCode?: string; busy: boolean;
+  joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
   onSave: (command: Extract<FieldOperation, { type: 'add' }>) => void;
 }) {
-  const [boothId, setBoothId] = useState(activity.map.units.find(booth => booth.code === boothCode)?.id ?? '');
+  const booths = useMemo(() => {
+    const joinedByHalf = new Map<string, FieldJoinedBooth>();
+    for (const joined of joinedBooths.values()) {
+      for (const half of joined.halves) joinedByHalf.set(half.id, joined);
+    }
+    return activity.map.units.flatMap(unit => {
+      const joined = joinedByHalf.get(unit.id);
+      if (!joined) return [{ id: unit.id, code: unit.code }];
+      return joined.code === boothCode && unit.id === joined.halves[0].id ? [{ id: joined.id, code: joined.code }] : [];
+    });
+  }, [activity.map.units, boothCode, joinedBooths]);
+  const [boothId, setBoothId] = useState(booths.find(booth => booth.code === boothCode)?.id ?? '');
+  const currentBoothId = booths.some(booth => booth.id === boothId) ? boothId : '';
   const [error, setError] = useState('');
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -132,18 +147,19 @@ function AddOrder({ activity, boothCode, busy, onSave }: {
     const count = fieldInteger(String(values.get('quantity') ?? ''), 1_000_000);
     const priceInput = String(values.get('price') ?? '').trim();
     const unitPriceMinor = priceInput ? fieldInteger(priceInput) : null;
-    if (!count || (priceInput && unitPriceMinor === null) || !activity.map.units.some(booth => booth.id === boothId)) {
+    if (!count || (priceInput && unitPriceMinor === null) || !currentBoothId) {
       setError('请选择摊位，并填写有效的数量和单价上限。');
       return;
     }
     setError('');
-    onSave({ type: 'add', boothId, itemName: String(values.get('item') ?? '').trim(), quantity: count,
+    onSave({ type: 'add', boothId: currentBoothId, itemName: String(values.get('item') ?? '').trim(), quantity: count,
       unitPriceMinor, customerName: String(values.get('customer') ?? '').trim() || '现场追加', note: String(values.get('note') ?? '').trim() });
   }
   return <form className="live-field-form" onSubmit={submit}>
-    <label>摊位 · {activity.hallName}<select value={boothId} onChange={event => setBoothId(event.target.value)} required>
-      <option value="">选择摊位</option>{activity.map.units.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>)}
+    <label>摊位 · {activity.hallName}<select value={currentBoothId} onChange={event => setBoothId(event.target.value)} required>
+      <option value="">选择摊位</option>{booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>)}
     </select></label>
+    {boothId && !currentBoothId && <p className="field-notice" role="status">选中的摊位已更新，请重新选择。可从地图打开合摊后追加订单。</p>}
     <label>商品<input name="item" maxLength={300} required /></label>
     <div className="field-entry-grid">
       <label>数量<input name="quantity" inputMode="numeric" defaultValue="1" required /></label>
@@ -230,6 +246,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [rows, mapId]);
   const boothSheetRows = sheet?.kind === 'booth' ? rowsByBooth.get(sheet.code) : undefined;
   const boothUnits = useMemo(() => new Map(activity?.map.units.map(unit => [unit.id, unit])), [activity?.map]);
+  const joinedBooths = useMemo(() => fieldJoinedBooths(activity?.map, rows), [activity?.map, rows]);
   const venues = useMemo(() => [...new Map(maps.flatMap(map => map.hall?.venue ? [[map.hall.venue.id, map.hall.venue] as const] : [])).values()], [maps]);
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const [assignmentMembers, setAssignmentMembers] = useState<{ id: string; name: string }[]>([]);
@@ -408,7 +425,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     target.scrollIntoView({ block: 'center', inline: 'center' });
     // Only an explicit new location request recenters the map, not a background refresh.
     centeredBooth.current = activeBooth;
-  }, [activeBooth, activity, mapId, tab]);
+  }, [activeBooth, activity, joinedBooths, mapId, tab]);
 
   function chooseTab(next: FieldTab) {
     setChromeHidden(false);
@@ -780,7 +797,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return <LiveFieldTaskCard key={row.taskId} task={row} state={state} preferences={taskPreferences}
       selected={selected?.has(row.taskId)} selecting={selected !== null} onSelect={() => changeSelection(row.taskId)}
       onStartSelect={() => changeSelection(row.taskId)} onAction={(action, target) => perform(row, action, target)}
-      mapPreview={<BoothThumbnail unit={row.eventMapId === activity?.map.id ? boothUnits.get(row.eventBoothId) : undefined} />}
+      mapPreview={<BoothThumbnail area={row.eventMapId === activity?.map.id
+        ? joinedBooths.get(row.boothCode)?.area ?? boothUnits.get(row.eventBoothId)?.hitArea : undefined} />}
       onImage={(image, target) => {
         if (image !== 'map') { openSheet({ kind: 'image', id: row.taskId, image }, target); return; }
         if (row.boothIsMapped === false) { openSheet({ kind: 'task', id: row.taskId, intent: 'detail' }, target); return; }
@@ -859,7 +877,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               <button type="button" className="field-icon-button" aria-label="放大地图" onClick={() => setZoom(value => Math.min(8, value + .5))}><Plus size={18} /></button>
             </div></div>
             <div className="field-map-viewport" ref={mapViewport}>
-              <FieldMapCanvas map={activity.map} zoom={zoom} published background={activity.background}
+              <FieldMapCanvas map={activity.map} zoom={zoom} published background={activity.background} joinedBooths={joinedBooths}
                 requestCount={code => rowsByBooth.get(code)?.length ?? 0}
                 tone={code => {
                   const booth = rowsByBooth.get(code);
@@ -1109,7 +1127,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           setSheet({ kind: 'add' });
         }}>为此摊位添加临时订单</button>}
       </div>}
-      {sheet.kind === 'add' && activity && <AddOrder activity={activity} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
+      {sheet.kind === 'add' && activity && <AddOrder activity={activity} joinedBooths={joinedBooths} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
         busy={busy} onSave={command => void save(command, true)} />}
       {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
         revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}

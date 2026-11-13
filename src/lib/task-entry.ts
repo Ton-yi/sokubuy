@@ -5,12 +5,24 @@ import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskManagementScope } from './task-management.ts';
 
+export type TaskEntryJoinedBooth = {
+  id: string;
+  code: string;
+  boothIds: [string, string];
+  boothCodes: [string, string];
+  hasTasks: boolean;
+  note?: BoothTaskNote;
+};
+
 export type TaskEntryBooth = {
   id: string;
   code: string;
   prefix: string;
   number: number;
   suffix: string;
+  cellId?: string;
+  hasIndependentTasks?: boolean;
+  joinedBooth?: TaskEntryJoinedBooth;
   note?: BoothTaskNote;
 };
 
@@ -33,6 +45,7 @@ export type TaskEntryCatalog = {
 
 export type TaskEntryDraft = {
   boothId: string;
+  joinedBoothId?: string;
   customerName: string;
   priority: DemandPriority;
   boothNote?: { text: string; images: File[]; version: string | null };
@@ -53,7 +66,7 @@ type EntryAttempt = {
   id: string;
   signature: string;
   uploads: Upload[];
-  command: { boothId: string; customerName: string; priority: DemandPriority; items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+  command: { boothId: string; joinedBoothId?: string; customerName: string; priority: DemandPriority; items: TaskEntryItem[]; boothNote?: TaskEntryNote };
 };
 
 export class TaskEntryConflictError extends Error {}
@@ -100,8 +113,8 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       const taskId = operationId();
       return { ...item, taskId, images: imagePaths(images, taskId) };
     });
-    const { boothId, customerName, priority, boothNote } = draft;
-    const command: EntryAttempt['command'] = { boothId, customerName, priority, items };
+    const { boothId, joinedBoothId, customerName, priority, boothNote } = draft;
+    const command: EntryAttempt['command'] = { boothId, joinedBoothId, customerName, priority, items };
     if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(boothNote.images, 'note') };
     return { id: operationId(), signature, uploads, command };
   }
@@ -123,6 +136,8 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       await mapRequestBearer(client, userId, deadline);
       if (error?.code === '42501') throw new Error('当前账号无法在这个活动日添加任务。');
       if (error?.code === '40001') throw new TaskEntryConflictError('摊位备注或活动地图刚刚有更新，请核对最新资料后重试。');
+      if (error?.code === '23P01') throw new TaskEntryConflictError(draft.joinedBoothId
+        ? '两个半摊中已有独立任务，请核对摊位后再录入合摊。' : '这个半摊已有合摊任务，请输入合摊编号。');
       if (error?.code === '23514') throw new Error('活动或该活动日当前无法接收新任务，请检查结算状态。');
       if (error?.code === '23503') {
         for (const { path } of current.uploads) uploaded.delete(path);

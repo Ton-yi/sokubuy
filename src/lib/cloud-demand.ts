@@ -56,6 +56,8 @@ export type CloudDemandTask = CloudDemandMatch & {
   maxUnitPriceMinor: number | null;
   referenceUnitPriceMinor?: number | null;
   customerDemandId?: string | null;
+  joinedBoothIds?: [string, string];
+  joinedBoothCodes?: [string, string];
   priority: DemandPriority;
   requestImage: FieldDemandImage[];
   boothIsMapped?: boolean;
@@ -98,6 +100,7 @@ export async function commitCloudDemand(
     p_team_id: teamId, p_event_id: eventId, p_batch_id: batchId,
   }).abortSignal(signal);
   if (error?.code === '42501') throw new Error('当前账号不能确认这场活动的导入。');
+  if (error?.code === '23P01') throw new Error('清单中的半摊已有合摊任务，请核对摊位后重新导入。');
   if (error && ['22023', '40001', '23505'].includes(error.code)) {
     throw new Error('预览已过期或活动资料有变化，请重新预览并核对结果。');
   }

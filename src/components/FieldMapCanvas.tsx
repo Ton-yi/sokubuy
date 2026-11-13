@@ -1,5 +1,6 @@
 import { memo, useState, type MouseEvent } from 'react';
-import { boothHitPolygon, boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
+import { boothHitPolygon, boothLabelPoint, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
+import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 
 export interface FieldMapBackground { url?: string; width: number; height: number; opacity: number }
 
@@ -11,14 +12,19 @@ interface Props {
   tone: (code: string) => string;
   requestCount: (code: string) => number;
   requestLabel?: (code: string) => string;
+  joinedBooths?: ReadonlyMap<string, FieldJoinedBooth>;
   open: (code: string, opener: SVGElement) => void;
 }
 
-export default memo(function FieldMapCanvas({ map, zoom, published, background, tone, requestCount, requestLabel, open }: Props) {
+export default memo(function FieldMapCanvas({ map, zoom, published, background, tone, requestCount, requestLabel, joinedBooths, open }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const width = 1000;
   const height = background ? width * background.height / background.width : width;
   const imageUrl = background?.url;
+  const joinedByHalf = new Map<string, FieldJoinedBooth>();
+  for (const joined of joinedBooths?.values() ?? []) {
+    for (const half of joined.halves) joinedByHalf.set(half.id, joined);
+  }
 
   function clickBooth(event: MouseEvent<SVGGElement>, code: string) {
     const transform = published && event.detail > 0 ? event.currentTarget.ownerSVGElement?.getScreenCTM() : null;
@@ -26,7 +32,15 @@ export default memo(function FieldMapCanvas({ map, zoom, published, background, 
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
     // The domain geometry also resolves points on the shared diagonal seam.
     const hit = hitTestBooth(map, { x: point.x / width, y: point.y / height });
-    if (hit) open(hit.code, event.currentTarget);
+    if (hit) open(joinedByHalf.get(hit.id)?.code ?? hit.code, event.currentTarget);
+  }
+
+  function shape(unit: BoothUnit) {
+    const area = unit.hitArea;
+    const polygon = boothHitPolygon(area);
+    return polygon ? <polygon key={unit.id} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
+      : <rect key={unit.id} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
+        rx={published ? undefined : 12} vectorEffect={published ? 'non-scaling-stroke' : undefined} />;
   }
 
   return <>
@@ -43,17 +57,21 @@ export default memo(function FieldMapCanvas({ map, zoom, published, background, 
         <path className="field-aisle" d="M80 510H920" /><text className="field-aisle-label" x="500" y="540" textAnchor="middle">通道</text>
       </>}
       {map.units.map(unit => {
-        const area = unit.hitArea;
-        const polygon = boothHitPolygon(area);
-        const label = boothLabelPoint(area);
-        const fontSize = published ? Math.min(31, area.width * width / (unit.code.length + 1), area.height * height * .38) : undefined;
-        return <g key={unit.id} data-field-booth={unit.code} className={`field-booth field-booth-${tone(unit.code)}`} role="button" tabIndex={0}
-          aria-label={`${unit.code}，${requestLabel?.(unit.code) ?? `${requestCount(unit.code)} 项需求`}`} onClick={event => clickBooth(event, unit.code)}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(unit.code, event.currentTarget); } }}>
-          {polygon ? <polygon points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
-            : <rect x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
-              rx={published ? undefined : 12} vectorEffect={published ? 'non-scaling-stroke' : undefined} />}
-          <text x={label.x * width} y={label.y * height} style={{ fontSize }} textAnchor="middle" dominantBaseline="central">{unit.code}</text>
+        const joined = joinedByHalf.get(unit.id);
+        if (joined && unit.id !== joined.halves[0].id) return null;
+        const code = joined?.code ?? unit.code;
+        const area = joined?.area ?? unit.hitArea;
+        const label = joined ? { x: area.x + area.width / 2, y: area.y + area.height / 2 } : boothLabelPoint(unit.hitArea);
+        const fontSize = published ? Math.min(31, area.width * width / (code.length + 1), area.height * height * .38) : undefined;
+        return <g key={unit.id} data-field-booth={code} className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
+          aria-label={`${code}${joined ? '，合摊' : ''}，${requestLabel?.(code) ?? `${requestCount(code)} 项需求`}`} onClick={event => clickBooth(event, code)}
+          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } }}>
+          {joined ? <>
+            {joined.halves.map(shape)}
+            <rect className="field-booth-joined-outline" x={area.x * width} y={area.y * height} width={area.width * width}
+              height={area.height * height} vectorEffect="non-scaling-stroke" />
+          </> : shape(unit)}
+          <text x={label.x * width} y={label.y * height} style={{ fontSize }} textAnchor="middle" dominantBaseline="central">{code}</text>
         </g>;
       })}
       {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">入口</text>}

@@ -10,6 +10,7 @@ type BoothGroup = {
   id: string;
   code: string;
   booth?: TaskEntryBooth;
+  joined: boolean;
   unmatched: boolean;
   customers: Map<string, CustomerGroup>;
   count: number;
@@ -36,7 +37,7 @@ type Props = {
   showEmptyHalls?: boolean;
   activeTaskId?: string;
   lockedDays?: readonly (string | null)[];
-  onAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth) => void;
+  onAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
   onAddHall?: (hall: TaskEntryHall) => void;
 };
 
@@ -101,7 +102,7 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
   for (const task of tasks) {
     const { row } = task;
     const day = row.eventDay ?? null;
-    const location = catalogByBooth.get(row.eventBoothId);
+    const location = catalogByBooth.get(row.joinedBoothIds?.[0] ?? row.eventBoothId);
     const applied = location?.hall ?? catalogByMap.get(row.eventMapId)
       ?? catalogByHall.get(JSON.stringify([day, taskHallFilter(row)])) ?? undefined;
     const hall = getHall(day, applied?.name ?? row.hallName, applied?.venueName ?? row.venueName, applied);
@@ -109,7 +110,7 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
     const boothId = JSON.stringify([hall.id, row.eventBoothId || row.taskId]);
     let booth = hall.booths.get(boothId);
     if (!booth) {
-      booth = { id: boothId, code: row.boothCode, booth: location?.booth, unmatched: row.boothIsMapped === false,
+      booth = { id: boothId, code: row.boothCode, booth: location?.booth, joined: !!row.joinedBoothIds, unmatched: row.boothIsMapped === false,
         customers: new Map(), count: 0, recorded: 0 };
       hall.booths.set(boothId, booth);
     }
@@ -197,7 +198,8 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
                     {booth.recorded > 0 && <span className="task-management-group-meta">已记录 {booth.recorded}/{booth.count}</span>}
                   </button>
                   {canAddAtHall && appliedBooth && onAddBooth && <button type="button" className="task-management-group-add"
-                    aria-label={`为 ${booth.code} 添加客户需求`} onClick={() => onAddBooth(appliedHall, appliedBooth)}>
+                    aria-label={`为 ${booth.code} 添加客户需求`}
+                    onClick={() => onAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
                     <Plus size={14} />添加客户需求
                   </button>}
                 </div>
