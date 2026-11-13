@@ -2,8 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, Cloud, FileJson, FileUp, MapPin, RefreshCw, ScanLine } from 'lucide-react';
 import { loadBuiltInCloudDemandFile, readCloudDemandFile, type CloudDemandFile } from '../lib/cloud-demand-file.ts';
-import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type CloudDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandTask } from '../lib/cloud-demand.ts';
+import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type FieldDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
+import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
+import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import './cloud-demand.css';
 
 interface ActivityProps {
@@ -13,6 +16,7 @@ interface ActivityProps {
 }
 
 interface Props extends ActivityProps {
+  userId: string;
   eventName: string;
   day?: string | null;
   dayNumber?: number;
@@ -125,19 +129,44 @@ function httpsLink(value: string | null | undefined) {
   } catch { return undefined; }
 }
 
-function ImageLinks({ images, label }: { images?: CloudDemandImage[]; label: string }) {
-  const links = images?.flatMap(image => {
+function SharedImageGroup({ images, label, scope }: { images: readonly FieldDemandImage[]; label: string; scope?: FieldTaskLocationScope }) {
+  const available = images.flatMap(image => {
+    if (image.path) return scope ? [image] : [];
     const url = httpsLink(image.url);
-    return url ? [{ url, alt: image.alt }] : [];
+    return url ? [{ ...image, url }] : [];
   });
-  if (!links?.length) return null;
+  if (!available.length) return null;
+  if (scope) return <div className="cloud-demand-image-group">
+    <strong>{label}</strong>
+    <FieldDemandGallery {...scope} images={available} label={label} />
+  </div>;
   return <div className="cloud-demand-image-links">
     <span>{label}</span>
-    {links.map((image, index) => <a key={index} href={image.url} target="_blank" rel="noreferrer">{image.alt || '查看图片 ' + (index + 1)}</a>)}
+    {available.map((image, index) => <a key={index} href={image.url} target="_blank" rel="noreferrer">{image.alt || '查看图片 ' + (index + 1)}</a>)}
   </div>;
 }
 
-export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }) {
+function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: FieldTaskLocationScope }) {
+  const [open, setOpen] = useState(false);
+  const boothURL = httpsLink(row.boothURL);
+  const boothPhoto = taskBoothPhoto(row);
+  const catalogImages = taskCatalogImages(row);
+  const productImages = taskProductImages(row);
+  if (!(row.note || row.boothCustomerNote || catalogImages.length || productImages.length || boothPhoto || boothURL)) return null;
+  return <details className="cloud-demand-details" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>备注与参考资料</summary>
+    {row.note && <p>需求备注 · {row.note}</p>}
+    {row.boothCustomerNote && <p>该客户在本摊位的备注 · {row.boothCustomerNote}</p>}
+    {open && <>
+      <SharedImageGroup images={catalogImages} label="品书图" scope={scope} />
+      <SharedImageGroup images={productImages} label="商品图" scope={scope} />
+      {boothPhoto && <SharedImageGroup images={[boothPhoto]} label="摊位图" scope={scope} />}
+    </>}
+    {boothURL && <a href={boothURL} target="_blank" rel="noreferrer">打开摊位链接 ↗</a>}
+  </details>;
+}
+
+export function SharedDemandTasks({ rows, scope }: { rows: readonly CloudDemandTask[]; scope?: FieldTaskLocationScope }) {
   const [mapId, setMapId] = useState('');
   const id = useId();
   const halls = useMemo(() => new Map(rows.map(row => [row.eventMapId, [row.eventDay, row.venueName, row.hallName].filter(Boolean).join(' · ')])), [rows]);
@@ -160,32 +189,21 @@ export function SharedDemandTasks({ rows }: { rows: readonly CloudDemandTask[] }
     {orderedHalls.filter(([groupId]) => groups.has(groupId)).map(([groupId, name]) => {
       const items = groups.get(groupId)!.sort((left, right) => locationSort.compare(left.boothCode, right.boothCode) || locationSort.compare(left.customerName, right.customerName));
       return <section className="cloud-demand-hall" key={groupId} aria-label={name}>
-      <h4><MapPin size={14} aria-hidden="true" />{name} <small>{items.length} 项</small></h4>
-      <ul className="cloud-demand-rows">
-        {items.map(row => {
-          const boothURL = httpsLink(row.boothURL);
-          const hasDetails = Boolean(row.note || row.boothCustomerNote || row.requestImage?.length || row.boothImage?.length || boothURL);
-          return <li key={row.taskId} className="cloud-demand-row">
+        <h4><MapPin size={14} aria-hidden="true" />{name} <small>{items.length} 项</small></h4>
+        <ul className="cloud-demand-rows">
+          {items.map(row => <li key={row.taskId} className="cloud-demand-row">
             <div className="cloud-demand-row-head"><span>{row.boothCode} · {row.customerName} <code>{row.customerRef}</code></span><small>{taskStatuses[row.executionStatus]}</small></div>
             <strong>{row.itemName}</strong>
             <p>数量 {row.quantityRequested} · 单价上限 {budget(row.maxUnitPriceMinor)}</p>
-            {hasDetails && <details className="cloud-demand-details">
-              <summary>备注与参考资料</summary>
-              {row.note && <p>需求备注 · {row.note}</p>}
-              {row.boothCustomerNote && <p>该客户在本摊位的备注 · {row.boothCustomerNote}</p>}
-              <ImageLinks images={row.requestImage} label="需求图片" />
-              <ImageLinks images={row.boothImage} label="摊位图片" />
-              {boothURL && <a href={boothURL} target="_blank" rel="noreferrer">打开摊位链接 ↗</a>}
-            </details>}
-          </li>;
-        })}
-      </ul>
-    </section>;
+            <SharedDemandDetails row={row} scope={scope} />
+          </li>)}
+        </ul>
+      </section>;
     })}
   </>;
 }
 
-export default function CloudDemandImport({ client, teamId, eventId, eventName, day, dayNumber, dayCount = 0,
+export default function CloudDemandImport({ client, teamId, eventId, userId, eventName, day, dayNumber, dayCount = 0,
   canManage, disabled, onBusyChange, onDraftChange }: Props) {
   const heading = useId();
   const [draft, setDraft] = useState<Draft>();
@@ -221,7 +239,7 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
   useEffect(() => {
     const request = new AbortController();
     setTaskLoading(true);
-    void loadCloudDemandTasks(client, teamId, eventId, request.signal).then(rows => {
+    void loadCloudDemandTasks(client, teamId, eventId, request.signal, userId).then(rows => {
       if (!request.signal.aborted) setTaskState({ rows });
     }).catch(cause => {
       if (!request.signal.aborted) setTaskState({ rows: [], error: errorMessage(cause, '暂时无法读取共享待办。') });
@@ -229,7 +247,7 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
       if (!request.signal.aborted) setTaskLoading(false);
     });
     return () => request.abort();
-  }, [client, teamId, eventId, reload]);
+  }, [client, teamId, eventId, userId, reload]);
 
   useEffect(() => {
     callbacks.current.onDraftChange?.(hasDraft);
@@ -403,7 +421,7 @@ export default function CloudDemandImport({ client, teamId, eventId, eventName, 
       {taskLoading && <p role="status">正在读取云端待办…</p>}
       {taskState?.error && <p role="alert" className="cloud-demand-error">{taskState.error}</p>}
       {taskState && !taskState.error && (visibleTasks.length > 0
-        ? <SharedDemandTasks rows={visibleTasks} />
+        ? <SharedDemandTasks rows={visibleTasks} scope={{ client, teamId, eventId, userId }} />
         : !taskLoading && <p>{dayNumber === undefined ? '本活动' : '当天'}还没有共享待办。</p>)}
     </div>
   </section>;

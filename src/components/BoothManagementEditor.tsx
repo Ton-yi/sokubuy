@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
+import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import { demandImagePath } from '../lib/field-task-location.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
@@ -26,13 +27,13 @@ type ItemValues = {
   referencePrice: string;
   maxPrice: string;
   note: string;
-  images: Picture[];
+  productImages: Picture[];
 };
 type CustomerValues = { customerName: string; priority: DemandPriority };
 type Values = {
   boothName: string;
   boothNote: string;
-  boothPictures: Picture[];
+  catalogImages: Picture[];
   customers: Record<string, CustomerValues>;
   items: Record<string, ItemValues>;
 };
@@ -48,6 +49,7 @@ const demandLocked = ({ state }: ManagedTask) => !!(state.purchase || state.exec
 
 function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   const first = tasks[0]?.row;
+  const catalogImages = first ? taskCatalogImages(first).map(imageValue) : [];
   const groups = new Map<string, CustomerGroup>();
   const customers: Values['customers'] = {};
   const items: Values['items'] = {};
@@ -68,18 +70,18 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
       referencePrice: row.referenceUnitPriceMinor?.toString() ?? '',
       maxPrice: row.maxUnitPriceMinor?.toString() ?? '',
       note: row.note ?? '',
-      images: row.requestImage.map(imageValue),
+      productImages: taskProductImages(row).map(imageValue),
     };
   }
   return {
-    signature: JSON.stringify([first?.eventBoothId, first?.boothName, first?.boothTaskNote?.version,
+    signature: JSON.stringify([first?.eventBoothId, first?.boothName, first?.boothTaskNote?.version, catalogImages,
       tasks.map(({ row, state }) => [row.taskId, state.version, demandLocked({ row, state }), state.settlementFrozen]).sort()]),
     tasks,
     groups: [...groups.values()],
     values: {
       boothName: first?.boothName ?? '',
       boothNote: first?.boothTaskNote?.text ?? '',
-      boothPictures: first?.boothTaskNote?.images.map(imageValue) ?? [],
+      catalogImages,
       customers,
       items,
     },
@@ -100,9 +102,8 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
     if ([...values.boothName].length > 200) throw new Error('社团名最多 200 个字符。');
     draft.boothName = values.boothName.trim() ? values.boothName : null;
   }
-  if (values.boothNote !== before.boothNote || !samePictures(values.boothPictures, before.boothPictures)) {
-    draft.boothNote = { text: values.boothNote, images: values.boothPictures };
-  }
+  if (values.boothNote !== before.boothNote) draft.boothNote = { text: values.boothNote };
+  if (!samePictures(values.catalogImages, before.catalogImages)) draft.catalogImages = values.catalogImages;
   const items: BoothManagementItem[] = [];
   for (const { row, state } of base.tasks) {
     const item = values.items[row.taskId];
@@ -134,12 +135,12 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
       if (value !== row.maxUnitPriceMinor) patch.maxUnitPriceMinor = value;
     }
     if (item.note !== original.note) patch.note = item.note.trim() ? item.note : null;
-    if (!samePictures(item.images, original.images)) patch.images = item.images;
+    if (!samePictures(item.productImages, original.productImages)) patch.productImages = item.productImages;
     if (Object.keys(patch).length > 2) items.push(patch);
   }
   if (items.length) draft.items = items;
   if (items.length > 200) throw new Error('一次最多修改 200 项需求，请分次保存。');
-  return draft.boothName !== undefined || draft.boothNote || draft.items ? draft : undefined;
+  return draft.boothName !== undefined || draft.boothNote || draft.catalogImages || draft.items ? draft : undefined;
 }
 
 function PendingImage({ file }: { file: File }) {
@@ -152,12 +153,13 @@ function PendingImage({ file }: { file: File }) {
   return url ? <img src={url} alt="" /> : null;
 }
 
-function BoothPictures({ scope, original, value, label, disabled, onChange, children }: {
+function BoothPictures({ scope, original, value, label, disabled, countUploaded, onChange, children }: {
   scope: TaskManagementScope;
   original: readonly FieldDemandImage[];
   value: Picture[];
   label: string;
   disabled: boolean;
+  countUploaded?: (value: Picture) => boolean;
   onChange: (value: Picture[]) => void;
   children?: ReactNode;
 }) {
@@ -166,7 +168,8 @@ function BoothPictures({ scope, original, value, label, disabled, onChange, chil
   function add(files: readonly File[]) {
     if (disabled || !files.length) return;
     try {
-      if (value.length + files.length > 10) throw new Error('每组最多保留 10 张图片。');
+      const count = countUploaded ? value.filter(countUploaded).length : value.length;
+      if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
       files.forEach(file => demandImagePath(scope, 'validation', file, 'validation'));
       onChange([...value, ...files]);
       setError('');
@@ -241,12 +244,11 @@ function ItemEditor({ scope, task, item, writable, onChange, onOpenTask, navigat
         onChange={event => onChange({ maxPrice: event.target.value })} /></label>
     </div>
     <details className="booth-edit-item-extra">
-      <summary>需求备注与图片</summary>
-      <BoothPictures scope={scope} original={row.requestImage} value={item.images} label="需求图"
-        disabled={!writable || !!state.settlementFrozen} onChange={images => onChange({ images })}>
-        <label>需求备注<textarea rows={2} maxLength={2000} value={item.note} disabled={!writable || state.settlementFrozen}
-          onChange={event => onChange({ note: event.target.value })} /></label>
-      </BoothPictures>
+      <summary>需求备注与商品图</summary>
+      <label>需求备注<textarea rows={2} maxLength={2000} value={item.note} disabled={!writable || state.settlementFrozen}
+        onChange={event => onChange({ note: event.target.value })} /></label>
+      <BoothPictures scope={scope} original={taskProductImages(row)} value={item.productImages} label="商品图"
+        disabled={!writable || !!state.settlementFrozen} onChange={productImages => onChange({ productImages })} />
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </details>
   </fieldset>;
@@ -321,6 +323,7 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
   }
 
   if (!first) return <p className="task-management-empty">此摊位已没有任务。</p>;
+  const boothPhoto = taskBoothPhoto(first);
   const inputsDisabled = !canEdit || busy || stale || conflict;
   const navigationDisabled = busy || dirty;
   return <form className="booth-edit" aria-label="编辑摊位" onSubmit={submit}>
@@ -347,13 +350,20 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
     <section className="booth-edit-info" aria-label="摊位资料">
       <label>社团名<input value={values.boothName} disabled={inputsDisabled} maxLength={400}
         onChange={event => update(previous => ({ ...previous, boothName: event.target.value }))} /></label>
-      <BoothPictures scope={scope} original={first.boothTaskNote?.images ?? []} value={values.boothPictures} label="备注图片"
-        disabled={inputsDisabled} onChange={boothPictures => update(previous => ({ ...previous, boothPictures }))}>
+      <BoothPictures scope={scope} original={taskCatalogImages(first)} value={values.catalogImages} label="品书图"
+        countUploaded={image => typeof image !== 'string' || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note')}
+        disabled={inputsDisabled} onChange={catalogImages => update(previous => ({ ...previous, catalogImages }))}>
         <label>摊位备注<textarea rows={3} maxLength={2000} value={values.boothNote} disabled={inputsDisabled}
+          placeholder="粘贴或拖入的图片会加入品书图"
           onChange={event => update(previous => ({ ...previous, boothNote: event.target.value }))} /></label>
+        <strong>品书图</strong>
       </BoothPictures>
       {first.boothURL && <a href={first.boothURL} target="_blank" rel="noreferrer">打开摊位链接</a>}
-      {first.boothImage.length > 0 && <FieldDemandGallery {...scope} images={first.boothImage} label="摊位图" />}
+      <section className="booth-edit-booth-photo" aria-label="摊位图">
+        <strong>摊位图</strong>
+        {boothPhoto ? <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
+          : <p className="booth-edit-hint">暂无摊位图</p>}
+      </section>
     </section>
 
     <div className="booth-edit-demand-header">

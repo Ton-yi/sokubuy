@@ -9,7 +9,8 @@ export function sharedDemandsForMap(map: EventMapSnapshot, rows: readonly CloudD
   return rows.filter(row => row.eventMapId === map.id).map(row => {
     if (!row.taskId || seen.has(row.taskId) || booths.get(row.eventBoothId) !== row.boothCode ||
       !Number.isSafeInteger(row.quantityRequested) || row.quantityRequested < 1 || typeof row.itemName !== 'string' ||
-      typeof row.customerName !== 'string' || !Array.isArray(row.requestImage) || !Array.isArray(row.boothImage)) {
+      typeof row.customerName !== 'string' || !Array.isArray(row.productImages ?? row.requestImage) ||
+      !Array.isArray(row.catalogImages ?? row.boothImage)) {
       throw new Error('共享需求与当前地图的摊位无法核对，请刷新共享清单。');
     }
     seen.add(row.taskId);

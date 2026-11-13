@@ -41,5 +41,8 @@
 .cloud-demand-hall h4 { font-size: 13px; }
 .cloud-demand-details { margin-top: 5px; color: var(--demand-muted); font-size: 11px; }
 .cloud-demand-details summary { cursor: pointer; padding: 5px 0; }
+.cloud-demand-image-group { margin: 5px 0 10px; }
+.cloud-demand-image-group .live-field-gallery { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.cloud-demand-image-group .live-field-gallery img { display: block; width: 96px; height: 72px; object-fit: contain; border-radius: 5px; }
 .cloud-demand-image-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .cloud-demand-details a { color: #315f48; text-decoration: underline; overflow-wrap: anywhere; }

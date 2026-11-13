@@ -59,13 +59,18 @@ export type CloudDemandTask = CloudDemandMatch & {
   joinedBoothIds?: [string, string];
   joinedBoothCodes?: [string, string];
   priority: DemandPriority;
-  requestImage: FieldDemandImage[];
+  catalogImages?: FieldDemandImage[];
+  productImages?: FieldDemandImage[];
+  boothPhoto?: FieldDemandImage | null;
+  /** Compatibility with snapshots from before the image roles were split. */
+  requestImage?: FieldDemandImage[];
   boothIsMapped?: boolean;
   note: string | null;
   boothCustomerNote: string | null;
   boothTaskNote?: BoothTaskNote | null;
   boothName?: string | null;
-  boothImage: CloudDemandImage[];
+  /** Compatibility with old imported catalog images. */
+  boothImage?: CloudDemandImage[];
   boothURL: string | null;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';

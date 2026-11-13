@@ -74,9 +74,9 @@ export function parsePrivateRehearsalPackage(input: string): PrivateRehearsalPac
   const requestImages = rows(data.requestImages, '图片关联', 200).map(value => {
     const row = object(value, ['externalRequestId', 'imageIds']);
     const externalRequestId = text(row.externalRequestId, '需求编号');
-    if (!requestIds.has(externalRequestId) || mapped.has(externalRequestId)) invalid('需求图片关联重复或不存在');
+    if (!requestIds.has(externalRequestId) || mapped.has(externalRequestId)) invalid('图片关联的需求重复或不存在');
     mapped.add(externalRequestId);
-    const ids = rows(row.imageIds, '需求图片', 10).map(value => text(value, '图片编号', 80));
+    const ids = rows(row.imageIds, '关联图片', 10).map(value => text(value, '图片编号', 80));
     if (new Set(ids).size !== ids.length || ids.some(id => !imageIds.has(id))) invalid('关联图片重复或不存在');
     ids.forEach(id => usedImages.add(id));
     return { externalRequestId, imageIds: ids };
@@ -106,8 +106,21 @@ export async function readPrivateRehearsal(file: Blob): Promise<PrivateRehearsal
       urls.set(image.id, URL.createObjectURL(new Blob([imageBytes(image.base64, image.mimeType)], { type: image.mimeType })));
     }
     const associations = new Map(data.requestImages.map(row => [row.externalRequestId, row.imageIds]));
-    const halls = fixture.halls.map(hall => ({ ...hall, requestsById: new Map([...hall.requestsById].map(([id, details]) =>
-      [id, { ...details, images: associations.get(id)!.map((imageId, index) => ({ url: urls.get(imageId)!, alt: `${data.title} · 需求图${index + 1}` })) }])) }));
+    const halls = fixture.halls.map(hall => {
+      const imagesByBooth = new Map<string, Set<string>>();
+      for (const request of hall.initial.requests) {
+        const imageIds = imagesByBooth.get(request.boothCode) ?? new Set<string>();
+        for (const imageId of associations.get(request.id)!) imageIds.add(imageId);
+        imagesByBooth.set(request.boothCode, imageIds);
+      }
+      const boothsByCode = new Map([...hall.boothsByCode].map(([code, details]) => {
+        const catalogImages = [...(imagesByBooth.get(code) ?? [])].map((imageId, index) => ({
+          url: urls.get(imageId)!, alt: `${data.title} · 品书图 ${index + 1}`,
+        }));
+        return [code, { ...details, catalogImages }] as const;
+      }));
+      return { ...hall, boothsByCode };
+    });
     return { title: data.title, scope, fixture: { ...fixture, halls }, release };
   } catch (error) { release(); throw error; }
 }

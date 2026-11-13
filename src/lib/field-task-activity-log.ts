@@ -7,7 +7,7 @@ export const taskActivityFilters = {
   purchase: '购买结果',
   mark: '少货／无货标记',
   location: '日期和摊位',
-  images: '需求图',
+  images: '任务图片',
   removed: '删除摊位',
   comment: '评论',
   settlement: '对照和结算',

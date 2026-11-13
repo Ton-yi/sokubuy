@@ -2,6 +2,7 @@
 .booth-edit-info,
 .booth-edit-customer,
 .booth-edit-item,
+.booth-edit-booth-photo,
 .booth-edit-pictures {
   display: grid;
   min-width: 0;

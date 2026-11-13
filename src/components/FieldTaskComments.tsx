@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, MessageCircle, Pencil, Send, X } from 'lucide-react';
 import { checkFieldChatImage, fieldChatImageTypes } from '../lib/field-chat.ts';
@@ -96,7 +96,7 @@ function CommentAttachment({ client, scope, path, index }: {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [requested, attempt, client, scope, path]);
-  const label = `评论图片 ${index + 1}`;
+  const label = `评论图 ${index + 1}`;
   return <>
     <button ref={opener} className="field-chat-image" type="button" aria-label={url ? `查看${label}` : undefined} onClick={() => {
       if (url) dialog.current?.showModal();
@@ -215,10 +215,8 @@ function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel
     setQuery(undefined);
   }
 
-  function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
-    const chosen = [...(event.currentTarget.files ?? [])];
-    event.currentTarget.value = '';
-    if (!chosen.length) return;
+  function chooseFiles(chosen: readonly File[]) {
+    if (pending || !chosen.length) return;
     try {
       chosen.forEach(checkFieldChatImage);
       if (chosen.length + imageCount > FIELD_TASK_COMMENT_MAX_IMAGES) {
@@ -301,8 +299,8 @@ function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel
     item.hint?.normalize('NFKC').toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const disabled = Boolean(pending);
   return <form className="field-chat-compose field-task-comment-compose" onSubmit={submit}>
-    {keptImages.map((path, index) => <div className="field-chat-compose-chip" key={path}><ImagePlus size={16} /><span>评论图片 {index + 1}</span>
-      <button type="button" className="field-icon-button" aria-label={`移除评论图片 ${index + 1}`} disabled={disabled}
+    {keptImages.map((path, index) => <div className="field-chat-compose-chip" key={path}><ImagePlus size={16} /><span>评论图 {index + 1}</span>
+      <button type="button" className="field-icon-button" aria-label={`移除评论图 ${index + 1}`} disabled={disabled}
         onClick={() => setKeptImages(current => current.filter(item => item !== path))}><X size={16} /></button>
     </div>)}
     {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
@@ -317,14 +315,27 @@ function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel
       {targetError && <button type="button" onClick={refreshTargets}>{targetError} 重试</button>}
     </div>}
     <textarea ref={input} value={body} rows={2} maxLength={FIELD_TASK_COMMENT_MAX_LENGTH} disabled={disabled}
-      data-field-comment aria-label={editing ? '编辑评论' : '评论内容'} placeholder="添加评论…" enterKeyHint="send"
+      data-field-comment aria-label={editing ? '编辑评论' : '评论内容'} placeholder="添加评论，可粘贴图片" enterKeyHint="send"
       onChange={event => { setBody(event.currentTarget.value); trackMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
+      onPaste={event => {
+        const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+        if (images.length) { event.preventDefault(); chooseFiles(images); }
+      }}
+      onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+      onDrop={event => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        chooseFiles([...event.dataTransfer.files]);
+      }}
       onKeyDown={composeKey} onCompositionStart={() => { composing.current = true; }}
       onCompositionEnd={() => { composing.current = false; suppressImeEnter.current = performance.now() + 50; }} />
     <div className="field-chat-compose-actions">
       <button type="button" className="field-icon-button" aria-label="提及成员或展厅" disabled={disabled} onClick={addAt}><AtSign size={19} /></button>
-      <input hidden ref={fileInput} type="file" accept={fieldChatImageTypes} multiple onChange={chooseFiles} />
-      <button type="button" className="field-icon-button" aria-label="添加评论图片" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
+      <input hidden ref={fileInput} type="file" accept={fieldChatImageTypes} multiple onChange={event => {
+        chooseFiles([...(event.currentTarget.files ?? [])]);
+        event.currentTarget.value = '';
+      }} />
+      <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
         onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
       {editing && <button type="button" className="text-button" disabled={disabled} onClick={onCancel}>取消</button>}
       <button type="submit" className="field-chat-send" disabled={sending || (!pending && !body.trim() && !imageCount)}>

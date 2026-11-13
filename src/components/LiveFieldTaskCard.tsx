@@ -1,13 +1,14 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, Image as ImageIcon, Images, ListChecks, MoreHorizontal, Pencil, X } from 'lucide-react';
-import type { CloudDemandImage, CloudDemandTask } from '../lib/cloud-demand.ts';
+import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
+import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
+import { signDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FIELD_ACTION_LABELS, type FieldAction, type FieldTaskPreferences } from '../lib/field-preferences.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './live-field-task-card.css';
 
-type ImageKind = 'map' | 'booth' | 'demand';
-type ReferenceImageKind = Exclude<ImageKind, 'map'>;
+type ImageKind = 'map' | 'catalog' | 'booth';
 type Direction = 'left' | 'right';
 type Panel = Direction | 'menu';
 type SwipeMotion = { direction: Direction; offset: number | null };
@@ -16,6 +17,7 @@ type Props = {
   task: CloudDemandTask;
   state?: FieldTaskState;
   preferences: FieldTaskPreferences;
+  scope: FieldTaskLocationScope;
   selected?: boolean;
   selecting?: boolean;
   onSelect: () => void;
@@ -29,13 +31,13 @@ type Props = {
 };
 
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-const imageLabels: Record<ImageKind, string> = { map: '摊位图', booth: '品书图', demand: '需求图' };
+const imageLabels: Record<ImageKind, string> = { map: '地图定位', catalog: '品书图', booth: '摊位图' };
 const resultLabels = { not_recorded: '未记录', purchased: '全部买到', partial: '部分买到', unavailable: '无货', cancelled: '已取消' };
 const directionLabels: Record<Direction, string> = { left: '左滑动作', right: '右滑动作' };
 const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
-  'booth-image': ImageIcon,
-  'demand-images': Images,
+  'catalog-images': Images,
+  'booth-photo': ImageIcon,
   camera: Camera,
   'mark-partial': CircleMinus,
   'mark-unavailable': X,
@@ -49,8 +51,8 @@ const compactActionLabels: Partial<Record<FieldAction, string>> = {
   detail: '详情',
   'focus-price': '实际单价',
   'focus-note': '评论',
-  'booth-image': '品书图',
-  'demand-images': '需求图',
+  'catalog-images': '品书图',
+  'booth-photo': '摊位图',
   camera: '拍照',
   'edit-partial': '记录少货',
   'edit-unavailable': '记录无货',
@@ -63,9 +65,10 @@ const writeActions = new Set<FieldAction>([
   'mark-partial', 'mark-unavailable', 'complete-full', 'complete-partial', 'complete-unavailable', 'complete-cancelled',
 ]);
 
-function firstImage(images: readonly CloudDemandImage[], failed: ReadonlySet<string>) {
-  return images.find(({ url }) => {
-    if (failed.has(url)) return false;
+function firstImage(images: readonly FieldDemandImage[], failed: ReadonlySet<string>) {
+  return images.find(({ url, path }) => {
+    if (failed.has(path ?? url)) return false;
+    if (path) return true;
     try {
       const address = new URL(url);
       return address.protocol === 'https:' && !address.username && !address.password;
@@ -75,16 +78,12 @@ function firstImage(images: readonly CloudDemandImage[], failed: ReadonlySet<str
   });
 }
 
-function otherImage(kind: ImageKind): ReferenceImageKind {
-  return kind === 'booth' ? 'demand' : 'booth';
-}
-
 function canDragRail(target: EventTarget) {
   return target instanceof Element && !target.closest('button, input, select, textarea, label, a, [role="listbox"], .field-deferral-recipient-list');
 }
 
 export default function LiveFieldTaskCard({
-  task, state, preferences, selected = false, selecting = false, onSelect, onStartSelect,
+  task, state, preferences, scope, selected = false, selecting = false, onSelect, onStartSelect,
   onAction, onImage, mapPreview, deferPanel, deferredLabel, busy = false,
 }: Props) {
   const panelId = useId();
@@ -92,19 +91,19 @@ export default function LiveFieldTaskCard({
   const [motion, setMotion] = useState<SwipeMotion>();
   const [imageOverride, setImageOverride] = useState<{ preference: ImageKind; kind: ImageKind }>();
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
+  const [signedPreview, setSignedPreview] = useState<{ path: string; url: string }>();
+  const thumbnail = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const focusRail = useRef(false);
-  const defaultImage: ImageKind = preferences.thumbnail === 'booth' ? 'map' : 'booth';
+  const defaultImage: ImageKind = preferences.thumbnail === 'none' ? 'map' : preferences.thumbnail;
   const gestureScope = [task.taskId, state?.version, selecting, busy].join(':');
-  const preferredImage = imageOverride?.preference === defaultImage ? imageOverride.kind : defaultImage;
-  const previews = { booth: firstImage(task.boothImage, failedImages), demand: firstImage(task.requestImage, failedImages) };
-  const imageKind = preferredImage === 'map' || previews[preferredImage] || !previews[otherImage(preferredImage)]
-    ? preferredImage : otherImage(preferredImage);
-  const image = imageKind === 'map' ? undefined : previews[imageKind];
-  const hasPreview = imageKind === 'map' || Boolean(image);
-  const canUseThumbnail = hasPreview || preferences.image.single === 'select' || preferences.image.double === 'select';
-  const nextImage = imageKind === 'map' && !previews.booth ? 'demand' : otherImage(imageKind);
+  const imageKind = imageOverride?.preference === defaultImage ? imageOverride.kind : defaultImage;
+  const boothPhoto = taskBoothPhoto(task);
+  const image = firstImage(imageKind === 'catalog' ? taskCatalogImages(task) : imageKind === 'booth' && boothPhoto ? [boothPhoto] : [], failedImages);
+  const imagePath = image?.path;
+  const imageUrl = imagePath ? (signedPreview?.path === imagePath ? signedPreview.url : undefined) : image?.url;
+  const nextImage = imageKind === 'catalog' ? 'booth' : 'catalog';
   const purchase = state?.purchase;
   const result = state?.resultStatus ?? task.resultStatus;
   const provisional = state?.provisional;
@@ -112,6 +111,27 @@ export default function LiveFieldTaskCard({
   const activeDirection = activePanel && activePanel !== 'menu' ? activePanel : undefined;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
   const location = [task.venueName, task.hallName].filter(Boolean).join(' · ');
+
+  const { client, teamId, eventId, userId } = scope;
+  useEffect(() => {
+    const target = thumbnail.current;
+    if (!imagePath || !target) return;
+    const request = new AbortController();
+    function sign() {
+      void signDemandImages({ client, teamId, eventId, userId }, [{ path: imagePath, url: '', alt: '' }], request.signal).then(([signed]) => {
+        if (!request.signal.aborted && signed?.url && imagePath) setSignedPreview({ path: imagePath, url: signed.url });
+      }).catch(() => { /* The full gallery can retry an unavailable preview. */ });
+    }
+    if (typeof IntersectionObserver === 'undefined') sign();
+    else {
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); sign(); }
+      }, { rootMargin: '80px' });
+      observer.observe(target);
+      return () => { observer.disconnect(); request.abort(); };
+    }
+    return () => request.abort();
+  }, [client, teamId, eventId, userId, imagePath, preferences.thumbnail]);
 
   useLayoutEffect(() => {
     if (!activeDirection || !focusRail.current) return;
@@ -160,8 +180,7 @@ export default function LiveFieldTaskCard({
 
   function imageAction(action: FieldTaskPreferences['image']['single'], target: HTMLElement) {
     if (action === 'select') { perform(action, target); return; }
-    if (!hasPreview) return;
-    if (action === 'switch' && previews[nextImage]) {
+    if (action === 'switch') {
       setImageOverride({ preference: defaultImage, kind: nextImage });
     } else {
       onImage(imageKind, target);
@@ -209,8 +228,8 @@ export default function LiveFieldTaskCard({
   const railId = `${panelId}-swipe`;
   const menuActions = [...new Set<FieldAction>([preferences.body.double, preferences.body.hold])].filter(action => action !== 'select');
   const thumbnailLabel = preferences.image.single === 'select' ? '开始多选'
-    : hasPreview ? `${imageLabels[imageKind]} · ${preferences.image.single === 'switch' && previews[nextImage] ? '切换图片' : '查看图片'}`
-      : canUseThumbnail ? '暂无参考图 · 双击开始多选' : '暂无参考图';
+    : `${imageLabels[imageKind]} · ${preferences.image.single === 'switch' ? '切换到' + imageLabels[nextImage]
+      : imageKind === 'map' ? '在地图上查看' : '查看图片'}`;
   const more = !selecting && <button ref={moreButton} type="button" className="live-field-task__more" aria-label="更多任务动作"
     aria-controls={activePanel === 'menu' ? panelId : undefined} aria-expanded={activePanel === 'menu'} hidden={Boolean(activeDirection)} {...moreGesture}>
     <MoreHorizontal size={20} aria-hidden="true" />
@@ -250,13 +269,13 @@ export default function LiveFieldTaskCard({
             <span className="live-field-task__check-mark"><Check size={16} aria-hidden="true" /></span>
           </button>
           <div className="live-field-task__row" data-image-side={preferences.imageSide} data-thumbnail={preferences.thumbnail !== 'none'}>
-            {preferences.thumbnail !== 'none' && <button type="button" className="live-field-task__thumbnail"
-              aria-label={thumbnailLabel} aria-disabled={!canUseThumbnail || selecting || undefined}
-              tabIndex={activeDirection || !canUseThumbnail || selecting ? -1 : undefined} {...imageGesture}>
-              {image ? <img src={image.url} alt={image.alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"
-                onError={() => setFailedImages(previous => new Set([...previous, image.url]))} />
+            {preferences.thumbnail !== 'none' && <button ref={thumbnail} type="button" className="live-field-task__thumbnail"
+              aria-label={thumbnailLabel} aria-disabled={selecting || undefined}
+              tabIndex={activeDirection || selecting ? -1 : undefined} {...imageGesture}>
+              {image && imageUrl ? <img src={imageUrl} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+                onError={() => setFailedImages(previous => new Set([...previous, image.path ?? image.url]))} />
                 : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
-              <span>{hasPreview ? imageLabels[imageKind] : '暂无图片'}</span>
+              <span>{imageLabels[imageKind]}</span>
             </button>}
             <button type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
               tabIndex={activeDirection ? -1 : undefined} {...bodyGesture}>
@@ -285,7 +304,7 @@ export default function LiveFieldTaskCard({
         })}
         {actionButton('select')}
         {menuActions.map(action => actionButton(action))}
-        {hasPreview && preferences.image.single === 'switch' && <button type="button" className="live-field-task__action"
+        {preferences.thumbnail !== 'none' && preferences.image.single === 'switch' && <button type="button" className="live-field-task__action"
           onClick={event => onImage(imageKind, event.currentTarget)}>
           <ImageIcon size={17} aria-hidden="true" /><span>查看{imageLabels[imageKind]}</span>
         </button>}

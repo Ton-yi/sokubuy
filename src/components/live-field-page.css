@@ -189,6 +189,8 @@ body.field-document-lock {
 .live-field-summary span { color:var(--field-muted); }
 .live-field-gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); gap:10px; }
 .live-field-gallery img { width:100%; max-height:380px; object-fit:contain; border-radius:10px; background:#f4f7f2; }
+.live-field-reference-images { display:grid; gap:12px; }
+.live-field-reference-images button[aria-pressed='true'] { background:#e8f0e6; border-color:#75916d; }
 .live-field-route-stop { margin-top:10px; }
 .live-field-mini-map { display:block; width:100%; max-width:65px; height:auto; }
 .live-field-page .field-backdrop { position:absolute; inset:0; padding-top:max(12px,env(safe-area-inset-top,0px)); }

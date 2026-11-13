@@ -34,3 +34,25 @@ test('existing task controls retain their saved behavior and defaults', () => {
   assert.equal(value.normal.checkbox.single, 'complete-cancelled');
   assert.equal(value.normal.checkbox.hold, defaults.normal.checkbox.hold);
 });
+
+test('old reference shortcuts merge while saved map thumbnails keep their meaning', () => {
+  const migrated = parseFieldPreferences({
+    normal: {
+      thumbnail: 'booth',
+      body: { single: 'booth-image', double: 'demand-images' },
+      swipe: { right: { mode: 'icons', actions: ['booth-image', 'demand-images', 'camera'] } },
+    },
+    deferred: { thumbnail: 'catalog' },
+  }, 1);
+
+  assert.equal(migrated.normal.thumbnail, 'map');
+  assert.equal(migrated.deferred.thumbnail, 'catalog');
+  assert.equal(migrated.normal.body.single, 'catalog-images');
+  assert.equal(migrated.normal.body.double, 'catalog-images');
+  assert.deepEqual(migrated.normal.swipe.right.actions, ['catalog-images', 'camera']);
+  assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(migrated))), migrated);
+
+  const current = parseFieldPreferences({ normal: { thumbnail: 'booth', body: { single: 'booth-photo' } } }, 2);
+  assert.equal(current.normal.thumbnail, 'booth');
+  assert.equal(current.normal.body.single, 'booth-photo');
+});

@@ -14,6 +14,7 @@ import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event
 import { saveFieldPhoto } from '../lib/field-photos.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { fieldJoinedBooths, type FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import { matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
@@ -34,7 +35,7 @@ import FieldMentionToast from './FieldMentionToast.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
-import FieldPhotoGallery, { FieldImageGallery } from './FieldPhotoGallery.tsx';
+import FieldPhotoGallery from './FieldPhotoGallery.tsx';
 import { useFieldTaskNotifications } from './useFieldTaskNotifications.ts';
 import FieldTeamTools from './FieldTeamTools.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
@@ -60,7 +61,7 @@ type TaskSheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferra
 type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string };
 type Sheet = TaskSheet
   | { kind: 'booth'; code: string }
-  | { kind: 'image'; id: string; image: 'booth' | 'demand' | 'actual' }
+  | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual' }
   | SettlementSheet
   | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | SettlementSheet }
   | { kind: 'settings' | 'event' | 'add' | 'log' | 'status' };
@@ -229,6 +230,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
   const taskNotifications = useFieldTaskNotifications(client, teamId, eventId, userId, Boolean(data) && !accessLost);
   const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? rows.find(row => row.taskId === sheet.id) : undefined;
+  const boothPhoto = task && sheet?.kind === 'image' && sheet.image === 'booth' ? taskBoothPhoto(task) : null;
   const taskState = task && states.get(task.taskId);
   const taskDetailOpen = sheet?.kind === 'task';
   const activeMap = maps.find(map => map.id === mapId);
@@ -600,8 +602,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const taskSheet = (intent: PurchaseIntent, focus?: string) => openSheet({ kind: 'task', id: row.taskId, intent }, target, focus);
     if (action === 'detail') { taskSheet('detail'); return; }
     if (action === 'select') { changeSelection(row.taskId); return; }
-    if (action === 'booth-image' || action === 'demand-images') {
-      openSheet({ kind: 'image', id: row.taskId, image: action === 'booth-image' ? 'booth' : 'demand' }, target);
+    if (action === 'catalog-images' || action === 'booth-photo') {
+      openSheet({ kind: 'image', id: row.taskId, image: action === 'catalog-images' ? 'catalog' : 'booth' }, target);
       return;
     }
     if (action === 'camera') { beginPhoto(row.taskId); return; }
@@ -784,30 +786,32 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function boothNote(note: CloudDemandTask['boothTaskNote']) {
-    if (!note || (!note.text && !note.images.length)) return null;
+    if (!note?.text) return null;
     return <section className="live-field-booth-note" aria-label="摊位备注">
       <h3>摊位备注</h3>
-      {note.text && <p>{note.text}</p>}
-      {note.images.length > 0 && <FieldDemandGallery client={client} teamId={teamId} eventId={eventId}
-        userId={userId} images={note.images} label="备注图片" />}
+      <p>{note.text}</p>
     </section>;
+  }
+
+  function locateTask(row: CloudDemandTask, target: HTMLElement) {
+    if (row.boothIsMapped === false) { openSheet({ kind: 'task', id: row.taskId, intent: 'detail' }, target); return; }
+    closeSheet();
+    chooseTab('map');
+    setActiveBooth({ mapId: row.eventMapId, code: row.boothCode });
+    if (row.eventMapId !== mapId) { setZoom(1); onMapChange(row.eventMapId); }
   }
 
   function card(row: CloudDemandTask) {
     const state = states.get(row.taskId);
     const late = deferralRows.get(row.taskId);
-    return <LiveFieldTaskCard key={row.taskId} task={row} state={state} preferences={taskPreferences}
+    return <LiveFieldTaskCard key={row.taskId} task={row} state={state} preferences={taskPreferences} scope={{ client, teamId, eventId, userId }}
       selected={selected?.has(row.taskId)} selecting={selected !== null} onSelect={() => changeSelection(row.taskId)}
       onStartSelect={() => changeSelection(row.taskId)} onAction={(action, target) => perform(row, action, target)}
       mapPreview={<BoothThumbnail area={row.eventMapId === activity?.map.id
         ? joinedBooths.get(row.boothCode)?.area ?? boothUnits.get(row.eventBoothId)?.hitArea : undefined} />}
       onImage={(image, target) => {
-        if (image !== 'map') { openSheet({ kind: 'image', id: row.taskId, image }, target); return; }
-        if (row.boothIsMapped === false) { openSheet({ kind: 'task', id: row.taskId, intent: 'detail' }, target); return; }
-        closeSheet();
-        chooseTab('map');
-        setActiveBooth({ mapId: row.eventMapId, code: row.boothCode });
-        if (row.eventMapId !== mapId) { setZoom(1); onMapChange(row.eventMapId); }
+        if (image === 'map') locateTask(row, target);
+        else openSheet({ kind: 'image', id: row.taskId, image }, target);
       }}
       deferPanel={deferralPanel(row, canWrite)}
       deferredLabel={late ? tokyoDeferralTime.format(new Date(late.dueAt)) + (Date.parse(late.dueAt) <= deferrals.now ? ' · 已到时间' : '') : undefined}
@@ -1034,8 +1038,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
     {sheet && <FieldSheet title={sheet.kind === 'task' ? task ? task.boothCode + ' · ' + task.itemName : '任务详情'
       : sheet.kind === 'booth' ? sheet.code : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
-        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? '任务图片' : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态'
-          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : '编辑摊位与需求' : '购买结算'} close={closeSheet} restoreTo={opener.current} label="现场操作"
+        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : sheet.image === 'product' ? '商品图' : '摊位图片'
+          : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态'
+          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
+      close={closeSheet} restoreTo={opener.current} label="现场操作"
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy}>
       {errors}{capture}
       {sheet.kind === 'status' && pageFeedback}
@@ -1068,7 +1074,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           sourceDay={locationRows[0].eventDay ?? null} dates={eventDays ?? []} lockedDates={progress?.frozenDays}
           lockLocation={locationItems.some(item => states.get(item.taskId)?.settlementFrozen || states.get(item.taskId)?.settlementLocationLocked)}
           boothCode={sheet.mode === 'day' ? undefined : locationRows[0].boothCode}
-          images={sheet.mode === 'task' ? locationRows[0].requestImage : undefined} allowRemove={sheet.mode === 'booth'}
+          images={sheet.mode === 'task' ? taskProductImages(locationRows[0]) : undefined} allowRemove={sheet.mode === 'booth'}
           onCancel={() => setSheet(sheet.back)} onSaved={type => {
             setSelected(null);
             setNotice({ body: type === 'remove' ? '摊位已移出当前清单。' : '任务调整已保存。' });
@@ -1092,11 +1098,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {boothNote(task.boothTaskNote)}
         <div className="live-field-detail-actions">
           <button className="secondary" onClick={() => share(task)}><Share2 size={15} />分享到聊天</button>
-          <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'demand' })}><ImageIcon size={15} />需求图</button>
-          <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'booth' })}>品书图</button>
+          {task.boothIsMapped !== false && <button className="secondary" onClick={event => locateTask(task, event.currentTarget)}><MapPin size={15} />地图定位</button>}
+          <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'catalog' })}><ImageIcon size={15} />品书图</button>
+          <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'booth' })}>摊位图</button>
+          {taskProductImages(task).length > 0 && <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'product' })}>商品图</button>}
           <button className="secondary" onClick={() => openSheet({ kind: 'image', id: task.taskId, image: 'actual' })}>实拍图</button>
           {canWrite && taskState && <button type="button" className="secondary" onClick={() =>
-            openSheet({ kind: 'location', mode: 'task', ids: [task.taskId], back: sheet })}><Pencil size={15} />编辑摊位与需求图</button>}
+            openSheet({ kind: 'location', mode: 'task', ids: [task.taskId], back: sheet })}><Pencil size={15} />编辑摊位与商品图</button>}
           {canWrite && <button className="secondary" onClick={() => beginPhoto(task.taskId)}><Camera size={15} />拍照</button>}
         </div>
         {!purchaseEditable && taskState && <p className="field-notice">{taskState.settlementFrozen ? '当天账目已结算。请从对照提出更正。'
@@ -1122,12 +1130,30 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </div>}</>}
       {sheet.kind === 'image' && task && (sheet.image === 'actual'
         ? <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />
-        : sheet.image === 'booth' ? <FieldImageGallery images={task.boothImage} />
-          : <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={task.requestImage} />)}
+        : sheet.image === 'product'
+          ? <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />
+          : <div className="live-field-reference-images">
+            <div className="live-field-detail-actions" role="group" aria-label="摊位图片类型">
+              <button type="button" className="secondary" aria-pressed={sheet.image === 'catalog'}
+                onClick={() => setSheet({ ...sheet, image: 'catalog' })}>品书图</button>
+              <button type="button" className="secondary" aria-pressed={sheet.image === 'booth'}
+                onClick={() => setSheet({ ...sheet, image: 'booth' })}>摊位图</button>
+            </div>
+            {sheet.image === 'catalog'
+              ? <FieldDemandGallery key="catalog" client={client} teamId={teamId} eventId={eventId} userId={userId}
+                images={taskCatalogImages(task)} label="品书图" empty="这个摊位还没有品书图。" />
+              : <FieldDemandGallery key="booth" client={client} teamId={teamId} eventId={eventId} userId={userId}
+                images={boothPhoto ? [boothPhoto] : []} label="摊位图" empty="这个摊位还没有摊位图。" />}
+          </div>)}
       {sheet.kind === 'booth' && <div className="field-task-list">
         {boothSheetName && <p className="live-field-booth-circle"><span>社团</span>
           <strong className="live-field-circle-name">{boothSheetName}</strong></p>}
         {boothNote(boothSheetRows?.find(row => row.boothTaskNote)?.boothTaskNote)}
+        {boothSheetRows?.[0] && <div className="live-field-detail-actions">
+          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'image', id: boothSheetRows[0].taskId, image: 'catalog' })}>
+            <ImageIcon size={15} />品书图</button>
+          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'image', id: boothSheetRows[0].taskId, image: 'booth' })}>摊位图</button>
+        </div>}
         {selected ? <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
           <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>
           : boothSheetRows && boothSheetRows.length > 1 && <button type="button" className="text-button" onClick={() => {

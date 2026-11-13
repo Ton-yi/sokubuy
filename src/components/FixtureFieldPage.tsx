@@ -80,7 +80,7 @@ export default function FixtureFieldPage({ onBack }: { onBack: () => void }) {
 
   return <main className="main-content"><section className="panel event-maps" aria-label="测试清单演练">
     <h1>本机演练</h1>
-    <p>练习核对需求图、购买记录与结算。这里的操作只保存在当前浏览器，不会加入团队活动。</p>
+    <p>练习核对品书图、购买记录与结算。这里的操作只保存在当前浏览器，不会加入团队活动。</p>
     <h2>带图片的演练包</h2>
     <p>选择收到的本机演练 JSON 文件，图片会直接在当前页面显示，不会上传。重新打开同一份文件，可继续这台设备上的购买进度。</p>
     <label className="environment-field">选择本机演练包（JSON，最大32 MB）

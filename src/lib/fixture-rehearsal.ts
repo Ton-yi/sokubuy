@@ -24,12 +24,11 @@ export interface FixtureRequestDetails {
   customerName: string;
   unitLabel: string;
   priority: 'high' | 'normal' | 'low';
-  images: readonly FixtureImage[];
   boothCustomerNote?: string;
 }
 
 export interface FixtureBoothDetails {
-  images: readonly FixtureImage[];
+  catalogImages: readonly FixtureImage[];
   url?: string;
 }
 
@@ -76,6 +75,14 @@ function images(value: unknown): FixtureImage[] {
     if (!/^assets\/[A-Za-z0-9_-]+\.(png|jpe?g|webp)$/i.test(url)) invalid('图片路径');
     return { url: `${fixtureDirectory}/${url}`, alt: field(image.alt ?? '', '图片说明', 200, true) };
   });
+}
+
+function distinctFixtureImages(values: readonly FixtureImage[]): FixtureImage[] {
+  const byURL = new Map<string, FixtureImage>();
+  for (const image of values) {
+    if (!byURL.has(image.url)) byURL.set(image.url, image);
+  }
+  return [...byURL.values()];
 }
 
 function boothLink(value: unknown): string | undefined {
@@ -153,7 +160,7 @@ export function buildFixtureRehearsal(value: unknown, eventScope = fixtureEventI
     if (booths.has(ref)) invalid('重复摊位引用');
     const booth: FixtureBooth = {
       ref, venueName: field(row.venueName, '会场名'), hallName: field(row.hallName, '展厅名'),
-      code: field(row.boothCode, '摊位号', 80), images: images(row.boothImage), url: boothLink(row.boothURL),
+      code: field(row.boothCode, '摊位号', 80), catalogImages: images(row.boothImage), url: boothLink(row.boothURL),
     };
     booths.set(ref, booth);
     const key = JSON.stringify([booth.venueName, booth.hallName]);
@@ -193,14 +200,16 @@ export function buildFixtureRehearsal(value: unknown, eventScope = fixtureEventI
     const boothDetails = new Map<string, FixtureBoothDetails>();
     const requests = group.flatMap((booth, i) => {
       const boothCode = map.units[i].code;
-      boothDetails.set(boothCode, { images: booth.images, url: booth.url });
-      return (requestsByBooth.get(booth.ref) ?? []).map(row => {
+      const boothRequests = requestsByBooth.get(booth.ref) ?? [];
+      const catalogImages = distinctFixtureImages([...booth.catalogImages, ...boothRequests.flatMap(row => images(row.requestImage))]);
+      boothDetails.set(boothCode, { catalogImages, url: booth.url });
+      return boothRequests.map(row => {
         const id = field(row.externalRequestId, '需求编号'), customerRef = field(row.customerRef, '客户编号');
         const priority = row.priority ?? 'normal';
         if (priority !== 'high' && priority !== 'normal' && priority !== 'low') invalid('需求优先级');
         details.set(id, {
           customerRef, customerName: customers.get(customerRef)!, unitLabel: field(row.unitLabel, '购买单位', 24), priority,
-          images: images(row.requestImage), boothCustomerNote: notes.get(noteKey(booth.ref, customerRef)),
+          boothCustomerNote: notes.get(noteKey(booth.ref, customerRef)),
         });
         return createPurchaseRequest({
           id, eventId: map.eventId, eventMapId: map.id, hallId: map.hallId, boothCode, createdAt,

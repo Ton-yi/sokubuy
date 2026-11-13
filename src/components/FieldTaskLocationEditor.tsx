@@ -22,23 +22,27 @@ type Props = FieldTaskLocationScope & {
 };
 type ImageSelection = { value: string; file?: File; label: string };
 
-export function FieldDemandGallery({ images, client, teamId, eventId, userId, label = '需求图' }:
-  FieldTaskLocationScope & { images: readonly FieldDemandImage[]; label?: string }) {
-  const [resolved, setResolved] = useState<FieldDemandImage[]>();
-  const [error, setError] = useState('');
+export function FieldDemandGallery({ images, client, teamId, eventId, userId, label = '图片', empty }:
+  FieldTaskLocationScope & { images: readonly FieldDemandImage[]; label?: string; empty?: string }) {
+  const [result, setResult] = useState<{ key: string; images?: FieldDemandImage[]; error?: string }>();
   const imageKey = JSON.stringify(images);
+  const scopeKey = JSON.stringify([teamId, eventId, userId, imageKey]);
+  const currentResult = result?.key === scopeKey ? result : undefined;
+  const external = images.filter(image => !image.path);
+  const resolved = currentResult?.images ?? (external.length ? external : undefined);
+  const error = currentResult?.error;
   useEffect(() => {
     const request = new AbortController();
     const current = JSON.parse(imageKey) as FieldDemandImage[];
-    const external = current.filter(image => !image.path);
-    setResolved(external.length ? external : undefined);
-    setError('');
-    void signDemandImages({ client, teamId, eventId, userId }, current, request.signal).then(result => {
-      if (!request.signal.aborted) setResolved(result);
-    }).catch(cause => { if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '图片暂时无法打开。'); });
+    if (!current.some(image => image.path)) return;
+    void signDemandImages({ client, teamId, eventId, userId }, current, request.signal).then(images => {
+      if (!request.signal.aborted) setResult({ key: scopeKey, images });
+    }).catch(cause => {
+      if (!request.signal.aborted) setResult({ key: scopeKey, error: cause instanceof Error ? cause.message : '图片暂时无法打开。' });
+    });
     return () => request.abort();
-  }, [imageKey, client, teamId, eventId, userId]);
-  if (!images.length) return <p className="field-shared-empty">这项任务还没有{label}。</p>;
+  }, [scopeKey, imageKey, client, teamId, eventId, userId]);
+  if (!images.length) return <p className="field-shared-empty">{empty ?? `这项任务还没有${label}。`}</p>;
   return <>
     {error && <p role="alert" className="field-error">{error}</p>}
     {!resolved && !error && <p role="status">正在读取{label}…</p>}
@@ -55,7 +59,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   const [day, setDay] = useState(sourceDay ?? '');
   const [code, setCode] = useState(boothCode ?? '');
   const [pictures, setPictures] = useState<ImageSelection[]>(() => (images ?? []).map((image, index) => ({
-    value: image.path ?? image.url, label: image.alt || `需求图 ${index + 1}`,
+    value: image.path ?? image.url, label: image.alt || `商品图 ${index + 1}`,
   })));
   const [picturesChanged, setPicturesChanged] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -74,7 +78,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   function choose(files: FileList | null) {
     if (!files?.length) return;
     try {
-      if (pictures.length + files.length > 10) throw new Error('每项任务最多保留 10 张需求图。');
+      if (pictures.length + files.length > 10) throw new Error('每项商品最多保留 10 张商品图。');
       const additions = [...files].map(file => ({ file, value: demandImagePath(scope, initialItems[0].taskId, file, operationId()), label: file.name }));
       setPictures(previous => [...previous, ...additions]);
       setPicturesChanged(true);
@@ -90,7 +94,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
       if (!lockLocation && day !== (sourceDay ?? '')) command.targetDay = day || null;
       if (!lockLocation && boothCode !== undefined && code.trim() !== boothCode) command.boothCode = code.trim();
       if (picturesChanged) {
-        command.requestImages = pictures.map(image => image.value);
+        command.productImages = pictures.map(image => image.value);
         if (!('targetDay' in command) && !('boothCode' in command)) command.type = 'images';
       }
     }
@@ -135,9 +139,9 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
       {dates.map((date, index) => <option key={date} value={date} disabled={date !== sourceDay && lockedDates?.includes(date)}>
         第 {index + 1} 天 · {date}{date !== sourceDay && lockedDates?.includes(date) ? ' · 已结算' : ''}</option>)}
     </select></label>}
-    {images && <section className="field-task-location-pictures" aria-label="需求图">
-      <strong>需求图</strong>
-      <FieldDemandGallery {...scope} images={images} />
+    {images && <section className="field-task-location-pictures" aria-label="商品图">
+      <strong>商品图</strong>
+      <FieldDemandGallery {...scope} images={images} label="商品图" />
       {pictures.length > 0 && <ul>{pictures.map((picture, index) => <li key={picture.value + index}>
         <span>{picture.label}</span><button type="button" className="field-icon-button" aria-label={`移除 ${picture.label}`}
           disabled={busy || removing || stale} onClick={() => {
@@ -145,7 +149,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
             setPicturesChanged(true);
           }}><Trash2 size={16} /></button>
       </li>)}</ul>}
-      <label className="secondary field-task-location-file"><ImagePlus size={16} />上传需求图
+      <label className="secondary field-task-location-file"><ImagePlus size={16} />上传商品图
         <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={busy || removing || stale}
           onChange={event => { choose(event.target.files); event.target.value = ''; }} />
       </label>

@@ -23,7 +23,7 @@ const commandLabels: Record<string, string> = {
   field_record: '记录购买结果',
   field_mark: '更新购买标记',
   field_task_relocate: '调整任务位置',
-  field_task_images: '更新需求图',
+  field_task_images: '更新任务图片',
   field_task_remove: '删除摊位任务',
   field_comment_add: '发表评论',
   field_comment_edit: '编辑评论',
@@ -52,7 +52,7 @@ function taskDetails(task: TaskActivitySubject) {
     task.markCleared && '清除购买标记',
     task.quantity !== undefined && `数量 ${task.quantity}`,
     task.assigneeCount !== undefined && (task.assigneeCount ? `已指派 ${task.assigneeCount} 人` : '清除指派'),
-    task.imageCount !== undefined && `${task.imageCount} 张需求图`,
+    task.imageCount !== undefined && `${task.imageCount} 张图片`,
   ].filter(Boolean).join(' · ');
 }
 

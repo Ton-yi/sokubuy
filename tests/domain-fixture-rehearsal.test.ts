@@ -33,10 +33,14 @@ test('the bundled V2 fixture preserves location, customer notes, budgets and att
   assert.equal(firstDetails.boothCustomerNote, thirdDetails.boothCustomerNote);
   assert.notEqual(firstDetails.boothCustomerNote, secondDetails.boothCustomerNote);
   assert.notEqual(firstDetails.boothCustomerNote, second.requestsById.get('SR-TEST-011')?.boothCustomerNote);
-  assert.equal(firstDetails.images.length, 2);
+  const firstCatalog = first.boothsByCode.get('A-07a')!.catalogImages;
+  const secondCatalog = second.boothsByCode.get('A-07a')!.catalogImages;
+  assert.equal(firstCatalog.length, 4);
+  assert.equal(secondCatalog.length, 2);
+  assert.equal(firstCatalog.filter(image => image.alt.includes('夜航图鉴')).length, 2);
   assert.match(first.boothsByCode.get('A-07a')?.url ?? '', /^https:\/\//);
   const urls = new Set(trial.halls.flatMap(hall =>
-    [...hall.requestsById.values(), ...hall.boothsByCode.values()].flatMap(row => row.images.map(image => image.url)),
+    [...hall.boothsByCode.values()].flatMap(row => row.catalogImages.map(image => image.url)),
   ));
   assert.equal(urls.size, 11);
   for (const url of urls) assert.equal(existsSync(new URL(url.slice(1), publicDirectory)), true, url);

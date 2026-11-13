@@ -15,21 +15,22 @@ export type BoothManagementItem = {
   maxUnitPriceMinor?: number | null;
   priority?: DemandPriority;
   note?: string | null;
-  images?: (string | File)[];
+  productImages?: (string | File)[];
 };
 
 export type BoothManagementDraft = {
   boothId: string;
   expectedEventRevision: string;
   boothName?: string | null;
-  boothNote?: { text: string; images: (string | File)[] };
+  boothNote?: { text: string };
+  catalogImages?: (string | File)[];
   items?: BoothManagementItem[];
 };
 
 type Upload = { path: string; file: File };
-type BoothCommand = Omit<BoothManagementDraft, 'boothNote' | 'items'> & {
-  boothNote?: { text: string; images: string[] };
-  items?: (Omit<BoothManagementItem, 'images'> & { images?: string[] })[];
+type BoothCommand = Omit<BoothManagementDraft, 'catalogImages' | 'items'> & {
+  catalogImages?: string[];
+  items?: (Omit<BoothManagementItem, 'productImages'> & { productImages?: string[] })[];
 };
 type Attempt = { id: string; signature: string; uploads: Upload[]; command: BoothCommand };
 
@@ -61,11 +62,11 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
         return stagedPath;
       });
     }
-    const { boothNote, items, ...booth } = draft;
+    const { catalogImages, items, ...booth } = draft;
     const command: BoothCommand = { ...booth };
-    if (boothNote) command.boothNote = { text: boothNote.text, images: imagePaths(boothNote.images) };
-    if (items?.length) command.items = items.map(({ images, ...item }) =>
-      images ? { ...item, images: imagePaths(images, item.taskId) } : item);
+    if (catalogImages) command.catalogImages = imagePaths(catalogImages);
+    if (items?.length) command.items = items.map(({ productImages, ...item }) =>
+      productImages ? { ...item, productImages: imagePaths(productImages, item.taskId) } : item);
     return { id: operationId(), signature, uploads, command };
   }
 

@@ -1039,7 +1039,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
             preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
             appliedMapId={lastApplied?.eventId === selectedEvent.id ? lastApplied.mapId : undefined}
             applicationRevision={lastApplied?.eventId === selectedEvent.id ? lastApplied.revision : undefined} disabled={busy} onEventField={onEventField} />}
-          {!managementOnly && <CloudDemandImport key={`demand:${selectedEvent.id}`} client={client}
+          {!managementOnly && <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
             teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
             canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
             onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}

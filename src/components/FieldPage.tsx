@@ -376,9 +376,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
         {sharedRequests.status !== 'loading' && <button type="button" className="text-button" onClick={sharedRequests.onRefresh}>刷新共享需求</button>}
         <p className="field-shared-boundary">下面的购买记录仅保存在此设备。</p>
       </section>}
-      {boothMeta && (boothMeta.images.length > 0 || boothMeta.url) && <details className="field-fixture-booth">
-        <summary>摊位资料</summary>
-        <FixtureImages images={boothMeta.images} label="摊位图片" />
+      {boothMeta && (boothMeta.catalogImages.length > 0 || boothMeta.url) && <details className="field-fixture-booth">
+        <summary>{boothMeta.catalogImages.length > 0 ? '品书图' : '摊位资料'}</summary>
+        <FixtureImages images={boothMeta.catalogImages} label="品书图" />
         {boothMeta.url && <a href={boothMeta.url} target="_blank" rel="noreferrer">摊位信息示例链接 ↗</a>}
       </details>}
       {selectedBooth?.requests.length ? <>
@@ -394,7 +394,6 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
           <h3>{request.itemName}</h3>
           {request.note && <p className="field-request-note">{request.note}</p>}
           {requestMeta?.boothCustomerNote && <p className="field-fixture-note"><strong>客户在此摊位的备注</strong>{requestMeta.boothCustomerNote}</p>}
-          {requestMeta && <FixtureImages images={requestMeta.images} label="购买需求图片" />}
           <div className="field-original"><span>需求数量 <strong>{request.quantityRequested}</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>
           {frozen && <p className="field-notice">此演练已结算冻结，现场记录只供查看。</p>}
           <form onSubmit={save}>

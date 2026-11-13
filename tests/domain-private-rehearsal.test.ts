@@ -69,7 +69,7 @@ test('private rehearsal identity ignores JSON formatting but isolates changed pa
   }
 });
 
-test('all four private images stay in blob metadata and retain their stable request association', async t => {
+test('all four private images remain in memory and appear in the correct booth catalog', async t => {
   const created = new Map<string, Blob>();
   const revoked: string[] = [];
   const network = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Private rehearsal must not fetch'); });
@@ -86,12 +86,12 @@ test('all four private images stay in blob metadata and retain their stable requ
     for (let number = 1; number <= 4; number++) {
       const id = `order-${number}/line-1`;
       const hall = loaded.fixture.halls.find(row => row.requestsById.has(id))!;
-      const detail = hall.requestsById.get(id)!;
-      assert.equal(detail.images.length, 1);
-      const blob = created.get(detail.images[0].url)!;
+      const request = hall.initial.requests.find(row => row.id === id)!;
+      const catalog = hall.boothsByCode.get(request.boothCode)!.catalogImages;
+      assert.equal(catalog.length, 2);
+      const blob = created.get(catalog[(number - 1) % 2].url)!;
       assert.equal(blob.type, 'image/png');
       assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), pngBytes(number));
-      const request = hall.initial.requests.find(row => row.id === id)!;
       assert.equal(request.quantityRequested, [1, 2, 1, 3][number - 1]);
       assert.equal(request.maxUnitPriceJpy, number === 3 ? null : 500);
       const storedState = JSON.stringify(hall.initial);

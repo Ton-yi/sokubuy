@@ -9,7 +9,7 @@ export type FieldTaskLocationCommand = {
   items: LocationTask[];
   targetDay?: string | null;
   boothCode?: string;
-  requestImages?: string[];
+  productImages?: string[];
 };
 
 const bucket = 'stallrun-demand-images';
@@ -31,7 +31,7 @@ export async function uploadDemandImage(scope: FieldTaskLocationScope, path: str
     .upload(path, file, { contentType: file.type, upsert: false });
   await mapRequestBearer(scope.client, scope.userId, signal);
   if (error && error.statusCode !== '409' && error.status !== 409) {
-    throw new Error('需求图上传未确认。可重试同一次操作。');
+    throw new Error('图片上传未确认。可重试同一次操作。');
   }
 }
 
@@ -41,7 +41,7 @@ export async function signDemandImages(scope: FieldTaskLocationScope, images: re
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
   const { data, error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer).createSignedUrls(paths, 120);
   await mapRequestBearer(scope.client, scope.userId, signal);
-  if (error) throw new Error('暂时无法读取已上传的需求图。');
+  if (error) throw new Error('暂时无法读取已上传的图片。');
   const urls = new Map((data ?? []).flatMap(item => item.path && item.signedUrl && !item.error ? [[item.path, item.signedUrl]] : []));
   return images.flatMap(image => {
     const url = image.path ? urls.get(image.path) : image.url;

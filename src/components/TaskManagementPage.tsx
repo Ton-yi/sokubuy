@@ -3,6 +3,7 @@ import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardChec
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
+import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
@@ -521,7 +522,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={() => setEditor('task')}
-      renderImages={images => <FieldDemandGallery {...scope} images={images} label="备注图片" />} />;
+      renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
   } else if (editor === 'booth' && data) {
     const row = editingBoothTasks[0]?.row;
     const mapped = !!row && row.boothIsMapped !== false;
@@ -543,6 +544,9 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     </>;
   } else if (current) {
     const { row, state } = current;
+    const catalogImages = taskCatalogImages(row);
+    const productImages = taskProductImages(row);
+    const boothPhoto = taskBoothPhoto(row);
     detail = <>
       <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks} />
       <button type="button" className="text-button task-management-reconciliation-link"
@@ -559,19 +563,26 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
         </div>
         {row.note && <p className="task-management-task-note">{row.note}</p>}
         {row.boothCustomerNote && <p className="task-management-task-note">{row.boothCustomerNote}</p>}
-        {row.boothTaskNote && (row.boothTaskNote.text || row.boothTaskNote.images.length > 0) && <section className="task-management-booth-note" aria-label="摊位备注">
+        {row.boothTaskNote?.text && <section className="task-management-booth-note" aria-label="摊位备注">
           <h3>摊位备注</h3>
-          {row.boothTaskNote.text && <p className="task-management-task-note">{row.boothTaskNote.text}</p>}
-          {row.boothTaskNote.images.length > 0 && <FieldDemandGallery {...scope} images={row.boothTaskNote.images} label="备注图片" />}
+          <p className="task-management-task-note">{row.boothTaskNote.text}</p>
+        </section>}
+        {catalogImages.length > 0 && <section className="task-management-booth-note" aria-label="品书图">
+          <h3>品书图</h3>
+          <FieldDemandGallery {...scope} images={catalogImages} label="品书图" />
+        </section>}
+        {boothPhoto && <section className="task-management-booth-note" aria-label="摊位图">
+          <h3>摊位图</h3>
+          <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
         </section>}
         {canWrite && showLocation ? <FieldTaskLocationEditor {...scope} key={row.taskId}
-          items={[state]} sourceDay={row.eventDay ?? null} dates={days} boothCode={row.boothCode} images={row.requestImage}
+          items={[state]} sourceDay={row.eventDay ?? null} dates={days} boothCode={row.boothCode} images={productImages}
           lockLocation={state.settlementFrozen || state.settlementLocationLocked} lockedDates={lockedDates} saveDisabled={!writable}
           onSaved={() => { setShowLocation(false); void saved('任务资料已保存。'); }}
           onCancel={() => setShowLocation(false)} />
           : <div className="task-management-location-summary">
-            <FieldDemandGallery {...scope} images={row.requestImage} />
-            {writable && <button type="button" className="secondary" onClick={() => setShowLocation(true)}>编辑活动日、摊位和需求图</button>}
+            <FieldDemandGallery {...scope} images={productImages} label="商品图" />
+            {writable && <button type="button" className="secondary" onClick={() => setShowLocation(true)}>编辑活动日、摊位和商品图</button>}
           </div>}
         <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay, state.assigneeIds])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}

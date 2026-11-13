@@ -11,6 +11,7 @@ import {
   FIELD_REMINDER_MINUTES,
   FIELD_SHORTCUT_ACTIONS,
   FIELD_TAB_LABELS,
+  FIELD_THUMBNAILS,
   requiredFieldTab,
   type FieldAction,
   type FieldGesture,
@@ -25,8 +26,8 @@ import './field-preferences.css';
 const gestureNames = { single: '单击', double: '双击', hold: '长按' } as const;
 const gestures: FieldGesture[] = ['single', 'double', 'hold'];
 const sideLabels = { left: '左侧', right: '右侧' } as const;
-const imageActionLabels = { view: '查看当前图片', switch: '切换品书图与需求图', select: FIELD_ACTION_LABELS.select } as const;
-const thumbnailLabels = { booth: '摊位图', catalog: '品书图', none: '隐藏缩略图' } as const;
+const imageActionLabels = { view: '查看缩略图', switch: '切换品书图与摊位图', select: FIELD_ACTION_LABELS.select } as const;
+const thumbnailLabels = { map: '地图定位', booth: '摊位图', catalog: '品书图', none: '隐藏缩略图' } as const;
 const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
 const wheelItemHeight = 36;
@@ -178,7 +179,7 @@ function TaskSettings({ value, onChange, deferralEnabled }: {
 
   return <>
     <PreferenceGroup label="缩略图与勾选框">
-      <Select label="缩略图" value={value.thumbnail} choices={['booth', 'catalog', 'none']} labels={thumbnailLabels} onChange={thumbnail => update({ thumbnail })} />
+      <Select label="缩略图" value={value.thumbnail} choices={FIELD_THUMBNAILS} labels={thumbnailLabels} onChange={thumbnail => update({ thumbnail })} />
       <Select label="缩略图位置" value={value.imageSide} choices={['left', 'right']} labels={sideLabels} onChange={imageSide => update({ imageSide })} />
       <Select label="勾选框位置" value={value.checkSide} choices={['left', 'right']} labels={sideLabels} onChange={checkSide => update({ checkSide })} />
       <Select label="单击图片" value={value.image.single} choices={FIELD_IMAGE_ACTIONS} labels={imageActionLabels} onChange={single => update({ image: { ...value.image, single } })} />

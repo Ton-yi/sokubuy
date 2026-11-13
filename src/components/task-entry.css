@@ -264,6 +264,12 @@
   gap: 5px;
 }
 
+.task-entry-catalog-images {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+
 .task-entry-note-input textarea {
   display: block;
   width: 100%;

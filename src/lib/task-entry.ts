@@ -1,4 +1,4 @@
-import type { BoothTaskNote, DemandPriority } from './cloud-demand.ts';
+import type { BoothTaskNote, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { demandImagePath, uploadDemandImage } from './field-task-location.ts';
 import { operationId } from './id.ts';
@@ -13,6 +13,7 @@ export type TaskEntryJoinedBooth = {
   hasTasks: boolean;
   boothName?: string | null;
   note?: BoothTaskNote;
+  catalogImages?: FieldDemandImage[];
 };
 
 export type TaskEntryBooth = {
@@ -26,6 +27,7 @@ export type TaskEntryBooth = {
   joinedBooth?: TaskEntryJoinedBooth;
   boothName?: string | null;
   note?: BoothTaskNote;
+  catalogImages?: FieldDemandImage[];
 };
 
 export type TaskEntryHall = {
@@ -52,25 +54,26 @@ export type TaskEntryDraft = {
   expectedBoothName?: string | null;
   customerName: string;
   priority: DemandPriority;
-  boothNote?: { text: string; images: File[]; version: string | null };
+  boothNote?: { text: string; version: string | null };
+  catalogImages?: File[];
   items: {
     name: string;
     referenceUnitPriceMinor: number | null;
     quantity: number;
     maxUnitPriceMinor: number | null;
-    images: File[];
+    productImages: File[];
   }[];
 };
 
 type Upload = { file: File; path: string };
-type TaskEntryItem = Omit<TaskEntryDraft['items'][number], 'images'> & { taskId: string; images: string[] };
-type TaskEntryNote = Omit<NonNullable<TaskEntryDraft['boothNote']>, 'images'> & { images: string[] };
+type TaskEntryItem = Omit<TaskEntryDraft['items'][number], 'productImages'> & { taskId: string; images: string[] };
+type TaskEntryNote = NonNullable<TaskEntryDraft['boothNote']> & { images: string[] };
 
 type EntryAttempt = {
   id: string;
   signature: string;
   uploads: Upload[];
-  command: Omit<TaskEntryDraft, 'items' | 'boothNote'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+  command: Omit<TaskEntryDraft, 'items' | 'boothNote' | 'catalogImages'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
 };
 
 export class TaskEntryConflictError extends Error {}
@@ -101,10 +104,10 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: TaskEntryDraft): EntryAttempt {
-    const { items: draftItems, boothNote, expectedBoothName, ...entry } = draft;
+    const { items: draftItems, boothNote, catalogImages, expectedBoothName, ...entry } = draft;
     // A refreshed catalog may show the new name before the save receipt arrives.
     // Replay that write with its original expected name and operation ID.
-    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote },
+    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages },
       (_key, value: unknown) => value instanceof File ? imageId(value) : value);
     if (attempt?.signature === signature) return attempt;
 
@@ -117,12 +120,12 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
         return path;
       });
     }
-    const items = draftItems.map(({ images, ...item }) => {
+    const items = draftItems.map(({ productImages, ...item }) => {
       const taskId = operationId();
-      return { ...item, taskId, images: imagePaths(images, taskId) };
+      return { ...item, taskId, images: imagePaths(productImages, taskId) };
     });
     const command: EntryAttempt['command'] = { ...entry, expectedBoothName, items };
-    if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(boothNote.images, 'note') };
+    if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(catalogImages ?? [], 'note') };
     return { id: operationId(), signature, uploads, command };
   }
 

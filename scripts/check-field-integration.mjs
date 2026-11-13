@@ -330,10 +330,23 @@ try {
   await db.exec(taskBoothEdit);
   await verify('verify-task-booth-edit.sql');
 
+  stage = 'task image roles';
+  const taskImageRoles = await read('database/task-image-roles.sql');
+  const taskImageMigrations = names.filter(name => name.endsWith('_stallrun_task_image_roles.sql'));
+  assert.equal(taskImageMigrations.length, 1, 'Expected one task image roles migration.');
+  assert.equal(await read('supabase/migrations/' + taskImageMigrations[0]), taskImageRoles);
+  await db.exec(taskImageRoles);
+  const taskImageSourceProtection = await read('database/task-image-source-protection.sql');
+  const taskImageSourceMigrations = names.filter(name => name.endsWith('_stallrun_task_image_source_protection.sql'));
+  assert.equal(taskImageSourceMigrations.length, 1, 'Expected one task image source protection migration.');
+  assert.equal(await read('supabase/migrations/' + taskImageSourceMigrations[0]), taskImageSourceProtection);
+  await db.exec(taskImageSourceProtection);
+  await verify('verify-task-image-roles.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
-    'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits']) {
+    'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }
