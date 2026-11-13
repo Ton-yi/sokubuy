@@ -35,6 +35,41 @@
   justify-content: space-between;
 }
 
+.task-management-group-actions,
+.task-management-booth-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-management-group-actions {
+  flex: none;
+}
+
+.task-management-booth-heading {
+  min-width: 0;
+}
+
+.task-management-booth-heading > strong,
+.task-management-joined-tag {
+  flex: none;
+}
+
+.task-management-booth-heading .task-management-circle-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.task-management-joined-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--management-mint);
+  color: var(--management-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .task-management-group-label,
 .task-management-group-toggle {
   min-width: 0;
@@ -43,13 +78,13 @@
   overflow-wrap: anywhere;
 }
 
-.task-management-group-prefixes,
-.task-management-group-meta,
 .task-management-circle-name {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+.task-management-group-prefixes,
+.task-management-group-meta,
 .task-management-group-priority {
   color: var(--field-muted);
   font-size: 11px;
@@ -72,7 +107,8 @@
 }
 
 .task-management-group-toggle:hover,
-.task-management-group-add:hover {
+.task-management-group-add:hover,
+.task-management-group-add[aria-pressed='true'] {
   background: #e6f0e3;
 }
 

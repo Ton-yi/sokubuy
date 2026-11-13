@@ -138,7 +138,7 @@
 
 .task-management-filters {
   display: grid;
-  grid-template-columns: minmax(200px, 1.65fr) repeat(4, minmax(112px, 1fr));
+  grid-template-columns: minmax(185px, 1.65fr) repeat(5, minmax(100px, 1fr));
   align-items: end;
   gap: 10px;
 }
@@ -225,6 +225,12 @@
   grid-template-columns: minmax(0, 1fr) minmax(320px, 0.49fr);
   align-items: start;
   gap: 15px;
+}
+
+@media (min-width: 1101px) {
+  .task-management-grid[data-booth-editor] {
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 0.72fr);
+  }
 }
 
 .task-management-surface {

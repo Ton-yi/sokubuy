@@ -15,6 +15,7 @@ const time = new Intl.DateTimeFormat('zh-CN', {
 const commandLabels: Record<string, string> = {
   commit_demand_import: '导入任务',
   task_entry_add: '添加任务',
+  task_booth_edit: '编辑摊位资料与需求',
   field_add: '追加临时订单',
   field_claim: '旧版领取记录',
   field_handoff: '旧版交接记录',

@@ -60,12 +60,20 @@
   position: relative;
   display: grid;
   gap: 5px;
+  min-width: 0;
 }
 
 .task-entry-combo-heading {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.task-entry-combo-heading > label,
+.task-entry-joined-tag {
+  flex: none;
+  white-space: nowrap;
 }
 
 .task-entry-joined-tag {
@@ -83,28 +91,14 @@
 }
 
 .task-entry-booth-name {
-  display: grid;
-  gap: 5px;
-  color: var(--field-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.task-entry-booth-name p {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-}
-
-.task-entry-booth-name p span {
-  flex-shrink: 0;
-}
-
-.task-entry-booth-name strong {
+  min-width: 0;
+  overflow: hidden;
   color: var(--management-accent);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: pre;
+  text-overflow: ellipsis;
 }
 
 .task-entry-booth-name-confirm {
@@ -112,6 +106,27 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 12px;
+  color: var(--field-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.task-entry-booth-name-confirm p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.task-entry-booth-name-confirm p span {
+  flex-shrink: 0;
+}
+
+.task-entry-booth-name-confirm strong {
+  color: var(--management-accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .task-entry-booth-name-confirm button {

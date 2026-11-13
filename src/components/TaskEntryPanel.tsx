@@ -352,6 +352,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
 
   const addNoteImages = (files: File[]) => addImages(files, note?.images ?? [], images => updateNote({ images }), boothNote?.images.length ?? 0);
   const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameTooLong || !!nameChangeUnconfirmed || !hall?.booths.length;
+  const displayedBoothName = booth && !boothWarning ? boothName ?? existingBoothName : undefined;
 
   return <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
     <header className="task-entry-heading">
@@ -380,8 +381,11 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       </div>
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
       <EntryCombobox label="摊位" value={boothQuery} maxLength={81 + 2 * maxBoothName} placeholder="例如 F-08 青空工房" disabled={busy || !hall || locked}
-        labelEnd={joinedMatch && !boothWarning && <span className="task-entry-joined-tag"
-          title={`${joinedMatch.left.code} ＋ ${joinedMatch.right.code}`}>合摊</span>}
+        labelEnd={<>
+          {displayedBoothName && <span className="task-entry-booth-name" title={displayedBoothName}>{displayedBoothName}</span>}
+          {joinedMatch && !boothWarning && <span className="task-entry-joined-tag"
+            title={`${joinedMatch.left.code} ＋ ${joinedMatch.right.code}`}>合摊</span>}
+        </>}
         hideOptions={joinedRequested || (!!booth && !!boothInput.suffix)}
         message={boothWarning ?? (nameTooLong ? `社团名最多 ${maxBoothName} 个字符。` : undefined)}
         suggestions={suggestions.map(option => ({ key: option.id, label: option.code }))} emptyText="没有匹配的摊位"
@@ -393,12 +397,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         }}
         onChoose={option => { setChosenBooth({ id: option.key, partnerId: undefined }); setBoothQuery(option.label + boothInput.suffix); setError(''); }}
         onConfirm={confirmBooth} />
-      {booth && !boothWarning && (boothName ?? existingBoothName) && <div className="task-entry-booth-name">
-        <p><span>{nameChangeUnconfirmed ? '新社团名' : '社团名'}</span><strong>{boothName ?? existingBoothName}</strong></p>
-        {nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
-          <p><span>现有名称</span><strong>{existingBoothName}</strong></p>
-          <button type="button" className="secondary" onClick={() => { setConfirmedNameChange(nameChangeKey); setError(''); }}>确认随任务更新</button>
-        </div>}
+      {displayedBoothName && nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
+        <p><span>现有社团名</span><strong>{existingBoothName}</strong></p>
+        <button type="button" className="secondary" onClick={() => { setConfirmedNameChange(nameChangeKey); setError(''); }}>确认随任务更新</button>
       </div>}
       <EntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
         suggestions={customers.map(name => ({ key: name, label: name }))}

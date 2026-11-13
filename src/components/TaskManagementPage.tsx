@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck, Plus, RotateCw, Search } from 'lucide-react';
+import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { executeFieldOperation, FieldReadAccessError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -18,6 +19,7 @@ import {
   taskManagementReviewKey, writeTaskManagementReview, type TaskManagementReview,
 } from '../lib/task-management-review.ts';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
+import BoothManagementEditor from './BoothManagementEditor.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
@@ -31,7 +33,7 @@ const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 type Props = TaskManagementScope & { eventName: string; onBack?: () => void };
 type DetailTab = 'edit' | 'comments' | 'history';
 type ReviewFilter = 'all' | 'pending' | 'confirmed';
-type Editor = 'task' | 'batch' | 'add';
+type Editor = 'task' | 'batch' | 'add' | 'booth';
 type EntryContext = { key: number; day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
 type Rosters = Map<string | null, EventMember[] | null>;
 const noDay = 'undated';
@@ -192,11 +194,13 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [hall, setHall] = useState('');
   const [status, setStatus] = useState<PurchaseFilter>('all');
   const [member, setMember] = useState('');
+  const [customer, setCustomer] = useState('');
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [activeId, setActiveId] = useState<string>();
   const [detailTab, setDetailTab] = useState<DetailTab>('edit');
   const [editor, setEditor] = useState<Editor>('task');
+  const [editingBooth, setEditingBooth] = useState<string>();
   const [entryContext, setEntryContext] = useState<EntryContext>({ key: 0 });
   const [showLocation, setShowLocation] = useState(true);
   const [notice, setNotice] = useState('');
@@ -206,6 +210,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const detailRef = useRef<HTMLElement>(null);
   const entryOpen = useRef(false);
   const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
+  const boothWriter = useMemo(() => createBoothManagementWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
 
   const reader = useMemo(() => createFieldRefresh(async signal => {
     try {
@@ -288,6 +293,9 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   }, [reviewKey]);
 
   const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
+  const customerOptions = useMemo(() => [...new Set(tasks.map(({ row }) => row.customerName).filter(Boolean))].sort(nameSort.compare), [tasks]);
+  const editingBoothTasks = useMemo(() => editingBooth ? tasks.filter(({ row }) => taskBoothGroup(row) === editingBooth) : emptyTasks,
+    [editingBooth, tasks]);
   const taskDays = useMemo(() => [...new Set(tasks.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort(), [tasks]);
   const days = calendar ?? catalog?.days.filter((value): value is string => value !== null) ?? taskDays;
   const rosterKey = JSON.stringify([...taskDays, ...(tasks.some(({ row }) => !row.eventDay) ? [null] : [])]);
@@ -309,6 +317,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     if (day && day !== (row.eventDay ?? noDay)) return false;
     if (hall && hall !== taskHallFilter(row)) return false;
     if (member && (member === noAssignee ? assignees.length > 0 : !assignees.includes(member))) return false;
+    if (customer && row.customerName !== customer) return false;
     if (review && reviewFilter !== 'all' && (reviewFilter === 'confirmed') !== isTaskManagementConfirmed(review, state)) return false;
     return matchesFieldTask(row, state, terms, status, commentSearch.matches.get(row.taskId));
   });
@@ -321,7 +330,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const lockedDates = data?.snapshot.frozenDays;
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
   const visibleHalls = visibleTaskEntryHalls(catalog, day, hall);
-  const showEmptyHalls = !terms.length && !member && status === 'all' && (!review || reviewFilter === 'all');
+  const showEmptyHalls = !terms.length && !member && !customer && status === 'all' && (!review || reviewFilter === 'all');
   const anySelectedLocked = selectedTasks.some(({ state }) => state.settlementFrozen || state.settlementLocationLocked);
   const canMoveSelection = canWrite && selectedTasks.length <= 100 && !anySelectedLocked
     && days.some(date => !lockedDates?.includes(date) && selectedTasks.some(({ row }) => row.eventDay !== date));
@@ -362,6 +371,34 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     void catalogReader.refresh();
   }
 
+  function showDetail() {
+    window.requestAnimationFrame(() => {
+      detailRef.current?.scrollTo({ top: 0 });
+      if (window.matchMedia('(max-width: 850px)').matches) detailRef.current?.scrollIntoView({ block: 'start' });
+    });
+  }
+
+  function openBoothEditor({ row }: ManagedTask) {
+    setEditingBooth(taskBoothGroup(row));
+    setEditor('booth');
+    setNotice('');
+    showDetail();
+  }
+
+  async function saveBooth(draft: BoothManagementDraft, signal: AbortSignal) {
+    const row = editingBoothTasks[0]?.row;
+    if (!row || row.eventBoothId !== draft.boothId || row.boothIsMapped === false) throw new Error('此摊位的位置已变更。');
+    try {
+      await boothWriter(draft, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
+    } catch (cause) {
+      if (cause instanceof BoothManagementConflictError) await Promise.all([reader.refresh(), catalogReader.refresh()]);
+      throw cause;
+    }
+    if (signal.aborted) return;
+    await Promise.all([reader.refresh(), catalogReader.refresh()]);
+    if (!signal.aborted) setNotice('摊位资料已保存。');
+  }
+
   function openEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string) {
     const chosenHall = location ?? (hall && visibleHalls.length === 1 ? visibleHalls[0] : undefined);
     const chosenDay = chosenHall ? chosenHall.day : day ? day === noDay ? null : day : undefined;
@@ -369,10 +406,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     setEditor('add');
     setNotice('');
     void catalogReader.refresh();
-    window.requestAnimationFrame(() => {
-      detailRef.current?.scrollTo({ top: 0 });
-      if (window.matchMedia('(max-width: 850px)').matches) detailRef.current?.scrollIntoView({ block: 'start' });
-    });
+    showDetail();
   }
 
   async function saveEntry(draft: TaskEntryDraft, signal: AbortSignal) {
@@ -404,6 +438,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       setHall('');
       setStatus('all');
       setMember('');
+      setCustomer('');
       setReviewFilter('all');
     }
     if (window.matchMedia('(max-width: 850px)').matches) {
@@ -445,6 +480,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     setHall('');
     setStatus('all');
     setMember('');
+    setCustomer('');
     setReviewFilter('all');
   }
 
@@ -472,6 +508,11 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       <option value={noAssignee}>未指派</option>
       {memberOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
     </select></label>
+    <label>客户<select value={customer} onChange={event => setCustomer(event.target.value)}>
+      <option value="">全部客户</option>
+      {customer && !customerOptions.includes(customer) && <option value={customer}>{customer}</option>}
+      {customerOptions.map(name => <option key={name} value={name}>{name}</option>)}
+    </select></label>
   </div>;
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
@@ -481,6 +522,17 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={() => setEditor('task')}
       renderImages={images => <FieldDemandGallery {...scope} images={images} label="备注图片" />} />;
+  } else if (editor === 'booth' && data) {
+    const row = editingBoothTasks[0]?.row;
+    const mapped = !!row && row.boothIsMapped !== false;
+    const boothWritable = mapped && writable && !lockedDates?.includes(row.eventDay ?? null);
+    const location = row && catalog?.halls.find(item => item.mapId === row.eventMapId && item.canAdd !== false);
+    const booth = row && location?.booths.find(item => item.id === (row.joinedBoothIds?.[0] ?? row.eventBoothId));
+    detail = row ? <BoothManagementEditor key={editingBooth} scope={scope} tasks={editingBoothTasks}
+      revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onClose={() => setEditor('task')}
+      onOpenTask={openTask} onAddDemand={canAdd && boothWritable && location && booth
+        ? () => openEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined} />
+      : <p className="task-management-empty">此摊位没有可编辑的任务。</p>;
   } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
     detail = <><h2>批量改日</h2>
@@ -598,7 +650,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
         </div>
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={16} />{notice}</p>}
-      <div className="task-management-grid">
+      <div className="task-management-grid" data-booth-editor={editor === 'booth' || undefined}>
         <div className="task-management-surface task-management-table-wrap">
           {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
             <thead><tr>
@@ -611,6 +663,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
             <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={review ? 7 : 6}
               dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall} activeTaskId={current?.row.taskId}
               showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
+              onEditBooth={openBoothEditor} editingBoothId={editor === 'booth' ? editingBooth : undefined}
               onAddBooth={canAdd && editor !== 'add' ? openEntry : undefined}
               onAddHall={canAdd && editor !== 'add' ? openEntry : undefined} renderTask={task => {
               const { row, state } = task;

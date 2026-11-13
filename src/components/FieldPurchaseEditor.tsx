@@ -29,7 +29,8 @@ export function fieldMoney(amount: number | null | undefined) {
 }
 
 export function suggestedPurchasePrice(task: CloudDemandTask) {
-  return task.referenceUnitPriceMinor ?? (task.customerDemandId ? null : task.maxUnitPriceMinor);
+  if (task.referenceUnitPriceMinor !== undefined) return task.referenceUnitPriceMinor;
+  return task.customerDemandId ? null : task.maxUnitPriceMinor;
 }
 
 function usePurchaseInput(initial: () => PurchaseDraftInput, recovery?: PurchaseEditorRecovery) {

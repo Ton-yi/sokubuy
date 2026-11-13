@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight, Plus } from 'lucide-react';
+import { ChevronRight, Pencil, Plus } from 'lucide-react';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
-import { taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
+import { taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
 import './task-management-groups.css';
 
 type CustomerGroup = { id: string; name: string; tasks: ManagedTask[] };
@@ -40,6 +40,8 @@ type Props = {
   lockedDays?: readonly (string | null)[];
   onAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
   onAddHall?: (hall: TaskEntryHall) => void;
+  onEditBooth: (task: ManagedTask) => void;
+  editingBoothId?: string;
 };
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
@@ -133,7 +135,7 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
 }
 
 export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
-  showEmptyHalls = true, activeTaskId, lockedDays, onAddBooth, onAddHall }: Props) {
+  showEmptyHalls = true, activeTaskId, lockedDays, onAddBooth, onAddHall, onEditBooth, editingBoothId }: Props) {
   const { days, taskGroups } = useMemo(() => buildGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
     [tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -189,22 +191,31 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
           }).map(booth => {
             const boothExpanded = !collapsed.has(booth.id);
             const appliedBooth = booth.booth;
+            const representative = booth.customers.values().next().value?.tasks[0];
             return <Fragment key={booth.id}>
               <tr className="task-management-group task-management-group-booth"><td colSpan={colSpan}>
                 <div className="task-management-group-content">
                   <button type="button" className="task-management-group-toggle" aria-expanded={boothExpanded}
                     onClick={() => toggle(booth.id)}>
-                    <ChevronRight size={15} /><strong>{booth.code || '未匹配摊位'}</strong>
-                    {booth.boothName && <span className="task-management-circle-name">{booth.boothName}</span>}
+                    <ChevronRight size={15} /><span className="task-management-booth-heading">
+                      <strong>{booth.code || '未匹配摊位'}</strong>
+                      {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
+                      {booth.joined && <span className="task-management-joined-tag">合摊</span>}
+                    </span>
                     {booth.unmatched && booth.code && <span className="task-management-group-meta">未匹配地图</span>}
                     <span className="task-management-group-meta">{booth.customers.size} 笔需求 · {booth.count} 项商品</span>
                     {booth.recorded > 0 && <span className="task-management-group-meta">已记录 {booth.recorded}/{booth.count}</span>}
                   </button>
-                  {canAddAtHall && appliedBooth && onAddBooth && <button type="button" className="task-management-group-add"
-                    aria-label={`为 ${booth.code} 添加客户需求`}
-                    onClick={() => onAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
-                    <Plus size={14} />添加客户需求
-                  </button>}
+                  <div className="task-management-group-actions">
+                    {representative && <button type="button" className="task-management-group-add"
+                      aria-label={`编辑摊位 ${booth.code || '未匹配摊位'}`} aria-pressed={editingBoothId === taskBoothGroup(representative.row)}
+                      onClick={() => onEditBooth(representative)}><Pencil size={14} />编辑摊位</button>}
+                    {canAddAtHall && appliedBooth && onAddBooth && <button type="button" className="task-management-group-add"
+                      aria-label={`为 ${booth.code} 添加客户需求`}
+                      onClick={() => onAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
+                      <Plus size={14} />添加客户需求
+                    </button>}
+                  </div>
                 </div>
               </td></tr>
               {boothExpanded && [...booth.customers.values()].map(customer => {
