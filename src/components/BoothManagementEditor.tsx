@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { ChevronRight, ImagePlus, Plus, X } from 'lucide-react';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
-import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
-import { demandImagePath } from '../lib/field-task-location.ts';
+import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
+import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
-import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import ManagedProductFields, { managedProductChanges, managedProductLocked, managedProductValues, managementImageTypes,
+  managementImageValue, ManagementPicturePreviews, sameManagementPictures, useManagementPictures,
+  type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
 import './booth-management-editor.css';
 
 type Props = {
@@ -20,20 +22,12 @@ type Props = {
   onAddDemand?: () => void;
 };
 
-type Picture = string | File;
-type ItemValues = {
-  itemName: string;
-  quantity: string;
-  referencePrice: string;
-  maxPrice: string;
-  note: string;
-  productImages: Picture[];
-};
+type ItemValues = ManagedProductValues & { note: string };
 type CustomerValues = { customerName: string; priority: DemandPriority };
 type Values = {
   boothName: string;
   boothNote: string;
-  catalogImages: Picture[];
+  catalogImages: ManagementPicture[];
   customers: Record<string, CustomerValues>;
   items: Record<string, ItemValues>;
 };
@@ -41,15 +35,11 @@ type CustomerGroup = { id: string; tasks: ManagedTask[]; locked: boolean };
 type Snapshot = { signature: string; tasks: readonly ManagedTask[]; groups: CustomerGroup[]; values: Values };
 type Editing = { base: Snapshot; values: Values };
 
-const imageTypes = 'image/jpeg,image/png,image/webp,image/heic,image/heif';
-const imageValue = (image: FieldDemandImage) => image.path || image.url;
-const samePictures = (a: readonly Picture[], b: readonly Picture[]) => a.length === b.length && a.every((image, index) => image === b[index]);
 const groupId = ({ row }: ManagedTask) => row.customerDemandId || row.taskId;
-const demandLocked = ({ state }: ManagedTask) => !!(state.purchase || state.executionStatus === 'done' || state.settlementFrozen || state.settlementLocationLocked);
 
 function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   const first = tasks[0]?.row;
-  const catalogImages = first ? taskCatalogImages(first).map(imageValue) : [];
+  const catalogImages = first ? taskCatalogImages(first).map(managementImageValue) : [];
   const groups = new Map<string, CustomerGroup>();
   const customers: Values['customers'] = {};
   const items: Values['items'] = {};
@@ -63,19 +53,12 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
       customers[id] = { customerName: row.customerName, priority: row.priority };
     }
     group.tasks.push(task);
-    group.locked ||= demandLocked(task);
-    items[row.taskId] = {
-      itemName: row.itemName,
-      quantity: String(row.quantityRequested),
-      referencePrice: row.referenceUnitPriceMinor?.toString() ?? '',
-      maxPrice: row.maxUnitPriceMinor?.toString() ?? '',
-      note: row.note ?? '',
-      productImages: taskProductImages(row).map(imageValue),
-    };
+    group.locked ||= managedProductLocked(task);
+    items[row.taskId] = { ...managedProductValues(row), note: row.note ?? '' };
   }
   return {
     signature: JSON.stringify([first?.eventBoothId, first?.boothName, first?.boothTaskNote?.version, catalogImages,
-      tasks.map(({ row, state }) => [row.taskId, state.version, demandLocked({ row, state }), state.settlementFrozen]).sort()]),
+      tasks.map(({ row, state }) => [row.taskId, state.version, managedProductLocked({ row, state }), state.settlementFrozen]).sort()]),
     tasks,
     groups: [...groups.values()],
     values: {
@@ -88,13 +71,6 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   };
 }
 
-function price(value: string, label: string) {
-  if (!value.trim()) return null;
-  const parsed = fieldInteger(value);
-  if (parsed === null) throw new Error(`请输入有效的${label}。`);
-  return parsed;
-}
-
 function changes({ base, values }: Editing, revision: string): BoothManagementDraft | undefined {
   const before = base.values;
   const draft: BoothManagementDraft = { boothId: base.tasks[0].row.eventBoothId, expectedEventRevision: revision };
@@ -103,7 +79,7 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
     draft.boothName = values.boothName.trim() ? values.boothName : null;
   }
   if (values.boothNote !== before.boothNote) draft.boothNote = { text: values.boothNote };
-  if (!samePictures(values.catalogImages, before.catalogImages)) draft.catalogImages = values.catalogImages;
+  if (!sameManagementPictures(values.catalogImages, before.catalogImages)) draft.catalogImages = values.catalogImages;
   const items: BoothManagementItem[] = [];
   for (const { row, state } of base.tasks) {
     const item = values.items[row.taskId];
@@ -111,31 +87,13 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
     const customerKey = groupId({ row, state });
     const customer = values.customers[customerKey];
     const previousCustomer = before.customers[customerKey];
-    const patch: BoothManagementItem = { taskId: row.taskId, version: state.version };
+    const patch: BoothManagementItem = { taskId: row.taskId, version: state.version, ...managedProductChanges(row, original, item) };
     if (customer.customerName.trim() !== previousCustomer.customerName.trim()) {
       if (!customer.customerName.trim()) throw new Error('请输入客户名。');
       patch.customerName = customer.customerName.trim();
     }
     if (customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
-    if (item.itemName.trim() !== original.itemName.trim()) {
-      if (!item.itemName.trim()) throw new Error('请输入商品名称。');
-      patch.itemName = item.itemName.trim();
-    }
-    if (item.quantity !== original.quantity) {
-      const quantity = fieldInteger(item.quantity, 1_000_000);
-      if (quantity === null || quantity < 1) throw new Error('需求数量须为 1 到 100 万之间的整数。');
-      if (quantity !== row.quantityRequested) patch.quantityRequested = quantity;
-    }
-    if (item.referencePrice !== original.referencePrice) {
-      const value = price(item.referencePrice, '参考单价');
-      if (value !== row.referenceUnitPriceMinor) patch.referenceUnitPriceMinor = value;
-    }
-    if (item.maxPrice !== original.maxPrice) {
-      const value = price(item.maxPrice, '单价上限');
-      if (value !== row.maxUnitPriceMinor) patch.maxUnitPriceMinor = value;
-    }
     if (item.note !== original.note) patch.note = item.note.trim() ? item.note : null;
-    if (!samePictures(item.productImages, original.productImages)) patch.productImages = item.productImages;
     if (Object.keys(patch).length > 2) items.push(patch);
   }
   if (items.length) draft.items = items;
@@ -143,74 +101,27 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
   return draft.boothName !== undefined || draft.boothNote || draft.catalogImages || draft.items ? draft : undefined;
 }
 
-function PendingImage({ file }: { file: File }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    const path = URL.createObjectURL(file);
-    setUrl(path);
-    return () => URL.revokeObjectURL(path);
-  }, [file]);
-  return url ? <img src={url} alt="" /> : null;
-}
-
 function BoothPictures({ scope, original, value, label, disabled, countUploaded, onChange, children }: {
   scope: TaskManagementScope;
   original: readonly FieldDemandImage[];
-  value: Picture[];
+  value: ManagementPicture[];
   label: string;
   disabled: boolean;
-  countUploaded?: (value: Picture) => boolean;
-  onChange: (value: Picture[]) => void;
+  countUploaded?: (value: ManagementPicture) => boolean;
+  onChange: (value: ManagementPicture[]) => void;
   children?: ReactNode;
 }) {
-  const [error, setError] = useState('');
-  const retained = original.filter(image => value.includes(imageValue(image)));
-  function add(files: readonly File[]) {
-    if (disabled || !files.length) return;
-    try {
-      const count = countUploaded ? value.filter(countUploaded).length : value.length;
-      if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
-      files.forEach(file => demandImagePath(scope, 'validation', file, 'validation'));
-      onChange([...value, ...files]);
-      setError('');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '无法添加图片。');
-    }
-  }
-
-  return <div className="booth-edit-pictures" onPaste={event => {
-    if (disabled) return;
-    const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
-    if (!files.length) return;
-    event.preventDefault();
-    add(files);
-  }} onDragOver={event => {
-    if (!disabled && event.dataTransfer.types.includes('Files')) event.preventDefault();
-  }} onDrop={event => {
-    if (disabled || !event.dataTransfer.files.length) return;
-    event.preventDefault();
-    add(Array.from(event.dataTransfer.files));
-  }}>
+  const pictures = useManagementPictures({ scope, value, label, disabled, countUploaded, onChange });
+  return <div className="booth-edit-pictures" {...imageInputEvents(pictures.add, disabled)}>
     {children}
-    {retained.length > 0 && <FieldDemandGallery {...scope} images={retained} label={label} />}
-    {value.length > 0 && !disabled && <ul>{value.map((image, index) => {
-      const name = typeof image === 'string' ? `${label} ${index + 1}` : image.name || `${label} ${index + 1}`;
-      return <li key={`${name}-${index}`}>
-        {typeof image !== 'string' && <PendingImage file={image} />}
-        <span>{name}</span>
-        <button type="button" className="task-entry-icon" aria-label={`移除 ${name}`} onClick={() => {
-          onChange(value.filter((_, position) => position !== index));
-          setError('');
-        }}><Trash2 size={14} /></button>
-      </li>;
-    })}</ul>}
+    <ManagementPicturePreviews scope={scope} original={original} value={value} label={label} disabled={disabled} onRemove={pictures.remove} />
     {!disabled && <label className="secondary field-task-location-file"><ImagePlus size={15} />上传{label}
-      <input type="file" accept={imageTypes} multiple onChange={event => {
-        add(Array.from(event.target.files ?? []));
+      <input type="file" accept={managementImageTypes} multiple onChange={event => {
+        pictures.add(Array.from(event.target.files ?? []));
         event.target.value = '';
       }} />
     </label>}
-    {error && <p className="field-error" role="alert">{error}</p>}
+    {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
   </div>;
 }
 
@@ -224,7 +135,7 @@ function ItemEditor({ scope, task, item, writable, onChange, onOpenTask, navigat
   navigationDisabled: boolean;
 }) {
   const { row, state } = task;
-  const locked = demandLocked(task);
+  const locked = managedProductLocked(task);
   return <fieldset className="booth-edit-item" data-task-id={row.taskId}>
     <div className="booth-edit-item-header">
       <strong>{item.itemName || row.itemName}</strong>
@@ -233,22 +144,11 @@ function ItemEditor({ scope, task, item, writable, onChange, onOpenTask, navigat
       </button>
     </div>
     {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
-    <label>商品名称<input value={item.itemName} maxLength={300} disabled={!writable || locked}
-      onChange={event => onChange({ itemName: event.target.value })} /></label>
-    <div className="booth-edit-item-fields">
-      <label>需求数量<input inputMode="numeric" value={item.quantity} disabled={!writable || locked}
-        onChange={event => onChange({ quantity: event.target.value })} /></label>
-      <label>参考单价（日元）<input inputMode="numeric" value={item.referencePrice} disabled={!writable || locked}
-        onChange={event => onChange({ referencePrice: event.target.value })} /></label>
-      <label>单价上限（日元）<input inputMode="numeric" value={item.maxPrice} disabled={!writable || locked}
-        onChange={event => onChange({ maxPrice: event.target.value })} /></label>
-    </div>
+    <ManagedProductFields scope={scope} row={row} value={item} disabled={!writable || !!state.settlementFrozen} lockDemand={locked} onChange={onChange} />
     <details className="booth-edit-item-extra">
-      <summary>需求备注与商品图</summary>
+      <summary>需求备注</summary>
       <label>需求备注<textarea rows={2} maxLength={2000} value={item.note} disabled={!writable || state.settlementFrozen}
         onChange={event => onChange({ note: event.target.value })} /></label>
-      <BoothPictures scope={scope} original={taskProductImages(row)} value={item.productImages} label="商品图"
-        disabled={!writable || !!state.settlementFrozen} onChange={productImages => onChange({ productImages })} />
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </details>
   </fieldset>;

@@ -1,0 +1,72 @@
+.managed-product-fields,
+.management-picture-previews {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.managed-product-name-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.managed-product-pricing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 0.72fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 7px;
+}
+
+.managed-product-pricing > span {
+  align-self: end;
+  padding-bottom: 9px;
+  color: var(--field-muted);
+}
+
+.managed-product-fields label,
+.managed-product-fields input {
+  min-width: 0;
+}
+
+.management-picture-previews ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.management-picture-previews li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.management-picture-previews li span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.management-picture-previews li img {
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.management-picture-previews .live-field-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+}
+
+@media (max-width: 450px) {
+  .managed-product-pricing {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .managed-product-pricing > label:last-child {
+    grid-column: 1;
+  }
+}

@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react';
-import { ChevronDown, ImagePlus, Plus, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ImagePlus, Plus, X } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
-import { splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
-import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import { imageInputEvents } from '../lib/image-input-events.ts';
+import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import './task-entry.css';
 
 type Props = {
@@ -20,106 +21,11 @@ type Props = {
 type DraftImage = { id: number; file: File };
 type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[] };
 type BoothDraft = { text: string; original: string; catalogImages: DraftImage[]; version: string | null };
-type Suggestion = { key: string; label: string };
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 const maxImages = 10;
 const maxProducts = 50;
-const maxBoothName = 200;
 const blankProduct = (id: number): Product => ({ id, name: '', price: '', quantity: '1', cap: '', productImages: [] });
-
-function EntryCombobox({ label, labelEnd, message, hideOptions, value, onChange, onChoose, onConfirm,
-  suggestions, placeholder, emptyText, newValueHint, maxLength, disabled }: {
-  label: string;
-  labelEnd?: ReactNode;
-  message?: string;
-  hideOptions?: boolean;
-  value: string;
-  onChange: (value: string) => void;
-  onChoose: (option: Suggestion) => void;
-  onConfirm?: () => void;
-  suggestions: readonly Suggestion[];
-  placeholder: string;
-  emptyText: string;
-  newValueHint?: string;
-  maxLength: number;
-  disabled?: boolean;
-}) {
-  const id = useId();
-  const input = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
-  const choices = suggestions.slice(0, 80);
-  const focusedOption = choices[active];
-  const expanded = open && !disabled && !hideOptions;
-
-  function choose(option: Suggestion) {
-    onChoose(option);
-    setOpen(false);
-    setActive(-1);
-  }
-
-  useEffect(() => {
-    if (expanded && focusedOption) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' });
-  }, [expanded, focusedOption?.key, active, id]);
-
-  return <div className="task-entry-combo">
-    <div className="task-entry-combo-heading"><label htmlFor={`${id}-input`}>{label}</label>{labelEnd}</div>
-    <div className="task-entry-combo-input" data-options-hidden={hideOptions || undefined}>
-      <input ref={input} id={`${id}-input`} value={value} role="combobox" aria-autocomplete={hideOptions ? 'none' : 'list'} aria-expanded={expanded}
-        aria-controls={expanded ? `${id}-list` : undefined} aria-activedescendant={expanded && focusedOption ? `${id}-${active}` : undefined}
-        aria-invalid={message ? true : undefined} aria-describedby={message ? `${id}-message` : undefined}
-        autoComplete="off" placeholder={placeholder} maxLength={maxLength} disabled={disabled}
-        onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onChange={event => {
-          onChange(event.currentTarget.value);
-          setActive(-1);
-          setOpen(true);
-        }} onBlur={() => {
-          onConfirm?.();
-          setOpen(false);
-          setActive(-1);
-        }} onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (!hideOptions && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            event.preventDefault();
-            const down = event.key === 'ArrowDown';
-            setOpen(true);
-            if (choices.length) setActive(previous => !expanded || previous < 0 ? down ? 0 : choices.length - 1
-              : (previous + (down ? 1 : -1) + choices.length) % choices.length);
-          } else if (expanded && event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            setOpen(false);
-            setActive(-1);
-          } else if ((expanded || hideOptions) && event.key === 'Enter') {
-            event.preventDefault();
-            if (expanded && focusedOption) choose(focusedOption);
-            else {
-              onConfirm?.();
-              setOpen(false);
-            }
-          }
-        }} />
-      {!hideOptions && <button type="button" className="task-entry-combo-arrow" tabIndex={-1} aria-label={`显示${label}列表`} disabled={disabled}
-        onMouseDown={event => event.preventDefault()} onClick={() => {
-          if (expanded) setOpen(false);
-          else {
-            input.current?.focus();
-            setOpen(true);
-          }
-          setActive(-1);
-        }}><ChevronDown size={15} aria-hidden="true" /></button>}
-    </div>
-    {message && <p className="task-entry-booth-warning" id={`${id}-message`} role="status">{message}</p>}
-    {expanded && <div className="task-entry-options">
-      <ul id={`${id}-list`} role="listbox" aria-label={`${label}选项`}>
-        {choices.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active}
-          onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>{option.label}</li>)}
-      </ul>
-      {newValueHint ? <p role="status">{newValueHint}</p> : choices.length === 0 && <p role="status">{emptyText}</p>}
-    </div>}
-  </div>;
-}
 
 function ImagePicker({ label, onFiles }: { label: string; onFiles: (files: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
@@ -158,27 +64,6 @@ function DraftImages({ images, onRemove }: { images: DraftImage[]; onRemove: (id
   </ul>;
 }
 
-function imageEvents(onFiles: (files: File[]) => void) {
-  return {
-    onPaste(event: ClipboardEvent) {
-      const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
-      if (!files.length) return;
-      event.preventDefault();
-      onFiles(files);
-    },
-    onDragOver(event: DragEvent) {
-      if (!event.dataTransfer.types.includes('Files')) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-    },
-    onDrop(event: DragEvent) {
-      if (!event.dataTransfer.files.length) return;
-      event.preventDefault();
-      onFiles(Array.from(event.dataTransfer.files));
-    },
-  };
-}
-
 function amount(raw: string, label: string, min: number, max = Number.MAX_SAFE_INTEGER) {
   const text = raw.normalize('NFKC').trim();
   if (!text && !min) return null;
@@ -201,33 +86,17 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const [hallId, setHallId] = useState(firstHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
   const hall = halls.find(current => current.id === hallId);
   const firstBooth = firstHall?.booths.find(booth => booth.id === initialBoothId);
-  const [boothQuery, setBoothQuery] = useState(initialJoinedBoothCode ?? firstBooth?.code ?? '');
-  const [chosenBooth, setChosenBooth] = useState(() => firstBooth ? {
-    id: firstBooth.id,
-    partnerId: initialJoinedBoothCode ? firstBooth.joinedBooth?.boothIds[1] : undefined,
-  } : undefined);
-  const boothInput = splitTaskEntryBoothInput(boothQuery);
-  const { match, joined, joinedRequested, suggestions } = useMemo(() => taskEntryBoothCandidates(hall?.booths ?? [], boothInput.code), [hall?.booths, boothInput.code]);
-  const joinedMatch = joined && (!chosenBooth || (joined.left.id === chosenBooth.id
-    && (!chosenBooth.partnerId || joined.right.id === chosenBooth.partnerId))) ? joined : undefined;
-  const booth = joinedRequested ? joinedMatch?.left : chosenBooth ? hall?.booths.find(current => current.id === chosenBooth.id) : match;
-  const selectedBooth = joinedMatch ? joinedMatch.left.joinedBooth : booth;
+  const boothField = useTaskBoothInput(hall?.booths, {
+    code: initialJoinedBoothCode ?? firstBooth?.code,
+    boothId: firstBooth?.id,
+    partnerId: initialJoinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
+  });
+  const { booth, joined: joinedMatch, selected: selectedBooth, boothName, existingBoothName,
+    nameChangeUnconfirmed, error: boothWarning } = boothField;
   const boothNote = selectedBooth?.note;
   const catalogImages = selectedBooth?.catalogImages ?? boothNote?.images ?? [];
   const boothUploadCount = boothNote?.images?.length ?? 0;
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
-  const existingBoothName = (joinedMatch ? joinedMatch.left.joinedBooth?.boothName : booth?.boothName) ?? null;
-  const { boothName } = boothInput;
-  const nameTooLong = boothName !== undefined && [...boothName].length > maxBoothName;
-  const nameChangeKey = existingBoothName && boothName && boothName !== existingBoothName
-    ? JSON.stringify([boothNoteKey, existingBoothName, boothName]) : undefined;
-  const [confirmedNameChange, setConfirmedNameChange] = useState<string>();
-  const nameChangeUnconfirmed = nameChangeKey && nameChangeKey !== confirmedNameChange;
-  const occupiedHalves = joinedMatch ? [joinedMatch.left, joinedMatch.right].filter(half => half.hasIndependentTasks) : [];
-  const boothWarning = joinedRequested
-    ? !joinedMatch ? '同一个双格内需要有 a、b 两个半摊，请核对摊位号。'
-      : occupiedHalves.length ? `${occupiedHalves.map(half => half.code).join('、')} 已有独立任务，无法合摊。` : undefined
-    : booth?.joinedBooth?.hasTasks ? `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。` : undefined;
   const [customer, setCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
   const [priority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
@@ -251,17 +120,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
   useEffect(() => () => request.current?.abort(), []);
 
-  function confirmBooth(suffix = boothInput.suffix) {
-    if (!booth) return;
-    setChosenBooth({ id: booth.id, partnerId: joinedMatch?.right.id });
-    setBoothQuery((joinedMatch?.code ?? booth.code) + suffix);
-  }
-
   function changeHall(id: string) {
     setHallId(id);
-    setChosenBooth(undefined);
-    setBoothQuery('');
-    setConfirmedNameChange(undefined);
+    boothField.reset();
   }
 
   function updateProduct(id: number, changes: Partial<Product>) {
@@ -305,7 +166,6 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     setSaved('');
     setError('');
     if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
-    if (nameTooLong) { setError(`社团名最多 ${maxBoothName} 个字符。`); return; }
     if (nameChangeUnconfirmed) { setError('请先确认更新社团名。'); return; }
     if (!customer.trim()) { setError('请填写客户名。'); return; }
     if (noteConflict) { setError('摊位资料有更新，请核对后继续。'); return; }
@@ -334,8 +194,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       if (!keepOpen) { onClose(); return; }
-      confirmBooth('');
-      setConfirmedNameChange(undefined);
+      boothField.confirm('');
       setProducts([blankProduct(nextId.current++)]);
       setBoothDrafts(previous => {
         const next = { ...previous };
@@ -356,8 +215,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
 
   const addCatalogImages = (files: File[]) => addImages(files, boothDraft?.catalogImages ?? [],
     images => updateBoothDraft({ catalogImages: images }), boothUploadCount);
-  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameTooLong || !!nameChangeUnconfirmed || !hall?.booths.length;
-  const displayedBoothName = booth && !boothWarning ? boothName ?? existingBoothName : undefined;
+  const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameChangeUnconfirmed || !hall?.booths.length;
 
   return <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
     <header className="task-entry-heading">
@@ -385,28 +243,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         </select></label>
       </div>
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
-      <EntryCombobox label="摊位" value={boothQuery} maxLength={81 + 2 * maxBoothName} placeholder="例如 F-08 青空工房" disabled={busy || !hall || locked}
-        labelEnd={<>
-          {displayedBoothName && <span className="task-entry-booth-name" title={displayedBoothName}>{displayedBoothName}</span>}
-          {joinedMatch && !boothWarning && <span className="task-entry-joined-tag"
-            title={`${joinedMatch.left.code} ＋ ${joinedMatch.right.code}`}>合摊</span>}
-        </>}
-        hideOptions={joinedRequested || (!!booth && !!boothInput.suffix)}
-        message={boothWarning ?? (nameTooLong ? `社团名最多 ${maxBoothName} 个字符。` : undefined)}
-        suggestions={suggestions.map(option => ({ key: option.id, label: option.code }))} emptyText="没有匹配的摊位"
-        onChange={value => {
-          setBoothQuery(value);
-          if (splitTaskEntryBoothInput(value).code !== boothInput.code) setChosenBooth(undefined);
-          setConfirmedNameChange(undefined);
-          setError('');
-        }}
-        onChoose={option => { setChosenBooth({ id: option.key, partnerId: undefined }); setBoothQuery(option.label + boothInput.suffix); setError(''); }}
-        onConfirm={confirmBooth} />
-      {displayedBoothName && nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
-        <p><span>现有社团名</span><strong>{existingBoothName}</strong></p>
-        <button type="button" className="secondary" onClick={() => { setConfirmedNameChange(nameChangeKey); setError(''); }}>确认随任务更新</button>
-      </div>}
-      <EntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
+      <TaskBoothInput field={boothField} disabled={busy || !hall || locked} onChange={() => setError('')} />
+      <TaskEntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
         suggestions={customers.map(name => ({ key: name, label: name }))}
         emptyText="输入客户名可新增"
         newValueHint={customer.trim() && !customers.includes(customer.trim()) ? `保存时添加「${customer.trim()}」` : undefined}
@@ -424,7 +262,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
                 <X size={14} aria-hidden="true" />
               </button>}
             </div>
-            <div className="task-entry-name" {...imageEvents(addProductImages)}>
+            <div className="task-entry-name" {...imageInputEvents(addProductImages)}>
               <input id={nameId} data-product-name value={product.name} placeholder="输入商品名" maxLength={300}
                 onChange={event => updateProduct(product.id, { name: event.currentTarget.value })} />
               <button type="button" className="task-entry-quick" onClick={() => updateProduct(product.id, { name: '新作' })}>新作</button>
@@ -449,7 +287,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       </div>
       <div className="task-entry-note">
         <label htmlFor={notesId}>摊位备注</label>
-        <div className="task-entry-note-input" {...imageEvents(addCatalogImages)}>
+        <div className="task-entry-note-input" {...imageInputEvents(addCatalogImages)}>
           <textarea id={notesId} rows={3} value={boothDraft?.text ?? boothNote?.text ?? ''} maxLength={2000} disabled={!booth || !!boothWarning}
             placeholder="同摊任务共享，粘贴或拖入的图片会加入品书图" onChange={event => updateBoothDraft({ text: event.currentTarget.value })} />
           {booth && !boothWarning && <ImagePicker label="上传品书图" onFiles={addCatalogImages} />}

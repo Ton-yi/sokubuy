@@ -3,7 +3,7 @@ import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardChec
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
-import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
+import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
@@ -23,6 +23,7 @@ import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import ManagedTaskEditor from './ManagedTaskEditor.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
 import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
@@ -203,13 +204,13 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [editor, setEditor] = useState<Editor>('task');
   const [editingBooth, setEditingBooth] = useState<string>();
   const [entryContext, setEntryContext] = useState<EntryContext>({ key: 0 });
-  const [showLocation, setShowLocation] = useState(true);
+  const [itemEditorKey, setItemEditorKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [review, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const detailRef = useRef<HTMLElement>(null);
-  const entryOpen = useRef(false);
+  const taskEditorsOpen = useRef(false);
   const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
 
@@ -247,7 +248,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     void reader.refresh();
     const refresh = () => {
       void reader.refresh();
-      if (entryOpen.current) void catalogReader.refresh();
+      if (taskEditorsOpen.current) void catalogReader.refresh();
     };
     const unsubscribe = subscribeFieldOperations(client, eventId, refresh);
     window.addEventListener('online', refresh);
@@ -261,7 +262,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   }, [catalogReader, client, eventId, reader]);
 
   const authorized = !!data;
-  useEffect(() => { entryOpen.current = authorized && page === 'tasks' && editor === 'add'; }, [authorized, editor, page]);
+  useEffect(() => { taskEditorsOpen.current = authorized && page === 'tasks'; }, [authorized, page]);
   useEffect(() => {
     if (!authorized) return;
     void catalogReader.refresh();
@@ -421,7 +422,6 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     if (signal.aborted) return;
     setActiveId(taskIds[0]);
     setDetailTab('edit');
-    setShowLocation(false);
     setNotice(`已添加 ${taskIds.length} 项商品。`);
     await Promise.all([reader.refresh(), catalogReader.refresh()]);
   }
@@ -430,7 +430,6 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     setActiveId(id);
     setDetailTab('edit');
     setEditor('task');
-    setShowLocation(true);
     setNotice('');
     if (fromLog) {
       setPage('tasks');
@@ -467,6 +466,18 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   async function saved(message: string) {
     setNotice(message);
     await reader.refresh();
+  }
+
+  async function refreshTaskEditor() {
+    await Promise.all([reader.refresh(), catalogReader.refresh()]);
+  }
+
+  async function savedItem(taskId: string, signal: AbortSignal) {
+    setActiveId(taskId);
+    await refreshTaskEditor();
+    if (signal.aborted) return;
+    setItemEditorKey(key => key + 1);
+    setNotice('商品资料已保存。');
   }
 
   function changedBatch() {
@@ -545,7 +556,6 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   } else if (current) {
     const { row, state } = current;
     const catalogImages = taskCatalogImages(row);
-    const productImages = taskProductImages(row);
     const boothPhoto = taskBoothPhoto(row);
     detail = <>
       <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks} />
@@ -556,11 +566,10 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
           <button type="button" key={value} aria-pressed={detailTab === value} onClick={() => setDetailTab(value)}>{label}</button>)}
       </nav>
       {detailTab === 'edit' && <>
-        <div className="task-management-demand-summary">
-          <strong>{row.customerName} · 需求 {row.quantityRequested}</strong>
-          <small>{row.referenceUnitPriceMinor != null && `参考单价 ${yen.format(row.referenceUnitPriceMinor)} · `}
-            单价上限 {row.maxUnitPriceMinor === null ? '未设置' : yen.format(row.maxUnitPriceMinor)}</small>
-        </div>
+        <strong>{row.customerName}</strong>
+        <ManagedTaskEditor key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
+          lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
+          onSaved={savedItem} onRefresh={refreshTaskEditor} />
         {row.note && <p className="task-management-task-note">{row.note}</p>}
         {row.boothCustomerNote && <p className="task-management-task-note">{row.boothCustomerNote}</p>}
         {row.boothTaskNote?.text && <section className="task-management-booth-note" aria-label="摊位备注">
@@ -575,15 +584,6 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
           <h3>摊位图</h3>
           <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
         </section>}
-        {canWrite && showLocation ? <FieldTaskLocationEditor {...scope} key={row.taskId}
-          items={[state]} sourceDay={row.eventDay ?? null} dates={days} boothCode={row.boothCode} images={productImages}
-          lockLocation={state.settlementFrozen || state.settlementLocationLocked} lockedDates={lockedDates} saveDisabled={!writable}
-          onSaved={() => { setShowLocation(false); void saved('任务资料已保存。'); }}
-          onCancel={() => setShowLocation(false)} />
-          : <div className="task-management-location-summary">
-            <FieldDemandGallery {...scope} images={productImages} label="商品图" />
-            {writable && <button type="button" className="secondary" onClick={() => setShowLocation(true)}>编辑活动日、摊位和商品图</button>}
-          </div>}
         <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay, state.assigneeIds])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}
           onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} />
@@ -661,7 +661,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
         </div>
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={16} />{notice}</p>}
-      <div className="task-management-grid" data-booth-editor={editor === 'booth' || undefined}>
+      <div className="task-management-grid">
         <div className="task-management-surface task-management-table-wrap">
           {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
             <thead><tr>

@@ -63,16 +63,11 @@
   margin: 0;
 }
 
-.booth-edit-customer-fields,
-.booth-edit-item-fields {
+.booth-edit-customer-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(90px, 0.55fr);
   align-items: end;
   gap: 8px;
-}
-
-.booth-edit-item-fields {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .booth-edit-item {
@@ -115,38 +110,6 @@
   margin-top: 8px;
 }
 
-.booth-edit-pictures ul {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.booth-edit-pictures li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  font-size: 12px;
-}
-
-.booth-edit-pictures li span {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-
-.booth-edit-pictures li img {
-  width: 32px;
-  height: 32px;
-  border-radius: 4px;
-  object-fit: cover;
-}
-
-.booth-edit-pictures .live-field-gallery {
-  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-}
-
 .booth-edit-pictures .field-task-location-file {
   font-size: 12px;
 }
@@ -164,10 +127,4 @@
   padding: 9px 0 2px;
   border-top: 1px solid var(--management-line);
   background: var(--management-paper);
-}
-
-@media (max-width: 450px) {
-  .booth-edit-item-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

@@ -1,0 +1,181 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { ImagePlus, Trash2 } from 'lucide-react';
+import type { BoothManagementItem } from '../lib/booth-management.ts';
+import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
+import { taskProductImages } from '../lib/field-task-images.ts';
+import { demandImagePath } from '../lib/field-task-location.ts';
+import { imageInputEvents } from '../lib/image-input-events.ts';
+import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import { fieldInteger } from './FieldPurchaseEditor.tsx';
+import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import './managed-product-fields.css';
+
+export type ManagementPicture = string | File;
+export type ManagedProductValues = {
+  itemName: string;
+  quantity: string;
+  referencePrice: string;
+  maxPrice: string;
+  productImages: ManagementPicture[];
+};
+
+export const managementImageTypes = 'image/jpeg,image/png,image/webp,image/heic,image/heif';
+export const managementImageValue = (image: FieldDemandImage) => image.path || image.url;
+
+export function sameManagementPictures(a: readonly ManagementPicture[], b: readonly ManagementPicture[]) {
+  return a.length === b.length && a.every((image, index) => image === b[index]);
+}
+
+export function managedProductLocked({ state }: ManagedTask) {
+  return Boolean(state.purchase || state.executionStatus === 'done' || state.settlementFrozen || state.settlementLocationLocked);
+}
+
+export function managedProductValues(row: CloudDemandTask): ManagedProductValues {
+  return {
+    itemName: row.itemName,
+    quantity: String(row.quantityRequested),
+    referencePrice: row.referenceUnitPriceMinor?.toString() ?? '',
+    maxPrice: row.maxUnitPriceMinor?.toString() ?? '',
+    productImages: taskProductImages(row).map(managementImageValue),
+  };
+}
+
+function price(value: string, label: string) {
+  if (!value.trim()) return null;
+  const parsed = fieldInteger(value);
+  if (parsed === null) throw new Error(`请输入有效的${label}。`);
+  return parsed;
+}
+
+export function managedProductChanges(row: CloudDemandTask, before: ManagedProductValues, values: ManagedProductValues) {
+  const patch: Partial<Pick<BoothManagementItem, 'itemName' | 'quantityRequested' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'productImages'>> = {};
+  if (values.itemName.trim() !== before.itemName.trim()) {
+    if (!values.itemName.trim()) throw new Error('请输入商品名称。');
+    patch.itemName = values.itemName.trim();
+  }
+  if (values.quantity !== before.quantity) {
+    const quantity = fieldInteger(values.quantity, 1_000_000);
+    if (quantity === null || quantity < 1) throw new Error('需求数量须为 1 到 100 万之间的整数。');
+    if (quantity !== row.quantityRequested) patch.quantityRequested = quantity;
+  }
+  if (values.referencePrice !== before.referencePrice) {
+    const value = price(values.referencePrice, '参考单价');
+    if (value !== row.referenceUnitPriceMinor) patch.referenceUnitPriceMinor = value;
+  }
+  if (values.maxPrice !== before.maxPrice) {
+    const value = price(values.maxPrice, '单价上限');
+    if (value !== row.maxUnitPriceMinor) patch.maxUnitPriceMinor = value;
+  }
+  if (!sameManagementPictures(values.productImages, before.productImages)) patch.productImages = values.productImages;
+  return patch;
+}
+
+export function useManagementPictures({ scope, value, label, disabled, countUploaded, onChange }: {
+  scope: TaskManagementScope;
+  value: readonly ManagementPicture[];
+  label: string;
+  disabled: boolean;
+  countUploaded?: (value: ManagementPicture) => boolean;
+  onChange: (value: ManagementPicture[]) => void;
+}) {
+  const [error, setError] = useState('');
+
+  function add(files: readonly File[]) {
+    if (disabled || !files.length) return;
+    try {
+      const count = countUploaded ? value.filter(countUploaded).length : value.length;
+      if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
+      files.forEach(file => demandImagePath(scope, 'validation', file, 'validation'));
+      onChange([...value, ...files]);
+      setError('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '无法添加图片。');
+    }
+  }
+
+  function remove(index: number) {
+    if (disabled) return;
+    onChange(value.filter((_, position) => position !== index));
+    setError('');
+  }
+
+  return { add, remove, error };
+}
+
+function PendingImage({ file }: { file: File }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const path = URL.createObjectURL(file);
+    setUrl(path);
+    setFailed(false);
+    return () => URL.revokeObjectURL(path);
+  }, [file]);
+  return url && !failed ? <img src={url} alt="" onError={() => setFailed(true)} /> : null;
+}
+
+export function ManagementPicturePreviews({ scope, original, value, label, disabled, onRemove }: {
+  scope: TaskManagementScope;
+  original: readonly FieldDemandImage[];
+  value: readonly ManagementPicture[];
+  label: string;
+  disabled: boolean;
+  onRemove: (index: number) => void;
+}) {
+  if (!value.length) return null;
+  const retained = original.filter(image => value.includes(managementImageValue(image)));
+  return <div className="management-picture-previews">
+    {retained.length > 0 && <FieldDemandGallery {...scope} images={retained} label={label} />}
+    {!disabled && <ul>{value.map((image, index) => {
+      const name = typeof image === 'string' ? `${label} ${index + 1}` : image.name || `${label} ${index + 1}`;
+      return <li key={`${name}-${index}`}>
+        {typeof image !== 'string' && <PendingImage file={image} />}
+        <span>{name}</span>
+        <button type="button" className="task-entry-icon" aria-label={`移除 ${name}`} onClick={() => onRemove(index)}>
+          <Trash2 size={14} />
+        </button>
+      </li>;
+    })}</ul>}
+  </div>;
+}
+
+export default function ManagedProductFields({ scope, row, value, disabled, lockDemand, onChange }: {
+  scope: TaskManagementScope;
+  row: CloudDemandTask;
+  value: ManagedProductValues;
+  disabled: boolean;
+  lockDemand: boolean;
+  onChange: (values: Partial<ManagedProductValues>) => void;
+}) {
+  const nameId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const fieldDisabled = disabled || lockDemand;
+  const pictures = useManagementPictures({ scope, value: value.productImages, label: '商品图', disabled,
+    onChange: productImages => onChange({ productImages }) });
+
+  return <div className="managed-product-fields">
+    <div className="managed-product-name-label">
+      <label htmlFor={nameId}>商品名称</label>
+      {!disabled && <button type="button" className="task-entry-icon" aria-label="上传商品图" title="上传商品图，也可在商品名称中粘贴或拖入图片"
+        onClick={() => fileInput.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
+    </div>
+    <input id={nameId} data-product-name value={value.itemName} placeholder="输入商品名" maxLength={300} disabled={disabled} readOnly={lockDemand}
+      {...imageInputEvents(pictures.add, disabled)} onChange={event => onChange({ itemName: event.target.value })} />
+    <input ref={fileInput} type="file" accept={managementImageTypes} hidden multiple disabled={disabled} onChange={event => {
+      pictures.add(Array.from(event.currentTarget.files ?? []));
+      event.currentTarget.value = '';
+    }} />
+    <ManagementPicturePreviews scope={scope} original={taskProductImages(row)} value={value.productImages} label="商品图"
+      disabled={disabled} onRemove={pictures.remove} />
+    {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
+    <div className="managed-product-pricing">
+      <label>参考单价（日元）<input inputMode="numeric" value={value.referencePrice} maxLength={20} placeholder="可留空" disabled={fieldDisabled}
+        onChange={event => onChange({ referencePrice: event.target.value })} /></label>
+      <span aria-hidden="true">×</span>
+      <label>需求数量<input inputMode="numeric" value={value.quantity} maxLength={10} disabled={fieldDisabled}
+        onChange={event => onChange({ quantity: event.target.value })} /></label>
+      <label>单价上限（日元）<input inputMode="numeric" value={value.maxPrice} maxLength={20} placeholder="可留空" disabled={fieldDisabled}
+        onChange={event => onChange({ maxPrice: event.target.value })} /></label>
+    </div>
+  </div>;
+}

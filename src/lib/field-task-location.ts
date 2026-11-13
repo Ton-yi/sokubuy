@@ -11,6 +11,25 @@ export type FieldTaskLocationCommand = {
   boothCode?: string;
   productImages?: string[];
 };
+export type ManagedTaskEditCommand = {
+  type: 'edit';
+  items: [LocationTask];
+  targetDay?: string | null;
+  boothCode?: string;
+  targetBoothId?: string;
+  targetJoinedBoothId?: string;
+  boothName?: string;
+  expectedBoothName?: string | null;
+  product?: {
+    itemName?: string;
+    quantityRequested?: number;
+    referenceUnitPriceMinor?: number | null;
+    maxUnitPriceMinor?: number | null;
+  };
+  productImages?: string[];
+};
+
+export class ManagedTaskEditConflictError extends Error {}
 
 const bucket = 'stallrun-demand-images';
 const extensions = new Map([
@@ -49,12 +68,22 @@ export async function signDemandImages(scope: FieldTaskLocationScope, images: re
   });
 }
 
-export async function saveTaskLocation(scope: FieldTaskLocationScope, command: FieldTaskLocationCommand, operationId: string, signal: AbortSignal) {
+export async function saveTaskLocation(scope: FieldTaskLocationScope, command: FieldTaskLocationCommand | ManagedTaskEditCommand, operationId: string, signal: AbortSignal) {
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
-  const { error } = await scope.client.rpc('field_task_location_command', {
+  const { data, error } = await scope.client.rpc('field_task_location_command', {
     p_team_id: scope.teamId, p_event_id: scope.eventId, p_operation_id: operationId, p_command: command,
   }).setHeader('Authorization', bearer).abortSignal(signal);
   await mapRequestBearer(scope.client, scope.userId, signal);
+  if (command.type === 'edit') {
+    if (error?.code === '40001') throw new ManagedTaskEditConflictError(error.message === 'The booth circle name changed. Refresh before saving.'
+      ? '目标摊位的社团名刚刚有更新，请核对后再保存。' : '任务或目标摊位刚刚有更新，请核对后再保存。');
+    if (error?.code === '23514') throw new Error('商品资料或摊位受购买或结算状态保护。');
+    if (error?.code === '23503') throw new Error('部分图片尚未保存，请重试。');
+    if (error && ['22023', '22P02'].includes(error.code)) throw new Error('请核对商品资料、摊位和图片。');
+    if (!error && (typeof data?.revision !== 'string' || data.updatedCount !== 1)) {
+      throw new Error('任务编辑尚未确认。可重试同一次操作。');
+    }
+  }
   if (error?.code === '42501') throw new Error('当前账号无法编辑这项任务所属的活动日。');
   if (error?.code === '40001') throw new Error('任务刚刚有更新。请关闭编辑，重新打开后核对。');
   if (error?.code === '23514') throw new Error('摊位或目标日期受结算保护。请到「对照」核对。');

@@ -343,6 +343,14 @@ try {
   await db.exec(taskImageSourceProtection);
   await verify('verify-task-image-roles.sql');
 
+  stage = 'single item edit';
+  const taskSingleEdit = await read('database/task-single-edit.sql');
+  const taskSingleEditMigrations = names.filter(name => name.endsWith('_stallrun_task_single_edit.sql'));
+  assert.equal(taskSingleEditMigrations.length, 1, 'Expected one single item edit migration.');
+  assert.equal(await read('supabase/migrations/' + taskSingleEditMigrations[0]), taskSingleEdit);
+  await db.exec(taskSingleEdit);
+  await verify('verify-task-single-edit.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
