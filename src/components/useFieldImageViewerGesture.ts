@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import {
-  classifyFieldImageSwipe, fitFieldImage, panFieldImage, reframeFieldImage, zoomFieldImage,
+  classifyFieldImageSwipe, fitFieldImage, panFieldImage, reframeFieldImage, toggleFieldImageZoom, zoomFieldImage,
   type FieldImageCamera, type FieldImageLayout, type FieldImagePoint, type FieldImageSize,
 } from '../lib/field-image-camera.ts';
 import { fieldImageLocalPoint, type FieldImageOrientationTurn } from '../lib/field-image-orientation.ts';
@@ -223,7 +223,7 @@ export function useFieldImageViewerGesture({ imageKey, imageSize, orientationTur
     }
     if (active.phase !== 'tap' || event.timeStamp - active.at > 520) return;
     if (active.double) {
-      if (hasImage) place(zoomFieldImage(layout, camera.current, point, point, 2));
+      if (hasImage) place(toggleFieldImageZoom(layout, camera.current, point));
       return;
     }
     const target = event.currentTarget;

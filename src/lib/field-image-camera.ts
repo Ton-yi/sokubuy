@@ -43,6 +43,13 @@ export function zoomFieldImage(layout: FieldImageLayout, camera: FieldImageCamer
     x: destination.x - (source.x - camera.x) * ratio, y: destination.y - (source.y - camera.y) * ratio });
 }
 
+export function toggleFieldImageZoom(layout: FieldImageLayout, camera: FieldImageCamera, anchor: FieldImagePoint) {
+  const fit = fitFieldImage(layout, camera.turns);
+  // Treat floating point drift from a resize or rotation as the same fit.
+  if (camera.scale > fit.scale * (1 + 1e-6)) return fit;
+  return zoomFieldImage(layout, camera, anchor, anchor, 2);
+}
+
 export function reframeFieldImage(previous: FieldImageLayout, next: FieldImageLayout, camera: FieldImageCamera, rotate = false) {
   const turns = rotate ? (camera.turns + 1) % 4 : camera.turns;
   const a = center(previous.viewport);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyFieldImageSwipe, fitFieldImage, panFieldImage, reframeFieldImage, zoomFieldImage } from '../src/lib/field-image-camera.ts';
+import { classifyFieldImageSwipe, fitFieldImage, panFieldImage, reframeFieldImage, toggleFieldImageZoom, zoomFieldImage } from '../src/lib/field-image-camera.ts';
 
 const layout = { viewport: { width: 400, height: 600 }, image: { width: 2000, height: 3000 }, pixelRatio: 2 };
 const center = { x: 200, y: 300 };
@@ -9,7 +9,17 @@ test('image fit is centered and a double zoom retains the touched point', () => 
   const fit = fitFieldImage(layout);
   assert.deepEqual(fit, { ...center, scale: .2, turns: 0 });
   const anchor = { x: 100, y: 200 };
-  assert.deepEqual(zoomFieldImage(layout, fit, anchor, anchor, 2), { x: 300, y: 400, scale: .4, turns: 0 });
+  const zoomed = toggleFieldImageZoom(layout, fit, anchor);
+  assert.deepEqual(zoomed, { x: 300, y: 400, scale: .4, turns: 0 });
+  assert.deepEqual(toggleFieldImageZoom(layout, zoomed, anchor), fit);
+});
+
+test('double tap zooms in below fit and restores fit after rotating a zoomed photo', () => {
+  const fit = fitFieldImage(layout);
+  const reduced = zoomFieldImage(layout, fit, center, center, .8);
+  assert.equal(toggleFieldImageZoom(layout, reduced, center).scale, reduced.scale * 2);
+  const rotated = reframeFieldImage(layout, layout, toggleFieldImageZoom(layout, fit, center), true);
+  assert.deepEqual(toggleFieldImageZoom(layout, rotated, { x: 100, y: 200 }), fitFieldImage(layout, 1));
 });
 
 test('image zoom respects 80 percent of fit and two physical pixels per source pixel', () => {
