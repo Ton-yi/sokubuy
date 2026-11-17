@@ -72,8 +72,6 @@ export type FieldPreferencesValue = {
     timeStep: FieldTimeStep;
     leadMinutes: number;
     reminderTemplate: string;
-    checkSide: FieldSide;
-    checkbox: FieldGestures<FieldAction>;
   };
 };
 
@@ -115,8 +113,6 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
       timeStep: 10,
       leadMinutes: 0,
       reminderTemplate: DEFAULT_FIELD_REMINDER,
-      checkSide: 'right',
-      checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
     },
   };
 }
@@ -232,8 +228,6 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
       timeStep,
       leadMinutes: choice(deferral.leadMinutes, FIELD_REMINDER_MINUTES, defaultDeferral.leadMinutes),
       reminderTemplate: typeof deferral.reminderTemplate === 'string' ? deferral.reminderTemplate.slice(0, 240) : defaultDeferral.reminderTemplate,
-      checkSide: choice(deferral.checkSide, sides, defaultDeferral.checkSide),
-      checkbox: readGestures(deferral.checkbox, FIELD_PURCHASE_CHECKBOX_ACTIONS, defaultDeferral.checkbox),
     },
   };
 }

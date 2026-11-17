@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { operationId } from './id.ts';
 
@@ -52,6 +52,45 @@ const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const revisionPattern = /^(?:0|[1-9]\d*)$/;
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+const draftChanges = new EventTarget();
+const volatileDraftTimes = new Map<string, string | null>();
+
+export function useFieldDeferralDraftTime(scope: string, day: string) {
+  const key = `stallrun.field-deferral-draft.v1:${scope}:${day}`;
+  const read = useCallback(() => {
+    if (volatileDraftTimes.has(key)) return volatileDraftTimes.get(key) ?? null;
+    try {
+      const value = window.localStorage.getItem(key);
+      return value && clockPattern.test(value) ? value : null;
+    } catch { return null; }
+  }, [key]);
+  const subscribe = useCallback((notify: () => void) => {
+    function onStorage(event: StorageEvent) { if (event.key === null || event.key === key) notify(); }
+    draftChanges.addEventListener(key, notify);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      draftChanges.removeEventListener(key, notify);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [key]);
+  const time = useSyncExternalStore(subscribe, read, () => null);
+
+  function store(value: string | null) {
+    try {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, value);
+      volatileDraftTimes.delete(key);
+    } catch { volatileDraftTimes.set(key, value); }
+    draftChanges.dispatchEvent(new Event(key));
+  }
+
+  return {
+    time,
+    saveTime(value: string) { if (clockPattern.test(value) && read() !== value) store(value); },
+    clearTime(expected: string | null) { if (expected !== null && read() === expected) store(null); },
+  };
+}
 
 export function fieldTokyoDateTime(value: string | number): { day: string; time: string } {
   const timestamp = typeof value === 'number' ? value : Date.parse(value);

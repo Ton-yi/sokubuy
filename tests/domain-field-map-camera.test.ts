@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, moveFieldMapCamera, positionFieldMap,
+  defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, moveFieldMapCamera, positionFieldMap, updateFieldMapLayout,
+  type FieldMapLayout,
 } from '../src/lib/field-map-camera.ts';
 
 test('field map zoom uses the full requested axis and preserves the editor percentage baseline', () => {
@@ -15,6 +16,40 @@ test('field map zoom uses the full requested axis and preserves the editor perce
     assert.equal(defaultFieldMapScale({ mode: 'percent', percent: 175 }, viewport, canvas),
       Math.min(width, height) / 1.18 * 1.75);
   }
+});
+
+test('field map keeps the current scale when opening drawers, resizing or focusing a different booth', () => {
+  const rule = { mode: 'width', percent: 100 } as const;
+  const initial: FieldMapLayout = {
+    mapId: 'hall-a', viewport: { width: 400, height: 800 }, canvas: { width: 1000, height: 1000 },
+    detailOpen: false, focus: { x: .5, y: .5 },
+  };
+  const zoomed = positionFieldMap(1.2, fieldMapAnchor(initial.viewport, false), { x: 275, y: 640 });
+  const drawer = { ...initial, viewport: { width: 380, height: 700 }, detailOpen: true };
+  const opened = updateFieldMapLayout(zoomed, initial, drawer, rule);
+  assert.deepEqual(opened, positionFieldMap(zoomed.scale, fieldMapAnchor(drawer.viewport, true), { x: 275, y: 640 }));
+
+  const booth = { ...drawer, focusCode: 'E-11', focusRevision: 1, focus: { x: .15, y: .3 } };
+  const focused = updateFieldMapLayout(opened, drawer, booth, rule);
+  assert.deepEqual(focused, positionFieldMap(zoomed.scale, fieldMapAnchor(drawer.viewport, true), { x: 150, y: 300 }));
+
+  const closed = { ...booth, detailOpen: false };
+  assert.deepEqual(updateFieldMapLayout(focused, booth, closed, rule),
+    positionFieldMap(zoomed.scale, fieldMapAnchor(drawer.viewport, false), { x: 150, y: 300 }));
+});
+
+test('field map uses the zoom rule for the first view or an explicit locate request', () => {
+  const rule = { mode: 'height', percent: 100 } as const;
+  const initial: FieldMapLayout = {
+    mapId: 'hall-a', viewport: { width: 400, height: 800 }, canvas: { width: 1000, height: 1000 },
+    detailOpen: false, focus: { x: .5, y: .5 }, resetRevision: 0,
+  };
+  const manual = { scale: 1.4, x: -240, y: -80 };
+  const defaultCamera = positionFieldMap(.8, fieldMapAnchor(initial.viewport, false), { x: 500, y: 500 });
+  assert.deepEqual(updateFieldMapLayout(manual, undefined, initial, rule), defaultCamera);
+  assert.deepEqual(updateFieldMapLayout(manual, initial, { ...initial, resetRevision: 1 }, rule), defaultCamera);
+  assert.deepEqual(updateFieldMapLayout(manual, initial, { ...initial, mapId: 'hall-b' }, rule), defaultCamera);
+  assert.equal(updateFieldMapLayout(manual, initial, initial, { mode: 'percent', percent: 125 }), manual);
 });
 
 test('field detail focus and anchored pinch preserve their map coordinates', () => {

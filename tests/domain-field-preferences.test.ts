@@ -64,7 +64,7 @@ test('task multi-select gestures survive reloading saved preferences', () => {
   assert.equal(value.deferred.image.single, 'select');
   assert.equal(value.deferred.body.double, 'select');
   assert.deepEqual(value.deferred.swipe.right.actions, ['select', 'detail']);
-  assert.equal(value.deferral.checkbox.single, 'complete-full');
+  assert.equal(Object.hasOwn(value.deferral, 'checkbox'), false);
   assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))), value);
 });
 

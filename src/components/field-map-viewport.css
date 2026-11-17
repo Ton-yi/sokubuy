@@ -4,13 +4,21 @@
   inset:0;
   overflow:hidden;
 }
-.field-map-camera { background:#e6ebe4; }
+.field-map-camera {
+  background:#e6ebe4;
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  user-select:none;
+}
 .field-map-camera-surface {
   touch-action:none;
   overscroll-behavior:none;
-  -webkit-touch-callout:none;
-  user-select:none;
   cursor:grab;
+}
+.field-map-camera-surface .field-map-managed,
+.field-map-camera-surface .field-map-managed text {
+  -webkit-user-select:none;
+  user-select:none;
 }
 .field-map-camera-surface:active { cursor:grabbing; }
 .field-map-camera-art { position:absolute; inset:0 auto auto 0; }

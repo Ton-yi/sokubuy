@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowLeft, Camera, Check, ChevronDown, ClipboardList, History, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2 } from 'lucide-react';
+import { ArrowLeft, Camera, ChevronDown, ClipboardList, History, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
@@ -146,16 +146,6 @@ function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferre
   </button>;
 }
 
-function DeferredCheckbox({ run, disabled, version }: { run: (gesture: FieldGesture, target: HTMLElement) => void; disabled: boolean; version?: string }) {
-  const handlers = useFieldGesture({
-    onSingle: target => run('single', target),
-    onDouble: target => run('double', target),
-    onHold: target => run('hold', target),
-    disabled, scope: version,
-  });
-  return <button type="button" className="field-icon-button live-field-deferred-check" aria-label="购买确认" disabled={disabled} {...handlers}><Check size={20} /></button>;
-}
-
 function BoothThumbnail({ area }: { area?: Rect }) {
   if (!area) return <MapPin size={23} aria-hidden="true" />;
   const { x, y, width, height } = area;
@@ -240,6 +230,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [mapSearch, setMapSearch] = useState(false);
   const [mapQuery, setMapQuery] = useState('');
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
+  const [mapResetRevision, setMapResetRevision] = useState(0);
+  const [mapChromeHidden, setMapChromeHidden] = useState(false);
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
@@ -256,6 +248,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const viewportBounds = useFieldViewport(!accessLost);
   const chatKeyboardVisible = tab === 'chat' && Boolean(viewportBounds?.keyboardVisible);
   const mapKeyboardVisible = tab === 'map' && mapSearch && Boolean(viewportBounds?.keyboardVisible);
+  const mapControlsHidden = tab === 'map' && mapChromeHidden;
   const mapDetailOpen = tab === 'map' && (sheet?.kind === 'task' || sheet?.kind === 'booth');
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
@@ -270,6 +263,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chromeScroll.current = { top: main?.scrollTop ?? 0, distance: 0 };
     setChromeHidden(false);
   }, [tab, deferred]);
+  useLayoutEffect(() => { setMapChromeHidden(false); }, [tab, mapId]);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
   const write = useRef<AbortController>(undefined);
@@ -554,19 +548,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [location.taskId, location.taskReferenceKind, location.view, tasksById]);
 
   function closeMapSearch() {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.hasAttribute('data-field-map-query')) focused.blur();
     setMapSearch(false);
     setMapQuery('');
     setOpenTaskSwipe(undefined);
     endSelection();
   }
 
-  function focusMapBooth(id: string, code: string, aliases?: readonly string[]) {
+  function toggleMapChrome() {
+    if (mapSearch) closeMapSearch();
+    setMapChromeHidden(previous => !previous);
+  }
+
+  function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false) {
     setActiveBooth({ mapId: id, code, aliases });
     setMapFocusRevision(previous => previous + 1);
+    if (restoreZoom) setMapResetRevision(previous => previous + 1);
   }
 
   function chooseTab(next: FieldTab) {
     setChromeHidden(false);
+    setMapChromeHidden(false);
     setTab(next);
     setDeferred(false);
     setSelected(null);
@@ -797,7 +800,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }
 
-  function deferralPanel(row: CloudDemandTask, editable: boolean, detail = false) {
+  function deferralPanel(row: CloudDemandTask, detail = false) {
     if (!preferences.deferral.enabled || !deferrals.snapshot) return undefined;
     const settings = preferences.deferral;
     const existing = allDeferrals.get(row.taskId);
@@ -805,15 +808,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const dailyHours = eventDayHours?.find(hours => hours.date === eventDay);
     const times = eventDayTimes(dailyHours);
     const { startsAt, endsAt } = times ?? deferrals.snapshot;
-    return <FieldDeferral key={`${row.taskId}:${eventDay ?? ''}`} eventDay={eventDay} compact={!detail}
+    const draftScope = JSON.stringify([teamId, eventId, userId, row.taskId]);
+    return <FieldDeferral key={`${draftScope}:${eventDay ?? ''}`} draftScope={draftScope} eventDay={eventDay} compact={!detail}
       startsAt={startsAt} endsAt={endsAt} useActivityDayWindow={Boolean(times)}
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
-      messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} checkSide={settings.checkSide} existing={existing}
+      messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} existing={existing}
       outcome={detail ? deferralOutcomes.get(row.taskId) : undefined}
       members={members} venues={venues} showNote={detail}
       disabled={!deferrals.snapshot.canWrite || Boolean(existing && !existing.canEdit) || !online}
-      purchaseControl={<DeferredCheckbox version={states.get(row.taskId)?.version} disabled={!editable || busy}
-        run={(gesture, target) => perform(row, settings.checkbox[gesture], target)} />}
       onSave={input => deferrals.save(row.taskId, input)}
       onResolve={detail && existing?.canEdit ? async (resolution, revision) => {
         await deferrals.resolve(row.taskId, resolution, revision);
@@ -874,7 +876,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       chooseTab('map');
       setNotice(undefined);
       setDayWithoutMap(undefined);
-      focusMapBooth(mapped, entry.code, entry.aliases);
+      focusMapBooth(mapped, entry.code, entry.aliases, tab !== 'map');
       if (mapped !== mapId) onMapChange(mapped);
       return;
     }
@@ -1093,7 +1095,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     closeSheet();
     chooseTab('map');
     setDayWithoutMap(undefined);
-    focusMapBooth(row.eventMapId, row.boothCode, row.joinedBoothCodes);
+    focusMapBooth(row.eventMapId, row.boothCode, row.joinedBoothCodes, tab !== 'map');
     if (row.eventMapId !== mapId) onMapChange(row.eventMapId);
   }
 
@@ -1274,7 +1276,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         if (image === 'map') performBooth(group, 'locate', target);
         else openBoothImage(group, image, target);
       }}
-      deferPanel={preferences.deferral.enabled && deferrals.snapshot && (visibleRows.length === 1 ? deferralPanel(row, canWrite)
+      deferPanel={preferences.deferral.enabled && deferrals.snapshot && (visibleRows.length === 1 ? deferralPanel(row)
         : <button type="button" className="secondary" onClick={event => performBooth(group, 'defer', event.currentTarget)}>选择要安排滞后的商品</button>)}
       deferredLabel={deferredLabel} purchaseSyncLabel={purchaseSyncLabel} busy={busy || batchBusy} />;
   }
@@ -1316,6 +1318,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </header>;
 
   return <div className="field-page live-field-page" ref={root} data-panel={tab}
+    data-map-chrome-hidden={mapControlsHidden || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
@@ -1342,8 +1345,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>)}
         {tab !== 'map' && (queueHasAttention || (tab === 'tasks' && recoveryRows.length > 0)) && purchaseSyncButton}
-        {tab === 'map' && <section className="live-field-map-panel" aria-label="活动地图">
+        <section className="live-field-map-panel" aria-label="活动地图" hidden={tab !== 'map'}>
           {activity && !dayWithoutMap ? <FieldMapViewport key={activity.map.id} map={activity.map} background={activity.background}
+            active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch}
             zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
             highlight={mapHighlight} backgroundOpacity={preferences.map.backgroundOpacity / 100}
             requestCount={code => rowsByBooth.get(code)?.length ?? 0}
@@ -1353,7 +1357,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             }}
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
-            focusRevision={mapFocusRevision} detailOpen={mapDetailOpen || mapSearch}
+            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailOpen={mapDetailOpen}
+            onBackgroundTap={toggleMapChrome} onMapInteraction={() => setMapChromeHidden(false)}
             onBoothSingle={openMapCell}
             onBoothDouble={(code, target) => performMapBooth(code, preferences.map.gestures.double, target)}
             onBoothHold={(code, target) => performMapBooth(code, preferences.map.gestures.hold, target)} />
@@ -1362,7 +1367,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 : mapError ? <p role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>
                   : <p role="status">正在读取地图…</p>}
             </div>}
-          <div className="live-field-map-overlay">
+          <div className="live-field-map-overlay" hidden={mapControlsHidden}>
             <header className="live-field-map-header">
               <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
               <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => setMapSearch(true)}
@@ -1387,13 +1392,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               {activity && mapError && <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>}
             </div>}
           </div>
-          {mapSearch && <FieldMapSearchResults groups={mapGroups} emptyBooths={mapEmptyBooths} query={mapQuery}
-            renderCard={group => card(group, true)} boothForGroup={group => chatBooths.byGroup.get(group.id)} onOpenEmpty={openMapBooth}>
+          {tab === 'map' && mapSearch && <FieldMapSearchResults groups={mapGroups} emptyBooths={mapEmptyBooths} query={mapQuery}
+            renderCard={group => card(group, true)} boothForGroup={group => chatBooths.byGroup.get(group.id)} onOpenEmpty={openMapBooth} onClose={closeMapSearch}>
             {selected && <div className="live-field-list-tools"><span>已选 {selectedBoothCount} 个摊位 · {selected.size} 项需求</span>
               <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>}
             {combinedDemand()}
           </FieldMapSearchResults>}
-        </section>}
+        </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={inDeferred ? '滞后任务' : '待办任务'}>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {commentSearchError}
@@ -1480,7 +1485,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible} aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
+      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible || mapControlsHidden} aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
           trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
@@ -1641,7 +1646,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onSave={(command, draft) => void save(command, true, false, draft)} /> : <p role="status">正在读取购买记录…</p>}
         {preferences.deferral.enabled && (deferrals.snapshot?.canWrite || deferralRows.has(task.taskId) || deferralOutcomes.has(task.taskId)) &&
           <details className="live-field-detail-defer" open={sheet.showDeferral || deferralRows.has(task.taskId) || deferralOutcomes.has(task.taskId) || undefined}>
-          <summary>滞后与返摊签名</summary>{deferralPanel(task, editable, true)}</details>}
+          <summary>滞后与返摊签名</summary>{deferralPanel(task, true)}</details>}
         {taskState?.purchase?.note && <details className="live-field-detail-defer">
           <summary>旧购买备注</summary><p className="field-request-note">{taskState.purchase.note}</p></details>}
         <FieldTaskComments key={task.taskId} client={client} userId={userId} teamId={teamId} eventId={eventId}
@@ -1710,7 +1715,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {groupCompletion && completionRows.length === 0 && <p role="status">当前没有可直接记录的需求。</p>}
         {groupCompletion && completionRows.length < actionRows.length && <p className="field-notice">有已完成或需要逐项核对的需求，可从摊位详情打开。</p>}
         {sheet.action === 'defer' ? actionRows.map(row => <details key={row.taskId} className="live-field-detail-defer">
-          <summary>{row.itemName} · {row.customerName}</summary>{deferralPanel(row, canWrite, true)}
+          <summary>{row.itemName} · {row.customerName}</summary>{deferralPanel(row, true)}
         </details>) : <ul className="live-field-booth-items" aria-label={groupCompletion ? '本次记录的需求' : '可选需求'}>
           {(groupCompletion ? completionRows : actionRows).map(row => <li key={row.taskId}>
             {groupCompletion ? <div className="live-field-booth-item-preview">

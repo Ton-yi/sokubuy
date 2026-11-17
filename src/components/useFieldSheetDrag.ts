@@ -6,15 +6,26 @@ type Drag = {
   id: number;
   start: Point;
   samples: Point[];
+  canMove: boolean;
+  startDistance: number;
+  keyboardInput?: HTMLElement;
   moving?: 'down' | 'up';
+};
+
+type DragOptions = {
+  scrollArea?: RefObject<HTMLElement | null>;
+  allowDragFrom?: (control: Element) => boolean;
+  keyboardInput?: () => HTMLElement | undefined;
 };
 
 const releaseMs = 170;
 const controls = 'input, textarea, select, a, [contenteditable], [role=listbox], [data-no-swipe]';
+const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 
-export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean, expand?: () => void) {
-  const latest = useRef({ close, dragBody, disabled, expand });
-  latest.current = { close, dragBody, disabled, expand };
+export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean,
+  expand?: () => void, options?: DragOptions) {
+  const latest = useRef({ close, dragBody, disabled, expand, options });
+  latest.current = { close, dragBody, disabled, expand, options };
 
   useEffect(() => {
     const element = panel.current;
@@ -25,24 +36,46 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     let suppressClickUntil = 0;
 
     function start(target: EventTarget | null, id: number, point: Point) {
-      if (drag || releaseTimer || latest.current.disabled || !(target instanceof Element) || target.closest(controls)) return;
-      if (!target.closest('.field-sheet-grip') && (!latest.current.dragBody || sheet.scrollTop > 1)) return;
+      const { disabled, dragBody, options } = latest.current;
+      if (drag || releaseTimer || disabled || !(target instanceof Element)) return;
       suppressClickUntil = 0;
-      drag = { id, start: point, samples: [point] };
+      const control = target.closest(controls);
+      if (control && !options?.allowDragFrom?.(control)) return;
+      const grip = target.closest(grips);
+      if (!grip && !dragBody) return;
+      const scroller = options?.scrollArea?.current ?? sheet;
+      const canMove = Boolean(grip) || scroller.scrollTop <= 1;
+      const keyboardInput = grip ? undefined : options?.keyboardInput?.();
+      // A nested card still recognizes short moves as taps.
+      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, keyboardInput, startDistance: control ? 13 : 7 };
     }
 
     function move(event: Event, id: number, point: Point) {
       if (!drag || drag.id !== id) return;
-      if (latest.current.disabled || !event.cancelable) { cancel(); return; }
+      if (latest.current.disabled) { cancel(); return; }
       const dx = point.x - drag.start.x;
       const dy = point.y - drag.start.y;
       if (!drag.moving) {
         if ((dy < -7 && !latest.current.expand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { drag = undefined; return; }
-        if (Math.abs(dy) < 7 || Math.abs(dy) < Math.abs(dx) * 1.2) return;
+        if (Math.abs(dy) < drag.startDistance || Math.abs(dy) < Math.abs(dx) * 1.2) return;
+        if (dy > 0 && drag.keyboardInput) {
+          // End this gesture at the keyboard. The next pull can dismiss the drawer.
+          const input = drag.keyboardInput;
+          drag = undefined;
+          suppressClickUntil = point.at + 400;
+          if (event.cancelable) event.preventDefault();
+          input.blur();
+          return;
+        }
+        if (!drag.canMove || !event.cancelable) { drag = undefined; return; }
         drag.moving = dy > 0 ? 'down' : 'up';
         sheet.dataset.sheetMotion = 'dragging';
-        if (event instanceof PointerEvent) sheet.setPointerCapture(event.pointerId);
+        if (event instanceof PointerEvent) {
+          try { sheet.setPointerCapture(event.pointerId); }
+          catch { /* Continue under window capture after the browser releases the pointer. */ }
+        }
       }
+      if (!event.cancelable) { cancel(); return; }
       // Let the sheet keep native scrolling until a downward pull is recognized.
       event.preventDefault();
       drag.samples = [...drag.samples.filter(sample => point.at - sample.at <= 100), point];
@@ -53,10 +86,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     function settle(at: number, dismiss: boolean) {
       suppressClickUntil = at + 400;
       sheet.dataset.sheetMotion = dismiss ? 'closing' : 'settling';
-      if (dismiss && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        latest.current.close();
-        return;
-      }
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       sheet.style.setProperty('--field-sheet-offset', dismiss ? `${sheet.offsetHeight + 24}px` : '0px');
       releaseTimer = setTimeout(() => {
         releaseTimer = undefined;
@@ -64,7 +94,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         sheet.dataset.sheetMotion = 'rest';
         sheet.style.removeProperty('--field-sheet-offset');
         sheet.style.removeProperty('--field-sheet-expansion');
-      }, releaseMs);
+      }, reducedMotion ? 0 : releaseMs);
     }
 
     function finish(id: number, point: Point) {
@@ -117,7 +147,10 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
     function touchEnd(event: TouchEvent) {
       const touch = [...event.changedTouches].find(item => item.identifier === drag?.id);
-      if (touch) finish(touch.identifier, { x: touch.clientX, y: touch.clientY, at: event.timeStamp });
+      if (touch) {
+        if (drag?.moving && event.cancelable) event.preventDefault();
+        finish(touch.identifier, { x: touch.clientX, y: touch.clientY, at: event.timeStamp });
+      }
     }
     function touchCancel(event: TouchEvent) { cancel(event.timeStamp); }
     function blur() { cancel(); }
@@ -129,21 +162,22 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
 
     sheet.addEventListener('pointerdown', pointerDown);
-    window.addEventListener('pointermove', pointerMove);
-    window.addEventListener('pointerup', pointerUp);
-    window.addEventListener('pointercancel', pointerCancel);
+    // Task cards may stop bubbling pointer events while classifying their own horizontal gesture.
+    window.addEventListener('pointermove', pointerMove, true);
+    window.addEventListener('pointerup', pointerUp, true);
+    window.addEventListener('pointercancel', pointerCancel, true);
     window.addEventListener('blur', blur);
     sheet.addEventListener('touchstart', touchStart, { passive: true });
     sheet.addEventListener('touchmove', touchMove, { passive: false });
-    sheet.addEventListener('touchend', touchEnd, { passive: true });
+    sheet.addEventListener('touchend', touchEnd, { passive: false });
     sheet.addEventListener('touchcancel', touchCancel, { passive: true });
     sheet.addEventListener('click', click, true);
     return () => {
       clearTimeout(releaseTimer);
       sheet.removeEventListener('pointerdown', pointerDown);
-      window.removeEventListener('pointermove', pointerMove);
-      window.removeEventListener('pointerup', pointerUp);
-      window.removeEventListener('pointercancel', pointerCancel);
+      window.removeEventListener('pointermove', pointerMove, true);
+      window.removeEventListener('pointerup', pointerUp, true);
+      window.removeEventListener('pointercancel', pointerCancel, true);
       window.removeEventListener('blur', blur);
       sheet.removeEventListener('touchstart', touchStart);
       sheet.removeEventListener('touchmove', touchMove);

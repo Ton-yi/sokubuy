@@ -4,13 +4,14 @@ import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { fieldChatBoothKey, type FieldChatBooth } from '../lib/field-chat-booths.ts';
 import { filterFieldMapBooths } from '../lib/field-map-search.ts';
 import FieldTodoRows from './FieldTodoRows.tsx';
+import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import './field-map-search.css';
 
 const noEmptyBooths: readonly FieldChatBooth[] = [];
 
-function blurMapSearch() {
+function focusedMapSearch() {
   const input = document.activeElement;
-  if (input instanceof HTMLElement && input.hasAttribute('data-field-map-query')) input.blur();
+  if (input instanceof HTMLInputElement && input.hasAttribute('data-field-map-query')) return input;
 }
 
 export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
@@ -21,12 +22,12 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   onClose: () => void;
 }) {
   function close() {
-    blurMapSearch();
+    focusedMapSearch()?.blur();
     onClose();
   }
 
   return <form className="live-field-map-search-bar" role="search" aria-label="搜索地图摊位"
-    onSubmit={event => { event.preventDefault(); onOpen(); blurMapSearch(); }}
+    onSubmit={event => { event.preventDefault(); onOpen(); focusedMapSearch()?.blur(); }}
     onKeyDown={event => {
       if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     }}>
@@ -40,38 +41,37 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
   </form>;
 }
 
-export function FieldMapSearchResults({ groups, emptyBooths = noEmptyBooths, query, renderCard, onOpenEmpty, boothForGroup, children }: {
+export function FieldMapSearchResults({ groups, emptyBooths = noEmptyBooths, query, renderCard, onOpenEmpty, boothForGroup, onClose, children }: {
   groups: readonly FieldBoothTodo[];
   emptyBooths?: readonly FieldChatBooth[];
   query: string;
   renderCard: (group: FieldBoothTodo) => ReactNode;
   onOpenEmpty: (booth: FieldChatBooth, target: HTMLElement) => void;
   boothForGroup?: (group: FieldBoothTodo) => FieldChatBooth | undefined;
+  onClose: () => void;
   children?: ReactNode;
 }) {
-  const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
+  const panel = useRef<HTMLElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const visible = useMemo(() => filterFieldMapBooths(groups, emptyBooths, query, boothForGroup), [groups, emptyBooths, query, boothForGroup]);
 
-  return <section className="live-field-map-results" aria-label="地图摊位列表">
-    <span className="live-field-map-results-grip" aria-hidden="true" />
-    <div className="live-field-map-results-scroll"
-      onTouchStart={event => {
-        const finger = event.touches.length === 1 ? event.touches[0] : undefined;
-        touchStart.current = finger && { x: finger.clientX, y: finger.clientY };
-      }}
-      onTouchMove={event => {
-        const start = touchStart.current;
-        const finger = event.touches.length === 1 ? event.touches[0] : undefined;
-        if (!start || !finger) return;
-        const dy = finger.clientY - start.y;
-        const dx = Math.abs(finger.clientX - start.x);
-        if (dy > 12 && dy > dx) {
-          touchStart.current = undefined;
-          blurMapSearch();
-        }
-      }}
-      onTouchEnd={() => { touchStart.current = undefined; }}
-      onTouchCancel={() => { touchStart.current = undefined; }}>
+  function close() {
+    focusedMapSearch()?.blur();
+    onClose();
+  }
+
+  useFieldSheetDrag(panel, close, true, false, undefined, {
+    scrollArea: scroller,
+    allowDragFrom: control => control.matches('.live-field-task'),
+    keyboardInput: focusedMapSearch,
+  });
+
+  return <section ref={panel} className="live-field-map-results" aria-label="地图摊位列表">
+    <div className="live-field-map-results-header" data-field-sheet-grip>
+      <button type="button" className="live-field-map-results-close" data-no-swipe aria-label="退出摊位搜索" onClick={close}><X size={16} /></button>
+      <span className="live-field-map-results-grip" aria-hidden="true" />
+    </div>
+    <div ref={scroller} className="live-field-map-results-scroll">
       {children}
       {visible.groups.length > 0 && <FieldTodoRows groups={visible.groups} renderCard={renderCard} />}
       {visible.emptyBooths.length > 0 && <ul className="live-field-map-empty-booths">{visible.emptyBooths.map(booth =>

@@ -2,6 +2,16 @@ import { mapEditorCanvasSize, mapEditorFraming, type MapEditorSize, type MapEdit
 
 export type FieldMapPoint = { x: number; y: number };
 export type FieldMapCamera = FieldMapPoint & { scale: number };
+export type FieldMapLayout = {
+  mapId: string;
+  viewport: MapEditorSize;
+  canvas: MapEditorSize;
+  detailOpen: boolean;
+  focusCode?: string;
+  focus: FieldMapPoint;
+  focusRevision?: number;
+  resetRevision?: number;
+};
 
 export function fieldMapCanvasSize(background?: MapEditorSize): MapEditorSize {
   if (!background) return mapEditorCanvasSize;
@@ -27,4 +37,29 @@ export function positionFieldMap(scale: number, anchor: FieldMapPoint, mapPoint:
 
 export function moveFieldMapCamera(camera: FieldMapCamera, source: FieldMapPoint, destination: FieldMapPoint, scale = camera.scale): FieldMapCamera {
   return positionFieldMap(scale, destination, { x: (source.x - camera.x) / camera.scale, y: (source.y - camera.y) / camera.scale });
+}
+
+export function locateFieldMap(layout: FieldMapLayout, scale: number) {
+  return positionFieldMap(scale, fieldMapAnchor(layout.viewport, layout.detailOpen),
+    { x: layout.canvas.width * layout.focus.x, y: layout.canvas.height * layout.focus.y });
+}
+
+export function updateFieldMapLayout(camera: FieldMapCamera, previous: FieldMapLayout | undefined, next: FieldMapLayout, rule: MapEditorZoomRule) {
+  if (!previous || previous.mapId !== next.mapId || previous.resetRevision !== next.resetRevision) {
+    return locateFieldMap(next, defaultFieldMapScale(rule, next.viewport, next.canvas));
+  }
+  if (previous.focusRevision !== next.focusRevision || previous.focusCode !== next.focusCode
+    || previous.focus.x !== next.focus.x || previous.focus.y !== next.focus.y) {
+    return locateFieldMap(next, camera.scale);
+  }
+
+  const from = fieldMapAnchor(previous.viewport, previous.detailOpen);
+  const to = fieldMapAnchor(next.viewport, next.detailOpen);
+  const widthRatio = next.canvas.width / previous.canvas.width;
+  const heightRatio = next.canvas.height / previous.canvas.height;
+  if (from.x === to.x && from.y === to.y && widthRatio === 1 && heightRatio === 1) return camera;
+  return positionFieldMap(camera.scale, to, {
+    x: (from.x - camera.x) / camera.scale * widthRatio,
+    y: (from.y - camera.y) / camera.scale * heightRatio,
+  });
 }

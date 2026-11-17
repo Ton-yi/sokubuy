@@ -388,11 +388,6 @@ export default function FieldPreferences({ value, onChange }: {
             disabled={deferral.reminderTemplate.length + variable.length > 240}
             onClick={() => updateDeferral({ reminderTemplate: deferral.reminderTemplate + variable })}>{label}</button>)}
         </div>
-        <Select label="购买勾选框位置" value={deferral.checkSide} choices={['left', 'right']} labels={sideLabels}
-          onChange={checkSide => updateDeferral({ checkSide })} />
-        <PreferenceGroup label="购买勾选框操作">
-          <GestureChoices value={deferral.checkbox} actions={FIELD_PURCHASE_CHECKBOX_ACTIONS} labels={FIELD_ACTION_LABELS} onChange={checkbox => updateDeferral({ checkbox })} />
-        </PreferenceGroup>
       </>}
     </PreferenceGroup>
   </div>;
