@@ -16,6 +16,10 @@ import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, 
   saveCloudMapDraft, CloudMapDraftConflict, type CloudMapDraft, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
+import {
+  mapEditorDefaultZoom, mapEditorMaxZoom, mapEditorMinZoom, readMapEditorZoomRule, saveMapEditorZoomRule,
+  type MapEditorSize, type MapEditorZoomRule,
+} from '../lib/map-editor-zoom.ts';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
@@ -148,8 +152,21 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const editorActionGuard = useRef<((action: () => void) => void) | null>(null);
   const registerActionGuard = useCallback((guard: ((action: () => void) => void) | null) => { editorActionGuard.current = guard; }, []);
   useEffect(() => { savePreferredDrawPreset(drawPreset); }, [drawPreset]);
-  const [zoom, setZoom] = useState(1);
+  const [zoomRule, setZoomRule] = useState(readMapEditorZoomRule);
+  const [viewportSize, setViewportSize] = useState<MapEditorSize>();
+  const [manualZoom, setManualZoom] = useState<{ draftId: string; value: number }>();
   const [fitKey, setFitKey] = useState(0);
+  const defaultZoom = mapEditorDefaultZoom(zoomRule, viewportSize, edit?.file.background);
+  const zoom = manualZoom && manualZoom.draftId === edit?.id ? manualZoom.value : defaultZoom;
+  const maxZoom = Math.max(mapEditorMaxZoom, defaultZoom, zoom);
+  const onViewportResize = useCallback((size: MapEditorSize) => {
+    setViewportSize(previous => previous?.width === size.width && previous.height === size.height ? previous : size);
+  }, []);
+  const fitCanvas = useCallback(() => {
+    setManualZoom(undefined);
+    setFitKey(key => key + 1);
+  }, []);
+  useEffect(() => { if (!workspaceOpen) fitCanvas(); }, [fitCanvas, workspaceOpen]);
   const saveInFlight = useRef(false);
   const mutationRequest = useRef<{ owner: object; controller: AbortController } | null>(null);
   const autosaveBlocked = useRef(false);
@@ -398,9 +415,18 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (editorActionGuard.current) editorActionGuard.current(action); else action();
   }
 
-  function fitCanvas() {
-    setZoom(1);
-    setFitKey(key => key + 1);
+  function changeZoom(value: number) {
+    if (edit && value !== zoom) setManualZoom({ draftId: edit.id, value });
+  }
+
+  function stepZoom(delta: number) {
+    changeZoom(Math.max(mapEditorMinZoom, Math.min(maxZoom, Math.round((zoom + delta) * 100) / 100)));
+  }
+
+  function changeZoomRule(rule: MapEditorZoomRule) {
+    setZoomRule(rule);
+    saveMapEditorZoomRule(rule);
+    fitCanvas();
   }
 
   function openDraft(draft: Draft | undefined) {
@@ -1066,8 +1092,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       navigationLocked={locked} busy={busy || syncing}
       savedLabel={edit ? (saveInFlight.current ? '保存中…' : dirty ? '未保存' : edit.localOnly ? '待同步' : `已保存 · 版本 ${edit.revision}`) : undefined}
       notice={notice} noticeId={noticeId} error={fileValidationError || error} members={members}
-      zoom={{ percent: Math.round(zoom * 100), onIn: () => setZoom(value => Math.min(4, Math.round((value + .25) * 100) / 100)),
-        onOut: () => setZoom(value => Math.max(.25, Math.round((value - .25) * 100) / 100)), onFit: fitCanvas }}
+      onViewportResize={onViewportResize}
+      zoom={{ percent: zoom * 100, onIn: () => stepZoom(.25), onOut: () => stepZoom(-.25), onFit: fitCanvas,
+        rule: zoomRule, onRuleChange: changeZoomRule }}
       tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: id === 'browse' ? undefined : mapEditorToolShortcuts[id],
         icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range') || (id === 'draw' && tool === 'matrix'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
@@ -1111,7 +1138,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           <button type="button" className="primary" disabled={!canApplyCurrent || applyDay.date !== activityDay} onClick={() => void applyCurrentMap()}>{busy ? '正在套用…' : '确认套用'}</button>
         </WorkspaceDialog>}
       </>}>
-      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} onZoomChange={setZoom} fitKey={fitKey} historyRevision={historyRevision}
+      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} maxZoom={maxZoom} onZoomChange={changeZoom} fitKey={fitKey} historyRevision={historyRevision}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {

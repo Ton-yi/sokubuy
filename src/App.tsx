@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { version as appVersion } from '../package.json';
 import { ArrowRight, ArrowUpRight, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, Database, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
@@ -6,6 +6,7 @@ import RuleLab from './components/RuleLab.tsx';
 import ImportLab from './components/ImportLab.tsx';
 import EnvironmentPage from './components/EnvironmentPage.tsx';
 import { eventFieldHash, eventFieldLocation, type EventMapLocation } from './lib/event-maps.ts';
+import { blockFieldEdgeNavigation } from './lib/field-viewport.ts';
 import { workspaceHash, workspaceRoute, type WorkspaceSelection } from './lib/workspace-selection.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
@@ -120,6 +121,10 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const [navigationError, setNavigationError] = useState('');
+  const fieldVisible = page === 'field' || page === 'fixture';
+  useLayoutEffect(() => {
+    if (fieldVisible) return blockFieldEdgeNavigation(document, navigator);
+  }, [fieldVisible]);
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();

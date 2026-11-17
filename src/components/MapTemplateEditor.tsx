@@ -7,6 +7,7 @@ import { pasteMapBoothCells, pasteMapBoothGroup, rotateMapBoothCellClockwise } f
 import { selectMapBooth, selectMapBoothsInRect } from '../domain/map-selection.ts';
 import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
+import { mapEditorCanvasSize, mapEditorFraming, mapEditorMaxZoom, mapEditorMinZoom, type MapEditorSize } from '../lib/map-editor-zoom.ts';
 import BoothEditForm from './BoothEditForm.tsx';
 import MapBatchPanel from './MapBatchPanel.tsx';
 import DockPanels from './DockPanels.tsx';
@@ -48,8 +49,7 @@ const patternIssueMessage: Record<MapPatternIssue, string> = {
   overlap: '所选格子有重叠，请先调整间距。',
 };
 
-type CanvasSize = { width: number; height: number };
-type Background = CanvasSize & { url?: string; opacity: number };
+type Background = MapEditorSize & { url?: string; opacity: number };
 type Point = Pick<Rect, 'x' | 'y'>;
 type Camera = Point & { fitKey?: number };
 type CellCopy = { ids: readonly string[]; groupId?: string };
@@ -115,7 +115,7 @@ const nudgeDirection: Record<string, readonly [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
 
-function position(event: Pick<PointerEvent<SVGSVGElement>, 'currentTarget' | 'clientX' | 'clientY'>, canvas: CanvasSize, clampToCanvas = false): Point | null {
+function position(event: Pick<PointerEvent<SVGSVGElement>, 'currentTarget' | 'clientX' | 'clientY'>, canvas: MapEditorSize, clampToCanvas = false): Point | null {
   const matrix = event.currentTarget.getScreenCTM();
   if (!matrix) return null;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
@@ -124,11 +124,11 @@ function position(event: Pick<PointerEvent<SVGSVGElement>, 'currentTarget' | 'cl
   return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
 }
 
-function canvasRect(rect: Rect, canvas: CanvasSize): Rect {
+function canvasRect(rect: Rect, canvas: MapEditorSize): Rect {
   return { x: rect.x * canvas.width, y: rect.y * canvas.height, width: rect.width * canvas.width, height: rect.height * canvas.height };
 }
 
-function BoothDrawing({ unit, canvas }: { unit: BoothUnit; canvas: CanvasSize }) {
+function BoothDrawing({ unit, canvas }: { unit: BoothUnit; canvas: MapEditorSize }) {
   const rect = canvasRect(unit.hitArea, canvas);
   const polygon = boothHitPolygon(unit.hitArea);
   const labelPoint = boothLabelPoint(unit.hitArea);
@@ -154,13 +154,13 @@ type EditorGesture = {
 type FillPreview = { cells: readonly BoothCell[]; groups: readonly MapTemplateGroup[]; stop?: MapGroupPatternFill['stop'] };
 
 export default function MapTemplateEditor({
-  value, onChange, onCellEditChange, background, disabled = false, workspace = false, zoom = 1, fitKey,
+  value, onChange, onCellEditChange, background, disabled = false, workspace = false, zoom = 1, maxZoom = mapEditorMaxZoom, fitKey,
   tool: controlledTool, onToolChange, onZoomChange, historyRevision, backgroundControls,
   drawPreset = { prefix: 'A', shape: 'single', width: .08, height: .06 }, drawRequest = 0, matrixRequest = 0, registerActionGuard,
 }: {
   value: MapTemplateFile; onChange: (value: MapTemplateFile, change?: MapEditorChange) => void;
   onCellEditChange: (editing: boolean) => void; background?: Background; disabled?: boolean; workspace?: boolean;
-  zoom?: number; fitKey?: number; tool?: MapEditorTool; onToolChange?: (tool: MapEditorTool) => void;
+  zoom?: number; maxZoom?: number; fitKey?: number; tool?: MapEditorTool; onToolChange?: (tool: MapEditorTool) => void;
   onZoomChange?: (zoom: number) => void; historyRevision?: number; backgroundControls?: ReactNode;
   drawPreset?: DrawPreset; drawRequest?: number; matrixRequest?: number;
   registerActionGuard?: (guard: ((action: () => void) => void) | null) => void;
@@ -223,8 +223,8 @@ export default function MapTemplateEditor({
   const selectedGroupId = selectedGroup?.id;
   const contextGroup = groups.find(group => group.id === contextGroupId);
   const original = value.cells.find(cell => cell.id === draft?.id);
-  const canvas = background ?? value.background ?? { width: 1000, height: 1000 };
-  const span = workspace ? 1.18 / zoom : 1;
+  const canvas = background ?? value.background ?? mapEditorCanvasSize;
+  const span = workspace ? mapEditorFraming / zoom : 1;
   const viewport = {
     x: cameraPosition.x + canvas.width * (1 - span) / 2,
     y: cameraPosition.y + canvas.height * (1 - span) / 2,
@@ -241,7 +241,7 @@ export default function MapTemplateEditor({
   const zoomAtPointer = useEffectEvent((delta: number, clientX: number, clientY: number) => {
     const svg = canvasRef.current, matrix = svg?.getScreenCTM();
     if (!matrix || !onZoomChange || gesture.current || panGesture.current || groupNormalization) return;
-    const next = clamp(zoom * Math.exp(-delta * .0016), .25, 4);
+    const next = clamp(zoom * Math.exp(-delta * .0016), mapEditorMinZoom, maxZoom);
     if (next === zoom) return;
     const anchor = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
     const ratio = 1 - zoom / next;
@@ -883,7 +883,7 @@ export default function MapTemplateEditor({
     const pan = panGesture.current;
     if (pan?.pointerId === event.pointerId) {
       const dx = event.clientX - pan.start.x, dy = event.clientY - pan.start.y;
-      if (pan.zoom !== undefined) { onZoomChange?.(clamp(pan.zoom * Math.exp(dx / 560 - dy / 170), .25, 4)); return; }
+      if (pan.zoom !== undefined) { onZoomChange?.(clamp(pan.zoom * Math.exp(dx / 560 - dy / 170), mapEditorMinZoom, maxZoom)); return; }
       setCamera({ fitKey, x: clamp(pan.camera.x - dx / pan.scale, -canvas.width, canvas.width), y: clamp(pan.camera.y - dy / pan.scale, -canvas.height, canvas.height) }); return;
     }
     const current = gesture.current; if (current?.pointerId !== event.pointerId) return;

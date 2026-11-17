@@ -90,9 +90,12 @@ function firstImage(images: readonly FieldDemandImage[], failed: ReadonlySet<str
 }
 
 function canDragRail(target: EventTarget): target is Element {
-  return target instanceof Element && !target.closest(
-    'input, select, textarea, label, a, [contenteditable], [role="listbox"], .field-deferral-wheel, .field-deferral-recipient-list',
-  );
+  if (!(target instanceof Element) || target.closest(
+    'input, select, textarea, label, a, [contenteditable], .field-deferral-recipient-list',
+  )) return false;
+  // The time wheel scrolls natively on the vertical axis. Horizontal drift
+  // can still be claimed by the card's rail observer.
+  return Boolean(target.closest('.field-wheel')) || !target.closest('[role="listbox"], .field-deferral-wheel');
 }
 
 export default function LiveFieldTaskCard({
@@ -111,6 +114,7 @@ export default function LiveFieldTaskCard({
   const thumbnail = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const collapseButton = useRef<HTMLButtonElement>(null);
   const swipeFrame = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const dragDirectionRef = useRef<Direction>(undefined);
@@ -269,7 +273,6 @@ export default function LiveFieldTaskCard({
       : activeDirection === 'left' ? 'right' as const : 'left' as const,
   };
   const faceGesture = useFieldGesture({ ...swipeGesture, scope: gestureScope, onSingle: activeDirection ? () => collapse() : undefined });
-  const collapseGesture = useFieldGesture({ ...swipeGesture, scope: gestureScope, onSingle: () => collapse(true) });
   const railGesture = useFieldGesture({ ...swipeGesture, scope: gestureScope, disabled: !activeDirection, retainNativeClick: true });
   const bodyGesture = useFieldGesture({
     ...swipeGesture,
@@ -353,7 +356,10 @@ export default function LiveFieldTaskCard({
         data-swiping={Boolean(dragDirection)}
         style={{ '--task-rail-width': railWidth, '--task-face-peek': `${facePeekWidth}px` } as CSSProperties}
         onPointerDownCapture={event => {
-          if (activeDirection && canDragRail(event.target) && rail.current?.contains(event.target)) railGesture.onPointerDown?.(event);
+          if (!activeDirection || !canDragRail(event.target)) return;
+          if (rail.current?.contains(event.target) || collapseButton.current?.contains(event.target)) {
+            railGesture.onPointerDown?.(event);
+          }
         }}
         onPointerMoveCapture={railGesture.onPointerMove}
         onPointerUpCapture={railGesture.onPointerUp}
@@ -385,8 +391,14 @@ export default function LiveFieldTaskCard({
             {more}
           </div>
           {preferences.checkSide === 'right' && check}
-          {activeDirection && <button type="button" className="live-field-task__collapse" aria-label="收起侧滑操作" aria-controls={railId}
-            {...collapseGesture}>
+          {activeDirection && <button ref={collapseButton} type="button" className="live-field-task__collapse"
+            aria-label="收起侧滑操作" aria-controls={railId}
+            onPointerDown={event => {
+              // The frame observes drags. Keep the arrow mounted through
+              // pointerup so the native click cannot land on a covered control.
+              event.stopPropagation();
+            }}
+            onClick={event => { event.stopPropagation(); collapse(true); }}>
             {activeDirection === 'left' ? <ChevronRight size={20} aria-hidden="true" /> : <ChevronLeft size={20} aria-hidden="true" />}
           </button>}
         </div>

@@ -200,6 +200,17 @@
 .map-ws-zoom { gap: 2px; padding: 3px; }
 .map-ws-zoom .map-ws-icon, .map-ws-help .map-ws-icon { width: 35px; min-height: 35px; }
 .map-ws-fit { min-width: 49px; padding: 0 5px; border-radius: 7px; background: transparent; font-size: 11px; font-variant-numeric: tabular-nums; }
+.map-ws-zoom-popover {
+  right: 0;
+  bottom: calc(100% + 7px);
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+.map-ws-zoom-popover label { display: grid; gap: 5px; color: var(--ws-ink); font-size: 12px; }
+.map-ws-zoom-popover select, .map-ws-zoom-popover input { min-height: 36px; font-size: 14px; }
+.map-ws-zoom-input { display: flex; align-items: center; gap: 7px; }
+.map-ws-zoom-input input { min-width: 0; width: 100%; }
 .map-ws-help { position: relative; padding: 3px; }
 .map-ws-guide { width: min(430px, calc(100% - 28px)); max-height: calc(100dvh - 28px); margin: auto; padding: 19px; border: 1px solid #dce5de; border-radius: 15px; color: var(--ws-ink); background: #fff; box-shadow: var(--ws-shadow); }
 .map-ws-guide::backdrop { background: #172e287a; }

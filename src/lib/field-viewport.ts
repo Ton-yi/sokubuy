@@ -36,6 +36,34 @@ export function fieldViewportBounds(metrics: FieldViewportMetrics): FieldViewpor
   return { height: Math.round(height), top: Math.round(top) };
 }
 
+const edgeClass = 'field-edge-navigation-blocked';
+const fieldBackEdgeWidth = 20;
+type EdgeDocument = Pick<Document, 'documentElement' | 'addEventListener' | 'removeEventListener'>;
+type EdgeNavigator = Pick<Navigator, 'platform' | 'maxTouchPoints'>;
+
+export function blockFieldEdgeNavigation(document: EdgeDocument, navigator: EdgeNavigator): () => void {
+  const classes = document.documentElement.classList;
+  const wasBlocked = classes.contains(edgeClass);
+  const appleTouch = /^(iPhone|iPad|iPod)/.test(navigator.platform) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const listener = { capture: true, passive: false };
+
+  function guardEdge(event: TouchEvent) {
+    if (!event.cancelable || event.touches.length !== 1 || event.changedTouches.length !== 1) return;
+    const { clientX } = event.changedTouches[0];
+    if (clientX >= 0 && clientX < fieldBackEdgeWidth) event.preventDefault();
+  }
+
+  classes.add(edgeClass);
+  // iOS can claim a navigation gesture at touchstart, before the app has
+  // enough movement to classify it. Keep the fallback on the screen edge.
+  if (appleTouch) document.addEventListener('touchstart', guardEdge, listener);
+  return () => {
+    classes.toggle(edgeClass, wasBlocked);
+    if (appleTouch) document.removeEventListener('touchstart', guardEdge, listener);
+  };
+}
+
 const lockClass = 'field-document-lock';
 const offsets = ['--field-document-left', '--field-document-top'] as const;
 type LockDocument = Pick<Document, 'documentElement' | 'body'>;

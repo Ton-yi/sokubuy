@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
+import { blockFieldEdgeNavigation, fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
 
 const normal = { layoutHeight: 812, height: 812, offsetTop: 0, scale: 1, editing: false };
 
@@ -94,4 +94,28 @@ test('document lock restores preexisting flags and custom property priority with
   assert.equal(fixture.style.getPropertyValue('--field-document-left'), '7px');
   assert.equal(fixture.style.getPropertyPriority('--field-document-left'), 'important');
   assert.equal(fixture.style.overflow, 'hidden');
+});
+
+test('field edge navigation fallback is limited to single Apple touches at the left edge', () => {
+  const { document: fixture } = lockFixture();
+  const target = Object.assign(new EventTarget(), { documentElement: fixture.documentElement });
+  const document = target as unknown as Parameters<typeof blockFieldEdgeNavigation>[0];
+  function touchStart(clientX: number, count = 1) {
+    const touches = Array.from({ length: count }, () => ({ clientX }));
+    const event = Object.assign(new Event('touchstart', { cancelable: true }), { touches, changedTouches: touches });
+    return !target.dispatchEvent(event);
+  }
+  const desktopExit = blockFieldEdgeNavigation(document, { platform: 'MacIntel', maxTouchPoints: 0 });
+  assert.equal(fixture.documentElement.classList.contains('field-edge-navigation-blocked'), true);
+  assert.equal(touchStart(1), false);
+  desktopExit();
+
+  const exit = blockFieldEdgeNavigation(document, { platform: 'MacIntel', maxTouchPoints: 5 });
+  assert.equal(touchStart(1), true);
+  assert.equal(touchStart(19), true);
+  assert.equal(touchStart(20), false);
+  assert.equal(touchStart(1, 2), false);
+  exit();
+  assert.equal(fixture.documentElement.classList.contains('field-edge-navigation-blocked'), false);
+  assert.equal(touchStart(1), false);
 });

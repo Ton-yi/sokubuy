@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
   History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, UsersRound, X,
 } from 'lucide-react';
+import { mapEditorMaxZoom, mapEditorMinZoom, validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import './map-workspace-shell.css';
 
-type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock' | `tool:${string}`;
+type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock' | 'zoom' | `tool:${string}`;
 type TemplateOption = { id: string; name: string; detail?: string };
 type WorkspaceMember = { id: string; name: string; status: 'editing' | 'previous'; detail?: string };
 export type WorkspaceTool = { id: string; label: string; shortcut?: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void; popup?: ReactNode; subtools?: readonly WorkspaceTool[] };
@@ -43,7 +44,11 @@ type Props = {
   error?: string;
   members?: readonly WorkspaceMember[];
   membersScopeLabel?: string;
-  zoom?: { percent: number; onIn: () => void; onOut: () => void; onFit: () => void };
+  zoom?: {
+    percent: number; onIn: () => void; onOut: () => void; onFit: () => void;
+    rule: MapEditorZoomRule; onRuleChange: (rule: MapEditorZoomRule) => void;
+  };
+  onViewportResize?: (size: MapEditorSize) => void;
   tools?: { items: readonly WorkspaceTool[] };
   mainMenuOpen?: boolean;
   onMainMenuOpenChange?: (open: boolean) => void;
@@ -99,15 +104,41 @@ function DockChoices({ value, onChange }: { value: DockSide; onChange: (side: Do
   </div>;
 }
 
+function ZoomRuleChoices({ value, onChange }: { value: MapEditorZoomRule; onChange: (rule: MapEditorZoomRule) => void }) {
+  const [percent, setPercent] = useState(String(value.percent));
+  return <>
+    <label>默认放大规则
+      <select value={value.mode} onChange={event => onChange({ ...value, mode: event.currentTarget.value as MapEditorZoomRule['mode'] })}>
+        <option value="width">宽度优先</option>
+        <option value="height">高度适配</option>
+        <option value="percent">百分比</option>
+      </select>
+    </label>
+    {value.mode === 'percent' && <label>默认缩放百分比
+      <span className="map-ws-zoom-input">
+        <input type="number" min={mapEditorMinZoom * 100} max={mapEditorMaxZoom * 100} step={1} value={percent}
+          onChange={event => {
+            const input = event.currentTarget.value;
+            const next = Number(input);
+            setPercent(input);
+            if (validMapEditorZoomPercent(next) && next !== value.percent) onChange({ ...value, percent: next });
+          }} onBlur={() => setPercent(String(value.percent))} />
+        <span aria-hidden="true">%</span>
+      </span>
+    </label>}
+  </>;
+}
+
 export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
   onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
   hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
-  membersScopeLabel = '此浏览器', zoom, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
+  membersScopeLabel = '此浏览器', zoom, onViewportResize, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
 }: Props) {
   const popupId = useId();
   const shell = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const popupTrigger = useRef<HTMLButtonElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const focusPopup = useRef(false);
@@ -149,11 +180,28 @@ export default function MapWorkspaceShell({
 
   useEffect(() => () => window.clearTimeout(saveTimer.current), []);
 
+  useLayoutEffect(() => {
+    const viewport = content.current;
+    if (!viewport || !onViewportResize) return;
+    const measure = () => {
+      const { width, height } = viewport.getBoundingClientRect();
+      if (width > 0 && height > 0) onViewportResize({ width, height });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [onViewportResize]);
+
   useEffect(() => {
     if (!popup) return;
     if (focusPopup.current) {
       focusPopup.current = false;
-      document.getElementById(`${popupId}-${popup}`)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus();
+      document.getElementById(`${popupId}-${popup}`)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')?.focus();
     }
     function dismiss(event: globalThis.PointerEvent) {
       if (event.target instanceof Element && event.target.closest('[data-map-ws-popup]')) return;
@@ -277,7 +325,7 @@ export default function MapWorkspaceShell({
 
   const saveTitle = onToggleAutoSave ? `保存草稿 · 双击${autoSave ? '关闭' : '开启'}自动保存` : '保存草稿';
   return <section ref={shell} className="map-ws" aria-label="地图编辑工作台" data-map-workspace-shortcuts-paused={popup ? '' : undefined}>
-    <div className="map-ws-content">{children}</div>
+    <div ref={content} className="map-ws-content">{children}</div>
 
     <header className="map-ws-top">
       <div className="map-ws-surface map-ws-file" data-map-ws-popup>
@@ -373,10 +421,15 @@ export default function MapWorkspaceShell({
     {error && <div className="map-ws-message map-ws-message-error" role="alert">{error}</div>}
 
     <div className="map-ws-utility">
-      {zoom && <div className="map-ws-surface map-ws-zoom" aria-label="地图缩放">
+      {zoom && <div className="map-ws-surface map-ws-zoom" aria-label="地图缩放" data-map-ws-popup>
         <button type="button" className="map-ws-icon" aria-label="缩小地图" title="缩小地图" onClick={zoom.onOut}><Minus size={18} /></button>
-        <button type="button" className="map-ws-fit" aria-label={`当前 ${Math.round(zoom.percent)}%，适合窗口`} title="适合窗口" onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
+        <button type="button" className="map-ws-fit" aria-label={`当前 ${Math.round(zoom.percent)}%，恢复默认缩放`} title="恢复默认缩放" onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
         <button type="button" className="map-ws-icon" aria-label="放大地图" title="放大地图" onClick={zoom.onIn}><Plus size={18} /></button>
+        <button type="button" className="map-ws-icon" aria-label="默认放大规则" title="默认放大规则" {...popupAttrs('zoom')}
+          onClick={event => togglePopup('zoom', event)}><ChevronDown size={16} /></button>
+        {popup === 'zoom' && <div id={`${popupId}-zoom`} className="map-ws-popover map-ws-zoom-popover">
+          <ZoomRuleChoices value={zoom.rule} onChange={zoom.onRuleChange} />
+        </div>}
       </div>}
       <div className="map-ws-surface map-ws-help">
         <button type="button" className="map-ws-icon" aria-label="操作指南" title="操作指南" aria-haspopup="dialog" aria-controls={`${popupId}-help`}
@@ -388,7 +441,7 @@ export default function MapWorkspaceShell({
       <header><h2 id={`${popupId}-help-title`}>操作指南</h2>
         <button type="button" className="map-ws-icon" aria-label="关闭操作指南" onClick={() => guide.current?.close()}><X size={18} /></button>
       </header>
-      <p>在画布上滚动鼠标滚轮可围绕指针缩放。点击右下角的缩放百分比可让地图适合窗口。拖动工具栏手柄可切换停靠位置。</p>
+      <p>在画布上滚动鼠标滚轮可围绕指针缩放。点击右下角的百分比可恢复默认缩放，旁边的箭头可设置默认规则。拖动工具栏手柄可切换停靠位置。</p>
       <h3>键盘快捷键</h3>
       <dl>
         {tools?.items.flatMap(tool => tool.subtools?.length ? tool.subtools : [tool]).filter(tool => tool.shortcut).map(tool => <div key={tool.id}><dt>{tool.label}</dt><dd><kbd>{tool.shortcut}</kbd></dd></div>)}
