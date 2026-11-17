@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe, classifyTaskCardSwipe, shouldDismissFieldSheet } from '../src/lib/swipe.ts';
+import { classifySwipe, classifyTaskCardSwipe, shouldDismissFieldSheet, taskCardSwipeIntent, taskCardSwipeVelocity } from '../src/lib/swipe.ts';
 
 test('swipes follow the selected axis and sign', () => {
   assert.equal(classifySwipe({ x: -100, y: 10, durationMs: 240 }, 'horizontal'), 'left');
@@ -41,7 +41,35 @@ test('task actions follow physical swipe direction and accept short horizontal f
   assert.equal(classifyTaskCardSwipe({ x: -60, y: 5, durationMs: 400 }, true), 'left');
   assert.equal(classifyTaskCardSwipe({ x: 30, y: -7, durationMs: 40 }, true), 'right');
   assert.equal(classifyTaskCardSwipe({ x: 30, y: 5, durationMs: 350 }, true), null);
-  assert.equal(classifyTaskCardSwipe({ x: -60, y: 52, durationMs: 400 }, false), null);
+  assert.equal(classifyTaskCardSwipe({ x: -60, y: 55, durationMs: 400 }, false), null);
+});
+
+test('task card waits for intent then keeps its axis when the finger drifts', () => {
+  assert.equal(taskCardSwipeIntent(8, 0), null);
+  assert.equal(taskCardSwipeIntent(9, 4), 'horizontal');
+  assert.equal(taskCardSwipeIntent(6, 9), 'vertical');
+  assert.equal(taskCardSwipeIntent(15, 14), null);
+  assert.equal(classifyTaskCardSwipe({ x: -45, y: 65, durationMs: 450 }, true), 'left');
+  assert.equal(classifyTaskCardSwipe({ x: -45, y: 65, durationMs: 450 }, false), null);
+});
+
+test('task card reveal scales by the action rail and return takes a shorter drag', () => {
+  const drag = { x: 32, y: 0, durationMs: 400, velocityX: 0 };
+  assert.equal(classifyTaskCardSwipe(drag, true, { railWidth: 70 }), 'right');
+  assert.equal(classifyTaskCardSwipe(drag, true, { railWidth: 132 }), null);
+  assert.equal(classifyTaskCardSwipe(drag, true, { railWidth: 132, closingDirection: 'right' }), 'right');
+  assert.equal(classifyTaskCardSwipe(drag, true, { railWidth: 132, closingDirection: 'left' }), null);
+  assert.equal(classifyTaskCardSwipe({ ...drag, x: 44 }, true, { railWidth: 280 }), 'right');
+});
+
+test('task card uses recent flick velocity and respects a retreat at release', () => {
+  const flick = taskCardSwipeVelocity([{ x: 0, at: 0 }, { x: 8, at: 385 }, { x: 25, at: 418 }]);
+  assert.ok(flick > .5);
+  assert.equal(classifyTaskCardSwipe({ x: 25, y: 0, durationMs: 418, velocityX: flick }, true), 'right');
+  assert.equal(taskCardSwipeVelocity([{ x: 0, at: 0 }, { x: 25, at: 400 }]), 0);
+  assert.equal(classifyTaskCardSwipe({ x: 44, y: 0, durationMs: 400, velocityX: -.25 }, true), null);
+  assert.equal(classifyTaskCardSwipe({ x: 12, y: 0, durationMs: 26, velocityX: .45 }, true, { closingDirection: 'right' }), 'right');
+  assert.equal(classifyTaskCardSwipe({ x: 12, y: 0, durationMs: 26, velocityX: .45 }, true), null);
 });
 
 test('task sheet closes on a fast downward flick or long pull and ignores a short slow pull or reversal', () => {

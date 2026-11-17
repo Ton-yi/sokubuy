@@ -8,7 +8,7 @@ import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subsc
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chrome.ts';
-import { DEFAULT_FIELD_REMINDER, FIELD_ACTION_LABELS, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
+import { DEFAULT_FIELD_REMINDER, FIELD_ACTION_LABELS, useFieldPreferences, type FieldAction, type FieldGesture, type FieldSide, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
 import { saveFieldPhoto } from '../lib/field-photos.ts';
@@ -228,6 +228,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
   const [assignedToMe, setAssignedToMe] = useState(false);
   const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [openTaskSwipe, setOpenTaskSwipe] = useState<{ groupId: string; direction: FieldSide; list: string }>();
   const [showCombinedDemand, setShowCombinedDemand] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [notice, setNotice] = useState<Notice>();
@@ -888,6 +889,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
   });
   const visibleBooths = groupFieldBoothTodos(sorted);
+  const swipeList = JSON.stringify([teamId, eventId, selectedDay, inDeferred]);
+  const activeTaskSwipe = tab === 'tasks' && !selected && openTaskSwipe?.list === swipeList &&
+    visibleBooths.some(group => group.id === openTaskSwipe.groupId) ? openTaskSwipe : undefined;
+  useEffect(() => {
+    if (openTaskSwipe && !activeTaskSwipe) {
+      setOpenTaskSwipe(current => current === openTaskSwipe ? undefined : current);
+    }
+  }, [openTaskSwipe, activeTaskSwipe]);
   const progress = data?.snapshot;
   const selectedDayFrozen = progress?.frozenDays?.includes(selectedDay);
   const dayProgress = selectedDay && progress ? dayRows.reduce((total, row) => {
@@ -1068,6 +1077,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       priority={priority} provisionalLabel={provisionalLabel}
       gestureVersion={taskIds.map(id => id + ':' + (states.get(id)?.version ?? '')).join('/')}
       preferences={taskPreferences} scope={{ client, teamId, eventId, userId }}
+      swipeDirection={activeTaskSwipe?.groupId === group.id ? activeTaskSwipe.direction : null}
+      onSwipeStart={() => setOpenTaskSwipe(current => current?.groupId === group.id ? current : undefined)}
+      onSwipeDirectionChange={direction => setOpenTaskSwipe(current => direction
+        ? { groupId: group.id, direction, list: swipeList }
+        : current?.groupId === group.id ? undefined : current)}
       selected={taskIds.every(id => selected?.has(id))} selecting={selected !== null} onSelect={() => changeSelection(taskIds)}
       onStartSelect={() => changeSelection(taskIds)} onAction={(action, target) => performBooth(group, action, target)}
       mapPreview={<BoothThumbnail area={row.eventMapId === activity?.map.id

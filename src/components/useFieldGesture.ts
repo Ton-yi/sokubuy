@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { HTMLAttributes, PointerEvent as ReactPointerEvent } from 'react';
-import { classifyTaskCardSwipe } from '../lib/swipe.ts';
+import { classifyTaskCardSwipe, taskCardSwipeIntent, taskCardSwipeVelocity, taskCardVelocityWindow, type TaskCardSwipeSample } from '../lib/swipe.ts';
 import type { FieldSide } from '../lib/field-preferences.ts';
 
 type Options = {
@@ -9,6 +9,9 @@ type Options = {
   onHold?: (target: HTMLElement) => void;
   onSwipe?: (direction: FieldSide, target: HTMLElement) => void;
   onOffset?: (x: number) => void;
+  swipeClosingDirection?: FieldSide;
+  swipeWidth?: number | ((direction: FieldSide) => number | undefined);
+  retainNativeClick?: boolean;
   disabled?: boolean;
   scope?: string;
 };
@@ -24,6 +27,8 @@ type Press = {
   phase: 'tap' | 'swipe' | 'held' | 'cancelled';
   hasHold: boolean;
   holdTimer?: ReturnType<typeof setTimeout>;
+  samples?: TaskCardSwipeSample[];
+  observeOutside?: AbortController;
 };
 type Tap = { at: number; pointerType: string; scope?: string; timer: ReturnType<typeof setTimeout> };
 
@@ -31,18 +36,19 @@ const doubleDelay = 290;
 const holdDelay = 520;
 const movementTolerance = 12;
 const unavailable = (target: HTMLElement) => !target.isConnected || Boolean(target.closest('[hidden],[inert],:disabled'));
+const claimedPointerEvents = new WeakSet<PointerEvent>();
 
 function clearHold(press: Press) {
   clearTimeout(press.holdTimer);
   press.holdTimer = undefined;
 }
 
-function suppressHoldClick(target: HTMLElement, pointerId: number, pointerType: string) {
+function suppressReleaseClick(target: HTMLElement, pointerId: number, pointerType: string, phase: 'drag' | 'hold' | 'released') {
   const document = target.ownerDocument;
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };
-  let released = false;
-  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let released = phase === 'released';
+  let expiry = released ? setTimeout(stop, 350) : undefined;
 
   function stop() {
     clearTimeout(expiry);
@@ -51,6 +57,7 @@ function suppressHoldClick(target: HTMLElement, pointerId: number, pointerType: 
 
   function release(event: PointerEvent) {
     if (event.pointerId !== pointerId || released) return;
+    if (phase === 'hold') claimedPointerEvents.add(event);
     released = true;
     expiry = setTimeout(stop, 350);
   }
@@ -66,12 +73,27 @@ function suppressHoldClick(target: HTMLElement, pointerId: number, pointerType: 
   // click from this pointer's release must not activate the new surface.
   document.addEventListener('pointerup', release, options);
   document.addEventListener('pointercancel', release, options);
+  if (phase === 'hold') document.addEventListener('pointermove', event => {
+    // An outer rail can already be tracking a press on a nested control.
+    // Once that control handles the hold, the same pointer cannot start a drag.
+    if (!released && event.pointerId === pointerId) claimedPointerEvents.add(event);
+  }, options);
   document.addEventListener('pointerdown', event => {
     if (event.isPrimary && (released || event.pointerType === pointerType)) stop();
   }, options);
   document.addEventListener('click', suppress, options);
   document.addEventListener('dblclick', suppress, options);
   document.defaultView?.addEventListener('blur', stop, { signal: controller.signal });
+}
+
+function capturePointer(target: HTMLElement, pointerId: number) {
+  try { target.setPointerCapture?.(pointerId); }
+  catch { /* The pointer may already have been released by the browser. */ }
+}
+
+function addSwipeSample(samples: TaskCardSwipeSample[], x: number, at: number) {
+  samples.push({ x, at });
+  while (samples.length > 1 && samples[0].at < at - taskCardVelocityWindow) samples.shift();
 }
 
 // The gesture surface needs touch-action: pan-y so scrolling cancels a press
@@ -96,12 +118,17 @@ export function useFieldGesture(options: Options): Handlers {
     active.phase = 'cancelled';
   }, []);
 
+  const resetPress = useCallback((active: Press) => {
+    press.current = null;
+    clearHold(active);
+    active.observeOutside?.abort();
+    document.removeEventListener('pointerdown', cancelAdditionalTouch, true);
+  }, [cancelAdditionalTouch]);
+
   useEffect(() => () => {
     clearTap();
-    if (press.current) clearHold(press.current);
-    press.current = null;
-    document.removeEventListener('pointerdown', cancelAdditionalTouch, true);
-  }, [cancelAdditionalTouch, clearTap]);
+    if (press.current) resetPress(press.current);
+  }, [resetPress, clearTap]);
 
   const holdEnabled = Boolean(options.onHold);
   useEffect(() => {
@@ -112,10 +139,8 @@ export function useFieldGesture(options: Options): Handlers {
   function finish(event: ReactPointerEvent<HTMLElement>) {
     const active = press.current;
     if (!active || active.id !== event.pointerId) return null;
-    event.stopPropagation();
-    press.current = null;
-    clearHold(active);
-    document.removeEventListener('pointerdown', cancelAdditionalTouch, true);
+    if (!latest.current.retainNativeClick) event.stopPropagation();
+    resetPress(active);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -127,17 +152,26 @@ export function useFieldGesture(options: Options): Handlers {
   return {
     onPointerDown(event) {
       if (event.button !== 0) return;
-      event.stopPropagation();
-      if (latest.current.disabled || !event.isPrimary || press.current) return;
+      const { disabled, onDouble, onHold, onSwipe, retainNativeClick, scope } = latest.current;
+      if (!retainNativeClick) event.stopPropagation();
+      if (disabled || !event.isPrimary) return;
+      const previousPress = press.current;
+      if (previousPress) {
+        if (!retainNativeClick || previousPress.pointerType !== event.pointerType) return;
+        // A fresh primary press of the same type supersedes an observer whose
+        // native release was not delivered (for example outside the window).
+        resetPress(previousPress);
+        if (previousPress.phase === 'swipe') latest.current.onOffset?.(0);
+      }
       suppressClickUntil.current = 0;
       const previous = tap.current;
-      const secondTap = Boolean(previous && latest.current.onDouble
-        && previous.scope === latest.current.scope && previous.pointerType === event.pointerType && event.timeStamp - previous.at <= doubleDelay);
+      const secondTap = Boolean(previous && onDouble
+        && previous.scope === scope && previous.pointerType === event.pointerType && event.timeStamp - previous.at <= doubleDelay);
       if (secondTap) clearTap();
       const active: Press = {
         id: event.pointerId, pointerType: event.pointerType,
-        x: event.clientX, y: event.clientY, startedAt: event.timeStamp, secondTap, scope: latest.current.scope,
-        phase: 'tap', hasHold: Boolean(latest.current.onHold),
+        x: event.clientX, y: event.clientY, startedAt: event.timeStamp, secondTap, scope,
+        phase: 'tap', hasHold: Boolean(onHold), samples: onSwipe ? [{ x: 0, at: event.timeStamp }] : undefined,
       };
       press.current = active;
       const target = event.currentTarget;
@@ -147,39 +181,90 @@ export function useFieldGesture(options: Options): Handlers {
           || target.ownerDocument.hidden) return;
         active.phase = 'held';
         clearTap();
-        suppressHoldClick(target, active.id, active.pointerType);
+        suppressReleaseClick(target, active.id, active.pointerType, 'hold');
         onHold(target);
       }, holdDelay);
       document.addEventListener('pointerdown', cancelAdditionalTouch, true);
-      try { event.currentTarget.setPointerCapture?.(event.pointerId); }
-      catch { /* The pointer may already have been released by the browser. */ }
+      if (!retainNativeClick) {
+        capturePointer(target, event.pointerId);
+      } else {
+        // Native controls keep their pointer until a horizontal drag wins. A
+        // release outside the observer must still end an unclaimed press.
+        const observer = new AbortController();
+        active.observeOutside = observer;
+        const finishOutside = (up: PointerEvent) => {
+          if (press.current !== active || up.pointerId !== active.id || up.composedPath().includes(target)) return;
+          resetPress(active);
+          if (active.phase === 'swipe') latest.current.onOffset?.(0);
+        };
+        const options = { capture: true, signal: observer.signal };
+        target.ownerDocument.addEventListener('pointerup', finishOutside, options);
+        target.ownerDocument.addEventListener('pointercancel', finishOutside, options);
+      }
     },
     onPointerMove(event) {
       const active = press.current;
       if (!active || active.id !== event.pointerId) return;
-      event.stopPropagation();
+      const { disabled, onSwipe, onOffset, retainNativeClick, scope } = latest.current;
+      if (!retainNativeClick) event.stopPropagation();
       if (active.phase === 'cancelled' || active.phase === 'held') return;
+      if (claimedPointerEvents.has(event.nativeEvent) || disabled || active.scope !== scope) {
+        clearHold(active);
+        clearTap();
+        if (active.phase === 'swipe') onOffset?.(0);
+        active.phase = 'cancelled';
+        return;
+      }
       const x = event.clientX - active.x;
       const y = event.clientY - active.y;
-      if (active.phase === 'tap' && Math.hypot(x, y) > movementTolerance) {
-        clearHold(active);
-        if (latest.current.onSwipe && Math.abs(x) > Math.abs(y) * 1.25) active.phase = 'swipe';
-        else if (!latest.current.onSwipe || Math.abs(y) > Math.abs(x) * 1.25) active.phase = 'cancelled';
+      if (active.samples) addSwipeSample(active.samples, x, event.timeStamp);
+      if (active.phase === 'tap') {
+        const intent = onSwipe ? taskCardSwipeIntent(x, y) : null;
+        if (intent || Math.hypot(x, y) > movementTolerance) clearHold(active);
+        if (intent === 'horizontal') {
+          active.phase = 'swipe';
+          clearTap();
+          const target = event.currentTarget;
+          if (retainNativeClick) {
+            // Let nested gesture controls see this sample so they can cancel
+            // their own tap or hold before capture transfers to the rail.
+            claimedPointerEvents.add(event.nativeEvent);
+            capturePointer(target, event.pointerId);
+          }
+          suppressReleaseClick(target, active.id, active.pointerType, 'drag');
+        } else if (intent === 'vertical' || !onSwipe && Math.hypot(x, y) > movementTolerance) {
+          active.phase = 'cancelled';
+          if (retainNativeClick) {
+            claimedPointerEvents.add(event.nativeEvent);
+            suppressReleaseClick(event.currentTarget, active.id, active.pointerType, 'drag');
+          }
+        }
       }
-      if (active.phase === 'swipe') latest.current.onOffset?.(x);
+      if (active.phase === 'swipe') onOffset?.(x);
     },
     onPointerUp(event) {
       const active = finish(event);
-      if (!active || active.phase === 'held' || active.phase === 'cancelled' || latest.current.disabled
+      if (!active || claimedPointerEvents.has(event.nativeEvent) || active.phase === 'held' || active.phase === 'cancelled' || latest.current.disabled
         || active.scope !== latest.current.scope || unavailable(event.currentTarget)) return;
-      const { onSingle, onDouble, onSwipe } = latest.current;
+      const { onSingle, onDouble, onSwipe, retainNativeClick, swipeClosingDirection, swipeWidth } = latest.current;
       const target = event.currentTarget;
       const x = event.clientX - active.x;
       const y = event.clientY - active.y;
       const durationMs = event.timeStamp - active.startedAt;
-      if (active.phase === 'swipe' || Math.hypot(x, y) > movementTolerance) {
-        const direction = classifyTaskCardSwipe({ x, y, durationMs }, active.phase === 'swipe');
-        if (direction) onSwipe?.(direction, target);
+      const locked = active.phase === 'swipe';
+      const releaseIntent = active.samples ? taskCardSwipeIntent(x, y) : null;
+      if (locked || releaseIntent || Math.hypot(x, y) > movementTolerance) {
+        if (retainNativeClick && !locked) suppressReleaseClick(target, active.id, active.pointerType, 'released');
+        if (!onSwipe || !active.samples) return;
+        addSwipeSample(active.samples, x, event.timeStamp);
+        const releaseDirection = x < 0 ? 'left' : 'right';
+        const railWidth = typeof swipeWidth === 'function' ? swipeWidth(releaseDirection) : swipeWidth;
+        const direction = classifyTaskCardSwipe({ x, y, durationMs, velocityX: taskCardSwipeVelocity(active.samples) }, locked,
+          { closingDirection: swipeClosingDirection, railWidth });
+        if (direction) {
+          if (!locked && retainNativeClick) claimedPointerEvents.add(event.nativeEvent);
+          onSwipe(direction, target);
+        }
         return;
       }
       if (active.hasHold && durationMs >= holdDelay) return;
@@ -199,8 +284,11 @@ export function useFieldGesture(options: Options): Handlers {
       tap.current = { at: event.timeStamp, pointerType: event.pointerType, scope: active.scope, timer };
     },
     onPointerCancel: finish,
-    onLostPointerCapture: finish,
+    onLostPointerCapture(event) {
+      if (event.target === event.currentTarget) finish(event);
+    },
     onClick(event) {
+      if (latest.current.retainNativeClick) return;
       event.preventDefault();
       event.stopPropagation();
       if (latest.current.disabled) return;
@@ -214,6 +302,7 @@ export function useFieldGesture(options: Options): Handlers {
       latest.current.onSingle?.(event.currentTarget);
     },
     onDoubleClick(event) {
+      if (latest.current.retainNativeClick) return;
       event.preventDefault();
       event.stopPropagation();
     },
