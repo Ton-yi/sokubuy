@@ -1,5 +1,4 @@
 .field-chat { display: grid; gap: 6px; min-width: 0; }
-.field-chat-toolbar { display:flex; align-items:center; gap:6px; min-width:0; }
 .field-chat-heading { display: flex; align-items: center; gap: 4px; min-width:0; }
 .field-chat-heading h2 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .field-chat-heading span { font-size: 10px; color: var(--field-muted); white-space:nowrap; }
@@ -49,7 +48,7 @@
 .field-chat-compose textarea { resize: none; min-width:0; min-height: 44px; height:44px; max-height:44px; padding:10px 8px; line-height:22px; font-size: 16px; width: 100%; }
 .field-chat-compose-actions { display: flex; align-items: center; gap: 4px; }
 .field-chat-compose-actions .field-icon-button { width:32px; min-width:32px; min-height:44px; }
-.field-chat-send { display: inline-flex; justify-content: center; align-items: center; gap: 4px; min-height: 44px; padding: 0 9px; margin-inline-start: auto; background: #315c44; color: #fff; border-radius: 10px; white-space:nowrap; }
+.field-chat-send { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; background: #315c44; color: #fff; border-radius: 10px; }
 .field-chat-send:disabled { opacity: .53; }
 .field-chat-attachments { position:absolute; inset-inline:0; bottom:calc(100% + 4px); display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; max-width:100%; background:#f8faf5; border-radius:9px; z-index:2; scrollbar-width:thin; touch-action:pan-x; }
 .field-chat-compose-chip { flex:none; display: flex; align-items: center; gap: 6px; max-width:260px; height:36px; padding-left: 9px; border-radius: 9px; background: #eff5eb; white-space:nowrap; }
@@ -68,8 +67,8 @@
 .field-chat-mentions small { max-width: 45%; color: var(--field-muted); text-align: end; }
 .field-chat-mentions p { margin: 8px; color: var(--field-muted); }
 .field-chat-room-controls { display: flex; flex:1; gap: 4px; min-width: 0; align-items:center; }
-.field-chat-room-controls select { flex:1; width:0; min-height: 40px; min-width: 0; max-width: 100%; text-overflow:ellipsis; }
-.field-chat-room-controls > .field-icon-button { flex:none; width:32px; min-height:40px; }
+.field-chat-room-controls select { flex:1; width:0; min-height: 38px; min-width: 0; max-width: 100%; padding-inline:6px; font-size:12px; text-overflow:ellipsis; }
+.field-chat-room-controls > .field-icon-button { flex:none; width:32px; min-width:32px; min-height:40px; }
 .field-chat-room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .field-chat-room-actions button { min-height: 36px; }
 .field-chat-main-grants { display: grid; gap: 4px; max-height: 160px; overflow: auto; padding: 8px; border: 1px solid var(--field-line); border-radius: 10px; }

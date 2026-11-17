@@ -239,6 +239,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
+  const [chatRoomControlsTarget, setChatRoomControlsTarget] = useState<HTMLDivElement | null>(null);
   const [reminderTask, setReminderTask] = useState<{ id: string }>();
   const [sharedTask, setSharedTask] = useState<{ id: string; label: string; referenceKind?: 'booth'; eventDay?: string | null }>();
   const [sharedDraft, setSharedDraft] = useState<{ body: string; kind?: 'rescue'; booth?: FieldChatBooth }>();
@@ -1362,12 +1363,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
       scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
   </FieldEventMenu>;
-  const topbar = <header className="field-topbar" onFocusCapture={() => setChromeHidden(false)}>
+  const topbar = <header className={`field-topbar${tab === 'chat' ? ' live-field-chat-topbar' : ''}`} onFocusCapture={() => setChromeHidden(false)}>
     {eventMenu}
     <div className="live-field-event-heading" title={activity?.eventName}>
       <strong>{activity?.eventName ?? '活动现场'}</strong>
       {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}
     </div>
+    {tab === 'chat' && <div className="live-field-chat-room-slot" ref={setChatRoomControlsTarget} />}
     <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
   </header>;
 
@@ -1523,7 +1525,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </section>
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
-            eventDay={chatDay} requestedRoomId={reminderRoom ?? location.chatRoomId}
+            eventDay={chatDay} roomControlsTarget={chatRoomControlsTarget} requestedRoomId={reminderRoom ?? location.chatRoomId}
             booths={chatBooths.entries} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
             onBoothOpen={openChatBooth} resolveBoothReference={resolveBoothReference} onBoothMessages={rememberBoothMentions}
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}

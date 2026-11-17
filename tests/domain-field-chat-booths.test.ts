@@ -54,6 +54,15 @@ test('uses day scope before formatting and never guesses a duplicate hall in a m
   assert.deepEqual(filterFieldChatBooths(index, '西', {}, 1), [west]);
 });
 
+test('places task booths before empty booths before applying the picker limit', () => {
+  const empty = booth('A-02');
+  const task = booth('A-021', { status: 'unavailable' });
+  const index = createFieldChatBoothIndex([empty, task, west, east]);
+  assert.deepEqual(filterFieldChatBooths(index, '', { eventDay: east.eventDay, mapId: west.mapId }, 3), [west, east, task]);
+  assert.deepEqual(filterFieldChatBooths(index, 'A-02'), [task, empty]);
+  assert.equal(resolveFieldChatBooth(index, 'A-02'), empty);
+});
+
 test('does not link email addresses, URLs or longer identifiers', () => {
   const index = createFieldChatBoothIndex([east]);
   const body = 'some-A01@example.com https://event.test/A01?query=A01 www.event.test/A-01 id_A01_01 A-01ZZQ A010 @@@A01';

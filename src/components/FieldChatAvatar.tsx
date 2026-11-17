@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { accountAvatarBucket, accountAvatarPath, checkAccountAvatar } from '../lib/account-profile.ts';
 import type { FieldChatScope } from '../lib/field-chat.ts';
+import { useFieldGesture } from './useFieldGesture.ts';
 import './field-chat-avatar.css';
 
 type AvatarScope = FieldChatScope & { roomId: string };
@@ -111,11 +112,42 @@ export function useFieldChatAvatarUrls(client: SupabaseClient, scope: AvatarScop
   return display?.cache === cache ? display.urls : emptyAvatars;
 }
 
-export default function FieldChatAvatar({ url, authorName }: { url?: string; authorName: string }) {
+export default function FieldChatAvatar({ url, authorName, onMention, onMentionRelease }: {
+  url?: string; authorName: string; onMention?: (focus: boolean) => boolean; onMentionRelease: () => void;
+}) {
   const [failedUrl, setFailedUrl] = useState<string>();
-  return <span className="field-chat-avatar" aria-hidden="true">
-    {url && url !== failedUrl
-      ? <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailedUrl(url)} />
-      : Array.from(authorName.trim())[0] ?? '？'}
-  </span>;
+  const touchPointer = useRef<number | undefined>(undefined);
+  const focusOnRelease = useRef<number | undefined>(undefined);
+  const gesture = useFieldGesture({
+    onHold: onMention && (() => {
+      const isTouch = touchPointer.current !== undefined;
+      if (onMention(!isTouch) && isTouch) focusOnRelease.current = touchPointer.current;
+    }),
+  });
+  const image = url && url !== failedUrl
+    ? <img src={url} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailedUrl(url)} />
+    : Array.from(authorName.trim())[0] ?? '？';
+  if (!onMention) return <span className="field-chat-avatar" aria-hidden="true">{image}</span>;
+
+  return <button type="button" className="field-chat-avatar" aria-label={`提及 ${authorName}`} title={`长按提及 ${authorName}`} {...gesture}
+    onMouseDown={event => event.preventDefault()}
+    onPointerDown={event => {
+      if (event.isPrimary && event.button === 0) {
+        touchPointer.current = event.pointerType === 'touch' ? event.pointerId : undefined;
+        focusOnRelease.current = undefined;
+      }
+      gesture.onPointerDown?.(event);
+    }} onPointerUp={event => {
+      const shouldFocus = focusOnRelease.current === event.pointerId;
+      if (shouldFocus) focusOnRelease.current = undefined;
+      gesture.onPointerUp?.(event);
+      // Insert at the hold threshold, then let the trusted touch release open the keyboard.
+      if (shouldFocus) onMentionRelease();
+    }} onPointerCancel={event => {
+      if (focusOnRelease.current === event.pointerId) focusOnRelease.current = undefined;
+      gesture.onPointerCancel?.(event);
+    }} onClick={event => {
+      gesture.onClick?.(event);
+      if (event.detail === 0) onMention(true);
+    }}>{image}</button>;
 }

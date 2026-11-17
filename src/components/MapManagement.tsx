@@ -337,7 +337,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const usageDays = uses.map(use => {
       const number = activity?.days?.find(day => day.date === use.eventDay)?.number;
       const day = number ? `第${number}天` : use.eventDay ?? '日期待定';
-      return use.template.revision === template.revision ? day : `${day}（修订 ${use.template.revision}）`;
+      return use.template.revision === template.revision ? `${day}已套用` : `${day}现场使用修订 ${use.template.revision}`;
     });
     const showTemplate = () => applicable && selectedHall
       ? previewActivityTemplate(template, selectedHall)
@@ -351,8 +351,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && editable}
       onPreview={showTemplate} onEdit={() => void act(() => onEditTemplate(template))}
       deleteAction={deleteAction}
-      uses={usageDays.length ? `已套用 · ${usageDays.join('、')}` : undefined}
-      apply={applicable ? { label: '套用到活动', onClick: showTemplate } : undefined} />;
+      uses={usageDays.length ? usageDays.join('、') : undefined}
+      apply={applicable ? { label: selectedConfiguration?.published ? '更新活动地图' : '套用到活动', onClick: showTemplate } : undefined} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {
@@ -612,7 +612,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         {modal.kind === 'apply' && canEditActivity && <p className="map-management-picker-note">
           {applyDateChanged ? '操作日期已变更。请关闭预览后重新选择模板。' : isApplied ? '当天已套用此修订，可查看活动地图。' : applyEmpty
             ? '请先在模板中添加摊位，再套用到活动。' : applyMap
-              ? '此模板将替换当天的活动地图。请先核对现有清单的摊位编号。' : applyConfiguration?.draft
+              ? '先点击「核对摊位匹配」，通过后点击「确认套用」更新当天的现场地图。' : applyConfiguration?.draft
                 ? '套用后活动成员可直接使用这张地图。要保留活动草稿的修改，请打开该草稿后套用。'
                 : '套用后，活动成员可在当天的现场使用此展厅地图。'}
         </p>}

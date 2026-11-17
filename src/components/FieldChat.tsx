@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, Link2, Send, Settings, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
@@ -28,6 +29,7 @@ type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: 
 export type FieldChatProps = FieldChatScope & {
   client: SupabaseClient;
   eventDay: string | null | undefined;
+  roomControlsTarget: HTMLElement | null;
   requestedRoomId?: string;
   onRequestedRoomConsumed?: () => void;
   sharedTask?: SharedTask | null;
@@ -420,16 +422,19 @@ function RoomSelection(props: ChatDayProps) {
   </section>;
   const reference = props.sharedTask;
   const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
-  return <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
-    roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
-    roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />;
+  return <>
+    {active && props.roomControlsTarget && createPortal(roomControls, props.roomControlsTarget)}
+    <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
+      roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
+      onSendingChange={setSending} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />
+  </>;
 }
 
 function ChatRoom({
-  client, teamId, eventId, userId, roomId, roomControls, onSendingChange, sharedTask, onSharedTaskConsumed,
+  client, teamId, eventId, userId, roomId, onSendingChange, sharedTask, onSharedTaskConsumed,
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen,
   resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages,
-}: FieldChatProps & { roomId: string; boothRoomDay?: string | null; roomControls: ReactNode; onSendingChange: (sending: boolean) => void }) {
+}: FieldChatProps & { roomId: string; boothRoomDay?: string | null; onSendingChange: (sending: boolean) => void }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
   const [status, setStatus] = useState<'loading' | 'connected' | 'refreshing' | 'offline' | 'denied'>('loading');
@@ -747,14 +752,32 @@ function ChatRoom({
     findQuery(next, cursor);
     requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
+  function writeMention(value: Mention, start: number, end: number, focus: boolean) {
+    const editor = input.current;
+    if (!editor || editorDisabled || composing.current) return false;
+    const separator = start > 0 && !/\s/u.test(body[start - 1]) ? ' ' : '';
+    const inserted = `${separator}@${value.label} `;
+    if (body.length - (end - start) + inserted.length > editor.maxLength) return false;
+    flushSync(() => {
+      replaceText(start, end, inserted);
+      setSelected(current => [...current.filter(item => item.id !== value.id || item.kind !== value.kind), value]);
+      setQuery(undefined);
+    });
+    const cursor = start + inserted.length;
+    if (focus) editor.focus({ preventScroll: true });
+    editor.setSelectionRange(cursor, cursor);
+    return true;
+  }
   function insertMention(value: Mention) {
-    if (query?.kind !== 'mention') return;
-    const inserted = `@${value.label} `;
-    replaceText(query.start, query.end, inserted);
-    setSelected(current => [...current.filter(item => item.id !== value.id || item.kind !== value.kind), value]);
-    const cursor = query.start + inserted.length;
-    setQuery(undefined);
-    requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
+    if (query?.kind === 'mention') writeMention(value, query.start, query.end, true);
+  }
+  function mentionAuthor(message: FieldChatMessage, focus: boolean) {
+    const editor = input.current;
+    if (!editor) return false;
+    const queryRange = query?.kind === 'mention' && query.end === editor.selectionStart ? query : undefined;
+    const label = mentions.find(member => member.userId === message.authorId)?.displayName ?? message.authorName;
+    return writeMention({ kind: 'user', id: message.authorId, label },
+      queryRange?.start ?? editor.selectionStart, queryRange?.end ?? editor.selectionEnd, focus);
   }
   function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
     const next = [...files, ...Array.from(event.target.files ?? [])];
@@ -855,15 +878,12 @@ function ChatRoom({
   const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
 
   return <section className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe>
-    <div className="field-chat-toolbar">
-    {roomControls}
     <header className="field-chat-heading">
       <h2>活动聊天</h2>
       <span role="status">{status === 'loading' ? '正在读取…' : status === 'connected' ? '已连接' :
         status === 'refreshing' ? '定时同步' : status === 'denied' ? '无法访问' : '等待重新连接'}</span>
       {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
     </header>
-    </div>
     <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off"
       onTouchStart={() => { touchingTranscript.current = true; }}
       onTouchEnd={event => {
@@ -888,7 +908,9 @@ function ChatRoom({
         return <article key={message.id}
           className={`field-chat-message${message.authorId === userId ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
           data-continuation={messages[index - 1]?.authorId === message.authorId || undefined}>
-          {showAvatar ? <FieldChatAvatar url={avatarUrls.get(message.authorId)} authorName={message.authorName} />
+          {showAvatar ? <FieldChatAvatar url={avatarUrls.get(message.authorId)} authorName={message.authorName}
+            onMention={!editorDisabled && message.authorId !== userId ? focus => mentionAuthor(message, focus) : undefined}
+            onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
             : <span className="field-chat-avatar-space" aria-hidden="true" />}
           <div className="field-chat-message-content">
             <div className="field-chat-message-meta"><strong>{message.authorName}</strong><time dateTime={message.createdAt}>{clock.format(new Date(message.createdAt))}</time></div>
@@ -957,7 +979,10 @@ function ChatRoom({
         <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅" onClick={addAt}><AtSign size={19} /></button>
         <input hidden ref={fileInput} type="file" accept={fieldChatImageTypes} multiple onChange={chooseFiles} />
         <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        <button type="submit" className="field-chat-send" disabled={!canSend || sending}><Send size={17} />{sending ? '发送中…' : pending ? '重试发送' : '发送'}</button>
+        <button type="submit" className="field-chat-send" disabled={!canSend || sending} aria-busy={sending || undefined}
+          aria-label={sending ? '发送中' : pending ? '重试发送' : '发送'} title={pending && !sending ? '重试发送' : '发送'}>
+          <Send size={20} aria-hidden="true" />
+        </button>
       </div>
     </form>}
     <ChatDialog open={active && Boolean(error) && errorOpen} title="发送提示" onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>

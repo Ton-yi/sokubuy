@@ -190,6 +190,12 @@ body.field-document-lock {
 .live-field-event-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(12px,3.7vw,15px); }
 .live-field-event-heading span { flex:none; color:var(--field-muted); font-size:clamp(9px,2.8vw,11px); white-space:nowrap; }
 .live-field-event-heading svg { flex-shrink:0; }
+.live-field-page .live-field-chat-topbar { gap:clamp(4px,1.5vw,8px); }
+.live-field-chat-topbar > .live-field-event-heading { flex:1 1 auto; width:auto; align-items:flex-start; flex-direction:column; justify-content:center; gap:1px; line-height:1.2; }
+.live-field-chat-topbar .live-field-event-heading :is(strong,span) { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.live-field-chat-topbar > .live-field-chat-room-slot { flex:0 1 clamp(98px,38%,172px); }
+.live-field-chat-room-slot:empty { display:none; }
+.live-field-chat-topbar > .field-icon-button { flex:none; width:36px; min-width:36px; }
 .live-field-nav button { touch-action:pan-y; user-select:none; }
 .live-field-list-tools { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
 .live-field-list-tools > :first-child { margin-right:auto; }

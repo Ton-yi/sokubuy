@@ -107,7 +107,8 @@ export function filterFieldChatBooths(
     const mapRank = context?.mapId && booth.mapId !== context.mapId ? 1 : 0;
     return rank < 0 ? [] : [{ booth, rank, dayRank, mapRank }];
   });
-  return results.sort((a, b) => a.rank - b.rank || a.dayRank - b.dayRank || a.mapRank - b.mapRank
+  return results.sort((a, b) => Number(a.booth.status === 'empty') - Number(b.booth.status === 'empty')
+    || a.rank - b.rank || a.dayRank - b.dayRank || a.mapRank - b.mapRank
     || collator.compare(a.booth.code, b.booth.code) || collator.compare(a.booth.hallName, b.booth.hallName)
     || (a.booth.eventDay ?? '').localeCompare(b.booth.eventDay ?? ''))
     .slice(0, Math.max(0, limit)).map(result => result.booth);
