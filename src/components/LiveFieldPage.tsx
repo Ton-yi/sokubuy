@@ -28,6 +28,7 @@ import { cloudConfig } from '../lib/supabase.ts';
 import type { Rect } from '../domain/types.ts';
 import FieldMapViewport from './FieldMapViewport.tsx';
 import { FieldMapSearchBar, FieldMapSearchResults } from './FieldMapSearch.tsx';
+import FieldEventMenu from './FieldEventMenu.tsx';
 import FieldTodoRows from './FieldTodoRows.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
@@ -232,6 +233,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
   const [mapResetRevision, setMapResetRevision] = useState(0);
   const [mapChromeHidden, setMapChromeHidden] = useState(false);
+  const [mapEventMenuOpen, setMapEventMenuOpen] = useState(false);
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
@@ -263,7 +265,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chromeScroll.current = { top: main?.scrollTop ?? 0, distance: 0 };
     setChromeHidden(false);
   }, [tab, deferred]);
-  useLayoutEffect(() => { setMapChromeHidden(false); }, [tab, mapId]);
+  useLayoutEffect(() => {
+    setMapChromeHidden(false);
+    setMapEventMenuOpen(false);
+  }, [tab, mapId]);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
   const write = useRef<AbortController>(undefined);
@@ -558,6 +563,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function toggleMapChrome() {
     if (mapSearch) closeMapSearch();
+    setMapEventMenuOpen(false);
     setMapChromeHidden(previous => !previous);
   }
 
@@ -570,6 +576,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function chooseTab(next: FieldTab) {
     setChromeHidden(false);
     setMapChromeHidden(false);
+    setMapEventMenuOpen(false);
     setTab(next);
     setDeferred(false);
     setSelected(null);
@@ -1367,17 +1374,35 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 : mapError ? <p role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>
                   : <p role="status">正在读取地图…</p>}
             </div>}
-          <div className="live-field-map-overlay" hidden={mapControlsHidden}>
+          <div className="live-field-map-overlay" inert={mapControlsHidden}>
             <header className="live-field-map-header">
-              <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
-              <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => setMapSearch(true)}
+              <FieldEventMenu open={mapEventMenuOpen} onOpenChange={open => {
+                if (open && mapSearch) closeMapSearch();
+                setMapEventMenuOpen(open);
+              }} onBack={onBack} onLog={trigger => openSheet({ kind: 'log' }, trigger)}
+                maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
+                eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
+                venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
+                hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
+                dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy}
+                onMapChange={id => {
+                  setDayWithoutMap(undefined);
+                  setActiveBooth(undefined);
+                  closeMapSearch();
+                  if (id !== mapId) onMapChange(id);
+                }} onDayWithoutMap={date => {
+                  setDayWithoutMap(date);
+                  setActiveBooth(undefined);
+                  chooseTab('tasks');
+                }}>
+                {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
+                  scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
+              </FieldEventMenu>
+              <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setMapEventMenuOpen(false); setMapSearch(true); }}
                 onQuery={setMapQuery} onClose={closeMapSearch} />
               <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
             </header>
-            {!mapSearch && <div className="live-field-map-context">
-              <button type="button" className="live-field-map-context-button" onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
-                <MapPin size={16} /><span>{[dayName, activity?.hallName ?? activeMap?.hall?.name ?? activity?.eventName ?? '活动详情'].filter(Boolean).join(' · ')}</span><ChevronDown size={14} />
-              </button>
+            {!mapSearch && !mapEventMenuOpen && <div className="live-field-map-context">
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? '购买同步' : pageStatus}</span></button>}
@@ -1485,7 +1510,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible || mapControlsHidden} aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
+      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible} inert={mapControlsHidden}
+        aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
           trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}

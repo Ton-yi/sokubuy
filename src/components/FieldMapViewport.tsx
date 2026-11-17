@@ -164,22 +164,30 @@ export default function FieldMapViewport({
   wheelZoom.current = event => {
     if (!active || !viewport.width || !viewport.height || !event.deltaY || pointers.current.size) return;
     event.preventDefault();
-    actions.current.onMapInteraction?.();
     const point = pointAt(event.clientX, event.clientY);
     const pixelDelta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1);
     zoomAt(liveCamera.current, point, point, Math.exp(Math.max(-260, Math.min(260, -pixelDelta)) * .002));
   };
   useEffect(() => {
     const node = surface.current;
+    if (!node) return;
     const listener = (event: WheelEvent) => wheelZoom.current?.(event);
-    const preventSelection = (event: Event) => event.preventDefault();
-    node?.addEventListener('wheel', listener, { passive: false });
-    node?.addEventListener('selectstart', preventSelection);
-    node?.addEventListener('dragstart', preventSelection);
+    const preventNativeGesture = (event: Event) => { if (event.cancelable) event.preventDefault(); };
+    node.addEventListener('wheel', listener, { passive: false });
+    node.addEventListener('selectstart', preventNativeGesture);
+    node.addEventListener('dragstart', preventNativeGesture);
+    // WebKit can begin its text magnifier from a native touch sequence. The
+    // map handles these touches with pointer events, so cancel the native action.
+    node.addEventListener('touchstart', preventNativeGesture, { passive: false });
+    node.addEventListener('gesturestart', preventNativeGesture, { passive: false });
+    node.addEventListener('gesturechange', preventNativeGesture, { passive: false });
     return () => {
-      node?.removeEventListener('wheel', listener);
-      node?.removeEventListener('selectstart', preventSelection);
-      node?.removeEventListener('dragstart', preventSelection);
+      node.removeEventListener('wheel', listener);
+      node.removeEventListener('selectstart', preventNativeGesture);
+      node.removeEventListener('dragstart', preventNativeGesture);
+      node.removeEventListener('touchstart', preventNativeGesture);
+      node.removeEventListener('gesturestart', preventNativeGesture);
+      node.removeEventListener('gesturechange', preventNativeGesture);
     };
   }, []);
 
@@ -241,7 +249,6 @@ export default function FieldMapViewport({
       clearTimeout(hold.current);
       press.current = undefined;
       pinch.current = { ...pair, camera };
-      actions.current.onMapInteraction?.();
       return;
     }
     const booth = boothAt(event);
@@ -284,7 +291,6 @@ export default function FieldMapViewport({
       clearTimeout(hold.current);
       clearTap();
       active.phase = active.second && Math.abs(dy) >= Math.abs(dx) * .65 ? 'zoom' : 'pan';
-      actions.current.onMapInteraction?.();
     }
     if (active.phase === 'zoom') zoomAt(active.camera, active.point, active.point, Math.exp(Math.max(-650, Math.min(650, dy)) / 175));
     else scrollToCamera(moveFieldMapCamera(active.camera, active.point, point));
@@ -306,8 +312,8 @@ export default function FieldMapViewport({
     if (!active.booth && !active.second && event.timeStamp - active.startedAt >= holdDelay) return;
     const booth = active.booth;
     if (active.second) {
-      actions.current.onMapInteraction?.();
       if (booth && interactionAvailable(booth.element)) {
+        actions.current.onMapInteraction?.();
         suppressReleaseClick(event.currentTarget, event.pointerId, event.pointerType, 'released');
         actions.current.onBoothDouble(booth.code, booth.element);
       } else if (!booth) zoomAt(liveCamera.current, point, point, step);
@@ -337,6 +343,7 @@ export default function FieldMapViewport({
   }
 
   const measured = viewport.width > 0 && viewport.height > 0;
+  const controlsHidden = detailOpen || !controlsVisible;
   return <div className="field-map-camera">
     <div ref={surface} className="field-map-camera-surface" onPointerDown={start} onPointerMove={move}
       onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
@@ -351,7 +358,8 @@ export default function FieldMapViewport({
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}
     </div>
-    {active && !detailOpen && controlsVisible && measured && <div className="field-map-camera-controls" aria-label="地图缩放">
+    {active && measured && <div className="field-map-camera-controls" aria-label="地图缩放"
+      data-controls-hidden={controlsHidden || undefined} inert={controlsHidden}>
       <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
       <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
       <button type="button" title="恢复默认缩放" aria-label="恢复默认缩放" onClick={restore}><LocateFixed size={18} /></button>
