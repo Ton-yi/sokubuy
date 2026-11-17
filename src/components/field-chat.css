@@ -40,10 +40,6 @@
 .field-chat-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .field-chat-image { min-height: 45px; min-width: 88px; background: #f2f6ee; color: var(--field-ink); border: 1px solid var(--field-line); border-radius: 9px; overflow: hidden; }
 .field-chat-image img { display: block; width: min(128px, 45vw); height: 105px; object-fit: contain; }
-.field-chat-lightbox { border: 0; border-radius: 16px; padding: 12px; width: min(calc(100vw - 24px), 960px); background: #f8faf5; color: #243e35; }
-.field-chat-lightbox::backdrop { background: #1e322cca; }
-.field-chat-lightbox .field-icon-button { display: flex; margin-left: auto; color: #243e35; }
-.field-chat-lightbox img { display: block; width: 100%; max-height: 72dvh; object-fit: contain; }
 .field-chat-compose { position: relative; display: grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap: 4px; padding: 6px; border: 1px solid var(--field-line); background: #fff; border-radius: 14px; }
 .field-chat-image-drop { position:absolute; inset:0; z-index:5; display:grid; place-items:center; border:2px dashed #5c8670; border-radius:14px; background:#e9f2e3d9; color:#315c44; font-size:14px; font-weight:700; pointer-events:none; }
 .field-chat-image-drop span { padding:8px 12px; border-radius:8px; background:#fff; }

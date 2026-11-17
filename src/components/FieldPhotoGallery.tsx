@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEventHandler } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { loadFieldPhotos } from '../lib/field-photos.ts';
+import { loadFieldPhotos, type FieldPhoto } from '../lib/field-photos.ts';
+import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
+import './field-image-gallery.css';
 
 export default function FieldPhotoGallery({ client, teamId, eventId, userId, taskId }: {
   client: SupabaseClient;
@@ -9,28 +11,56 @@ export default function FieldPhotoGallery({ client, teamId, eventId, userId, tas
   userId: string;
   taskId: string;
 }) {
-  const [photos, setPhotos] = useState<string[]>();
-  const [error, setError] = useState('');
+  const scope = useMemo(() => ({ client, teamId, eventId, userId, taskId }), [client, teamId, eventId, userId, taskId]);
+  const [result, setResult] = useState<{ scope: typeof scope; photos: FieldPhoto[]; error?: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const current = result?.scope === scope ? result : undefined;
 
   useEffect(() => {
     const request = new AbortController();
-    setPhotos(undefined);
-    setError('');
-    void loadFieldPhotos(client, { teamId, eventId, userId, taskId }, request.signal).then(value => {
-      if (!request.signal.aborted) setPhotos(value);
+    void loadFieldPhotos(scope.client, scope, request.signal).then(photos => {
+      if (!request.signal.aborted) setResult({ scope, photos });
     }).catch(cause => {
-      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法读取实拍图。');
+      if (!request.signal.aborted) setResult({ scope, photos: [], error: cause instanceof Error ? cause.message : '暂时无法读取实拍图。' });
     });
     return () => request.abort();
-  }, [client, teamId, eventId, userId, taskId]);
+  }, [scope, attempt]);
 
-  if (error) return <p className="field-error" role="alert">{error}</p>;
-  if (!photos) return <p role="status">正在读取照片…</p>;
-  return <FieldImageGallery images={photos.map((url, index) => ({ url, alt: '实拍图 ' + (index + 1) }))} />;
+  if (!current) return <p role="status">正在读取照片…</p>;
+  return <>
+    {current.error && <p className="field-error" role="alert">{current.error}</p>}
+    <FieldImageGallery images={current.photos} label="实拍图" empty={current.error ? null : undefined}
+      onRetry={() => setAttempt(previous => previous + 1)} />
+  </>;
 }
 
-export function FieldImageGallery({ images }: { images: readonly { url: string; alt: string }[] }) {
-  return images.length ? <div className="live-field-gallery">{images.map((image, index) => <a key={image.url + index}
-    href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={image.alt || '任务图片 ' + (index + 1)}
-      loading="lazy" referrerPolicy="no-referrer" /></a>)}</div> : <p className="field-shared-empty">这项任务还没有此类图片。</p>;
+export function FieldGalleryThumbnail({ url, label, onClick }: {
+  url: string; label: string; onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
+  return <button type="button" className="field-gallery-thumbnail" aria-label={`查看${label}`} data-no-swipe onClick={onClick}>
+    <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+  </button>;
+}
+
+export function FieldImageGallery({ images, label, className = 'live-field-gallery', textButtons = false, onRetry,
+  empty = '这项任务还没有此类图片。' }: {
+  images: readonly { id?: string; url: string; alt?: string }[]; label: string; className?: string;
+  textButtons?: boolean; empty?: string | null; onRetry?: () => void;
+}) {
+  const [opening, setOpening] = useState<{ entries: ImageViewerEntry[]; id: string; trigger: HTMLButtonElement }>();
+  const entries = images.map(({ id, url, alt }, index) => ({ id: id ?? String(index), label: `${label} ${index + 1}`, alt, url }));
+  const viewerEntries = onRetry ? opening?.entries.map(entry => {
+    const url = entries.find(image => image.id === entry.id)?.url;
+    return { ...entry, url, failed: !url };
+  }) : opening?.entries;
+  return <>
+    {entries.length ? <div className={className} role="group" aria-label={label}>{entries.map(entry => {
+      const open: MouseEventHandler<HTMLButtonElement> = event => setOpening({ entries, id: entry.id, trigger: event.currentTarget });
+      return textButtons
+        ? <button key={entry.id} className="text-button" type="button" data-no-swipe onClick={open}>{entry.alt || `查看${entry.label}`}</button>
+        : <FieldGalleryThumbnail key={entry.id} url={entry.url} label={entry.alt || entry.label} onClick={open} />;
+    })}</div> : empty && <p className="field-shared-empty">{empty}</p>}
+    {opening && viewerEntries && <FieldImageViewer entries={viewerEntries} initialImageId={opening.id}
+      onRetry={onRetry} onClose={() => setOpening(undefined)} restoreTo={opening.trigger} />}
+  </>;
 }

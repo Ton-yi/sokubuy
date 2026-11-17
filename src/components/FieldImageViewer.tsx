@@ -1,41 +1,99 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, RotateCw, X } from 'lucide-react';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
-import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
+import { useFieldImageSource, type FieldImageGalleryEntry, type FieldImageGalleryKind } from '../lib/field-image-gallery.ts';
 import { useFieldImageOrientation } from './useFieldImageOrientation.ts';
 import { useFieldImageViewerGesture } from './useFieldImageViewerGesture.ts';
 import './field-image-viewer.css';
 
-type Props = {
-  scope: FieldTaskLocationScope;
-  entries: readonly FieldImageGalleryEntry[];
-  initialCategory?: FieldImageGalleryEntry['kind'];
+export type ImageViewerEntry = { id: string; label: string; alt?: string; url?: string; failed?: boolean };
+type ViewerSlide = ImageViewerEntry & { kind?: FieldImageGalleryKind; loading?: boolean };
+type ImageLoader = (id: string, signal: AbortSignal) => Promise<Blob>;
+
+type ViewerControls = {
+  initialImageId?: string;
+  initialCategory?: FieldImageGalleryKind;
   onClose: () => void;
   restoreTo?: HTMLElement | SVGElement | null;
 };
+type Props = ViewerControls & (
+  | { scope: FieldTaskLocationScope; entries: readonly FieldImageGalleryEntry[]; loadImage?: never; onRetry?: never }
+  | { scope?: never; entries: readonly ImageViewerEntry[]; loadImage?: ImageLoader; onRetry?: () => void }
+);
+
+type BlobRequest = { id: string; load: ImageLoader };
+type BlobImage = { request: BlobRequest; url?: string };
 
 function imageResourceKey(id: string, url: string | undefined) {
   return JSON.stringify([id, url]);
 }
 
-export default function FieldImageViewer({ scope, entries, initialCategory, onClose, restoreTo }: Props) {
+export default function FieldImageViewer(props: Props) {
+  if (props.scope) return <DemandImageViewer {...props} />;
+  return <ImageViewer {...props} />;
+}
+
+function DemandImageViewer({ scope, entries, ...controls }: ViewerControls & {
+  scope: FieldTaskLocationScope;
+  entries: readonly FieldImageGalleryEntry[];
+}) {
   const { images, retry } = useFieldImageSource(scope, entries);
-  const [selectedId, setSelectedId] = useState(() => (entries.find(image => image.kind === initialCategory) ?? entries[0])?.id);
+  return <ImageViewer {...controls} entries={images} onRetry={retry} />;
+}
+
+function ImageViewer({ entries, initialImageId, initialCategory, onClose, restoreTo, loadImage, onRetry }: ViewerControls & {
+  entries: readonly ViewerSlide[];
+  loadImage?: ImageLoader;
+  onRetry?: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState(initialImageId);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [failedLoads, setFailedLoads] = useState<ReadonlySet<string>>(() => new Set());
   const [dimensions, setDimensions] = useState<{ key: string; width: number; height: number }>();
+  const [blobImage, setBlobImage] = useState<BlobImage>();
+  const [blobRetry, setBlobRetry] = useState<{ id: string; attempt: number }>();
   const { turn, frameStyle, viewportRef } = useFieldImageOrientation();
   const opener = useRef(restoreTo ?? document.activeElement);
-  const selected = images.find(image => image.id === selectedId) ?? images.find(image => image.kind === initialCategory) ?? images[0];
-  const index = selected ? images.indexOf(selected) : -1;
+  const selected = entries.find(image => image.id === selectedId)
+    ?? (initialCategory && entries.find(image => image.kind === initialCategory)) ?? entries[0];
+  const index = selected ? entries.indexOf(selected) : -1;
   const viewing = Boolean(selected);
-  const selectedKey = selected ? imageResourceKey(selected.id, selected.url) : '';
-  const selectedFailed = Boolean(selected?.failed || failedLoads.has(selectedKey));
+  const attempt = blobRetry && blobRetry.id === selected?.id ? blobRetry.attempt : 0;
+  const blobId = loadImage && selected && (!selected.url || attempt > 0) ? selected.id : undefined;
+  const blobRequest = useMemo(() => blobId && loadImage ? { id: blobId, load: loadImage } : undefined, [blobId, attempt, loadImage]);
+  const currentBlob = blobImage?.request === blobRequest ? blobImage : undefined;
+  const url = blobRequest ? currentBlob?.url : selected?.url;
+  const selectedKey = selected ? imageResourceKey(selected.id, url) : '';
+  const unavailable = selected && !url && !blobRequest && !selected.loading;
+  const selectedFailed = Boolean(selected?.failed || unavailable || (currentBlob && !url) || failedLoads.has(selectedKey));
+
+  useEffect(() => {
+    if (!blobRequest) return;
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    void blobRequest.load(blobRequest.id, controller.signal).then(blob => {
+      if (controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(blob);
+      setBlobImage({ request: blobRequest, url: objectUrl });
+    }).catch(() => {
+      if (!controller.signal.aborted) setBlobImage({ request: blobRequest });
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [blobRequest]);
 
   function switchImage(nextIndex: number) {
-    const image = images[nextIndex];
-    if (image) setSelectedId(image.id);
+    const image = entries[nextIndex];
+    if (!image) return;
+    const focusedControl = document.activeElement;
+    if ((nextIndex === 0 && focusedControl?.matches('.field-image-viewer__prev')) ||
+        (nextIndex === entries.length - 1 && focusedControl?.matches('.field-image-viewer__next'))) {
+      viewportRef.current?.focus({ preventScroll: true });
+    }
+    setSelectedId(image.id);
   }
 
   const { surfaceRef, surfaceHandlers, imageStyle, measured, rotateClockwise, resetZoom } = useFieldImageViewerGesture({
@@ -44,6 +102,13 @@ export default function FieldImageViewer({ scope, entries, initialCategory, onCl
     onTap: () => setChromeHidden(hidden => !hidden), onPrevious: () => switchImage(index - 1), onNext: () => switchImage(index + 1),
     onDismiss: onClose,
   });
+  useLayoutEffect(() => {
+    const stage = viewportRef.current;
+    if (!stage) return;
+    stage.showModal();
+    return () => stage.close();
+  }, [viewportRef]);
+
   useLayoutEffect(() => {
     const stage = viewportRef.current;
     stage?.focus({ preventScroll: true });
@@ -63,11 +128,14 @@ export default function FieldImageViewer({ scope, entries, initialCategory, onCl
   }
 
   function reloadImages() {
+    viewportRef.current?.focus({ preventScroll: true });
     setFailedLoads(new Set());
-    retry();
+    if (loadImage && selected) setBlobRetry({ id: selected.id, attempt: attempt + 1 });
+    onRetry?.();
   }
 
   function keyDown(event: KeyboardEvent<HTMLElement>) {
+    event.stopPropagation();
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
@@ -96,25 +164,29 @@ export default function FieldImageViewer({ scope, entries, initialCategory, onCl
     event.preventDefault();
   }
 
-  return createPortal(<div className="field-image-viewer" ref={viewportRef} tabIndex={-1} role="dialog" aria-modal="true"
-    aria-label="图片阅览器" onKeyDown={keyDown}>
+  return createPortal(<dialog className="field-image-viewer" ref={viewportRef} tabIndex={-1} data-no-swipe
+    aria-label="图片阅览器" onClick={event => event.stopPropagation()} onKeyDown={keyDown} onCancel={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }}>
     <div className="field-image-viewer__frame" style={frameStyle} data-orientation-turn={turn || undefined}>
       <div ref={surfaceRef} className="field-image-viewer__surface" {...surfaceHandlers}>
-        {selected?.url && !selectedFailed && <img key={selectedKey} style={imageStyle} src={selected.url} alt={selected.alt}
+        {selected && url && !selectedFailed && <img key={selectedKey} style={imageStyle} src={url} alt={selected.alt || selected.label}
           draggable={false} referrerPolicy="no-referrer" onError={() => recordImageError(selectedKey)} onLoad={event => {
             const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
             if (width && height) setDimensions({ key: selectedKey, width, height });
           }} />}
         {viewing && !selectedFailed && !measured && <p className="field-image-viewer__stage-status" role="status">正在读取图片…</p>}
-        {!selected && <p className="field-image-viewer__stage-status" role="status">这个摊位还没有图片。</p>}
+        {!selected && <p className="field-image-viewer__stage-status" role="status">没有可查看的图片。</p>}
       </div>
       <div className="field-image-viewer__chrome" data-hidden={chromeHidden || undefined} inert={chromeHidden}>
         <header className="field-image-viewer__toolbar">
-          {selected && <span className="field-image-viewer__count" aria-live="polite">{selected.label} · {index + 1} / {images.length}</span>}
+          {selected && <span className="field-image-viewer__count" aria-live="polite">{selected.label} · {index + 1} / {entries.length}</span>}
           <button type="button" className="field-image-viewer__button" aria-label="退出图片阅览器" title="退出图片阅览器" onClick={onClose}><X size={24} /></button>
         </header>
         {index > 0 && <button type="button" className="field-image-viewer__button field-image-viewer__prev" aria-label="上一张图片" onClick={() => switchImage(index - 1)}><ChevronLeft size={23} /></button>}
-        {index >= 0 && index + 1 < images.length && <button type="button" className="field-image-viewer__button field-image-viewer__next" aria-label="下一张图片" onClick={() => switchImage(index + 1)}><ChevronRight size={23} /></button>}
+        {index >= 0 && index + 1 < entries.length && <button type="button" className="field-image-viewer__button field-image-viewer__next" aria-label="下一张图片" onClick={() => switchImage(index + 1)}><ChevronRight size={23} /></button>}
         {selectedFailed && <div className="field-image-viewer__stage-status field-image-viewer__failure" role="alert">
           <span>图片暂时无法打开。</span><button type="button" onClick={reloadImages}>重试</button>
         </div>}
@@ -122,5 +194,5 @@ export default function FieldImageViewer({ scope, entries, initialCategory, onCl
           disabled={!measured || selectedFailed} aria-label="顺时针旋转图片 90°" title="顺时针旋转 90°"><RotateCw size={20} /></button>}
       </div>
     </div>
-  </div>, document.body);
+  </dialog>, document.body);
 }

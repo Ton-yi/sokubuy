@@ -6,6 +6,7 @@ import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type Field
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
 import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import './cloud-demand.css';
 
@@ -142,7 +143,7 @@ function SharedImageGroup({ images, label, scope }: { images: readonly FieldDema
   </div>;
   return <div className="cloud-demand-image-links">
     <span>{label}</span>
-    {available.map((image, index) => <a key={index} href={image.url} target="_blank" rel="noreferrer">{image.alt || '查看图片 ' + (index + 1)}</a>)}
+    <FieldImageGallery images={available} label={label} className="cloud-demand-image-link-buttons" textButtons />
   </div>;
 }
 

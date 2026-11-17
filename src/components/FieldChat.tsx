@@ -17,6 +17,7 @@ import {
   type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatReferenceKind,
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
+import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
 import FieldChatRoomPresence from './FieldChatRoomPresence.tsx';
 import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
@@ -99,57 +100,6 @@ function ChatDialog({ open, title, blocked = false, onClose, children }: {
     <header><h2>{title}</h2><button type="button" className="field-icon-button" aria-label={`关闭${title}`} disabled={blocked} onClick={onClose}><X size={20} /></button></header>
     {children}
   </dialog>;
-}
-
-function ChatImage({ client, scope, path, number }: {
-  client: SupabaseClient; scope: FieldChatScope; path: string; number: number;
-}) {
-  const target = useRef<HTMLButtonElement>(null);
-  const [load, setLoad] = useState(false);
-  const [url, setUrl] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const [enlarged, setEnlarged] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (load || !target.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { setLoad(true); observer.disconnect(); }
-    }, { rootMargin: '80px' });
-    observer.observe(target.current);
-    return () => observer.disconnect();
-  }, [load]);
-  useEffect(() => {
-    if (!load) return;
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    setFailed(false);
-    void downloadFieldChatImage(client, scope, path, controller.signal).then(image => {
-      if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(image);
-      setUrl(objectUrl);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [client, scope, path, load, retry]);
-  useLayoutEffect(() => {
-    if (enlarged && !dialog.current?.open) dialog.current?.showModal();
-  }, [enlarged]);
-  return <>
-    <button ref={target} className="field-chat-image" type="button" data-no-swipe aria-label={url ? `查看聊天图片 ${number}` : undefined} onClick={() => {
-      if (url) setEnlarged(true);
-      else if (failed) setRetry(value => value + 1);
-      else setLoad(true);
-    }}>
-      {url ? <img src={url} alt={`聊天图片 ${number}`} draggable={false} /> : failed ? '重试图片' : load ? '正在读取图片…' : '查看图片'}
-    </button>
-    {enlarged && url && <dialog className="field-chat-lightbox" ref={dialog} onClose={() => { setEnlarged(false); target.current?.focus({ preventScroll: true }); }} aria-label="聊天图片">
-      <button type="button" className="field-icon-button" aria-label="关闭图片" onClick={() => dialog.current?.close()}><X size={20} /></button>
-      <img src={url} alt={`聊天图片 ${number}`} />
-    </dialog>}
-  </>;
 }
 
 export default function FieldChat(props: FieldChatProps) {
@@ -446,6 +396,8 @@ function ChatRoom({
   resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages,
 }: FieldChatProps & { roomId: string; boothRoomDay?: string | null; onSendingChange: (sending: boolean) => void }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
+  const loadAttachment = useCallback((path: string, signal: AbortSignal) =>
+    downloadFieldChatImage(client, scope, path, signal), [client, scope]);
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
   const [status, setStatus] = useState<'loading' | 'connected' | 'refreshing' | 'offline' | 'denied'>('loading');
   const [error, setError] = useState('');
@@ -1032,8 +984,8 @@ function ChatRoom({
                 onTaskOpen(message.taskId!, message.referenceKind);
               }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
               {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
-              {message.images.length > 0 && <div className="field-chat-images">{message.images.map((path, index) =>
-                <ChatImage key={path} client={client} scope={scope} path={path} number={index + 1} />)}</div>}
+              {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label="聊天图片"
+                active={active} loadImage={loadAttachment} />}
             </div>
           </div>
         </article>;

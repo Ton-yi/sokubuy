@@ -8,10 +8,11 @@ import { buildFieldBooths, createFieldRehearsal, findFieldRecords, parseFieldPur
 import { operationId } from '../lib/id.ts';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
-import type { FixtureHall, FixtureImage } from '../lib/fixture-rehearsal.ts';
+import type { FixtureHall } from '../lib/fixture-rehearsal.ts';
 import { SharedDemandTasks } from './CloudDemandImport.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
+import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import { useSwipe } from './useSwipe.ts';
 import './field-page.css';
@@ -65,6 +66,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
       (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
     }
     function keydown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
       if (event.key !== 'Tab') return;
       const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]') ?? [])].filter(item => item.getClientRects().length);
@@ -91,15 +93,6 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
       </div>
       {children}
     </section>
-  </div>;
-}
-
-function FixtureImages({ images, label }: { images: readonly FixtureImage[]; label: string }) {
-  if (!images.length) return null;
-  return <div className="field-fixture-images" role="group" aria-label={label}>
-    {images.map(({ url, alt }, index) => <a key={`${url}:${index}`} href={url} target="_blank" rel="noreferrer">
-      <img src={url} alt={alt || `${label} ${index + 1}`} loading="lazy" />
-    </a>)}
   </div>;
 }
 
@@ -382,7 +375,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
       </section>}
       {boothMeta && (boothMeta.catalogImages.length > 0 || boothMeta.url) && <details className="field-fixture-booth">
         <summary>{boothMeta.catalogImages.length > 0 ? '品书图' : '摊位资料'}</summary>
-        <FixtureImages images={boothMeta.catalogImages} label="品书图" />
+        <FieldImageGallery images={boothMeta.catalogImages} label="品书图" className="field-fixture-images" empty={null} />
         {boothMeta.url && <a href={boothMeta.url} target="_blank" rel="noreferrer">摊位信息示例链接 ↗</a>}
       </details>}
       {selectedBooth?.requests.length ? <>

@@ -9,6 +9,7 @@ import {
   type FieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentTargets, type FieldTaskCommentWrite,
 } from '../lib/field-task-comments.ts';
 import { operationId } from '../lib/id.ts';
+import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import './field-chat.css';
 import './field-task-comments.css';
 
@@ -61,55 +62,6 @@ function hasMention(body: string, label: string) {
 function isExistingMention(mention: Mention, comment: FieldTaskComment) {
   if (mention.kind === 'all') return comment.mentionAll;
   return (mention.kind === 'member' ? comment.mentionUserIds : comment.mentionHallIds).includes(mention.id);
-}
-
-function CommentAttachment({ client, scope, path, index }: {
-  client: SupabaseClient; scope: FieldTaskCommentScope; path: string; index: number;
-}) {
-  const opener = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [requested, setRequested] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [url, setUrl] = useState('');
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (requested || !opener.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) setRequested(true);
-    }, { rootMargin: '60px' });
-    observer.observe(opener.current);
-    return () => observer.disconnect();
-  }, [requested]);
-  useEffect(() => {
-    if (!requested) return;
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    setUrl('');
-    setFailed(false);
-    void withFieldRequestDeadline(controller.signal, signal => downloadFieldTaskCommentImage(client, scope, path, signal)).then(blob => {
-      if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [requested, attempt, client, scope, path]);
-  const label = `评论图 ${index + 1}`;
-  return <>
-    <button ref={opener} className="field-chat-image" type="button" aria-label={url ? `查看${label}` : undefined} onClick={() => {
-      if (url) dialog.current?.showModal();
-      else if (failed) setAttempt(value => value + 1);
-      else setRequested(true);
-    }}>{url ? <img src={url} alt={label} /> : failed ? '重试图片' : requested ? '读取图片中…' : '查看图片'}</button>
-    {url && <dialog ref={dialog} className="field-chat-lightbox" aria-label={label}
-      onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}
-      onClose={() => opener.current?.focus({ preventScroll: true })}>
-      <button className="field-icon-button" type="button" aria-label="关闭图片" onClick={() => dialog.current?.close()}><X size={20} /></button>
-      <img src={url} alt={label} />
-    </dialog>}
-  </>;
 }
 
 function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel, onSaved, onDenied }: {
@@ -351,6 +303,8 @@ export default function FieldTaskComments(props: Props) {
 
 function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = true, focusCommentId, autoFocusComposer, onChanged }: Props) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
+  const loadAttachment = useCallback((path: string, signal: AbortSignal) =>
+    downloadFieldTaskCommentImage(client, scope, path, signal), [client, scope]);
   const headingId = useId();
   const [comments, setComments] = useState<FieldTaskComment[]>([]);
   const [editing, setEditing] = useState<FieldTaskComment>();
@@ -513,8 +467,7 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
           {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
             {comment.mentionLabels.map((label, index) => <span key={`${label}:${index}`}>@{label}</span>)}</div>}
           {comment.body && <p>{comment.body}</p>}
-          {comment.images.length > 0 && <div className="field-chat-images">{comment.images.map((path, index) =>
-            <CommentAttachment key={path} client={client} scope={scope} path={path} index={index} />)}</div>}
+          {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label="评论图" loadImage={loadAttachment} />}
         </>}
       </article>)}
     </div>}

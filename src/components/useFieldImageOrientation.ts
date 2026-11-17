@@ -9,7 +9,7 @@ function screenAngle() {
 }
 
 export function useFieldImageOrientation() {
-  const viewportRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDialogElement>(null);
   const [turn, setTurn] = useState<FieldImageOrientationTurn>(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
 

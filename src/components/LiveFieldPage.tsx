@@ -290,8 +290,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
   const imageViewerCategory = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog') ? sheet.image : undefined;
   const imageViewerOpen = imageViewerCategory !== undefined;
-  const imageViewerActive = useRef(imageViewerOpen);
-  imageViewerActive.current = imageViewerOpen;
   const taskState = task && states.get(task.taskId);
   const taskDetailOpen = sheet?.kind === 'task';
   const mapsById = useMemo(() => new Map(maps.map(map => [map.id, map])), [maps]);
@@ -519,7 +517,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       const next = landscape();
       if (previous === next) return;
       previous = next;
-      if (imageViewerActive.current) return;
+      if (document.querySelector('dialog.field-image-viewer[open]')) return;
       setChromeHidden(false);
       setDeferred(false);
       setTab(next ? 'map' : 'tasks');

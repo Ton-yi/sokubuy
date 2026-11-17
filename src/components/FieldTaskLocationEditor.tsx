@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Trash2 } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
+import type { FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { demandImagePath, saveTaskLocation, signDemandImages, uploadDemandImage,
   type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
+import FieldImageViewer from './FieldImageViewer.tsx';
+import { FieldGalleryThumbnail } from './FieldPhotoGallery.tsx';
 import './field-task-location.css';
 
 type Props = FieldTaskLocationScope & {
@@ -24,31 +27,44 @@ type ImageSelection = { value: string; file?: File; label: string };
 
 export function FieldDemandGallery({ images, client, teamId, eventId, userId, label = '图片', empty }:
   FieldTaskLocationScope & { images: readonly FieldDemandImage[]; label?: string; empty?: string }) {
-  const [result, setResult] = useState<{ key: string; images?: FieldDemandImage[]; error?: string }>();
   const imageKey = JSON.stringify(images);
-  const scopeKey = JSON.stringify([teamId, eventId, userId, imageKey]);
-  const currentResult = result?.key === scopeKey ? result : undefined;
+  const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
+  const source = useMemo(() => ({ scope, imageKey }), [scope, imageKey]);
+  const [result, setResult] = useState<{ source: typeof source; images?: FieldDemandImage[]; error?: string }>();
+  const [opening, setOpening] = useState<{ source: typeof source; id: string; trigger: HTMLButtonElement }>();
+  const currentResult = result?.source === source ? result : undefined;
   const external = images.filter(image => !image.path);
   const resolved = currentResult?.images ?? (external.length ? external : undefined);
   const error = currentResult?.error;
   useEffect(() => {
     const request = new AbortController();
-    const current = JSON.parse(imageKey) as FieldDemandImage[];
+    const current = JSON.parse(source.imageKey) as FieldDemandImage[];
     if (!current.some(image => image.path)) return;
-    void signDemandImages({ client, teamId, eventId, userId }, current, request.signal).then(images => {
-      if (!request.signal.aborted) setResult({ key: scopeKey, images });
+    void signDemandImages(source.scope, current, request.signal).then(images => {
+      if (!request.signal.aborted) setResult({ source, images });
     }).catch(cause => {
-      if (!request.signal.aborted) setResult({ key: scopeKey, error: cause instanceof Error ? cause.message : '图片暂时无法打开。' });
+      if (!request.signal.aborted) setResult({ source, error: cause instanceof Error ? cause.message : '图片暂时无法打开。' });
     });
     return () => request.abort();
-  }, [scopeKey, imageKey, client, teamId, eventId, userId]);
+  }, [source]);
   if (!images.length) return <p className="field-shared-empty">{empty ?? `这项任务还没有${label}。`}</p>;
+  const kind = label === '品书图' ? 'catalog' : label === '摊位图' ? 'booth' : 'product';
+  const entries = images.map((image, index): FieldImageGalleryEntry => ({ id: String(index), kind, label: `${label} ${index + 1}`, image }));
+  const signedUrls = new Map(resolved?.flatMap(image => image.path ? [[image.path, image.url] as const] : []));
+  const thumbnails = entries.flatMap(entry => {
+    const url = entry.image.path ? signedUrls.get(entry.image.path) : entry.image.url;
+    return url ? [{ entry, url }] : [];
+  });
   return <>
     {error && <p role="alert" className="field-error">{error}</p>}
     {!resolved && !error && <p role="status">正在读取{label}…</p>}
     {resolved?.length === 0 && <p className="field-shared-empty">暂时无法打开这组{label}。</p>}
-    <div className="live-field-gallery">{resolved?.map((image, index) => <a key={image.path ?? image.url + index}
-      href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={image.alt || `${label} ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" /></a>)}</div>
+    {thumbnails.length > 0 && <div className="live-field-gallery" role="group" aria-label={label}>{thumbnails.map(({ entry, url }) => <FieldGalleryThumbnail
+      key={entry.id} url={url} label={entry.image.alt || entry.label} onClick={event => {
+        setOpening({ source, id: entry.id, trigger: event.currentTarget });
+      }} />)}</div>}
+    {opening?.source === source && <FieldImageViewer scope={scope} entries={entries}
+      initialImageId={opening.id} onClose={() => setOpening(undefined)} restoreTo={opening.trigger} />}
   </>;
 }
 
