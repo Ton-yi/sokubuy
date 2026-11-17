@@ -1,0 +1,119 @@
+.field-mark-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.field-mark-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.field-mark-row > select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.field-mark-action {
+  min-height: 44px;
+  white-space: nowrap;
+  touch-action: pan-y;
+}
+
+.field-mark-combobox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 44px;
+  border: 1px solid var(--field-line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.field-mark-combobox:focus-within {
+  outline: 2px solid #688e70;
+  outline-offset: 1px;
+}
+
+.field-mark-combobox input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  font-size: 16px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+}
+
+.field-mark-combobox button {
+  display: grid;
+  place-items: center;
+  min-width: 42px;
+  padding: 0;
+  color: var(--field-ink);
+  background: #f3f7ef;
+  border: 0;
+  border-inline-start: 1px solid var(--field-line);
+  border-radius: 0;
+}
+
+.field-mark-combobox button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.field-mark-booth-options {
+  max-block-size: min(13rem, calc(var(--live-field-viewport, 100dvh) * .3));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  margin: 5px 0 0;
+  padding: 3px;
+  list-style: none;
+  border: 1px solid var(--field-line);
+  border-radius: 9px;
+}
+
+.field-mark-booth-options:empty {
+  border: 0;
+  padding: 0;
+}
+
+.field-mark-booth-options li {
+  display: grid;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.field-mark-booth-options li + li {
+  margin-block-start: 1px;
+}
+
+.field-mark-booth-options li[aria-selected='true'] {
+  color: #315c44;
+  background: #eff5e9;
+}
+
+.field-mark-booth-options li:is(:hover, [data-active]) {
+  background: #e0ebd9;
+}
+
+.field-mark-booth-options span, .field-mark-booth-empty, .field-mark-hint {
+  color: var(--field-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.field-mark-booth-empty {
+  margin: 5px 2px;
+}
+
+.field-mark-hint, .field-mark-panel > .field-error {
+  margin: 0;
+}

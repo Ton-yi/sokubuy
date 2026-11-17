@@ -4,6 +4,7 @@ import { mapRequestBearer } from './map-request-auth.ts';
 export type FieldChatBoothCatalogEntry = {
   code: string;
   mapId: string;
+  boothId?: string;
   eventDay: string | null;
   hallName: string;
   name?: string;
@@ -23,6 +24,7 @@ function isCatalogEntry(value: unknown): value is FieldChatBoothCatalogEntry {
   if (typeof value !== 'object' || value === null) return false;
   const row = value as Partial<FieldChatBoothCatalogEntry>;
   return isCode(row.code) && typeof row.mapId === 'string' && uuid.test(row.mapId)
+    && (row.boothId === undefined || typeof row.boothId === 'string' && uuid.test(row.boothId))
     && (row.eventDay === null || typeof row.eventDay === 'string' && isoDate.test(row.eventDay))
     && typeof row.hallName === 'string' && row.hallName.trim().length > 0
     && (row.name === undefined || typeof row.name === 'string')

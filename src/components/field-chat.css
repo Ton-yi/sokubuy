@@ -13,6 +13,7 @@
 .field-chat-message { display:flex; align-items:flex-end; gap:7px; max-width:min(94%, 520px); align-self:flex-start; min-width:0; }
 .field-chat-message.own { align-self:flex-end; flex-direction:row-reverse; }
 .field-chat-message[data-continuation] { margin-top:-7px; }
+.field-chat-message[data-chat-highlighted] .field-chat-bubble { outline: 2px solid #568568; outline-offset: 2px; }
 .field-chat-message-content { min-width:0; }
 .field-chat-avatar-space { flex:0 0 32px; }
 .field-chat-message-meta { display: flex; align-items: baseline; gap: 7px; padding-inline: 5px; margin-bottom: 4px; color: var(--field-muted); font-size: 11px; overflow-wrap: anywhere; }
@@ -27,6 +28,7 @@
 .field-chat-rescue { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; color: #805625; }
 .field-chat-task { display: flex; align-items: center; gap: 7px; padding: 7px 9px; min-height: 40px; margin-top: 5px; text-align: left; background: #f3f7ef; color: #315c44; border-radius: 8px; overflow-wrap: anywhere; }
 .field-chat-task svg { flex: none; }
+.field-chat-mark { width: 100%; margin-block: 0 5px; border: 0; }
 .field-chat-booth-link {
   color:#315a89; font:inherit; border:0; padding:0; background:transparent; cursor:pointer;
   text-decoration:underline; text-underline-offset:.17em; touch-action:pan-y; user-select:none; -webkit-touch-callout:none;

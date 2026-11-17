@@ -1,70 +1,18 @@
 .field-team-tools {
-  display: grid;
-  gap: 10px;
-  margin: 10px 0;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--field-line);
   color: var(--field-ink, #233a2c);
 }
 
-.field-team-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.field-team-buttons button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 11px;
-  min-height: 44px;
-  color: #315c44;
-  background: #f2f6eb;
-  border: 1px solid var(--field-line, #dfe8d4);
-  border-radius: 9px;
-  font-size: 12px;
-}
-
-.field-team-buttons button[aria-expanded='true'] {
-  background: #e6efde;
-  border-color: #a2ba91;
+.field-team-tools summary {
+  padding: 8px 0;
+  cursor: pointer;
+  font-size: 14px;
 }
 
 .field-team-panel {
   display: grid;
   gap: 12px;
-  padding: 13px;
-  background: #fff;
-  border: 1px solid var(--field-line, #dfe8d4);
-  border-radius: 12px;
-}
-
-.field-team-heading, .field-team-inline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 8px;
-}
-
-.field-team-heading {
-  align-items: center;
-  justify-content: space-between;
-}
-
-.field-team-heading h2 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.field-team-inline label {
-  min-width: 9rem;
-  flex: 1 1 9rem;
-}
-
-.field-team-inline select {
-  min-width: 0;
-  width: 100%;
-  min-height: 44px;
-  font-size: 16px;
 }
 
 .field-team-muted {
@@ -96,13 +44,6 @@
 .field-team-presence time {
   color: var(--field-muted, #64715f);
   font-size: 11px;
-}
-
-.field-team-report {
-  display: grid;
-  gap: 10px;
-  border-top: 1px solid var(--field-line, #dfe8d4);
-  padding-top: 12px;
 }
 
 .field-team-mark {

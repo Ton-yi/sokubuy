@@ -7,7 +7,7 @@ export type FieldMapBoothAction = typeof FIELD_MAP_BOOTH_ACTIONS[number];
 export const FIELD_MAP_ACTION_LABELS: Record<FieldMapBoothAction, string> = {
   'mark-menu': '打开标记菜单',
   mark: '直接标记该摊位',
-  'mark-chat': '标记该摊位并跳转聊天',
+  'mark-chat': '带着摊位标记转到聊天',
   'focus-todo': '在待办面板聚焦该摊位',
   'focus-comparison': '在对照面板聚焦该摊位',
   'catalog-images': '查看品书图',

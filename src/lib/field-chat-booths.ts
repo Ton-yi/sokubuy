@@ -1,6 +1,7 @@
 export type FieldChatBooth = {
   code: string;
   mapId: string | null;
+  boothId?: string;
   eventDay: string | null;
   hallName: string;
   venueName?: string;

@@ -132,7 +132,7 @@ body.field-document-lock {
   visibility:visible;
   transition:opacity 150ms ease,visibility 0s linear;
 }
-.live-field-page[data-map-chrome-hidden] :is(.live-field-map-overlay,.live-field-nav,.live-field-notice,.live-field-mention) {
+.live-field-page[data-map-chrome-hidden] :is(.live-field-map-overlay,.live-field-nav,.live-field-notice,.live-field-mention:not([data-persistent])) {
   opacity:0; visibility:hidden; pointer-events:none; transition-delay:0s,150ms;
 }
 @media (prefers-reduced-motion:reduce) {
@@ -159,8 +159,6 @@ body.field-document-lock {
 }
 .live-field-map-context-button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .live-field-map-context-button svg { flex:none; }
-.live-field-map-context .field-team-tools { margin:0; min-width:0; max-width:100%; }
-.live-field-map-context .field-team-panel { max-height:calc(var(--live-field-viewport,100dvh) - var(--live-field-nav-height) - 193px); overflow:auto; }
 .live-field-route-map-title {
   grid-column:2; display:flex; align-items:center; justify-self:start; gap:7px;
   min-width:0; max-width:100%; min-height:42px; padding:0 12px;
@@ -176,6 +174,12 @@ body.field-document-lock {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
 }
 .live-field-route-preview-actions button { min-height:40px; }
+.live-field-route-navigation { display:flex; gap:8px; }
+.live-field-route-navigation button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:44px; }
+.live-field-map-context .live-field-route-navigation button { background:#fff; box-shadow:0 2px 9px #25432d16; }
+.live-field-route-sheet-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.live-field-route-sheet-actions > button { display:inline-flex; align-items:center; gap:5px; }
+.live-field-mark-sheet { display:grid; gap:12px; padding-block:2px 8px; }
 .live-field-route-entry { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
 .live-field-map-loading { display:grid; position:absolute; inset:0; place-items:center; padding:90px 18px; text-align:center; color:var(--field-muted); }
 .live-field-page .field-backdrop[data-map-preview] { bottom:var(--live-field-nav-height); background:transparent; backdrop-filter:none; }
@@ -192,8 +196,6 @@ body.field-document-lock {
 .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-sheet-motion='settling'] { transition:height 170ms ease-out,transform 170ms cubic-bezier(.2,.75,.3,1); }
 @media(max-width:390px) {
   .live-field-map-header { gap:5px; }
-  .live-field-map-context .field-team-buttons { gap:4px; }
-  .live-field-map-context .field-team-buttons button { padding-inline:7px; }
 }
 /* Chat owns exactly one vertical scroller: its message transcript. */
 .live-field-page .field-main[data-panel="chat"] { display:flex; flex-direction:column; overflow:hidden; }

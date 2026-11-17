@@ -442,11 +442,19 @@ try {
   await db.exec(chatPresence);
   await verify('verify-field-chat-presence.sql');
 
+  stage = 'shared field location marks';
+  const fieldLocationMarks = await read('database/field-location-marks.sql');
+  const fieldLocationMarkMigrations = names.filter(name => name.endsWith('_stallrun_field_location_marks.sql'));
+  assert.equal(fieldLocationMarkMigrations.length, 1, 'Expected one shared field location marks migration.');
+  assert.equal(await read('supabase/migrations/' + fieldLocationMarkMigrations[0]), fieldLocationMarks);
+  await db.exec(fieldLocationMarks);
+  await verify('verify-field-location-marks.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',
-    'private.field_booth_marks', 'private.field_chat_presence']) {
+    'private.field_booth_marks', 'private.field_chat_presence', 'public.field_location_marks']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

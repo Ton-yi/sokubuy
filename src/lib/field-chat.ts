@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { parseFieldMarkTarget, type FieldMarkTarget } from './field-marks.ts';
 
 export type FieldChatScope = { teamId: string; eventId: string; userId: string; roomId?: string };
 export type FieldChatRoom = {
@@ -28,6 +29,8 @@ export type FieldChatMessage = {
   taskLabel: string | null;
   referenceKind?: FieldChatReferenceKind;
   taskRestricted?: boolean;
+  mark?: FieldMarkTarget;
+  marks?: FieldMarkTarget[];
   images: string[];
   mentionLabels: string[];
   mentioned: boolean;
@@ -42,6 +45,7 @@ export type FieldChatSend = FieldChatScope & {
   mentionAll?: boolean;
   mentionVenueId?: string;
   mentionHallIds?: string[];
+  markTargets?: readonly Pick<FieldMarkTarget, 'mapId' | 'boothId'>[];
   kind?: FieldChatMessage['kind'];
   files?: readonly File[];
 };
@@ -125,11 +129,24 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     const parts = imageParts(path, scope);
     if (parts.user !== m.authorId || parts.message !== m.id) throw new FieldChatError('聊天图片与消息不匹配。');
   }
+  const mark = parseFieldMarkTarget(m.mark);
+  if (m.mark != null && !mark) throw new FieldChatError('无法核对这条消息中的标记。');
+  let marks: FieldMarkTarget[] | undefined;
+  if (m.marks != null) {
+    if (!Array.isArray(m.marks)) throw new FieldChatError('无法核对这条消息中的标记。');
+    marks = m.marks.map(value => {
+      const target = parseFieldMarkTarget(value);
+      if (!target) throw new FieldChatError('无法核对这条消息中的标记。');
+      return target;
+    });
+  }
   return {
     id: m.id, roomId: typeof m.roomId === 'string' ? m.roomId : undefined,
     sequence: m.sequence, authorId: m.authorId, authorName: m.authorName, kind: m.kind, body: m.body,
     taskId: m.taskId, taskLabel: m.taskLabel, taskRestricted: m.taskRestricted,
     ...(m.referenceKind === 'booth' ? { referenceKind: m.referenceKind } : {}),
+    ...(mark ? { mark } : {}),
+    ...(marks?.length ? { marks } : {}),
     images: m.images, mentionLabels: m.mentionLabels, mentioned: m.mentioned, createdAt: m.createdAt,
   };
 }
@@ -276,11 +293,16 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
   const files = [...(input.files ?? [])];
   const users = [...new Set(input.mentionUsers ?? [])].sort();
   const halls = [...new Set(input.mentionHallIds ?? [])].sort();
+  const marks = [...new Map(input.markTargets?.map(target => [
+    `${target.mapId}/${target.boothId ?? ''}`, { mapId: target.mapId, boothId: target.boothId },
+  ])).values()];
   if (!id.test(operationId) || (taskId && !id.test(taskId)) || (mentionVenueId && !id.test(mentionVenueId)) ||
     (referenceKind !== undefined && (referenceKind !== 'booth' || !scope.roomId || !taskId)) ||
     (halls.length > 0 && (!scope.roomId || mentionVenueId)) || halls.some(value => !id.test(value)) || halls.length > 40 ||
+    (marks.length > 0 && !scope.roomId) || marks.length > 40 ||
+    marks.some(target => !id.test(target.mapId) || (target.boothId !== null && !id.test(target.boothId))) ||
     users.some(value => !id.test(value)) || users.length > 40 || files.length > 3 || body.trim().length > 3000 ||
-    (!body.trim() && !taskId && files.length === 0) || (kind === 'rescue' && !body.trim())) {
+    (!body.trim() && !taskId && files.length === 0 && marks.length === 0) || (kind === 'rescue' && !body.trim())) {
     throw new FieldChatError('请检查要发送的消息内容。', { rejected: true });
   }
   files.forEach(checkFieldChatImage);
@@ -300,14 +322,16 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
     images.push(path);
   }
   const bearer = await getBearer(client, scope, signal);
-  const procedure = referenceKind === 'booth' ? 'send_field_chat_room_message_with_booth'
+  const procedure = marks.length ? 'send_field_chat_room_message_with_mark'
+    : referenceKind === 'booth' ? 'send_field_chat_room_message_with_booth'
     : halls.length ? 'send_field_chat_room_message_with_halls' : scope.roomId ? 'send_field_chat_room_message' : 'send_field_chat_message';
   const request = client.rpc(procedure, {
     p_team_id: scope.teamId, p_event_id: scope.eventId, p_operation_id: operationId, p_expected_user: scope.userId,
     p_kind: kind ?? 'message', p_body: body, p_task_id: taskId ?? null, p_images: images, p_mention_users: users,
     p_mention_all: mentionAll === true,
-    ...(referenceKind === 'booth' ? { p_mention_hall_ids: halls, p_mention_venue_id: mentionVenueId ?? null }
+    ...(marks.length || referenceKind === 'booth' ? { p_mention_hall_ids: halls, p_mention_venue_id: mentionVenueId ?? null }
       : halls.length ? { p_mention_hall_ids: halls } : { p_mention_venue_id: mentionVenueId ?? null }),
+    ...(marks.length ? { p_mark_targets: marks, p_booth_reference: referenceKind === 'booth' } : {}),
     ...(scope.roomId ? { p_room_id: scope.roomId } : {}),
   }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
@@ -316,7 +340,9 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
   if (error?.code === '22023') throw new FieldChatError('发送条件已变化。请检查任务、成员或展厅后重试。', { rejected: true });
   if (error) throw new FieldChatError('发送结果尚未确认，可以重试同一条消息。');
   const message = messageFrom(data, scope);
-  if (message.id !== operationId || message.authorId !== scope.userId || message.referenceKind !== referenceKind) {
+  const appliedMarks = message.marks ?? (message.mark ? [message.mark] : []);
+  if (message.id !== operationId || message.authorId !== scope.userId || message.referenceKind !== referenceKind ||
+    marks.some(mark => !appliedMarks.some(applied => applied.mapId === mark.mapId && (applied.boothId === null) === (mark.boothId === null)))) {
     throw new FieldChatError('发送结果尚未确认，可以重试同一条消息。');
   }
   return message;

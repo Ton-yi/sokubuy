@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowLeft, Camera, ClipboardList, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2 } from 'lucide-react';
+import { ArrowLeft, Camera, ChevronLeft, ChevronRight, ClipboardList, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -20,6 +20,7 @@ import { createFieldChatBoothIndex, fieldChatBoothKey, normalizeFieldChatBoothCo
 import type { FieldChatMessage } from '../lib/field-chat.ts';
 import { resolveFieldMapHighlight, type FieldMapBoothAction, type FieldMapHighlightRule } from '../lib/field-map-preferences.ts';
 import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
+import { fieldMarkLabel, useFieldMarks, type FieldLocationMark, type FieldMarkTarget } from '../lib/field-marks.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
 import { useFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import { useFieldRouteLibrary, type FieldRouteDraft, type FieldSavedRoute } from '../lib/field-route-library.ts';
@@ -52,6 +53,7 @@ import FieldPhotoGallery from './FieldPhotoGallery.tsx';
 import FieldImageViewer from './FieldImageViewer.tsx';
 import { useFieldTaskNotifications } from './useFieldTaskNotifications.ts';
 import FieldTeamTools from './FieldTeamTools.tsx';
+import FieldMarkPanel, { type FieldMarkSelection } from './FieldMarkPanel.tsx';
 import FieldRouteEditor from './FieldRouteEditor.tsx';
 import FieldRouteArrowSettings from './FieldRouteArrowSettings.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
@@ -81,7 +83,7 @@ type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string
 type Sheet = TaskSheet
   | BoothSheet
   | BoothActionSheet
-  | { kind: 'map-mark'; code: string; boothId: string }
+  | { kind: 'mark'; boothId?: string }
   | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual'; groupId?: string }
   | SettlementSheet
   | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | SettlementSheet }
@@ -264,11 +266,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
+  const [requestedMessage, setRequestedMessage] = useState<{ roomId: string; id: string; sequence: string }>();
   const [chatRoomControlsTarget, setChatRoomControlsTarget] = useState<HTMLDivElement | null>(null);
   const [chatRoomMembersTarget, setChatRoomMembersTarget] = useState<HTMLDivElement | null>(null);
   const [reminderTask, setReminderTask] = useState<{ id: string }>();
   const [sharedTask, setSharedTask] = useState<{ id: string; label: string; referenceKind?: 'booth'; eventDay?: string | null }>();
-  const [sharedDraft, setSharedDraft] = useState<{ body: string; kind?: 'rescue'; booth?: FieldChatBooth }>();
+  const [sharedDraft, setSharedDraft] = useState<{ body: string; mark: FieldMarkTarget }>();
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
   const [activeBooth, setActiveBooth] = useState<{ mapId: string; code: string; aliases?: readonly string[] }>();
   const [lastTaskMark, setLastTaskMark] = useState<{ eventId: string; mapId: string; code: string; at: number }>();
@@ -322,6 +325,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const activeMap = mapsById.get(mapId);
   const selectedDay = dayWithoutMap ?? activeMap?.event_day ?? activity?.eventDay ?? null;
   const chatDay = activeMap || activity?.eventDay !== undefined ? selectedDay : undefined;
+  const fieldMarks = useFieldMarks(client, { teamId, eventId, userId, eventDay: selectedDay }, !accessLost && chatDay !== undefined);
+  const markNotice = fieldMarks.queue[0];
+  const markHalls = useMemo(() => orderFieldEventMaps(maps).flatMap(map => map.hall
+    ? [{ id: map.hall.id, mapId: map.id, name: map.hall.name, eventDay: map.event_day ?? null }] : []), [maps]);
   const rowsByBooth = useMemo(() => {
     const groups = new Map<string, CloudDemandTask[]>();
     for (const row of rows) {
@@ -357,7 +364,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       const map = mapsById.get(entry.mapId);
       if (!map) continue;
       catalogMaps.add(entry.mapId);
-      add({ code: entry.code, mapId: entry.mapId, eventDay: entry.eventDay, hallName: entry.hallName,
+      add({ code: entry.code, mapId: entry.mapId, boothId: entry.boothId, eventDay: entry.eventDay, hallName: entry.hallName,
         venueName: map.hall?.venue?.name, boothName: entry.name, aliases: entry.aliases, status: 'empty' });
     }
     if (activity && !catalogMaps.has(activity.map.id)) {
@@ -365,15 +372,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         venueName: activity.venueName, status: 'empty' as const };
       const joinedHalves = new Set([...joinedBooths.values()].flatMap(joined => joined.halves.map(half => half.id)));
       for (const unit of activity.map.units) {
-        if (!joinedHalves.has(unit.id)) add({ ...location, code: unit.code });
+        if (!joinedHalves.has(unit.id)) add({ ...location, code: unit.code, boothId: unit.id });
       }
-      for (const joined of joinedBooths.values()) add({ ...location, code: joined.code, aliases: joined.halves.map(half => half.code) });
+      for (const joined of joinedBooths.values()) add({ ...location, code: joined.code, boothId: joined.id, aliases: joined.halves.map(half => half.code) });
     }
     for (const group of boothsById.values()) {
       const { task: row } = group;
       const map = mapsById.get(row.eventMapId);
       const booth: FieldChatBooth = {
         code: row.boothCode, mapId: row.boothIsMapped === false || !row.eventMapId ? null : row.eventMapId,
+        boothId: row.boothIsMapped === false || !row.eventMapId ? undefined : row.eventBoothId,
         eventDay: row.eventDay ?? map?.event_day ?? null, hallName: row.hallName, venueName: row.venueName,
         boothName: row.boothName ?? undefined, groupId: group.id, aliases: row.joinedBoothCodes,
         status: chatBoothStatus(group, states),
@@ -391,8 +399,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return { entries: [...byKey.values()], byKey, byGroup };
   }, [chatCatalog, chatCatalogScope, mapsById, activity, joinedBooths, boothsById, states]);
   const mapMarks = useFieldBoothMarks(client, { teamId, eventId, userId, mapId }, tab === 'map' && Boolean(activity) && !dayWithoutMap && !accessLost);
-  const mapScope = useRef({ eventId, mapId, tab });
-  mapScope.current = { eventId, mapId, tab };
+  useEffect(() => {
+    if (tab === 'map' && fieldMarks.queue.some(mark => mark.mapId === mapId && mark.boothId)) void mapMarks.refresh();
+  }, [fieldMarks.queue, mapId, mapMarks.refresh, tab]);
+  const mapScope = useRef(tab);
+  mapScope.current = tab;
   const mentionedBooths = useMemo(() => {
     const index = createFieldChatBoothIndex(chatBooths.entries);
     const keys = new Set<string>();
@@ -987,6 +998,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (write.current || batchWriting.current) return;
     closeSheet();
     if (referenceKind) {
+      const booth = resolveBoothReference(row.taskId);
+      const mark = booth?.mapId && booth.boothId ? mapMarkTarget(booth.mapId, booth.boothId, booth.code) : undefined;
+      if (mark) { startMarkDraft(mark); return; }
       const targetMap = maps.find(map => map.id === row.eventMapId) ?? maps.find(map => map.event_day === row.eventDay);
       if (targetMap) {
         setDayWithoutMap(undefined);
@@ -1004,6 +1018,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const dayName = dayIndex >= 0 ? `第${dayIndex + 1}天` : undefined;
   const dayHoursLabel = displayDayHours(eventDayHours?.find(hours => hours.date === selectedDay));
   const dayMaps = selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps;
+  const dayMarkHalls = useMemo(() => markHalls.filter(hall => hall.eventDay === selectedDay), [markHalls, selectedDay]);
+  const markHallOptions = useMemo(() => [...new Map(dayMarkHalls.map(hall => [hall.id, hall])).values()], [dayMarkHalls]);
+  const markBoothOptions = useMemo(() => {
+    if (sheet?.kind !== 'mark') return [];
+    const hallByMap = new Map(dayMarkHalls.map(hall => [hall.mapId, hall]));
+    return chatBooths.entries.flatMap(booth => {
+      const hall = booth.mapId && hallByMap.get(booth.mapId);
+      return hall && booth.boothId ? [{ id: booth.boothId, code: booth.code, hallId: hall.id, mapId: hall.mapId,
+        name: booth.boothName, aliases: booth.aliases }] : [];
+    });
+  }, [chatBooths.entries, dayMarkHalls, sheet?.kind]);
+  const focusedMarkBooth = sheet?.kind === 'mark' ? (sheet.boothId
+    ? markBoothOptions.find(booth => booth.id === sheet.boothId)
+    : activeBooth?.mapId === mapId ? markBoothOptions.find(booth => booth.mapId === mapId &&
+      (booth.code === activeBooth.code || booth.aliases?.includes(activeBooth.code))) : undefined) : undefined;
   const selectableDays = eventDays?.filter(day => maps.some(map => map.event_day === day)
     || rows.some(row => row.eventDay === day)) ?? [];
   const dayMapIds = new Set(dayMaps.map(map => map.id));
@@ -1014,8 +1043,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   });
   const routeLibrary = useFieldRouteLibrary({ teamId, eventId, userId, eventDay: selectedDay }, dayMaps);
   const routeDraft = routeDraftState && dayMapIds.has(routeDraftState.mapId) ? routeDraftState : undefined;
-  const routeVisit = routeVisitState && dayMapIds.has(routeVisitState.route.mapId) ? routeVisitState : undefined;
-  const routeDisplayed = routeVisit?.route ?? loadingRoute ?? routeDraft;
+  const routeVisit = routeVisitState && routeVisitState.route.mapId === mapId && !dayWithoutMap ? routeVisitState : undefined;
+  const routeDisplayed = routeVisit?.route ?? loadingRoute ?? (routeDraft?.mapId === mapId ? routeDraft : undefined);
   const routeStop = routeVisit?.route.stops[routeVisit.index];
   const visitSheet = sheet?.kind === 'booth' ? sheet : sheet?.kind === 'task' ? sheet.backToBooth : undefined;
   const routeOwnsSheet = Boolean(routeVisit && visitSheet?.routeVisit === routeVisit.route.id);
@@ -1189,7 +1218,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       }
     }
     const next = { ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1) };
-    if (mapScope.current.tab === 'map') showRouteStop(next);
+    if (mapScope.current === 'map') showRouteStop(next);
     else setRouteVisit(next);
   }
 
@@ -1242,6 +1271,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeProgress = routeVisit && (routeStop
     ? `${routeBoothCode(routeStop) ?? routeStop.boothCode} · ${routeVisit.index + 1} / ${routeVisit.route.stops.length}`
     : routeVisit.mode === 'practice' ? '演练已走完' : '路线已走完');
+  const routeNavigation = routeVisit && <div className="live-field-route-navigation" role="group" aria-label="切换路线摊位" data-no-swipe>
+    <button type="button" className="secondary" disabled={busy || batchBusy || routeVisit.index <= 0}
+      onClick={() => stepRoute(-1)}><ChevronLeft size={16} aria-hidden="true" />上一摊</button>
+    <button type="button" className="secondary" disabled={busy || batchBusy || routeVisit.index >= routeVisit.route.stops.length}
+      onClick={() => stepRoute(1)}>下一摊<ChevronRight size={16} aria-hidden="true" /></button>
+  </div>;
   const showRouteArrowSettings = tab === 'map' && routeVisit?.mode === 'practice';
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
     (row.eventMapId === mapId || dayMapIds.has(row.eventMapId)))) : [];
@@ -1440,30 +1475,81 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return highlight ? highlight.color + Math.round(highlight.opacity * 255).toString(16).padStart(2, '0') : undefined;
   }
 
-  async function markMapBooth(code: string, boothId: string, marked: boolean, jumpToChat = false) {
-    const booth = mapBoothEntry(code);
-    if (!booth || mapMarks.busy) return;
-    const ok = await mapMarks.setMarked(boothId, marked);
-    if (!mounted.current || mapScope.current.eventId !== eventId || mapScope.current.mapId !== mapId || mapScope.current.tab !== 'map') return;
-    if (!ok) {
-      setNotice({ body: '暂时无法保存摊位标记。' });
-      return;
-    }
-    if (marked) setLastTaskMark({ eventId, mapId, code, at: Date.now() });
-    else setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId && previous.code === code ? undefined : previous);
+  function mapMarkTarget(id: string, boothId: string | null = null, boothNumber: string | null = null): FieldMarkTarget | undefined {
+    const hall = mapsById.get(id)?.hall;
+    if (hall) return { mapId: id, hallId: hall.id, hallName: hall.name, boothId, boothNumber };
+  }
+
+  function startMarkDraft(target: FieldMarkTarget) {
+    if (write.current || batchWriting.current || fieldMarks.busy) return;
+    const map = mapsById.get(target.mapId);
+    if (!map) return;
     closeSheet();
-    setNotice({ body: marked ? `已标记摊位 ${code}` : `已取消摊位 ${code} 的标记` });
-    if (jumpToChat) {
-      setSharedDraft({ body: `已标记摊位 @@${booth.code}`, booth });
-      chooseTab('chat');
+    setSharedTask(undefined);
+    setReminderRoom(undefined);
+    setRequestedMessage(undefined);
+    setSharedDraft({ body: '', mark: target });
+    if ((map.event_day ?? null) !== selectedDay) {
+      setDayWithoutMap(undefined);
+      if (map.id !== mapId) onMapChange(map.id);
     }
+    chooseTab('chat');
+  }
+
+  async function saveLocationMark(target: FieldMarkTarget) {
+    const result = await fieldMarks.mark(target.mapId, target.boothId);
+    if (!result || !mounted.current) return;
+    if (result.boothNumber && result.mapId === mapId) {
+      setLastTaskMark({ eventId, mapId, code: result.boothNumber, at: Date.parse(result.createdAt) });
+      void mapMarks.refresh();
+    }
+    closeSheet();
+  }
+
+  function submitMark(selection: FieldMarkSelection, mode: 'direct' | 'chat') {
+    const preferred = dayMarkHalls.find(hall => hall.id === selection.hallId && hall.mapId === mapId);
+    const chosen = preferred ?? markHallOptions.find(hall => hall.id === selection.hallId);
+    const target = selection.kind === 'booth' ? mapMarkTarget(selection.mapId, selection.boothId, selection.boothCode)
+      : chosen && mapMarkTarget(chosen.mapId);
+    if (!target) return;
+    if (mode === 'chat') startMarkDraft(target);
+    else void saveLocationMark(target);
+  }
+
+  function locateMapMark(target: FieldMarkTarget) {
+    const map = mapsById.get(target.mapId) ?? markHalls.find(hall => hall.id === target.hallId && hall.eventDay === selectedDay &&
+      (!target.boothNumber || chatBooths.entries.some(booth => booth.mapId === hall.mapId && booth.code === target.boothNumber)));
+    if (!map) { setNotice({ body: '该标记的地图暂时不可用。' }); return; }
+    const id = 'mapId' in map ? map.mapId : map.id;
+    closeSheet();
+    chooseTab('map');
+    setDayWithoutMap(undefined);
+    if (id !== mapId) onMapChange(id);
+    if (target.boothNumber) {
+      const booth = chatBooths.entries.find(entry => entry.mapId === id && entry.code === target.boothNumber);
+      focusMapBooth(id, target.boothNumber, booth?.aliases, tab !== 'map');
+    } else {
+      setActiveBooth(undefined);
+      setMapResetRevision(previous => previous + 1);
+    }
+  }
+
+  function openMarkNotice(mark: FieldLocationMark) {
+    if (write.current || batchWriting.current || fieldMarks.busy) return;
+    if (mark.roomId && mark.messageId && mark.messageSequence) {
+      closeSheet();
+      setSharedDraft(undefined);
+      setReminderRoom(undefined);
+      setRequestedMessage({ roomId: mark.roomId, id: mark.messageId, sequence: mark.messageSequence });
+      chooseTab('chat');
+    } else locateMapMark(mark);
+    fieldMarks.dismiss(mark);
   }
 
   function performMapBooth(code: string, action: FieldMapBoothAction, target: SVGElement) {
     if (write.current || batchWriting.current) return;
     const booth = mapBoothEntry(code);
     if (!booth) return;
-    const id = mapBoothIds(code)[0];
     const group = booth.groupId ? boothsById.get(booth.groupId) : undefined;
     if (action === 'focus-todo') { openChatBooth(booth, 'single'); return; }
     if (action === 'focus-comparison') {
@@ -1477,9 +1563,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       else setNotice({ body: `摊位 ${code} 暂无${action === 'catalog-images' ? '品书图' : '摊位图'}。` });
       return;
     }
-    if (!id) return;
-    if (action === 'mark-menu') openSheet({ kind: 'map-mark', code, boothId: id }, target);
-    else void markMapBooth(code, id, true, action === 'mark-chat');
+    const mark = booth.boothId && mapMarkTarget(mapId, booth.boothId, booth.code);
+    if (!mark) return;
+    if (action === 'mark-chat') startMarkDraft(mark);
+    else {
+      openSheet({ kind: 'mark', boothId: booth.boothId }, target);
+      if (action === 'mark') void saveLocationMark(mark);
+    }
   }
 
   function canCompleteFromCard(row: CloudDemandTask, state?: FieldTaskState): state is FieldTaskState {
@@ -1637,7 +1727,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
     hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
     dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy || Boolean(routeDraft)}
-    onMapChange={id => { setRouteVisit(undefined); selectFieldMap(id); }} onDayWithoutMap={date => {
+    onMapChange={id => { if (id === mapId) setRouteVisit(undefined); selectFieldMap(id); }} onDayWithoutMap={date => {
       setLoadingRoute(undefined);
       setRouteVisit(undefined);
       setRouteDraft(undefined);
@@ -1706,7 +1796,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               const booth = mapBoothEntry(code);
               return [booth?.boothName, `${rowsByBooth.get(code)?.length ?? 0} 项需求`].filter(Boolean).join('，');
             }}
-            focusCode={routeStop ? routeBoothCode(routeStop) : activeBooth?.mapId === mapId ? activeBooth.code : undefined}
+            focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailOpen={mapDetailOpen}
             onLocateCurrentRouteStop={routeVisit && routeStop ? trigger => showRouteStop(routeVisit, trigger) : undefined}
@@ -1733,6 +1823,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
             </header>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
+              {!sheet && routeNavigation}
+              {!routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length && <button type="button" className="live-field-map-context-button"
+                onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={16} aria-hidden="true" />标记</button>}
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? '购买同步' : pageStatus}</span></button>}
@@ -1743,9 +1836,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 <button type="button" className="secondary" onClick={() => chooseTab('tasks')}>编辑顺序</button>
                 <button type="button" className="primary" disabled={!routeDraft.stops.length || activity?.map.id !== routeDraft.mapId}
                   onClick={() => startRoute(routeDraft, 'practice')}>演练</button>
-              </div> : <FieldTeamTools client={client} teamId={teamId} eventId={eventId} userId={userId} maps={dayMaps}
-                mapId={mapId} eventDay={selectedDay}
-                onRescueDraft={body => { setSharedDraft({ body, kind: 'rescue' }); chooseTab('chat'); }} />)}
+              </div> : null)}
               {activity && mapError && <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>}
             </div>}
           </div>
@@ -1840,7 +1931,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
             eventDay={chatDay} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
             requestedRoomId={reminderRoom ?? location.chatRoomId}
-            booths={chatBooths.entries} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
+            requestedMessage={requestedMessage} onRequestedMessageConsumed={() => setRequestedMessage(undefined)}
+            booths={chatBooths.entries} preferredBoothMapId={dayWithoutMap ? undefined : mapId} markHalls={markHalls}
+            onMarkOpen={locateMapMark}
             onBoothOpen={openChatBooth} resolveBoothReference={resolveBoothReference} onBoothMessages={rememberBoothMentions}
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}
             sharedTask={sharedTask} onSharedTaskConsumed={() => setSharedTask(undefined)}
@@ -1878,7 +1971,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <button type="button" className="text-button" onClick={() => setNotice(undefined)}>关闭</button>
       </div>}
     </div>
-    {taskNotification ? <FieldMentionToast key={taskNotification.id} body={taskNotification.body} sender={taskNotification.actorName}
+    {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel(markNotice)}
+      title={`${markNotice.actorName} 标记了${markNotice.boothId ? '摊位' : '展厅'}`}
+      persistent dismissLabel="关闭标记通知" more={fieldMarks.queue.length + taskNotifications.queue.length + mentions.length - 1}
+      onOpen={() => openMarkNotice(markNotice)} onDismiss={() => fieldMarks.dismiss(markNotice)} />
+      : taskNotification ? <FieldMentionToast key={taskNotification.id} body={taskNotification.body} sender={taskNotification.actorName}
       title={taskNotification.kind === 'assignment' ? '收到任务指派' : taskNotification.kind === 'progress' ? '指派任务有新进展' : undefined}
       more={taskNotifications.queue.length + mentions.length - 1}
       onOpen={() => {
@@ -1902,15 +1999,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {sheet && !imageViewerOpen && <FieldSheet key={routeOwnsSheet ? `${routeVisit?.route.id}:${routeVisit?.index}` : undefined}
       title={sheet.kind === 'task' ? task ? task.boothCode + ' · ' + task.itemName : '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
-        : sheet.kind === 'map-mark' ? `标记摊位 ${sheet.code}`
+        : sheet.kind === 'mark' ? '标记'
         : sheet.kind === 'booth-action' ? sheet.action === 'defer' ? '选择要安排滞后的商品' : FIELD_ACTION_LABELS[sheet.action]
         : sheet.kind === 'settings' ? '现场设置'
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? '购买同步'
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
-      close={closeSheet} restoreTo={opener.current} label="现场操作"
-      mapPreview={mapDetailOpen} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'} dismissDisabled={busy || batchBusy || mapMarks.busy}>
+      close={() => { if (!fieldMarks.busy && !mapMarks.busy) closeSheet(); }} restoreTo={opener.current} label="现场操作"
+      mapPreview={mapDetailOpen} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'}
+      dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy}>
       {errors}{capture}
+      {routeOwnsSheet && <div className="live-field-route-sheet-actions">{routeNavigation}
+        {routeVisit?.mode === 'live' && !!markHallOptions.length && <button type="button" className="secondary"
+          onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={16} aria-hidden="true" />标记</button>}
+      </div>}
       {sheet.kind === 'booth' && sheet.routePick && routeDraft && <button type="button" className="primary"
         disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
           if (sheet.routePick) addRouteStop(sheet.routePick);
@@ -1937,15 +2039,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </section>}
       {sheet.kind === 'settings' && <div className="live-field-form"><FieldPushSettings client={client} userId={userId} />
         <FieldPreferences value={preferences} onChange={setPreferences} /></div>}
-      {sheet.kind === 'map-mark' && <div className="live-field-form">
-        {mapMarks.error && <p className="field-error" role="alert">{mapMarks.error}</p>}
-        <button type="button" className="secondary" disabled={!online || mapMarks.busy}
-          onClick={() => void markMapBooth(sheet.code, sheet.boothId, true)}><MapPin size={16} />标记该摊位</button>
-        <button type="button" className="secondary" disabled={!online || mapMarks.busy}
-          onClick={() => void markMapBooth(sheet.code, sheet.boothId, true, true)}><MessageCircle size={16} />标记并跳转聊天</button>
-        {mapMarks.marks.some(mark => mark.userId === userId && mapBoothIds(sheet.code).includes(mark.boothId)) &&
-          <button type="button" className="text-button" disabled={!online || mapMarks.busy}
-            onClick={() => void markMapBooth(sheet.code, sheet.boothId, false)}>取消我的标记</button>}
+      {sheet.kind === 'mark' && <div className="live-field-mark-sheet">
+        <FieldMarkPanel halls={markHallOptions} booths={markBoothOptions}
+          initialHallId={focusedMarkBooth?.hallId ?? activeMap?.hall?.id}
+          initialBoothId={focusedMarkBooth?.id} busy={fieldMarks.busy || mapMarks.busy}
+          error={fieldMarks.error || mapMarks.error} onMark={submitMark} />
+        {focusedMarkBooth && mapMarks.marks.some(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId)) &&
+          <button type="button" className="text-button" disabled={!online || mapMarks.busy || fieldMarks.busy} onClick={async () => {
+            const ownMark = mapMarks.marks.find(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId));
+            if (!ownMark || !await mapMarks.setMarked(ownMark.boothId, false) || !mounted.current) return;
+            setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId &&
+              previous.code === focusedMarkBooth.code ? undefined : previous);
+            closeSheet();
+          }}>取消我对 {focusedMarkBooth.code} 的标记</button>}
+        <FieldTeamTools key={selectedDay ?? 'undated'} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={selectedDay} />
       </div>}
       {sheet.kind === 'log' && <FieldTaskActivityLog client={client} userId={userId} teamId={teamId} eventId={eventId}
         onTask={id => openTask(id)} />}

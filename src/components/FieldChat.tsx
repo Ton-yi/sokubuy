@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ImagePlus, Link2, Send, Settings, TriangleAlert, X } from 'lucide-react';
+import { AtSign, ImagePlus, Link2, MapPin, Send, Settings, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
   createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
   filterFieldChatBooths, findFieldChatBoothQuery, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
-  serializeFieldChatBoothBody, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick,
+  serializeFieldChatBoothBody, serializeFieldChatBoothReference, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick,
 } from '../lib/field-chat-booths.ts';
 import type { FieldGesture } from '../lib/field-preferences.ts';
+import { fieldMarkLabel, type FieldMarkTarget } from '../lib/field-marks.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes, isFieldChatFileDrag,
   loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, prepareFieldChatDroppedImages,
@@ -26,9 +27,11 @@ import './field-chat.css';
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
 type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
-type SharedDraft = { body: string; kind?: FieldChatMessage['kind']; booth?: FieldChatBooth };
+export type FieldChatSharedDraft = { body: string; kind?: FieldChatMessage['kind']; booth?: FieldChatBooth; mark?: FieldMarkTarget };
+type MarkHall = { id: string; name: string; mapId: string; eventDay: string | null };
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
+export type FieldChatMessageTarget = { roomId: string; id: string; sequence: string };
 type PendingChatSend = { input: FieldChatSend; source: 'composer' }
   | { input: FieldChatSend; source: 'drop'; prepared?: true };
 export type FieldChatProps = FieldChatScope & {
@@ -38,10 +41,14 @@ export type FieldChatProps = FieldChatScope & {
   roomMembersTarget?: HTMLElement | null;
   requestedRoomId?: string;
   onRequestedRoomConsumed?: () => void;
+  requestedMessage?: FieldChatMessageTarget;
+  onRequestedMessageConsumed?: () => void;
   sharedTask?: SharedTask | null;
   onSharedTaskConsumed?: () => void;
-  sharedDraft?: SharedDraft | null;
+  sharedDraft?: FieldChatSharedDraft | null;
   onSharedDraftConsumed?: () => void;
+  onMarkOpen?: (target: FieldMarkTarget) => void;
+  markHalls?: readonly MarkHall[];
   onTaskOpen: (taskId: string, referenceKind?: FieldChatReferenceKind) => void;
   taskHref?: (taskId: string, referenceKind?: FieldChatReferenceKind) => string | undefined;
   booths?: readonly FieldChatBooth[];
@@ -62,12 +69,13 @@ const boothStatuses: Record<FieldChatBooth['status'], string> = {
   pending: '待采购', partial: '部分完成', complete: '已完成', unavailable: '无货或取消', empty: '暂无任务',
 };
 
-function ChatBoothLink({ booth, text, onOpen, attachment = false }: {
-  booth: FieldChatBooth; text: string; onOpen: NonNullable<FieldChatProps['onBoothOpen']>; attachment?: boolean;
+function ChatBoothLink({ booth, text, onOpen, onMarkOpen, attachment = false }: {
+  booth: FieldChatBooth; text: string; onOpen: NonNullable<FieldChatProps['onBoothOpen']>;
+  onMarkOpen?: () => void; attachment?: boolean;
 }) {
   const gesture = useFieldGesture({
     scope: fieldChatBoothKey(booth),
-    onSingle: target => onOpen(booth, 'single', target),
+    onSingle: target => onMarkOpen ? onMarkOpen() : onOpen(booth, 'single', target),
     onDouble: target => onOpen(booth, 'double', target),
     onHold: target => onOpen(booth, 'hold', target),
   });
@@ -112,10 +120,11 @@ export default function FieldChat(props: FieldChatProps) {
 type ChatDayProps = FieldChatProps & { eventDay: string | null };
 
 function RoomSelection(props: ChatDayProps) {
-  const { client, teamId, eventId, userId, eventDay, requestedRoomId, onRequestedRoomConsumed, active = true } = props;
+  const { client, teamId, eventId, userId, eventDay, requestedRoomId, onRequestedRoomConsumed, requestedMessage, active = true } = props;
   const scope = useMemo(() => ({ teamId, eventId, userId }), [teamId, eventId, userId]);
   const storageKey = `stallrun:chat-room:${teamId}:${eventId}:${userId}:${eventDay ?? 'undated'}`;
   const [roomId, setRoomId] = useState(() => {
+    if (requestedMessage) return requestedMessage.roomId;
     if (requestedRoomId) return requestedRoomId;
     try { return localStorage.getItem(storageKey) ?? ''; } catch { return ''; }
   });
@@ -134,7 +143,11 @@ function RoomSelection(props: ChatDayProps) {
   const refresh = useRef<() => void>(() => {});
   const handledRequest = useRef<string>(undefined);
   const dayRoom = catalog?.rooms.find(item => item.kind === 'day');
-  const room = catalog?.rooms.find(item => item.id === roomId) ?? dayRoom;
+  const messageRoom = catalog?.rooms.find(item => item.id === requestedMessage?.roomId);
+  const draftMark = props.sharedDraft?.mark;
+  const draftMap = draftMark && props.markHalls?.find(hall => hall.mapId === draftMark.mapId);
+  const markRoom = draftMark && (!draftMap || draftMap.eventDay === eventDay) ? dayRoom : undefined;
+  const room = messageRoom ?? markRoom ?? catalog?.rooms.find(item => item.id === roomId) ?? dayRoom;
   const dayRoomId = dayRoom?.id;
   const presenceScope = useMemo(() => dayRoomId ? { ...scope, roomId: dayRoomId } : undefined, [scope, dayRoomId]);
   const editRoom = room && room.kind !== 'main' ? room : undefined;
@@ -156,7 +169,7 @@ function RoomSelection(props: ChatDayProps) {
   const notifyMention = useCallback((message: FieldChatMessage, historical = false) => {
     if (notified.current.has(message.id)) return;
     notified.current.add(message.id);
-    if (!historical) mentionHandler.current?.({ ...message, body: fieldChatBoothPlainText(message.body) });
+    if (!historical && !message.mark && !message.marks?.length) mentionHandler.current?.({ ...message, body: fieldChatBoothPlainText(message.body) });
   }, []);
   const notifyBoothMessages = useCallback((messages: readonly FieldChatMessage[], day?: string | null) => {
     const handler = boothMessageHandler.current;
@@ -185,6 +198,15 @@ function RoomSelection(props: ChatDayProps) {
       onRequestedRoomConsumed?.();
     }
   }, [catalog, requestedRoomId, onRequestedRoomConsumed]);
+  useEffect(() => {
+    if (!requestedMessage || !messageRoom) return;
+    setRoomId(messageRoom.id);
+    setManagerOpen(false);
+    setManagerPanel(undefined);
+  }, [messageRoom?.id, requestedMessage]);
+  useEffect(() => {
+    if (markRoom && !requestedMessage) setRoomId(markRoom.id);
+  }, [markRoom?.id, requestedMessage]);
   useEffect(() => {
     if (!room) return;
     try { localStorage.setItem(storageKey, room.id); } catch { /* storage can be unavailable */ }
@@ -303,6 +325,7 @@ function RoomSelection(props: ChatDayProps) {
 
   const roomControls = <div className="field-chat-room-controls">
     <select aria-label="聊天室" value={room?.id ?? ''} disabled={sending || managementBlocked} onChange={event => {
+      if (requestedMessage) props.onRequestedMessageConsumed?.();
       setRoomId(event.target.value);
       setManagerPanel(undefined);
       setManagerOpen(false);
@@ -385,6 +408,9 @@ function RoomSelection(props: ChatDayProps) {
     {active && dayRoom && presenceScope && <FieldChatRoomPresence key={`presence:${dayRoom.id}`} client={client} scope={presenceScope}
       roomLabel={dayRoom.label} target={props.roomMembersTarget} />}
     <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
+      sharedDraft={draftMark && (!markRoom || messageRoom) ? undefined : props.sharedDraft}
+      requestedMessage={requestedMessage?.roomId === room.id ? requestedMessage : undefined}
+      unavailableMessageRoom={Boolean(requestedMessage && !messageRoom)}
       roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
       onSendingChange={setSending} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />
   </>;
@@ -392,13 +418,29 @@ function RoomSelection(props: ChatDayProps) {
 
 function ChatRoom({
   client, teamId, eventId, userId, roomId, onSendingChange, sharedTask, onSharedTaskConsumed,
-  sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen,
-  resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages,
-}: FieldChatProps & { roomId: string; boothRoomDay?: string | null; onSendingChange: (sending: boolean) => void }) {
+  sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen, onMarkOpen,
+  markHalls = [],
+  resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages, requestedMessage, onRequestedMessageConsumed,
+  unavailableMessageRoom,
+}: FieldChatProps & {
+  roomId: string; boothRoomDay?: string | null; unavailableMessageRoom: boolean; onSendingChange: (sending: boolean) => void;
+}) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const loadAttachment = useCallback((path: string, signal: AbortSignal) =>
     downloadFieldChatImage(client, scope, path, signal), [client, scope]);
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
+  const latestMessages = useRef(messages);
+  latestMessages.current = messages;
+  const [archive, setArchive] = useState<{ messages: FieldChatMessage[]; older: boolean }>();
+  const currentArchive = useRef(archive);
+  currentArchive.current = archive;
+  const [jump, setJump] = useState<FieldChatMessageTarget>();
+  const [highlightedMessage, setHighlightedMessage] = useState<string>();
+  const [jumpError, setJumpError] = useState('');
+  const [jumpAttempt, setJumpAttempt] = useState(0);
+  const messageConsumed = useRef(onRequestedMessageConsumed);
+  messageConsumed.current = onRequestedMessageConsumed;
+  const visibleMessages = archive?.messages ?? messages;
   const [status, setStatus] = useState<'loading' | 'connected' | 'refreshing' | 'offline' | 'denied'>('loading');
   const [error, setError] = useState('');
   const [errorOpen, setErrorOpen] = useState(false);
@@ -407,6 +449,7 @@ function ChatRoom({
   const [composer, setComposer] = useState<ChatComposer>(emptyComposer);
   const body = composer.text;
   const [task, setTask] = useState<SharedTask | null>(null);
+  const [mark, setMark] = useState<FieldMarkTarget>();
   const [kind, setKind] = useState<FieldChatMessage['kind']>('message');
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<Mention[]>([]);
@@ -424,7 +467,7 @@ function ChatRoom({
   const imageDragActive = useRef(false);
   const dragLeaveTimer = useRef<number | undefined>(undefined);
   const droppedImagePending = pending?.source === 'drop';
-  const hasAttachments = kind === 'rescue' || Boolean(task) || files.length > 0 || Boolean(error) || droppedImagePending;
+  const hasAttachments = kind === 'rescue' || Boolean(task || mark) || files.length > 0 || Boolean(error) || droppedImagePending;
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
   const session = useRef<AbortController>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -439,7 +482,7 @@ function ChatRoom({
   notification.current = onMention;
   const requestSending = useRef(false);
   const consumedTask = useRef<SharedTask | null>(null);
-  const consumedDraft = useRef<SharedDraft | null>(null);
+  const consumedDraft = useRef<FieldChatSharedDraft | null>(null);
   const optionsCheckedAt = useRef(0);
   const optionsLoading = useRef(false);
   const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
@@ -451,8 +494,8 @@ function ChatRoom({
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
   const boothChoices = filteredBooths.slice(0, boothLimit);
   const hasMoreBooths = filteredBooths.length > boothLimit;
-  const avatarAuthors = useMemo(() => messages.filter((message, index) => messages[index + 1]?.authorId !== message.authorId)
-    .map(message => message.authorId), [messages]);
+  const avatarAuthors = useMemo(() => visibleMessages.filter((message, index) => visibleMessages[index + 1]?.authorId !== message.authorId)
+    .map(message => message.authorId), [visibleMessages]);
   const avatarUrls = useFieldChatAvatarUrls(client, scope, avatarAuthors);
 
   function merge(next: readonly FieldChatMessage[]) {
@@ -538,7 +581,7 @@ function ChatRoom({
       } catch (cause) {
         if (controller.signal.aborted) return;
         denied = cause instanceof FieldChatError && cause.denied;
-        if (denied) { setMessages([]); setOlder(false); }
+        if (denied) { setMessages([]); setArchive(undefined); setOlder(false); }
         setStatus(denied ? 'denied' : 'offline');
       } finally {
         receiving = false;
@@ -603,7 +646,8 @@ function ChatRoom({
   useEffect(() => {
     if (pending || !sharedDraft || consumedDraft.current === sharedDraft) return;
     consumedDraft.current = sharedDraft;
-    setComposer(value => {
+    if (sharedDraft.mark) setMark(sharedDraft.mark);
+    if (sharedDraft.body) setComposer(value => {
       const next = value.text.trim() ? `${value.text.trimEnd()}\n${sharedDraft.body}` : sharedDraft.body;
       const picks = editFieldChatBoothPicks(value.picks, value.text, next);
       const booth = sharedDraft.booth;
@@ -621,16 +665,58 @@ function ChatRoom({
     if (!active || !error) setErrorOpen(false);
   }, [active, error]);
 
+  useEffect(() => {
+    if (!active || !requestedMessage) return;
+    const controller = new AbortController();
+    setJumpError('');
+    if (latestMessages.current.some(message => message.id === requestedMessage.id)) {
+      setArchive(undefined);
+      setJump(requestedMessage);
+    } else {
+      async function openMessage(target: FieldChatMessageTarget) {
+        try {
+          if (!/^[1-9]\d*$/.test(target.sequence)) throw new Error('无法定位这条消息。');
+          const after = (BigInt(target.sequence) - 1n).toString();
+          const rows = await loadFieldChat(client, scope, { after }, controller.signal);
+          if (controller.signal.aborted) return;
+          if (!rows.some(message => message.id === target.id && message.sequence === target.sequence)) {
+            throw new Error('这条消息已无法读取。');
+          }
+          setArchive(latestMessages.current.some(message => message.id === target.id)
+            ? undefined : { messages: rows, older: true });
+          setJump(target);
+        } catch (cause) {
+          if (!controller.signal.aborted) setJumpError(cause instanceof Error ? cause.message : '暂时无法打开这条消息。');
+        }
+      }
+      void openMessage(requestedMessage);
+    }
+    return () => controller.abort();
+  }, [active, client, scope, requestedMessage, jumpAttempt]);
+
   useLayoutEffect(() => {
     const log = transcript.current;
     if (!active || !log) return;
+    if (jump) {
+      const anchor = log.querySelector(`[data-chat-message-id="${CSS.escape(jump.id)}"]`);
+      if (anchor instanceof HTMLElement) {
+        restoreScroll.current = null;
+        followEnd.current = false;
+        log.scrollTop += anchor.getBoundingClientRect().top - log.getBoundingClientRect().top - 8;
+        anchor.focus({ preventScroll: true });
+        setHighlightedMessage(jump.id);
+        setJump(undefined);
+        if (jump === requestedMessage) messageConsumed.current?.();
+        return;
+      }
+    }
     if (restoreScroll.current !== null) {
       log.scrollTop = log.scrollHeight - restoreScroll.current;
       restoreScroll.current = null;
     } else if (followEnd.current && !touchingTranscript.current) {
       log.scrollTop = log.scrollHeight;
     }
-  }, [messages, active, hasAttachments]);
+  }, [visibleMessages, active, hasAttachments, jump, requestedMessage]);
 
   useLayoutEffect(() => {
     const log = transcript.current;
@@ -646,6 +732,7 @@ function ChatRoom({
     if (source === 'composer') {
       setComposer(emptyComposer);
       setTask(null);
+      setMark(undefined);
       setKind('message');
       setFiles([]);
       setSelected([]);
@@ -836,16 +923,19 @@ function ChatRoom({
   }
 
   async function loadOlder() {
-    if (loadingOlder || !messages[0]) return;
+    if (loadingOlder || !visibleMessages[0]) return;
     setLoadingOlder(true);
     const current = session.current;
     try {
-      const rows = await loadFieldChat(client, scope, { before: messages[0].sequence }, current?.signal);
-      if (current?.signal.aborted) return;
+      const rows = await loadFieldChat(client, scope, { before: visibleMessages[0].sequence }, current?.signal);
+      if (current?.signal.aborted || currentArchive.current !== archive) return;
       const log = transcript.current;
       if (log && rows.length) restoreScroll.current = log.scrollHeight - log.scrollTop;
-      setOlder(rows.length === 50);
-      merge(rows);
+      if (archive) setArchive(value => value && { messages: mergeFieldChatMessages(value.messages, rows), older: rows.length === 50 });
+      else {
+        setOlder(rows.length === 50);
+        merge(rows);
+      }
     } catch (cause) {
       if (!current?.signal.aborted) setError(cause instanceof Error ? cause.message : '较早的消息无法读取。');
     } finally {
@@ -864,12 +954,27 @@ function ChatRoom({
       setError('带摊位引用的消息超过长度限制，请缩短后发送。');
       return;
     }
-    if (!storedBody.trim() && !task && !files.length) return;
+    if (!storedBody.trim() && !task && !mark && !files.length) return;
+    const hallIds = targets.filter(item => item.kind === 'hall').map(item => item.id);
+    const markTargets: NonNullable<FieldChatSend['markTargets']>[number][] = mark ? [mark] : [];
+    for (const hallId of hallIds) {
+      const maps = markHalls.filter(hall => hall.id === hallId);
+      const dayMaps = maps.filter(hall => hall.eventDay === (boothRoomDay === undefined ? eventDay : boothRoomDay));
+      const match = dayMaps.find(hall => hall.mapId === preferredBoothMapId) ?? dayMaps[0]
+        ?? (boothRoomDay === undefined && maps.length === 1 ? maps[0] : undefined);
+      if (match) markTargets.push({ mapId: match.mapId, boothId: null });
+    }
+    for (const { booth } of composer.picks) {
+      if (booth.mapId && booth.boothId && (boothRoomDay === undefined || booth.eventDay === boothRoomDay) &&
+        storedBody.includes(serializeFieldChatBoothReference(booth))) {
+        markTargets.push({ mapId: booth.mapId, boothId: booth.boothId });
+      }
+    }
     void executeSend({ source: 'composer', input: {
-      ...scope, operationId: operationId(), body: storedBody, kind, files, taskId: task?.id, referenceKind: task?.referenceKind,
+      ...scope, operationId: operationId(), body: storedBody, kind, files, taskId: task?.id, referenceKind: task?.referenceKind, markTargets,
       mentionUsers: targets.filter(item => item.kind === 'user').map(item => item.id),
       mentionAll: targets.some(item => item.kind === 'all'),
-      mentionHallIds: targets.filter(item => item.kind === 'hall').map(item => item.id),
+      mentionHallIds: hallIds,
     } });
   }
 
@@ -898,6 +1003,8 @@ function ChatRoom({
         followEnd.current = true;
         if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
       }
+      setArchive(undefined);
+      setHighlightedMessage(undefined);
       merge([message]);
       finishSend(attempt.source);
       refresh.current();
@@ -928,7 +1035,7 @@ function ChatRoom({
   const search = query?.kind === 'mention' ? query.text.toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
-  const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
+  const canSend = Boolean(pending || body.trim() || task || mark || files.length) && status !== 'denied';
 
   return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
@@ -938,6 +1045,11 @@ function ChatRoom({
       <span role="status">{status === 'loading' ? '正在读取…' : status === 'connected' ? '已连接' :
         status === 'refreshing' ? '定时同步' : status === 'denied' ? '无法访问' : '等待重新连接'}</span>
       {(status === 'offline' || status === 'refreshing') && <button type="button" className="text-button" onClick={() => refresh.current(true)}>刷新</button>}
+      {archive && <button type="button" className="text-button" onClick={() => {
+        followEnd.current = true;
+        setArchive(undefined);
+        setHighlightedMessage(undefined);
+      }}>返回最新消息</button>}
     </header>
     <div className="field-chat-transcript" ref={transcript} role="log" aria-live="off"
       onTouchStart={() => { touchingTranscript.current = true; }}
@@ -954,15 +1066,40 @@ function ChatRoom({
         // Hidden tabs report zero-sized logs; that is not a return to the end.
         if (active && event.currentTarget.clientHeight > 0) followEnd.current = fieldChatAtEnd(event.currentTarget);
       }}>
-      {older && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
-      {!messages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
+      {unavailableMessageRoom && <div role="status">当前日期下无法打开标记所在的聊天室。
+        <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>关闭</button></div>}
+      {requestedMessage && jumpError && <div role="status">{jumpError}
+        <button type="button" className="text-button" onClick={() => setJumpAttempt(value => value + 1)}>重试</button>
+        <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>关闭</button></div>}
+      {(archive?.older ?? older) && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
+      {!visibleMessages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
-      {messages.map((message, index) => {
-        const showAvatar = messages[index + 1]?.authorId !== message.authorId;
+      {visibleMessages.map((message, index) => {
+        const showAvatar = visibleMessages[index + 1]?.authorId !== message.authorId;
         const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothReference?.(message.taskId) : undefined;
+        const marks = message.marks ?? (message.mark ? [message.mark] : []);
+        const bodyPieces = splitFieldChatBoothText(message.body, boothLookup, { eventDay: boothRoomDay });
+        const shownInline = new Set<FieldMarkTarget>();
+        const bodyContent = bodyPieces.map((piece, part) => {
+          if (piece.kind !== 'booth') return piece.text;
+          const target = piece.booth.boothId && marks.find(mark => mark.mapId === piece.booth.mapId && mark.boothId === piece.booth.boothId);
+          if (onBoothOpen) {
+            const openMarkedBooth = target && onMarkOpen ? () => onMarkOpen(target) : undefined;
+            if (target && openMarkedBooth) shownInline.add(target);
+            return <ChatBoothLink key={part} booth={piece.booth} text={piece.text} onOpen={onBoothOpen} onMarkOpen={openMarkedBooth} />;
+          }
+          if (target && onMarkOpen) {
+            shownInline.add(target);
+            return <button key={part} type="button" className="field-chat-booth-link" data-status={piece.booth.status}
+              onClick={() => onMarkOpen(target)}>{piece.text}</button>;
+          }
+          return piece.text;
+        });
         return <article key={message.id}
           className={`field-chat-message${message.authorId === userId ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
-          data-continuation={messages[index - 1]?.authorId === message.authorId || undefined}>
+          data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
+          tabIndex={highlightedMessage === message.id || jump?.id === message.id ? -1 : undefined}
+          data-continuation={visibleMessages[index - 1]?.authorId === message.authorId || undefined}>
           {showAvatar ? <FieldChatAvatar url={avatarUrls.get(message.authorId)} authorName={message.authorName}
             onMention={!editorDisabled && message.authorId !== userId ? focus => mentionAuthor(message, focus) : undefined}
             onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
@@ -971,11 +1108,16 @@ function ChatRoom({
             <div className="field-chat-message-meta"><strong>{message.authorName}</strong><time dateTime={message.createdAt}>{clock.format(new Date(message.createdAt))}</time></div>
             <div className="field-chat-bubble">
               {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+              {marks.filter(mark => !shownInline.has(mark)).map(mark => {
+                const key = `${mark.mapId}/${mark.boothId ?? ''}`;
+                const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
+                return onMarkOpen
+                  ? <button key={key} type="button" className="field-chat-task field-chat-mark"
+                    onClick={() => onMarkOpen(mark)}>{label}</button>
+                  : <span key={key} className="field-chat-task">{label}</span>;
+              })}
               {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
-              {message.body && <p>{splitFieldChatBoothText(message.body, boothLookup, { eventDay: boothRoomDay }).map((piece, part) =>
-                piece.kind === 'booth' && onBoothOpen
-                  ? <ChatBoothLink key={part} booth={piece.booth} text={piece.text} onOpen={onBoothOpen} />
-                  : piece.text)}</p>}
+              {message.body && <p>{bodyContent}</p>}
               {attachmentBooth && onBoothOpen && <ChatBoothLink attachment booth={attachmentBooth}
                 text={message.taskLabel ?? attachmentBooth.code} onOpen={onBoothOpen} />}
               {message.taskId && !(attachmentBooth && onBoothOpen) && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
@@ -1000,6 +1142,9 @@ function ChatRoom({
         }}><X size={16} /></button>}
       </div>}
       {error && <button type="button" className="field-chat-compose-error" title={error} onClick={() => setErrorOpen(true)}><TriangleAlert size={16} /><span role="alert">{error}</span></button>}
+      {mark && <div className="field-chat-compose-chip"><MapPin size={16} aria-hidden="true" /><span>{fieldMarkLabel(mark)}</span>
+        <button type="button" className="field-icon-button" aria-label="移除标记" disabled={editorDisabled} onClick={() => setMark(undefined)}><X size={16} /></button>
+      </div>}
       {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />救援请求 · @全体成员
         <button type="button" className="field-icon-button" aria-label="切换为普通消息" disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
       </div>}
