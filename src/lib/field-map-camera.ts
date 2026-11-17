@@ -2,6 +2,7 @@ import { mapEditorCanvasSize, mapEditorFraming, mapFitScale, type MapEditorSize,
 
 export type FieldMapPoint = { x: number; y: number };
 export type FieldMapCamera = FieldMapPoint & { scale: number };
+export type FieldMapPanSample = FieldMapPoint & { at: number };
 export type FieldMapLayout = {
   mapId: string;
   viewport: MapEditorSize;
@@ -37,6 +38,47 @@ export function positionFieldMap(scale: number, anchor: FieldMapPoint, mapPoint:
 
 export function moveFieldMapCamera(camera: FieldMapCamera, source: FieldMapPoint, destination: FieldMapPoint, scale = camera.scale): FieldMapCamera {
   return positionFieldMap(scale, destination, { x: (source.x - camera.x) / camera.scale, y: (source.y - camera.y) / camera.scale });
+}
+
+export function boundFieldMapCamera(camera: FieldMapCamera, anchor: FieldMapPoint, canvas: MapEditorSize): FieldMapCamera {
+  // Let a booth on either edge reach the viewport's focus position.
+  return {
+    scale: camera.scale,
+    x: Math.min(anchor.x, Math.max(anchor.x - canvas.width * camera.scale, camera.x)),
+    y: Math.min(anchor.y, Math.max(anchor.y - canvas.height * camera.scale, camera.y)),
+  };
+}
+
+const panSampleWindow = 90;
+const panIdleLimit = 70;
+const panMaximumSpeed = .92;
+const panDeceleration = .0048;
+
+export function recordFieldMapPan(samples: FieldMapPanSample[], camera: FieldMapPoint, at: number) {
+  const last = samples.at(-1);
+  if (last && (last.at >= at || (last.x === camera.x && last.y === camera.y))) return;
+  while (samples.length && at - samples[0].at > panSampleWindow) samples.shift();
+  samples.push({ x: camera.x, y: camera.y, at });
+}
+
+export function releaseFieldMapPan(samples: readonly FieldMapPanSample[], at: number): FieldMapPoint | undefined {
+  const first = samples[0], last = samples.at(-1);
+  if (!first || !last || at - last.at > panIdleLimit) return;
+  const duration = last.at - first.at;
+  if (duration < 8) return;
+  const velocity = { x: (last.x - first.x) / duration, y: (last.y - first.y) / duration };
+  const speed = Math.hypot(velocity.x, velocity.y);
+  if (speed < .12) return;
+  const scale = Math.min(1, panMaximumSpeed / speed);
+  return { x: velocity.x * scale, y: velocity.y * scale };
+}
+
+export function coastFieldMapCamera(camera: FieldMapCamera, velocity: FieldMapPoint, elapsed: number) {
+  const speed = Math.hypot(velocity.x, velocity.y);
+  const duration = speed / panDeceleration;
+  const time = Math.min(Math.max(elapsed, 0), duration);
+  const effectiveTime = duration ? time * (1 - time / (2 * duration)) : 0;
+  return { camera: { x: camera.x + velocity.x * effectiveTime, y: camera.y + velocity.y * effectiveTime, scale: camera.scale }, done: elapsed >= duration };
 }
 
 export function locateFieldMap(layout: FieldMapLayout, scale: number) {

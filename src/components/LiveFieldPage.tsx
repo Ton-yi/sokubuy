@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowLeft, Camera, ClipboardList, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2 } from 'lucide-react';
@@ -21,6 +21,7 @@ import type { FieldChatMessage } from '../lib/field-chat.ts';
 import { resolveFieldMapHighlight, type FieldMapBoothAction, type FieldMapHighlightRule } from '../lib/field-map-preferences.ts';
 import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
+import { useFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import { useFieldRouteLibrary, type FieldRouteDraft, type FieldSavedRoute } from '../lib/field-route-library.ts';
 import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
@@ -39,7 +40,7 @@ import FieldPushSettings from './FieldPushSettings.tsx';
 import FieldPurchaseEditor, { FieldPartialCompletion, FieldTaskAssignment, fieldInteger, fieldMoney, suggestedPurchasePrice,
   type PurchaseEditorRecovery, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
-import FieldTaskSearch from './FieldTaskSearch.tsx';
+import FieldTaskSearch, { FieldSearchBox, FieldTaskSearchFilters } from './FieldTaskSearch.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
 import FieldDeferral, { FieldEventSchedule } from './FieldDeferral.tsx';
 import FieldChat from './FieldChat.tsx';
@@ -52,7 +53,7 @@ import FieldImageViewer from './FieldImageViewer.tsx';
 import { useFieldTaskNotifications } from './useFieldTaskNotifications.ts';
 import FieldTeamTools from './FieldTeamTools.tsx';
 import FieldRouteEditor from './FieldRouteEditor.tsx';
-import FieldRouteMapMenu from './FieldRouteMapMenu.tsx';
+import FieldRouteArrowSettings from './FieldRouteArrowSettings.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useFieldPurchaseQueue } from './useFieldPurchaseQueue.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
@@ -102,6 +103,18 @@ const emptyStates: FieldTaskState[] = [];
 
 const fieldEditableTarget = 'input, textarea, select, [contenteditable]';
 
+function BoothSheetTaskButton({ selected, onSelect, onOpen, children }: {
+  selected?: boolean;
+  onSelect: () => void;
+  onOpen: (target: HTMLElement) => void;
+  children: ReactNode;
+}) {
+  const selecting = selected !== undefined;
+  const gesture = useFieldGesture({ retainNativeClick: true, disabled: !selecting, onHold: onOpen });
+  return <button type="button" aria-pressed={selected} {...gesture}
+    onClick={event => selecting ? onSelect() : onOpen(event.currentTarget)}>{children}</button>;
+}
+
 function isBoothCompletion(action: BoothActionSheet['action']): action is 'complete-full' | 'complete-unavailable' | 'complete-cancelled' {
   return action === 'complete-full' || action === 'complete-unavailable' || action === 'complete-cancelled';
 }
@@ -140,7 +153,7 @@ function landscape() {
 
 function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferred, onNextMap }: {
   tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean;
-  onSelect: (target: HTMLElement) => void; onDeferred: () => void; onNextMap?: () => void;
+  onSelect: () => void; onDeferred: () => void; onNextMap?: () => void;
 }) {
   const { icon: Icon, label } = nav[tab];
   const gestures = useFieldGesture({
@@ -239,9 +252,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [routeDraftState, setRouteDraft] = useState<FieldRouteDraft>();
   const [routeVisitState, setRouteVisit] = useState<RouteVisit>();
   const [loadingRoute, setLoadingRoute] = useState<FieldSavedRoute>();
-  const [routeMenuTrigger, setRouteMenuTrigger] = useState<HTMLElement>();
+  const [routeSearchTarget, setRouteSearchTarget] = useState<HTMLDivElement | null>(null);
+  const [routeFooterTarget, setRouteFooterTarget] = useState<HTMLDivElement | null>(null);
+  const [routeArrowStyle, setRouteArrowStyle] = useFieldRouteArrowStyle(userId);
   const [routeError, setRouteError] = useState('');
-  const routeMenuOpen = Boolean(routeMenuTrigger);
+  const editingRoute = Boolean(routeDraftState);
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
   const [mapResetRevision, setMapResetRevision] = useState(0);
   const [mapChromeHidden, setMapChromeHidden] = useState(false);
@@ -278,7 +293,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (tab === 'chat' && main) main.scrollTop = 0;
     chromeScroll.current = { top: main?.scrollTop ?? 0, distance: 0 };
     setChromeHidden(false);
-  }, [tab, deferred]);
+  }, [tab, deferred, editingRoute]);
   useLayoutEffect(() => {
     setMapChromeHidden(false);
     setEventMenuOpen(false);
@@ -529,7 +544,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       const next = landscape();
       if (previous === next) return;
       previous = next;
-      if (routeVisitState || loadingRoute || routeMenuOpen || document.querySelector('dialog.field-image-viewer[open]')) return;
+      if (routeVisitState || loadingRoute || document.querySelector('dialog.field-image-viewer[open]')) return;
       setChromeHidden(false);
       setDeferred(false);
       setTab(next ? 'map' : 'tasks');
@@ -542,7 +557,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       window.removeEventListener('orientationchange', rotated);
       media.removeEventListener('change', rotated);
     };
-  }, [preferences.rotate, routeVisitState, loadingRoute, routeMenuOpen]);
+  }, [preferences.rotate, routeVisitState, loadingRoute]);
 
   useEffect(() => {
     setDayWithoutMap(undefined);
@@ -1054,7 +1069,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function editRoute(existing?: FieldSavedRoute) {
     const id = existing?.mapId ?? (dayMapIds.has(mapId) ? mapId : dayMaps[0]?.id);
     if (!id || write.current || batchWriting.current) return;
-    setRouteMenuTrigger(undefined);
     setRouteVisit(undefined);
     setRouteError('');
     setSheet(undefined);
@@ -1087,7 +1101,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!routeLibrary.save(routeDraft)) { setRouteError('这条路线暂时无法保存在此设备。'); return; }
     setRouteDraft(undefined);
     setRouteError('');
-    setNotice({ body: '路线已保存。点底部「地图」可套用。' });
+    setNotice({ body: '路线已保存。可从左上角活动信息套用。' });
   }
 
   function routeBoothSheet(stop: FieldRouteStop): BoothSheet {
@@ -1190,7 +1204,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [routeVisit, tab, sheet, routeOwnsSheet]);
 
   const routeViewport = routeDisplayed?.mapId === mapId ? {
-    stops: routeDisplayed.stops.map(stop => ({ boothCode: routeBoothCode(stop) ?? '' })), currentIndex: routeVisit?.index,
+    stops: routeDisplayed.stops.map(stop => ({ boothCode: routeBoothCode(stop) ?? '' })), currentIndex: routeVisit?.index, arrowStyle: routeArrowStyle,
   } : undefined;
 
   function routeStepControls(inSheet: boolean) {
@@ -1210,6 +1224,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <button type="button" className="primary" disabled={busy || batchBusy || finished} onClick={() => stepRoute(1)}>
           {routeVisit.mode === 'practice' && inSheet ? '模拟完成并前进' : '下一站'}</button>
       </div>
+      {routeVisit.mode === 'practice' && (inSheet || !sheet) &&
+        <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />}
     </section>;
   }
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
@@ -1585,6 +1601,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {failedCount > 0 && <span>{queueTitle}</span>}
   </button>;
   const pageStatus = readError || writeError || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : pendingPhoto ? '照片等待重新上传' : '');
+  const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
+  const changeTaskQuery = (value: string) => { setFocusedTodoBooth(undefined); setQuery(value); };
   const eventMenu = <FieldEventMenu open={eventMenuOpen} onOpenChange={open => {
     if (open) {
       if (mapSearch) closeMapSearch();
@@ -1593,11 +1611,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setEventMenuOpen(open);
   }} onBack={onBack} onLog={trigger => openSheet({ kind: 'log' }, trigger)}
     maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
+    routes={routeLibrary.routes} currentRouteId={routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id}
+    onRouteSelect={route => startRoute(route, 'live')} onRouteEdit={editRoute}
     eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
     venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
     hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
-    dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy}
-    onMapChange={selectFieldMap} onDayWithoutMap={date => {
+    dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy || Boolean(routeDraft)}
+    onMapChange={id => { setRouteVisit(undefined); selectFieldMap(id); }} onDayWithoutMap={date => {
       setLoadingRoute(undefined);
       setRouteVisit(undefined);
       setRouteDraft(undefined);
@@ -1609,35 +1629,38 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
     {tab === 'chat' && <div className="field-event-menu__chat-slot" ref={setChatRoomMembersTarget} />}
   </FieldEventMenu>;
-  const topbar = <header className={`field-topbar${tab === 'chat' ? ' live-field-chat-topbar' : ''}`} onFocusCapture={() => setChromeHidden(false)}>
+  const topbar = <header className={`field-topbar${tab === 'chat' ? ' live-field-chat-topbar' : tab === 'tasks' ? ' live-field-tasks-topbar' : ''}`}
+    onFocusCapture={() => setChromeHidden(false)}>
     {eventMenu}
     <div className="live-field-event-heading" title={activity?.eventName}>
       <strong>{activity?.eventName ?? '活动现场'}</strong>
       {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}
     </div>
     {tab === 'chat' && <div className="live-field-chat-room-slot" ref={setChatRoomControlsTarget} />}
+    {tab === 'tasks' && <div className="live-field-task-search-slot" ref={setRouteSearchTarget}>
+      {!routeDraft && <FieldSearchBox query={query} onQuery={changeTaskQuery} compact />}
+    </div>}
     <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
   </header>;
 
-  return <div className="field-page live-field-page" ref={root} data-panel={tab}
+  return <div className="field-page live-field-page" ref={root} data-panel={tab} data-route-editing={routeEditingTasks || undefined}
     data-map-chrome-hidden={mapControlsHidden || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
-    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
+    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={!routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
       {tab !== 'tasks' && tab !== 'map' && topbar}
       <main className="field-main" ref={mainViewport} data-panel={tab}
         onScroll={event => {
           const main = event.currentTarget;
-          if (tab === 'chat' || tab === 'map' || event.target !== main) return;
+          if (routeEditingTasks || tab === 'chat' || tab === 'map' || event.target !== main) return;
           const hidden = moveFieldChromeScroll(chromeScroll.current, main.scrollTop, main.scrollHeight - main.clientHeight);
           if (hidden !== undefined && !document.activeElement?.matches(fieldEditableTarget)) setChromeHidden(hidden);
         }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
         {tab === 'tasks' && topbar}
-        {tab === 'tasks' && !routeDraft && <div className="live-field-floating-search" onFocusCapture={() => setChromeHidden(false)}>
-          <FieldTaskSearch query={query} status={taskPurchaseFilter}
-            onQuery={value => { setFocusedTodoBooth(undefined); setQuery(value); }}
+        {tab === 'tasks' && !routeDraft && <div className="live-field-task-filter-bar" onFocusCapture={() => setChromeHidden(false)}>
+          <FieldTaskSearchFilters status={taskPurchaseFilter}
             onStatus={value => { setFocusedTodoBooth(undefined); setPurchaseFilter(value); }}
             onRoute={dayMaps.length && data && !inDeferred ? () => editRoute() : undefined}
             mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => {
@@ -1673,11 +1696,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div>}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
             <header className="live-field-map-header">
-              {routeDisplayed ? <span className="live-field-route-map-title"><Route size={17} />{routeDisplayed.name}</span> : <>
-                {tab === 'map' && eventMenu}
-                <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setEventMenuOpen(false); setMapSearch(true); }}
-                  onQuery={setMapQuery} onClose={closeMapSearch} />
-              </>}
+              {tab === 'map' && eventMenu}
+              {routeDisplayed ? <span className="live-field-route-map-title"><Route size={17} />{routeDisplayed.name}</span>
+                : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setEventMenuOpen(false); setMapSearch(true); }}
+                  onQuery={setMapQuery} onClose={closeMapSearch} />}
               <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
             </header>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
@@ -1706,7 +1728,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={routeDraft ? '编辑路线' : inDeferred ? '滞后任务' : '待办任务'}>
           {routeDraft ? <FieldRouteEditor draft={routeDraft} maps={dayMaps} groups={routeGroups.byMap.get(routeDraft.mapId) ?? []}
-            scope={{ client, teamId, eventId, userId }} resolveBooth={resolveRouteBooth}
+            scope={{ client, teamId, eventId, userId }} resolveBooth={resolveRouteBooth} searchTarget={routeSearchTarget} footerTarget={routeFooterTarget}
             onName={name => updateRouteDraft(current => ({ ...current, name }))} onMapChange={changeRouteHall}
             onAdd={addRouteStop} onRemove={ids => updateRouteDraft(current => ({ ...current, stops: current.stops.filter(stop => !ids.includes(stop.boothId)) }))}
             onOrder={stops => updateRouteDraft(current => ({ ...current, stops }))}
@@ -1800,21 +1822,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible} inert={mapControlsHidden}
+      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible || routeEditingTasks} inert={mapControlsHidden}
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
           trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
-          onSelect={target => {
-            if (item === 'map' && !routeDraft && dayMaps.length) { setRouteMenuTrigger(target); return; }
-            chooseTab(item);
-          }} onDeferred={() => showDeferred(true)}
+          onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)}
           onNextMap={item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />)}
       </nav>
-      {routeMenuTrigger && <FieldRouteMapMenu maps={dayMaps} routes={routeLibrary.routes} mapId={dayWithoutMap ? undefined : mapId}
-        routeId={routeVisit?.route.id} restoreTo={routeMenuTrigger} onClose={() => setRouteMenuTrigger(undefined)}
-        onMap={id => { setRouteVisit(undefined); chooseTab('map'); selectFieldMap(id); }}
-        onRoute={route => startRoute(route, 'live')} onEdit={editRoute} />}
+      {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} />}
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
           setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined);
@@ -1999,10 +2015,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             return <li key={row.taskId}>
               {selected && <input type="checkbox" checked={selected.has(row.taskId)} aria-label={`选择 ${row.itemName} · ${row.customerName}`}
                 onChange={() => changeSelection([row.taskId])} />}
-              <button type="button" onClick={event => perform(row, 'detail', event.currentTarget)}>
+              <BoothSheetTaskButton selected={selected?.has(row.taskId)} onSelect={() => changeSelection([row.taskId])}
+                onOpen={target => perform(row, 'detail', target)}>
                 <span><strong>{row.itemName}</strong><small>{row.customerName}</small></span>
                 <span><strong>{fieldMoney(suggestedPurchasePrice(row))} × {row.quantityRequested}</strong><small>{label}</small></span>
-              </button>
+              </BoothSheetTaskButton>
             </li>;
           })}
         </ul>}

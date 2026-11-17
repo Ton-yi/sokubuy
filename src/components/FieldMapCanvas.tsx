@@ -2,7 +2,8 @@ import { memo, useId, useMemo, useState, type MouseEvent } from 'react';
 import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
-import { fieldRouteMapGeometry, type FieldMapRoute } from '../lib/field-route-map.ts';
+import { defaultFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
+import { fieldRouteArrowEndpoints, fieldRouteMapGeometry, type FieldMapRoute } from '../lib/field-route-map.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
 
@@ -100,7 +101,14 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const routeGeometry = useMemo(() => routeStops && fieldRouteMapGeometry(map.units, joinedBooths, routeStops), [map.units, joinedBooths, routeStops]);
   const currentRouteCode = route?.currentIndex === undefined ? undefined : routeGeometry?.positions[route.currentIndex]?.code;
   const pixelsPerUnit = labelScale ?? svgSize.width / width;
-  const arrowSize = 11 / (pixelsPerUnit || 1);
+  const arrowStyle = route?.arrowStyle ?? defaultFieldRouteArrowStyle;
+  const routeScale = pixelsPerUnit || 1;
+  const arrowPixels = 7 + arrowStyle.width * 2;
+  const arrowSize = arrowPixels / routeScale;
+  const dash = arrowStyle.pattern === 'dashed' ? `${arrowStyle.width * 3} ${arrowStyle.width * 2.4}` : undefined;
+  const routeLines = useMemo(() => routeGeometry?.segments.map(segment => ({ index: segment.index,
+    ...fieldRouteArrowEndpoints(segment, canvas, routeScale, arrowStyle, arrowPixels),
+  })), [routeGeometry, canvas, routeScale, arrowStyle, arrowPixels]);
 
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
@@ -118,14 +126,14 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
       <FieldBoothTargets map={map} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
         requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight}
         routeCodes={routeGeometry?.codes} currentRouteCode={currentRouteCode} />
-      {routeGeometry && routeGeometry.segments.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={.3}>
+      {routeLines && routeLines.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={arrowStyle.opacity / 100}>
         <defs><marker id={routeArrowId} markerUnits="userSpaceOnUse" markerWidth={arrowSize} markerHeight={arrowSize}
           viewBox="0 0 10 10" refX="10" refY="5" orient="auto">
           <path d="M0 0L10 5L0 10L2.5 5Z" fill="#f00" />
         </marker></defs>
-        {routeGeometry.segments.map(({ index, from, to }) => <line key={index} data-field-route-segment={index}
+        {routeLines.map(({ index, from, to }) => <line key={index} data-field-route-segment={index}
           x1={from.x * width} y1={from.y * height} x2={to.x * width} y2={to.y * height}
-          stroke="#f00" strokeWidth={2} vectorEffect="non-scaling-stroke" markerEnd={`url(#${routeArrowId})`} />)}
+          stroke="#f00" strokeWidth={arrowStyle.width} strokeDasharray={dash} vectorEffect="non-scaling-stroke" markerEnd={`url(#${routeArrowId})`} />)}
       </g>}
       <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}

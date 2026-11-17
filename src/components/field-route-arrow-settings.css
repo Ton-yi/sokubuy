@@ -1,0 +1,46 @@
+.field-route-arrow-settings {
+  margin-block-start:7px;
+  border-top:1px solid var(--field-line);
+  min-width:0;
+}
+.field-route-arrow-settings > summary {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  min-height:40px;
+  cursor:pointer;
+  color:var(--field-ink);
+  font-size:13px;
+  font-weight:650;
+  list-style:none;
+}
+.field-route-arrow-settings > summary::-webkit-details-marker { display:none; }
+.field-route-arrow-settings__chevron { margin-inline-start:auto; }
+.field-route-arrow-settings[open] .field-route-arrow-settings__chevron { transform:rotate(180deg); }
+.field-route-arrow-settings__fields {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px 14px;
+  border:0;
+  margin:0;
+  padding:0;
+  min-width:0;
+  font-size:13px;
+}
+.field-route-arrow-settings__fields > label {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:2px 5px;
+}
+.field-route-arrow-settings__fields output { color:var(--field-muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.field-route-arrow-settings__fields input[type=range] {
+  grid-column:1 / -1;
+  min-width:0;
+  width:100%;
+  height:26px;
+  margin:0;
+  accent-color:#315c44;
+}
+.field-route-arrow-settings__pattern { grid-column:1 / -1; }
+.field-route-arrow-settings__pattern select { min-height:36px; border:1px solid var(--field-line); border-radius:8px; padding-inline:8px; }

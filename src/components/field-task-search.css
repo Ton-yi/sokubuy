@@ -5,10 +5,17 @@
   flex-wrap:wrap;
 }
 .field-task-section > .live-field-task-search { margin-bottom:12px; }
-.live-field-task-search > .field-search { flex:1 1 150px; min-width:0; }
-.live-field-task-search .field-search svg { flex-shrink:0; }
-.live-field-task-search .field-search input { min-width:0; width:100%; }
-.live-field-task-search > :is(select,button) {
+.live-field-task-search > .field-task-search-box { flex:1 1 150px; }
+.live-field-task-search-filters > .live-field-route-entry { margin-inline-start:auto; }
+.field-task-search-box { position:relative; min-width:0; }
+.field-task-search-form { display:flex; align-items:stretch; gap:7px; min-width:0; margin:0; }
+.field-task-search-form .field-search { flex:1 1 0; min-width:0; }
+.field-task-search-form .field-search svg { flex-shrink:0; }
+.field-task-search-form .field-search input { min-width:0; width:100%; }
+.field-task-search-box[data-compact] .field-search { gap:6px; padding-inline:8px; }
+.field-task-search-box[data-compact] .field-search input { height:42px; text-overflow:ellipsis; }
+.field-task-search-box[data-compact]:not([data-expanded]) .field-search input::placeholder { font-size:13px; }
+.live-field-task-search > :is(select,button), .field-task-search-form > button {
   min-height:44px;
   color:var(--field-ink);
   background:#fff;
@@ -18,14 +25,10 @@
   font-size:13px;
   white-space:nowrap;
 }
+.field-task-search-form > button { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
+.field-task-search-form > button:disabled { opacity:.55; }
 .live-field-task-search button[aria-pressed="true"] { color:#fff; background:#315c44; border-color:#315c44; }
 .live-field-task-search select:focus-visible { outline:2px solid #9cbd7e; outline-offset:2px; }
-@media (max-width:480px) {
-  .live-field-task-search:has(> .live-field-route-entry) { display:grid; grid-template-columns:minmax(0,1fr) auto auto; }
-  .live-field-task-search:has(> .live-field-route-entry) > .field-search { grid-column:1 / 3; grid-row:1; }
-  .live-field-task-search > .live-field-route-entry { grid-column:3; grid-row:1; }
-  .live-field-task-search:has(> .live-field-route-entry) > select { justify-self:start; }
-}
 @media (max-width:360px) {
-  .live-field-task-search:has(>button) > .field-search { flex-basis:100%; }
+  .live-field-task-search:has(>button) > .field-task-search-box { flex-basis:100%; }
 }

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, GripVertical, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, GripVertical, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Trash2 } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { buildFieldImageGallery, useFieldImageSource } from '../lib/field-image-gallery.ts';
@@ -9,6 +9,8 @@ import type { FieldRouteStop } from '../lib/field-route.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { classifyTaskCardSwipe, taskCardSwipeIntent } from '../lib/swipe.ts';
+import { FieldSearchBox } from './FieldTaskSearch.tsx';
+import { useFieldGesture } from './useFieldGesture.ts';
 import './live-field-task-card.css';
 import './field-route-editor.css';
 
@@ -30,6 +32,8 @@ type EditorProps = {
   onSave: () => void;
   onCancel: () => void;
   onPreview: () => void;
+  searchTarget: HTMLElement | null;
+  footerTarget: HTMLElement | null;
   error?: string;
 };
 
@@ -78,12 +82,31 @@ function RouteThumbnail({ group, kind, scope, onToggle }: {
   </button>;
 }
 
+function RouteStopBody({ stop, selecting, selected, onSelect, onOpen, children }: {
+  stop: FieldRouteStop;
+  selecting: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: (target: HTMLElement) => void;
+  children: ReactNode;
+}) {
+  const gesture = useFieldGesture({
+    retainNativeClick: true,
+    disabled: !selecting,
+    scope: `${stop.mapId}:${stop.boothId}:${selecting}`,
+    onHold: onOpen,
+  });
+  return <button type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
+    {...gesture} onClick={event => selecting ? onSelect() : onOpen(event.currentTarget)}>{children}</button>;
+}
+
 type DragHandling = {
   list: RefObject<HTMLOListElement | null>;
   ghost: RefObject<HTMLDivElement | null>;
   mapId: string;
   stops: readonly FieldRouteStop[];
   selected: ReadonlySet<string>;
+  selecting: boolean;
   onDrag: (drag?: RouteDrag) => void;
   onSwipe: (id: string) => void;
   onOrder: (stops: FieldRouteStop[]) => void;
@@ -137,6 +160,9 @@ function useRouteDrag(options: DragHandling) {
       suppressClickUntil = 0;
       const next: RoutePress = { kind, id, boothId, row, start: { x, y }, point: { x, y }, at, phase: 'waiting', moved: false };
       press = next;
+      // The body opens details on hold in multi-select. Keep the card swipe
+      // available, and leave group sorting to the separate drag handle.
+      if (latest.current.selecting && target.closest('.live-field-task__body')) return;
       next.timer = setTimeout(() => {
         if (press !== next || !row.isConnected) return;
         const { selected, stops, onDrag } = latest.current;
@@ -190,6 +216,7 @@ function useRouteDrag(options: DragHandling) {
 
     function move(event: Event, kind: RoutePress['kind'], id: number, x: number, y: number) {
       if (press?.kind !== kind || press.id !== id) return;
+      if (press.row.closest('[hidden],[inert]')) { cancel(); return; }
       const dx = x - press.start.x;
       const dy = y - press.start.y;
       press.point = { x, y };
@@ -210,6 +237,7 @@ function useRouteDrag(options: DragHandling) {
       const current = press;
       if (current.phase !== 'waiting' && event.cancelable) event.preventDefault();
       cancel();
+      if (current.row.closest('[hidden],[inert]')) return;
       if (current.phase === 'swipe') {
         const direction = classifyTaskCardSwipe({ x: x - current.start.x, y: y - current.start.y, durationMs: event.timeStamp - current.at }, true);
         if (direction) latest.current.onSwipe(current.boothId);
@@ -292,13 +320,11 @@ export default function FieldRouteEditor(props: EditorProps) {
 }
 
 function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapChange, onAdd, onRemove, onOrder, onOpenBooth,
-  onSave, onCancel, onPreview, error }: EditorProps) {
+  onSave, onCancel, onPreview, searchTarget, footerTarget, error }: EditorProps) {
   const list = useRef<HTMLOListElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [imageKind, setImageKind] = useState<ImageKind>('catalog');
   const [imageOverrides, setImageOverrides] = useState<ReadonlyMap<string, ImageKind>>(() => new Map());
@@ -309,7 +335,6 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
   const selected = new Set([...(selection ?? [])].filter(id => ids.has(id)));
   const byBooth = useMemo(() => new Map(groups.filter(group => group.task.eventMapId === draft.mapId && group.task.boothIsMapped !== false)
     .map(group => [group.task.eventBoothId, group])), [groups, draft.mapId]);
-  const candidates = searchOpen ? filterFieldMapBooths([...byBooth.values()].filter(group => !ids.has(group.task.eventBoothId)), [], query).groups.slice(0, 12) : [];
 
   function toggleSelection(id: string) {
     const next = new Set(selected);
@@ -318,16 +343,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     setSelection(next);
   }
 
-  useRouteDrag({ list, ghost, mapId: draft.mapId, stops, selected, onDrag: setDrag, onSwipe: toggleSelection, onOrder });
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    const onOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !search.current?.contains(event.target)) setSearchOpen(false);
-    };
-    document.addEventListener('pointerdown', onOutside, true);
-    return () => document.removeEventListener('pointerdown', onOutside, true);
-  }, [searchOpen]);
+  useRouteDrag({ list, ghost, mapId: draft.mapId, stops, selected, selecting: Boolean(selection), onDrag: setDrag, onSwipe: toggleSelection, onOrder });
 
   function add(stop: FieldRouteStop | undefined) {
     if (!stop || stop.mapId !== draft.mapId) {
@@ -340,16 +356,10 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     setNotice(`已追加 ${stop.boothCode}`);
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (query.trim()) add(resolveBooth(query));
-  }
-
   function changeHall(mapId: string) {
     if (mapId === draft.mapId) return;
     onMapChange(mapId);
     setQuery('');
-    setSearchOpen(false);
     setNotice('');
     setSelection(undefined);
     setImageOverrides(new Map());
@@ -374,34 +384,36 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
   }
 
   const activeBlock = stops.filter(stop => selected.has(stop.boothId));
+  const searchBox = <FieldSearchBox query={query} compact inputRef={input}
+    label="搜索要添加的摊位" placeholder="搜索或输入完整摊位号" maxLength={100}
+    onQuery={value => { setQuery(value); setNotice(''); }} onSubmit={() => {
+      if (query.trim()) add(resolveBooth(query));
+    }} results={() => {
+      const candidates = filterFieldMapBooths([...byBooth.values()].filter(group => !ids.has(group.task.eventBoothId)), [], query).groups.slice(0, 12);
+      if (!candidates.length) return null;
+      return <ul className="field-route-editor__candidates" aria-label="有任务的摊位">
+        {candidates.map(({ task }) => <li key={task.eventBoothId}><button type="button" onClick={() => {
+          input.current?.focus({ preventScroll: true });
+          add({ mapId: task.eventMapId, boothId: task.eventBoothId, boothCode: task.boothCode, visited: false });
+        }}><Plus size={16} aria-hidden="true" /><strong>{task.boothCode}</strong>{task.boothName && <span>{task.boothName}</span>}</button></li>)}
+      </ul>;
+    }} />;
+  const footer = <div className="field-route-editor__footer">
+    <button type="button" className="text-button" onClick={onCancel}>退出编辑</button>
+    <button type="button" className="primary" disabled={!draft.name.trim()} onClick={onSave}>保存路线</button>
+  </div>;
   return <section className="field-route-editor" aria-label="编排路线" data-no-swipe>
+    {searchTarget && createPortal(searchBox, searchTarget)}
     <div className="field-route-editor__settings">
-      <label>路线名<input aria-label="路线名" value={draft.name} onChange={event => onName(event.target.value)} /></label>
-      <label>所属展厅<select aria-label="所属展厅" value={draft.mapId} onChange={event => changeHall(event.target.value)}>
+      <input aria-label="路线名" placeholder="路线名" value={draft.name} maxLength={80} onChange={event => onName(event.target.value)} />
+      <select aria-label="所属展厅" value={draft.mapId} onChange={event => changeHall(event.target.value)}>
         {maps.map(map => <option key={map.id} value={map.id}>{map.hall?.name ? `${map.hall.name} · ${map.name}` : map.name}</option>)}
-      </select></label>
+      </select>
     </div>
-    <div className="live-field-floating-search field-route-editor__toolbar">
-      <div ref={search} className="field-route-editor__search" onKeyDown={event => {
-        if (event.key === 'Escape' && searchOpen) { event.stopPropagation(); setSearchOpen(false); }
-      }}>
-        <form className="live-field-task-search" role="search" aria-label="向路线添加摊位" onSubmit={submit}>
-          <label className="field-search"><Search size={17} aria-hidden="true" />
-            <input ref={input} type="search" aria-label="搜索要添加的摊位" placeholder="搜索或输入完整摊位号" value={query} maxLength={100}
-              onFocus={() => setSearchOpen(true)} onChange={event => { setQuery(event.target.value); setSearchOpen(true); setNotice(''); }} />
-          </label>
-          <button type="submit" disabled={!query.trim()}><Plus size={15} aria-hidden="true" />追加</button>
-          <button type="button" onClick={onPreview}><MapIcon size={15} aria-hidden="true" />预览</button>
-        </form>
-        {searchOpen && candidates.length > 0 && <ul className="field-route-editor__candidates" aria-label="有任务的摊位">
-          {candidates.map(({ task }) => <li key={task.eventBoothId}><button type="button" onClick={() => {
-            add({ mapId: task.eventMapId, boothId: task.eventBoothId, boothCode: task.boothCode, visited: false });
-            input.current?.focus({ preventScroll: true });
-          }}><Plus size={16} aria-hidden="true" /><strong>{task.boothCode}</strong>{task.boothName && <span>{task.boothName}</span>}</button></li>)}
-        </ul>}
-      </div>
+    <div className="live-field-task-filter-bar field-route-editor__toolbar">
       <div className="field-route-editor__actions">
         <span role="status">{selection ? `已选 ${selected.size} 个摊位` : `${stops.length} 个摊位`}</span>
+        <button type="button" className="text-button" onClick={onPreview}><MapIcon size={15} aria-hidden="true" />预览</button>
         {selection ? <>
           <button type="button" className="text-button" aria-label="上移所选" disabled={!activeBlock.length || activeBlock[0] === stops[0]}
             onClick={() => moveBy(selected, 'up')}><ArrowUp size={15} aria-hidden="true" /></button>
@@ -443,27 +455,25 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
               <span className="live-field-task__check-mark"><Check size={16} aria-hidden="true" /></span>
             </button>
             <div className="live-field-task__row">
-              <button type="button" className="live-field-task__body" onClick={event => onOpenBooth(stop, event.currentTarget)}>
+              <RouteStopBody stop={stop} selecting={Boolean(selection)} selected={selected.has(stop.boothId)}
+                onSelect={() => toggleSelection(stop.boothId)} onOpen={target => onOpenBooth(stop, target)}>
                 <strong className="live-field-task__title"><span className="field-route-editor__order">{index + 1}</span>
                   <span className="live-field-task__heading">{stop.boothCode}</span>
                   {group?.task.boothName && <span className="live-field-task__circle">{group.task.boothName}</span>}</strong>
                 <span className="live-field-task__products">{products || '暂无任务'}</span>
                 {group && <span className="live-field-task__total"><span>合计</span> {total == null ? '待补价' : yen.format(total)}</span>}
-              </button>
+              </RouteStopBody>
               <RouteThumbnail group={group} kind={kind} scope={scope} onToggle={() => setImageOverrides(previous => new Map(previous).set(stop.boothId, oppositeImage(kind)))} />
-              {selection ? <button type="button" className="field-route-editor__select" aria-label={`选择 ${stop.boothCode}`} aria-pressed={selected.has(stop.boothId)}
-                onClick={() => toggleSelection(stop.boothId)}>{selected.has(stop.boothId) ? <Check size={18} /> : <ListChecks size={18} />}</button>
-                : <span className="field-route-editor__grip" aria-hidden="true"><GripVertical size={18} /></span>}
+              {selection && <button type="button" className="field-route-editor__select" aria-label={`选择 ${stop.boothCode}`} aria-pressed={selected.has(stop.boothId)}
+                onClick={() => toggleSelection(stop.boothId)}>{selected.has(stop.boothId) ? <Check size={18} /> : <ListChecks size={18} />}</button>}
+              <span className="field-route-editor__grip" aria-hidden="true" title="长按拖动"><GripVertical size={18} /></span>
             </div>
           </div>
         </li>;
       })}
     </ol>
     {!stops.length && <p className="field-route-editor__empty">这条路线还没有摊位。可搜索摊位，或从地图上追加。</p>}
-    <div className="field-route-editor__footer">
-      <button type="button" className="text-button" onClick={onCancel}>退出编辑</button>
-      <button type="button" className="primary" disabled={!draft.name.trim()} onClick={onSave}>保存路线</button>
-    </div>
+    {footerTarget && createPortal(footer, footerTarget)}
     {drag && createPortal(<div ref={ghost} className="field-route-editor__ghost" style={{ left: drag.point.x, top: drag.point.y }} aria-hidden="true">
       <GripVertical size={18} />{drag.ids.size > 1 ? `${drag.ids.size} 个摊位` : drag.name}
     </div>, document.body)}

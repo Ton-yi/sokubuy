@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, moveFieldMapCamera, positionFieldMap, updateFieldMapLayout,
-  type FieldMapLayout,
+  boundFieldMapCamera, coastFieldMapCamera, defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, moveFieldMapCamera,
+  positionFieldMap, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout, type FieldMapLayout, type FieldMapPanSample,
 } from '../src/lib/field-map-camera.ts';
 
 test('field map zoom uses the full requested axis and preserves the editor percentage baseline', () => {
@@ -62,4 +62,33 @@ test('field detail focus and anchored pinch preserve their map coordinates', () 
   const nextAnchor = { x: 145, y: 150 };
   const next = moveFieldMapCamera(camera, anchor, nextAnchor, 1);
   assert.deepEqual(next, positionFieldMap(1, nextAnchor, booth));
+});
+
+test('field map inertia uses recent camera movement and leaves a held or slow release in place', () => {
+  const samples: FieldMapPanSample[] = [];
+  recordFieldMapPan(samples, { x: 0, y: 0 }, 0);
+  recordFieldMapPan(samples, { x: 90, y: 0 }, 135);
+  recordFieldMapPan(samples, { x: 72, y: 0 }, 165);
+  assert.deepEqual(releaseFieldMapPan(samples, 170), { x: -.6, y: 0 });
+
+  recordFieldMapPan(samples, { x: 72, y: 0 }, 250);
+  assert.equal(releaseFieldMapPan(samples, 250), undefined);
+  assert.equal(releaseFieldMapPan([{ x: 0, y: 0, at: 0 }, { x: 2, y: 2, at: 70 }], 70), undefined);
+});
+
+test('field map inertia decelerates, caps travel and follows the same camera bounds as dragging', () => {
+  const velocity = releaseFieldMapPan([{ x: 0, y: 0, at: 0 }, { x: 200, y: 0, at: 60 }], 60);
+  assert.ok(velocity);
+  const start = { x: 0, y: 10, scale: .5 };
+  const first = coastFieldMapCamera(start, velocity, 50);
+  const second = coastFieldMapCamera(start, velocity, 100);
+  const end = coastFieldMapCamera(start, velocity, 250);
+  assert.ok(first.camera.x > second.camera.x - first.camera.x);
+  assert.ok(end.camera.x < 90);
+  assert.equal(end.done, true);
+  assert.equal(end.camera.y, start.y);
+  assert.equal(end.camera.scale, start.scale);
+  assert.deepEqual(coastFieldMapCamera(start, velocity, 300), end);
+  assert.deepEqual(boundFieldMapCamera(end.camera, { x: 25, y: 25 }, { width: 200, height: 100 }),
+    { x: 25, y: 10, scale: .5 });
 });

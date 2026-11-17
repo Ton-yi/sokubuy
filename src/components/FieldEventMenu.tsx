@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
-import { ArrowLeft, Check, ChevronDown, History, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, History, Pencil, Route, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import { fieldEventDayLabel, groupFieldEventMaps } from '../lib/field-event-menu.ts';
+import type { FieldSavedRoute } from '../lib/field-route-library.ts';
 import './field-event-menu.css';
 
 type Props = {
@@ -11,6 +12,10 @@ type Props = {
   onLog: (trigger: HTMLButtonElement) => void;
   onMapChange: (mapId: string) => void;
   onDayWithoutMap?: (date: string) => void;
+  routes?: readonly FieldSavedRoute[];
+  currentRouteId?: string;
+  onRouteSelect?: (route: FieldSavedRoute) => void;
+  onRouteEdit?: (route: FieldSavedRoute) => void;
   maps: readonly EventMapRow[];
   selectedMapId?: string;
   selectedDay?: string | null;
@@ -25,7 +30,8 @@ type Props = {
 };
 
 export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMapChange, onDayWithoutMap, maps, selectedMapId,
-  selectedDay, eventDays, selectableDays, eventName, venueName, hallName, dayHoursLabel, disabled, children }: Props) {
+  selectedDay, eventDays, selectableDays, eventName, venueName, hallName, dayHoursLabel, disabled, children,
+  routes, currentRouteId, onRouteSelect, onRouteEdit }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const closeMenu = useRef(onOpenChange);
@@ -35,10 +41,37 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
   const current = maps.find(map => map.id === selectedMapId);
   const venue = venueName ?? current?.hall?.venue?.name;
   const hall = hallName ?? current?.hall?.name;
+  const choicesLabel = onRouteSelect ? '地图和路线' : '切换展厅地图';
+  const routesByMap = useMemo(() => {
+    const grouped = new Map<string, FieldSavedRoute[]>();
+    for (const route of routes ?? []) {
+      const entries = grouped.get(route.mapId);
+      if (entries) entries.push(route);
+      else grouped.set(route.mapId, [route]);
+    }
+    return grouped;
+  }, [routes]);
 
   function close() {
     closeMenu.current(false);
     trigger.current?.focus({ preventScroll: true });
+  }
+
+  function routeOptions(mapId: string) {
+    const mapRoutes = routesByMap.get(mapId);
+    if (!onRouteSelect || !mapRoutes?.length) return null;
+    return <ul className="field-event-menu__routes" aria-label="已保存路线">{mapRoutes.map(route => {
+      const applied = route.id === currentRouteId && mapId === selectedMapId;
+      return <li key={route.id}>
+        <button type="button" className="field-event-menu__option" aria-current={applied ? 'true' : undefined}
+          disabled={disabled || !route.stops.length} onClick={() => { close(); onRouteSelect(route); }}>
+          <Route size={16} aria-hidden="true" /><span>{route.name}</span><small>{route.stops.length} 站</small>
+          {applied && <Check size={16} aria-hidden="true" />}
+        </button>
+        {onRouteEdit && <button type="button" className="field-icon-button" aria-label={`编辑路线 ${route.name}`}
+          disabled={disabled} onClick={() => { close(); onRouteEdit(route); }}><Pencil size={16} aria-hidden="true" /></button>}
+      </li>;
+    })}</ul>;
   }
 
   useEffect(() => {
@@ -81,21 +114,25 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
             onLog(trigger.current);
           }}><History size={16} />查看操作记录</button>
           {children}
-          {days.length > 0 && <div className="field-event-menu__choices" aria-label="切换展厅地图">
-            <h3>切换展厅地图</h3>
+          {days.length > 0 && <div className="field-event-menu__choices" aria-label={choicesLabel}>
+            <h3>{choicesLabel}</h3>
             {days.map(({ date, halls }) => <section className="field-event-menu__day" key={date ?? 'undated'}
               aria-label={fieldEventDayLabel(date, eventDays)}>
               <h4>{fieldEventDayLabel(date, eventDays)}</h4>
               {halls.map(group => <div key={group.key} className="field-event-menu__hall">
                 <h5>{group.name}{group.venueName && <small>{group.venueName}</small>}</h5>
-                <ul>{group.maps.map((map, index) => <li key={map.id}>
-                  <button type="button" className="field-event-menu__option" aria-current={map.id === selectedMapId ? 'true' : undefined}
-                    disabled={disabled} onClick={() => { close(); if (map.id !== selectedMapId) onMapChange(map.id); }}>
-                    <span>{map.name || '活动地图'}</span>
-                    {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name) && <small>#{index + 1}</small>}
-                    {map.id === selectedMapId && <Check size={16} aria-hidden="true" />}
-                  </button>
-                </li>)}</ul>
+                <ul>{group.maps.map((map, index) => {
+                  const currentMap = map.id === selectedMapId && !currentRouteId;
+                  return <li key={map.id}>
+                    <button type="button" className="field-event-menu__option" aria-current={currentMap ? 'true' : undefined}
+                      disabled={disabled} onClick={() => { close(); if (!currentMap) onMapChange(map.id); }}>
+                      <span>{map.name || '活动地图'}</span>
+                      {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name) && <small>#{index + 1}</small>}
+                      {currentMap && <Check size={16} aria-hidden="true" />}
+                    </button>
+                    {routeOptions(map.id)}
+                  </li>;
+                })}</ul>
               </div>)}
               {!halls.length && date && onDayWithoutMap && <button type="button" className="field-event-menu__option"
                 aria-current={date === selectedDay ? 'true' : undefined} disabled={disabled}

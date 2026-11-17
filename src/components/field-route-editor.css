@@ -10,26 +10,14 @@
   margin-block: 0 8px;
 }
 
-.field-route-editor__settings label {
-  min-width: 0;
-  font-size: 12px;
-  color: var(--field-muted, #6a7a70);
-}
-
-.field-route-editor__settings :is(input, select) {
+.field-route-editor__settings > :is(input, select) {
   width: 100%;
   min-width: 0;
   min-height: 42px;
-  margin-top: 4px;
   padding-inline: 10px;
   font-size: 16px;
 }
 
-.field-route-editor__search { position: relative; }
-.field-route-editor__search .live-field-task-search { flex-wrap: nowrap; }
-.field-route-editor__search .field-search { flex-basis: 0; min-width: 0; padding-inline: 9px; gap: 6px; }
-.field-route-editor__search .live-field-task-search > button { display: inline-flex; align-items: center; gap: 4px; }
-.field-route-editor__search .live-field-task-search > button:disabled { opacity: .55; }
 
 .field-route-editor__candidates {
   position: absolute;
@@ -68,6 +56,7 @@
 .field-route-editor__actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
   margin-top: 4px;
@@ -145,14 +134,10 @@
 .field-route-editor__empty { padding: 20px 8px; color: var(--field-muted, #6a7a70); text-align: center; }
 
 .field-route-editor__footer {
-  position: sticky;
-  z-index: 3;
-  bottom: calc(var(--live-field-visible-nav, 0px) + 5px);
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
   padding: 6px 8px;
   border: 1px solid var(--field-line, #dfe7df);
   border-radius: 12px;

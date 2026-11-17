@@ -119,6 +119,11 @@
 .field-event-menu__hall ul { display:grid; gap:3px; margin:0; padding:0; list-style:none; }
 .field-event-menu__option span { flex:1; min-width:0; overflow-wrap:anywhere; }
 .field-event-menu__option svg { flex:none; color:#3b6c4e; }
+.field-event-menu__hall ul.field-event-menu__routes { margin-block:3px 5px; margin-inline-start:16px; }
+.field-event-menu__routes > li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; align-items:center; }
+.field-event-menu__routes .field-event-menu__option:not([aria-current]):not(:hover) { background:transparent; }
+.field-event-menu__routes .field-event-menu__option small { white-space:nowrap; }
+.field-event-menu__routes .field-icon-button { width:44px; min-height:44px; }
 @keyframes field-event-menu-open {
   from { opacity:0; transform:scale(.96); }
   to { opacity:1; transform:scale(1); }

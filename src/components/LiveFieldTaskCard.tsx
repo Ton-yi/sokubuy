@@ -279,7 +279,7 @@ export default function LiveFieldTaskCard({
     scope: gestureScope,
     onSingle: activeDirection ? () => collapse() : target => selecting ? onSelect() : perform('detail', target),
     onDouble: selecting || activeDirection ? undefined : target => perform(preferences.body.double, target),
-    onHold: selecting || activeDirection ? undefined : target => perform(preferences.body.hold, target),
+    onHold: activeDirection ? undefined : target => perform(selecting ? 'detail' : preferences.body.hold, target),
   });
   const checkGesture = useFieldGesture({
     ...swipeGesture,
