@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ClipboardPaste, Copy, Group, Ungroup, Plus, X } from 'lucide-react';
 import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
@@ -7,6 +7,7 @@ import { pasteMapBoothCells, pasteMapBoothGroup, rotateMapBoothCellClockwise } f
 import { selectMapBooth, selectMapBoothsInRect } from '../domain/map-selection.ts';
 import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
+import { fieldMapTitleOrderHint } from '../lib/field-event-menu.ts';
 import { mapEditorCanvasSize, mapEditorFraming, mapEditorMaxZoom, mapEditorMinZoom, type MapEditorSize } from '../lib/map-editor-zoom.ts';
 import BoothEditForm from './BoothEditForm.tsx';
 import MapBatchPanel from './MapBatchPanel.tsx';
@@ -165,6 +166,7 @@ export default function MapTemplateEditor({
   drawPreset?: DrawPreset; drawRequest?: number; matrixRequest?: number;
   registerActionGuard?: (guard: ((action: () => void) => void) | null) => void;
 }) {
+  const titleOrderHintId = useId();
   const [draft, setDraft] = useState<CellDraft | null>(null);
   const [createdId, setCreatedId] = useState<string>();
   const [localTool, setLocalTool] = useState<MapEditorTool>('select');
@@ -991,7 +993,10 @@ export default function MapTemplateEditor({
   </div> : null;
   const templatePanel = <section className="map-editor-template-settings" aria-label="摊位模板首选项">
     <div className="map-editor-settings">
-      <label>地图名称<input value={value.name} maxLength={200} onChange={event => onChange({ ...value, name: event.currentTarget.value })} /></label>
+      <label>地图名称<input value={value.name} maxLength={200} aria-label="地图名称" aria-describedby={titleOrderHintId}
+        onChange={event => onChange({ ...value, name: event.currentTarget.value })} />
+        <small id={titleOrderHintId} className="map-editor-title-order-hint">{fieldMapTitleOrderHint}</small>
+      </label>
       <div className="map-editor-format-setting">
         <span>摊位号格式</span>
         <div className="map-editor-format-row">

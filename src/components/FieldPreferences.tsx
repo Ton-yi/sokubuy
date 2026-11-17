@@ -366,8 +366,8 @@ export default function FieldPreferences({ value, onChange }: {
       <Toggle label="启用滞后" checked={deferral.enabled} onChange={enabled => updateDeferral({ enabled })} />
       {deferral.enabled && <>
         <Select label="打开与退出滞后列表的按钮" value={deferral.trigger.tab} choices={visibleTabs} labels={FIELD_TAB_LABELS}
-          onChange={tab => updateDeferral({ trigger: { ...deferral.trigger, tab } })} />
-        <Select label="打开与退出方式" value={deferral.trigger.gesture} choices={['hold', 'double']} labels={gestureNames}
+          onChange={tab => updateDeferral({ trigger: { tab, gesture: tab === 'map' ? 'hold' : deferral.trigger.gesture } })} />
+        <Select label="打开与退出方式" value={deferral.trigger.gesture} choices={deferral.trigger.tab === 'map' ? ['hold'] : ['hold', 'double']} labels={gestureNames}
           onChange={gesture => updateDeferral({ trigger: { ...deferral.trigger, gesture } })} />
         <Select label="时间刻度" value={deferral.timeStep} choices={[5, 10, 15]} labels={timeStepLabels}
           onChange={timeStep => updateDeferral({ timeStep, defaultTime: alignFieldClock(deferral.defaultTime, timeStep) })} />

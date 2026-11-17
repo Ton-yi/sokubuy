@@ -12,6 +12,21 @@ export const purchaseFilters = [
 
 export type PurchaseFilter = typeof purchaseFilters[number][0];
 
+export function fieldTodoCandidates<T extends Pick<CloudDemandTask, 'eventMapId'>>(
+  rows: readonly T[], dayRows: readonly T[], { mapId, dayWithoutMap, inDeferred, searchTerms, assignedToMe, purchaseFilter }: {
+    mapId: string;
+    dayWithoutMap?: string;
+    inDeferred: boolean;
+    searchTerms: readonly string[];
+    assignedToMe: boolean;
+    purchaseFilter?: PurchaseFilter;
+  },
+): readonly T[] {
+  if (inDeferred) return rows;
+  if (dayWithoutMap || searchTerms.length || assignedToMe || (purchaseFilter && purchaseFilter !== 'pending')) return dayRows;
+  return dayRows.filter(row => row.eventMapId === mapId);
+}
+
 const normalizeSearch = (value: string) => value.normalize('NFKC').toLowerCase();
 
 export function taskSearchTerms(query: string): string[] {

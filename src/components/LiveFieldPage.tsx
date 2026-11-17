@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowLeft, Camera, ChevronDown, ClipboardList, History, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2 } from 'lucide-react';
+import { ArrowLeft, Camera, ClipboardList, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
@@ -22,7 +23,7 @@ import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
 import { useFieldRoute } from '../lib/field-route.ts';
 import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
 import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
-import { matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
+import { fieldTodoCandidates, matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import type { Rect } from '../domain/types.ts';
@@ -30,7 +31,6 @@ import FieldMapViewport from './FieldMapViewport.tsx';
 import { FieldMapSearchBar, FieldMapSearchResults } from './FieldMapSearch.tsx';
 import FieldEventMenu from './FieldEventMenu.tsx';
 import FieldTodoRows from './FieldTodoRows.tsx';
-import EventMapSelector from './EventMapSelector.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
 import FieldPreferences from './FieldPreferences.tsx';
 import FieldPushSettings from './FieldPushSettings.tsx';
@@ -78,7 +78,7 @@ type Sheet = TaskSheet
   | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual'; groupId?: string }
   | SettlementSheet
   | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | SettlementSheet }
-  | { kind: 'settings' | 'event' | 'add' | 'log' | 'status' | 'purchase-sync' };
+  | { kind: 'settings' | 'add' | 'log' | 'status' | 'purchase-sync' };
 type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 type Notice = { body: string; signingTask?: string };
 type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
@@ -132,17 +132,17 @@ function landscape() {
   return typeof legacyAngle === 'number' ? Math.abs(legacyAngle) === 90 : window.matchMedia('(orientation: landscape)').matches;
 }
 
-function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferred }: {
+function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferred, onNextMap }: {
   tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean;
-  onSelect: () => void; onDeferred: () => void;
+  onSelect: () => void; onDeferred: () => void; onNextMap?: () => void;
 }) {
   const { icon: Icon, label } = nav[tab];
   const gestures = useFieldGesture({
     onSingle: onSelect,
-    onDouble: trigger === 'double' ? onDeferred : undefined,
+    onDouble: onNextMap ?? (trigger === 'double' ? onDeferred : undefined),
     onHold: trigger === 'hold' ? onDeferred : undefined,
   });
-  return <button type="button" aria-current={current ? 'page' : undefined} {...gestures}>
+  return <button type="button" aria-current={current ? 'page' : undefined} title={onNextMap ? '双击切换地图模板' : undefined} {...gestures}>
     <Icon size={21} /><span>{deferred && tab === 'tasks' ? '滞后' : label}</span>
   </button>;
 }
@@ -233,7 +233,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
   const [mapResetRevision, setMapResetRevision] = useState(0);
   const [mapChromeHidden, setMapChromeHidden] = useState(false);
-  const [mapEventMenuOpen, setMapEventMenuOpen] = useState(false);
+  const [eventMenuOpen, setEventMenuOpen] = useState(false);
   const [notice, setNotice] = useState<Notice>();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
@@ -267,7 +267,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [tab, deferred]);
   useLayoutEffect(() => {
     setMapChromeHidden(false);
-    setMapEventMenuOpen(false);
+    setEventMenuOpen(false);
   }, [tab, mapId]);
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
@@ -287,6 +287,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const taskState = task && states.get(task.taskId);
   const taskDetailOpen = sheet?.kind === 'task';
   const mapsById = useMemo(() => new Map(maps.map(map => [map.id, map])), [maps]);
+  const orderedMaps = useMemo(() => orderFieldEventMaps(maps), [maps]);
   const activeMap = mapsById.get(mapId);
   const selectedDay = dayWithoutMap ?? activeMap?.event_day ?? activity?.eventDay ?? null;
   const chatDay = activeMap || activity?.eventDay !== undefined ? selectedDay : undefined;
@@ -563,7 +564,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function toggleMapChrome() {
     if (mapSearch) closeMapSearch();
-    setMapEventMenuOpen(false);
+    setEventMenuOpen(false);
     setMapChromeHidden(previous => !previous);
   }
 
@@ -576,7 +577,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function chooseTab(next: FieldTab) {
     setChromeHidden(false);
     setMapChromeHidden(false);
-    setMapEventMenuOpen(false);
+    setEventMenuOpen(false);
     setTab(next);
     setDeferred(false);
     setSelected(null);
@@ -584,6 +585,24 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setFocusedComparisonBooth(undefined);
     closeMapSearch();
     mainViewport.current?.scrollTo({ top: 0 });
+  }
+
+  function selectFieldMap(id: string) {
+    if (write.current || batchWriting.current || !mapsById.has(id)) return;
+    setDayWithoutMap(undefined);
+    setActiveBooth(undefined);
+    setFocusedTodoBooth(undefined);
+    setFocusedComparisonBooth(undefined);
+    closeMapSearch();
+    if (id !== mapId) onMapChange(id);
+  }
+
+  function selectNextFieldMap() {
+    if (write.current || batchWriting.current || !orderedMaps.length) return;
+    const currentIndex = dayWithoutMap ? -1 : orderedMaps.findIndex(map => map.id === mapId);
+    const next = orderedMaps[(currentIndex + 1) % orderedMaps.length];
+    chooseTab('map');
+    selectFieldMap(next.id);
   }
 
   function showDeferred(toggle = false) {
@@ -965,7 +984,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const comparisonPurchaseFilter = purchaseFilter ?? 'all';
   const todoFocus = focusedTodoBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedTodoBooth)) ?? focusedTodoBooth);
   const todoFocusGroup = todoFocus?.groupId ? boothsById.get(todoFocus.groupId) : undefined;
-  const shown = (inDeferred ? rows : dayRows).filter(row => {
+  const shown = fieldTodoCandidates(rows, dayRows, { mapId, dayWithoutMap, inDeferred, searchTerms, assignedToMe, purchaseFilter }).filter(row => {
     const state = states.get(row.taskId);
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
     if (!inDeferred && assignedToMe && !state?.assigneeIds?.includes(userId)) return false;
@@ -1002,7 +1021,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
   });
   const visibleBooths = groupFieldBoothTodos(sorted);
-  const swipeList = JSON.stringify([teamId, eventId, selectedDay, tab, inDeferred, tab === 'map' ? mapQuery : null]);
+  const swipeList = JSON.stringify([teamId, eventId, mapId, selectedDay, tab, inDeferred, tab === 'map' ? mapQuery : null]);
   const swipeGroups = tab === 'tasks' ? visibleBooths : tab === 'map' && mapSearch ? mapGroups : [];
   const activeTaskSwipe = !selected && openTaskSwipe?.list === swipeList &&
     swipeGroups.some(group => group.id === openTaskSwipe.groupId) ? openTaskSwipe : undefined;
@@ -1315,12 +1334,32 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {failedCount > 0 && <span>{queueTitle}</span>}
   </button>;
   const pageStatus = readError || writeError || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : pendingPhoto ? '照片等待重新上传' : '');
+  const eventMenu = <FieldEventMenu open={eventMenuOpen} onOpenChange={open => {
+    if (open) {
+      if (mapSearch) closeMapSearch();
+      setChromeHidden(false);
+    }
+    setEventMenuOpen(open);
+  }} onBack={onBack} onLog={trigger => openSheet({ kind: 'log' }, trigger)}
+    maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
+    eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
+    venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
+    hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
+    dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy}
+    onMapChange={selectFieldMap} onDayWithoutMap={date => {
+      setDayWithoutMap(date);
+      setActiveBooth(undefined);
+      chooseTab('tasks');
+    }}>
+    {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
+      scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
+  </FieldEventMenu>;
   const topbar = <header className="field-topbar" onFocusCapture={() => setChromeHidden(false)}>
-    <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
-    <div><button type="button" className="live-field-event-heading" title={activity?.eventName} onClick={event => openSheet({ kind: 'event' }, event.currentTarget)}>
+    {eventMenu}
+    <div className="live-field-event-heading" title={activity?.eventName}>
       <strong>{activity?.eventName ?? '活动现场'}</strong>
-      {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}<ChevronDown size={15} />
-    </button></div>
+      {activeDate && <span>{dayName && `${dayName} · `}{tokyoDate.format(new Date(activeDate))}</span>}
+    </div>
     <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
   </header>;
 
@@ -1330,7 +1369,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     data-map-keyboard={mapKeyboardVisible || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
-    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={tab !== 'chat' && tab !== 'map' && chromeHidden}>
+    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
       {tab !== 'tasks' && tab !== 'map' && topbar}
       <main className="field-main" ref={mainViewport} data-panel={tab}
         onScroll={event => {
@@ -1376,33 +1415,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div>}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
             <header className="live-field-map-header">
-              <FieldEventMenu open={mapEventMenuOpen} onOpenChange={open => {
-                if (open && mapSearch) closeMapSearch();
-                setMapEventMenuOpen(open);
-              }} onBack={onBack} onLog={trigger => openSheet({ kind: 'log' }, trigger)}
-                maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
-                eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
-                venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
-                hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
-                dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy}
-                onMapChange={id => {
-                  setDayWithoutMap(undefined);
-                  setActiveBooth(undefined);
-                  closeMapSearch();
-                  if (id !== mapId) onMapChange(id);
-                }} onDayWithoutMap={date => {
-                  setDayWithoutMap(date);
-                  setActiveBooth(undefined);
-                  chooseTab('tasks');
-                }}>
-                {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
-                  scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
-              </FieldEventMenu>
-              <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setMapEventMenuOpen(false); setMapSearch(true); }}
+              {tab === 'map' && eventMenu}
+              <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setEventMenuOpen(false); setMapSearch(true); }}
                 onQuery={setMapQuery} onClose={closeMapSearch} />
               <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
             </header>
-            {!mapSearch && !mapEventMenuOpen && <div className="live-field-map-context">
+            {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? '购买同步' : pageStatus}</span></button>}
@@ -1515,7 +1533,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
           trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
-          onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)} />)}
+          onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)}
+          onNextMap={item === 'map' && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />)}
       </nav>
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
@@ -1557,12 +1576,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
         : sheet.kind === 'map-mark' ? `标记摊位 ${sheet.code}`
         : sheet.kind === 'booth-action' ? sheet.action === 'defer' ? '选择要安排滞后的商品' : FIELD_ACTION_LABELS[sheet.action]
-        : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
+        : sheet.kind === 'settings' ? '现场设置'
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : sheet.image === 'product' ? '商品图' : '摊位图片'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? '购买同步'
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
       close={closeSheet} restoreTo={opener.current} label="现场操作"
-      mapPreview={mapDetailOpen} dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy || batchBusy || mapMarks.busy}>
+      mapPreview={mapDetailOpen} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'} dismissDisabled={busy || batchBusy || mapMarks.busy}>
       {errors}{capture}
       {sheet.kind === 'status' && pageFeedback}
       {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label="购买同步记录">
@@ -1594,26 +1613,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {mapMarks.marks.some(mark => mark.userId === userId && mapBoothIds(sheet.code).includes(mark.boothId)) &&
           <button type="button" className="text-button" disabled={!online || mapMarks.busy}
             onClick={() => void markMapBooth(sheet.code, sheet.boothId, false)}>取消我的标记</button>}
-      </div>}
-      {sheet.kind === 'event' && <div className="live-field-form">
-        <button type="button" className="secondary" onClick={() => openSheet({ kind: 'log' })}><History size={16} />操作记录</button>
-        {(selectableDays.length > 1 || selectableDays.length === 1 && selectableDays[0] !== selectedDay) && <label>活动日<select value={selectedDay ?? ''} disabled={busy} onChange={event => {
-          const date = event.target.value;
-          const target = maps.find(map => map.event_day === date && map.hall?.id === activeMap?.hall?.id)
-            ?? maps.find(map => map.event_day === date);
-          setDayWithoutMap(target ? undefined : date);
-          setActiveBooth(undefined);
-          closeSheet();
-          chooseTab('tasks');
-          if (target && target.id !== mapId) onMapChange(target.id);
-        }}>{!selectedDay && <option value="">未指定日期</option>}
-          {selectableDays.map(date => <option key={date} value={date}>{date}</option>)}</select></label>}
-        {!dayWithoutMap && (maps.length > 1 ? <EventMapSelector maps={maps} selectedMapId={mapId} eventDays={eventDays} showDate={selectableDays.length <= 1} disabled={busy} onChange={id => {
-          setActiveBooth(undefined); setSelected(null); closeMapSearch(); closeSheet(); onMapChange(id);
-        }} /> : activity && <p>{[activity.venueName, activity.hallName].filter(Boolean).join(' · ')}</p>)}
-        {selectedDay && eventDayHours && <p>{dayName && `${dayName} · `}{selectedDay} · {dayHoursLabel ?? '时间未设置'}（日本时间）</p>}
-        {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
-          scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
       </div>}
       {sheet.kind === 'log' && <FieldTaskActivityLog client={client} userId={userId} teamId={teamId} eventId={eventId}
         onTask={id => openTask(id)} />}

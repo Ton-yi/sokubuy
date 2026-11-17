@@ -209,6 +209,7 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
   const deferral = object(entry.deferral);
   const trigger = object(deferral.trigger);
   const defaultDeferral = defaults.deferral;
+  const triggerTab = choice(trigger.tab, nav.filter(row => row.visible).map(row => row.tab), defaultDeferral.trigger.tab);
   const timeStep = choice(deferral.timeStep, timeSteps, defaultDeferral.timeStep);
   return {
     nav,
@@ -221,8 +222,8 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
     deferral: {
       enabled: boolean(deferral.enabled, defaultDeferral.enabled),
       trigger: {
-        tab: choice(trigger.tab, nav.filter(row => row.visible).map(row => row.tab), defaultDeferral.trigger.tab),
-        gesture: choice(trigger.gesture, ['double', 'hold'], defaultDeferral.trigger.gesture),
+        tab: triggerTab,
+        gesture: triggerTab === 'map' ? 'hold' : choice(trigger.gesture, ['double', 'hold'], defaultDeferral.trigger.gesture),
       },
       defaultTime: alignFieldClock(typeof deferral.defaultTime === 'string' ? deferral.defaultTime : defaultDeferral.defaultTime, timeStep),
       timeStep,

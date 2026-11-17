@@ -3,6 +3,7 @@ import { validMapImageSize, type MapTemplateBackground } from '../domain/map-tem
 import { validMapZoomRule } from '../domain/map-zoom-rule.ts';
 import type { BoothHitArea, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
 import { readCloudRows } from './cloud-rows.ts';
+import { orderFieldEventMaps } from './field-event-menu.ts';
 import type { TemplateImage } from './map-template-package.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
@@ -70,7 +71,8 @@ export class FieldMapUnavailableError extends Error {
 export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.format(new Date())) {
   const days = [...new Set(maps.flatMap(map => map.event_day ? [map.event_day] : []))].sort();
   const day = days.find(date => date >= today) ?? days.at(-1);
-  return maps.find(map => map.event_day === day) ?? maps[0];
+  const ordered = orderFieldEventMaps(maps);
+  return ordered.find(map => map.event_day === day) ?? ordered[0];
 }
 
 export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal): Promise<EventMapRow[]> {

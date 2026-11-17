@@ -4,6 +4,7 @@ import {
   History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, UsersRound, X,
 } from 'lucide-react';
 import { mapEditorMaxZoom, mapEditorMinZoom, validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
+import { fieldMapTitleOrderHint } from '../lib/field-event-menu.ts';
 import './map-workspace-shell.css';
 
 type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock' | 'zoom' | `tool:${string}`;
@@ -369,7 +370,9 @@ export default function MapWorkspaceShell({
             <button type="button" disabled={!canRename || busy} onClick={() => setRename(title)}><Pencil size={16} /> 重命名模板</button>
             {onDuplicate && <button type="button" disabled={locked} onClick={() => runPopupAction(onDuplicate)}><Copy size={16} /> 复制模板</button>}
           </div> : <form className="map-ws-rename" onSubmit={submitRename}>
-            <label>模板名称<input autoFocus value={rename} onFocus={event => event.currentTarget.select()} onChange={event => setRename(event.currentTarget.value)} maxLength={200} required /></label>
+            <label>模板名称<input autoFocus value={rename} onFocus={event => event.currentTarget.select()} onChange={event => setRename(event.currentTarget.value)} maxLength={200}
+              aria-describedby={`${popupId}-title-order`} required /></label>
+            <small id={`${popupId}-title-order`} className="map-ws-rename-hint">{fieldMapTitleOrderHint}</small>
             <div><button type="button" onClick={() => setRename(null)}>取消</button><button type="submit" disabled={!rename.trim()}>确定</button></div>
           </form>}
           <div className="map-ws-pop-title map-ws-section-title">切换模板</div>

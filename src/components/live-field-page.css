@@ -161,6 +161,9 @@ body.field-document-lock {
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-expanded] { height:100%; }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip { position:sticky; top:0; z-index:2; background:#fff; padding-top:1px; }
+.live-field-page .field-sheet:has(.field-preferences) > .field-sheet-grip {
+  position:sticky; top:0; z-index:2; background:#fff; padding-top:1px; touch-action:none;
+}
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header > div { flex:1; min-width:0; }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header h2 { overflow-wrap:anywhere; }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-sheet-motion='settling'] { transition:height 170ms ease-out,transform 170ms cubic-bezier(.2,.75,.3,1); }

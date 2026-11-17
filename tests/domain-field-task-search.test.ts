@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesFieldTask, taskSearchTerms } from '../src/lib/field-task-search.ts';
+import { fieldTodoCandidates, matchesFieldTask, taskSearchTerms } from '../src/lib/field-task-search.ts';
 
 const task = {
   boothCode: '東Ａ－１２', itemName: '画集', customerName: '第一组', hallName: '東１', venueName: 'Big Sight',
@@ -29,4 +29,27 @@ test('field search distinguishes provisional and recorded purchase statuses', ()
   }, [], 'purchased'), false);
   assert.equal(matchesFieldTask({ ...task, executionStatus: 'done', resultStatus: 'purchased' }, undefined, [], 'pending'), false);
   assert.equal(matchesFieldTask({ ...task, executionStatus: 'done', resultStatus: 'purchased' }, undefined, [], 'purchased'), true);
+});
+
+test('default todo follows the exact map instead of other maps on the same day', () => {
+  const east = { eventMapId: 'east', boothCode: 'A-01' };
+  const west = { eventMapId: 'west', boothCode: 'A-01' };
+  const moved = { eventMapId: 'west', boothCode: 'A-02', boothIsMapped: false };
+  const dayRows = [east, west, moved];
+  const scope = { mapId: 'east', inDeferred: false, searchTerms: [], assignedToMe: false };
+  assert.deepEqual(fieldTodoCandidates(dayRows, dayRows, scope), [east]);
+  assert.deepEqual(fieldTodoCandidates(dayRows, dayRows, { ...scope, mapId: 'west', purchaseFilter: 'pending' }), [west, moved]);
+  assert.deepEqual(fieldTodoCandidates(dayRows, dayRows, { ...scope, mapId: 'empty' }), []);
+});
+
+test('explicit todo filters and days without a map retain the day scope', () => {
+  const dayRows = [{ eventMapId: 'east' }, { eventMapId: 'west' }, { eventMapId: '' }];
+  const rows = [...dayRows, { eventMapId: 'other-day' }];
+  const scope = { mapId: 'east', inDeferred: false, searchTerms: [], assignedToMe: false };
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, searchTerms: ['A-01'] }), dayRows);
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, purchaseFilter: 'all' }), dayRows);
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, purchaseFilter: 'purchased' }), dayRows);
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, assignedToMe: true }), dayRows);
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, dayWithoutMap: '2026-11-17' }), dayRows);
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, inDeferred: true }), rows);
 });

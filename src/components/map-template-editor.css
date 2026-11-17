@@ -158,6 +158,7 @@
 .map-editor-preview .map-editor-group-name:focus-visible { outline: 1px solid #ad94c4; outline-offset: -1px; }
 .map-editor-template-settings .map-editor-settings { grid-template-columns: minmax(0, 1fr); gap: 13px; }
 .map-editor-template-settings .map-editor-settings label { gap: 6px; color: #65786e; font-size: 12px; }
+.map-editor-title-order-hint { font-size: 11px; font-weight: 400; line-height: 1.5; }
 .map-editor-template-settings .map-editor-settings :is(input, select) { min-height: 39px; padding: 8px 10px; border-color: #dce5dc; background: #fff; font-size: 14px; }
 .map-template-standardize { margin: 16px 0 8px; }
 .map-editor-template-settings :is(.map-normalize-trigger, .map-workspace-background-controls .secondary) { min-height: 36px; padding: 7px 11px; font-size: 12px; font-weight: 500; }

@@ -3,6 +3,13 @@ import test from 'node:test';
 import { defaultFieldPreferences, parseFieldPreferences } from '../src/lib/field-preferences.ts';
 import { FIELD_MAP_COLORS, resolveFieldMapHighlight, type FieldMapHighlightRule } from '../src/lib/field-map-preferences.ts';
 
+test('the map tab uses a hold for deferral so double tap can switch maps', () => {
+  const map = parseFieldPreferences({ deferral: { trigger: { tab: 'map', gesture: 'double' } } });
+  const tasks = parseFieldPreferences({ deferral: { trigger: { tab: 'tasks', gesture: 'double' } } });
+  assert.deepEqual(map.deferral.trigger, { tab: 'map', gesture: 'hold' });
+  assert.deepEqual(tasks.deferral.trigger, { tab: 'tasks', gesture: 'double' });
+});
+
 test('older profiles receive the default map gestures and highlight order', () => {
   const { map } = parseFieldPreferences({ rotate: false }, 1);
   assert.deepEqual(map.gestures, { double: 'focus-todo', hold: 'catalog-images' });

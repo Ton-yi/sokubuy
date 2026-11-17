@@ -5,6 +5,14 @@ type DayGroup = { date: string | null; halls: HallGroup[] };
 
 const order = new Intl.Collator('zh-CN', { numeric: true });
 
+export const fieldMapTitleOrderHint = '现场地图按模板名称排序。可用「1地图」「2地图」决定顺序。已启用的地图需更换为新版本后才会采用新名称。';
+
+export function orderFieldEventMaps(maps: readonly EventMapRow[]): EventMapRow[] {
+  return [...maps].sort((left, right) => order.compare(left.name, right.name)
+    || left.name.localeCompare(right.name, 'zh-CN')
+    || left.id.localeCompare(right.id, 'en'));
+}
+
 export function fieldEventDayLabel(day: string | null | undefined, eventDays?: readonly string[]) {
   if (!day) return '未指定日期';
   const index = eventDays?.indexOf(day) ?? -1;
@@ -13,7 +21,7 @@ export function fieldEventDayLabel(day: string | null | undefined, eventDays?: r
 
 export function groupFieldEventMaps(maps: readonly EventMapRow[], selectedDay?: string | null, taskDays: readonly string[] = []): DayGroup[] {
   const days = new Map<string | null, Map<string, HallGroup>>(taskDays.map(day => [day, new Map()]));
-  for (const map of maps) {
+  for (const map of orderFieldEventMaps(maps)) {
     const day = map.event_day ?? null;
     let halls = days.get(day);
     if (!halls) {

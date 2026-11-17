@@ -39,6 +39,16 @@ test('the default map selects today, the next scheduled day or the last availabl
   assert.equal(defaultEventMap(maps, '2026-11-15')?.id, 'second');
 });
 
+test('the default map uses natural title order within the selected day', () => {
+  const maps = [
+    { id: 'ten', name: '10地图', event_day: '2026-11-14', hall: null, template: null },
+    { id: 'one', name: '1地图', event_day: '2026-11-15', hall: null, template: null },
+    { id: 'two', name: '2地图', event_day: '2026-11-14', hall: null, template: null },
+  ];
+  assert.equal(defaultEventMap(maps, '2026-11-14')?.id, 'two');
+  assert.equal(defaultEventMap(maps, '2026-11-15')?.id, 'one');
+});
+
 test('booth reads include the map ID on every page, even under a server row cap', async () => {
   const rows = ['A-01a', 'A-01b'].map((code, i) => ({ id: `booth-${i}`, code, geometry: { x: i / 2, y: 0, width: 0.5, height: 1 } }));
   const offsets: number[] = [];

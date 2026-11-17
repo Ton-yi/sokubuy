@@ -69,12 +69,12 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
           <button type="button" className="field-icon-button" aria-label="收起活动信息" onClick={close}><X size={18} /></button>
         </header>
         <div className="field-event-menu__body">
-          <dl className="field-event-menu__details">
-            <div><dt>举办日</dt><dd>{fieldEventDayLabel(selectedDay, eventDays)}
-              {selectedDay && dayHoursLabel && <span>{dayHoursLabel}（日本时间）</span>}</dd></div>
-            {venue && <div><dt>会场</dt><dd>{venue}</dd></div>}
-            {hall && <div><dt>展厅</dt><dd>{hall}</dd></div>}
-          </dl>
+          <div className="field-event-menu__details">
+            <span>{fieldEventDayLabel(selectedDay, eventDays)}
+              {selectedDay && dayHoursLabel && <small> {dayHoursLabel}（日本时间）</small>}</span>
+            {venue && <span className="field-event-menu__place"><span aria-hidden="true">·</span> {venue}</span>}
+            {hall && <span className="field-event-menu__place"><span aria-hidden="true">·</span> <strong>{hall}</strong></span>}
+          </div>
           <button type="button" className="field-event-menu__log" onClick={() => {
             if (!trigger.current) return;
             onOpenChange(false);
