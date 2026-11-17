@@ -154,6 +154,24 @@ body.field-document-lock {
 .live-field-map-context-button svg { flex:none; }
 .live-field-map-context .field-team-tools { margin:0; min-width:0; max-width:100%; }
 .live-field-map-context .field-team-panel { max-height:calc(var(--live-field-viewport,100dvh) - var(--live-field-nav-height) - 193px); overflow:auto; }
+.live-field-route-map-title {
+  grid-column:1 / span 2; display:flex; align-items:center; justify-self:start; gap:7px;
+  min-width:0; max-width:100%; min-height:42px; padding:0 12px;
+  color:var(--field-ink); background:#fff; border:1px solid var(--field-line); border-radius:12px; font-weight:650;
+}
+.live-field-route-map-title svg { flex:none; }
+.live-field-route-preview-actions, .live-field-route-steps {
+  padding:8px 10px; border:1px solid var(--field-line); border-radius:12px; background:#fff;
+  color:var(--field-ink); max-width:100%; box-shadow:0 3px 10px rgb(24 49 33 / 9%);
+}
+.live-field-route-preview-actions, .live-field-route-steps__heading, .live-field-route-steps__actions {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
+}
+.live-field-route-steps__heading > span { font-size:.88rem; }
+.live-field-route-steps__heading > button { margin-inline-start:auto; }
+.live-field-route-steps__actions { margin-block-start:6px; }
+.live-field-route-preview-actions button, .live-field-route-steps button { min-height:40px; }
+.live-field-route-entry { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
 .live-field-map-loading { display:grid; position:absolute; inset:0; place-items:center; padding:90px 18px; text-align:center; color:var(--field-muted); }
 .live-field-page .field-backdrop[data-map-preview] { bottom:var(--live-field-nav-height); background:transparent; backdrop-filter:none; }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet {

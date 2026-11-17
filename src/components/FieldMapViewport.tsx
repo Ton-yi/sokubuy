@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LocateFixed, Minus, Plus } from 'lucide-react';
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
   defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, locateFieldMap, moveFieldMapCamera, updateFieldMapLayout,
   type FieldMapCamera, type FieldMapLayout, type FieldMapPoint,
@@ -21,6 +22,7 @@ interface Props {
   joinedBooths?: ReadonlyMap<string, FieldJoinedBooth>;
   tone: (code: string) => string;
   highlight?: (code: string) => string | undefined;
+  route?: FieldMapRoute;
   requestCount: (code: string) => number;
   requestLabel?: (code: string) => string;
   focusCode?: string;
@@ -62,7 +64,7 @@ const interactionAvailable = (element: Element) =>
 
 export default function FieldMapViewport({
   map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
-  joinedBooths, tone, highlight, requestCount, requestLabel, focusCode, focusAliases,
+  joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases,
   focusRevision, resetRevision, detailOpen = false, active = true, controlsVisible = true,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction,
 }: Props) {
@@ -357,7 +359,8 @@ export default function FieldMapViewport({
       }}>
         <FieldMapCanvas map={map} zoom={1} managed published={published} background={background} backgroundOpacity={backgroundOpacity}
           showPrefixOverride={showPrefixOverride} labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
-          joinedBooths={joinedBooths} tone={tone} highlight={highlight} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
+          joinedBooths={joinedBooths} tone={tone} highlight={highlight} route={route}
+          requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}
     </div>
     {active && measured && <div className="field-map-camera-controls" aria-label="地图缩放"

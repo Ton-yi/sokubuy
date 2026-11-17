@@ -1,7 +1,8 @@
-import { memo, useMemo, useState, type MouseEvent } from 'react';
+import { memo, useId, useMemo, useState, type MouseEvent } from 'react';
 import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
+import { fieldRouteMapGeometry, type FieldMapRoute } from '../lib/field-route-map.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
 
@@ -21,16 +22,19 @@ interface Props {
   open: (code: string, opener: SVGElement) => void;
   managed?: boolean;
   highlight?: (code: string) => string | undefined;
+  route?: FieldMapRoute;
   backgroundOpacity?: number;
   showPrefixOverride?: boolean;
 }
 
 type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCount' | 'requestLabel' | 'open' | 'managed' | 'highlight'> & {
   width: number; height: number; joinedByHalf: ReadonlyMap<string, FieldJoinedBooth>;
+  routeCodes?: ReadonlySet<string>;
+  currentRouteCode?: string;
 };
 
 const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, joinedByHalf, published, tone,
-  requestCount, requestLabel, open, managed, highlight }: BoothTargetsProps) {
+  requestCount, requestLabel, open, managed, highlight, routeCodes, currentRouteCode }: BoothTargetsProps) {
 
   function clickBooth(event: MouseEvent<SVGGElement>, code: string) {
     if (managed && event.detail > 0) return;
@@ -45,7 +49,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
   function shape(unit: BoothUnit, fill: string | undefined) {
     const area = unit.hitArea;
     const polygon = boothHitPolygon(area);
-    const appearance = { style: managed ? { fill: fill ?? 'transparent' } : undefined, 'data-field-shape': true };
+    const appearance = { style: managed || routeCodes ? { fill: fill ?? 'transparent' } : undefined, 'data-field-shape': true };
     return polygon ? <polygon key={unit.id} {...appearance} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
       : <rect key={unit.id} {...appearance} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
         rx={published ? undefined : 12} vectorEffect={published || managed ? 'non-scaling-stroke' : undefined} />;
@@ -56,8 +60,10 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
         if (joined && unit.id !== joined.halves[0].id) return null;
         const code = joined?.code ?? unit.code;
         const area = joined?.area ?? unit.hitArea;
-        const fill = highlight?.(code);
-        return <g key={unit.id} data-field-booth={code} className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
+        const routeStop = routeCodes?.has(code) ? code === currentRouteCode ? 'current' : 'included' : undefined;
+        const fill = routeCodes ? routeStop === 'current' ? '#d6362c96' : routeStop ? '#d66b4152' : undefined : highlight?.(code);
+        return <g key={unit.id} data-field-booth={code} data-field-route-stop={routeStop}
+          className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
           aria-label={`${code}${joined ? '，合摊' : ''}，${requestLabel?.(code) ?? `${requestCount(code)} 项需求`}`} onClick={event => clickBooth(event, code)}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } }}>
           {joined ? <>
@@ -70,8 +76,9 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
 });
 
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
-  requestLabel, joinedBooths, open, managed = false, highlight, backgroundOpacity, showPrefixOverride }: Props) {
+  requestLabel, joinedBooths, open, managed = false, highlight, route, backgroundOpacity, showPrefixOverride }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
+  const routeArrowId = useId();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
   const { width, height } = canvas;
   const imageUrl = background?.url;
@@ -89,11 +96,16 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
     return unit.id === joined.halves[0].id
       ? [{ ...unit, code: joined.code, suffix: 'ab', hitArea: joined.area }] : [];
   }) : map.units, [map.units, joinedByHalf]);
+  const routeStops = route?.stops;
+  const routeGeometry = useMemo(() => routeStops && fieldRouteMapGeometry(map.units, joinedBooths, routeStops), [map.units, joinedBooths, routeStops]);
+  const currentRouteCode = route?.currentIndex === undefined ? undefined : routeGeometry?.positions[route.currentIndex]?.code;
+  const pixelsPerUnit = labelScale ?? svgSize.width / width;
+  const arrowSize = 11 / (pixelsPerUnit || 1);
 
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
     <svg ref={svgRef} className={`field-map${published ? ' field-map-published' : ''}${managed ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
-      style={managed ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label="点击摊位查看需求">
+      style={managed ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label={route ? '路线地图' : '点击摊位查看需求'}>
       {published ? <>
         <rect width={width} height={height} className="field-published-canvas" />
         {imageUrl && failedUrl !== imageUrl && <image href={imageUrl} width={width} height={height} preserveAspectRatio="none"
@@ -104,10 +116,20 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         <path className="field-aisle" d="M80 510H920" /><text className="field-aisle-label" x="500" y="540" textAnchor="middle">通道</text>
       </>}
       <FieldBoothTargets map={map} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
-        requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight} />
+        requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight}
+        routeCodes={routeGeometry?.codes} currentRouteCode={currentRouteCode} />
+      {routeGeometry && routeGeometry.segments.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={.3}>
+        <defs><marker id={routeArrowId} markerUnits="userSpaceOnUse" markerWidth={arrowSize} markerHeight={arrowSize}
+          viewBox="0 0 10 10" refX="10" refY="5" orient="auto">
+          <path d="M0 0L10 5L0 10L2.5 5Z" fill="#f00" />
+        </marker></defs>
+        {routeGeometry.segments.map(({ index, from, to }) => <line key={index} data-field-route-segment={index}
+          x1={from.x * width} y1={from.y * height} x2={to.x * width} y2={to.y * height}
+          stroke="#f00" strokeWidth={2} vectorEffect="non-scaling-stroke" markerEnd={`url(#${routeArrowId})`} />)}
+      </g>}
       <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}
-        pixelsPerUnit={labelScale ?? svgSize.width / width} className="field-map-labels" />
+        pixelsPerUnit={pixelsPerUnit} className="field-map-labels" />
       {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">入口</text>}
     </svg>
   </>;

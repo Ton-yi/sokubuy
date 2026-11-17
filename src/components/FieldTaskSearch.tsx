@@ -1,13 +1,14 @@
-import { Search } from 'lucide-react';
+import { Route, Search } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import './field-task-search.css';
 
-export default function FieldTaskSearch({ query, status, onQuery, onStatus, mine }: {
+export default function FieldTaskSearch({ query, status, onQuery, onStatus, mine, onRoute }: {
   query: string;
   status: PurchaseFilter;
   onQuery: (value: string) => void;
   onStatus: (value: PurchaseFilter) => void;
   mine?: { active: boolean; toggle: () => void };
+  onRoute?: () => void;
 }) {
   return <div className="live-field-task-search" role="search" aria-label="搜索任务">
     <label className="field-search"><Search size={17} aria-hidden="true" />
@@ -21,5 +22,6 @@ export default function FieldTaskSearch({ query, status, onQuery, onStatus, mine
       {purchaseFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>
     {mine && <button type="button" aria-pressed={mine.active} onClick={mine.toggle}>指派给我</button>}
+    {onRoute && <button type="button" className="live-field-route-entry" onClick={onRoute}><Route size={15} />路线</button>}
   </div>;
 }
