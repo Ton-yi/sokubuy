@@ -74,6 +74,22 @@ test('ordinary single booths and genuine joined tasks have one label in all mode
   }
 });
 
+test('a personal map override changes display only and takes precedence over both template and cell settings', () => {
+  const single = { ...cell, id: 'b', prefix: 'B', number: 8, split: 'single', geometry: { ...geometry, x: .3 } } as const;
+  const units = generateBoothUnits([cell, single], numbering);
+  const template = { ...defaultMapLabelStyle, showPrefix: false, mode: 'merged' } as const;
+  const cellStyles = { a: { showPrefix: true, mode: 'split', fontScale: 1.5 } } as const;
+  const render = (override?: boolean) => layoutMapBoothLabels(units, numbering, canvas, template, cellStyles, override).fixed;
+
+  assert.deepEqual(render().map(label => label.text), ['A-07a', 'A-07b', '08']);
+  assert.deepEqual(render(true).map(label => label.text), ['A-07a', 'A-07b', 'B-08']);
+  assert.deepEqual(render(false).map(label => label.text), ['07a', '07b', '08']);
+  assert.deepEqual(render(false).map(label => label.code), units.map(unit => unit.code));
+  assert.equal(render(true)[0].fontSize, render()[0].fontSize);
+  assert.equal(template.showPrefix, false);
+  assert.equal(cellStyles.a.showPrefix, true);
+});
+
 test('auto split checks readability and uses hysteresis on both zoom and screen-space size', () => {
   const wide = { ...cell, geometry: { ...geometry, width: .2 } };
   const narrow = { ...cell, id: 'b', prefix: 'あ', geometry: { ...geometry, x: .5, width: .03 } };

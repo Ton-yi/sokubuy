@@ -45,6 +45,7 @@
 .field-chat-lightbox .field-icon-button { display: flex; margin-left: auto; color: #243e35; }
 .field-chat-lightbox img { display: block; width: 100%; max-height: 72dvh; object-fit: contain; }
 .field-chat-compose { position: relative; display: grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap: 4px; padding: 6px; border: 1px solid var(--field-line); background: #fff; border-radius: 14px; }
+.field-chat-screenshot-drop { position:absolute; inset:0; z-index:5; display:grid; place-items:center; border:2px dashed #5c8670; border-radius:inherit; background:#e9f2e3; color:#315c44; font-size:13px; font-weight:700; pointer-events:none; }
 .field-chat-compose textarea { resize: none; min-width:0; min-height: 44px; height:44px; max-height:44px; padding:10px 8px; line-height:22px; font-size: 16px; width: 100%; }
 .field-chat-compose-actions { display: flex; align-items: center; gap: 4px; }
 .field-chat-compose-actions .field-icon-button { width:32px; min-width:32px; min-height:44px; }

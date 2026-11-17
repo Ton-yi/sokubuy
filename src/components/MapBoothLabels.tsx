@@ -11,6 +11,7 @@ interface Props {
   canvas: { width: number; height: number };
   labelStyle?: MapLabelStyle;
   cellLabelStyles?: Readonly<Record<string, MapCellLabelStyle>>;
+  showPrefixOverride?: boolean;
   zoom: number;
   pixelsPerUnit: number;
   className?: string;
@@ -18,11 +19,11 @@ interface Props {
 }
 
 export default memo(function MapBoothLabels({
-  units, numbering, canvas, labelStyle = defaultMapLabelStyle, cellLabelStyles, zoom, pixelsPerUnit, className, tone,
+  units, numbering, canvas, labelStyle = defaultMapLabelStyle, cellLabelStyles, showPrefixOverride, zoom, pixelsPerUnit, className, tone,
 }: Props) {
   const { width, height } = canvas;
-  const layout = useMemo(() => layoutMapBoothLabels(units, numbering, { width, height }, labelStyle, cellLabelStyles),
-    [units, numbering, width, height, labelStyle, cellLabelStyles]);
+  const layout = useMemo(() => layoutMapBoothLabels(units, numbering, { width, height }, labelStyle, cellLabelStyles, showPrefixOverride),
+    [units, numbering, width, height, labelStyle, cellLabelStyles, showPrefixOverride]);
   const [view, setView] = useState<{ layout: MapBoothLabelLayout; splitCount: number }>(() => ({
     layout, splitCount: countSplitBoothLabels(layout.auto, 0, zoom, labelStyle.splitZoom, pixelsPerUnit),
   }));

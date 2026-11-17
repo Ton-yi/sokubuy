@@ -240,6 +240,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
   const [chatRoomControlsTarget, setChatRoomControlsTarget] = useState<HTMLDivElement | null>(null);
+  const [chatRoomMembersTarget, setChatRoomMembersTarget] = useState<HTMLDivElement | null>(null);
   const [reminderTask, setReminderTask] = useState<{ id: string }>();
   const [sharedTask, setSharedTask] = useState<{ id: string; label: string; referenceKind?: 'booth'; eventDay?: string | null }>();
   const [sharedDraft, setSharedDraft] = useState<{ body: string; kind?: 'rescue'; booth?: FieldChatBooth }>();
@@ -1362,6 +1363,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }}>
     {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
       scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
+    {tab === 'chat' && <div className="field-event-menu__chat-slot" ref={setChatRoomMembersTarget} />}
   </FieldEventMenu>;
   const topbar = <header className={`field-topbar${tab === 'chat' ? ' live-field-chat-topbar' : ''}`} onFocusCapture={() => setChromeHidden(false)}>
     {eventMenu}
@@ -1406,6 +1408,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch}
             zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
             highlight={mapHighlight} backgroundOpacity={preferences.map.backgroundOpacity / 100}
+            showPrefixOverride={preferences.map.boothPrefix === 'template' ? undefined : preferences.map.boothPrefix === 'show'}
             requestCount={code => rowsByBooth.get(code)?.length ?? 0}
             requestLabel={code => {
               const booth = mapBoothEntry(code);
@@ -1525,7 +1528,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </section>
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
-            eventDay={chatDay} roomControlsTarget={chatRoomControlsTarget} requestedRoomId={reminderRoom ?? location.chatRoomId}
+            eventDay={chatDay} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
+            requestedRoomId={reminderRoom ?? location.chatRoomId}
             booths={chatBooths.entries} preferredBoothMapId={dayWithoutMap ? undefined : mapId}
             onBoothOpen={openChatBooth} resolveBoothReference={resolveBoothReference} onBoothMessages={rememberBoothMentions}
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}

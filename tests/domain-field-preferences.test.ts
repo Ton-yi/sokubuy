@@ -18,6 +18,17 @@ test('older profiles receive the default map gestures and highlight order', () =
   ]);
   assert.equal(Object.keys(FIELD_MAP_COLORS).length, 12);
   assert.equal(map.backgroundOpacity, 100);
+  assert.equal(map.boothPrefix, 'template');
+});
+
+test('personal map prefix settings survive reload and use the template by default', () => {
+  for (const boothPrefix of ['template', 'show', 'hide'] as const) {
+    const value = parseFieldPreferences({ map: { boothPrefix, backgroundOpacity: 50 } });
+    assert.equal(value.map.boothPrefix, boothPrefix);
+    assert.equal(value.map.backgroundOpacity, 50);
+    assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))), value);
+  }
+  assert.equal(parseFieldPreferences({ map: { boothPrefix: true } }).map.boothPrefix, 'template');
 });
 
 test('map gestures, color, opacity and highlight precedence survive reload with invalid entries repaired', () => {

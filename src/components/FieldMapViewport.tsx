@@ -16,6 +16,7 @@ interface Props {
   published?: boolean;
   background?: FieldMapBackground;
   backgroundOpacity?: number;
+  showPrefixOverride?: boolean;
   zoomRule?: MapEditorZoomRule;
   joinedBooths?: ReadonlyMap<string, FieldJoinedBooth>;
   tone: (code: string) => string;
@@ -60,7 +61,7 @@ const interactionAvailable = (element: Element) =>
   element.isConnected && !element.ownerDocument.hidden && !element.closest('[hidden],[inert]');
 
 export default function FieldMapViewport({
-  map, published = true, background, backgroundOpacity, zoomRule = defaultMapEditorZoomRule,
+  map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, requestCount, requestLabel, focusCode, focusAliases,
   focusRevision, resetRevision, detailOpen = false, active = true, controlsVisible = true,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction,
@@ -355,7 +356,7 @@ export default function FieldMapViewport({
         transform: `translate3d(${camera.x}px,${camera.y}px,0)`, visibility: measured ? undefined : 'hidden',
       }}>
         <FieldMapCanvas map={map} zoom={1} managed published={published} background={background} backgroundOpacity={backgroundOpacity}
-          labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
+          showPrefixOverride={showPrefixOverride} labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}
     </div>

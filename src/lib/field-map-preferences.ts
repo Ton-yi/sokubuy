@@ -45,11 +45,15 @@ export const FIELD_MAP_HIGHLIGHT_LABELS = {
 } as const;
 export type FieldMapHighlightRule = keyof typeof FIELD_MAP_HIGHLIGHT_LABELS;
 
+export const FIELD_MAP_BOOTH_PREFIX_OPTIONS = ['template', 'show', 'hide'] as const;
+export type FieldMapBoothPrefix = typeof FIELD_MAP_BOOTH_PREFIX_OPTIONS[number];
+
 export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
 export type FieldMapPreferences = {
   gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
   highlights: FieldMapHighlightSetting[];
   backgroundOpacity: number;
+  boothPrefix: FieldMapBoothPrefix;
 };
 
 const defaultHighlights: readonly FieldMapHighlightSetting[] = [
@@ -71,6 +75,7 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     gestures: { double: 'focus-todo', hold: 'catalog-images' },
     highlights: defaultHighlights.map(highlight => ({ ...highlight })),
     backgroundOpacity: 100,
+    boothPrefix: 'template',
   };
 }
 
@@ -116,6 +121,7 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
     },
     highlights: [...highlights, ...remaining.values()],
     backgroundOpacity: readOpacity(settings.backgroundOpacity, defaults.backgroundOpacity),
+    boothPrefix: FIELD_MAP_BOOTH_PREFIX_OPTIONS.find(option => option === settings.boothPrefix) ?? defaults.boothPrefix,
   };
 }
 

@@ -22,6 +22,7 @@ interface Props {
   managed?: boolean;
   highlight?: (code: string) => string | undefined;
   backgroundOpacity?: number;
+  showPrefixOverride?: boolean;
 }
 
 type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCount' | 'requestLabel' | 'open' | 'managed' | 'highlight'> & {
@@ -69,7 +70,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
 });
 
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
-  requestLabel, joinedBooths, open, managed = false, highlight, backgroundOpacity }: Props) {
+  requestLabel, joinedBooths, open, managed = false, highlight, backgroundOpacity, showPrefixOverride }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
   const { width, height } = canvas;
@@ -105,7 +106,8 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
       <FieldBoothTargets map={map} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
         requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight} />
       <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
-        cellLabelStyles={map.cellLabelStyles} zoom={labelZoom} pixelsPerUnit={labelScale ?? svgSize.width / width} className="field-map-labels" />
+        cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}
+        pixelsPerUnit={labelScale ?? svgSize.width / width} className="field-map-labels" />
       {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">入口</text>}
     </svg>
   </>;

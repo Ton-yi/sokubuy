@@ -26,6 +26,7 @@ import {
 import {
   FIELD_MAP_ACTION_LABELS,
   FIELD_MAP_BOOTH_ACTIONS,
+  FIELD_MAP_BOOTH_PREFIX_OPTIONS,
   FIELD_MAP_COLORS,
   FIELD_MAP_HIGHLIGHT_LABELS,
   FIELD_MAP_MARK_ACTIONS,
@@ -44,6 +45,7 @@ const controlLabels = { both: '同时显示', checkbox: '只显示勾选框', im
 const purchaseChoices = { label: '勾选操作', choices: FIELD_PURCHASE_CHECKBOX_ACTIONS } as const;
 const markChoices = { label: '标记', choices: FIELD_MAP_MARK_ACTIONS } as const;
 const mapColors = Object.keys(FIELD_MAP_COLORS) as FieldMapColor[];
+const mapBoothPrefixLabels = { template: '跟随地图模板', show: '显示前缀', hide: '隐藏前缀' } as const;
 const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
 const purchaseSyncLabels = { 15: '15 秒', 30: '30 秒', 60: '1 分钟', 120: '2 分钟', 300: '5 分钟' } as const;
@@ -285,6 +287,8 @@ function MapSettings({ value, onChange }: { value: FieldMapPreferences; onChange
   }
 
   return <>
+    <Select label="摊位编号前缀" value={value.boothPrefix} choices={FIELD_MAP_BOOTH_PREFIX_OPTIONS} labels={mapBoothPrefixLabels}
+      onChange={boothPrefix => onChange({ ...value, boothPrefix })} />
     <PreferenceGroup label="摊位格子操作">
       <p className="field-preference-hint">单击打开任务详情。</p>
       {(['double', 'hold'] as const).map(gesture => <Select key={gesture} label={gestureNames[gesture]} value={value.gestures[gesture]}

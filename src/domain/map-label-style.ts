@@ -127,6 +127,7 @@ export function layoutMapBoothLabels(
   canvas: CanvasSize,
   template: MapLabelStyle,
   cellLabelStyles?: Readonly<Record<string, MapCellLabelStyle>>,
+  showPrefixOverride?: boolean,
 ): MapBoothLabelLayout {
   const byCell = new Map<string, BoothUnit[]>();
   for (const unit of units) {
@@ -138,7 +139,7 @@ export function layoutMapBoothLabels(
   const fixed: MapBoothLabel[] = [], auto: AutoLabelPair[] = [];
   for (const [cellId, siblings] of byCell) {
     const style = cellLabelStyles?.[cellId];
-    const showPrefix = style?.showPrefix ?? template.showPrefix;
+    const showPrefix = showPrefixOverride ?? style?.showPrefix ?? template.showPrefix;
     const fontScale = style?.fontScale ?? template.fontScale;
     const mode = style?.mode ?? template.mode;
     const unitText = (unit: BoothUnit) => showPrefix

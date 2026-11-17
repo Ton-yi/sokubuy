@@ -11,6 +11,7 @@ export type FieldChatRoom = {
   defaultLabel: string;
 };
 export type FieldChatMember = { userId: string; displayName: string };
+export type FieldChatPresenceMember = FieldChatMember & { online: boolean };
 export type FieldChatMainGrant = FieldChatMember & { granted: boolean };
 export type FieldChatVenue = { id: string; name: string };
 export type FieldChatHall = { id: string; name: string; venueName: string };
@@ -151,6 +152,31 @@ export function checkFieldChatImage(file: File) {
     throw new FieldChatError('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。', { rejected: true });
   }
 }
+
+export function isFieldChatFileDrag(transfer: Pick<DataTransfer, 'types' | 'items' | 'files'>) {
+  return transfer.types.includes('Files') || transfer.files.length > 0 || Array.from(transfer.items).some(item => item.kind === 'file');
+}
+
+export function readFieldChatScreenshots(transfer: Pick<DataTransfer, 'items' | 'files'>): File[] {
+  const files = Array.from(transfer.files);
+  if (!files.length) {
+    for (const item of Array.from(transfer.items)) {
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  if (!files.length) throw new FieldChatError('未能读取拖入的截图。', { rejected: true });
+  if (files.length > 3) throw new FieldChatError('每条消息最多发送 3 张截图。', { rejected: true });
+  return files.map(file => {
+    const png = !file.type && /\.png$/i.test(file.name)
+      ? new File([file], file.name, { type: 'image/png', lastModified: file.lastModified }) : file;
+    if (png.type !== 'image/png') throw new FieldChatError('请拖入 PNG 截图。', { rejected: true });
+    checkFieldChatImage(png);
+    return png;
+  });
+}
+
 async function hashImage(blob: Blob) {
   if (!crypto.subtle) throw new FieldChatError('图片需要通过 HTTPS 或本机预览地址发送。', { rejected: true });
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
@@ -298,6 +324,19 @@ export async function setFieldChatRoomName(
 export async function loadFieldChatRoomMembers(client: SupabaseClient, scope: FieldChatScope, signal?: AbortSignal) {
   const data = await chatRoomRpc(client, scope, 'list_field_chat_room_members', { p_room_id: scope.roomId }, signal);
   if (!Array.isArray(data) || !data.every(isMember)) throw new FieldChatError('无法核对聊天室成员。');
+  return data;
+}
+
+export async function pulseFieldChatPresence(client: SupabaseClient, scope: FieldChatScope & { roomId: string }, signal: AbortSignal) {
+  await chatRoomRpc(client, scope, 'pulse_field_chat_presence', { p_room_id: scope.roomId, p_expected_user_id: scope.userId }, signal);
+}
+
+export async function loadFieldChatPresence(client: SupabaseClient, scope: FieldChatScope & { roomId: string }, signal: AbortSignal) {
+  const data = await chatRoomRpc(client, scope, 'list_field_chat_presence', { p_room_id: scope.roomId, p_expected_user_id: scope.userId }, signal);
+  if (!Array.isArray(data) || !data.every((member): member is FieldChatPresenceMember =>
+    isMember(member) && typeof (member as Partial<FieldChatPresenceMember>).online === 'boolean')) {
+    throw new FieldChatError('无法核对聊天室在线状态。');
+  }
   return data;
 }
 

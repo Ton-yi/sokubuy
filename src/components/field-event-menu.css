@@ -97,6 +97,17 @@
   font-size:13px;
 }
 .field-event-menu__log:hover, .field-event-menu__option:hover, .field-event-menu__option[aria-current] { background:#e4eee0; }
+.field-event-menu__chat-slot:empty { display:none; }
+.field-event-menu__chat-members { display:grid; gap:8px; padding:10px; border:1px solid var(--field-line); border-radius:10px; }
+.field-event-menu__chat-members header { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; }
+.field-event-menu__chat-members h3 { margin:0; font-size:14px; }
+.field-event-menu__chat-members header span, .field-event-menu__chat-members p, .field-event-menu__chat-members small { color:var(--field-muted); font-size:11px; }
+.field-event-menu__chat-members ul { display:grid; gap:5px; margin:0; padding:0; list-style:none; }
+.field-event-menu__chat-members li { display:flex; justify-content:space-between; gap:8px; min-width:0; font-size:13px; }
+.field-event-menu__chat-members li > :first-child { min-width:0; overflow-wrap:anywhere; }
+.field-event-menu__online { flex:none; color:var(--field-muted); font-size:11px; }
+.field-event-menu__online::before { display:inline-block; width:6px; height:6px; margin-inline-end:5px; border-radius:50%; background:currentColor; content:''; }
+.field-event-menu__online[data-online='true'] { color:#28724d; }
 .field-event-menu__choices { display:grid; gap:10px; }
 .field-event-menu__choices h3 { margin:0; font-size:14px; }
 .field-event-menu__day { display:grid; gap:6px; }
