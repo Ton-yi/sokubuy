@@ -12,7 +12,7 @@ import {
 import type { FieldGesture } from '../lib/field-preferences.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes, isFieldChatFileDrag,
-  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, readFieldChatScreenshots, sendFieldChatMessage, setFieldChatMainGrant,
+  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, readFieldChatDroppedImages, sendFieldChatMessage, setFieldChatMainGrant,
   type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatReferenceKind,
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
@@ -27,7 +27,7 @@ type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venue
 type SharedDraft = { body: string; kind?: FieldChatMessage['kind']; booth?: FieldChatBooth };
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
-type PendingChatSend = { input: FieldChatSend; source: 'composer' | 'screenshot' };
+type PendingChatSend = { input: FieldChatSend; source: 'composer' | 'drop' };
 export type FieldChatProps = FieldChatScope & {
   client: SupabaseClient;
   eventDay: string | null | undefined;
@@ -141,7 +141,7 @@ function ChatImage({ client, scope, path, number }: {
       else if (failed) setRetry(value => value + 1);
       else setLoad(true);
     }}>
-      {url ? <img src={url} alt={`聊天图片 ${number}`} /> : failed ? '重试图片' : load ? '正在读取图片…' : '查看图片'}
+      {url ? <img src={url} alt={`聊天图片 ${number}`} draggable={false} /> : failed ? '重试图片' : load ? '正在读取图片…' : '查看图片'}
     </button>
     {enlarged && url && <dialog className="field-chat-lightbox" ref={dialog} onClose={() => { setEnlarged(false); target.current?.focus({ preventScroll: true }); }} aria-label="聊天图片">
       <button type="button" className="field-icon-button" aria-label="关闭图片" onClick={() => dialog.current?.close()}><X size={20} /></button>
@@ -430,7 +430,7 @@ function RoomSelection(props: ChatDayProps) {
   const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
   return <>
     {active && props.roomControlsTarget && createPortal(roomControls, props.roomControlsTarget)}
-    {active && dayRoom && presenceScope && <FieldChatRoomPresence key={dayRoom.id} client={client} scope={presenceScope}
+    {active && dayRoom && presenceScope && <FieldChatRoomPresence key={`presence:${dayRoom.id}`} client={client} scope={presenceScope}
       roomLabel={dayRoom.label} target={props.roomMembersTarget} />}
     <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
       roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
@@ -465,9 +465,9 @@ function ChatRoom({
   const boothListId = useId();
   const [pending, setPending] = useState<PendingChatSend>();
   const [sending, setSending] = useState(false);
-  const [draggingScreenshot, setDraggingScreenshot] = useState(false);
-  const screenshotPending = pending?.source === 'screenshot';
-  const hasAttachments = kind === 'rescue' || Boolean(task) || files.length > 0 || Boolean(error) || screenshotPending;
+  const [draggingImage, setDraggingImage] = useState(false);
+  const droppedImagePending = pending?.source === 'drop';
+  const hasAttachments = kind === 'rescue' || Boolean(task) || files.length > 0 || Boolean(error) || droppedImagePending;
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
   const session = useRef<AbortController>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -805,24 +805,29 @@ function ChatRoom({
     setFiles(next);
   }
 
-  function dragScreenshot(event: DragEvent<HTMLFormElement>) {
-    if (!isFieldChatFileDrag(event.dataTransfer)) return;
-    event.preventDefault();
-    const canDrop = active && !editorDisabled && !requestSending.current;
-    event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
-    setDraggingScreenshot(canDrop);
+  function canDropImage(event: DragEvent<HTMLElement>) {
+    return active && !editorDisabled && !requestSending.current &&
+      !(event.target instanceof Element && event.target.closest('dialog'));
   }
 
-  function dropScreenshot(event: DragEvent<HTMLFormElement>) {
-    setDraggingScreenshot(false);
+  function dragImage(event: DragEvent<HTMLElement>) {
     if (!isFieldChatFileDrag(event.dataTransfer)) return;
     event.preventDefault();
-    if (!active || editorDisabled || requestSending.current) return;
-    if (composing.current) { setError('完成正在输入的内容后，再拖入截图。'); return; }
+    const canDrop = canDropImage(event);
+    event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
+    setDraggingImage(canDrop);
+  }
+
+  function dropImage(event: DragEvent<HTMLElement>) {
+    setDraggingImage(false);
+    if (!isFieldChatFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    if (!canDropImage(event)) return;
+    if (composing.current) { setError('完成正在输入的内容后，再拖入图片。'); return; }
     try {
-      const screenshots = readFieldChatScreenshots(event.dataTransfer);
-      void executeSend({ source: 'screenshot', input: { ...scope, operationId: operationId(), body: '', files: screenshots } });
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法读取截图。'); }
+      const droppedImages = readFieldChatDroppedImages(event.dataTransfer);
+      void executeSend({ source: 'drop', input: { ...scope, operationId: operationId(), body: '', files: droppedImages } });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '暂时无法读取图片。'); }
   }
 
   async function loadOlder() {
@@ -912,7 +917,11 @@ function ChatRoom({
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
 
-  return <section className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe>
+  return <section className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe
+    onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={event => {
+      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDraggingImage(false);
+    }} onDragEnd={() => setDraggingImage(false)}>
+    {active && draggingImage && !editorDisabled && <div className="field-chat-image-drop" aria-hidden="true"><span>松手发送图片</span></div>}
     <header className="field-chat-heading">
       <h2>活动聊天</h2>
       <span role="status">{status === 'loading' ? '正在读取…' : status === 'connected' ? '已连接' :
@@ -971,14 +980,10 @@ function ChatRoom({
         </article>;
       })}
     </div>
-    {canCompose && <form className="field-chat-compose" onSubmit={submit} onDragOver={dragScreenshot} onDrop={dropScreenshot}
-      onDragLeave={event => {
-        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDraggingScreenshot(false);
-      }}>
-      {active && draggingScreenshot && !editorDisabled && <div className="field-chat-screenshot-drop" aria-hidden="true">放开发送 PNG 截图</div>}
+    {canCompose && <form className="field-chat-compose" onSubmit={submit}>
       {hasAttachments && <div className="field-chat-attachments" aria-label="消息附件与提示">
-      {screenshotPending && <div className="field-chat-compose-chip"><ImagePlus size={16} /><span role="status">{sending ? '正在发送截图…' : '截图等待重试'}</span>
-        {!sending && <button type="button" className="field-icon-button" aria-label="关闭截图重试" onClick={() => {
+      {droppedImagePending && <div className="field-chat-compose-chip"><ImagePlus size={16} /><span role="status">{sending ? '正在发送图片…' : '图片等待重试'}</span>
+        {!sending && <button type="button" className="field-icon-button" aria-label="关闭图片重试" onClick={() => {
           setPending(undefined);
           setError('');
         }}><X size={16} /></button>}
@@ -1025,8 +1030,8 @@ function ChatRoom({
         <input hidden ref={fileInput} type="file" accept={fieldChatImageTypes} multiple onChange={chooseFiles} />
         <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
         <button type="submit" className="field-chat-send" disabled={!canSend || sending} aria-busy={sending || undefined}
-          aria-label={sending ? '发送中' : screenshotPending ? '重试发送截图' : pending ? '重试发送' : '发送'}
-          title={screenshotPending ? '重试发送截图' : pending && !sending ? '重试发送' : '发送'}>
+          aria-label={sending ? '发送中' : droppedImagePending ? '重试发送图片' : pending ? '重试发送' : '发送'}
+          title={droppedImagePending ? '重试发送图片' : pending && !sending ? '重试发送' : '发送'}>
           <Send size={20} aria-hidden="true" />
         </button>
       </div>

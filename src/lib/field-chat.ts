@@ -53,6 +53,8 @@ const filename = /^[1-3]-([0-9a-f]{64})\.(jpg|png|webp|gif)$/;
 const imageExt: Readonly<Record<string, string>> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
 };
+const imageTypeForExtension = new Map(Object.entries(imageExt).map(([type, extension]) => [extension, type]));
+imageTypeForExtension.set('jpeg', 'image/jpeg');
 const maxImageBytes = 8 * 1024 * 1024;
 export const fieldChatImageTypes = Object.keys(imageExt).join(',');
 export const fieldChatRoomNameMax = 80;
@@ -157,7 +159,7 @@ export function isFieldChatFileDrag(transfer: Pick<DataTransfer, 'types' | 'item
   return transfer.types.includes('Files') || transfer.files.length > 0 || Array.from(transfer.items).some(item => item.kind === 'file');
 }
 
-export function readFieldChatScreenshots(transfer: Pick<DataTransfer, 'items' | 'files'>): File[] {
+export function readFieldChatDroppedImages(transfer: Pick<DataTransfer, 'items' | 'files'>): File[] {
   const files = Array.from(transfer.files);
   if (!files.length) {
     for (const item of Array.from(transfer.items)) {
@@ -166,14 +168,14 @@ export function readFieldChatScreenshots(transfer: Pick<DataTransfer, 'items' | 
       if (file) files.push(file);
     }
   }
-  if (!files.length) throw new FieldChatError('未能读取拖入的截图。', { rejected: true });
-  if (files.length > 3) throw new FieldChatError('每条消息最多发送 3 张截图。', { rejected: true });
+  if (!files.length) throw new FieldChatError('未能读取拖入的图片。', { rejected: true });
+  if (files.length > 3) throw new FieldChatError('每条消息最多发送 3 张图片。', { rejected: true });
   return files.map(file => {
-    const png = !file.type && /\.png$/i.test(file.name)
-      ? new File([file], file.name, { type: 'image/png', lastModified: file.lastModified }) : file;
-    if (png.type !== 'image/png') throw new FieldChatError('请拖入 PNG 截图。', { rejected: true });
-    checkFieldChatImage(png);
-    return png;
+    const extension = /\.([a-z]+)$/i.exec(file.name)?.[1]?.toLowerCase();
+    const detectedType = extension && (!file.type || file.type === 'application/octet-stream') ? imageTypeForExtension.get(extension) : undefined;
+    const image = detectedType ? new File([file], file.name, { type: detectedType, lastModified: file.lastModified }) : file;
+    checkFieldChatImage(image);
+    return image;
   });
 }
 
