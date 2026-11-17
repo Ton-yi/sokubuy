@@ -38,6 +38,7 @@ interface Props {
   onBoothHold: (code: string, opener: SVGElement) => void;
   onBackgroundTap?: () => void;
   onMapInteraction?: () => void;
+  onLocateCurrentRouteStop?: (trigger: HTMLButtonElement) => void;
 }
 
 type BoothTarget = { code: string; element: SVGElement };
@@ -68,7 +69,7 @@ export default function FieldMapViewport({
   map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases,
   focusRevision, resetRevision, detailOpen = false, active = true, controlsVisible = true,
-  onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction,
+  onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<MapEditorSize>({ width: 0, height: 0 });
@@ -123,12 +124,6 @@ export default function FieldMapViewport({
     cancelAnimationFrame(inertiaFrame.current);
     inertiaFrame.current = undefined;
   }, []);
-
-  function restore() {
-    cancelInertia();
-    actions.current.onMapInteraction?.();
-    place(locateFieldMap(layout, defaultScale));
-  }
 
   useLayoutEffect(() => {
     const node = surface.current;
@@ -394,6 +389,18 @@ export default function FieldMapViewport({
     zoomAt(liveCamera.current, anchor, anchor, multiplier);
   }
 
+  function locate(trigger: HTMLButtonElement) {
+    cancelInertia();
+    actions.current.onMapInteraction?.();
+    if (onLocateCurrentRouteStop) {
+      clearTap();
+      onLocateCurrentRouteStop(trigger);
+    } else {
+      place(locateFieldMap(layout, defaultScale));
+    }
+  }
+
+  const locateLabel = onLocateCurrentRouteStop ? '定位当前路线摊位' : '恢复默认缩放';
   const measured = viewport.width > 0 && viewport.height > 0;
   const controlsHidden = detailOpen || !controlsVisible;
   return <div className="field-map-camera">
@@ -416,7 +423,7 @@ export default function FieldMapViewport({
       data-controls-hidden={controlsHidden || undefined} inert={controlsHidden}>
       <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
       <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
-      <button type="button" title="恢复默认缩放" aria-label="恢复默认缩放" onClick={restore}><LocateFixed size={18} /></button>
+      <button type="button" title={locateLabel} aria-label={locateLabel} onClick={event => locate(event.currentTarget)}><LocateFixed size={18} /></button>
     </div>}
   </div>;
 }

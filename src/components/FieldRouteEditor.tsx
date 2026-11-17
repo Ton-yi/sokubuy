@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, GripVertical, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { buildFieldImageGallery, useFieldImageSource } from '../lib/field-image-gallery.ts';
@@ -82,22 +82,28 @@ function RouteThumbnail({ group, kind, scope, onToggle }: {
   </button>;
 }
 
-function RouteStopBody({ stop, selecting, selected, onSelect, onOpen, children }: {
+function RouteStopBody({ stop, selecting, selected, onSelect, onOpen, onDrag, children }: {
   stop: FieldRouteStop;
   selecting: boolean;
   selected: boolean;
   onSelect: () => void;
   onOpen: (target: HTMLElement) => void;
+  onDrag: (target: HTMLElement) => void;
   children: ReactNode;
 }) {
   const gesture = useFieldGesture({
     retainNativeClick: true,
     disabled: !selecting,
     scope: `${stop.mapId}:${stop.boothId}:${selecting}`,
-    onHold: onOpen,
+    onSingle: onSelect,
+    onDouble: onOpen,
+    onHold: onDrag,
   });
   return <button type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
-    {...gesture} onClick={event => selecting ? onSelect() : onOpen(event.currentTarget)}>{children}</button>;
+    {...gesture} onClick={event => {
+      if (!selecting) onOpen(event.currentTarget);
+      else if (event.detail === 0) onSelect();
+    }}>{children}</button>;
 }
 
 type DragHandling = {
@@ -129,6 +135,7 @@ type RoutePress = {
 
 function useRouteDrag(options: DragHandling) {
   const latest = useRef(options);
+  const beginBodyDrag = useRef<(target: HTMLElement) => void>(undefined);
   latest.current = options;
   const { list, mapId } = options;
 
@@ -160,22 +167,27 @@ function useRouteDrag(options: DragHandling) {
       suppressClickUntil = 0;
       const next: RoutePress = { kind, id, boothId, row, start: { x, y }, point: { x, y }, at, phase: 'waiting', moved: false };
       press = next;
-      // The body opens details on hold in multi-select. Keep the card swipe
-      // available, and leave group sorting to the separate drag handle.
+      // The body resolves taps and holds together while it is selecting.
       if (latest.current.selecting && target.closest('.live-field-task__body')) return;
-      next.timer = setTimeout(() => {
-        if (press !== next || !row.isConnected) return;
-        const { selected, stops, onDrag } = latest.current;
-        const stop = stops.find(item => item.boothId === boothId);
-        if (!stop) { cancel(); return; }
-        const ids = selected.has(boothId) ? new Set(selected) : new Set([boothId]);
-        next.phase = 'drag';
-        next.remaining = Array.from(root.querySelectorAll<HTMLElement>('[data-route-stop]')).filter(item => !ids.has(item.dataset.routeStop ?? ''));
-        next.visual = { ids, name: stop.boothCode, point: { x, y } };
-        onDrag(next.visual);
-        frame = requestAnimationFrame(trackDrag);
-      }, 520);
+      next.timer = setTimeout(() => beginDrag(next), 520);
     }
+
+    function beginDrag(next: RoutePress) {
+      if (!root || press !== next || next.phase !== 'waiting' || !next.row.isConnected || next.row.closest('[hidden],[inert]')) return;
+      const { selected, stops, onDrag } = latest.current;
+      const stop = stops.find(item => item.boothId === next.boothId);
+      if (!stop) { cancel(); return; }
+      const ids = selected.has(next.boothId) ? new Set(selected) : new Set([next.boothId]);
+      next.phase = 'drag';
+      next.remaining = Array.from(root.querySelectorAll<HTMLElement>('[data-route-stop]')).filter(item => !ids.has(item.dataset.routeStop ?? ''));
+      next.visual = { ids, name: stop.boothCode, point: next.point };
+      onDrag(next.visual);
+      frame = requestAnimationFrame(trackDrag);
+    }
+
+    beginBodyDrag.current = target => {
+      if (press?.row.contains(target)) beginDrag(press);
+    };
 
     function dropBefore(items: readonly HTMLElement[], y: number) {
       let left = 0;
@@ -299,6 +311,7 @@ function useRouteDrag(options: DragHandling) {
     root.addEventListener('click', click, true);
     root.addEventListener('contextmenu', contextMenu);
     return () => {
+      beginBodyDrag.current = undefined;
       cancel();
       root.removeEventListener('pointerdown', pointerDown);
       window.removeEventListener('pointermove', pointerMove, true);
@@ -313,6 +326,7 @@ function useRouteDrag(options: DragHandling) {
       root.removeEventListener('contextmenu', contextMenu);
     };
   }, [list, mapId]);
+  return beginBodyDrag;
 }
 
 export default function FieldRouteEditor(props: EditorProps) {
@@ -343,7 +357,8 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     setSelection(next);
   }
 
-  useRouteDrag({ list, ghost, mapId: draft.mapId, stops, selected, selecting: Boolean(selection), onDrag: setDrag, onSwipe: toggleSelection, onOrder });
+  const beginBodyDrag = useRouteDrag({ list, ghost, mapId: draft.mapId, stops, selected, selecting: Boolean(selection),
+    onDrag: setDrag, onSwipe: toggleSelection, onOrder });
 
   function add(stop: FieldRouteStop | undefined) {
     if (!stop || stop.mapId !== draft.mapId) {
@@ -399,6 +414,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
       </ul>;
     }} />;
   const footer = <div className="field-route-editor__footer">
+    <button type="button" className="primary field-route-editor__preview" onClick={onPreview}><MapIcon size={15} aria-hidden="true" />预览</button>
     <button type="button" className="text-button" onClick={onCancel}>退出编辑</button>
     <button type="button" className="primary" disabled={!draft.name.trim()} onClick={onSave}>保存路线</button>
   </div>;
@@ -413,7 +429,6 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     <div className="live-field-task-filter-bar field-route-editor__toolbar">
       <div className="field-route-editor__actions">
         <span role="status">{selection ? `已选 ${selected.size} 个摊位` : `${stops.length} 个摊位`}</span>
-        <button type="button" className="text-button" onClick={onPreview}><MapIcon size={15} aria-hidden="true" />预览</button>
         {selection ? <>
           <button type="button" className="text-button" aria-label="上移所选" disabled={!activeBlock.length || activeBlock[0] === stops[0]}
             onClick={() => moveBy(selected, 'up')}><ArrowUp size={15} aria-hidden="true" /></button>
@@ -451,12 +466,16 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
             moveBy(selected.has(stop.boothId) ? selected : new Set([stop.boothId]), event.key === 'ArrowUp' ? 'up' : 'down');
           }}>
           <div className="live-field-task__face">
-            <button type="button" className="live-field-task__check" aria-label={`从路线移除 ${stop.boothCode}`} onClick={() => remove([stop.boothId])}>
-              <span className="live-field-task__check-mark"><Check size={16} aria-hidden="true" /></span>
+            <button type="button" className="live-field-task__check" data-route-remove={!selection || undefined}
+              aria-label={selection ? `选择 ${stop.boothCode}` : `从路线移除 ${stop.boothCode}`}
+              aria-pressed={selection ? selected.has(stop.boothId) : undefined}
+              onClick={() => selection ? toggleSelection(stop.boothId) : remove([stop.boothId])}>
+              <span className="live-field-task__check-mark">{selection ? <Check size={16} aria-hidden="true" /> : <X size={15} aria-hidden="true" />}</span>
             </button>
             <div className="live-field-task__row">
               <RouteStopBody stop={stop} selecting={Boolean(selection)} selected={selected.has(stop.boothId)}
-                onSelect={() => toggleSelection(stop.boothId)} onOpen={target => onOpenBooth(stop, target)}>
+                onSelect={() => toggleSelection(stop.boothId)} onOpen={target => onOpenBooth(stop, target)}
+                onDrag={target => beginBodyDrag.current?.(target)}>
                 <strong className="live-field-task__title"><span className="field-route-editor__order">{index + 1}</span>
                   <span className="live-field-task__heading">{stop.boothCode}</span>
                   {group?.task.boothName && <span className="live-field-task__circle">{group.task.boothName}</span>}</strong>
@@ -464,9 +483,6 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
                 {group && <span className="live-field-task__total"><span>合计</span> {total == null ? '待补价' : yen.format(total)}</span>}
               </RouteStopBody>
               <RouteThumbnail group={group} kind={kind} scope={scope} onToggle={() => setImageOverrides(previous => new Map(previous).set(stop.boothId, oppositeImage(kind)))} />
-              {selection && <button type="button" className="field-route-editor__select" aria-label={`选择 ${stop.boothCode}`} aria-pressed={selected.has(stop.boothId)}
-                onClick={() => toggleSelection(stop.boothId)}>{selected.has(stop.boothId) ? <Check size={18} /> : <ListChecks size={18} />}</button>}
-              <span className="field-route-editor__grip" aria-hidden="true" title="长按拖动"><GripVertical size={18} /></span>
             </div>
           </div>
         </li>;
@@ -475,7 +491,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     {!stops.length && <p className="field-route-editor__empty">这条路线还没有摊位。可搜索摊位，或从地图上追加。</p>}
     {footerTarget && createPortal(footer, footerTarget)}
     {drag && createPortal(<div ref={ghost} className="field-route-editor__ghost" style={{ left: drag.point.x, top: drag.point.y }} aria-hidden="true">
-      <GripVertical size={18} />{drag.ids.size > 1 ? `${drag.ids.size} 个摊位` : drag.name}
+      {drag.ids.size > 1 ? `${drag.ids.size} 个摊位` : drag.name}
     </div>, document.body)}
   </section>;
 }

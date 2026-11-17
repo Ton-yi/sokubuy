@@ -90,7 +90,8 @@
   border-inline-start-color: #86a37c;
 }
 
-.field-route-editor__stop .live-field-task__check-mark svg { visibility: visible; }
+.field-route-editor__stop [data-route-remove] .live-field-task__check-mark { border-color: #d6ada7; color: #9b453b; }
+.field-route-editor__stop [data-route-remove] .live-field-task__check-mark svg { visibility: visible; }
 .field-route-editor__stop .live-field-task__body { min-height: 46px; align-content: center; }
 .field-route-editor__stop[data-picked] .live-field-task__face { opacity: .48; }
 
@@ -118,19 +119,6 @@
   text-align: center;
 }
 
-.field-route-editor__grip, .field-route-editor__select {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  min-height: 42px;
-  min-width: 32px;
-  border-radius: 8px;
-  background: transparent;
-  color: #55714d;
-}
-
-.field-route-editor__grip { cursor: grab; }
-.field-route-editor__select[aria-pressed='true'] { background: #e1efdf; }
 .field-route-editor__empty { padding: 20px 8px; color: var(--field-muted, #6a7a70); text-align: center; }
 
 .field-route-editor__footer {
@@ -145,6 +133,7 @@
 }
 
 .field-route-editor__footer > button { min-height: 42px; }
+.field-route-editor__footer > .field-route-editor__preview { margin-inline-end: auto; gap: 6px; }
 .field-route-editor__ghost {
   position: fixed;
   z-index: 100;

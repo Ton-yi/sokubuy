@@ -14,6 +14,7 @@
 .field-task-search-form .field-search input { min-width:0; width:100%; }
 .field-task-search-box[data-compact] .field-search { gap:6px; padding-inline:8px; }
 .field-task-search-box[data-compact] .field-search input { height:42px; text-overflow:ellipsis; }
+.field-task-search-box[data-compact] .field-search input::-webkit-search-cancel-button { display:none; }
 .field-task-search-box[data-compact]:not([data-expanded]) .field-search input::placeholder { font-size:13px; }
 .live-field-task-search > :is(select,button), .field-task-search-form > button {
   min-height:44px;

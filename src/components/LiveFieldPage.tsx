@@ -1167,6 +1167,33 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     showRouteStop({ ...routeVisit, index });
   }
 
+  async function completeCurrentRouteStop() {
+    if (accessLost || !routeVisit || !routeStop || write.current || batchWriting.current) return;
+    if (activity?.map.id !== routeStop.mapId) return;
+    if (routeVisit.mode === 'live' && routeBoothCode(routeStop)) {
+      const pending = routeGroup(routeStop)?.rows.filter(row => !completeRouteTask(row)) ?? [];
+      const commands = pending.flatMap(row => {
+        const state = states.get(row.taskId);
+        return canCompleteFromCard(row, state) && !state.provisional ? [completionCommand(row, state, 'complete-full')] : [];
+      });
+      if (commands.length !== pending.length || root.current?.querySelector('[data-purchase-input-unsaved]')) {
+        setWriteError('当前摊位有草稿、暂记或待核对的任务。请先在详情里保存或核对。');
+        return;
+      }
+      if (commands.length) {
+        const recorded = await recordBoothPurchases(commands);
+        if (!mounted.current) return;
+        if (recorded !== commands.length) {
+          setWriteError(error => error || '当前摊位还有购买结果尚未保存。');
+          return;
+        }
+      }
+    }
+    const next = { ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1) };
+    if (mapScope.current.tab === 'map') showRouteStop(next);
+    else setRouteVisit(next);
+  }
+
   function stopRoute() {
     if (write.current || batchWriting.current) return;
     closeSheet();
@@ -1185,49 +1212,37 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     showRouteStop({ ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1, command.taskId) });
   }
 
-  const routeKeyStep = useRef(stepRoute);
-  routeKeyStep.current = stepRoute;
+  const routeKeys = useRef({ step: stepRoute, complete: completeCurrentRouteStop });
+  routeKeys.current = { step: stepRoute, complete: completeCurrentRouteStop };
   useEffect(() => {
-    if (!routeVisit || tab !== 'map' || (sheet && !routeOwnsSheet)) return;
+    if (accessLost || !routeVisit || tab !== 'map' || eventMenuOpen || (sheet && !routeOwnsSheet)) return;
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        event.target instanceof Element && event.target.closest(fieldEditableTarget) || document.querySelector('dialog[open]')) return;
+        document.visibilityState === 'hidden' || document.querySelector('dialog[open]')) return;
       const key = [event.key, event.code];
+      if (key.some(value => value === 'AudioVolumeDown' || value === 'VolumeDown')) {
+        event.preventDefault();
+        void routeKeys.current.complete();
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest(fieldEditableTarget)) return;
       const backward = key.some(value => ['ArrowLeft', 'AudioVolumeUp', 'VolumeUp'].includes(value));
-      const forward = key.some(value => ['ArrowRight', 'AudioVolumeDown', 'VolumeDown'].includes(value));
+      const forward = key.includes('ArrowRight');
       if (!backward && !forward) return;
       event.preventDefault();
-      routeKeyStep.current(backward ? -1 : 1);
+      routeKeys.current.step(backward ? -1 : 1);
     }
     window.addEventListener('keydown', keyDown);
     return () => window.removeEventListener('keydown', keyDown);
-  }, [routeVisit, tab, sheet, routeOwnsSheet]);
+  }, [accessLost, routeVisit, tab, eventMenuOpen, sheet, routeOwnsSheet]);
 
   const routeViewport = routeDisplayed?.mapId === mapId ? {
     stops: routeDisplayed.stops.map(stop => ({ boothCode: routeBoothCode(stop) ?? '' })), currentIndex: routeVisit?.index, arrowStyle: routeArrowStyle,
   } : undefined;
 
-  function routeStepControls(inSheet: boolean) {
-    if (!routeVisit) return null;
-    const count = routeVisit.route.stops.length;
-    const finished = routeVisit.index >= count;
-    const station = routeStop && (routeBoothCode(routeStop) ?? routeStop.boothCode);
-    const label = routeVisit.mode === 'practice' ? '路线演练' : '按路线跑摊';
-    return <section className="live-field-route-steps" aria-label={label}>
-      <div className="live-field-route-steps__heading"><strong>{routeVisit.route.name}</strong>
-        <span role="status">{finished ? routeVisit.mode === 'practice' ? '演练已走完' : '路线已走完' : `${station} · ${routeVisit.index + 1} / ${count}`}</span>
-        <button type="button" className="text-button" disabled={busy || batchBusy} onClick={stopRoute}>{routeVisit.mode === 'practice' ? '结束演练' : '结束路线'}</button>
-      </div>
-      <div className="live-field-route-steps__actions">
-        <button type="button" className="secondary" disabled={busy || batchBusy || routeVisit.index === 0} onClick={() => stepRoute(-1)}>上一站</button>
-        {!inSheet && routeStop && <button type="button" className="text-button" onClick={() => showRouteStop(routeVisit)}>查看当前摊位</button>}
-        <button type="button" className="primary" disabled={busy || batchBusy || finished} onClick={() => stepRoute(1)}>
-          {routeVisit.mode === 'practice' && inSheet ? '模拟完成并前进' : '下一站'}</button>
-      </div>
-      {routeVisit.mode === 'practice' && (inSheet || !sheet) &&
-        <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />}
-    </section>;
-  }
+  const routeProgress = routeVisit && (routeStop
+    ? `${routeBoothCode(routeStop) ?? routeStop.boothCode} · ${routeVisit.index + 1} / ${routeVisit.route.stops.length}`
+    : routeVisit.mode === 'practice' ? '演练已走完' : '路线已走完');
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
     (row.eventMapId === mapId || dayMapIds.has(row.eventMapId)))) : [];
   const mapEmptyBooths = mapSearch ? chatBooths.entries.filter(booth => !booth.groupId && booth.mapId &&
@@ -1501,14 +1516,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     openSheet({ kind: 'booth-action', booth, action, ids: group.rows.map(row => row.taskId) }, target);
   }
 
-  async function confirmBoothCompletion(value: BoothActionSheet) {
-    const { action } = value;
-    if (!isBoothCompletion(action) || write.current || batchWriting.current) return;
-    const commands = boothActionRows(value).flatMap(row => {
-      const state = states.get(row.taskId);
-      return canCompleteFromCard(row, state) ? [completionCommand(row, state, action)] : [];
-    });
-    if (!commands.length) return;
+  async function recordBoothPurchases(commands: readonly PurchaseRecordCommand[]) {
     batchWriting.current = true;
     setBatchBusy(true);
     let recorded = 0;
@@ -1517,18 +1525,30 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         if (!mounted.current || !await save(command)) break;
         recorded++;
       }
-      if (!mounted.current) return;
-      const recordedIds = new Set(commands.slice(0, recorded).map(command => command.taskId));
-      if (recorded === commands.length) {
-        setSheet(undefined);
-        setNotice({ body: `已记录 ${recorded} 项购买结果` });
-      } else {
-        setSheet({ ...value, ids: value.ids.filter(id => !recordedIds.has(id)) });
-        if (recorded) setNotice({ body: `已记录 ${recorded} 项，其余需求可在此重试。` });
-      }
     } finally {
       batchWriting.current = false;
       if (mounted.current) setBatchBusy(false);
+    }
+    return recorded;
+  }
+
+  async function confirmBoothCompletion(value: BoothActionSheet) {
+    const { action } = value;
+    if (!isBoothCompletion(action) || write.current || batchWriting.current) return;
+    const commands = boothActionRows(value).flatMap(row => {
+      const state = states.get(row.taskId);
+      return canCompleteFromCard(row, state) ? [completionCommand(row, state, action)] : [];
+    });
+    if (!commands.length) return;
+    const recorded = await recordBoothPurchases(commands);
+    if (!mounted.current) return;
+    if (recorded === commands.length) {
+      setSheet(undefined);
+      setNotice({ body: `已记录 ${recorded} 项购买结果` });
+    } else {
+      const recordedIds = new Set(commands.slice(0, recorded).map(command => command.taskId));
+      setSheet({ ...value, ids: value.ids.filter(id => !recordedIds.has(id)) });
+      if (recorded) setNotice({ body: `已记录 ${recorded} 项，其余需求可在此重试。` });
     }
   }
 
@@ -1627,6 +1647,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }}>
     {(!selectedDay || !eventDayHours) && deferrals.snapshot && <FieldEventSchedule startsAt={deferrals.snapshot.startsAt} endsAt={deferrals.snapshot.endsAt}
       scheduleRevision={deferrals.snapshot.scheduleRevision} canManage={deferrals.snapshot.canManage} onSave={deferrals.saveSchedule} />}
+    {routeVisit && <button type="button" className="field-event-menu__log" disabled={busy || batchBusy} onClick={() => {
+      setEventMenuOpen(false);
+      stopRoute();
+    }}>{routeVisit.mode === 'practice' ? '结束演练' : '结束路线'}</button>}
     {tab === 'chat' && <div className="field-event-menu__chat-slot" ref={setChatRoomMembersTarget} />}
   </FieldEventMenu>;
   const topbar = <header className={`field-topbar${tab === 'chat' ? ' live-field-chat-topbar' : tab === 'tasks' ? ' live-field-tasks-topbar' : ''}`}
@@ -1685,6 +1709,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusCode={routeStop ? routeBoothCode(routeStop) : activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailOpen={mapDetailOpen}
+            onLocateCurrentRouteStop={routeVisit && routeStop ? trigger => showRouteStop(routeVisit, trigger) : undefined}
             onBackgroundTap={routeDisplayed ? () => undefined : toggleMapChrome} onMapInteraction={() => setMapChromeHidden(false)}
             onBoothSingle={openMapCell}
             onBoothDouble={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
@@ -1697,7 +1722,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
             <header className="live-field-map-header">
               {tab === 'map' && eventMenu}
-              {routeDisplayed ? <span className="live-field-route-map-title"><Route size={17} />{routeDisplayed.name}</span>
+              {routeDisplayed ? <div className="live-field-route-map-title" title={routeDisplayed.name}><Route size={17} aria-hidden="true" />
+                <div><strong>{routeDisplayed.name}</strong>
+                  {routeProgress && <span role="status">{routeVisit?.mode === 'practice' && routeStop ? '演练 · ' : ''}{routeProgress}</span>}
+                </div>
+              </div>
                 : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
               <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
@@ -1706,7 +1735,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? '购买同步' : pageStatus}</span></button>}
-              {routeVisit ? routeStepControls(false) : loadingRoute ? <div className="live-field-route-preview-actions">
+              {routeVisit ? routeVisit.mode === 'practice' && <div className="live-field-route-arrow-panel">
+                <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />
+              </div> : loadingRoute ? <div className="live-field-route-preview-actions">
                 <span role="status">正在准备路线…</span><button type="button" className="text-button" onClick={stopRoute}>取消</button>
               </div> : routeDraft ? <div className="live-field-route-preview-actions">
                 <span>{routeDraft.stops.length} 站</span>
@@ -1881,7 +1912,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       close={closeSheet} restoreTo={opener.current} label="现场操作"
       mapPreview={mapDetailOpen} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'} dismissDisabled={busy || batchBusy || mapMarks.busy}>
       {errors}{capture}
-      {routeOwnsSheet && routeStepControls(true)}
       {sheet.kind === 'booth' && sheet.routePick && routeDraft && <button type="button" className="primary"
         disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
           if (sheet.routePick) addRouteStop(sheet.routePick);

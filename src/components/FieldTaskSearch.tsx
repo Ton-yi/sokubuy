@@ -74,7 +74,10 @@ export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜
           onChange={event => onQuery(event.target.value)} />
       </label>
       {onSubmit && (!compact || expanded) && <button type="submit" disabled={!query.trim()}><Plus size={15} aria-hidden="true" />追加</button>}
-      {compact && expanded && <button type="button" aria-label="收起搜索" onClick={collapse}><X size={18} aria-hidden="true" /></button>}
+      {compact && expanded && <button type="button" aria-label="清空并收起搜索" onClick={() => {
+        onQuery('');
+        collapse();
+      }}><X size={18} aria-hidden="true" /></button>}
     </form>
     {expanded && results?.()}
   </div>;

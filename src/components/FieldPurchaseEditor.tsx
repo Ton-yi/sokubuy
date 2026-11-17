@@ -124,7 +124,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     onSave({ type: 'record', taskId: task.taskId, version: usableVersion, quantity: count, unitPriceMinor: unitPrice, note, resultStatus }, draft.current);
   }
 
-  return <form className="field-detail live-field-editor" onSubmit={submit}>
+  return <form className="field-detail live-field-editor" onSubmit={submit} data-purchase-input-unsaved={storageFailed || undefined}>
     <fieldset disabled={!canEdit || pending || (busy && !preparingMark)}>
       <div className="field-entry-grid">
         <label>实际数量<input inputMode="numeric" data-field-quantity value={quantity}
@@ -174,7 +174,7 @@ export function FieldPartialCompletion({ task, state, busy, recovery, onSave }: 
   }
 
   if (limit < 1) return <p className="field-notice">需求数量为 1。如果没买到，请记录为无货。</p>;
-  return <form className="live-field-form" onSubmit={submit}>
+  return <form className="live-field-form" onSubmit={submit} data-purchase-input-unsaved={storageFailed || undefined}>
     <label>实际买到的数量<input data-field-quantity inputMode="numeric" value={input.quantity}
       onChange={event => update({ ...input, quantity: event.target.value })} disabled={busy || pending} required /></label>
     <p className="field-shared-empty">数量可填 1 至 {limit}。单价留待补录。</p>
