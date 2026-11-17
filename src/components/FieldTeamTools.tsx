@@ -1,80 +1,29 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowDown, ArrowUp, LifeBuoy, MapPin, Route, X } from 'lucide-react';
-import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import { loadFieldPresence, saveFieldPresence, type FieldPresenceScope, type FieldVenueMark } from '../lib/field-presence.ts';
+import { fieldRouteStopKey, type FieldRoutePlan, type FieldRouteStop } from '../lib/field-route.ts';
 import './field-team-tools.css';
 
 type Props = FieldPresenceScope & {
   client: SupabaseClient;
   maps: readonly EventMapRow[];
-  tasks: readonly CloudDemandTask[];
+  routePlan: FieldRoutePlan;
   mapId: string;
   onNavigate: (mapId: string, boothCode?: string) => void;
   onRescueDraft: (body: string) => void;
 };
 
-type Stop = { mapId: string; boothId: string; boothCode: string; visited: boolean };
-type AvailableStop = { stop: Stop; boothName?: string | null };
 const time = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
-const stopKey = (stop: Stop) => `${stop.mapId}/${stop.boothId}`;
 const mapName = (map: EventMapRow) => [map.hall?.venue?.name, map.hall?.name || map.name].filter(Boolean).join(' · ');
 
-function readRoute(storageKey: string): Stop[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
-    if (!Array.isArray(raw)) return [];
-    const seen = new Set<string>();
-    const route: Stop[] = [];
-    for (const item of raw.slice(0, 200)) {
-      if (!item || typeof item.mapId !== 'string' || typeof item.boothId !== 'string' || typeof item.boothCode !== 'string') continue;
-      if (seen.has(stopKey(item))) continue;
-      seen.add(stopKey(item));
-      route.push({ mapId: item.mapId, boothId: item.boothId, boothCode: item.boothCode, visited: item.visited === true });
-    }
-    return route;
-  } catch {
-    return [];
-  }
-}
-
-function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Props, 'maps' | 'tasks' | 'onNavigate'> & { storageKey: string; legacyKey?: string }) {
-  const [route, setRoute] = useState(() => {
-    try {
-      if (legacyKey && localStorage.getItem(storageKey) === null) {
-        const mapIds = new Set(maps.map(map => map.id));
-        return readRoute(legacyKey).filter(stop => mapIds.has(stop.mapId));
-      }
-    } catch { /* Local route preferences can be unavailable. */ }
-    return readRoute(storageKey);
-  });
+function RoutePlan({ plan, maps, onNavigate }: Pick<Props, 'maps' | 'onNavigate'> & { plan: FieldRoutePlan }) {
+  const { route, available, current, next, update, storageFailed } = plan;
   const [candidate, setCandidate] = useState('');
-  const [storageFailed, setStorageFailed] = useState(false);
-  const available = useMemo(() => {
-    const stops = new Map<string, AvailableStop>();
-    const mapIds = new Set(maps.map(map => map.id));
-    for (const row of tasks) {
-      if (!mapIds.has(row.eventMapId)) continue;
-      const stop = { mapId: row.eventMapId, boothId: row.eventBoothId, boothCode: row.boothCode, visited: false };
-      stops.set(stopKey(stop), { stop, boothName: row.boothName });
-    }
-    return stops;
-  }, [maps, tasks]);
-  const added = new Set(route.map(stopKey));
-  const remaining = [...available.values()].filter(({ stop }) => !added.has(stopKey(stop)));
-  const next = route.find(stop => !stop.visited && available.has(stopKey(stop)));
-  const nextStop = next && available.get(stopKey(next));
-
-  function update(nextRoute: Stop[]) {
-    setRoute(nextRoute);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(nextRoute));
-      setStorageFailed(false);
-    } catch {
-      setStorageFailed(true);
-    }
-  }
+  const added = new Set(route.map(fieldRouteStopKey));
+  const remaining = [...available.values()].filter(({ stop }) => !added.has(fieldRouteStopKey(stop)));
+  const currentStop = current && available.get(fieldRouteStopKey(current));
 
   function move(index: number, offset: -1 | 1) {
     const adjacent = index + offset;
@@ -84,14 +33,14 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
     update(copy);
   }
 
-  function navigate(stop: Stop) {
-    const current = available.get(stopKey(stop));
-    if (current) onNavigate(current.stop.mapId, current.stop.boothCode);
+  function navigate(stop: FieldRouteStop) {
+    const entry = available.get(fieldRouteStopKey(stop));
+    if (entry) onNavigate(entry.stop.mapId, entry.stop.boothCode);
   }
 
   return <section className="field-team-panel" aria-label="个人路线">
-    <div className="field-team-heading"><h2>个人路线</h2>{nextStop && <button className="secondary" onClick={() => navigate(nextStop.stop)}>
-      <span>下一站 · {nextStop.stop.boothCode}{nextStop.boothName && <span className="live-field-circle-name"> · {nextStop.boothName}</span>}</span>
+    <div className="field-team-heading"><h2>个人路线</h2>{currentStop && <button className="secondary" onClick={() => navigate(currentStop.stop)}>
+      <span>当前站 · {currentStop.stop.boothCode}{currentStop.boothName && <span className="live-field-circle-name"> · {currentStop.boothName}</span>}</span>
     </button>}</div>
     <form className="field-team-inline" onSubmit={event => {
       event.preventDefault();
@@ -104,27 +53,28 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
           const stops = remaining.filter(({ stop }) => stop.mapId === map.id)
             .sort((a, b) => a.stop.boothCode.localeCompare(b.stop.boothCode, 'ja', { numeric: true }));
           return stops.length > 0 && <optgroup key={map.id} label={mapName(map)}>{stops.map(({ stop, boothName }) =>
-            <option key={stopKey(stop)} value={stopKey(stop)}>{[stop.boothCode, boothName].filter(Boolean).join(' · ')}</option>)}</optgroup>;
+            <option key={fieldRouteStopKey(stop)} value={fieldRouteStopKey(stop)}>{[stop.boothCode, boothName].filter(Boolean).join(' · ')}</option>)}</optgroup>;
         })}
       </select></label>
       <button type="submit" className="secondary" disabled={!available.has(candidate) || added.has(candidate) || route.length >= 200}>追加</button>
     </form>
     {route.length ? <ol className="field-team-route">{route.map((stop, index) => {
-      const key = stopKey(stop);
+      const key = fieldRouteStopKey(stop);
       const map = maps.find(entry => entry.id === stop.mapId);
-      const current = available.get(key);
-      const code = current?.stop.boothCode ?? stop.boothCode;
+      const entry = available.get(key);
+      const code = entry?.stop.boothCode ?? stop.boothCode;
+      const stage = current && fieldRouteStopKey(current) === key ? '当前站' : next && fieldRouteStopKey(next) === key ? '下一站' : undefined;
       return <li key={key} className={stop.visited ? 'is-visited' : undefined}>
         <button className="field-team-stop" disabled={!available.has(key)} onClick={() => navigate(stop)}>
-          <strong>{code}{current?.boothName && <span className="live-field-circle-name"> · {current.boothName}</span>}</strong>
-          <small>{map ? mapName(map) : '地图暂不可用'}</small>
+          <strong>{code}{entry?.boothName && <span className="live-field-circle-name"> · {entry.boothName}</span>}</strong>
+          <small>{stage && `${stage} · `}{map ? mapName(map) : '地图暂不可用'}</small>
         </button>
         <label className="field-team-visited"><input type="checkbox" checked={stop.visited}
           onChange={event => update(route.map((value, position) => position === index ? { ...value, visited: event.target.checked } : value))} />到过</label>
         <div className="field-team-order">
           <button className="field-icon-button" aria-label={`上移 ${code}`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={16} /></button>
           <button className="field-icon-button" aria-label={`下移 ${code}`} disabled={index === route.length - 1} onClick={() => move(index, 1)}><ArrowDown size={16} /></button>
-          <button className="field-icon-button" aria-label={`移除 ${code}`} onClick={() => update(route.filter(value => stopKey(value) !== key))}><X size={16} /></button>
+          <button className="field-icon-button" aria-label={`移除 ${code}`} onClick={() => update(route.filter(value => fieldRouteStopKey(value) !== key))}><X size={16} /></button>
         </div>
       </li>;
     })}</ol> : <p className="field-team-muted">从摊位列表选择站点，再按现场安排调整顺序。</p>}
@@ -132,7 +82,7 @@ function RoutePlan({ storageKey, legacyKey, maps, tasks, onNavigate }: Pick<Prop
   </section>;
 }
 
-function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }: Omit<Props, 'tasks' | 'onNavigate' | 'onRescueDraft'>) {
+function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }: Omit<Props, 'routePlan' | 'onNavigate' | 'onRescueDraft'>) {
   const [marks, setMarks] = useState<FieldVenueMark[]>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -239,17 +189,15 @@ function TeamPresence({ client, teamId, eventId, userId, eventDay, maps, mapId }
   </section>;
 }
 
-export default function FieldTeamTools({ client, teamId, eventId, userId, maps, tasks, mapId, eventDay, onNavigate, onRescueDraft }: Props) {
+export default function FieldTeamTools({ client, teamId, eventId, userId, maps, routePlan, mapId, eventDay, onNavigate, onRescueDraft }: Props) {
   const [panel, setPanel] = useState<'route' | 'team' | null>(null);
-  const legacyKey = `stallrun-field-route:${teamId}:${eventId}:${userId}`;
-  const storageKey = eventDay ? `${legacyKey}:${eventDay}` : legacyKey;
   return <section className="field-team-tools" aria-label="现场协作工具" data-no-swipe>
     <div className="field-team-buttons">
       <button aria-expanded={panel === 'route'} onClick={() => setPanel(value => value === 'route' ? null : 'route')}><Route size={17} />路线</button>
       <button aria-expanded={panel === 'team'} onClick={() => setPanel(value => value === 'team' ? null : 'team')}><MapPin size={17} />展厅标记</button>
       <button onClick={() => onRescueDraft('需要现场支援：')}><LifeBuoy size={17} />呼叫救援</button>
     </div>
-    {panel === 'route' && <RoutePlan key={storageKey} storageKey={storageKey} legacyKey={eventDay ? legacyKey : undefined} maps={maps} tasks={tasks} onNavigate={onNavigate} />}
-    {panel === 'team' && <TeamPresence key={storageKey} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={eventDay} maps={maps} mapId={mapId} />}
+    {panel === 'route' && <RoutePlan key={routePlan.key} plan={routePlan} maps={maps} onNavigate={onNavigate} />}
+    {panel === 'team' && <TeamPresence key={routePlan.key} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={eventDay} maps={maps} mapId={mapId} />}
   </section>;
 }

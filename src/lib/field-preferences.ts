@@ -1,4 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { defaultFieldMapPreferences, parseFieldMapPreferences, type FieldMapPreferences } from './field-map-preferences.ts';
 
 export const FIELD_TAB_LABELS = { map: '地图', tasks: '待办', differences: '对照', chat: '聊天' } as const;
 export type FieldTab = keyof typeof FIELD_TAB_LABELS;
@@ -63,6 +64,7 @@ export type FieldPreferencesValue = {
   purchaseSyncSeconds: typeof FIELD_PURCHASE_SYNC_SECONDS[number];
   normal: FieldTaskPreferences;
   deferred: FieldTaskPreferences;
+  map: FieldMapPreferences;
   deferral: {
     enabled: boolean;
     trigger: { tab: FieldTab; gesture: 'double' | 'hold' };
@@ -105,6 +107,7 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     purchaseSyncSeconds: 30,
     normal: defaultTaskPreferences(),
     deferred: defaultTaskPreferences(),
+    map: defaultFieldMapPreferences(),
     deferral: {
       enabled: true,
       trigger: { tab: 'tasks', gesture: 'hold' },
@@ -218,6 +221,7 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
     purchaseSyncSeconds: choice(entry.purchaseSyncSeconds, FIELD_PURCHASE_SYNC_SECONDS, defaults.purchaseSyncSeconds),
     normal: readTaskPreferences(entry.normal, defaults.normal, version),
     deferred: readTaskPreferences(entry.deferred, defaults.deferred, version),
+    map: parseFieldMapPreferences(entry.map),
     deferral: {
       enabled: boolean(deferral.enabled, defaultDeferral.enabled),
       trigger: {

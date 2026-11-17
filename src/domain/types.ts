@@ -1,3 +1,5 @@
+import type { MapZoomRule } from './map-zoom-rule.ts';
+
 /** All actors in this package are simulation inputs. A server must resolve them from trusted membership. */
 export type Role = 'leader' | 'runner';
 export interface Actor { readonly id: string; readonly eventId: string; readonly role: Role }
@@ -23,6 +25,7 @@ export interface BoothUnit {
 export interface MapTemplateDraft {
   readonly id: string; readonly name: string; readonly hallId: string; readonly revision: number;
   readonly numbering: NumberingRule; readonly cells: readonly BoothCell[];
+  readonly zoomRule?: MapZoomRule;
 }
 export interface PublishedMapTemplate extends MapTemplateDraft {
   readonly kind: 'published'; readonly versionId: string; readonly publishedAt: string;
@@ -32,6 +35,7 @@ export interface EventMapSnapshot {
   readonly id: string; readonly eventId: string; readonly hallId: string;
   readonly templateId: string; readonly templateVersionId: string; readonly name: string;
   readonly createdAt: string; readonly numbering: NumberingRule; readonly units: readonly BoothUnit[];
+  readonly zoomRule?: MapZoomRule;
 }
 /** Exact parsed input values for one immutable row in the local v1 import format. */
 export interface DemoImportSourceRow {

@@ -112,7 +112,7 @@ test('a duplicate private upload can resume the same map replacement request', a
   assert.deepEqual(requests, [`/storage/v1/object/stallrun-event-maps/${path}`, '/rest/v1/rpc/replace_event_map']);
 });
 
-function appliedFieldClient(background: unknown) {
+function appliedFieldClient(background: unknown, zoomRule?: unknown) {
   const imageRequests: string[] = [];
   const units = generateBoothUnits(file.cells, file.numbering);
   const client = clientWith(async (input, init) => {
@@ -126,13 +126,26 @@ function appliedFieldClient(background: unknown) {
       return reply(units.map(unit => ({ id: unit.id, code: unit.code, geometry: unit.hitArea })), units.length);
     }
     assert.equal(url.pathname, '/rest/v1/event_maps');
-    if (url.searchParams.get('select') === 'template_version_id') return Response.json([{ template_version_id: 'version' }]);
+    const select = url.searchParams.get('select');
+    if (select === 'template_version_id') return Response.json([{ template_version_id: 'version' }]);
+    assert.ok(select?.includes('zoom_rule:template_snapshot->zoomRule'));
     return Response.json([{ id: scope.mapId, hall_id: 'hall', name: file.name, event_day: '2026-11-12', created_at: '2026-11-06T01:00:00+00:00',
       template_version_id: 'version', template: { template_id: 'template' }, event: { name: '活动' }, hall: { name: '东厅', venue: null },
-      schema_version: 1, rules: file.numbering, units, background }]);
+      schema_version: 1, rules: file.numbering, units, background, zoom_rule: zoomRule }]);
   });
   return { client, imageRequests };
 }
+
+test('the field map reads its saved zoom even without a background and tolerates legacy snapshots', async () => {
+  const rule = { mode: 'percent', percent: 175 };
+  for (const [zoomRule, expected] of [[rule, rule], [undefined, undefined], [null, undefined], [{ mode: 'height', percent: 401 }, undefined]]) {
+    const { client, imageRequests } = appliedFieldClient({}, zoomRule);
+    const result = await loadEventFieldMap(client, scope, new AbortController().signal);
+    assert.deepEqual(result.map.zoomRule, expected);
+    assert.equal(result.background, undefined);
+    assert.deepEqual(imageRequests, []);
+  }
+});
 
 test('an applied map reads the exact pinned private image without exposing storage metadata to the canvas', async () => {
   for (const context of ['template', scope.eventId]) {

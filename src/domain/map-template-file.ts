@@ -1,5 +1,6 @@
 import { generateBoothUnits } from './booths.ts';
 import { assertDomain, DomainError } from './common.ts';
+import { validMapZoomRule } from './map-zoom-rule.ts';
 import type { MapTemplateDraft } from './types.ts';
 
 export const MAP_TEMPLATE_FILE_FORMAT = 'stallrun.map-template.v1';
@@ -9,7 +10,7 @@ export type MapTemplateBackground = {
 export type MapTemplateGroup = {
   readonly id: string; readonly name: string; readonly cellIds: readonly string[];
 };
-export type MapTemplateFile = Pick<MapTemplateDraft, 'name' | 'numbering' | 'cells'> & {
+export type MapTemplateFile = Pick<MapTemplateDraft, 'name' | 'numbering' | 'cells' | 'zoomRule'> & {
   readonly format: typeof MAP_TEMPLATE_FILE_FORMAT;
   readonly background?: MapTemplateBackground;
   readonly groups?: readonly MapTemplateGroup[];
@@ -35,9 +36,10 @@ export function validMapImageSize(width: unknown, height: unknown): boolean {
 }
 
 export function validateMapTemplateFile(value: unknown): asserts value is MapTemplateFile {
-  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background', 'groups'], '地图模板');
+  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background', 'groups', 'zoomRule'], '地图模板');
   assertDomain(document.format === MAP_TEMPLATE_FILE_FORMAT, INVALID_FILE, '请选择 StallRun 的地图模板 JSON 文件。');
   validateText(document.name, 200, '模板名称');
+  assertDomain(document.zoomRule === undefined || validMapZoomRule(document.zoomRule), INVALID_FILE, '默认放大规则无效。');
 
   if (document.background !== undefined) {
     const background = readObject(document.background, ['name', 'width', 'height', 'opacity'], '底图信息');
@@ -101,7 +103,7 @@ export function parseMapTemplateFile(text: string): MapTemplateFile {
 
 export function serializeMapTemplateFile(value: MapTemplateFile): string {
   validateMapTemplateFile(value);
-  const { name, numbering, cells, background, groups } = value;
+  const { name, numbering, cells, background, groups, zoomRule } = value;
   const portable = {
     format: MAP_TEMPLATE_FILE_FORMAT,
     name,
@@ -111,6 +113,7 @@ export function serializeMapTemplateFile(value: MapTemplateFile): string {
     })),
     background: background && { name: background.name, width: background.width, height: background.height, opacity: background.opacity },
     groups: groups?.map(({ id, name, cellIds }) => ({ id, name, cellIds: [...cellIds] })),
+    zoomRule: zoomRule && { mode: zoomRule.mode, percent: zoomRule.percent },
   };
   return JSON.stringify(portable, null, 2) + '\n';
 }

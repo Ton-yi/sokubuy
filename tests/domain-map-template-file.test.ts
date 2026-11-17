@@ -31,6 +31,19 @@ test('an empty portable template is valid and carries its numbering rule', () =>
   assert.deepEqual(parseMapTemplateFile(serializeMapTemplateFile(empty)), empty);
 });
 
+test('default zoom is optional in legacy templates and portable across saved revisions', () => {
+  assert.equal(parseMapTemplateFile(serializeMapTemplateFile(template)).zoomRule, undefined);
+  for (const mode of ['width', 'height', 'percent'] as const) {
+    const customized: MapTemplateFile = { ...template, zoomRule: { mode, percent: 175 } };
+    assert.deepEqual(parseMapTemplateFile(serializeMapTemplateFile(customized)), customized);
+  }
+  for (const zoomRule of [null, { mode: 'width' }, { mode: 'bad', percent: 100 },
+    { mode: 'height', percent: '175' }, { mode: 'height', percent: 101.5 }, { mode: 'percent', percent: 401 },
+    { mode: 'percent', percent: 100, extra: true }]) {
+    assert.throws(() => parseMapTemplateFile(JSON.stringify({ ...template, zoomRule })), /默认放大规则/u);
+  }
+});
+
 test('optional groups round-trip stable cell membership without changing booth units', () => {
   const grouped: MapTemplateFile = { ...template, groups: [{ id: 'row-east', name: '东侧一列', cellIds: ['second', 'first'] }] };
   const text = serializeMapTemplateFile(grouped);

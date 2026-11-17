@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { validMapImageSize, type MapTemplateBackground } from '../domain/map-template-file.ts';
+import { validMapZoomRule } from '../domain/map-zoom-rule.ts';
 import type { BoothHitArea, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { TemplateImage } from './map-template-package.ts';
@@ -159,6 +160,7 @@ type MapDetailRow = {
   template: { template_id: string } | null;
   schema_version: number;
   rules: NumberingRule;
+  zoom_rule?: unknown;
   units: BoothUnit[];
   background: Background | Record<string, never>;
 };
@@ -174,7 +176,7 @@ export async function loadEventMapVersionId(client: SupabaseClient, { teamId, ev
 
 async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal) {
   const result = await client.from('event_maps')
-    .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
+    .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,zoom_rule:template_snapshot->zoomRule,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
     .overrideTypes<MapDetailRow, { merge: false }>();
   if (result.error?.code === '42501') throw new FieldMapUnavailableError();
@@ -206,6 +208,7 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   const map: EventMapSnapshot = {
     id: row.id, eventId, hallId: row.hall_id, name: row.name, createdAt: new Date(row.created_at).toISOString(),
     templateId: row.template.template_id, templateVersionId: row.template_version_id, numbering: row.rules,
+    ...(validMapZoomRule(row.zoom_rule) ? { zoomRule: row.zoom_rule } : {}),
     units: expected.map(unit => {
       const booth = booths.get(unit.code)!;
       return { ...unit, id: booth.id, hitArea: booth.geometry };

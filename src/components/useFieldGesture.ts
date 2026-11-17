@@ -43,7 +43,7 @@ function clearHold(press: Press) {
   press.holdTimer = undefined;
 }
 
-function suppressReleaseClick(target: HTMLElement, pointerId: number, pointerType: string, phase: 'drag' | 'hold' | 'released') {
+export function suppressReleaseClick(target: HTMLElement, pointerId: number, pointerType: string, phase: 'drag' | 'hold' | 'released') {
   const document = target.ownerDocument;
   const controller = new AbortController();
   const options = { capture: true, signal: controller.signal };

@@ -46,7 +46,7 @@ type Props = {
   membersScopeLabel?: string;
   zoom?: {
     percent: number; onIn: () => void; onOut: () => void; onFit: () => void;
-    rule: MapEditorZoomRule; onRuleChange: (rule: MapEditorZoomRule) => void;
+    rule: MapEditorZoomRule; onRuleChange?: (rule: MapEditorZoomRule) => void;
   };
   onViewportResize?: (size: MapEditorSize) => void;
   tools?: { items: readonly WorkspaceTool[] };
@@ -425,10 +425,10 @@ export default function MapWorkspaceShell({
         <button type="button" className="map-ws-icon" aria-label="缩小地图" title="缩小地图" onClick={zoom.onOut}><Minus size={18} /></button>
         <button type="button" className="map-ws-fit" aria-label={`当前 ${Math.round(zoom.percent)}%，恢复默认缩放`} title="恢复默认缩放" onClick={zoom.onFit}>{Math.round(zoom.percent)}%</button>
         <button type="button" className="map-ws-icon" aria-label="放大地图" title="放大地图" onClick={zoom.onIn}><Plus size={18} /></button>
-        <button type="button" className="map-ws-icon" aria-label="默认放大规则" title="默认放大规则" {...popupAttrs('zoom')}
+        <button type="button" className="map-ws-icon" aria-label="默认放大规则" title="默认放大规则" disabled={!zoom.onRuleChange} {...popupAttrs('zoom')}
           onClick={event => togglePopup('zoom', event)}><ChevronDown size={16} /></button>
-        {popup === 'zoom' && <div id={`${popupId}-zoom`} className="map-ws-popover map-ws-zoom-popover">
-          <ZoomRuleChoices value={zoom.rule} onChange={zoom.onRuleChange} />
+        {popup === 'zoom' && zoom.onRuleChange && <div id={`${popupId}-zoom`} className="map-ws-popover map-ws-zoom-popover">
+          <ZoomRuleChoices key={currentTemplateId} value={zoom.rule} onChange={zoom.onRuleChange} />
         </div>}
       </div>}
       <div className="map-ws-surface map-ws-help">

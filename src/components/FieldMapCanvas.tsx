@@ -1,6 +1,7 @@
 import { memo, useState, type MouseEvent } from 'react';
 import { boothHitPolygon, boothLabelPoint, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 
 export interface FieldMapBackground { url?: string; width: number; height: number; opacity: number }
 
@@ -14,12 +15,15 @@ interface Props {
   requestLabel?: (code: string) => string;
   joinedBooths?: ReadonlyMap<string, FieldJoinedBooth>;
   open: (code: string, opener: SVGElement) => void;
+  managed?: boolean;
+  highlight?: (code: string) => string | undefined;
+  backgroundOpacity?: number;
 }
 
-export default memo(function FieldMapCanvas({ map, zoom, published, background, tone, requestCount, requestLabel, joinedBooths, open }: Props) {
+export default memo(function FieldMapCanvas({ map, zoom, published, background, tone, requestCount, requestLabel, joinedBooths, open,
+  managed = false, highlight, backgroundOpacity }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
-  const width = 1000;
-  const height = background ? width * background.height / background.width : width;
+  const { width, height } = fieldMapCanvasSize(background);
   const imageUrl = background?.url;
   const joinedByHalf = new Map<string, FieldJoinedBooth>();
   for (const joined of joinedBooths?.values() ?? []) {
@@ -27,6 +31,7 @@ export default memo(function FieldMapCanvas({ map, zoom, published, background, 
   }
 
   function clickBooth(event: MouseEvent<SVGGElement>, code: string) {
+    if (managed && event.detail > 0) return;
     const transform = published && event.detail > 0 ? event.currentTarget.ownerSVGElement?.getScreenCTM() : null;
     if (!transform) { open(code, event.currentTarget); return; }
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
@@ -35,22 +40,23 @@ export default memo(function FieldMapCanvas({ map, zoom, published, background, 
     if (hit) open(joinedByHalf.get(hit.id)?.code ?? hit.code, event.currentTarget);
   }
 
-  function shape(unit: BoothUnit) {
+  function shape(unit: BoothUnit, fill: string | undefined) {
     const area = unit.hitArea;
     const polygon = boothHitPolygon(area);
-    return polygon ? <polygon key={unit.id} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
-      : <rect key={unit.id} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
-        rx={published ? undefined : 12} vectorEffect={published ? 'non-scaling-stroke' : undefined} />;
+    const appearance = { style: managed ? { fill: fill ?? 'transparent' } : undefined, 'data-field-shape': true };
+    return polygon ? <polygon key={unit.id} {...appearance} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
+      : <rect key={unit.id} {...appearance} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height}
+        rx={published ? undefined : 12} vectorEffect={published || managed ? 'non-scaling-stroke' : undefined} />;
   }
 
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
-    <svg className={`field-map${published ? ' field-map-published' : ''}`} viewBox={`0 0 ${width} ${height}`}
-      style={{ width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label="点击摊位查看需求">
+    <svg className={`field-map${published ? ' field-map-published' : ''}${managed ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
+      style={managed ? undefined : { width: `${zoom * 100}%`, aspectRatio: `${width} / ${height}` }} aria-label="点击摊位查看需求">
       {published ? <>
         <rect width={width} height={height} className="field-published-canvas" />
         {imageUrl && failedUrl !== imageUrl && <image href={imageUrl} width={width} height={height} preserveAspectRatio="none"
-          opacity={background?.opacity} onError={() => setFailedUrl(imageUrl)} />}
+          opacity={(background?.opacity ?? 1) * (backgroundOpacity ?? 1)} onError={() => setFailedUrl(imageUrl)} />}
       </> : <>
         <rect className="field-hall" x="35" y="55" width="930" height="880" rx="24" />
         <text className="field-map-caption" x="80" y="130">东展厅 / EAST HALL</text>
@@ -63,14 +69,15 @@ export default memo(function FieldMapCanvas({ map, zoom, published, background, 
         const area = joined?.area ?? unit.hitArea;
         const label = joined ? { x: area.x + area.width / 2, y: area.y + area.height / 2 } : boothLabelPoint(unit.hitArea);
         const fontSize = published ? Math.min(31, area.width * width / (code.length + 1), area.height * height * .38) : undefined;
+        const fill = highlight?.(code);
         return <g key={unit.id} data-field-booth={code} className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
           aria-label={`${code}${joined ? '，合摊' : ''}，${requestLabel?.(code) ?? `${requestCount(code)} 项需求`}`} onClick={event => clickBooth(event, code)}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } }}>
           {joined ? <>
-            {joined.halves.map(shape)}
+            {joined.halves.map(half => shape(half, fill))}
             <rect className="field-booth-joined-outline" x={area.x * width} y={area.y * height} width={area.width * width}
               height={area.height * height} vectorEffect="non-scaling-stroke" />
-          </> : shape(unit)}
+          </> : shape(unit, fill)}
           <text x={label.x * width} y={label.y * height} style={{ fontSize }} textAnchor="middle" dominantBaseline="central">{code}</text>
         </g>;
       })}

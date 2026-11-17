@@ -24,3 +24,36 @@
 .field-wheel-options[aria-disabled="true"] { overflow: hidden; opacity: .6; }
 .field-wheel-option { display: grid; place-items: center; height: 36px; padding: 0 5px; scroll-snap-align: center; cursor: pointer; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .field-wheel-option[aria-selected="true"] { background: #e4eddd; color: #315c44; font-weight: 650; }
+.field-map-preference-highlights { margin: 0; padding: 0; list-style: none; }
+.field-map-preference-highlights > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) 36px 36px; align-items: start;
+  border-bottom: 1px solid var(--field-line, #dfe7df);
+}
+.field-map-preference-highlights > li:last-child { border: 0; }
+.field-map-preference-highlights > li > button { width: 36px; min-width: 36px; }
+.field-map-preference-rule { min-width: 0; }
+.field-map-preference-rule > summary {
+  display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer;
+  font-size: 12px; font-weight: 550; list-style: none;
+}
+.field-map-preference-rule > summary::-webkit-details-marker { display: none; }
+.field-map-preference-rule > summary::before {
+  content: ''; width: 5px; height: 5px; flex: none; border-right: 1px solid; border-bottom: 1px solid;
+  transform: rotate(-45deg); margin-inline: 1px 3px;
+}
+.field-map-preference-rule[open] > summary::before { transform: rotate(45deg); }
+.field-map-preference-rule > summary small { margin-left: auto; padding-inline: 2px; color: var(--field-muted, #6a7a70); font-variant-numeric: tabular-nums; }
+.field-map-preference-swatch { display: grid; width: 15px; height: 15px; flex: none; border: 1px solid #a5afa6; border-radius: 4px; overflow: hidden; background: #fff; }
+.field-map-preference-rule-controls { display: grid; gap: 5px; padding: 0 2px 6px; }
+.field-map-preference-colors {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(27px, 1fr)); min-width: 0;
+  margin: 0; padding: 0; border: 0;
+}
+.field-map-preference-colors > legend, .field-map-preference-opacity { font-size: 12px; }
+.field-map-preference-colors > label { display: grid; place-items: center; position: relative; min-height: 38px; cursor: pointer; }
+.field-map-preference-colors input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0; opacity: 0; }
+.field-map-preference-colors i { width: 21px; height: 21px; border-radius: 50%; }
+.field-map-preference-colors :is(input:checked, input:focus-visible) + i { outline: 2px solid var(--field-ink, #243e35); outline-offset: 2px; }
+.field-map-preference-opacity { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
+.field-map-preference-opacity > span:last-of-type { font-variant-numeric: tabular-nums; }
+.field-map-preference-opacity > input[type="range"] { grid-column: 1 / -1; width: 100%; min-height: 38px; margin: 0; padding: 0; accent-color: #315c44; }

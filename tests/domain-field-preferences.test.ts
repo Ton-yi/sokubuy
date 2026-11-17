@@ -1,6 +1,50 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultFieldPreferences, parseFieldPreferences } from '../src/lib/field-preferences.ts';
+import { FIELD_MAP_COLORS, resolveFieldMapHighlight, type FieldMapHighlightRule } from '../src/lib/field-map-preferences.ts';
+
+test('older profiles receive the default map gestures and highlight order', () => {
+  const { map } = parseFieldPreferences({ rotate: false }, 1);
+  assert.deepEqual(map.gestures, { double: 'focus-todo', hold: 'catalog-images' });
+  assert.deepEqual(map.highlights.map(entry => entry.rule), [
+    'teammate', 'focused', 'route-current', 'previous', 'route-next', 'deferred', 'normal', 'high', 'low', 'completed', 'incomplete',
+  ]);
+  assert.equal(Object.keys(FIELD_MAP_COLORS).length, 12);
+  assert.equal(map.backgroundOpacity, 100);
+});
+
+test('map gestures, color, opacity and highlight precedence survive reload with invalid entries repaired', () => {
+  const value = parseFieldPreferences({ map: {
+    gestures: { single: 'mark', double: 'mark-chat', hold: 'focus-comparison' },
+    highlights: [
+      { rule: 'completed', color: 'blue', opacity: 0 },
+      { rule: 'focused', color: 'rose', opacity: 32.4 },
+      { rule: 'focused', color: 'red', opacity: 100 },
+      { rule: 'unknown', color: 'green', opacity: 999 },
+      { rule: 'teammate', color: 'constructor', opacity: -20 },
+    ],
+    backgroundOpacity: 52,
+  } });
+  assert.deepEqual(value.map.gestures, { double: 'mark-chat', hold: 'focus-comparison' });
+  assert.deepEqual(value.map.highlights.slice(0, 3), [
+    { rule: 'completed', color: 'blue', opacity: 0 },
+    { rule: 'focused', color: 'rose', opacity: 32 },
+    { rule: 'teammate', color: 'rose', opacity: 0 },
+  ]);
+  assert.equal(value.map.highlights.length, 11);
+  assert.equal(value.map.backgroundOpacity, 52);
+  assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))), value);
+
+  const matching = new Set<FieldMapHighlightRule>(['completed', 'focused', 'teammate']);
+  assert.deepEqual(resolveFieldMapHighlight(value.map, matching), { color: FIELD_MAP_COLORS.rose.hex, opacity: .32 });
+  assert.equal(resolveFieldMapHighlight(value.map, new Set(['completed'])), undefined);
+
+  const reordered = parseFieldPreferences({ map: { highlights: [
+    { rule: 'completed', color: 'blue', opacity: 75 },
+    { rule: 'focused', color: 'rose', opacity: 100 },
+  ] } });
+  assert.deepEqual(resolveFieldMapHighlight(reordered.map, matching), { color: FIELD_MAP_COLORS.blue.hex, opacity: .75 });
+});
 
 test('task multi-select gestures survive reloading saved preferences', () => {
   const value = parseFieldPreferences({

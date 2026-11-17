@@ -6,15 +6,15 @@ type Drag = {
   id: number;
   start: Point;
   samples: Point[];
-  moving: boolean;
+  moving?: 'down' | 'up';
 };
 
 const releaseMs = 170;
-const controls = 'input, textarea, select, a, [contenteditable], [data-no-swipe]';
+const controls = 'input, textarea, select, a, [contenteditable], [role=listbox], [data-no-swipe]';
 
-export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean) {
-  const latest = useRef({ close, dragBody, disabled });
-  latest.current = { close, dragBody, disabled };
+export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean, expand?: () => void) {
+  const latest = useRef({ close, dragBody, disabled, expand });
+  latest.current = { close, dragBody, disabled, expand };
 
   useEffect(() => {
     const element = panel.current;
@@ -28,7 +28,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (drag || releaseTimer || latest.current.disabled || !(target instanceof Element) || target.closest(controls)) return;
       if (!target.closest('.field-sheet-grip') && (!latest.current.dragBody || sheet.scrollTop > 1)) return;
       suppressClickUntil = 0;
-      drag = { id, start: point, samples: [point], moving: false };
+      drag = { id, start: point, samples: [point] };
     }
 
     function move(event: Event, id: number, point: Point) {
@@ -37,16 +37,17 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const dx = point.x - drag.start.x;
       const dy = point.y - drag.start.y;
       if (!drag.moving) {
-        if (dy < -7 || (Math.abs(dx) > 10 && Math.abs(dx) > dy)) { drag = undefined; return; }
-        if (dy < 7 || dy < Math.abs(dx) * 1.2) return;
-        drag.moving = true;
+        if ((dy < -7 && !latest.current.expand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { drag = undefined; return; }
+        if (Math.abs(dy) < 7 || Math.abs(dy) < Math.abs(dx) * 1.2) return;
+        drag.moving = dy > 0 ? 'down' : 'up';
         sheet.dataset.sheetMotion = 'dragging';
         if (event instanceof PointerEvent) sheet.setPointerCapture(event.pointerId);
       }
       // Let the sheet keep native scrolling until a downward pull is recognized.
       event.preventDefault();
       drag.samples = [...drag.samples.filter(sample => point.at - sample.at <= 100), point];
-      sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, dy)}px`);
+      if (drag.moving === 'up') sheet.style.setProperty('--field-sheet-expansion', `${Math.max(0, -dy)}px`);
+      else sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, dy)}px`);
     }
 
     function settle(at: number, dismiss: boolean) {
@@ -62,6 +63,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         if (dismiss && !latest.current.disabled) latest.current.close();
         sheet.dataset.sheetMotion = 'rest';
         sheet.style.removeProperty('--field-sheet-offset');
+        sheet.style.removeProperty('--field-sheet-expansion');
       }, releaseMs);
     }
 
@@ -73,11 +75,20 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const distance = point.y - ended.start.y;
       const recent = ended.samples.find(sample => point.at - sample.at <= 100);
       const velocity = recent ? (point.y - recent.y) / Math.max(16, point.at - recent.at) : 0;
+      if (ended.moving === 'up') {
+        if (!latest.current.disabled && (distance < -42 || (distance < -18 && velocity < -.45))) latest.current.expand?.();
+        sheet.style.removeProperty('--field-sheet-expansion');
+        settle(point.at, false);
+        return;
+      }
       settle(point.at, !latest.current.disabled && shouldDismissFieldSheet(distance, velocity, sheet.offsetHeight));
     }
 
     function cancel(at = performance.now()) {
-      if (drag?.moving) settle(at, false);
+      if (drag?.moving) {
+        sheet.style.removeProperty('--field-sheet-expansion');
+        settle(at, false);
+      }
       drag = undefined;
     }
 

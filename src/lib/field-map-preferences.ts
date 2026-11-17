@@ -1,0 +1,125 @@
+export const FIELD_MAP_MARK_ACTIONS = ['mark-menu', 'mark', 'mark-chat'] as const;
+export const FIELD_MAP_BOOTH_ACTIONS = [
+  ...FIELD_MAP_MARK_ACTIONS, 'focus-todo', 'focus-comparison', 'catalog-images', 'booth-photo',
+] as const;
+export type FieldMapBoothAction = typeof FIELD_MAP_BOOTH_ACTIONS[number];
+
+export const FIELD_MAP_ACTION_LABELS: Record<FieldMapBoothAction, string> = {
+  'mark-menu': '打开标记菜单',
+  mark: '直接标记该摊位',
+  'mark-chat': '标记该摊位并跳转聊天',
+  'focus-todo': '在待办面板聚焦该摊位',
+  'focus-comparison': '在对照面板聚焦该摊位',
+  'catalog-images': '查看品书图',
+  'booth-photo': '查看摊位图',
+};
+
+export const FIELD_MAP_COLORS = {
+  rose: { label: '玫红', hex: '#d85987' },
+  red: { label: '红色', hex: '#dd564d' },
+  orange: { label: '橙色', hex: '#ec8b39' },
+  amber: { label: '金黄', hex: '#efb63c' },
+  yellow: { label: '柠檬黄', hex: '#e9cf52' },
+  lime: { label: '黄绿', hex: '#aac64f' },
+  green: { label: '绿色', hex: '#58b578' },
+  teal: { label: '青绿', hex: '#3eac9e' },
+  cyan: { label: '天蓝', hex: '#54b9dc' },
+  blue: { label: '蓝色', hex: '#5683dc' },
+  purple: { label: '紫色', hex: '#946ce0' },
+  gray: { label: '灰色', hex: '#84909c' },
+} as const;
+export type FieldMapColor = keyof typeof FIELD_MAP_COLORS;
+
+export const FIELD_MAP_HIGHLIGHT_LABELS = {
+  teammate: '被同伴提及或标记',
+  focused: '当前聚焦的摊位',
+  'route-current': '路线中进行的摊位',
+  previous: '上一个标记任务的摊位',
+  'route-next': '路线中的下一个摊位',
+  deferred: '滞后任务',
+  normal: '普通任务',
+  high: '优先任务',
+  low: '低优先任务',
+  completed: '已完成',
+  incomplete: '未完成',
+} as const;
+export type FieldMapHighlightRule = keyof typeof FIELD_MAP_HIGHLIGHT_LABELS;
+
+export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
+export type FieldMapPreferences = {
+  gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
+  highlights: FieldMapHighlightSetting[];
+  backgroundOpacity: number;
+};
+
+const defaultHighlights: readonly FieldMapHighlightSetting[] = [
+  { rule: 'teammate', color: 'rose', opacity: 62 },
+  { rule: 'focused', color: 'blue', opacity: 62 },
+  { rule: 'route-current', color: 'teal', opacity: 62 },
+  { rule: 'previous', color: 'purple', opacity: 42 },
+  { rule: 'route-next', color: 'cyan', opacity: 55 },
+  { rule: 'deferred', color: 'purple', opacity: 48 },
+  { rule: 'normal', color: 'yellow', opacity: 32 },
+  { rule: 'high', color: 'orange', opacity: 60 },
+  { rule: 'low', color: 'gray', opacity: 30 },
+  { rule: 'completed', color: 'green', opacity: 40 },
+  { rule: 'incomplete', color: 'amber', opacity: 42 },
+];
+
+export function defaultFieldMapPreferences(): FieldMapPreferences {
+  return {
+    gestures: { double: 'focus-todo', hold: 'catalog-images' },
+    highlights: defaultHighlights.map(highlight => ({ ...highlight })),
+    backgroundOpacity: 100,
+  };
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function readOpacity(value: unknown, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : fallback;
+}
+
+function readAction(value: unknown, fallback: FieldMapBoothAction): FieldMapBoothAction {
+  return FIELD_MAP_BOOTH_ACTIONS.find(action => action === value) ?? fallback;
+}
+
+function isColor(value: unknown): value is FieldMapColor {
+  return typeof value === 'string' && Object.hasOwn(FIELD_MAP_COLORS, value);
+}
+
+export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
+  const settings = record(value);
+  const gestures = record(settings.gestures);
+  const defaults = defaultFieldMapPreferences();
+  const highlights: FieldMapHighlightSetting[] = [];
+  const remaining = new Map<unknown, FieldMapHighlightSetting>(defaults.highlights.map(highlight => [highlight.rule, highlight]));
+  if (Array.isArray(settings.highlights)) {
+    for (const entry of settings.highlights) {
+      const saved = record(entry);
+      const fallback = remaining.get(saved.rule);
+      if (!fallback) continue;
+      remaining.delete(saved.rule);
+      highlights.push({
+        rule: fallback.rule,
+        color: isColor(saved.color) ? saved.color : fallback.color,
+        opacity: readOpacity(saved.opacity, fallback.opacity),
+      });
+    }
+  }
+  return {
+    gestures: {
+      double: readAction(gestures.double, defaults.gestures.double),
+      hold: readAction(gestures.hold, defaults.gestures.hold),
+    },
+    highlights: [...highlights, ...remaining.values()],
+    backgroundOpacity: readOpacity(settings.backgroundOpacity, defaults.backgroundOpacity),
+  };
+}
+
+export function resolveFieldMapHighlight(settings: FieldMapPreferences, activeRules: ReadonlySet<FieldMapHighlightRule>) {
+  const highlight = settings.highlights.find(entry => entry.opacity > 0 && activeRules.has(entry.rule));
+  return highlight && { color: FIELD_MAP_COLORS[highlight.color].hex, opacity: highlight.opacity / 100 };
+}

@@ -410,10 +410,27 @@ try {
   await db.exec(chatAvatars);
   await verify('verify-field-chat-avatars.sql');
 
+  stage = 'map default zoom';
+  const mapDefaultZoom = await read('database/map-default-zoom.sql');
+  const mapDefaultZoomMigrations = names.filter(name => name.endsWith('_stallrun_map_default_zoom.sql'));
+  assert.equal(mapDefaultZoomMigrations.length, 1, 'Expected one map default zoom migration.');
+  assert.equal(await read('supabase/migrations/' + mapDefaultZoomMigrations[0]), mapDefaultZoom);
+  await db.exec(mapDefaultZoom);
+  await verify('verify-map-default-zoom.sql');
+
+  stage = 'shared field booth marks';
+  const fieldBoothMarks = await read('database/field-booth-marks.sql');
+  const fieldBoothMarkMigrations = names.filter(name => name.endsWith('_stallrun_field_booth_marks.sql'));
+  assert.equal(fieldBoothMarkMigrations.length, 1, 'Expected one shared booth marks migration.');
+  assert.equal(await read('supabase/migrations/' + fieldBoothMarkMigrations[0]), fieldBoothMarks);
+  await db.exec(fieldBoothMarks);
+  await verify('verify-field-booth-marks.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
-    'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions']) {
+    'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',
+    'private.field_booth_marks']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

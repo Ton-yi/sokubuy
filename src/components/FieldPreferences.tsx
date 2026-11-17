@@ -23,6 +23,16 @@ import {
   type FieldTaskPreferences,
   type FieldTimeStep,
 } from '../lib/field-preferences.ts';
+import {
+  FIELD_MAP_ACTION_LABELS,
+  FIELD_MAP_BOOTH_ACTIONS,
+  FIELD_MAP_COLORS,
+  FIELD_MAP_HIGHLIGHT_LABELS,
+  FIELD_MAP_MARK_ACTIONS,
+  type FieldMapColor,
+  type FieldMapHighlightSetting,
+  type FieldMapPreferences,
+} from '../lib/field-map-preferences.ts';
 import './field-preferences.css';
 
 const gestureNames = { single: '单击', double: '双击', hold: '长按' } as const;
@@ -32,6 +42,8 @@ const imageActionLabels = { ...FIELD_ACTION_LABELS, view: '查看缩略图', swi
 const thumbnailLabels = { map: '地图定位', booth: '摊位图', catalog: '品书图' } as const;
 const controlLabels = { both: '同时显示', checkbox: '只显示勾选框', image: '只显示缩略图', none: '均不显示' } as const;
 const purchaseChoices = { label: '勾选操作', choices: FIELD_PURCHASE_CHECKBOX_ACTIONS } as const;
+const markChoices = { label: '标记', choices: FIELD_MAP_MARK_ACTIONS } as const;
+const mapColors = Object.keys(FIELD_MAP_COLORS) as FieldMapColor[];
 const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
 const purchaseSyncLabels = { 15: '15 秒', 30: '30 秒', 60: '1 分钟', 120: '2 分钟', 300: '5 分钟' } as const;
@@ -228,6 +240,75 @@ function TaskSettings({ value, onChange, deferralEnabled }: {
   </>;
 }
 
+function MapOpacity({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return <label className="field-map-preference-opacity">
+    <span>{label}</span><span aria-hidden="true">{value}%</span>
+    <input type="range" aria-label={label} aria-valuetext={`${value}%`} min={0} max={100} value={value}
+      onChange={event => onChange(Number(event.currentTarget.value))} />
+  </label>;
+}
+
+function MapHighlightSettings({ value, onChange }: {
+  value: FieldMapHighlightSetting;
+  onChange: (value: FieldMapHighlightSetting) => void;
+}) {
+  const colorGroup = useId();
+  const label = FIELD_MAP_HIGHLIGHT_LABELS[value.rule];
+  const color = FIELD_MAP_COLORS[value.color];
+  return <details className="field-map-preference-rule">
+    <summary>
+      <span className="field-map-preference-swatch" aria-hidden="true"><i style={{ backgroundColor: color.hex, opacity: value.opacity / 100 }} /></span>
+      <span>{label}</span>
+      <small>{value.opacity}%</small>
+    </summary>
+    <div className="field-map-preference-rule-controls">
+      <fieldset className="field-map-preference-colors">
+        <legend>高亮色 · {color.label}</legend>
+        {mapColors.map(option => <label key={option} title={FIELD_MAP_COLORS[option].label}>
+          <input type="radio" name={colorGroup} aria-label={FIELD_MAP_COLORS[option].label} checked={option === value.color}
+            onChange={() => onChange({ ...value, color: option })} />
+          <i style={{ backgroundColor: FIELD_MAP_COLORS[option].hex }} aria-hidden="true" />
+        </label>)}
+      </fieldset>
+      <MapOpacity label="高亮不透明度" value={value.opacity} onChange={opacity => onChange({ ...value, opacity })} />
+    </div>
+  </details>;
+}
+
+function MapSettings({ value, onChange }: { value: FieldMapPreferences; onChange: (value: FieldMapPreferences) => void }) {
+  function moveHighlight(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= value.highlights.length) return;
+    const highlights = [...value.highlights];
+    [highlights[index], highlights[target]] = [highlights[target], highlights[index]];
+    onChange({ ...value, highlights });
+  }
+
+  return <>
+    <PreferenceGroup label="摊位格子操作">
+      <p className="field-preference-hint">单击打开任务详情。</p>
+      {(['double', 'hold'] as const).map(gesture => <Select key={gesture} label={gestureNames[gesture]} value={value.gestures[gesture]}
+        choices={FIELD_MAP_BOOTH_ACTIONS} labels={FIELD_MAP_ACTION_LABELS} group={markChoices}
+        onChange={action => onChange({ ...value, gestures: { ...value.gestures, [gesture]: action } })} />)}
+    </PreferenceGroup>
+    <PreferenceGroup label="高亮颜色与优先级">
+      <p className="field-preference-hint">越靠上优先级越高。将某项设为 0% 可关闭该项高亮。</p>
+      <ol className="field-map-preference-highlights">
+        {value.highlights.map((highlight, index) => <li key={highlight.rule}>
+          <MapHighlightSettings value={highlight} onChange={next => onChange({ ...value,
+            highlights: value.highlights.map(entry => entry.rule === next.rule ? next : entry),
+          })} />
+          <button type="button" className="field-icon-button" aria-label={`${FIELD_MAP_HIGHLIGHT_LABELS[highlight.rule]}上移`}
+            disabled={index === 0} onClick={() => moveHighlight(index, -1)}><ArrowUp size={16} /></button>
+          <button type="button" className="field-icon-button" aria-label={`${FIELD_MAP_HIGHLIGHT_LABELS[highlight.rule]}下移`}
+            disabled={index === value.highlights.length - 1} onClick={() => moveHighlight(index, 1)}><ArrowDown size={16} /></button>
+        </li>)}
+      </ol>
+    </PreferenceGroup>
+    <MapOpacity label="地图底图不透明度" value={value.backgroundOpacity} onChange={backgroundOpacity => onChange({ ...value, backgroundOpacity })} />
+  </>;
+}
+
 export default function FieldPreferences({ value, onChange }: {
   value: FieldPreferencesValue;
   onChange: (value: FieldPreferencesValue) => void;
@@ -277,6 +358,9 @@ export default function FieldPreferences({ value, onChange }: {
         <button type="button" aria-pressed={list === 'deferred'} onClick={() => setList('deferred')}>滞后</button>
       </div>
       <TaskSettings key={list} value={value[list]} deferralEnabled={deferral.enabled} onChange={task => update({ [list]: task })} />
+    </PreferenceGroup>
+    <PreferenceGroup label="地图面板">
+      <MapSettings value={value.map} onChange={map => update({ map })} />
     </PreferenceGroup>
     <PreferenceGroup label="滞后设置">
       <Toggle label="启用滞后" checked={deferral.enabled} onChange={enabled => updateDeferral({ enabled })} />

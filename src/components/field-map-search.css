@@ -1,0 +1,102 @@
+.live-field-map-search-bar {
+  display:flex;
+  align-items:center;
+  flex:1;
+  min-width:0;
+  min-height:48px;
+  border-radius:28px;
+  background:#fff;
+  box-shadow:0 2px 12px rgb(30 55 39 / 16%);
+  color:var(--field-ink);
+}
+.live-field-map-search-bar > label {
+  display:flex;
+  flex:1;
+  flex-direction:row;
+  align-items:center;
+  gap:10px;
+  min-width:0;
+  padding-inline:15px 9px;
+}
+.live-field-map-search-bar svg { flex:none; }
+.live-field-map-search-bar input {
+  width:100%;
+  min-width:0;
+  min-height:44px;
+  padding:0;
+  border:0;
+  background:transparent;
+  box-shadow:none;
+  font-size:16px;
+}
+.live-field-map-search-bar input::-webkit-search-cancel-button { display:none; }
+.live-field-map-search-bar > button {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:44px;
+  min-height:44px;
+  margin-right:2px;
+  border-radius:50%;
+  background:transparent;
+  color:var(--field-ink);
+}
+.live-field-map-results {
+  position:absolute;
+  z-index:7;
+  inset:auto 0 var(--live-field-nav-height,64px);
+  display:flex;
+  flex-direction:column;
+  width:min(100%,600px);
+  height:min(59%,max(0px,calc(100% - var(--live-field-nav-height,64px) - var(--field-map-search-top,calc(var(--live-field-safe-top,0px) + 70px)))));
+  margin-inline:auto;
+  border-radius:24px 24px 0 0;
+  background:#fff;
+  box-shadow:0 -3px 20px rgb(30 55 39 / 17%);
+  animation:field-map-results-in 180ms ease-out;
+}
+.live-field-map-results-grip {
+  align-self:center;
+  flex:none;
+  width:36px;
+  height:4px;
+  margin-block:9px 4px;
+  border-radius:4px;
+  background:#d4ddd2;
+}
+.live-field-map-results-scroll {
+  flex:1;
+  min-height:0;
+  padding:6px max(14px,env(safe-area-inset-right,0px)) 12px max(14px,env(safe-area-inset-left,0px));
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  touch-action:pan-y;
+}
+.live-field-map-empty-booths {
+  display:grid;
+  gap:7px;
+  margin:0;
+  padding:0;
+  list-style:none;
+}
+.live-field-map-results-scroll > .field-task-list + .live-field-map-empty-booths { margin-top:8px; }
+.live-field-map-empty-booths > li { content-visibility:auto; contain-intrinsic-size:auto 54px; }
+.live-field-map-empty-booths button {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  min-height:54px;
+  padding:8px 12px;
+  border:1px solid var(--field-line);
+  border-radius:12px;
+  background:#fff;
+  color:var(--field-ink);
+  text-align:left;
+}
+.live-field-map-empty-booths button:hover { background:#eef4ea; }
+.live-field-map-empty-booths span { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.live-field-map-empty-booths small { color:var(--field-muted); }
+@keyframes field-map-results-in { from { transform:translateY(18px); opacity:.7; } }
+@media (prefers-reduced-motion:reduce) { .live-field-map-results { animation:none; } }

@@ -22,7 +22,7 @@ import './field-chat.css';
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
 type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
-type SharedDraft = { body: string; kind?: FieldChatMessage['kind'] };
+type SharedDraft = { body: string; kind?: FieldChatMessage['kind']; booth?: FieldChatBooth };
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
 export type FieldChatProps = FieldChatScope & {
@@ -42,6 +42,7 @@ export type FieldChatProps = FieldChatScope & {
   resolveBoothReference?: (taskId: string) => FieldChatBooth | undefined;
   active?: boolean;
   onMention?: (message: FieldChatMessage) => void;
+  onBoothMessages?: (messages: readonly FieldChatMessage[], eventDay?: string | null) => void;
 };
 
 const clock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
@@ -184,13 +185,30 @@ function RoomSelection(props: ChatDayProps) {
   selectedRoomId.current = room?.id;
   const mentionHandler = useRef(props.onMention);
   mentionHandler.current = props.onMention;
-  const hasMentionHandler = Boolean(props.onMention);
+  const boothMessageHandler = useRef(props.onBoothMessages);
+  boothMessageHandler.current = props.onBoothMessages;
+  const roomCatalog = useRef(catalog?.rooms);
+  roomCatalog.current = catalog?.rooms;
+  const observeOtherRooms = Boolean(props.onMention || props.onBoothMessages);
   const notified = useRef(new Set<string>());
+  const checkedBoothMessages = useRef(new Set<string>());
   const checkedRooms = useRef(new Set<string>());
   const notifyMention = useCallback((message: FieldChatMessage, historical = false) => {
     if (notified.current.has(message.id)) return;
     notified.current.add(message.id);
     if (!historical) mentionHandler.current?.({ ...message, body: fieldChatBoothPlainText(message.body) });
+  }, []);
+  const notifyBoothMessages = useCallback((messages: readonly FieldChatMessage[], day?: string | null) => {
+    const handler = boothMessageHandler.current;
+    if (!handler) return;
+    const checked = checkedBoothMessages.current;
+    const unseen = messages.filter(message => {
+      if (checked.has(message.id)) return false;
+      checked.add(message.id);
+      return true;
+    });
+    if (checked.size > 4096) checkedBoothMessages.current = new Set([...checked].slice(-2048));
+    if (unseen.length) handler(unseen, day);
   }, []);
   useEffect(() => {
     if (!active || !catalog?.canManage) { setManagerOpen(false); setManagerPanel(undefined); }
@@ -243,7 +261,7 @@ function RoomSelection(props: ChatDayProps) {
   }, [client, scope, eventDay]);
 
   useEffect(() => {
-    if (!availableRoomIds || !hasMentionHandler) return;
+    if (!availableRoomIds || !observeOtherRooms) return;
     const rooms = new Set(availableRoomIds.split(','));
     for (const id of checkedRooms.current) {
       if (!rooms.has(id)) checkedRooms.current.delete(id);
@@ -258,6 +276,8 @@ function RoomSelection(props: ChatDayProps) {
       try {
         const messages = await loadFieldChat(client, { ...scope, roomId: id }, {}, session.signal);
         if (session.signal.aborted || id === selectedRoomId.current) return;
+        const syncedRoom = roomCatalog.current?.find(item => item.id === id);
+        if (syncedRoom) notifyBoothMessages(messages, syncedRoom.kind === 'main' ? undefined : syncedRoom.eventDay);
         const historical = !checkedRooms.current.has(id);
         checkedRooms.current.add(id);
         for (const message of messages) {
@@ -292,7 +312,7 @@ function RoomSelection(props: ChatDayProps) {
       window.removeEventListener('online', refreshMentions);
       void client.removeChannel(channel);
     };
-  }, [client, scope, teamId, eventId, availableRoomIds, hasMentionHandler, notifyMention]);
+  }, [client, scope, teamId, eventId, availableRoomIds, observeOtherRooms, notifyMention, notifyBoothMessages]);
 
   async function manage(operation: (signal?: AbortSignal) => Promise<void>) {
     if (managementBlocked) return;
@@ -402,13 +422,13 @@ function RoomSelection(props: ChatDayProps) {
   const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
   return <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
     roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
-    roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} />;
+    roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} onBoothMessages={notifyBoothMessages} />;
 }
 
 function ChatRoom({
   client, teamId, eventId, userId, roomId, roomControls, onSendingChange, sharedTask, onSharedTaskConsumed,
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen,
-  resolveBoothReference, eventDay, boothRoomDay, active = true, onMention,
+  resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages,
 }: FieldChatProps & { roomId: string; boothRoomDay?: string | null; roomControls: ReactNode; onSendingChange: (sending: boolean) => void }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
@@ -482,6 +502,7 @@ function ChatRoom({
 
     function receive(next: readonly FieldChatMessage[]) {
       merge(next);
+      if (next.length) onBoothMessages?.(next, boothRoomDay);
       for (const message of next) {
         if (!message.mentioned || notified.has(message.id)) continue;
         notified.add(message.id);
@@ -553,7 +574,7 @@ function ChatRoom({
       window.removeEventListener('online', reconnect);
       void client.removeChannel(channel);
     };
-  }, [client, scope, teamId, eventId, roomId]);
+  }, [client, scope, teamId, eventId, roomId, boothRoomDay, onBoothMessages]);
 
   useEffect(() => {
     onSendingChange(sending);
@@ -586,7 +607,13 @@ function ChatRoom({
     consumedDraft.current = sharedDraft;
     setComposer(value => {
       const next = value.text.trim() ? `${value.text.trimEnd()}\n${sharedDraft.body}` : sharedDraft.body;
-      return { text: next, picks: editFieldChatBoothPicks(value.picks, value.text, next) };
+      const picks = editFieldChatBoothPicks(value.picks, value.text, next);
+      const booth = sharedDraft.booth;
+      if (booth) {
+        const code = `@@${booth.code}`;
+        if (sharedDraft.body.endsWith(code)) picks.push({ booth, start: next.length - code.length, end: next.length });
+      }
+      return { text: next, picks };
     });
     setKind(sharedDraft.kind ?? 'message');
     onSharedDraftConsumed?.();

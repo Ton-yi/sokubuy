@@ -17,7 +17,7 @@ import { loadCloudMapDrafts, loadCloudMapDraftVersions, loadCloudMapDraftImage, 
 import { createTemplateDownload, readTemplateImage, readTemplateImport, type TemplateImage } from '../lib/map-template-package.ts';
 import { useMapWorkspaceCollaboration } from '../lib/map-workspace-collaboration.ts';
 import {
-  mapEditorDefaultZoom, mapEditorMaxZoom, mapEditorMinZoom, readMapEditorZoomRule, saveMapEditorZoomRule,
+  defaultMapEditorZoomRule, mapEditorDefaultZoom, mapEditorMaxZoom, mapEditorMinZoom,
   type MapEditorSize, type MapEditorZoomRule,
 } from '../lib/map-editor-zoom.ts';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
@@ -152,7 +152,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const editorActionGuard = useRef<((action: () => void) => void) | null>(null);
   const registerActionGuard = useCallback((guard: ((action: () => void) => void) | null) => { editorActionGuard.current = guard; }, []);
   useEffect(() => { savePreferredDrawPreset(drawPreset); }, [drawPreset]);
-  const [zoomRule, setZoomRule] = useState(readMapEditorZoomRule);
+  const zoomRule = edit?.file.zoomRule ?? defaultMapEditorZoomRule;
   const [viewportSize, setViewportSize] = useState<MapEditorSize>();
   const [manualZoom, setManualZoom] = useState<{ draftId: string; value: number }>();
   const [fitKey, setFitKey] = useState(0);
@@ -359,6 +359,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }, [edit?.file]);
   const dirty = Boolean(edit?.dirty);
   const locked = busy || syncing || dirty || editingCell;
+  const canEditZoomRule = Boolean(edit && !busy && !syncing && (mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates));
   const imageUnavailable = Boolean(imageHash && !edit?.image);
   const canApplyActivity = Boolean(capabilities?.canEditActivity && capabilities?.canPublishActivity);
   const saveOnTimer = useEffectEvent((reason: 'interval' | 'booth') => { void persist(reason); });
@@ -424,8 +425,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   function changeZoomRule(rule: MapEditorZoomRule) {
-    setZoomRule(rule);
-    saveMapEditorZoomRule(rule);
+    if (!canEditZoomRule || !edit || (rule.mode === zoomRule.mode && rule.percent === zoomRule.percent)) return;
+    setEdit(current => current?.id === edit.id ? { ...current, file: { ...current.file, zoomRule: rule }, dirty: true } : current);
     fitCanvas();
   }
 
@@ -1094,7 +1095,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       notice={notice} noticeId={noticeId} error={fileValidationError || error} members={members}
       onViewportResize={onViewportResize}
       zoom={{ percent: zoom * 100, onIn: () => stepZoom(.25), onOut: () => stepZoom(-.25), onFit: fitCanvas,
-        rule: zoomRule, onRuleChange: changeZoomRule }}
+        rule: zoomRule, onRuleChange: canEditZoomRule ? changeZoomRule : undefined }}
       tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: id === 'browse' ? undefined : mapEditorToolShortcuts[id],
         icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range') || (id === 'draw' && tool === 'matrix'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
