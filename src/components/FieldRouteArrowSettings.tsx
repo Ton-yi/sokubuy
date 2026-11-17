@@ -1,4 +1,5 @@
-import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
 import { fieldRouteArrowBounds, type FieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import './field-route-arrow-settings.css';
 
@@ -13,19 +14,47 @@ export default function FieldRouteArrowSettings({ value, onChange }: {
   value: FieldRouteArrowStyle;
   onChange: (value: FieldRouteArrowStyle) => void;
 }) {
-  return <details className="field-route-arrow-settings" data-no-swipe>
-    <summary><SlidersHorizontal size={16} aria-hidden="true" />箭头样式<ChevronDown size={14} className="field-route-arrow-settings__chevron" aria-hidden="true" /></summary>
-    <fieldset className="field-route-arrow-settings__fields" aria-label="路线箭头样式">
+  const [open, setOpen] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const dashed = value.pattern === 'dashed';
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: Event) {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('focusin', closeOutside);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('focusin', closeOutside);
+    };
+  }, [open]);
+
+  return <div ref={container} className="field-route-arrow-settings" data-no-swipe onKeyDown={event => {
+    if (!open || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }}>
+    <button ref={trigger} type="button" className="field-route-arrow-settings__trigger" aria-expanded={open} aria-controls={panelId}
+      onClick={() => setOpen(value => !value)}><SlidersHorizontal size={16} aria-hidden="true" />箭头样式</button>
+    {open && <fieldset id={panelId} className="field-route-arrow-settings__fields" aria-label="路线箭头样式">
       {sliders.map(({ key, label, unit }) => <label key={key}>
         <span>{label}</span><output aria-hidden="true">{value[key]}{unit}</output>
         <input type="range" {...fieldRouteArrowBounds[key]} value={value[key]} aria-label={label} aria-valuetext={`${value[key]}${unit}`}
           onChange={event => onChange({ ...value, [key]: event.currentTarget.valueAsNumber })} />
       </label>)}
-      <label className="field-route-arrow-settings__pattern"><span>线型</span>
-        <select aria-label="线型" value={value.pattern} onChange={event => onChange({ ...value, pattern: event.currentTarget.value === 'dashed' ? 'dashed' : 'solid' })}>
-          <option value="solid">实线</option><option value="dashed">虚线</option>
-        </select>
-      </label>
-    </fieldset>
-  </details>;
+      <div className="field-route-arrow-settings__pattern"><span>线型</span>
+        <button type="button" role="switch" aria-checked={dashed} aria-label="虚线"
+          onClick={() => onChange({ ...value, pattern: dashed ? 'solid' : 'dashed' })}>
+          <span className="field-route-arrow-settings__switch" aria-hidden="true" />
+          <span aria-hidden="true">{dashed ? '虚线' : '实线'}</span>
+        </button>
+      </div>
+    </fieldset>}
+  </div>;
 }

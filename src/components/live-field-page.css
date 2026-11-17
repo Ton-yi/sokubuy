@@ -143,7 +143,9 @@ body.field-document-lock {
   position:absolute; z-index:9; top:var(--live-field-safe-top);
   inset-inline:var(--live-field-content-left) var(--live-field-content-right); pointer-events:none;
 }
-.live-field-map-header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; padding-block:10px 8px; }
+.live-field-map-header { position:relative; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; padding-block:10px 8px; }
+.live-field-map-header[data-route-arrow-settings] { grid-template-columns:auto minmax(0,1fr) auto auto; }
+.live-field-map-header[data-route-arrow-settings] .live-field-route-map-title { justify-self:stretch; }
 .live-field-map-header > * { pointer-events:auto; }
 .live-field-map-header > .field-icon-button {
   background:#fff; border:1px solid var(--field-line); border-radius:50%; box-shadow:0 2px 10px #25432d1a;
@@ -168,15 +170,12 @@ body.field-document-lock {
 .live-field-route-map-title > div { min-width:0; padding-block:3px; }
 .live-field-route-map-title :is(strong,span) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .live-field-route-map-title span { color:var(--field-muted); font-size:.76rem; font-weight:500; }
-.live-field-route-preview-actions, .live-field-route-arrow-panel {
+.live-field-route-preview-actions {
   padding:8px 10px; border:1px solid var(--field-line); border-radius:12px; background:#fff;
   color:var(--field-ink); max-width:100%; box-shadow:0 3px 10px rgb(24 49 33 / 9%);
-}
-.live-field-route-preview-actions {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
 }
 .live-field-route-preview-actions button { min-height:40px; }
-.live-field-route-arrow-panel .field-route-arrow-settings { margin:0; }
 .live-field-route-entry { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
 .live-field-map-loading { display:grid; position:absolute; inset:0; place-items:center; padding:90px 18px; text-align:center; color:var(--field-muted); }
 .live-field-page .field-backdrop[data-map-preview] { bottom:var(--live-field-nav-height); background:transparent; backdrop-filter:none; }

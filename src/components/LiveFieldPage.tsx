@@ -1101,7 +1101,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!routeLibrary.save(routeDraft)) { setRouteError('这条路线暂时无法保存在此设备。'); return; }
     setRouteDraft(undefined);
     setRouteError('');
-    setNotice({ body: '路线已保存。可从左上角活动信息套用。' });
   }
 
   function routeBoothSheet(stop: FieldRouteStop): BoothSheet {
@@ -1243,6 +1242,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeProgress = routeVisit && (routeStop
     ? `${routeBoothCode(routeStop) ?? routeStop.boothCode} · ${routeVisit.index + 1} / ${routeVisit.route.stops.length}`
     : routeVisit.mode === 'practice' ? '演练已走完' : '路线已走完');
+  const showRouteArrowSettings = tab === 'map' && routeVisit?.mode === 'practice';
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
     (row.eventMapId === mapId || dayMapIds.has(row.eventMapId)))) : [];
   const mapEmptyBooths = mapSearch ? chatBooths.entries.filter(booth => !booth.groupId && booth.mapId &&
@@ -1720,7 +1720,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   : <p role="status">正在读取地图…</p>}
             </div>}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
-            <header className="live-field-map-header">
+            <header className="live-field-map-header" data-route-arrow-settings={showRouteArrowSettings || undefined}>
               {tab === 'map' && eventMenu}
               {routeDisplayed ? <div className="live-field-route-map-title" title={routeDisplayed.name}><Route size={17} aria-hidden="true" />
                 <div><strong>{routeDisplayed.name}</strong>
@@ -1729,15 +1729,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               </div>
                 : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
+              {showRouteArrowSettings && <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />}
               <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
             </header>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? '购买同步' : pageStatus}</span></button>}
-              {routeVisit ? routeVisit.mode === 'practice' && <div className="live-field-route-arrow-panel">
-                <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />
-              </div> : loadingRoute ? <div className="live-field-route-preview-actions">
+              {!routeVisit && (loadingRoute ? <div className="live-field-route-preview-actions">
                 <span role="status">正在准备路线…</span><button type="button" className="text-button" onClick={stopRoute}>取消</button>
               </div> : routeDraft ? <div className="live-field-route-preview-actions">
                 <span>{routeDraft.stops.length} 站</span>
@@ -1746,7 +1745,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   onClick={() => startRoute(routeDraft, 'practice')}>演练</button>
               </div> : <FieldTeamTools client={client} teamId={teamId} eventId={eventId} userId={userId} maps={dayMaps}
                 mapId={mapId} eventDay={selectedDay}
-                onRescueDraft={body => { setSharedDraft({ body, kind: 'rescue' }); chooseTab('chat'); }} />}
+                onRescueDraft={body => { setSharedDraft({ body, kind: 'rescue' }); chooseTab('chat'); }} />)}
               {activity && mapError && <p className="field-error" role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>重试</button></p>}
             </div>}
           </div>
