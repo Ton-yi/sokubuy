@@ -12,7 +12,8 @@ import {
 import type { FieldGesture } from '../lib/field-preferences.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes, isFieldChatFileDrag,
-  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, readFieldChatDroppedImages, sendFieldChatMessage, setFieldChatMainGrant,
+  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, prepareFieldChatDroppedImages,
+  readFieldChatDroppedImages, sendFieldChatMessage, setFieldChatMainGrant,
   type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatReferenceKind,
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
@@ -27,7 +28,8 @@ type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venue
 type SharedDraft = { body: string; kind?: FieldChatMessage['kind']; booth?: FieldChatBooth };
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
-type PendingChatSend = { input: FieldChatSend; source: 'composer' | 'drop' };
+type PendingChatSend = { input: FieldChatSend; source: 'composer' }
+  | { input: FieldChatSend; source: 'drop'; prepared?: true };
 export type FieldChatProps = FieldChatScope & {
   client: SupabaseClient;
   eventDay: string | null | undefined;
@@ -466,6 +468,9 @@ function ChatRoom({
   const [pending, setPending] = useState<PendingChatSend>();
   const [sending, setSending] = useState(false);
   const [draggingImage, setDraggingImage] = useState(false);
+  const chatPanel = useRef<HTMLElement>(null);
+  const imageDragActive = useRef(false);
+  const dragLeaveTimer = useRef<number | undefined>(undefined);
   const droppedImagePending = pending?.source === 'drop';
   const hasAttachments = kind === 'rescue' || Boolean(task) || files.length > 0 || Boolean(error) || droppedImagePending;
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
@@ -502,6 +507,32 @@ function ChatRoom({
     if (!next.length) return;
     setMessages(current => mergeFieldChatMessages(current, next));
   }
+
+  const resetImageDrag = useCallback(() => {
+    window.clearTimeout(dragLeaveTimer.current);
+    dragLeaveTimer.current = undefined;
+    imageDragActive.current = false;
+    setDraggingImage(false);
+  }, []);
+
+  useEffect(() => {
+    if (!active || editorDisabled) { resetImageDrag(); return; }
+    const finishDrag = () => {
+      if (imageDragActive.current) resetImageDrag();
+    };
+    const checkDragTarget = (event: globalThis.DragEvent) => {
+      if (imageDragActive.current && event.target instanceof Node && !chatPanel.current?.contains(event.target)) resetImageDrag();
+    };
+    window.addEventListener('dragend', finishDrag);
+    window.addEventListener('drop', finishDrag);
+    window.addEventListener('dragover', checkDragTarget, true);
+    return () => {
+      window.removeEventListener('dragend', finishDrag);
+      window.removeEventListener('drop', finishDrag);
+      window.removeEventListener('dragover', checkDragTarget, true);
+      window.clearTimeout(dragLeaveTimer.current);
+    };
+  }, [active, editorDisabled, resetImageDrag]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -815,11 +846,33 @@ function ChatRoom({
     event.preventDefault();
     const canDrop = canDropImage(event);
     event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
-    setDraggingImage(canDrop);
+    if (!canDrop) { resetImageDrag(); return; }
+    window.clearTimeout(dragLeaveTimer.current);
+    dragLeaveTimer.current = undefined;
+    imageDragActive.current = true;
+    setDraggingImage(true);
+  }
+
+  function leaveImageDrag(event: DragEvent<HTMLElement>) {
+    if (!imageDragActive.current) return;
+    if (event.relatedTarget instanceof Node) {
+      if (!event.currentTarget.contains(event.relatedTarget)) resetImageDrag();
+      return;
+    }
+    const { clientX, clientY } = event;
+    if (clientX !== 0 || clientY !== 0) {
+      const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+      if (clientX < left || clientX >= right || clientY < top || clientY >= bottom) resetImageDrag();
+      return;
+    }
+    // Some WebKit dragleave events omit both the related target and coordinates.
+    // A subsequent dragenter or dragover cancels this fallback.
+    window.clearTimeout(dragLeaveTimer.current);
+    dragLeaveTimer.current = window.setTimeout(resetImageDrag, 100);
   }
 
   function dropImage(event: DragEvent<HTMLElement>) {
-    setDraggingImage(false);
+    resetImageDrag();
     if (!isFieldChatFileDrag(event.dataTransfer)) return;
     event.preventDefault();
     if (!canDropImage(event)) return;
@@ -876,7 +929,15 @@ function ChatRoom({
     setError('');
     const current = session.current;
     try {
-      const message = await sendFieldChatMessage(client, attempt.input, current?.signal);
+      let { input } = attempt;
+      if (attempt.source === 'drop' && !attempt.prepared && input.files) {
+        const preparedFiles = await prepareFieldChatDroppedImages(input.files, current?.signal);
+        current?.signal.throwIfAborted();
+        input = { ...input, files: preparedFiles };
+        // A retry must send the same encoded bytes and upload paths as the first attempt.
+        setPending({ source: 'drop', input, prepared: true });
+      }
+      const message = await sendFieldChatMessage(client, input, current?.signal);
       if (current?.signal.aborted) return;
       // A realtime receipt may have already merged this message. Sending is an
       // explicit return to the conversation end even when that merge is a no-op.
@@ -917,10 +978,8 @@ function ChatRoom({
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
 
-  return <section className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe
-    onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={event => {
-      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDraggingImage(false);
-    }} onDragEnd={() => setDraggingImage(false)}>
+  return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe
+    onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
     {active && draggingImage && !editorDisabled && <div className="field-chat-image-drop" aria-hidden="true"><span>松手发送图片</span></div>}
     <header className="field-chat-heading">
       <h2>活动聊天</h2>

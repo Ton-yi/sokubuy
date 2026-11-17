@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FieldChatError, fieldChatImageTypes, isFieldChatFileDrag, readFieldChatDroppedImages } from '../src/lib/field-chat.ts';
+import { FieldChatError, fieldChatImageTypes, isFieldChatFileDrag, prepareFieldChatDroppedImages, readFieldChatDroppedImages } from '../src/lib/field-chat.ts';
 
 type Transfer = Pick<DataTransfer, 'types' | 'items' | 'files'>;
 
@@ -17,10 +17,11 @@ test('an image drop reads files once and ignores text drags', () => {
   assert.equal(isFieldChatFileDrag(transfer([], [{ kind: 'string' }], ['text/plain'])), false);
 });
 
-test('drops accept each of the formats available through the chat file picker', () => {
+test('drops preserve bytes for each of the formats available through the chat file picker', async () => {
   for (const type of fieldChatImageTypes.split(',')) {
     const image = new File(['fixture'], 'Screenshot', { type });
-    assert.deepEqual(readFieldChatDroppedImages(transfer([image])), [image]);
+    const [prepared] = await prepareFieldChatDroppedImages(readFieldChatDroppedImages(transfer([image])));
+    assert.equal(prepared, image);
   }
 });
 
@@ -32,7 +33,7 @@ test('drops recover supported image types from filenames when the provider omits
     const unspecified = new File(['fixture'], name, { type: suppliedType, lastModified: 10 });
     const fallback = transfer([], [{ kind: 'file', getAsFile: () => unspecified }]);
     assert.equal(isFieldChatFileDrag(fallback), true);
-    const [file] = readFieldChatDroppedImages(fallback);
+    const [file] = await prepareFieldChatDroppedImages(readFieldChatDroppedImages(fallback));
     assert.equal(file.type, type);
     assert.equal(file.name, name);
     assert.equal(file.lastModified, 10);
@@ -40,10 +41,33 @@ test('drops recover supported image types from filenames when the provider omits
   }
 });
 
-test('image drops use the existing image size and message count limits', () => {
-  const rejected = (cause: unknown) => cause instanceof FieldChatError && cause.rejected;
-  assert.throws(() => readFieldChatDroppedImages(transfer([])), rejected);
-  assert.throws(() => readFieldChatDroppedImages(transfer([png, png, png, png])), rejected);
-  assert.throws(() => readFieldChatDroppedImages(transfer([new File(['fixture'], 'Screenshot.jpg', { type: 'image/heic' })])), rejected);
-  assert.throws(() => readFieldChatDroppedImages(transfer([new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'Screenshot.png', { type: 'image/png' })])), rejected);
+test('drops recognize actual image bytes when the browser omits or mislabels the screenshot type', async () => {
+  const pngBytes = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+  const jpegBytes = Uint8Array.of(255, 216, 255, 224);
+  for (const [bytes, suppliedType, detectedType] of [
+    [pngBytes, '', 'image/png'],
+    [jpegBytes, 'application/octet-stream', 'image/jpeg'],
+    [pngBytes, 'public.png', 'image/png'],
+    [pngBytes, 'image/jpeg', 'image/png'],
+  ] as const) {
+    const [prepared] = await prepareFieldChatDroppedImages([new File([bytes], 'Screenshot', { type: suppliedType })]);
+    assert.equal(prepared.type, detectedType);
+    assert.deepEqual(new Uint8Array(await prepared.arrayBuffer()), bytes);
+  }
+});
+
+test('empty, unsupported, and oversized animated files produce distinct errors', async () => {
+  const rejected = (message: RegExp) => (cause: unknown) => cause instanceof FieldChatError && cause.rejected && message.test(cause.message);
+  assert.throws(() => readFieldChatDroppedImages(transfer([])), rejected(/未能读取/));
+  assert.throws(() => readFieldChatDroppedImages(transfer([png, png, png, png])), rejected(/最多发送 3/));
+  await assert.rejects(prepareFieldChatDroppedImages([new File([], 'Screenshot.png')]), rejected(/文件为空/));
+  await assert.rejects(prepareFieldChatDroppedImages([new File(['fixture'], 'Screenshot.txt', { type: 'text/plain' })]), rejected(/text\/plain/));
+  const oversized = new Uint8Array(8 * 1024 * 1024 + 1);
+  const webpAnimation = Uint8Array.of(82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 88, 10, 0, 0, 0, 2);
+  const pngAnimation = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 8, 97, 99, 84, 76);
+  for (const image of [
+    new File([oversized], 'Animation.gif', { type: 'image/gif' }),
+    new File([webpAnimation, oversized], 'Animation.webp', { type: 'image/webp' }),
+    new File([pngAnimation, oversized], 'Animation.png', { type: 'image/png' }),
+  ]) await assert.rejects(prepareFieldChatDroppedImages([image]), rejected(/超过 8 MiB/));
 });

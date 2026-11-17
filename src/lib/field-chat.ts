@@ -56,6 +56,8 @@ const imageExt: Readonly<Record<string, string>> = {
 const imageTypeForExtension = new Map(Object.entries(imageExt).map(([type, extension]) => [extension, type]));
 imageTypeForExtension.set('jpeg', 'image/jpeg');
 const maxImageBytes = 8 * 1024 * 1024;
+const heifType = 'image/heic';
+const heifBrands = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs']);
 export const fieldChatImageTypes = Object.keys(imageExt).join(',');
 export const fieldChatRoomNameMax = 80;
 
@@ -150,9 +152,10 @@ export async function loadFieldChat(client: SupabaseClient, scope: FieldChatScop
 }
 
 export function checkFieldChatImage(file: File) {
-  if (!imageExt[file.type] || !file.size || file.size > maxImageBytes) {
-    throw new FieldChatError('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。', { rejected: true });
-  }
+  if (!file.size) throw new FieldChatError('收到的图片文件为空。', { rejected: true });
+  if (file.size > maxImageBytes) throw new FieldChatError('图片超过 8 MiB。', { rejected: true });
+  if (!Object.hasOwn(imageExt, file.type)) throw new FieldChatError(
+    `无法识别可发送的图片格式（${file.type.slice(0, 80) || '浏览器未提供类型'}）。请选择 JPEG、PNG、WebP 或 GIF。`, { rejected: true });
 }
 
 export function isFieldChatFileDrag(transfer: Pick<DataTransfer, 'types' | 'items' | 'files'>) {
@@ -170,13 +173,95 @@ export function readFieldChatDroppedImages(transfer: Pick<DataTransfer, 'items' 
   }
   if (!files.length) throw new FieldChatError('未能读取拖入的图片。', { rejected: true });
   if (files.length > 3) throw new FieldChatError('每条消息最多发送 3 张图片。', { rejected: true });
-  return files.map(file => {
+  return files;
+}
+
+function droppedImageType(file: File, bytes: Uint8Array) {
+  const fourcc = (offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
+  if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (fourcc(0) === 'RIFF' && fourcc(8) === 'WEBP') return 'image/webp';
+  if (fourcc(0) === 'GIF8') return 'image/gif';
+  if (fourcc(4) === 'ftyp') {
+    const boxSize = new DataView(bytes.buffer).getUint32(0);
+    for (let offset = 8; offset + 4 <= Math.min(bytes.length, boxSize); offset += 4) {
+      if (offset !== 12 && heifBrands.has(fourcc(offset))) return heifType;
+    }
+  }
+  if (Object.hasOwn(imageExt, file.type)) return file.type;
+  if (/^image\/hei[cf](?:-sequence)?$/.test(file.type)) return heifType;
+  if (!file.type || file.type === 'application/octet-stream') {
     const extension = /\.([a-z]+)$/i.exec(file.name)?.[1]?.toLowerCase();
-    const detectedType = extension && (!file.type || file.type === 'application/octet-stream') ? imageTypeForExtension.get(extension) : undefined;
-    const image = detectedType ? new File([file], file.name, { type: detectedType, lastModified: file.lastModified }) : file;
-    checkFieldChatImage(image);
-    return image;
-  });
+    if (extension === 'heic' || extension === 'heif') return heifType;
+    return extension && imageTypeForExtension.get(extension);
+  }
+  return undefined;
+}
+
+async function canResizeDroppedImage(file: File, header: Uint8Array, signal?: AbortSignal) {
+  if (file.type === 'image/jpeg') return true;
+  if (file.type === 'image/webp') {
+    const extended = String.fromCharCode(...header.subarray(12, 16)) === 'VP8X';
+    return !extended || (header[20] & 2) === 0;
+  }
+  if (file.type !== 'image/png') return false;
+  for (let offset = 8; offset + 12 <= file.size;) {
+    const chunk = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
+    signal?.throwIfAborted();
+    const name = String.fromCharCode(...chunk.subarray(4));
+    if (name === 'acTL') return false;
+    if (name === 'IDAT') return true;
+    offset += 12 + new DataView(chunk.buffer).getUint32(0);
+  }
+  return false;
+}
+
+async function encodeDroppedImage(file: File, signal?: AbortSignal): Promise<File> {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    signal?.throwIfAborted();
+    const scale = Math.min(1, 2560 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('Missing canvas context');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const jpeg = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
+    signal?.throwIfAborted();
+    if (!jpeg) throw new Error('Missing JPEG output');
+    return new File([jpeg], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: jpeg.type, lastModified: file.lastModified });
+  } catch {
+    signal?.throwIfAborted();
+    throw new FieldChatError(file.type === heifType ? '当前浏览器无法读取这张 HEIC／HEIF 图片。' : '无法缩小这张超过 8 MiB 的图片。', { rejected: true });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function prepareFieldChatDroppedImages(files: readonly File[], signal?: AbortSignal): Promise<File[]> {
+  const prepared: File[] = [];
+  for (const file of files) {
+    signal?.throwIfAborted();
+    if (!file.size) checkFieldChatImage(file);
+    const header = new Uint8Array(await file.slice(0, 64).arrayBuffer().catch(() => {
+      signal?.throwIfAborted();
+      throw new FieldChatError('浏览器无法读取拖入的图片。', { rejected: true });
+    }));
+    signal?.throwIfAborted();
+    const type = droppedImageType(file, header);
+    const image = type && file.type !== type ? new File([file], file.name, { type, lastModified: file.lastModified }) : file;
+    const encoded = type === heifType || (image.size > maxImageBytes && await canResizeDroppedImage(image, header, signal))
+      ? await encodeDroppedImage(image, signal) : image;
+    checkFieldChatImage(encoded);
+    prepared.push(encoded);
+  }
+  return prepared;
 }
 
 async function hashImage(blob: Blob) {
