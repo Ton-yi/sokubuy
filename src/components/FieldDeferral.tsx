@@ -123,7 +123,12 @@ export default function FieldDeferral({ eventDay, useActivityDayWindow, startsAt
       <button type="button" ref={confirmRef} className="field-deferral-confirm" {...gesture}
         aria-label="确认滞后，单击提醒自己，双击提醒全体，长按或按方向下键选择对象"
         aria-expanded={recipientsOpen} aria-controls={recipientsOpen ? recipientsId : undefined} disabled={busy || disabled || !valid}
-        onContextMenu={event => { event.preventDefault(); openRecipients(); }}
+        onContextMenu={event => {
+          gesture.onContextMenu?.(event);
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          openRecipients();
+        }}
         onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); openRecipients(); } }}>
         <Check size={20} /><span>{busy ? '保存中' : '确认'}</span>
       </button>
