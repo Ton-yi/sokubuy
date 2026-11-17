@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, Link2, Send, Settings, TriangleAlert, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
+import {
+  createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
+  filterFieldChatBooths, findFieldChatBoothQuery, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
+  serializeFieldChatBoothBody, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick,
+} from '../lib/field-chat-booths.ts';
+import type { FieldGesture } from '../lib/field-preferences.ts';
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
   loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
@@ -10,11 +16,15 @@ import {
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
+import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
+import { useFieldGesture } from './useFieldGesture.ts';
 import './field-chat.css';
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
 type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
 type SharedDraft = { body: string; kind?: FieldChatMessage['kind'] };
+type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
+type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
 export type FieldChatProps = FieldChatScope & {
   client: SupabaseClient;
   eventDay: string | null | undefined;
@@ -26,12 +36,38 @@ export type FieldChatProps = FieldChatScope & {
   onSharedDraftConsumed?: () => void;
   onTaskOpen: (taskId: string, referenceKind?: FieldChatReferenceKind) => void;
   taskHref?: (taskId: string, referenceKind?: FieldChatReferenceKind) => string | undefined;
+  booths?: readonly FieldChatBooth[];
+  preferredBoothMapId?: string;
+  onBoothOpen?: (booth: FieldChatBooth, gesture: FieldGesture, target?: HTMLElement) => void;
+  resolveBoothReference?: (taskId: string) => FieldChatBooth | undefined;
   active?: boolean;
   onMention?: (message: FieldChatMessage) => void;
 };
 
 const clock = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
 const allMembers: Mention = { kind: 'all', id: 'all', label: '全体成员' };
+const emptyBooths: readonly FieldChatBooth[] = [];
+const emptyComposer: ChatComposer = { text: '', picks: [] };
+const boothChoiceStep = 50;
+const boothStatuses: Record<FieldChatBooth['status'], string> = {
+  pending: '待采购', partial: '部分完成', complete: '已完成', unavailable: '无货或取消', empty: '暂无任务',
+};
+
+function ChatBoothLink({ booth, text, onOpen, attachment = false }: {
+  booth: FieldChatBooth; text: string; onOpen: NonNullable<FieldChatProps['onBoothOpen']>; attachment?: boolean;
+}) {
+  const gesture = useFieldGesture({
+    scope: fieldChatBoothKey(booth),
+    onSingle: target => onOpen(booth, 'single', target),
+    onDouble: target => onOpen(booth, 'double', target),
+    onHold: target => onOpen(booth, 'hold', target),
+  });
+  const label = [text, booth.hallName, boothStatuses[booth.status]].filter(Boolean).join(' · ');
+  return <button type="button" className={attachment ? 'field-chat-task field-chat-booth-link' : 'field-chat-booth-link'}
+    data-status={booth.status} aria-label={label} title={label} {...gesture}>
+    {attachment && <Link2 size={16} aria-hidden="true" />}{text}
+  </button>;
+}
 
 function ChatDialog({ open, title, blocked = false, onClose, children }: {
   open: boolean; title: string; blocked?: boolean; onClose: () => void; children: ReactNode;
@@ -154,7 +190,7 @@ function RoomSelection(props: ChatDayProps) {
   const notifyMention = useCallback((message: FieldChatMessage, historical = false) => {
     if (notified.current.has(message.id)) return;
     notified.current.add(message.id);
-    if (!historical) mentionHandler.current?.(message);
+    if (!historical) mentionHandler.current?.({ ...message, body: fieldChatBoothPlainText(message.body) });
   }, []);
   useEffect(() => {
     if (!active || !catalog?.canManage) { setManagerOpen(false); setManagerPanel(undefined); }
@@ -365,13 +401,15 @@ function RoomSelection(props: ChatDayProps) {
   const reference = props.sharedTask;
   const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
   return <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
-    roomId={room.id} roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} />;
+    roomId={room.id} boothRoomDay={room.kind === 'main' ? undefined : room.eventDay}
+    roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} />;
 }
 
 function ChatRoom({
   client, teamId, eventId, userId, roomId, roomControls, onSendingChange, sharedTask, onSharedTaskConsumed,
-  sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, active = true, onMention,
-}: FieldChatProps & { roomId: string; roomControls: ReactNode; onSendingChange: (sending: boolean) => void }) {
+  sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen,
+  resolveBoothReference, eventDay, boothRoomDay, active = true, onMention,
+}: FieldChatProps & { roomId: string; boothRoomDay?: string | null; roomControls: ReactNode; onSendingChange: (sending: boolean) => void }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
   const [messages, setMessages] = useState<FieldChatMessage[]>([]);
   const [status, setStatus] = useState<'loading' | 'connected' | 'refreshing' | 'offline' | 'denied'>('loading');
@@ -379,7 +417,8 @@ function ChatRoom({
   const [errorOpen, setErrorOpen] = useState(false);
   const [older, setOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [body, setBody] = useState('');
+  const [composer, setComposer] = useState<ChatComposer>(emptyComposer);
+  const body = composer.text;
   const [task, setTask] = useState<SharedTask | null>(null);
   const [kind, setKind] = useState<FieldChatMessage['kind']>('message');
   const [files, setFiles] = useState<File[]>([]);
@@ -388,7 +427,10 @@ function ChatRoom({
   const [mentions, setMentions] = useState<FieldChatMember[]>([]);
   const [halls, setHalls] = useState<FieldChatHall[]>([]);
   const [mentionError, setMentionError] = useState('');
-  const [query, setQuery] = useState<{ start: number; end: number; text: string }>();
+  const [query, setQuery] = useState<ChatQuery>();
+  const [boothIndex, setBoothIndex] = useState(-1);
+  const [boothLimit, setBoothLimit] = useState(boothChoiceStep);
+  const boothListId = useId();
   const [pending, setPending] = useState<FieldChatSend>();
   const [sending, setSending] = useState(false);
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
@@ -408,8 +450,18 @@ function ChatRoom({
   const consumedDraft = useRef<SharedDraft | null>(null);
   const optionsCheckedAt = useRef(0);
   const optionsLoading = useRef(false);
+  const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
   const canCompose = status !== 'denied';
   const editorDisabled = pending !== undefined || !canCompose;
+  const boothLookup = useMemo(() => createFieldChatBoothIndex(booths), [booths]);
+  const filteredBooths = useMemo(() => query?.kind === 'booth'
+    ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
+  [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
+  const boothChoices = filteredBooths.slice(0, boothLimit);
+  const hasMoreBooths = filteredBooths.length > boothLimit;
+  const avatarAuthors = useMemo(() => messages.filter((message, index) => messages[index + 1]?.authorId !== message.authorId)
+    .map(message => message.authorId), [messages]);
+  const avatarUrls = useFieldChatAvatarUrls(client, scope, avatarAuthors);
 
   function merge(next: readonly FieldChatMessage[]) {
     if (!next.length) return;
@@ -516,7 +568,7 @@ function ChatRoom({
       if (event.defaultPrevented || !event.cancelable || event.isComposing || composing.current ||
         (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
       event.preventDefault();
-      if (performance.now() >= ignoreImeBreakUntil.current) composer?.form?.requestSubmit();
+      if (performance.now() >= ignoreImeBreakUntil.current && !chooseBoothFromKeyboard.current()) composer?.form?.requestSubmit();
     }
     composer.addEventListener('beforeinput', sendOnLineBreak);
     return () => composer.removeEventListener('beforeinput', sendOnLineBreak);
@@ -532,7 +584,10 @@ function ChatRoom({
   useEffect(() => {
     if (pending || !sharedDraft || consumedDraft.current === sharedDraft) return;
     consumedDraft.current = sharedDraft;
-    setBody(value => value.trim() ? `${value.trimEnd()}\n${sharedDraft.body}` : sharedDraft.body);
+    setComposer(value => {
+      const next = value.text.trim() ? `${value.text.trimEnd()}\n${sharedDraft.body}` : sharedDraft.body;
+      return { text: next, picks: editFieldChatBoothPicks(value.picks, value.text, next) };
+    });
     setKind(sharedDraft.kind ?? 'message');
     onSharedDraftConsumed?.();
   }, [sharedDraft, pending, onSharedDraftConsumed]);
@@ -565,7 +620,7 @@ function ChatRoom({
   useEffect(() => {
     if (sending || !pending || !messages.some(message => message.id === pending.operationId && message.authorId === userId)) return;
     // The stream can confirm a message whose original HTTP response was lost.
-    setBody('');
+    setComposer(emptyComposer);
     setTask(null);
     setKind('message');
     setFiles([]);
@@ -590,16 +645,45 @@ function ChatRoom({
       else setMentionError('提及选项暂时无法读取。');
     }).finally(() => { optionsLoading.current = false; });
   }
-  function findMention(text: string, cursor: number) {
+  function findQuery(text: string, cursor: number) {
+    const booth = findFieldChatBoothQuery(text, cursor);
+    setBoothIndex(-1);
+    setBoothLimit(boothChoiceStep);
+    if (booth) { setQuery({ ...booth, kind: 'booth' }); return; }
     const token = /(?:^|\s)[@＠]([^\s@＠]*)$/u.exec(text.slice(0, cursor));
     if (!token) { setQuery(undefined); return; }
-    setQuery({ start: cursor - token[1].length - 1, end: cursor, text: token[1] });
+    setQuery({ kind: 'mention', start: cursor - token[1].length - 1, end: cursor, text: token[1] });
     refreshMentionOptions();
   }
   function editBody(event: ChangeEvent<HTMLTextAreaElement>) {
-    setBody(event.target.value);
-    findMention(event.target.value, event.target.selectionStart);
+    const { value, selectionStart } = event.currentTarget;
+    setComposer(previous => ({ text: value, picks: editFieldChatBoothPicks(previous.picks, previous.text, value) }));
+    findQuery(value, selectionStart);
   }
+  function replaceText(start: number, end: number, inserted: string, booth?: FieldChatBooth) {
+    setComposer(previous => {
+      const picks = rebaseFieldChatBoothPicks(previous.picks, start, end, inserted.length);
+      return { text: previous.text.slice(0, start) + inserted + previous.text.slice(end),
+        picks: booth ? [...picks, { start, end: start + booth.code.length, booth }] : picks };
+    });
+  }
+  function insertBooth(booth: FieldChatBooth) {
+    if (query?.kind !== 'booth' || editorDisabled) return;
+    const suffix = body.slice(query.end);
+    const inserted = booth.code + (/^[\s，。！？；、,.!?;:]/u.test(suffix) ? '' : ' ');
+    replaceText(query.start, query.end, inserted, booth);
+    setQuery(undefined);
+    setBoothIndex(-1);
+    const cursor = query.start + inserted.length;
+    requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
+  }
+  chooseBoothFromKeyboard.current = () => {
+    if (query?.kind !== 'booth' || editorDisabled) return false;
+    const booth = boothChoices[boothIndex] ?? resolveFieldChatBooth(boothLookup, query.text, { eventDay: boothRoomDay });
+    if (!booth) return false;
+    insertBooth(booth);
+    return true;
+  };
   function composeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Safari can report isComposing=false on the Enter that confirms a candidate.
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) {
@@ -607,24 +691,39 @@ function ChatRoom({
       return;
     }
     if (event.key === 'Escape') setQuery(undefined);
+    if (query?.kind === 'booth' && boothChoices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      if (delta === 1 && boothIndex === boothChoices.length - 1 && hasMoreBooths) {
+        setBoothLimit(boothLimit + boothChoiceStep);
+        setBoothIndex(boothIndex + 1);
+        requestAnimationFrame(() => document.getElementById(`${boothListId}-${boothIndex + 1}`)?.scrollIntoView({ block: 'nearest' }));
+        return;
+      }
+      const index = boothIndex < 0 && delta < 0 ? boothChoices.length - 1 : (boothIndex + delta + boothChoices.length) % boothChoices.length;
+      setBoothIndex(index);
+      document.getElementById(`${boothListId}-${index}`)?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (event.key !== 'Enter' || event.defaultPrevented) return;
     event.preventDefault();
-    if (!event.repeat) event.currentTarget.form?.requestSubmit();
+    if (!event.repeat && !chooseBoothFromKeyboard.current()) event.currentTarget.form?.requestSubmit();
   }
   function addAt() {
     const position = input.current?.selectionStart ?? body.length;
     const prefix = body.slice(0, position);
-    const addition = prefix && !/\s$/.test(prefix) ? ' @' : '@';
-    const next = prefix + addition + body.slice(input.current?.selectionEnd ?? position);
-    setBody(next);
+    const addition = prefix && !/(?:\s|(?:^|\s)[@＠])$/u.test(prefix) ? ' @' : '@';
+    const end = input.current?.selectionEnd ?? position;
+    const next = prefix + addition + body.slice(end);
+    replaceText(position, end, addition);
     const cursor = position + addition.length;
-    findMention(next, cursor);
+    findQuery(next, cursor);
     requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(cursor, cursor); });
   }
   function insertMention(value: Mention) {
-    if (!query) return;
+    if (query?.kind !== 'mention') return;
     const inserted = `@${value.label} `;
-    setBody(body.slice(0, query.start) + inserted + body.slice(query.end));
+    replaceText(query.start, query.end, inserted);
     setSelected(current => [...current.filter(item => item.id !== value.id || item.kind !== value.kind), value]);
     const cursor = query.start + inserted.length;
     setQuery(undefined);
@@ -661,9 +760,15 @@ function ChatRoom({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (requestSending.current || status === 'denied') return;
-    const targets = selected.filter(item => body.includes(`@${item.label} `) || body.trimEnd().endsWith(`@${item.label}`));
+    const mentionTokens = body.split(/(?:^|\s)@(?![@＠])/u).slice(1);
+    const targets = selected.filter(item => mentionTokens.some(token => token === item.label || token.startsWith(`${item.label} `)));
+    const storedBody = pending?.body ?? serializeFieldChatBoothBody(body, composer.picks);
+    if (!pending && storedBody.trim().length > 3000) {
+      setError('带摊位引用的消息超过长度限制，请缩短后发送。');
+      return;
+    }
     const attempt = pending ?? {
-      ...scope, operationId: operationId(), body, kind, files, taskId: task?.id, referenceKind: task?.referenceKind,
+      ...scope, operationId: operationId(), body: storedBody, kind, files, taskId: task?.id, referenceKind: task?.referenceKind,
       mentionUsers: targets.filter(item => item.kind === 'user').map(item => item.id),
       mentionAll: targets.some(item => item.kind === 'all'),
       mentionHallIds: targets.filter(item => item.kind === 'hall').map(item => item.id),
@@ -686,7 +791,7 @@ function ChatRoom({
         if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
       }
       merge([message]);
-      setBody('');
+      setComposer(emptyComposer);
       setTask(null);
       setKind('message');
       setFiles([]);
@@ -717,7 +822,7 @@ function ChatRoom({
       label: labelCounts.get(hall.name) === 1 ? hall.name : `${hall.name}（${hall.venueName}）`,
     })), ...mentions.map(member => ({ kind: 'user' as const, id: member.userId, label: member.displayName }))];
   }, [halls, mentions]);
-  const search = query?.text.toLowerCase();
+  const search = query?.kind === 'mention' ? query.text.toLowerCase() : undefined;
   const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const canSend = Boolean(pending || body.trim() || task || files.length) && status !== 'denied';
@@ -750,22 +855,37 @@ function ChatRoom({
       {older && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
       {!messages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
-      {messages.map(message => <article key={message.id} className={`field-chat-message${message.authorId === userId ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}>
-        <div className="field-chat-message-meta"><strong>{message.authorName}</strong><time dateTime={message.createdAt}>{clock.format(new Date(message.createdAt))}</time></div>
-        <div className="field-chat-bubble">
-          {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
-          {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
-          {message.body && <p>{message.body}</p>}
-          {message.taskId && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            onTaskOpen(message.taskId!, message.referenceKind);
-          }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
-          {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
-          {message.images.length > 0 && <div className="field-chat-images">{message.images.map((path, index) =>
-            <ChatImage key={path} client={client} scope={scope} path={path} number={index + 1} />)}</div>}
-        </div>
-      </article>)}
+      {messages.map((message, index) => {
+        const showAvatar = messages[index + 1]?.authorId !== message.authorId;
+        const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothReference?.(message.taskId) : undefined;
+        return <article key={message.id}
+          className={`field-chat-message${message.authorId === userId ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
+          data-continuation={messages[index - 1]?.authorId === message.authorId || undefined}>
+          {showAvatar ? <FieldChatAvatar url={avatarUrls.get(message.authorId)} authorName={message.authorName} />
+            : <span className="field-chat-avatar-space" aria-hidden="true" />}
+          <div className="field-chat-message-content">
+            <div className="field-chat-message-meta"><strong>{message.authorName}</strong><time dateTime={message.createdAt}>{clock.format(new Date(message.createdAt))}</time></div>
+            <div className="field-chat-bubble">
+              {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+              {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
+              {message.body && <p>{splitFieldChatBoothText(message.body, boothLookup, { eventDay: boothRoomDay }).map((piece, part) =>
+                piece.kind === 'booth' && onBoothOpen
+                  ? <ChatBoothLink key={part} booth={piece.booth} text={piece.text} onOpen={onBoothOpen} />
+                  : piece.text)}</p>}
+              {attachmentBooth && onBoothOpen && <ChatBoothLink attachment booth={attachmentBooth}
+                text={message.taskLabel ?? attachmentBooth.code} onOpen={onBoothOpen} />}
+              {message.taskId && !(attachmentBooth && onBoothOpen) && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                onTaskOpen(message.taskId!, message.referenceKind);
+              }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
+              {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
+              {message.images.length > 0 && <div className="field-chat-images">{message.images.map((path, index) =>
+                <ChatImage key={path} client={client} scope={scope} path={path} number={index + 1} />)}</div>}
+            </div>
+          </div>
+        </article>;
+      })}
     </div>
     {canCompose && <form className="field-chat-compose" onSubmit={submit}>
       {hasAttachments && <div className="field-chat-attachments" aria-label="消息附件与提示">
@@ -779,15 +899,29 @@ function ChatRoom({
         <button type="button" className="field-icon-button" aria-label={`移除图片 ${index + 1}`} disabled={editorDisabled} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={16} /></button>
       </div>)}
       </div>}
-      {query && !editorDisabled && <div className="field-chat-mentions" aria-label="选择提及对象">
+      {query?.kind === 'mention' && !editorDisabled && <div className="field-chat-mentions" aria-label="选择提及对象">
         {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertMention(item)}>
           <span>@{item.label}</span>{item.kind === 'hall' && <small>展厅 · {item.venueName}</small>}
         </button>)}
         {!matching.length && <p>没有匹配的成员或展厅。</p>}
         {mentionError && <button type="button" onClick={refreshMentionOptions}>{mentionError} 重试</button>}
       </div>}
+      {query?.kind === 'booth' && !editorDisabled && <div id={boothListId} role="listbox" className="field-chat-mentions"
+        aria-label="选择引用摊位" onScroll={event => {
+          const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+          if (hasMoreBooths && scrollTop + clientHeight >= scrollHeight - 30) setBoothLimit(boothLimit + boothChoiceStep);
+        }}>
+        {boothChoices.map((booth, index) => <button key={fieldChatBoothKey(booth)} id={`${boothListId}-${index}`} role="option"
+          aria-selected={index === boothIndex} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertBooth(booth)}>
+          <span><strong>{booth.code}</strong>{booth.boothName ? ` · ${booth.boothName}` : ''}</span>
+          <small>{[booth.eventDay?.slice(5).replace('-', '/'), booth.hallName, boothStatuses[booth.status]].filter(Boolean).join(' · ')}</small>
+        </button>)}
+        {!boothChoices.length && <p>没有匹配的摊位。仍可输入编号或其他文字。</p>}
+      </div>}
       <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
         disabled={editorDisabled} enterKeyHint="send" onKeyDown={composeKey}
+        aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
+        aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
           composing.current = false;
           ignoreImeBreakUntil.current = performance.now() + 50;

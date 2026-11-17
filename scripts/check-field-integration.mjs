@@ -22,7 +22,7 @@ try {
     create role authenticated;
     create role service_role bypassrls;
     create schema auth;
-    create table auth.users(id uuid primary key, is_anonymous boolean not null default false);
+    create table auth.users(id uuid primary key, is_anonymous boolean not null default false, raw_user_meta_data jsonb);
     create function auth.uid() returns uuid language sql stable as
       $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     create function auth.jwt() returns jsonb language sql stable as
@@ -392,6 +392,23 @@ try {
   assert.equal(await read('supabase/migrations/' + boothReferenceMigrations[0]), boothReferences);
   await db.exec(boothReferences);
   await verify('verify-field-chat-booth-references.sql');
+
+  stage = 'chat booth catalog';
+  const boothCatalog = await read('database/field-chat-booth-catalog.sql');
+  const boothCatalogMigrations = names.filter(name => name.endsWith('_stallrun_field_chat_booth_catalog.sql'));
+  assert.equal(boothCatalogMigrations.length, 1, 'Expected one chat booth catalog migration.');
+  assert.equal(await read('supabase/migrations/' + boothCatalogMigrations[0]), boothCatalog);
+  await db.exec(boothCatalog);
+  await verify('verify-field-chat-booth-catalog.sql');
+
+  stage = 'chat avatars';
+  await db.exec(await read('database/account-profile-avatars.sql'));
+  const chatAvatars = await read('database/field-chat-avatars.sql');
+  const chatAvatarMigrations = names.filter(name => name.endsWith('_stallrun_field_chat_avatars.sql'));
+  assert.equal(chatAvatarMigrations.length, 1, 'Expected one chat avatar migration.');
+  assert.equal(await read('supabase/migrations/' + chatAvatarMigrations[0]), chatAvatars);
+  await db.exec(chatAvatars);
+  await verify('verify-field-chat-avatars.sql');
 
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',

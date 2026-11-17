@@ -1,0 +1,17 @@
+.field-chat-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 32px;
+  align-self: flex-end;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border: 1px solid var(--field-line, #d8e4d3);
+  border-radius: 50%;
+  background: #e5eee1;
+  color: #315c44;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+.field-chat-avatar img { width: 100%; height: 100%; object-fit: cover; }
