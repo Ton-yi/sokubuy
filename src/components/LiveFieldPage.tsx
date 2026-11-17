@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowLeft, Camera, Check, ChevronDown, ClipboardList, History, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Minus, Pencil, Plus, Settings, Share2 } from 'lucide-react';
+import { ArrowLeft, Camera, Check, ChevronDown, ClipboardList, History, Image as ImageIcon, ListChecks, Map as MapIcon, MapPin, MessageCircle, Minus, Pencil, Plus, RotateCw, Settings, Share2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subscribeFieldOperations, withFieldRequestDeadline, type FieldOperation, type FieldOperationsSnapshot, type FieldTaskState } from '../lib/field-operations.ts';
@@ -64,7 +64,7 @@ type Sheet = TaskSheet
   | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual' }
   | SettlementSheet
   | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | SettlementSheet }
-  | { kind: 'settings' | 'event' | 'add' | 'log' | 'status' };
+  | { kind: 'settings' | 'event' | 'add' | 'log' | 'status' | 'purchase-sync' };
 type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 type Notice = { body: string; signingTask?: string };
 type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
@@ -220,7 +220,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const photoTask = useRef<string>(undefined);
   const write = useRef<AbortController>(undefined);
   const retry = useRef<{ key: string; id: string }>(undefined);
-  const closeAfterPurchase = useRef<string>(undefined);
   const mounted = useRef(true);
   const openedLink = useRef<string>(undefined);
   const centeredBooth = useRef<typeof activeBooth>(undefined);
@@ -309,17 +308,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }), [client, teamId, eventId, userId]);
   const { refresh } = reads;
-  const [lastSyncedPurchase, setLastSyncedPurchase] = useState<{ taskId: string; receiptId: string; version?: string }>();
+  const [syncedPurchases, setSyncedPurchases] = useState(() => new Map<string, { receiptId: string; version: string }>());
   const purchaseQueue = useFieldPurchaseQueue(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
-  }, !accessLost, {
+  }, !accessLost, preferences.purchaseSyncSeconds, {
     onConfirmed(attempt, receipt) {
       const { taskId, quantity } = attempt.command;
-      if (closeAfterPurchase.current === attempt.id) {
-        closeAfterPurchase.current = undefined;
-        setSheet(current => current?.kind === 'task' && current.id === taskId ? undefined : current);
-      }
-      setLastSyncedPurchase({ taskId, receiptId: attempt.id, version: receipt.taskVersion });
+      const version = receipt.taskVersion;
+      if (version) setSyncedPurchases(previous => new Map(previous).set(taskId, { receiptId: attempt.id, version }));
       setNotice({ body: '购买记录已同步', signingTask: quantity > 0 && preferences.deferral.enabled ? taskId : undefined });
       void refresh();
     },
@@ -469,11 +465,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   async function save(command: FieldOperation, close = false, preparingEditor = false, draft?: PurchaseDraft) {
     if (write.current) return false;
     if ('taskId' in command && purchaseQueue.tasks.get(command.taskId)?.pending) {
-      setWriteError('这项任务的购买记录正在等待同步。');
+      setWriteError('这项任务已有一笔购买记录正在同步，请先查看原记录。');
       return false;
     }
-    if ('taskId' in command && lastSyncedPurchase?.taskId === command.taskId && lastSyncedPurchase.version &&
-      BigInt(command.version) < BigInt(lastSyncedPurchase.version)) {
+    const synced = 'taskId' in command ? syncedPurchases.get(command.taskId) : undefined;
+    if ('taskId' in command && synced && BigInt(command.version) < BigInt(synced.version)) {
       setWriteError('购买记录已同步，正在读取最新结果。');
       void refresh();
       return false;
@@ -486,12 +482,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         return false;
       }
       try {
-        const attempt = purchaseQueue.journal.queue(command, draft, id);
+        purchaseQueue.journal.queue(command, draft, id);
         retry.current = undefined;
-        if (close) closeAfterPurchase.current = attempt.id;
+        if (close) setSheet(undefined);
         setWriteError('');
-        setNotice({ body: '购买记录已保存在此设备，等待同步。' });
-        purchaseQueue.retry();
+        setNotice(undefined);
         return true;
       } catch (cause) {
         if (!(cause instanceof FieldPurchaseStorageError) || !navigator.onLine) {
@@ -513,6 +508,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         executeFieldOperation(client, teamId, eventId, id, command, { expectedUserId: userId, signal }));
       if (request.signal.aborted || !mounted.current) return false;
       retry.current = undefined;
+      const version = receipt.taskVersion;
+      if (command.type === 'record' && version) {
+        setSyncedPurchases(previous => new Map(previous).set(command.taskId, { receiptId: id, version }));
+      }
       if (draft) {
         try { purchaseQueue.journal.discardDraft(draft); }
         catch { /* The cloud write was confirmed even if local storage is unavailable. */ }
@@ -736,12 +735,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const purchaseEditable = canSavePurchase(taskState);
   const taskRecovery = taskState && purchaseQueue.tasks.get(taskState.taskId);
   const recoveredDraft = taskRecovery?.pending?.draft ?? taskRecovery?.draft;
-  const purchaseSyncing = taskState?.taskId === purchaseQueue.syncingTaskId;
-  const confirmedPurchase = lastSyncedPurchase?.taskId === taskState?.taskId ? lastSyncedPurchase : undefined;
+  const purchaseSyncing = !!taskState && purchaseQueue.syncingTaskIds.has(taskState.taskId);
+  const confirmedPurchase = taskState && syncedPurchases.get(taskState.taskId);
   const waitingForPurchaseRead = Boolean(taskState && confirmedPurchase?.version && BigInt(taskState.version) < BigInt(confirmedPurchase.version));
   const recovery: PurchaseEditorRecovery | undefined = taskState && (canSavePurchase(taskState) || taskRecovery) ? {
     draft: recoveredDraft,
     pending: Boolean(taskRecovery?.pending),
+    pendingError: taskRecovery?.pending?.error,
     rejected: taskRecovery?.rejected?.error,
     offline: !online,
     persistDraft(input, previous) { return purchaseQueue.journal.saveDraft(taskState.taskId, previous?.id ?? operationId(), input, previous); },
@@ -753,6 +753,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   } : undefined;
   const partialOnly = !recoveredDraft || !recoveredDraft.price.trim() && !recoveredDraft.note.trim() && !recoveredDraft.cancelled;
   const recoveryRows = [...purchaseQueue.tasks.entries()];
+  const pendingCount = recoveryRows.filter(([, item]) => item.pending).length;
+  const failedCount = recoveryRows.filter(([, item]) => item.pending && (!online || item.pending.error)).length;
+  const reviewCount = recoveryRows.filter(([, item]) => item.rejected && !item.pending).length;
+  const draftCount = recoveryRows.length - pendingCount - reviewCount;
   const mentions = reminders.filter(item => item.tab === 'chat');
   const mention = mentions[0];
   const taskNotification = taskNotifications.queue[0];
@@ -804,6 +808,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function card(row: CloudDemandTask) {
     const state = states.get(row.taskId);
     const late = deferralRows.get(row.taskId);
+    const local = purchaseQueue.tasks.get(row.taskId);
     return <LiveFieldTaskCard key={row.taskId} task={row} state={state} preferences={taskPreferences} scope={{ client, teamId, eventId, userId }}
       selected={selected?.has(row.taskId)} selecting={selected !== null} onSelect={() => changeSelection(row.taskId)}
       onStartSelect={() => changeSelection(row.taskId)} onAction={(action, target) => perform(row, action, target)}
@@ -815,6 +820,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       }}
       deferPanel={deferralPanel(row, canWrite)}
       deferredLabel={late ? tokyoDeferralTime.format(new Date(late.dueAt)) + (Date.parse(late.dueAt) <= deferrals.now ? ' · 已到时间' : '') : undefined}
+      purchaseSyncLabel={local?.pending ? !online || local.pending.error ? '待同步' : '同步中' : local?.rejected ? '购买记录需核对' : undefined}
       busy={busy} />;
   }
 
@@ -834,6 +840,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
     {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
   </>;
+  const queueHasAttention = failedCount > 0 || reviewCount > 0;
+  const sendingCount = pendingCount - failedCount;
+  const queueTitle = [failedCount && `${failedCount} 项待同步`, sendingCount && `${sendingCount} 项同步中`,
+    reviewCount && `${reviewCount} 项需核对`, draftCount && `${draftCount} 项草稿`].filter(Boolean).join(' · ');
+  const purchaseSyncButton = <button type="button" className="live-field-sync-button secondary"
+    onClick={event => openSheet({ kind: 'purchase-sync' }, event.currentTarget)}>
+    <RotateCw size={16} aria-hidden="true" />
+    <span><strong>购买同步</strong><small>{failedCount ? '购买记录已保存在此设备' : queueTitle}</small></span>
+    {failedCount > 0 && <span>{queueTitle}</span>}
+  </button>;
   const pageStatus = readError || writeError || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : pendingPhoto ? '照片等待重新上传' : '');
   const topbar = <header className="field-topbar" onFocusCapture={() => setChromeHidden(false)}>
     <button type="button" className="field-icon-button" aria-label="返回活动工作区" onClick={onBack}><ArrowLeft size={21} /></button>
@@ -865,6 +881,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
           onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>}
+        {(queueHasAttention || (tab === 'tasks' && recoveryRows.length > 0)) && purchaseSyncButton}
         <section hidden={tab !== 'map'} aria-label="活动地图">
           {dayWithoutMap ? <p className="field-notice">这一天暂无可显示的地图。可从「待办」查看任务。</p> : <>
           {maps.length > 1 && <div className="field-map-picker"><EventMapSelector maps={maps} selectedMapId={mapId} eventDays={eventDays} disabled={busy}
@@ -907,23 +924,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={inDeferred ? '滞后任务' : '待办任务'}>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
-          {recoveryRows.length > 0 && <details className="live-field-recovery">
-            <summary>本机购买记录 · {recoveryRows.length} 项</summary>
-            <ul>{recoveryRows.map(([taskId, item]) => {
-              const row = rows.find(candidate => candidate.taskId === taskId);
-              const draft = item.pending?.draft ?? item.draft;
-              const label = item.pending ? (purchaseQueue.syncingTaskId === taskId ? '正在同步' : '待同步') : item.rejected ? '需核对' : '草稿';
-              return <li key={taskId}>
-                {row ? <button type="button" className="text-button" onClick={() => openTask(taskId)}>{row.boothCode} · {row.itemName}</button>
-                  : <span>{draft ? `数量 ${draft.quantity || '—'} · 单价 ${draft.price || '待补价'}` : '购买记录'}</span>}
-                <small>{label}</small>
-                {!row && draft?.note && <p>{draft.note}</p>}
-                {!row && item.rejected?.error && <p>{item.rejected.error}</p>}
-              </li>;
-            })}</ul>
-            {online && recoveryRows.some(([, item]) => item.pending) && <button type="button" className="text-button"
-              disabled={Boolean(purchaseQueue.syncingTaskId)} onClick={purchaseQueue.retry}>重试待同步记录</button>}
-          </details>}
           {commentSearchError}
           {selected && <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
             {!inDeferred && eventDays && eventDays.length > 1 && <button type="button" className="secondary"
@@ -1039,12 +1039,30 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {sheet && <FieldSheet title={sheet.kind === 'task' ? task ? task.boothCode + ' · ' + task.itemName : '任务详情'
       : sheet.kind === 'booth' ? sheet.code : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : sheet.image === 'product' ? '商品图' : '摊位图片'
-          : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态'
+          : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? '购买同步'
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
       close={closeSheet} restoreTo={opener.current} label="现场操作"
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy}>
       {errors}{capture}
       {sheet.kind === 'status' && pageFeedback}
+      {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label="购买同步记录">
+        {failedCount > 0 && <p className="field-notice" role="status">购买记录已保存在此设备，可继续处理其他任务。</p>}
+        {recoveryRows.length > 0 ? <ul>{recoveryRows.map(([taskId, item]) => {
+          const row = rows.find(candidate => candidate.taskId === taskId);
+          const draft = item.pending?.draft ?? item.draft;
+          const label = item.pending ? !online ? '待联网' : purchaseQueue.syncingTaskIds.has(taskId) ? '同步中'
+            : item.pending.error ? '待重试' : '等待发送' : item.rejected ? '需核对' : '草稿';
+          return <li key={taskId}>
+            {row ? <button type="button" className="text-button" onClick={() => openTask(taskId)}>{row.boothCode} · {row.itemName}</button>
+              : <strong>购买记录</strong>}
+            <small>{label}</small>
+            {draft && <p>{row?.eventDay && `${row.eventDay} · `}数量 {draft.quantity || '—'} · 单价 {draft.price ? `¥${draft.price}` : '待补价'}</p>}
+            {(item.pending?.error || item.rejected?.error) && <p>{item.pending?.error ?? item.rejected?.error}</p>}
+            {draft?.note && <p>{draft.note}</p>}
+          </li>;
+        })}</ul> : <p className="field-shared-empty" role="status">暂无待同步记录。</p>}
+        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={purchaseQueue.retry}>立即同步</button>}
+      </section>}
       {sheet.kind === 'settings' && <div className="live-field-form"><FieldPushSettings client={client} userId={userId} />
         <FieldPreferences value={preferences} onChange={setPreferences} /></div>}
       {sheet.kind === 'event' && <div className="live-field-form">

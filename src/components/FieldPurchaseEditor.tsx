@@ -8,6 +8,7 @@ type RecordOperation = Extract<FieldOperation, { type: 'record' }>;
 export type PurchaseEditorRecovery = {
   draft?: PurchaseDraft;
   pending?: boolean;
+  pendingError?: string;
   rejected?: string;
   offline?: boolean;
   persistDraft: (input: PurchaseDraftInput, previous?: PurchaseDraft) => PurchaseDraft;
@@ -66,7 +67,10 @@ function PurchaseRecoveryStatus({ recovery, draft, storageFailed, busy }: {
   busy: boolean;
 }) {
   if (recovery?.pending) return <div className="field-notice" role="status">
-    {busy ? '正在同步购买记录…' : '购买记录已保存在此设备，等待同步。'}
+    {recovery.offline ? '购买记录已保存在此设备，联网后会自动同步。'
+      : busy ? '正在同步购买记录…'
+        : recovery.pendingError ? '购买记录已保存在此设备，稍后会自动重试。' : '购买记录即将同步…'}
+    {!busy && !recovery.offline && recovery.pendingError && <p>{recovery.pendingError}</p>}
     {recovery.onRetry && !recovery.offline && !busy && <button type="button" onClick={recovery.onRetry}>重试同步</button>}
   </div>;
   if (storageFailed) return <p className="field-error" role="alert">最新输入暂时无法保存在此设备，请保持页面打开，联网后再提交。</p>;

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { executeFieldOperation } from '../src/lib/field-operations.ts';
 import { createFieldPurchaseRecovery, FieldPurchasePendingError, FieldPurchaseStorageError,
   type PurchaseDraftInput, type PurchaseRecordCommand } from '../src/lib/field-purchase-recovery.ts';
 
@@ -47,6 +49,56 @@ test('a lost response reopens with the exact operation ID and command until the 
   reopened.confirm(queued);
   assert.deepEqual(first.attempts(), []);
   assert.deepEqual(first.drafts('task'), []);
+});
+
+test('a transient failure is shown only after an attempt and survives reopening without changing its command', () => {
+  const storage = new BrowserStorage();
+  const opened = createFieldPurchaseRecovery(scope, storage);
+  const queued = opened.queue(record, undefined, 'recoverable-request');
+  assert.equal(queued.error, undefined);
+  assert.equal(queued.failedAt, undefined);
+  opened.fail(queued, '服务器未及时响应，请重试。');
+  const reopened = createFieldPurchaseRecovery(scope, storage);
+  const [pending] = reopened.attempts();
+  assert.equal(pending.id, queued.id);
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.error, '服务器未及时响应，请重试。');
+  assert.ok(typeof pending.failedAt === 'number' && pending.failedAt >= queued.createdAt);
+  assert.deepEqual(pending.command, record);
+  assert.deepEqual(reopened.queue(record), pending);
+  reopened.reject(pending, '任务资料有更新。');
+  reopened.fail(pending, '已过时的失败通知。');
+  assert.deepEqual(reopened.attempts(), [{ ...queued, status: 'rejected', error: '任务资料有更新。' }]);
+  reopened.discardRejected(pending);
+  assert.deepEqual(reopened.attempts(), []);
+});
+
+test('an accepted legacy purchase receipt missing taskVersion resumes through the original operation', async () => {
+  const recovery = createFieldPurchaseRecovery(scope, new BrowserStorage());
+  const command = { ...record, version: '9007199254740993' };
+  const attempt = recovery.queue(command, undefined, 'existing-operation');
+  const legacyReceipt = { revision: '57', taskId: record.taskId, purchaseId: 'already-saved' };
+  const client = {
+    rpc(name: string, params: Record<string, unknown>) {
+      assert.equal(name, 'field_command');
+      assert.equal(params.p_operation_id, attempt.id);
+      assert.deepEqual(params.p_command, command);
+      return Promise.resolve({ data: legacyReceipt, error: null });
+    },
+  } as unknown as SupabaseClient;
+  const receipt = await executeFieldOperation(client, scope.teamId, scope.eventId, attempt.id, attempt.command);
+  assert.deepEqual(receipt, { ...legacyReceipt, taskVersion: '9007199254740994' });
+  recovery.confirm(attempt);
+  assert.deepEqual(recovery.attempts(), []);
+  assert.deepEqual(recovery.drafts(), []);
+});
+
+test('an inconsistent or incomplete purchase receipt leaves its operation unconfirmed', async () => {
+  const receipt = { revision: '57', taskId: record.taskId, purchaseId: 'saved', taskVersion: '6' };
+  for (const data of [{ ...receipt, taskId: 'other' }, { ...receipt, taskVersion: '7' }, { ...receipt, purchaseId: '' }]) {
+    const client = { rpc: () => Promise.resolve({ data, error: null }) } as unknown as SupabaseClient;
+    await assert.rejects(executeFieldOperation(client, scope.teamId, scope.eventId, 'operation', record), /服务器回执暂未确认/);
+  }
 });
 
 test('a conflict keeps the original quick submission for review until it is explicitly replaced', () => {
@@ -115,4 +167,17 @@ test('another replay for the same scope skips while the first is sending', async
   finish('confirmed');
   assert.equal(await run, 'confirmed');
   assert.equal(await second.withReplayLock(async () => 'next'), 'next');
+});
+
+test('a slow purchase does not take the replay lock for another task', async () => {
+  const storage = new BrowserStorage();
+  const first = createFieldPurchaseRecovery(scope, storage);
+  const second = createFieldPurchaseRecovery(scope, storage);
+  let finish!: () => void;
+  const sending = new Promise<void>(resolve => { finish = resolve; });
+  const run = first.withReplayLock(() => sending, 'slow-task');
+  assert.equal(await second.withReplayLock(async () => 'unexpected', 'slow-task'), undefined);
+  assert.equal(await second.withReplayLock(async () => 'confirmed', 'another-task'), 'confirmed');
+  finish();
+  await run;
 });

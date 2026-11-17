@@ -22,6 +22,7 @@ import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type D
 import MapManagement, { type MapManagementActivityHall, type MapManagementProps } from './MapManagement.tsx';
 import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
 import HallMapBackgroundLibrary from './HallMapBackgroundLibrary.tsx';
+import ImageUpload from './ImageUpload.tsx';
 import type { ActivityDayContext } from './ActivityCalendar.tsx';
 import TemplateVenuePicker, { readLegacyTemplateDirectory, type TemplateLocation } from './TemplateVenuePicker.tsx';
 import './map-draft-workbench.css';
@@ -58,6 +59,7 @@ type Props = {
 };
 
 const blankBackground = { name: '空白底图', width: 1600, height: 1000, opacity: 1 };
+const backgroundImageTypes = 'image/png,image/jpeg,image/webp';
 const autosaveKey = 'stallrun.map-editor.autosave';
 const autosaveInterval = 60_000;
 const boothSyncDelay = 650;
@@ -157,9 +159,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const creationFromManager = useRef(false);
   const templateInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
-  const newImageInput = useRef<HTMLInputElement>(null);
   const includeImage = useRef(false);
-  const imageAction = useRef<'new' | 'replace' | 'new-template'>('new');
   const templateScope = `${scope}:template`;
   const activityScope = eventId ? `${scope}:event:${eventId}` : null;
   const currentScope = mode === 'activity' ? activityScope ?? templateScope : templateScope;
@@ -542,11 +542,6 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     event.preventDefault();
   }
 
-  function chooseImage(action: typeof imageAction.current) {
-    imageAction.current = action;
-    (action === 'new-template' ? newImageInput : imageInput).current?.click();
-  }
-
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
@@ -565,26 +560,26 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     finally { setBusy(false); }
   }
 
-  async function attachImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    const action = imageAction.current;
-    event.currentTarget.value = '';
-    if (!file || busy || syncing || editingCell || (action !== 'replace' && locked) || (action === 'replace' && !edit)) return;
+  async function attachImage(file: File, action: 'new-template' | 'replace') {
+    if (busy || syncing || editingCell || (action === 'new-template' ? locked : !edit)) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const image = await readTemplateImage(file);
-      if (action !== 'replace' || !edit) {
-        const fromDialog = action === 'new-template';
-        newMap(fromDialog ? 'template' : mode, fromDialog ? createLocation : location, fromDialog ? createName : undefined, image);
+      if (action === 'new-template') {
+        newMap('template', createLocation, createName, image);
         return;
       }
+      if (!edit) return;
       const background = { name: image.name, width: image.width, height: image.height, opacity: edit.file.background?.opacity ?? 1 };
       setEdit({ ...edit, file: { ...edit.file, background }, image, imageHash: undefined, imagePath: undefined, dirty: true });
       notify(edit.file.cells.length ? '已更换底图并保留格子，请核对它们在新底图上的位置。' : '已载入底图，可以开始配置摊位。');
       fitCanvas();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '底图暂时无法读取。'); }
+    } catch (cause) {
+      if (action === 'new-template') throw cause;
+      setError(cause instanceof Error ? cause.message : '底图暂时无法读取。');
+    }
     finally { setBusy(false); }
   }
 
@@ -1058,7 +1053,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           setDialog('apply');
         },
       } : undefined}
-      onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && !editingCell ? () => chooseImage('replace') : undefined}
+      onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && !editingCell ? () => imageInput.current?.click() : undefined}
       onImport={chooseImport} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
       onShowVersions={saved ? () => void showVersions() : undefined}
       onDiscard={dirty && !editingCell ? () => {
@@ -1094,12 +1089,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           <TemplateVenuePicker {...selectors} value={createLocation} onChange={setCreateLocation} disabled={busy} />
           {locationError && <p className="event-map-note">团队展厅目录暂时无法读取，请重试后选择。</p>}
           {error && <p className="environment-error" role="alert">{error}</p>}
-          {dialog === 'image' && <input type="file" accept="image/png,image/jpeg,image/webp" ref={newImageInput} hidden onChange={event => void attachImage(event)} />}
-          <button type="button" className="primary" disabled={busy || (dialog === 'location' && !createLocation)} onClick={() => {
+          {dialog === 'image' ? <ImageUpload accept={backgroundImageTypes} disabled={locked} onFile={file => attachImage(file, 'new-template')} />
+          : <button type="button" className="primary" disabled={busy || (dialog === 'location' && !createLocation)} onClick={() => {
             if (dialog === 'location') applyLocation();
-            else if (dialog === 'image') chooseImage('new-template');
             else newMap('template', createLocation, createName);
-          }}>{dialog === 'location' ? '应用展厅' : dialog === 'image' ? '选择图片' : '添加空白底图'}</button>
+          }}>{dialog === 'location' ? '应用展厅' : '添加空白底图'}</button>}
         </WorkspaceDialog>}
         {dialog === 'versions' && <WorkspaceDialog title="模板版本记录" busy={busy} onClose={() => setDialog(null)}>
           <p>恢复时会载入该版本。再次保存会建立新版本，旧记录仍可查阅。</p>
@@ -1123,7 +1117,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {
             setCreateLocation(location); setError(''); setDialog('location');
           }}>设置会场与展厅</button>
-          <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => chooseImage('replace')}>{edit.image ? '更换底图' : '上传底图'}</button>
+          <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => imageInput.current?.click()}>{edit.image ? '更换底图' : '上传底图'}</button>
           {edit.image && background && <label>底图透明度 <output>{Math.round(background.opacity * 100)}%</output>
             <input type="range" min={0} max={100} value={Math.round(background.opacity * 100)} disabled={busy || editingCell} onChange={event => {
               setEdit({ ...edit, file: { ...edit.file, background: { ...background, opacity: Number(event.currentTarget.value) / 100 } }, dirty: true });
@@ -1222,7 +1216,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       {notice && !workspaceOpen && <p className="environment-message" role="status">{notice}</p>}
     </div>
     <input type="file" accept=".json,application/json" ref={templateInput} hidden onChange={event => void importFile(event)} />
-    <input type="file" accept="image/png,image/jpeg,image/webp" ref={imageInput} hidden onChange={event => void attachImage(event)} />
+    <input type="file" accept={backgroundImageTypes} ref={imageInput} hidden onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) void attachImage(file, 'replace');
+    }} />
     {workspace}
   </>;
 }

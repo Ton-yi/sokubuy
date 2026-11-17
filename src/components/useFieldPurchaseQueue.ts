@@ -8,15 +8,17 @@ type RecoveryView = { tasks: Map<string, RecoveredTask>; error: string };
 
 export function useFieldPurchaseQueue(client: SupabaseClient, scope: {
   projectRef: string; userId: string; teamId: string; eventId: string;
-}, active: boolean, handlers: {
+}, active: boolean, purchaseSyncSeconds: number, handlers: {
   onConfirmed: (attempt: PurchaseAttempt, receipt: FieldOperationReceipt) => void;
   onRejected: () => void;
 }) {
   const { projectRef, userId, teamId, eventId } = scope;
   const journal = useMemo(() => createFieldPurchaseRecovery({ projectRef, userId, teamId, eventId }), [projectRef, userId, teamId, eventId]);
   const [change, setChange] = useState(0);
-  const [syncingTaskId, setSyncingTaskId] = useState<string>();
-  const wake = useRef<() => void>(() => {});
+  const [syncingTaskIds, setSyncingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const wake = useRef<(force: boolean) => void>(() => {});
+  const period = useRef(purchaseSyncSeconds);
+  period.current = purchaseSyncSeconds;
   const callbacks = useRef(handlers);
   callbacks.current = handlers;
   const view = useMemo<RecoveryView>(() => {
@@ -40,83 +42,110 @@ export function useFieldPurchaseQueue(client: SupabaseClient, scope: {
   }, [journal, change]);
 
   useEffect(() => {
-    setSyncingTaskId(undefined);
+    setSyncingTaskIds(new Set());
     let stopped = false;
-    let running: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let retryDelay = 2500;
+    const running = new Map<string, AbortController>();
+    const lockRetry = new Map<string, number>();
+    const forced = new Set<string>();
     const usable = () => active && !stopped && navigator.onLine && !document.hidden;
 
-    function schedule(delay: number) {
-      if (!usable() || running || timer !== undefined) return;
-      timer = setTimeout(() => { timer = undefined; void replay(); }, delay);
+    function stopTimer() {
+      clearTimeout(timer);
+      timer = undefined;
     }
 
-    async function replay() {
-      if (!usable() || running) return;
+    function pump(force = false) {
+      stopTimer();
+      if (!usable()) return;
+      let pending: PurchaseAttempt[];
+      try { pending = journal.attempts().filter(attempt => attempt.status === 'pending'); }
+      catch { return; }
+      const now = Date.now();
+      const present = new Set(pending.map(attempt => attempt.id));
+      for (const id of lockRetry.keys()) {
+        if (!present.has(id) || force) lockRetry.delete(id);
+      }
+      for (const id of forced) {
+        if (!present.has(id)) forced.delete(id);
+      }
+      const seen = new Set<string>();
+      let nextWake = Infinity;
+      for (const attempt of pending) {
+        const taskId = attempt.command.taskId;
+        if (seen.has(taskId)) continue;
+        seen.add(taskId);
+        const inFlight = running.get(taskId);
+        if (force && (!inFlight || inFlight.signal.aborted)) forced.add(attempt.id);
+        if (inFlight) continue;
+        const due = Math.max(lockRetry.get(attempt.id) ?? 0,
+          forced.has(attempt.id) || attempt.failedAt === undefined ? 0 : attempt.failedAt + period.current * 1000);
+        if (due <= now && running.size < 2) void replay(attempt);
+        else nextWake = Math.min(nextWake, due);
+      }
+      if (running.size < 2 && Number.isFinite(nextWake)) timer = setTimeout(pump, Math.max(0, nextWake - now));
+    }
+
+    async function replay(attempt: PurchaseAttempt) {
+      const taskId = attempt.command.taskId;
       const request = new AbortController();
-      running = request;
-      let retry = false;
+      running.set(taskId, request);
+      setSyncingTaskIds(new Set(running.keys()));
       try {
-        if (!journal.attempts().some(attempt => attempt.status === 'pending')) return;
         const replayed = await journal.withReplayLock(async () => {
-          for (const attempt of journal.attempts()) {
-            if (!usable() || request.signal.aborted) break;
-            if (attempt.status !== 'pending') continue;
-            setSyncingTaskId(attempt.command.taskId);
-            try {
-              const receipt = await withFieldRequestDeadline(request.signal, signal =>
-                executeFieldOperation(client, teamId, eventId, attempt.id, attempt.command, { expectedUserId: userId, signal }));
-              if (request.signal.aborted) break;
-              if (receipt.taskId !== attempt.command.taskId || !receipt.purchaseId || !receipt.taskVersion) return false;
-              journal.confirm(attempt);
-              callbacks.current.onConfirmed(attempt, receipt);
-            } catch (cause) {
-              if (request.signal.aborted) break;
-              if (cause instanceof FieldWriteRejectedError) {
-                journal.reject(attempt, cause.message);
-                callbacks.current.onRejected();
-              } else {
-                return false;
-              }
+          const first = journal.attempts().find(candidate => candidate.status === 'pending' && candidate.command.taskId === taskId);
+          if (!usable() || request.signal.aborted || first?.id !== attempt.id) return true;
+          forced.delete(attempt.id);
+          try {
+            const receipt = await withFieldRequestDeadline(request.signal, signal =>
+              executeFieldOperation(client, teamId, eventId, attempt.id, attempt.command, { expectedUserId: userId, signal }));
+            if (request.signal.aborted) return true;
+            journal.confirm(attempt);
+            callbacks.current.onConfirmed(attempt, receipt);
+          } catch (cause) {
+            if (request.signal.aborted) return true;
+            if (cause instanceof FieldWriteRejectedError) {
+              journal.reject(attempt, cause.message);
+              callbacks.current.onRejected();
+            } else {
+              const message = cause instanceof Error && !(cause instanceof TypeError) ? cause.message : '暂未收到服务器回执。';
+              journal.fail(attempt, message);
             }
           }
           return true;
-        });
-        retry = !replayed || journal.attempts().some(attempt => attempt.status === 'pending');
+        }, taskId);
+        if (replayed === undefined) lockRetry.set(attempt.id, Date.now() + 1000);
+        else lockRetry.delete(attempt.id);
       } catch {
-        retry = true;
+        if (stopped || request.signal.aborted) return;
+        lockRetry.set(attempt.id, Date.now() + period.current * 1000);
         setChange(value => value + 1);
       } finally {
-        running = undefined;
-        if (!stopped) setSyncingTaskId(undefined);
-        if (retry) {
-          schedule(retryDelay);
-          retryDelay = Math.min(retryDelay * 2, 30_000);
-        } else retryDelay = 2500;
+        running.delete(taskId);
+        if (!stopped) {
+          setSyncingTaskIds(new Set(running.keys()));
+          pump();
+        }
       }
     }
 
     function retryNow() {
       setChange(value => value + 1);
-      clearTimeout(timer);
-      timer = undefined;
-      retryDelay = 2500;
-      schedule(0);
+      pump(true);
     }
     function offline() {
-      clearTimeout(timer);
-      timer = undefined;
-      running?.abort();
+      stopTimer();
+      for (const request of running.values()) request.abort();
     }
-    function visibility() { if (!document.hidden) retryNow(); }
-    const unsubscribe = journal.subscribe(() => {
+    function visibility() { if (document.hidden) stopTimer(); else retryNow(); }
+    const unsubscribe = journal.subscribe(change => {
       setChange(value => value + 1);
-      schedule(0);
+      if (change === 'queued') pump();
     });
-    wake.current = retryNow;
+    wake.current = force => { if (force) retryNow(); else pump(); };
     window.addEventListener('online', retryNow);
     window.addEventListener('offline', offline);
+    window.addEventListener('focus', retryNow);
     document.addEventListener('visibilitychange', visibility);
     retryNow();
     return () => {
@@ -126,9 +155,12 @@ export function useFieldPurchaseQueue(client: SupabaseClient, scope: {
       wake.current = () => {};
       window.removeEventListener('online', retryNow);
       window.removeEventListener('offline', offline);
+      window.removeEventListener('focus', retryNow);
       document.removeEventListener('visibilitychange', visibility);
     };
   }, [active, client, eventId, journal, teamId, userId]);
 
-  return { ...view, journal, syncingTaskId, retry: () => wake.current() };
+  useEffect(() => { wake.current(false); }, [purchaseSyncSeconds]);
+
+  return { ...view, journal, syncingTaskIds, retry: () => wake.current(true) };
 }

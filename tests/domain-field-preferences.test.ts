@@ -35,6 +35,20 @@ test('existing task controls retain their saved behavior and defaults', () => {
   assert.equal(value.normal.checkbox.hold, defaults.normal.checkbox.hold);
 });
 
+test('purchase sync intervals retain supported settings and default older or invalid settings to 30 seconds', () => {
+  assert.equal(defaultFieldPreferences().purchaseSyncSeconds, 30);
+  assert.equal(parseFieldPreferences({ rotate: false }, 1).purchaseSyncSeconds, 30);
+  assert.equal(parseFieldPreferences({ rotate: false }).purchaseSyncSeconds, 30);
+  for (const interval of [15, 30, 60, 120, 300]) {
+    const value = parseFieldPreferences({ purchaseSyncSeconds: interval });
+    assert.equal(value.purchaseSyncSeconds, interval);
+    assert.equal(parseFieldPreferences(JSON.parse(JSON.stringify(value))).purchaseSyncSeconds, interval);
+  }
+  for (const invalid of [0, 10, 31, 301, '60', null]) {
+    assert.equal(parseFieldPreferences({ purchaseSyncSeconds: invalid }).purchaseSyncSeconds, 30);
+  }
+});
+
 test('old reference shortcuts merge while saved map thumbnails keep their meaning', () => {
   const migrated = parseFieldPreferences({
     normal: {

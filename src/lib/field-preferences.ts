@@ -34,6 +34,7 @@ export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'select'] as const;
 export type FieldImageAction = typeof FIELD_IMAGE_ACTIONS[number];
 export const FIELD_THUMBNAILS = ['map', 'catalog', 'booth', 'none'] as const;
 export const FIELD_REMINDER_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45] as const;
+export const FIELD_PURCHASE_SYNC_SECONDS = [15, 30, 60, 120, 300] as const;
 
 export type FieldSwipePreferences = { mode: 'icons' | 'defer' | 'none'; actions: FieldAction[] };
 export type FieldTaskPreferences = {
@@ -50,6 +51,7 @@ export type FieldPreferencesValue = {
   nav: { tab: FieldTab; visible: boolean }[];
   rotate: boolean;
   shake: boolean;
+  purchaseSyncSeconds: typeof FIELD_PURCHASE_SYNC_SECONDS[number];
   normal: FieldTaskPreferences;
   deferred: FieldTaskPreferences;
   deferral: {
@@ -91,6 +93,7 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     nav: tabs.map(tab => ({ tab, visible: true })),
     rotate: true,
     shake: false,
+    purchaseSyncSeconds: 30,
     normal: defaultTaskPreferences(),
     deferred: defaultTaskPreferences(),
     deferral: {
@@ -198,6 +201,7 @@ export function parseFieldPreferences(value: unknown, version: 1 | 2 = 2): Field
     nav,
     rotate: boolean(entry.rotate, defaults.rotate),
     shake: boolean(entry.shake, defaults.shake),
+    purchaseSyncSeconds: choice(entry.purchaseSyncSeconds, FIELD_PURCHASE_SYNC_SECONDS, defaults.purchaseSyncSeconds),
     normal: readTaskPreferences(entry.normal, defaults.normal, version),
     deferred: readTaskPreferences(entry.deferred, defaults.deferred, version),
     deferral: {

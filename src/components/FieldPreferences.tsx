@@ -8,6 +8,7 @@ import {
   FIELD_CHECKBOX_ACTIONS,
   FIELD_IMAGE_ACTIONS,
   FIELD_PURCHASE_CHECKBOX_ACTIONS,
+  FIELD_PURCHASE_SYNC_SECONDS,
   FIELD_REMINDER_MINUTES,
   FIELD_SHORTCUT_ACTIONS,
   FIELD_TAB_LABELS,
@@ -30,6 +31,7 @@ const imageActionLabels = { view: '查看缩略图', switch: '切换品书图与
 const thumbnailLabels = { map: '地图定位', booth: '摊位图', catalog: '品书图', none: '隐藏缩略图' } as const;
 const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
+const purchaseSyncLabels = { 15: '15 秒', 30: '30 秒', 60: '1 分钟', 120: '2 分钟', 300: '5 分钟' } as const;
 const wheelItemHeight = 36;
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
 
@@ -231,6 +233,11 @@ export default function FieldPreferences({ value, onChange }: {
 
   return <div className="field-preferences">
     <p className="field-preference-hint">StallRun v{appVersion}</p>
+    <PreferenceGroup label="购买记录同步">
+      <Select label="待同步记录重试间隔" value={value.purchaseSyncSeconds} choices={FIELD_PURCHASE_SYNC_SECONDS}
+        labels={purchaseSyncLabels} onChange={purchaseSyncSeconds => update({ purchaseSyncSeconds })} />
+      <p className="field-preference-hint">保存时立即尝试同步。页面在前台且有待同步记录时，按此间隔重试。恢复联网或返回页面时也会尝试。</p>
+    </PreferenceGroup>
     <PreferenceGroup label="底部菜单">
       <ol className="field-preference-nav">
         {value.nav.map(({ tab, visible }, index) => <li key={tab}>

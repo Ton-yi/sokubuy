@@ -27,6 +27,7 @@ type Props = {
   mapPreview?: ReactNode;
   deferPanel?: ReactNode;
   deferredLabel?: string;
+  purchaseSyncLabel?: string;
   busy?: boolean;
 };
 
@@ -84,7 +85,7 @@ function canDragRail(target: EventTarget) {
 
 export default function LiveFieldTaskCard({
   task, state, preferences, scope, selected = false, selecting = false, onSelect, onStartSelect,
-  onAction, onImage, mapPreview, deferPanel, deferredLabel, busy = false,
+  onAction, onImage, mapPreview, deferPanel, deferredLabel, purchaseSyncLabel, busy = false,
 }: Props) {
   const panelId = useId();
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -286,9 +287,10 @@ export default function LiveFieldTaskCard({
                 {task.referenceUnitPriceMinor != null && ` · 参考单价 ${yen.format(task.referenceUnitPriceMinor)}`}
                 {task.maxUnitPriceMinor !== null && ` · 单价上限 ${yen.format(task.maxUnitPriceMinor)}`}</span></span>
               <span className="live-field-task__line"><span>买到</span><span>{summary}</span></span>
-              {(provisional || deferredLabel) && <span className="live-field-task__flags">
+              {(provisional || deferredLabel || purchaseSyncLabel) && <span className="live-field-task__flags">
                 {provisional && <span>{provisional === 'partial' ? '暂记部分买到' : '暂记无货'}</span>}
                 {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
+                {purchaseSyncLabel && <span>{purchaseSyncLabel}</span>}
               </span>}
             </button>
             {more}

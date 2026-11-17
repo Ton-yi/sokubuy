@@ -10,10 +10,12 @@ export type PurchaseDraft = PurchaseDraftInput & {
   updatedAt: number;
 };
 type SubmittedPurchase = { id: string; command: PurchaseRecordCommand; draft: PurchaseDraft; createdAt: number };
-export type PurchaseAttempt = SubmittedPurchase & { status: 'pending' | 'rejected'; error?: string };
+export type PurchaseAttempt = SubmittedPurchase & { status: 'pending' | 'rejected'; error?: string; failedAt?: number };
 
 type Scope = { projectRef: string; userId: string; teamId: string; eventId: string };
 type RecoveryStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'>;
+type JournalChange = 'queued' | 'updated';
+type ReplayFailure = { message: string; failedAt: number };
 const versionPattern = /^(0|[1-9]\d*)$/;
 const purchaseResults = new Set(['purchased', 'partial', 'unavailable', 'cancelled']);
 const localReplay = new Set<string>();
@@ -93,8 +95,8 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
   const prefix = 'stallrun:purchase-recovery:v1:' + encodeURIComponent(JSON.stringify([
     scope.projectRef, scope.userId, scope.teamId, scope.eventId,
   ])) + ':';
-  const listeners = new Set<() => void>();
-  const keyFor = (kind: 'attempt' | 'rejected' | 'draft', id: string) => prefix + kind + ':' + encodeURIComponent(id);
+  const listeners = new Set<(change: JournalChange) => void>();
+  const keyFor = (kind: 'attempt' | 'rejected' | 'failure' | 'draft', id: string) => prefix + kind + ':' + encodeURIComponent(id);
   const draftKey = (draft: PurchaseDraft) => keyFor('draft', draft.stamp);
 
   function useStorage<T>(work: (value: RecoveryStorage) => T): T {
@@ -108,7 +110,7 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
     }
   }
 
-  function changed() { for (const listener of listeners) listener(); }
+  function changed(change: JournalChange = 'updated') { for (const listener of listeners) listener(change); }
 
   function entries(current: RecoveryStorage, kind: 'attempt' | 'draft') {
     const matched: { key: string; value: unknown }[] = [];
@@ -124,7 +126,10 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
     return entries(current, 'attempt').flatMap(({ key, value: row }): PurchaseAttempt[] => {
       if (!isSubmitted(row) || key !== keyFor('attempt', row.id)) return [];
       const rejection = current.getItem(keyFor('rejected', row.id));
-      return [rejection === null ? { ...row, status: 'pending' } : { ...row, status: 'rejected', error: rejection }];
+      if (rejection !== null) return [{ ...row, status: 'rejected', error: rejection }];
+      const failure = decode(current.getItem(keyFor('failure', row.id)));
+      return [{ ...row, status: 'pending', ...(isRecord(failure) && isText(failure.message) && isTime(failure.failedAt)
+        ? { error: failure.message, failedAt: failure.failedAt } : {}) }];
     }).sort((first, second) => first.createdAt - second.createdAt || first.id.localeCompare(second.id));
   }
 
@@ -177,7 +182,7 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
       current.setItem(keyFor('attempt', id), JSON.stringify(row));
       return { ...row, status: 'pending' as const };
     });
-    changed();
+    changed('queued');
     return attempt;
   }
 
@@ -189,6 +194,7 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
       current.removeItem(draftKey(saved.draft));
       current.removeItem(key);
       current.removeItem(keyFor('rejected', saved.id));
+      current.removeItem(keyFor('failure', saved.id));
     });
     changed();
   }
@@ -196,7 +202,20 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
   function reject(attempt: PurchaseAttempt, message: string) {
     useStorage(current => {
       const saved = decode(current.getItem(keyFor('attempt', attempt.id)));
-      if (isSubmitted(saved) && sameCommand(saved.command, attempt.command)) current.setItem(keyFor('rejected', saved.id), message);
+      if (!isSubmitted(saved) || !sameCommand(saved.command, attempt.command)) return;
+      current.setItem(keyFor('rejected', saved.id), message);
+      current.removeItem(keyFor('failure', saved.id));
+    });
+    changed();
+  }
+
+  function fail(attempt: PurchaseAttempt, message: string) {
+    useStorage(current => {
+      const saved = decode(current.getItem(keyFor('attempt', attempt.id)));
+      if (!isSubmitted(saved) || !sameCommand(saved.command, attempt.command)
+        || current.getItem(keyFor('rejected', saved.id)) !== null) return;
+      const failure: ReplayFailure = { message, failedAt: Date.now() };
+      current.setItem(keyFor('failure', saved.id), JSON.stringify(failure));
     });
     changed();
   }
@@ -207,13 +226,18 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
       if (current.getItem(rejected) === null) return;
       current.removeItem(keyFor('attempt', attempt.id));
       current.removeItem(rejected);
+      current.removeItem(keyFor('failure', attempt.id));
     });
     changed();
   }
 
-  function subscribe(listener: () => void) {
+  function subscribe(listener: (change: JournalChange) => void) {
     listeners.add(listener);
-    const onStorage = (event: StorageEvent) => { if (event.key === null || event.key.startsWith(prefix)) listener(); };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(prefix)) {
+        listener(event.key?.startsWith(prefix + 'attempt:') && event.newValue !== null ? 'queued' : 'updated');
+      }
+    };
     if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
     return () => {
       listeners.delete(listener);
@@ -221,17 +245,18 @@ export function createFieldPurchaseRecovery(scope: Scope, storage?: RecoveryStor
     };
   }
 
-  async function withReplayLock<T>(work: () => Promise<T>): Promise<T | undefined> {
-    if (localReplay.has(prefix)) return;
-    localReplay.add(prefix);
+  async function withReplayLock<T>(work: () => Promise<T>, taskId?: string): Promise<T | undefined> {
+    const key = prefix + 'replay' + (taskId === undefined ? '' : ':' + encodeURIComponent(taskId));
+    if (localReplay.has(key)) return;
+    localReplay.add(key);
     try {
       const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-      if (locks) return await locks.request(prefix + 'replay', { ifAvailable: true }, lock => lock ? work() : undefined);
+      if (locks) return await locks.request(key, { ifAvailable: true }, lock => lock ? work() : undefined);
       return await work();
-    } finally { localReplay.delete(prefix); }
+    } finally { localReplay.delete(key); }
   }
 
-  return { drafts, attempts, saveDraft, discardDraft, queue, confirm, reject, discardRejected, subscribe, withReplayLock };
+  return { drafts, attempts, saveDraft, discardDraft, queue, confirm, reject, fail, discardRejected, subscribe, withReplayLock };
 }
 
 export type FieldPurchaseRecovery = ReturnType<typeof createFieldPurchaseRecovery>;

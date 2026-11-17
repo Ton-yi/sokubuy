@@ -68,7 +68,7 @@ export async function withFieldRequestDeadline<T>(lifetime: AbortSignal, run: (s
   lifetime.throwIfAborted();
   const request = new AbortController();
   const cancel = () => request.abort(lifetime.reason);
-  const timer = setTimeout(() => request.abort(new Error('连接超时，请恢复网络后重试。')), timeoutMs);
+  const timer = setTimeout(() => request.abort(new Error('连接超时，未及时收到服务器响应。')), timeoutMs);
   lifetime.addEventListener('abort', cancel, { once: true });
   const stopped = new Promise<never>((_, reject) => {
     request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true });
@@ -104,14 +104,22 @@ export async function executeFieldOperation(
 ): Promise<FieldOperationReceipt> {
   signal?.throwIfAborted();
   const payload = structuredClone(command);
-  const bearer = expectedUserId ? await mapRequestBearer(client, expectedUserId, signal) : undefined;
+  async function requireSession() {
+    if (!expectedUserId) return;
+    try { return await mapRequestBearer(client, expectedUserId, signal); }
+    catch {
+      signal?.throwIfAborted();
+      throw new Error('暂时无法确认当前登录，请检查账号后重试。');
+    }
+  }
+  const bearer = await requireSession();
   const request = client.rpc('field_command', {
     p_team_id: teamId, p_event_id: eventId, p_operation_id: operationId, p_command: payload,
   });
   if (bearer) request.setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   signal?.throwIfAborted();
-  if (expectedUserId) await mapRequestBearer(client, expectedUserId, signal);
+  await requireSession();
   if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'assign'
     ? '当前账号或所选队友已无法操作这项任务。' : '当前账号无权执行此操作。');
   if (error?.code === '40001') throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
@@ -124,8 +132,19 @@ export async function executeFieldOperation(
     : '活动已结束或此记录不符合保存条件，请刷新并核对。');
   if (error && ['22023', '22P02', '22003'].includes(error.code)) throw new FieldWriteRejectedError('请核对任务、数量、价格或输入内容。');
   if (error?.code === '23505') throw new FieldWriteRejectedError('此操作编号已经保存过其他内容，请刷新核对。');
-  if (error || typeof data?.revision !== 'string' || !revision.test(data.revision)
-    || (data.taskVersion !== undefined && (typeof data.taskVersion !== 'string' || !revision.test(data.taskVersion)))) {
+  if (error || typeof data?.revision !== 'string' || !revision.test(data.revision)) {
+    throw new Error('保存结果暂未确认，请重试同一次操作。');
+  }
+  if (command.type === 'record') {
+    const nextVersion = revision.test(command.version) ? (BigInt(command.version) + 1n).toString() : undefined;
+    if (!nextVersion || data.taskId !== command.taskId || typeof data.purchaseId !== 'string' || !data.purchaseId
+      || (data.taskVersion != null && data.taskVersion !== nextVersion)) {
+      throw new Error('服务器回执暂未确认，请重试同一次购买记录。');
+    }
+    // Older accepted purchase receipts omitted the version, but still identify the purchase and task.
+    return { ...data, taskVersion: nextVersion } as FieldOperationReceipt;
+  }
+  if (data.taskVersion !== undefined && (typeof data.taskVersion !== 'string' || !revision.test(data.taskVersion))) {
     throw new Error('保存结果暂未确认，请重试同一次操作。');
   }
   return data as FieldOperationReceipt;

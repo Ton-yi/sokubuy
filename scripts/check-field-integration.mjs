@@ -351,6 +351,14 @@ try {
   await db.exec(taskSingleEdit);
   await verify('verify-task-single-edit.sql');
 
+  stage = 'purchase receipt version';
+  const purchaseReceiptVersion = await read('database/purchase-receipt-version.sql');
+  const purchaseReceiptMigrations = names.filter(name => name.endsWith('_stallrun_purchase_receipt_version.sql'));
+  assert.equal(purchaseReceiptMigrations.length, 1, 'Expected one purchase receipt version migration.');
+  assert.equal(await read('supabase/migrations/' + purchaseReceiptMigrations[0]), purchaseReceiptVersion);
+  await db.exec(purchaseReceiptVersion);
+  await verify('verify-purchase-receipt-version.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
