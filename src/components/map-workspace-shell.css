@@ -107,7 +107,7 @@
 }
 
 .map-ws-save:hover:not(:disabled) { background: var(--ws-hover); }
-.map-ws-save { position: relative; touch-action: manipulation; }
+.map-ws-save { position: relative; touch-action: pan-x pan-y; }
 .map-ws-save[data-can-save="false"] { color: var(--ws-muted); }
 .map-ws-autosave-indicator { width: 6px; height: 6px; flex: none; border: 1px solid #929f98; border-radius: 50%; }
 .map-ws-autosave-indicator[data-enabled="true"] { border-color: #52836b; background: #52836b; }

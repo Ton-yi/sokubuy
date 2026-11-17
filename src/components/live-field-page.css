@@ -109,9 +109,8 @@ body.field-document-lock {
 .live-field-page .field-map-viewport {
   max-height:clamp(96px,calc(var(--live-field-viewport,100dvh) - 180px - var(--live-field-safe-bottom)),62dvh);
   overscroll-behavior:none;
-  touch-action:pan-x pan-y pinch-zoom;
+  touch-action:pan-x pan-y;
 }
-.live-field-page :is(.field-task-section,.field-differences,.field-progress,.field-map-legend,.field-map-help,.field-bottom-nav) { touch-action:pan-y pinch-zoom; }
 /* Chat owns exactly one vertical scroller: its message transcript. */
 .live-field-page .field-main[data-panel="chat"] { display:flex; flex-direction:column; overflow:hidden; }
 .live-field-page[data-chat-keyboard] { --live-field-nav-height:0px; }
@@ -130,7 +129,7 @@ body.field-document-lock {
 .live-field-event-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(12px,3.7vw,15px); }
 .live-field-event-heading span { flex:none; color:var(--field-muted); font-size:clamp(9px,2.8vw,11px); white-space:nowrap; }
 .live-field-event-heading svg { flex-shrink:0; }
-.live-field-nav button, .live-field-deferred-check { touch-action:pan-y pinch-zoom; user-select:none; }
+.live-field-nav button, .live-field-deferred-check { touch-action:pan-y; user-select:none; }
 .live-field-list-tools { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
 .live-field-list-tools > :first-child { margin-right:auto; }
 .live-field-list-tools button, .live-field-detail-actions button { min-height:44px; }

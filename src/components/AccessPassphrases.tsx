@@ -11,7 +11,6 @@ export interface TeamEventAccessPanelProps {
   client: SupabaseClient;
   userId: string;
   teamId?: string;
-  eventId?: string;
   disabled?: boolean;
   refreshKey?: number;
   onJoined: (selection: WorkspaceSelection) => void | Promise<void>;
@@ -21,7 +20,20 @@ export interface TeamEventAccessPanelProps {
   settingsDraftCache?: AccessSettingsDraftCache;
 }
 type SettingsEditorProps = { client: SupabaseClient; userId: string; teamId: string; eventId: string | null;
-  name: string; disabled: boolean; draftCache: AccessSettingsDraftCache; onBusyChange: (value: boolean) => void; onDraftChange: (value: boolean) => void; onSaved: () => void };
+  name: string; disabled: boolean; draftCache: AccessSettingsDraftCache; onBusyChange: (value: boolean) => void; onDraftChange: (value: boolean) => void; onSaved?: () => void };
+
+export function ActivityCreationPassphraseField({ value, pending, disabled, onChange }: {
+  value: string; pending: boolean; disabled: boolean; onChange: (value: string) => void;
+}) {
+  return <label className="access-field">
+    <span>活动合言葉（选填）</span>
+    <input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={128}
+      value={value} disabled={disabled} onChange={event => onChange(event.currentTarget.value)}
+      placeholder={pending ? '留空仅核对创建结果' : '至少 6 字节'} />
+    <small>{pending ? '可重新输入合言葉后重试，也可以留空，查询上次是否已创建。'
+      : '通过此合言葉可成为本场活动的成员。创建后可在活动页更换或停用。'}</small>
+  </label>;
+}
 
 function AccessSettingsEditor({ client, userId, teamId, eventId, name, disabled, draftCache, onBusyChange, onDraftChange, onSaved }: SettingsEditorProps) {
   const [settings, setSettings] = useState<AccessSettings>();
@@ -76,7 +88,7 @@ function AccessSettingsEditor({ client, userId, teamId, eventId, name, disabled,
       setSettings(next); setLatestSettings(current => current && current.revision > next.revision ? current : next);
       setEnabled(next.enabled); setJoinRole(next.joinRole); setPassphrase(''); previousAttempt.current = undefined;
       setMessage(next.enabled ? '加入设置已保存。' : '已停用合言葉加入。');
-      callbacks.current.onSaved();
+      callbacks.current.onSaved?.();
     } catch (cause) { if (ticket === generation.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : '保存结果尚未确认，请保留输入重试。'); }
     finally { if (ticket === generation.current && !request.signal.aborted) { running.current = false; setBusy(false); callbacks.current.onBusyChange(false); } }
   }
@@ -93,7 +105,7 @@ function AccessSettingsEditor({ client, userId, teamId, eventId, name, disabled,
   }, [draftCache, userId, teamId, eventId, settings, enabled, joinRole, passphrase, busy, changed]);
   const newerSettings = Boolean(settings && latestSettings && settings.revision !== latestSettings.revision);
   return <section className="access-settings-editor" aria-labelledby={headingId}>
-    <header><div><span className="access-eyebrow">{eventId ? '活动首选项' : '团队加入设置'}</span><h3 id={headingId}>{name}</h3></div><KeyRound size={18} aria-hidden="true" /></header>
+    <header><div><span className="access-eyebrow">{eventId ? '活动加入设置' : '团队加入设置'}</span><h3 id={headingId}>{name}</h3></div><KeyRound size={18} aria-hidden="true" /></header>
     {loading ? <p className="access-muted" role="status">正在读取加入设置…</p> : <form onSubmit={save}>
       <label className="access-toggle"><input type="checkbox" checked={enabled} disabled={disabled || busy || !settings} onChange={event => { setEnabled(event.currentTarget.checked); setMessage(''); }} /><span>允许通过合言葉加入{eventId ? '活动' : '团队'}</span></label>
       {enabled && latestSettings?.enabled && (latestSettings.passphrase
@@ -109,7 +121,7 @@ function AccessSettingsEditor({ client, userId, teamId, eventId, name, disabled,
             : '可以跑摊和自定义现场界面。'}</small></span>
         </label>)}
       </fieldset>
-      <p className="access-muted">{eventId ? '通过活动合言葉仅加入本场活动。' : '通过团队合言葉加入团队。活动参与权限按各场活动设置。'}角色设置应用于之后加入的成员。</p>
+      <p className="access-muted">{eventId ? '通过活动合言葉仅加入本场活动。' : '通过团队合言葉加入团队后，可以浏览团队活动，在活动预览页确认加入。'}角色设置应用于之后加入的成员。</p>
       {newerSettings && latestSettings && <div className="access-message" role="status"><p>当前云端版本 {latestSettings.revision}：合言葉加入{latestSettings.enabled ? '已开启' : '已停用'}，加入角色为{teamRoleLabels[latestSettings.joinRole]}。你的输入仍以原版本校验，未自动覆盖。</p><button type="button" className="text-button" disabled={disabled || busy} onClick={() => { setSettings(latestSettings); previousAttempt.current = undefined; setError(''); setMessage('已保留输入，并按当前云端版本继续。请核对后保存。'); }}>核对后按当前版本继续</button></div>}
       <div className="access-actions"><button type="submit" className="secondary" disabled={disabled || busy || !changed}><Check size={15} />{busy ? '正在保存…' : '保存设置'}</button><button type="button" className="text-button" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}><RefreshCw size={14} />重新读取</button></div>
       {changed && <button type="button" className="text-button" disabled={disabled || busy || !latestSettings} onClick={() => {
@@ -123,30 +135,39 @@ function AccessSettingsEditor({ client, userId, teamId, eventId, name, disabled,
   </section>;
 }
 
-export function TeamEventAccessPanel({ client, userId, teamId, eventId, disabled = false, refreshKey = 0, onJoined, mode, onBusyChange, onDraftChange, settingsDraftCache }: TeamEventAccessPanelProps) {
+export function ActivityPassphraseSettings(props: SettingsEditorProps & { eventId: string }) {
+  const [started, setStarted] = useState(false);
+  return <details className="access-panel access-activity-settings" onToggle={event => {
+    if (event.currentTarget.open) setStarted(true);
+  }}>
+    <summary>活动合言葉</summary>
+    {started && <AccessSettingsEditor {...props} />}
+  </details>;
+}
+
+export function TeamEventAccessPanel({ client, userId, teamId, disabled = false, refreshKey = 0, onJoined, mode, onBusyChange, onDraftChange, settingsDraftCache }: TeamEventAccessPanelProps) {
   const fallbackDraftCache = useMemo(createAccessSettingsDraftCache, [client, userId]);
   const draftCache = settingsDraftCache ?? fallbackDraftCache;
   const [, setDraftRevision] = useState(0);
   const [spaces, setSpaces] = useState<MyAccessSpaces>(), [loading, setLoading] = useState(true), [reload, setReload] = useState(0);
   const [error, setError] = useState(''), [message, setMessage] = useState('');
   const [joinKind, setJoinKind] = useState<'team' | 'event'>('team'), [passphrase, setPassphrase] = useState(''), [displayName, setDisplayName] = useState('');
-  const [joining, setJoining] = useState(false), [teamBusy, setTeamBusy] = useState(false), [eventBusy, setEventBusy] = useState(false);
-  const [teamDirty, setTeamDirty] = useState(false), [eventDirty, setEventDirty] = useState(false);
+  const [joining, setJoining] = useState(false), [teamBusy, setTeamBusy] = useState(false);
+  const [teamDirty, setTeamDirty] = useState(false);
   const generation = useRef(0), running = useRef(false), mutation = useRef<AbortController | null>(null);
   const previousJoin = useRef<{ key: string; id: string } | undefined>(undefined);
   const callbacks = useRef({ onJoined, onBusyChange, onDraftChange }); callbacks.current = { onJoined, onBusyChange, onDraftChange };
-  const onTeamBusy = useCallback((value: boolean) => setTeamBusy(value), []), onEventBusy = useCallback((value: boolean) => setEventBusy(value), []);
-  const onTeamDraft = useCallback((value: boolean) => { setTeamDirty(value); setDraftRevision(value => value + 1); }, []),
-    onEventDraft = useCallback((value: boolean) => { setEventDirty(value); setDraftRevision(value => value + 1); }, []);
+  const onTeamBusy = useCallback((value: boolean) => setTeamBusy(value), []);
+  const onTeamDraft = useCallback((value: boolean) => { setTeamDirty(value); setDraftRevision(value => value + 1); }, []);
   const listId = useId(), joinId = useId();
-  const busy = joining || teamBusy || eventBusy;
-  const dirty = Boolean(passphrase || displayName || teamDirty || eventDirty || draftCache.hasDrafts(userId));
+  const busy = joining || teamBusy;
+  const dirty = Boolean(passphrase || displayName || teamDirty || draftCache.hasDrafts(userId));
   useEffect(() => () => fallbackDraftCache.clear(), [fallbackDraftCache]);
   useEffect(() => { callbacks.current.onBusyChange?.(busy); return () => callbacks.current.onBusyChange?.(false); }, [busy]);
   useEffect(() => { callbacks.current.onDraftChange?.(dirty); return () => callbacks.current.onDraftChange?.(false); }, [dirty]);
   useEffect(() => {
     const ticket = ++generation.current, request = new AbortController();
-    mutation.current?.abort(); running.current = false; setJoining(false); setTeamBusy(false); setEventBusy(false); setTeamDirty(false); setEventDirty(false);
+    mutation.current?.abort(); running.current = false; setJoining(false); setTeamBusy(false); setTeamDirty(false);
     setPassphrase(''); setDisplayName(''); previousJoin.current = undefined; setMessage(''); setError('');
     return () => { generation.current += 1; request.abort(); mutation.current?.abort(); callbacks.current.onBusyChange?.(false); callbacks.current.onDraftChange?.(false); };
   }, [client, userId]);
@@ -184,7 +205,6 @@ export function TeamEventAccessPanel({ client, userId, teamId, eventId, disabled
   }
 
   const selectedTeam = spaces?.teams.find(row => row.id === teamId);
-  const selectedEvent = spaces?.events.find(row => row.id === eventId && (!teamId || row.teamId === teamId));
   return <section className="access-panel" aria-labelledby={mode === 'join' ? joinId : listId}>
     {mode === 'settings' && <header className="access-panel-heading">
       <h2 id={listId}><KeyRound size={20} />合言葉设置</h2>
@@ -195,13 +215,12 @@ export function TeamEventAccessPanel({ client, userId, teamId, eventId, disabled
       <div className="access-kind-switch" role="group" aria-label="加入对象"><button type="button" aria-pressed={joinKind === 'team'} disabled={disabled || busy} onClick={() => { setJoinKind('team'); setError(''); }}>团队</button><button type="button" aria-pressed={joinKind === 'event'} disabled={disabled || busy} onClick={() => { setJoinKind('event'); setError(''); }}>活动</button></div>
       <div className="access-join-fields"><label className="access-field"><span>加入时使用的显示名</span><input autoComplete="nickname" maxLength={160} value={displayName} disabled={disabled || busy} onChange={event => setDisplayName(event.currentTarget.value)} /></label><label className="access-field"><span>{joinKind === 'team' ? '团队合言葉' : '活动合言葉'}</span><input type="text" autoComplete="off" spellCheck={false} maxLength={128} value={passphrase} disabled={disabled || busy} onChange={event => setPassphrase(event.currentTarget.value)} placeholder="请输入管理者提供的合言葉（至少 6 字节）" /></label><button type="submit" className="primary" disabled={disabled || busy || !passphrase.trim() || !displayName.trim()}>{joining ? '正在加入…' : `加入${joinKind === 'team' ? '团队' : '活动'}`}</button></div>
       <div className="access-actions">{(passphrase || displayName) && <button type="button" className="text-button" disabled={disabled || busy} onClick={() => { setPassphrase(''); setDisplayName(''); previousJoin.current = undefined; setError(''); }}>清空加入输入</button>}</div>
-      <p className="access-muted">{joinKind === 'team' ? '加入团队后可浏览团队的活动目录，并进入你有权参与的活动。' : '只加入对应活动。角色由合言葉的设置决定。'}</p>
+      <p className="access-muted">{joinKind === 'team' ? '加入团队后可浏览活动目录，并在活动预览页确认加入。' : '只加入对应活动。角色由合言葉的设置决定。'}</p>
     </form></section>}
     {error && <p className="access-error" role="alert">{error}</p>}{message && <p className="access-message" role="status">{message}</p>}
     {mode === 'settings' && !loading && !spaces && <button type="button" className="secondary" disabled={disabled || busy} onClick={() => setReload(value => value + 1)}>重新读取参与清单</button>}
-    {(selectedTeam?.canManage || selectedEvent?.canManage) && <div className="access-settings"><h3><ShieldCheck size={17} />当前选择的加入设置</h3><div className="access-settings-grid">
-      {selectedTeam?.canManage && <AccessSettingsEditor key={`team:${userId}:${selectedTeam.id}`} client={client} userId={userId} teamId={selectedTeam.id} eventId={null} name={selectedTeam.name} disabled={disabled || joining || eventBusy} draftCache={draftCache} onBusyChange={onTeamBusy} onDraftChange={onTeamDraft} onSaved={() => setReload(value => value + 1)} />}
-      {selectedEvent?.canManage && <AccessSettingsEditor key={`event:${userId}:${selectedEvent.id}`} client={client} userId={userId} teamId={selectedEvent.teamId} eventId={selectedEvent.id} name={selectedEvent.name} disabled={disabled || joining || teamBusy} draftCache={draftCache} onBusyChange={onEventBusy} onDraftChange={onEventDraft} onSaved={() => setReload(value => value + 1)} />}
+    {selectedTeam?.canManage && <div className="access-settings"><h3><ShieldCheck size={17} />当前选择的加入设置</h3><div className="access-settings-grid">
+      <AccessSettingsEditor key={`team:${userId}:${selectedTeam.id}`} client={client} userId={userId} teamId={selectedTeam.id} eventId={null} name={selectedTeam.name} disabled={disabled || joining} draftCache={draftCache} onBusyChange={onTeamBusy} onDraftChange={onTeamDraft} onSaved={() => setReload(value => value + 1)} />
     </div></div>}
   </section>;
 }

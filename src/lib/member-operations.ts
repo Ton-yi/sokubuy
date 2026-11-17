@@ -176,15 +176,18 @@ export class MemberRpcFailure extends Error {
   readonly status: number;
   constructor(message: string, code: string, status: number) { super(message); this.name = 'MemberRpcFailure'; this.code = code; this.status = status; }
 }
-export async function rpcAsMember(client: SupabaseClient, userId: string, name: string, args: Record<string, string>) {
+export async function rpcAsMember(client: SupabaseClient, userId: string, name: string, args: Record<string, string>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const { data, error } = await client.auth.getSession();
+  signal?.throwIfAborted();
   const session = data.session;
   if (error || session?.user?.id !== userId || session.user.is_anonymous === true || typeof session.access_token !== 'string' || !session.access_token.trim()) {
     throw new MemberRpcFailure('登录账号已变化，请重新确认登录后核对操作。', 'SESSION_CHANGED', 401);
   }
   // The SDK resolves its default bearer lazily. Pin this request to the
   // account that owns the input even if another tab changes the session.
-  return client.rpc(name, args).setHeader('Authorization', `Bearer ${session.access_token}`);
+  const request = client.rpc(name, args).setHeader('Authorization', `Bearer ${session.access_token}`);
+  return signal ? request.abortSignal(signal) : request;
 }
 export async function loadEventMembers(client: SupabaseClient, teamId: string, eventId: string, userId: string): Promise<MemberRoster> {
   if (!isId(teamId) || !isId(eventId) || !isId(userId)) throw new Error('请选择有效的活动。');

@@ -1,7 +1,15 @@
 import { sameEventDates, sameEventHours, validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
 import { normalizeActivityLocations, type ActivityLocationsInput } from './activity-locations.ts';
 
-export interface EventInput { teamId: string; eventName: string; eventDays?: string[]; eventHours?: (DayHours | null)[]; memberIds?: string[]; locations?: ActivityLocationsInput }
+export interface EventInput {
+  teamId: string;
+  eventName: string;
+  eventDays?: string[];
+  eventHours?: (DayHours | null)[];
+  memberIds?: string[];
+  locations?: ActivityLocationsInput;
+  configurePassphrase?: true;
+}
 export interface EventAttempt { id: string; userId: string; input: EventInput }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,11 +33,15 @@ function checked(value: unknown, userId: string): EventAttempt {
   if (attempt.input.locations !== undefined && (!attempt.input.eventDays || !attempt.input.eventHours || !attempt.input.memberIds)) {
     throw new Error('活动创建进度无法恢复。');
   }
+  if (attempt.input.configurePassphrase !== undefined && (attempt.input.configurePassphrase !== true || !attempt.input.locations)) {
+    throw new Error('活动创建进度无法恢复。');
+  }
   return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName,
     ...(attempt.input.eventDays ? { eventDays: [...attempt.input.eventDays] } : {}),
     ...(attempt.input.eventHours ? { eventHours: attempt.input.eventHours.map(hours => hours && { ...hours }) } : {}),
     ...(attempt.input.memberIds ? { memberIds: attempt.input.memberIds.map(id => id.toLowerCase()).sort() } : {}),
-    ...(attempt.input.locations !== undefined ? { locations: normalizeActivityLocations(attempt.input.locations, attempt.input.eventDays!) } : {}) } };
+    ...(attempt.input.locations !== undefined ? { locations: normalizeActivityLocations(attempt.input.locations, attempt.input.eventDays!) } : {}),
+    ...(attempt.input.configurePassphrase ? { configurePassphrase: true } : {}) } };
 }
 export function readEventAttempt(storage: StorageLike, projectRef: string, userId: string): EventAttempt | null {
   const raw = storage.getItem(eventAttemptKey(projectRef, userId));
@@ -44,6 +56,7 @@ export function saveEventAttempt(storage: StorageLike, projectRef: string, attem
   if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName ||
     !sameEventDates(previous.input.eventDays, value.input.eventDays) || !sameEventHours(previous.input.eventHours, value.input.eventHours) ||
     previous.input.memberIds?.join(',') !== value.input.memberIds?.join(',') ||
+    previous.input.configurePassphrase !== value.input.configurePassphrase ||
     JSON.stringify(previous.input.locations) !== JSON.stringify(value.input.locations))) {
     throw new Error('请先核对上次活动的创建结果。');
   }

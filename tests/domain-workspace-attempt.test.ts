@@ -53,6 +53,22 @@ test('first activity hours survive workspace creation recovery', () => {
   assert.throws(() => saveWorkspaceAttempt(storage, project, { ...scheduled, input: { ...scheduled.input, eventHours: [null] } }), /无法恢复/);
 });
 
+test('first activity creation recovers in passphrase mode without storing the requested phrase', () => {
+  const storage = memoryStorage();
+  const day = '2026-11-15';
+  const venue = '40000000-0000-4000-8000-000000000001';
+  const hall = '50000000-0000-4000-8000-000000000001';
+  const protectedInput: WorkspaceAttempt['input'] = {
+    ...attempt.input, configurePassphrase: true, membershipMode: 'selected', eventDays: [day], eventHours: [null],
+    locations: { dayHalls: [{ day, hallIds: [hall] }], newHalls: [{ id: hall, venueId: venue, name: '展厅' }],
+      newVenues: [{ id: venue, name: '会场' }] },
+  };
+  const draft = { ...attempt, input: { ...protectedInput, passphrase: 'unpersisted-example' } };
+  saveWorkspaceAttempt(storage, project, draft);
+  assert.equal(storage.getItem(workspaceAttemptKey(project, attempt.userId))?.includes(draft.input.passphrase), false);
+  assert.deepEqual(readWorkspaceAttempt(storage, project, attempt.userId), { ...attempt, input: protectedInput });
+});
+
 test('corrupted, future-version, or cross-account saved operations remain unavailable for replay', () => {
   const storage = memoryStorage();
   for (const invalid of ['{broken', JSON.stringify({ schemaVersion: 2, attempt }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, userId: otherUser } }), JSON.stringify({ schemaVersion: 1, attempt: { ...attempt, input: { ...attempt.input, displayName: '' } } })]) {

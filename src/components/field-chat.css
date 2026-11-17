@@ -38,7 +38,7 @@
 .field-chat-compose-actions .field-icon-button { width:32px; min-width:32px; min-height:44px; }
 .field-chat-send { display: inline-flex; justify-content: center; align-items: center; gap: 4px; min-height: 44px; padding: 0 9px; margin-inline-start: auto; background: #315c44; color: #fff; border-radius: 10px; white-space:nowrap; }
 .field-chat-send:disabled { opacity: .53; }
-.field-chat-attachments { position:absolute; inset-inline:0; bottom:calc(100% + 4px); display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; max-width:100%; background:#f8faf5; border-radius:9px; z-index:2; scrollbar-width:thin; touch-action:pan-x pinch-zoom; }
+.field-chat-attachments { position:absolute; inset-inline:0; bottom:calc(100% + 4px); display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; max-width:100%; background:#f8faf5; border-radius:9px; z-index:2; scrollbar-width:thin; touch-action:pan-x; }
 .field-chat-compose-chip { flex:none; display: flex; align-items: center; gap: 6px; max-width:260px; height:36px; padding-left: 9px; border-radius: 9px; background: #eff5eb; white-space:nowrap; }
 .field-chat-compose-chip > span { flex: 1; min-width: 0; overflow:hidden; text-overflow:ellipsis; }
 .field-chat-compose-chip svg { flex: none; }

@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowRight, CalendarDays, Check, ChevronRight, Map, Pencil, RefreshCw, Users } from 'lucide-react';
+import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
-import { authorizedDirectoryActivity, loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
+import { authorizedDirectoryActivity, joinDirectoryActivity, loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
   teamDirectoryTab, type TeamActivityDirectory, type TeamActivityEntry, type TeamDirectoryTab } from '../lib/workspace-directory.ts';
 import { eventRoleLabels, isEventManager, teamRoleLabels, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
 import './workspace-directory.css';
@@ -17,20 +18,18 @@ function activityDates(startsAt: string | null, days?: string[]) {
 }
 const profileEntry = (event: EventRow) => ({ ...event, startsAt: event.starts_at });
 
-function ActivityCard({ name, status, startsAt, days, teamName, role, disabled, onOpen, unavailable }: {
+function ActivityCard({ name, status, startsAt, days, teamName, role, disabled, onOpen, action = '进入活动' }: {
   name: string; status: string; startsAt: string | null; days?: string[]; teamName?: string;
-  role?: string; disabled?: boolean; onOpen?: () => void; unavailable?: string;
+  role?: string; disabled?: boolean; onOpen: () => void; action?: string;
 }) {
-  const contents = <>
+  return <li><button type="button" className="workspace-directory-card" disabled={disabled} onClick={onOpen}>
     <span className="workspace-directory-card-top"><span className="workspace-directory-icon"><CalendarDays size={18} aria-hidden /></span>
       <span className="workspace-directory-status" data-status={status}>{statusNames[status] ?? status}</span></span>
     <strong>{name}</strong>
     {teamName && <span className="workspace-directory-context">{teamName}</span>}
     <span className="workspace-directory-meta">{activityDates(startsAt, days)}{role && <span>{role}</span>}</span>
-    <span className="workspace-directory-card-action">{onOpen ? <>进入活动<ArrowRight size={15} aria-hidden /></> : unavailable ?? '未加入'}</span>
-  </>;
-  return <li>{onOpen ? <button type="button" className="workspace-directory-card" disabled={disabled} onClick={onOpen}>{contents}</button>
-    : <div className="workspace-directory-card workspace-directory-card-unavailable">{contents}</div>}</li>;
+    <span className="workspace-directory-card-action">{action}<ArrowRight size={15} aria-hidden /></span>
+  </button></li>;
 }
 
 export function ProfileDirectory({ teams, events, onTeam, onEvent, disabled = false }: {
@@ -65,7 +64,7 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, disabled = fa
 
 export function TeamDirectory({ client, userId, team, events, onEvent, onOpenMaps, onRenamed, disabled = false, onBusyChange }: {
   client: SupabaseClient; userId: string; team: TeamRow; events: EventRow[];
-  onEvent: (teamId: string, eventId: string) => void; onOpenMaps: () => void; onRenamed: () => void;
+  onEvent: (teamId: string, eventId: string, withoutAccess: boolean) => void; onOpenMaps: () => void; onRenamed: () => void;
   disabled?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
   const nameId = useId();
@@ -113,8 +112,8 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onOpenMap
   const canRename = currentDirectory?.canManage && !error && !loading;
   const available = events.filter(event => event.team_id === team.id);
   const rows: TeamActivityEntry[] = currentDirectory?.events ?? available.map(event => ({
-    id: event.id, name: event.name, status: event.status, startsAt: event.starts_at, days: [],
-    canEnter: true, canManage: isEventManager(event.role), membershipMode: 'legacy',
+    id: event.id, name: event.name, status: event.status, startsAt: event.starts_at, days: [], locations: [],
+    canEnter: true, canJoin: false, canManage: isEventManager(event.role), membershipMode: 'legacy',
   }));
 
   async function saveName(event: FormEvent) {
@@ -170,8 +169,96 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onOpenMap
       const authorized = authorizedDirectoryActivity(entry, team.id, available);
       return <ActivityCard key={entry.id} name={entry.name} status={entry.status} startsAt={entry.startsAt} days={entry.days}
         role={authorized?.role ? eventRoleLabels[authorized.role] : undefined} disabled={disabled || saving}
-        onOpen={authorized ? () => onEvent(team.id, authorized.id) : undefined} unavailable={entry.canEnter ? '请刷新活动权限后进入' : '未加入'} />;
+        onOpen={() => onEvent(team.id, entry.id, !entry.canEnter)} action={authorized ? '进入活动' : '查看活动预览'} />;
     })}</ul> : <p className="workspace-directory-empty" role={loading ? 'status' : undefined}>
       {loading ? '正在读取团队活动…' : error ? '目录恢复后可查看团队的其他活动。' : '团队尚未创建活动。'}</p>}
+  </section>;
+}
+
+export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled, hasDayAccess = false, onJoined, onRefresh, onBusyChange }: {
+  client: SupabaseClient; userId: string; teamId: string; eventId: string; disabled: boolean; hasDayAccess?: boolean;
+  onJoined: (selection: { teamId: string; eventId: string }) => void; onRefresh: () => void;
+  onBusyChange: (busy: boolean) => void;
+}) {
+  const [preview, setPreview] = useState<{ teamName: string; activity: TeamActivityEntry }>();
+  const [readError, setReadError] = useState('');
+  const [joinError, setJoinError] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [reload, setReload] = useState(0);
+  const lifetime = useRef<AbortController>(null);
+  const writing = useRef(false);
+
+  useEffect(() => {
+    const request = new AbortController();
+    lifetime.current = request;
+    void withFieldRequestDeadline(request.signal, signal => loadTeamActivityDirectory(client, userId, teamId, signal)).then(directory => {
+      if (request.signal.aborted) return;
+      const activity = directory.events.find(event => event.id === eventId);
+      if (activity) setPreview({ teamName: directory.teamName, activity });
+      else setReadError('这场活动已不在当前团队的活动目录中。');
+    }).catch(cause => {
+      if (!request.signal.aborted) setReadError(cause instanceof Error ? cause.message : '暂时无法读取活动预览，请重试。');
+    });
+    return () => {
+      request.abort();
+      if (writing.current) { writing.current = false; onBusyChange(false); }
+    };
+  }, [client, userId, teamId, eventId, reload, onBusyChange]);
+
+  async function join() {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || !preview?.activity.canJoin || writing.current || disabled) return;
+    writing.current = true;
+    setJoining(true); setJoinError(''); onBusyChange(true);
+    try {
+      const selection = await withFieldRequestDeadline(signal, deadline => joinDirectoryActivity(client, userId, teamId, eventId, deadline));
+      if (!signal.aborted) onJoined(selection);
+    } catch (cause) {
+      if (!signal.aborted) setJoinError(cause instanceof Error ? cause.message : '暂时无法确认加入结果，请重试。');
+    } finally {
+      if (!signal.aborted) { writing.current = false; setJoining(false); onBusyChange(false); }
+    }
+  }
+
+  function refreshPreview() {
+    setPreview(undefined); setReadError(''); setJoinError('');
+    setReload(value => value + 1);
+  }
+
+  if (hasDayAccess && !preview?.activity.canJoin) return null;
+  if (!preview) return <section className="panel" aria-label="活动预览">
+    {readError ? <><p className="environment-error" role="alert">{readError}</p><button type="button" className="secondary" disabled={disabled}
+      onClick={refreshPreview}>重新读取</button></>
+      : <p role="status">正在读取活动预览…</p>}
+  </section>;
+
+  const { activity, teamName } = preview;
+  const confirmation = activity.canJoin && <button type="button" className="primary" disabled={disabled || joining} onClick={() => void join()}>
+    {joining ? '正在加入…' : '确认加入该活动'}
+  </button>;
+  const feedback = joinError && <p className="environment-error" role="alert">{joinError} <button type="button" className="text-button"
+    disabled={disabled || joining} onClick={refreshPreview}>刷新活动信息</button></p>;
+  if (hasDayAccess) return <section className="panel" aria-label="加入整场活动">
+    <div className="environment-activity-heading activity-join-heading">
+      <p>你已加入部分举办日。</p>{confirmation}
+    </div>
+    {feedback}
+  </section>;
+
+  return <section className="panel" aria-label="活动预览">
+    <header className="environment-activity-heading activity-join-heading">
+      <div><p>{teamName}</p><h1>{activity.name}</h1>
+        <span className="pill">{statusNames[activity.status]}</span>
+        <span className="pill">{activity.canEnter ? '已加入' : '未加入'}</span></div>
+      {confirmation || (activity.canEnter && <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>刷新活动权限</button>)}
+    </header>
+    {feedback}
+    <dl className="activity-join-details"><dt>举办日期</dt>
+      <dd>{activity.days.length ? activity.days.map(day => day.replaceAll('-', '/')).join('、') : activityDates(activity.startsAt)}</dd>
+      {Boolean(activity.locations.length) && <><dt>会场与展厅</dt><dd><ul>{activity.locations.map((location, index) =>
+        <li key={`${location.venueName}:${index}`}>{location.venueName}{location.hallNames.length ? ` · ${location.hallNames.join('、')}` : ''}</li>
+      )}</ul></dd></>}
+    </dl>
+    {!activity.canJoin && !activity.canEnter && <p className="workspace-directory-context">当前无法直接加入该活动。</p>}
   </section>;
 }

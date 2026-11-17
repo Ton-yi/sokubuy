@@ -4,13 +4,16 @@ import { isAccountId } from './team-members.ts';
 import type { EventRow, TeamRole, TeamRow } from './workspace-selection.ts';
 
 export type TeamDirectoryTab = 'participating' | 'managing' | 'owned';
+type ActivityLocation = { venueName: string; hallNames: string[] };
 export interface TeamActivityEntry {
   id: string;
   name: string;
   status: string;
   startsAt: string | null;
   days: string[];
+  locations: ActivityLocation[];
   canEnter: boolean;
+  canJoin: boolean;
   canManage: boolean;
   membershipMode: 'legacy' | 'selected';
 }
@@ -29,6 +32,11 @@ const validDay = (value: unknown): value is string => typeof value === 'string' 
   && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 const dateOrNull = (value: unknown): value is string | null => value === null ||
   (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/u.test(value) && Number.isFinite(Date.parse(value)));
+const validLocation = (value: unknown): value is ActivityLocation => {
+  if (!value || typeof value !== 'object') return false;
+  const location = value as Record<string, unknown>;
+  return nonempty(location.venueName) && Array.isArray(location.hallNames) && location.hallNames.every(nonempty);
+};
 
 export function teamDirectoryTab(team: TeamRow): TeamDirectoryTab {
   return team.role === 'owner' ? 'owned' : team.role === 'admin' ? 'managing' : 'participating';
@@ -47,21 +55,37 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
     if (!entry || !isAccountId(entry.id) || seen.has(entry.id) || !nonempty(entry.name) || !statuses.has(entry.status) ||
       !dateOrNull(entry.startsAt) || !Array.isArray(entry.days) || !entry.days.every(validDay) ||
       new Set(entry.days).size !== entry.days.length || typeof entry.canEnter !== 'boolean' ||
+      (entry.canJoin !== undefined && typeof entry.canJoin !== 'boolean') ||
+      (entry.locations !== undefined && (!Array.isArray(entry.locations) || !entry.locations.every(validLocation))) ||
       typeof entry.canManage !== 'boolean' || (entry.canManage && !entry.canEnter) ||
       (entry.membershipMode !== 'legacy' && entry.membershipMode !== 'selected')) throw invalid();
     seen.add(entry.id);
     events.push({ id: entry.id, name: entry.name, status: entry.status, startsAt: entry.startsAt,
-      days: [...entry.days].sort(), canEnter: entry.canEnter, canManage: entry.canManage, membershipMode: entry.membershipMode });
+      days: [...entry.days].sort(), locations: (entry.locations ?? []).map(({ venueName, hallNames }: ActivityLocation) => ({ venueName, hallNames: [...hallNames] })),
+      canEnter: entry.canEnter, canJoin: entry.canJoin === true,
+      canManage: entry.canManage, membershipMode: entry.membershipMode });
   }
   return { teamId, teamName: row.teamName, teamRole: row.teamRole as TeamRole, canManage: row.canManage, events };
 }
 
-export async function loadTeamActivityDirectory(client: SupabaseClient, userId: string, teamId: string) {
+export async function loadTeamActivityDirectory(client: SupabaseClient, userId: string, teamId: string, signal?: AbortSignal) {
   if (!isAccountId(userId) || !isAccountId(teamId)) throw new Error('请选择有效的团队。');
-  const { data, error, status } = await rpcAsMember(client, userId, 'list_team_activity_directory', { p_team_id: teamId });
+  const { data, error, status } = await rpcAsMember(client, userId, 'list_team_activity_directory', { p_team_id: teamId }, signal);
   if (error) throw new MemberRpcFailure(error.code === '42501' ? '当前账号无法读取团队活动目录，请刷新团队权限。'
     : '团队活动目录暂时无法读取。仍可进入下方已加入的活动。', error.code, status);
   return parseTeamActivityDirectory(data, teamId);
+}
+
+export async function joinDirectoryActivity(client: SupabaseClient, userId: string, teamId: string, eventId: string, signal: AbortSignal) {
+  if (!isAccountId(userId) || !isAccountId(teamId) || !isAccountId(eventId)) throw new Error('请选择有效的活动。');
+  const { data, error, status } = await rpcAsMember(client, userId, 'join_team_activity', {
+    p_team_id: teamId, p_event_id: eventId,
+  }, signal);
+  signal.throwIfAborted();
+  if (error) throw new MemberRpcFailure(error.code === '42501' || error.code === '22023'
+    ? '当前账号无法加入这场活动，请刷新活动信息。' : '暂时无法确认加入结果，请重试。', error.code, status);
+  if (data?.teamId !== teamId || data.eventId !== eventId) throw new Error('加入结果无法核对，请重试。');
+  return { teamId, eventId };
 }
 
 export async function renameDirectoryTeam(client: SupabaseClient, userId: string, teamId: string, name: string, expectedName: string) {
@@ -87,7 +111,7 @@ export function sortDirectoryActivities<T extends { id: string; status: string; 
 }
 
 // A directory entry describes visibility. Only the separate authorized workspace
-// list can supply the activity that navigation opens; a fresh denial wins.
+// list can open the activity workspace; a fresh denial wins.
 export function authorizedDirectoryActivity(entry: TeamActivityEntry, teamId: string, events: readonly EventRow[]): EventRow | undefined {
   return entry.canEnter ? events.find(event => event.id === entry.id && event.team_id === teamId) : undefined;
 }

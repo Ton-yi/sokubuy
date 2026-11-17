@@ -27,8 +27,6 @@ button.workspace-directory-card:hover:not(:disabled), .workspace-directory-team-
 .workspace-directory-meta { flex-wrap: wrap; color: #77836f; font-size: 12px; line-height: 1.6; }
 .workspace-directory-meta > span { color: #617e50; }
 .workspace-directory-card-action { margin-top: auto; padding-top: 11px; border-top: 1px solid #e9eee3; color: #64824f; font-size: 12px; }
-.workspace-directory-card-unavailable { background: #f8faf5; }
-.workspace-directory-card-unavailable .workspace-directory-card-action { color: #87907f; }
 .workspace-directory-empty { margin: 0; padding: 24px 18px; border: 1px dashed #dce5d4; border-radius: 11px; background: #fafcf7; color: #78876d; font-size: 13px; line-height: 1.7; }
 .workspace-directory-team-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 26px; }
 .workspace-directory-team-heading > div { min-width: 0; }
@@ -42,6 +40,11 @@ button.workspace-directory-card:hover:not(:disabled), .workspace-directory-team-
 .workspace-directory-error { background: #fff2e5; color: #906437; }
 .workspace-directory-notice { background: #edf5e6; color: #537b3e; }
 .workspace-directory button:focus-visible { outline: 2px solid #7d9e62; outline-offset: 3px; }
+.activity-join-heading > button { align-self: start; }
+.activity-join-details { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: start; gap: 8px 16px; margin: 20px 0 0; }
+.activity-join-details dt { color: var(--environment-muted); }
+.activity-join-details dd { margin: 0; overflow-wrap: anywhere; }
+.activity-join-details ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 @media (max-width: 560px) {
   .workspace-directory-tabs { width: 100%; }
   .workspace-directory-tabs button { flex: 1; padding-inline: 9px; }

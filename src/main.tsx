@@ -5,6 +5,15 @@ import { getSupabaseClient } from './lib/supabase.ts';
 import { syncFieldPushActor } from './lib/field-notifications.ts';
 import './styles.css';
 
+const gestureListener: AddEventListenerOptions = { capture: true, passive: false };
+const preventPageZoom = (event: Event) => event.preventDefault();
+// Safari emits gesture events and Chromium/Firefox send trackpad pinch as a Ctrl-wheel event.
+document.addEventListener('gesturestart', preventPageZoom, gestureListener);
+document.addEventListener('gesturechange', preventPageZoom, gestureListener);
+document.addEventListener('wheel', event => {
+  if (event.ctrlKey) preventPageZoom(event);
+}, gestureListener);
+
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
 
 if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {

@@ -226,11 +226,19 @@ assert.ok(script, 'offline page offers an in-place reload');
 const retry = new Map();
 let reloads = 0;
 const listen = (event, fn) => retry.set(event, fn);
+const offlineDocument = new EventTarget();
+offlineDocument.getElementById = () => ({ addEventListener: listen });
 runInNewContext(script, {
-  document: { getElementById: () => ({ addEventListener: listen }) },
+  document: offlineDocument,
   window: { location: { reload() { reloads++; } }, addEventListener: listen },
 });
 retry.get('click')();
 retry.get('online')();
 assert.equal(reloads, 2);
 console.log('Offline fallback retries the current URL on button or connection recovery.');
+assert.equal(offlineDocument.dispatchEvent(new Event('gesturestart', { cancelable: true })), false);
+assert.equal(offlineDocument.dispatchEvent(new Event('gesturechange', { cancelable: true })), false);
+assert.equal(offlineDocument.dispatchEvent(new Event('wheel', { cancelable: true })), true);
+const pinchWheel = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey: true });
+assert.equal(offlineDocument.dispatchEvent(pinchWheel), false);
+console.log('Offline fallback blocks page zoom gestures and allows ordinary wheel scrolling.');

@@ -47,6 +47,21 @@ test('creation retries preserve exact day-to-hall choices and permit a different
     locations: { ...planned.input.locations!, dayHalls: [{ day: eventDays[1], hallIds: [hall] }] } } }), /上次活动/);
 });
 
+test('passphrase-protected event creation saves its retry mode without the passphrase', () => {
+  const storage = memoryStorage();
+  const day = '2026-11-15';
+  const hall = '50000000-0000-4000-8000-000000000001';
+  const protectedInput: EventAttempt['input'] = {
+    ...attempt.input, configurePassphrase: true, eventDays: [day], eventHours: [null], memberIds: [],
+    locations: { dayHalls: [{ day, hallIds: [hall] }], newHalls: [], newVenues: [] },
+  };
+  const draft = { ...attempt, input: { ...protectedInput, passphrase: 'unpersisted-example' } };
+  saveEventAttempt(storage, project, draft);
+  assert.equal(storage.getItem(eventAttemptKey(project, user))?.includes(draft.input.passphrase), false);
+  assert.deepEqual(readEventAttempt(storage, project, user), { ...attempt, input: protectedInput });
+  assert.throws(() => saveEventAttempt(storage, project, { ...attempt, input: { ...protectedInput, configurePassphrase: undefined } }), /上次活动/);
+});
+
 test('event creation retries preserve the operation and exact input within its project and account', () => {
   const storage = memoryStorage();
   saveEventAttempt(storage, project, attempt);

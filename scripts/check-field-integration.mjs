@@ -8,9 +8,9 @@ const db = new PGlite({ extensions: { pgcrypto } });
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 let stage = 'Supabase service doubles';
 
-async function verify(file) {
+async function verify(file, sql) {
   stage = file;
-  const results = await db.exec(await read('database/' + file));
+  const results = await db.exec(sql ?? await read('database/' + file));
   const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
   assert.ok(verification, 'Integration fixture must report success.');
   console.log(verification);
@@ -359,10 +359,36 @@ try {
   await db.exec(purchaseReceiptVersion);
   await verify('verify-purchase-receipt-version.sql');
 
+  stage = 'activity creation with a passphrase';
+  const createPassphrase = await read('database/activity-create-passphrase.sql');
+  const createPassphraseMigrations = names.filter(name => name.endsWith('_stallrun_activity_create_passphrase.sql'));
+  assert.equal(createPassphraseMigrations.length, 1, 'Expected one activity creation passphrase migration.');
+  assert.equal(await read('supabase/migrations/' + createPassphraseMigrations[0]), createPassphrase);
+  await db.exec(createPassphrase);
+  await verify('verify-activity-create-passphrase.sql');
+
+  stage = 'team activity self-join';
+  const selfJoin = await read('database/activity-self-join.sql');
+  const selfJoinMigrations = names.filter(name => name.endsWith('_stallrun_activity_self_join.sql'));
+  assert.equal(selfJoinMigrations.length, 1, 'Expected one team activity self-join migration.');
+  assert.equal(await read('supabase/migrations/' + selfJoinMigrations[0]), selfJoin);
+  await db.exec(selfJoin);
+  await verify('verify-activity-self-join.sql');
+
+  stage = 'legacy activity membership cutover';
+  const legacyCutover = await read('database/activity-legacy-membership-cutover.sql');
+  const legacyCutoverMigrations = names.filter(name => name.endsWith('_stallrun_activity_legacy_membership_cutover.sql'));
+  assert.equal(legacyCutoverMigrations.length, 1, 'Expected one legacy activity membership cutover migration.');
+  assert.equal(await read('supabase/migrations/' + legacyCutoverMigrations[0]), legacyCutover);
+  const cutoverFixture = 'verify-activity-legacy-membership-cutover.sql';
+  const cutoverFixtureSql = await read('database/' + cutoverFixture);
+  await verify(cutoverFixture, cutoverFixtureSql.replace('-- APPLY_ACTIVITY_LEGACY_MEMBERSHIP_CUTOVER',
+    () => legacyCutover.replace('\nbegin;\n', '\n').replace(/commit;\n$/, '')));
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
-    'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions']) {
+    'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

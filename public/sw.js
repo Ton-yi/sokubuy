@@ -1,13 +1,18 @@
 const offlinePage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#1f463d"><title>StallRun · 暂时离线</title>
-<style>body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#f6f7f3;color:#1f463d;font:16px system-ui}main{max-width:26rem}button{padding:12px 18px;background:#1f463d;color:white;border:0;border-radius:10px;font:inherit;cursor:pointer}</style>
+<style>html{touch-action:pan-x pan-y}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#f6f7f3;color:#1f463d;font:16px system-ui}main{max-width:26rem}button{padding:12px 18px;background:#1f463d;color:white;border:0;border-radius:10px;font:inherit;cursor:pointer}</style>
 </head><body><main><p>StallRun</p><h1>暂时连不上网络</h1><p>网络恢复后会重新打开当前页面，可以继续处理已保存在本机的录入。</p><button type="button" id="retry">重试</button></main>
 <script>
 const retry = () => window.location.reload();
 document.getElementById('retry').addEventListener('click', retry);
 window.addEventListener('online', retry, { once: true });
+const gestureListener = { capture: true, passive: false };
+const preventPageZoom = event => event.preventDefault();
+document.addEventListener('gesturestart', preventPageZoom, gestureListener);
+document.addEventListener('gesturechange', preventPageZoom, gestureListener);
+document.addEventListener('wheel', event => { if (event.ctrlKey) preventPageZoom(event); }, gestureListener);
 </script></body></html>`;
 
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
