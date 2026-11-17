@@ -6,12 +6,13 @@ import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll
 import {
   checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes,
   loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, sendFieldChatMessage, setFieldChatMainGrant,
-  type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatRoom, type FieldChatScope, type FieldChatSend,
+  type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatReferenceKind,
+  type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
 import './field-chat.css';
 
-type SharedTask = { id: string; label: string };
+type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
 type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
 type SharedDraft = { body: string; kind?: FieldChatMessage['kind'] };
 export type FieldChatProps = FieldChatScope & {
@@ -23,8 +24,8 @@ export type FieldChatProps = FieldChatScope & {
   onSharedTaskConsumed?: () => void;
   sharedDraft?: SharedDraft | null;
   onSharedDraftConsumed?: () => void;
-  onTaskOpen: (taskId: string) => void;
-  taskHref?: (taskId: string) => string | undefined;
+  onTaskOpen: (taskId: string, referenceKind?: FieldChatReferenceKind) => void;
+  taskHref?: (taskId: string, referenceKind?: FieldChatReferenceKind) => string | undefined;
   active?: boolean;
   onMention?: (message: FieldChatMessage) => void;
 };
@@ -361,7 +362,10 @@ function RoomSelection(props: ChatDayProps) {
     <p role="status">{error || (catalog ? '当天聊天室暂时无法打开。' : '正在读取聊天室…')}</p>
     {(error || catalog) && <button type="button" className="text-button" onClick={() => refresh.current()}>重试</button>}
   </section>;
-  return <ChatRoom key={room.id} {...props} roomId={room.id} roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} />;
+  const reference = props.sharedTask;
+  const waitsForRoom = reference?.referenceKind === 'booth' && reference.eventDay !== undefined && reference.eventDay !== eventDay;
+  return <ChatRoom key={room.id} {...props} sharedTask={waitsForRoom ? undefined : reference}
+    roomId={room.id} roomControls={roomControls} onSendingChange={setSending} onMention={notifyMention} />;
 }
 
 function ChatRoom({
@@ -659,7 +663,7 @@ function ChatRoom({
     if (requestSending.current || status === 'denied') return;
     const targets = selected.filter(item => body.includes(`@${item.label} `) || body.trimEnd().endsWith(`@${item.label}`));
     const attempt = pending ?? {
-      ...scope, operationId: operationId(), body, kind, files, taskId: task?.id,
+      ...scope, operationId: operationId(), body, kind, files, taskId: task?.id, referenceKind: task?.referenceKind,
       mentionUsers: targets.filter(item => item.kind === 'user').map(item => item.id),
       mentionAll: targets.some(item => item.kind === 'all'),
       mentionHallIds: targets.filter(item => item.kind === 'hall').map(item => item.id),
@@ -752,11 +756,11 @@ function ChatRoom({
           {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
           {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
           {message.body && <p>{message.body}</p>}
-          {message.taskId && <a href={taskHref?.(message.taskId)} className="field-chat-task" onClick={event => {
+          {message.taskId && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
-            onTaskOpen(message.taskId!);
-          }}><Link2 size={16} />{message.taskLabel ?? '打开任务'}</a>}
+            onTaskOpen(message.taskId!, message.referenceKind);
+          }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
           {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
           {message.images.length > 0 && <div className="field-chat-images">{message.images.map((path, index) =>
             <ChatImage key={path} client={client} scope={scope} path={path} number={index + 1} />)}</div>}
@@ -769,7 +773,8 @@ function ChatRoom({
       {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />救援请求 · @全体成员
         <button type="button" className="field-icon-button" aria-label="切换为普通消息" disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
       </div>}
-      {task && <div className="field-chat-compose-chip"><Link2 size={16} /><span>{task.label}</span><button type="button" className="field-icon-button" aria-label="移除任务链接" disabled={editorDisabled} onClick={() => setTask(null)}><X size={16} /></button></div>}
+      {task && <div className="field-chat-compose-chip"><Link2 size={16} /><span>{task.label}</span><button type="button" className="field-icon-button"
+        aria-label={task.referenceKind === 'booth' ? '移除摊位引用' : '移除任务链接'} disabled={editorDisabled} onClick={() => setTask(null)}><X size={16} /></button></div>}
       {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
         <button type="button" className="field-icon-button" aria-label={`移除图片 ${index + 1}`} disabled={editorDisabled} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={16} /></button>
       </div>)}

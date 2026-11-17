@@ -23,27 +23,36 @@ export const FIELD_ACTION_LABELS = {
   'complete-partial': '标记少货并完成',
   'complete-unavailable': '标记无货并完成',
   'complete-cancelled': '标记取消并完成',
+  none: '无操作',
+  locate: '切换到地图并聚焦摊位',
+  share: '切换到聊天并引用摊位',
 } as const;
 export type FieldAction = keyof typeof FIELD_ACTION_LABELS;
 
 export const FIELD_PURCHASE_CHECKBOX_ACTIONS = ['complete-full', 'complete-partial', 'edit-partial', 'complete-unavailable', 'complete-cancelled'] as const;
 export const FIELD_CHECKBOX_ACTIONS = [...FIELD_PURCHASE_CHECKBOX_ACTIONS, 'select'] as const;
-export const FIELD_BODY_ACTIONS = ['detail', 'focus-price', 'focus-note', 'catalog-images', 'booth-photo', 'camera', 'select', 'mark-partial', 'edit-partial', 'mark-unavailable', 'edit-unavailable'] as const;
-export const FIELD_SHORTCUT_ACTIONS = [...new Set<FieldAction>([...FIELD_BODY_ACTIONS, ...FIELD_CHECKBOX_ACTIONS])];
-export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'select'] as const;
+export const FIELD_BODY_ACTIONS = ['none', 'catalog-images', 'booth-photo', 'select', 'locate', 'share', ...FIELD_PURCHASE_CHECKBOX_ACTIONS] as const;
+export type FieldBodyAction = typeof FIELD_BODY_ACTIONS[number];
+const fieldSwipeActions = ['detail', 'focus-price', 'focus-note', 'catalog-images', 'booth-photo', 'camera', 'select',
+  'mark-partial', 'edit-partial', 'mark-unavailable', 'edit-unavailable'] as const;
+export const FIELD_SHORTCUT_ACTIONS = [...new Set<FieldAction>([...fieldSwipeActions, ...FIELD_CHECKBOX_ACTIONS])];
+export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'select', ...FIELD_PURCHASE_CHECKBOX_ACTIONS] as const;
 export type FieldImageAction = typeof FIELD_IMAGE_ACTIONS[number];
-export const FIELD_THUMBNAILS = ['map', 'catalog', 'booth', 'none'] as const;
+export const FIELD_TASK_CONTROLS = ['both', 'checkbox', 'image', 'none'] as const;
+export const FIELD_THUMBNAILS = ['map', 'catalog', 'booth'] as const;
 export const FIELD_REMINDER_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45] as const;
 export const FIELD_PURCHASE_SYNC_SECONDS = [15, 30, 60, 120, 300] as const;
 
 export type FieldSwipePreferences = { mode: 'icons' | 'defer' | 'none'; actions: FieldAction[] };
 export type FieldTaskPreferences = {
+  controls: typeof FIELD_TASK_CONTROLS[number];
+  showMoreActions: boolean;
   thumbnail: typeof FIELD_THUMBNAILS[number];
   imageSide: FieldSide;
   checkSide: FieldSide;
-  image: { single: FieldImageAction; double: FieldImageAction };
+  image: FieldGestures<FieldImageAction>;
   checkbox: FieldGestures<FieldAction>;
-  body: FieldGestures<FieldAction>;
+  body: { single: 'detail'; double: FieldBodyAction; hold: FieldBodyAction };
   swipe: Record<FieldSide, FieldSwipePreferences>;
 };
 
@@ -77,10 +86,10 @@ export function requiredFieldTab(tab: FieldTab) {
 
 function defaultTaskPreferences(): FieldTaskPreferences {
   return {
-    thumbnail: 'map', imageSide: 'left', checkSide: 'left',
-    image: { single: 'view', double: 'switch' },
+    controls: 'both', showMoreActions: true, thumbnail: 'map', imageSide: 'left', checkSide: 'left',
+    image: { single: 'view', double: 'switch', hold: 'select' },
     checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
-    body: { single: 'detail', double: 'mark-unavailable', hold: 'edit-partial' },
+    body: { single: 'detail', double: 'locate', hold: 'share' },
     swipe: {
       left: { mode: 'defer', actions: ['focus-price', 'camera'] },
       right: { mode: 'icons', actions: ['detail', 'focus-note'] },
@@ -148,25 +157,30 @@ function readSwipe(value: unknown, defaults: FieldSwipePreferences): FieldSwipeP
   };
 }
 
-function readTaskPreferences(value: unknown, defaults: FieldTaskPreferences, version: 1 | 2): FieldTaskPreferences {
+type PreferenceVersion = 1 | 2 | 3;
+
+function readTaskPreferences(value: unknown, defaults: FieldTaskPreferences, version: PreferenceVersion): FieldTaskPreferences {
   const entry = object(value);
-  const image = object(entry.image);
   const body = object(entry.body);
   const swipe = object(entry.swipe);
   const left = readSwipe(swipe.left, defaults.swipe.left);
   const right = readSwipe(swipe.right, defaults.swipe.right);
   if (left.mode === 'defer' && right.mode === 'defer') right.mode = 'icons';
   return {
+    controls: choice(entry.controls, FIELD_TASK_CONTROLS, entry.thumbnail === 'none' ? 'checkbox' : defaults.controls),
+    showMoreActions: boolean(entry.showMoreActions, defaults.showMoreActions),
     thumbnail: version === 1 && entry.thumbnail === 'booth' ? 'map' : choice(entry.thumbnail, FIELD_THUMBNAILS, defaults.thumbnail),
     imageSide: choice(entry.imageSide, sides, defaults.imageSide),
     checkSide: choice(entry.checkSide, sides, defaults.checkSide),
-    image: {
-      single: choice(image.single, FIELD_IMAGE_ACTIONS, defaults.image.single),
-      double: choice(image.double, FIELD_IMAGE_ACTIONS, defaults.image.double),
-    },
+    image: readGestures(entry.image, FIELD_IMAGE_ACTIONS, defaults.image),
     checkbox: readGestures(entry.checkbox, FIELD_CHECKBOX_ACTIONS, defaults.checkbox),
-    body: readGestures({ single: migrateImageAction(body.single), double: migrateImageAction(body.double), hold: migrateImageAction(body.hold) },
-      FIELD_BODY_ACTIONS, defaults.body),
+    body: {
+      single: 'detail',
+      double: choice(migrateImageAction(body.double), FIELD_BODY_ACTIONS, defaults.body.double),
+      // Old profiles saved edit-partial for an untouched long press.
+      hold: version < 3 && body.hold === 'edit-partial' ? defaults.body.hold
+        : choice(migrateImageAction(body.hold), FIELD_BODY_ACTIONS, defaults.body.hold),
+    },
     swipe: { left, right },
   };
 }
@@ -189,7 +203,7 @@ export function alignFieldClock(value: string, step: FieldTimeStep): string {
   return `${String(hour).padStart(2, '0')}:${String(alignedMinute).padStart(2, '0')}`;
 }
 
-export function parseFieldPreferences(value: unknown, version: 1 | 2 = 2): FieldPreferencesValue {
+export function parseFieldPreferences(value: unknown, version: PreferenceVersion = 3): FieldPreferencesValue {
   const defaults = defaultFieldPreferences();
   const entry = object(value);
   const nav = readNav(entry.nav, defaults.nav);
@@ -222,15 +236,17 @@ export function parseFieldPreferences(value: unknown, version: 1 | 2 = 2): Field
 
 function readStoredPreferences(key: string): FieldPreferencesValue {
   try {
-    const saved = window.localStorage.getItem(key);
-    if (saved) return parseFieldPreferences(JSON.parse(saved));
-    return parseFieldPreferences(JSON.parse(window.localStorage.getItem(key.replace('.v2:', '.v1:')) ?? 'null'), 1);
+    for (const version of [3, 2, 1] as const) {
+      const saved = window.localStorage.getItem(key.replace('.v3:', `.v${version}:`));
+      if (saved) return parseFieldPreferences(JSON.parse(saved), version);
+    }
   }
-  catch { return defaultFieldPreferences(); }
+  catch { /* Retain defaults when saved settings are unavailable. */ }
+  return defaultFieldPreferences();
 }
 
 export function useFieldPreferences(scope: string): [FieldPreferencesValue, Dispatch<SetStateAction<FieldPreferencesValue>>] {
-  const key = `stallrun.field-preferences.v2:${scope}`;
+  const key = `stallrun.field-preferences.v3:${scope}`;
   const [stored, setStored] = useState(() => ({ key, value: readStoredPreferences(key) }));
   if (stored.key !== key) setStored({ key, value: readStoredPreferences(key) });
   useEffect(() => {

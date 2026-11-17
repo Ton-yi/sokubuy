@@ -1,7 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
+import { suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import type { FieldOperation, FieldTaskState } from '../lib/field-operations.ts';
 import type { PurchaseDraft, PurchaseDraftInput } from '../lib/field-purchase-recovery.ts';
+
+export { suggestedPurchasePrice };
 
 export type PurchaseIntent = 'detail' | 'price' | 'note' | 'partial' | 'unavailable' | 'complete-partial';
 type RecordOperation = Extract<FieldOperation, { type: 'record' }>;
@@ -27,11 +30,6 @@ export function fieldInteger(raw: string, limit = Number.MAX_SAFE_INTEGER) {
 
 export function fieldMoney(amount: number | null | undefined) {
   return amount == null ? '待补价' : yen.format(amount);
-}
-
-export function suggestedPurchasePrice(task: CloudDemandTask) {
-  if (task.referenceUnitPriceMinor !== undefined) return task.referenceUnitPriceMinor;
-  return task.customerDemandId ? null : task.maxUnitPriceMinor;
 }
 
 function usePurchaseInput(initial: () => PurchaseDraftInput, recovery?: PurchaseEditorRecovery) {

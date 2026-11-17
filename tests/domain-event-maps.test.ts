@@ -167,6 +167,10 @@ test('field links preserve the target task and notification view within a valid 
   assert.deepEqual(eventFieldLocation(eventFieldHash({ ...scope, view: 'chat' })), { ...scope, view: 'chat' });
   const chat = { ...scope, view: 'chat' as const, chatRoomId: taskId };
   assert.deepEqual(eventFieldLocation(eventFieldHash(chat)), chat);
+  const booth = { ...scope, taskId, taskReferenceKind: 'booth' as const };
+  assert.deepEqual(eventFieldLocation(eventFieldHash(booth)), booth);
+  assert.equal(eventFieldLocation(eventFieldHash(scope) + '?ref=booth'), null);
+  assert.equal(eventFieldLocation(eventFieldHash(booth) + '&ref=booth'), null);
   assert.equal(eventFieldLocation(eventFieldHash(chat) + '&room=' + taskId), null);
   assert.equal(eventFieldLocation(eventFieldHash(target) + '&room=' + taskId), null);
   assert.equal(eventFieldLocation(eventFieldHash(scope) + '?view=chat&room=unknown'), null);

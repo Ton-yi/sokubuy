@@ -8,12 +8,13 @@ import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, subsc
 import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordCommand } from '../lib/field-purchase-recovery.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chrome.ts';
-import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
+import { DEFAULT_FIELD_REMINDER, FIELD_ACTION_LABELS, useFieldPreferences, type FieldAction, type FieldGesture, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
 import { saveFieldPhoto } from '../lib/field-photos.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { fieldJoinedBooths, type FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import { fieldBoothTodoKey, groupFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import { matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
@@ -57,11 +58,14 @@ type Props = {
   onRetryMap: () => void;
   onBack: () => void;
 };
-type TaskSheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string };
+type BoothSheet = { kind: 'booth'; code: string; groupId?: string };
+type BoothActionSheet = { kind: 'booth-action'; booth: BoothSheet; action: FieldAction | 'defer'; ids: string[] };
+type TaskSheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
 type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string };
 type Sheet = TaskSheet
-  | { kind: 'booth'; code: string }
-  | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual' }
+  | BoothSheet
+  | BoothActionSheet
+  | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual'; groupId?: string }
   | SettlementSheet
   | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | SettlementSheet }
   | { kind: 'settings' | 'event' | 'add' | 'log' | 'status' | 'purchase-sync' };
@@ -81,6 +85,19 @@ const emptyTasks: CloudDemandTask[] = [];
 const emptyStates: FieldTaskState[] = [];
 
 const fieldEditableTarget = 'input, textarea, select, [contenteditable]';
+
+function isBoothCompletion(action: BoothActionSheet['action']): action is 'complete-full' | 'complete-unavailable' | 'complete-cancelled' {
+  return action === 'complete-full' || action === 'complete-unavailable' || action === 'complete-cancelled';
+}
+
+function completionCommand(
+  row: CloudDemandTask, state: FieldTaskState, action: 'complete-full' | 'complete-unavailable' | 'complete-cancelled',
+): PurchaseRecordCommand {
+  const full = action === 'complete-full';
+  return { type: 'record', taskId: row.taskId, version: state.version, quantity: full ? row.quantityRequested : 0,
+    unitPriceMinor: full ? suggestedPurchasePrice(row) : null, note: '',
+    resultStatus: full ? 'purchased' : action === 'complete-cancelled' ? 'cancelled' : 'unavailable' };
+}
 
 function landscape() {
   const orientation = screen.orientation?.type;
@@ -181,6 +198,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [accessLost, setAccessLost] = useState(false);
   const [writeError, setWriteError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [preparingMark, setPreparingMark] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [tab, setTab] = useState<FieldTab>(() => location.view === 'chat' ? 'chat'
@@ -198,7 +216,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [reminderRoom, setReminderRoom] = useState<string>();
   const [reminderTask, setReminderTask] = useState<{ id: string }>();
-  const [sharedTask, setSharedTask] = useState<{ id: string; label: string }>();
+  const [sharedTask, setSharedTask] = useState<{ id: string; label: string; referenceKind?: 'booth'; eventDay?: string | null }>();
   const [sharedDraft, setSharedDraft] = useState<{ body: string; kind: 'rescue' }>();
   const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
   const [activeBooth, setActiveBooth] = useState<{ mapId: string; code: string }>();
@@ -219,17 +237,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const camera = useRef<HTMLInputElement>(null);
   const photoTask = useRef<string>(undefined);
   const write = useRef<AbortController>(undefined);
+  const batchWriting = useRef(false);
   const retry = useRef<{ key: string; id: string }>(undefined);
   const mounted = useRef(true);
   const openedLink = useRef<string>(undefined);
   const centeredBooth = useRef<typeof activeBooth>(undefined);
   const scrolledReminder = useRef<string>(undefined);
   const rows = data?.rows ?? emptyTasks;
+  const tasksById = useMemo(() => new Map(rows.map(row => [row.taskId, row])), [rows]);
+  const boothsById = useMemo(() => new Map(groupFieldBoothTodos(rows).map(group => [group.id, group])), [rows]);
   const states = useMemo(() => new Map((data?.snapshot.tasks ?? emptyStates).map(state => [state.taskId, state])), [data?.snapshot]);
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
   const taskNotifications = useFieldTaskNotifications(client, teamId, eventId, userId, Boolean(data) && !accessLost);
-  const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? rows.find(row => row.taskId === sheet.id) : undefined;
-  const boothPhoto = task && sheet?.kind === 'image' && sheet.image === 'booth' ? taskBoothPhoto(task) : null;
+  const task = sheet && (sheet.kind === 'task' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
   const taskState = task && states.get(task.taskId);
   const taskDetailOpen = sheet?.kind === 'task';
   const activeMap = maps.find(map => map.id === mapId);
@@ -245,8 +265,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return groups;
   }, [rows, mapId]);
-  const boothSheetRows = sheet?.kind === 'booth' ? rowsByBooth.get(sheet.code) : undefined;
-  const boothSheetName = boothSheetRows?.[0]?.boothName;
+  const boothSheetRows = sheet?.kind === 'booth'
+    ? sheet.groupId ? boothsById.get(sheet.groupId)?.rows : rowsByBooth.get(sheet.code)
+    : undefined;
+  const boothSheetName = boothSheetRows?.find(row => row.boothName?.trim())?.boothName;
+  const imageRows = sheet?.kind === 'image' && sheet.groupId ? boothsById.get(sheet.groupId)?.rows ?? [] : task ? [task] : [];
+  const boothPhoto = sheet?.kind === 'image' && sheet.image === 'booth'
+    ? imageRows.map(taskBoothPhoto).find(Boolean) : null;
   const activeBoothName = activeBooth?.mapId === mapId ? rowsByBooth.get(activeBooth.code)?.[0]?.boothName : undefined;
   const boothUnits = useMemo(() => new Map(activity?.map.units.map(unit => [unit.id, unit])), [activity?.map]);
   const joinedBooths = useMemo(() => fieldJoinedBooths(activity?.map, rows), [activity?.map, rows]);
@@ -413,10 +438,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   useEffect(() => {
     const id = location.taskId;
-    if (!data || !id || location.view === 'deferred' || openedLink.current === id || !data.rows.some(row => row.taskId === id)) return;
-    openedLink.current = id;
-    setSheet({ kind: 'task', id, intent: 'detail' });
-  }, [location.taskId, location.view, data]);
+    const link = id && id + ':' + (location.taskReferenceKind ?? 'task');
+    const row = id && tasksById.get(id);
+    if (!id || !link || !row || location.view === 'deferred' || openedLink.current === link) return;
+    openedLink.current = link;
+    setSheet(location.taskReferenceKind === 'booth'
+      ? { kind: 'booth', code: row.boothCode, groupId: fieldBoothTodoKey(row) } : { kind: 'task', id, intent: 'detail' });
+  }, [location.taskId, location.taskReferenceKind, location.view, tasksById]);
 
   useEffect(() => {
     if (!activeBooth || centeredBooth.current === activeBooth || activeBooth.mapId !== mapId || !activity || tab !== 'map') return;
@@ -447,7 +475,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function openSheet(value: Sheet, target?: HTMLElement | SVGElement, focus?: string) {
-    if (write.current) return;
+    if (write.current || batchWriting.current) return;
     if (!sheet) opener.current = target ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setWriteError('');
     if (focus) {
@@ -457,7 +485,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function closeSheet() {
-    if (write.current) return;
+    if (write.current || batchWriting.current) return;
     setSheet(undefined);
     setWriteError('');
   }
@@ -579,12 +607,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (id && file) void uploadPhoto({ file, taskId: id, id: operationId() });
   }
 
-  function changeSelection(id: string) {
+  function changeSelection(ids: readonly string[]) {
     setShowCombinedDemand(false);
     setSelected(previous => {
       const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const remove = ids.every(id => next.has(id));
+      for (const id of ids) {
+        if (remove) next.delete(id);
+        else next.add(id);
+      }
       return next;
     });
   }
@@ -598,9 +629,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const state = states.get(row.taskId);
     const canRecord = state && canSavePurchase(state);
     const recovered = purchaseQueue.tasks.get(row.taskId);
-    const taskSheet = (intent: PurchaseIntent, focus?: string) => openSheet({ kind: 'task', id: row.taskId, intent }, target, focus);
+    const backToBooth = sheet?.kind === 'booth-action' ? sheet.booth : sheet?.kind === 'booth' ? sheet : undefined;
+    const taskSheet = (intent: PurchaseIntent, focus?: string) => openSheet({ kind: 'task', id: row.taskId, intent, backToBooth }, target, focus);
+    if (action === 'none') return;
     if (action === 'detail') { taskSheet('detail'); return; }
-    if (action === 'select') { changeSelection(row.taskId); return; }
+    if (action === 'select') { changeSelection([row.taskId]); return; }
+    if (action === 'locate') { locateTask(row, target); return; }
+    if (action === 'share') { share(row); return; }
     if (action === 'catalog-images' || action === 'booth-photo') {
       openSheet({ kind: 'image', id: row.taskId, image: action === 'catalog-images' ? 'catalog' : 'booth' }, target);
       return;
@@ -631,12 +666,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       void save({ type: 'mark', taskId: row.taskId, version: state.version, mark: action === 'mark-partial' ? 'partial' : 'unavailable' });
       return;
     }
-    if (action === 'complete-full' || action === 'complete-unavailable' || action === 'complete-cancelled') {
+    if (isBoothCompletion(action)) {
       if (recovered) { taskSheet('detail'); return; }
-      const full = action === 'complete-full';
-      void save({ type: 'record', taskId: row.taskId, version: state.version, quantity: full ? row.quantityRequested : 0,
-        unitPriceMinor: full ? suggestedPurchasePrice(row) : null, note: '',
-        resultStatus: full ? 'purchased' : action === 'complete-cancelled' ? 'cancelled' : 'unavailable' });
+      void save(completionCommand(row, state, action));
     }
   }
 
@@ -669,22 +701,33 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     openSheet({ kind: 'booth', code }, target);
   }
 
-  function openTask(id: string, focusCommentId?: string) {
+  function openTask(id: string, focusCommentId?: string, referenceKind?: 'booth') {
     if (write.current) return;
-    const row = rows.find(item => item.taskId === id);
+    const row = tasksById.get(id);
     if (!row) { setNotice({ body: '暂时找不到这项任务，请刷新共享清单。' }); return; }
     const targetMap = maps.find(map => map.id === row.eventMapId) ?? maps.find(map => map.event_day === row.eventDay);
     if (targetMap) {
       setDayWithoutMap(undefined);
       if (targetMap.id !== mapId) onMapChange(targetMap.id);
     } else if (row.eventDay) setDayWithoutMap(row.eventDay);
-    openSheet({ kind: 'task', id, intent: 'detail', focusCommentId });
+    openSheet(referenceKind === 'booth' ? { kind: 'booth', code: row.boothCode, groupId: fieldBoothTodoKey(row) }
+      : { kind: 'task', id, intent: 'detail', focusCommentId });
   }
 
-  function share(row: CloudDemandTask) {
-    if (write.current) return;
+  function share(row: CloudDemandTask, referenceKind?: 'booth') {
+    if (write.current || batchWriting.current) return;
     closeSheet();
-    setSharedTask({ id: row.taskId, label: row.boothCode + ' · ' + row.itemName });
+    if (referenceKind) {
+      const targetMap = maps.find(map => map.id === row.eventMapId) ?? maps.find(map => map.event_day === row.eventDay);
+      if (targetMap) {
+        setDayWithoutMap(undefined);
+        if (targetMap.id !== mapId) onMapChange(targetMap.id);
+      } else if (row.eventDay) setDayWithoutMap(row.eventDay);
+      setSharedTask({ id: row.taskId, label: [row.boothCode, row.boothName].filter(Boolean).join(' · '),
+        referenceKind, eventDay: row.eventDay ?? targetMap?.event_day ?? chatDay });
+    } else {
+      setSharedTask({ id: row.taskId, label: row.boothCode + ' · ' + row.itemName });
+    }
     chooseTab('chat');
   }
 
@@ -719,6 +762,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (inDeferred) return (deferralRows.get(a.taskId)?.dueAt ?? '').localeCompare(deferralRows.get(b.taskId)?.dueAt ?? '');
     return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
   });
+  const visibleBooths = groupFieldBoothTodos(sorted);
   const progress = data?.snapshot;
   const selectedDayFrozen = progress?.frozenDays?.includes(selectedDay);
   const dayProgress = selectedDay && progress ? dayRows.reduce((total, row) => {
@@ -770,14 +814,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const version = states.get(row.taskId)?.version;
     return version ? [{ taskId: row.taskId, version }] : [];
   });
+  const actionRows = sheet?.kind === 'booth-action' ? boothActionRows(sheet) : [];
+  const groupCompletion = sheet?.kind === 'booth-action' && isBoothCompletion(sheet.action);
+  const completionRows = groupCompletion ? actionRows.filter(row => canCompleteFromCard(row, states.get(row.taskId))) : [];
   const commentSearchError = commentSearch.error && <p className="field-error" role="status">评论搜索暂不可用。 <button type="button"
     className="text-button" onClick={commentSearch.retry}>重试</button></p>;
-  const selectedItems = selected && selected.size > 1 ? rows.filter(row => selected.has(row.taskId)) : [];
-  const sameBoothSelection = selectedItems.length > 1 && selectedItems.length === selected?.size
-    && selectedItems.every(row => row.eventBoothId && row.boothIsMapped !== false && row.eventBoothId === selectedItems[0].eventBoothId);
+  const selectedItems = selected?.size ? rows.filter(row => selected.has(row.taskId)) : [];
+  const selectedBoothCount = new Set(selectedItems.map(fieldBoothTodoKey)).size;
+  const sameProductSelection = selectedItems.length > 1 && selectedItems.length === selected?.size
+    && selectedBoothCount === 1 && selectedItems.every(row =>
+      row.itemName === selectedItems[0].itemName && row.unitLabel === selectedItems[0].unitLabel);
 
   function combinedDemand() {
-    if (!sameBoothSelection) return null;
+    if (!sameProductSelection) return null;
     if (!showCombinedDemand) return <button type="button" className="text-button" onClick={() => setShowCombinedDemand(true)}>
       按同一商品合计
     </button>;
@@ -797,31 +846,114 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     </section>;
   }
 
-  function locateTask(row: CloudDemandTask, target: HTMLElement) {
-    if (row.boothIsMapped === false) { openSheet({ kind: 'task', id: row.taskId, intent: 'detail' }, target); return; }
+  function locateTask(row: CloudDemandTask, target: HTMLElement, booth?: BoothSheet) {
+    if (row.boothIsMapped === false || !row.eventMapId) {
+      openSheet(booth ?? { kind: 'task', id: row.taskId, intent: 'detail' }, target);
+      return;
+    }
     closeSheet();
     chooseTab('map');
+    setDayWithoutMap(undefined);
     setActiveBooth({ mapId: row.eventMapId, code: row.boothCode });
     if (row.eventMapId !== mapId) { setZoom(1); onMapChange(row.eventMapId); }
   }
 
-  function card(row: CloudDemandTask) {
-    const state = states.get(row.taskId);
-    const late = deferralRows.get(row.taskId);
-    const local = purchaseQueue.tasks.get(row.taskId);
-    return <LiveFieldTaskCard key={row.taskId} task={row} state={state} preferences={taskPreferences} scope={{ client, teamId, eventId, userId }}
-      selected={selected?.has(row.taskId)} selecting={selected !== null} onSelect={() => changeSelection(row.taskId)}
-      onStartSelect={() => changeSelection(row.taskId)} onAction={(action, target) => perform(row, action, target)}
+  function canCompleteFromCard(row: CloudDemandTask, state?: FieldTaskState): state is FieldTaskState {
+    const synced = syncedPurchases.get(row.taskId);
+    return Boolean(state && canSavePurchase(state) && state.executionStatus !== 'done'
+      && !purchaseQueue.tasks.has(row.taskId) && (!synced || BigInt(state.version) >= BigInt(synced.version)));
+  }
+
+  function boothActionRows(value: BoothActionSheet) {
+    return value.ids.flatMap(id => tasksById.get(id) ?? []);
+  }
+
+  function openBoothImage(group: FieldBoothTodo, image: 'catalog' | 'booth', target?: HTMLElement) {
+    openSheet({ kind: 'image', id: group.task.taskId, image, groupId: group.id }, target);
+  }
+
+  function performBooth(group: FieldBoothTodo, action: BoothActionSheet['action'], target: HTMLElement) {
+    if (batchWriting.current || action === 'none') return;
+    const booth = { kind: 'booth' as const, code: group.task.boothCode, groupId: group.id };
+    const completeGroup = boothsById.get(group.id) ?? group;
+    if (action === 'detail') {
+      if (completeGroup.rows.length > 1) openSheet(booth, target);
+      else perform(group.task, action, target);
+      return;
+    }
+    if (action === 'select') { changeSelection(group.rows.map(row => row.taskId)); return; }
+    if (action === 'locate') { locateTask(group.task, target, booth); return; }
+    if (action === 'share') { share(completeGroup.task, 'booth'); return; }
+    if (action === 'catalog-images' || action === 'booth-photo') {
+      openBoothImage(group, action === 'catalog-images' ? 'catalog' : 'booth', target);
+      return;
+    }
+    if (action !== 'defer' && group.rows.length === 1) { perform(group.rows[0], action, target); return; }
+    openSheet({ kind: 'booth-action', booth, action, ids: group.rows.map(row => row.taskId) }, target);
+  }
+
+  async function confirmBoothCompletion(value: BoothActionSheet) {
+    const { action } = value;
+    if (!isBoothCompletion(action) || write.current || batchWriting.current) return;
+    const commands = boothActionRows(value).flatMap(row => {
+      const state = states.get(row.taskId);
+      return canCompleteFromCard(row, state) ? [completionCommand(row, state, action)] : [];
+    });
+    if (!commands.length) return;
+    batchWriting.current = true;
+    setBatchBusy(true);
+    let recorded = 0;
+    try {
+      for (const command of commands) {
+        if (!mounted.current || !await save(command)) break;
+        recorded++;
+      }
+      if (!mounted.current) return;
+      const recordedIds = new Set(commands.slice(0, recorded).map(command => command.taskId));
+      if (recorded === commands.length) {
+        setSheet(undefined);
+        setNotice({ body: `已记录 ${recorded} 项购买结果` });
+      } else {
+        setSheet({ ...value, ids: value.ids.filter(id => !recordedIds.has(id)) });
+        if (recorded) setNotice({ body: `已记录 ${recorded} 项，其余需求可在此重试。` });
+      }
+    } finally {
+      batchWriting.current = false;
+      if (mounted.current) setBatchBusy(false);
+    }
+  }
+
+  function card(group: FieldBoothTodo) {
+    const { task: row, rows: visibleRows, summary } = group;
+    const fullGroup = boothsById.get(group.id) ?? group;
+    const completed = visibleRows.filter(item => (states.get(item.taskId)?.executionStatus ?? item.executionStatus) === 'done').length;
+    const status = completed === visibleRows.length ? 'recorded' : completed ? 'partial' : 'pending';
+    const late = visibleRows.map(item => deferralRows.get(item.taskId)).find(Boolean);
+    const local = visibleRows.map(item => purchaseQueue.tasks.get(item.taskId));
+    const due = late && Date.parse(late.dueAt) <= deferrals.now;
+    const deferredLabel = late ? tokyoDeferralTime.format(new Date(late.dueAt)) + (due ? ' · 已到时间' : '') : undefined;
+    const purchaseSyncLabel = local.some(item => item?.rejected) ? '购买记录需核对'
+      : local.some(item => item?.pending && (!online || item.pending.error)) ? '待同步'
+      : local.some(item => item?.pending) ? '同步中' : undefined;
+    const provisionalLabel = visibleRows.some(item => states.get(item.taskId)?.provisional === 'partial') ? '暂记少货'
+      : visibleRows.some(item => states.get(item.taskId)?.provisional === 'unavailable') ? '暂记无货' : undefined;
+    const priority = visibleRows.some(item => item.priority === 'high') ? 'high' : undefined;
+    const taskIds = visibleRows.map(item => item.taskId);
+    return <LiveFieldTaskCard key={group.id} task={fullGroup.task} tasks={fullGroup.rows} summary={summary} status={status}
+      priority={priority} provisionalLabel={provisionalLabel}
+      gestureVersion={taskIds.map(id => id + ':' + (states.get(id)?.version ?? '')).join('/')}
+      preferences={taskPreferences} scope={{ client, teamId, eventId, userId }}
+      selected={taskIds.every(id => selected?.has(id))} selecting={selected !== null} onSelect={() => changeSelection(taskIds)}
+      onStartSelect={() => changeSelection(taskIds)} onAction={(action, target) => performBooth(group, action, target)}
       mapPreview={<BoothThumbnail area={row.eventMapId === activity?.map.id
         ? joinedBooths.get(row.boothCode)?.area ?? boothUnits.get(row.eventBoothId)?.hitArea : undefined} />}
       onImage={(image, target) => {
-        if (image === 'map') locateTask(row, target);
-        else openSheet({ kind: 'image', id: row.taskId, image }, target);
+        if (image === 'map') performBooth(group, 'locate', target);
+        else openBoothImage(group, image, target);
       }}
-      deferPanel={deferralPanel(row, canWrite)}
-      deferredLabel={late ? tokyoDeferralTime.format(new Date(late.dueAt)) + (Date.parse(late.dueAt) <= deferrals.now ? ' · 已到时间' : '') : undefined}
-      purchaseSyncLabel={local?.pending ? !online || local.pending.error ? '待同步' : '同步中' : local?.rejected ? '购买记录需核对' : undefined}
-      busy={busy} />;
+      deferPanel={preferences.deferral.enabled && deferrals.snapshot && (visibleRows.length === 1 ? deferralPanel(row, canWrite)
+        : <button type="button" className="secondary" onClick={event => performBooth(group, 'defer', event.currentTarget)}>选择要安排滞后的商品</button>)}
+      deferredLabel={deferredLabel} purchaseSyncLabel={purchaseSyncLabel} busy={busy || batchBusy} />;
   }
 
   if (accessLost) return <main className="main-content">
@@ -925,14 +1057,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={inDeferred ? '滞后任务' : '待办任务'}>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {commentSearchError}
-          {selected && <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
+          {selected && <div className="live-field-list-tools"><span>已选 {selectedBoothCount} 个摊位 · {selected.size} 项需求</span>
             {!inDeferred && eventDays && eventDays.length > 1 && <button type="button" className="secondary"
               disabled={busy || !canWrite || !selected.size || [...selected].some(id => states.get(id)?.settlementFrozen
                 || states.get(id)?.settlementLocationLocked || !dayRows.some(row => row.taskId === id))}
               onClick={event => openSheet({ kind: 'location', ids: [...selected], mode: 'day' }, event.currentTarget)}>批量改日</button>}
             <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>}
           {combinedDemand()}
-          <div className="field-task-list">{sorted.map(card)}</div>
+          <div className="field-task-list">{visibleBooths.map(card)}</div>
           {shownReminders.length > 0 && <section className="field-task-list live-field-reminders" aria-label="其他日期的返摊提醒">
             <h3>其他日期的返摊提醒</h3>
             {shownReminders.map(row => <article key={row.taskId} data-field-reminder={row.taskId} className="field-difference-card">
@@ -941,7 +1073,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               {row.signingNote && <p>{row.signingNote}</p>}
             </article>)}
           </section>}
-          {!sorted.length && !shownReminders.length && <p className="field-empty" role="status">{!data && !readError ? '正在读取共享任务…'
+          {!visibleBooths.length && !shownReminders.length && <p className="field-empty" role="status">{!data && !readError ? '正在读取共享任务…'
             : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && taskPurchaseFilter === 'all' ? '没有滞后任务' : '没有符合条件的待办'}</p>}
           {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
@@ -987,9 +1119,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onRequestedRoomConsumed={reminderRoom ? () => setReminderRoom(undefined) : undefined}
             sharedTask={sharedTask} onSharedTaskConsumed={() => setSharedTask(undefined)}
             sharedDraft={sharedDraft} onSharedDraftConsumed={() => setSharedDraft(undefined)}
-            onTaskOpen={openTask} taskHref={id => {
-              const row = rows.find(item => item.taskId === id);
-              return row ? eventFieldHash({ teamId, eventId, mapId: row.eventMapId || mapId, taskId: id }) : undefined;
+            onTaskOpen={(id, referenceKind) => openTask(id, undefined, referenceKind)} taskHref={(id, referenceKind) => {
+              const row = tasksById.get(id);
+              return row ? eventFieldHash({ teamId, eventId, mapId: row.eventMapId || mapId, taskId: id, taskReferenceKind: referenceKind }) : undefined;
             }} active={tab === 'chat'} onMention={message => enqueueReminder({ id: message.id, body: message.body || '打开聊天查看消息',
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
@@ -1037,12 +1169,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onDismiss={() => dismissReminder(mention.id)} />}
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
     {sheet && <FieldSheet title={sheet.kind === 'task' ? task ? task.boothCode + ' · ' + task.itemName : '任务详情'
-      : sheet.kind === 'booth' ? sheet.code : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
+      : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
+        : sheet.kind === 'booth-action' ? sheet.action === 'defer' ? '选择要安排滞后的商品' : FIELD_ACTION_LABELS[sheet.action]
+        : sheet.kind === 'settings' ? '现场设置' : sheet.kind === 'event' ? activity?.eventName ?? '活动详情'
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : sheet.image === 'product' ? '商品图' : '摊位图片'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? '购买同步'
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
       close={closeSheet} restoreTo={opener.current} label="现场操作"
-      dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy}>
+      dragBody={sheet.kind === 'task' || sheet.kind === 'booth'} dismissDisabled={busy || batchBusy}>
       {errors}{capture}
       {sheet.kind === 'status' && pageFeedback}
       {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label="购买同步记录">
@@ -1100,6 +1234,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             void refresh();
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {sheet.kind === 'task' && task && <>
+        {sheet.backToBooth && <button type="button" className="text-button live-field-booth-back" disabled={busy}
+          onClick={() => openSheet(sheet.backToBooth!)}><ArrowLeft size={15} />返回摊位详情</button>}
         {task.boothName && <p className="live-field-booth-circle"><span>社团</span>
           <strong className="live-field-circle-name">{task.boothName}</strong></p>}
         {sheet.intent === 'complete-partial' && taskState && taskState.executionStatus !== 'done' &&
@@ -1159,32 +1295,73 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div>
             {sheet.image === 'catalog'
               ? <FieldDemandGallery key="catalog" client={client} teamId={teamId} eventId={eventId} userId={userId}
-                images={taskCatalogImages(task)} label="品书图" empty="这个摊位还没有品书图。" />
+                images={[...new Map(imageRows.flatMap(row => taskCatalogImages(row)).map(image => [image.path ?? image.url, image])).values()]}
+                label="品书图" empty="这个摊位还没有品书图。" />
               : <FieldDemandGallery key="booth" client={client} teamId={teamId} eventId={eventId} userId={userId}
                 images={boothPhoto ? [boothPhoto] : []} label="摊位图" empty="这个摊位还没有摊位图。" />}
           </div>)}
       {sheet.kind === 'booth' && <div className="field-task-list">
-        {boothSheetName && <p className="live-field-booth-circle"><span>社团</span>
-          <strong className="live-field-circle-name">{boothSheetName}</strong></p>}
         {boothNote(boothSheetRows?.find(row => row.boothTaskNote)?.boothTaskNote)}
         {boothSheetRows?.[0] && <div className="live-field-detail-actions">
-          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'image', id: boothSheetRows[0].taskId, image: 'catalog' })}>
+          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'image', id: boothSheetRows[0].taskId, image: 'catalog',
+            groupId: fieldBoothTodoKey(boothSheetRows[0]) })}>
             <ImageIcon size={15} />品书图</button>
-          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'image', id: boothSheetRows[0].taskId, image: 'booth' })}>摊位图</button>
+          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'image', id: boothSheetRows[0].taskId, image: 'booth',
+            groupId: fieldBoothTodoKey(boothSheetRows[0]) })}>摊位图</button>
         </div>}
         {selected ? <div className="live-field-list-tools"><span>已选 {selected.size} 项</span>
           <button type="button" className="text-button" onClick={endSelection}>结束多选</button></div>
           : boothSheetRows && boothSheetRows.length > 1 && <button type="button" className="text-button" onClick={() => {
             setShowCombinedDemand(false);
             setSelected(new Set());
-          }}>选择同一商品</button>}
-        {sameBoothSelection && boothSheetRows?.[0]?.eventBoothId === selectedItems[0]?.eventBoothId && combinedDemand()}
-        {boothSheetRows?.map(card)}
-        {!boothSheetRows && <p className="field-shared-empty">此摊位没有共享需求。</p>}
-        {canWrite && !selectedDayFrozen && activity && <button className="secondary" onClick={() => {
+          }}>选择商品</button>}
+        {sameProductSelection && boothSheetRows?.[0] && fieldBoothTodoKey(boothSheetRows[0]) === fieldBoothTodoKey(selectedItems[0]) && combinedDemand()}
+        {!!boothSheetRows?.length && <ul className="live-field-booth-items" aria-label="此摊位的需求">
+          {boothSheetRows.map(row => {
+            const result = states.get(row.taskId)?.resultStatus ?? row.resultStatus;
+            const label = result === 'not_recorded' ? '待记录' : { purchased: '已买到', partial: '少货', unavailable: '无货', cancelled: '已取消' }[result];
+            return <li key={row.taskId}>
+              {selected && <input type="checkbox" checked={selected.has(row.taskId)} aria-label={`选择 ${row.itemName} · ${row.customerName}`}
+                onChange={() => changeSelection([row.taskId])} />}
+              <button type="button" onClick={event => perform(row, 'detail', event.currentTarget)}>
+                <span><strong>{row.itemName}</strong><small>{row.customerName}</small></span>
+                <span><strong>{fieldMoney(suggestedPurchasePrice(row))} × {row.quantityRequested}</strong><small>{label}</small></span>
+              </button>
+            </li>;
+          })}
+        </ul>}
+        {!boothSheetRows?.length && <p className="field-shared-empty">此摊位没有共享需求。</p>}
+        {canWrite && !selectedDayFrozen && activity && (!sheet.groupId || boothSheetRows?.some(row =>
+          row.eventMapId === mapId && row.boothIsMapped !== false)) && <button className="secondary" onClick={() => {
           setActiveBooth({ mapId, code: sheet.code });
           setSheet({ kind: 'add' });
         }}>为此摊位添加临时订单</button>}
+      </div>}
+      {sheet.kind === 'booth-action' && <div className="field-task-list">
+        <p>{[sheet.booth.code, boothsById.get(sheet.booth.groupId ?? '')?.task.boothName].filter(Boolean).join(' · ')}</p>
+        {!groupCompletion && sheet.action !== 'defer' && <p>请选择要操作的商品。</p>}
+        {groupCompletion && completionRows.length === 0 && <p role="status">当前没有可直接记录的需求。</p>}
+        {groupCompletion && completionRows.length < actionRows.length && <p className="field-notice">有已完成或需要逐项核对的需求，可从摊位详情打开。</p>}
+        {sheet.action === 'defer' ? actionRows.map(row => <details key={row.taskId} className="live-field-detail-defer">
+          <summary>{row.itemName} · {row.customerName}</summary>{deferralPanel(row, canWrite, true)}
+        </details>) : <ul className="live-field-booth-items" aria-label={groupCompletion ? '本次记录的需求' : '可选需求'}>
+          {(groupCompletion ? completionRows : actionRows).map(row => <li key={row.taskId}>
+            {groupCompletion ? <div className="live-field-booth-item-preview">
+              <span><strong>{row.itemName}</strong><small>{row.customerName}</small></span>
+              <span><strong>{sheet.action === 'complete-full' ? `${fieldMoney(suggestedPurchasePrice(row))} × ${row.quantityRequested}`
+                : sheet.action === 'complete-cancelled' ? '取消' : '无货'}</strong></span>
+            </div> : <button type="button" disabled={busy} onClick={event => perform(row, sheet.action as FieldAction, event.currentTarget)}>
+              <span><strong>{row.itemName}</strong><small>{row.customerName}</small></span>
+              <span><strong>{fieldMoney(suggestedPurchasePrice(row))} × {row.quantityRequested}</strong></span>
+            </button>}
+          </li>)}
+        </ul>}
+        <div className="live-field-detail-actions">
+          {groupCompletion && <button type="button" className="primary" disabled={busy || batchBusy || !completionRows.length}
+            onClick={() => void confirmBoothCompletion(sheet)}>{batchBusy ? '正在记录…' : `确认记录 ${completionRows.length} 项`}</button>}
+          <button type="button" className="secondary" disabled={busy || batchBusy}
+            onClick={() => openSheet(sheet.booth)}>查看摊位详情</button>
+        </div>
       </div>}
       {sheet.kind === 'add' && activity && <AddOrder activity={activity} joinedBooths={joinedBooths} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
         busy={busy} onSave={command => void save(command, true)} />}

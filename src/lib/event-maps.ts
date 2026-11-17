@@ -15,7 +15,7 @@ export type EventMapRow = {
 
 export type EventBoothRow = { id: string; code: string; geometry: BoothHitArea & { rotation?: number } };
 export type HallRow = { id: string; name: string; venue_id: string };
-export type EventMapLocation = { teamId: string; eventId: string; mapId: string; taskId?: string; view?: 'deferred' | 'chat'; chatRoomId?: string };
+export type EventMapLocation = { teamId: string; eventId: string; mapId: string; taskId?: string; taskReferenceKind?: 'booth'; view?: 'deferred' | 'chat'; chatRoomId?: string };
 type Background = MapTemplateBackground & { path?: string; bucket?: string };
 export type PublishedMap = { id: string; hall_id: string; booth_count: number; revision: string };
 export type MapReplacementPreview = {
@@ -38,20 +38,24 @@ export function eventFieldLocation(hash: string): EventMapLocation | null {
   const match = fieldPattern.exec(hash);
   if (!match) return null;
   const params = new URLSearchParams(match[4]);
-  if ([...params.keys()].some(key => !['task', 'view', 'room'].includes(key) || params.getAll(key).length !== 1)) return null;
+  if ([...params.keys()].some(key => !['task', 'ref', 'view', 'room'].includes(key) || params.getAll(key).length !== 1)) return null;
   const task = params.get('task');
+  const reference = params.get('ref');
   const view = params.get('view');
   const room = params.get('room');
-  if ((task !== null && !uuid.test(task)) || (view !== null && view !== 'deferred' && view !== 'chat') ||
+  if ((task !== null && !uuid.test(task)) || (reference !== null && (!task || reference !== 'booth')) ||
+    (view !== null && view !== 'deferred' && view !== 'chat') ||
     (room !== null && (view !== 'chat' || !uuid.test(room)))) return null;
   return { teamId: match[1].toLowerCase(), eventId: match[2].toLowerCase(), mapId: match[3].toLowerCase(),
-    ...(task ? { taskId: task.toLowerCase() } : {}), ...(view ? { view } : {}), ...(room ? { chatRoomId: room.toLowerCase() } : {}) };
+    ...(task ? { taskId: task.toLowerCase() } : {}), ...(reference ? { taskReferenceKind: reference } : {}),
+    ...(view ? { view } : {}), ...(room ? { chatRoomId: room.toLowerCase() } : {}) };
 }
 
-export function eventFieldHash({ teamId, eventId, mapId, taskId, view, chatRoomId }: EventMapLocation): string {
+export function eventFieldHash({ teamId, eventId, mapId, taskId, taskReferenceKind, view, chatRoomId }: EventMapLocation): string {
   const params = new URLSearchParams();
   if (view) params.set('view', view);
   if (taskId) params.set('task', taskId);
+  if (taskId && taskReferenceKind) params.set('ref', taskReferenceKind);
   if (view === 'chat' && chatRoomId) params.set('room', chatRoomId);
   return `#field/${teamId}/${eventId}/${mapId}${params.size ? `?${params}` : ''}`;
 }

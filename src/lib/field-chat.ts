@@ -14,6 +14,7 @@ export type FieldChatMember = { userId: string; displayName: string };
 export type FieldChatMainGrant = FieldChatMember & { granted: boolean };
 export type FieldChatVenue = { id: string; name: string };
 export type FieldChatHall = { id: string; name: string; venueName: string };
+export type FieldChatReferenceKind = 'booth';
 export type FieldChatMessage = {
   id: string;
   roomId?: string;
@@ -24,6 +25,7 @@ export type FieldChatMessage = {
   body: string;
   taskId: string | null;
   taskLabel: string | null;
+  referenceKind?: FieldChatReferenceKind;
   taskRestricted?: boolean;
   images: string[];
   mentionLabels: string[];
@@ -34,6 +36,7 @@ export type FieldChatSend = FieldChatScope & {
   operationId: string;
   body: string;
   taskId?: string;
+  referenceKind?: FieldChatReferenceKind;
   mentionUsers?: string[];
   mentionAll?: boolean;
   mentionVenueId?: string;
@@ -107,6 +110,7 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     (m.kind !== 'message' && m.kind !== 'rescue') || typeof m.body !== 'string' ||
     (m.taskId !== null && (typeof m.taskId !== 'string' || !id.test(m.taskId))) ||
     (m.taskLabel !== null && typeof m.taskLabel !== 'string') ||
+    (m.referenceKind != null && (m.referenceKind !== 'booth' || m.taskId === null)) ||
     (m.taskRestricted !== undefined && typeof m.taskRestricted !== 'boolean') ||
     !strings(m.images) || m.images.length > 3 || !strings(m.mentionLabels) ||
     typeof m.mentioned !== 'boolean' || typeof m.createdAt !== 'string' || !Number.isFinite(Date.parse(m.createdAt))) {
@@ -120,6 +124,7 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     id: m.id, roomId: typeof m.roomId === 'string' ? m.roomId : undefined,
     sequence: m.sequence, authorId: m.authorId, authorName: m.authorName, kind: m.kind, body: m.body,
     taskId: m.taskId, taskLabel: m.taskLabel, taskRestricted: m.taskRestricted,
+    ...(m.referenceKind === 'booth' ? { referenceKind: m.referenceKind } : {}),
     images: m.images, mentionLabels: m.mentionLabels, mentioned: m.mentioned, createdAt: m.createdAt,
   };
 }
@@ -154,11 +159,12 @@ async function hashImage(blob: Blob) {
 
 export async function sendFieldChatMessage(client: SupabaseClient, input: FieldChatSend, signal?: AbortSignal) {
   const scope = { teamId: input.teamId, eventId: input.eventId, userId: input.userId, roomId: input.roomId };
-  const { operationId, body, taskId, mentionAll, mentionVenueId, kind } = input;
+  const { operationId, body, taskId, referenceKind, mentionAll, mentionVenueId, kind } = input;
   const files = [...(input.files ?? [])];
   const users = [...new Set(input.mentionUsers ?? [])].sort();
   const halls = [...new Set(input.mentionHallIds ?? [])].sort();
   if (!id.test(operationId) || (taskId && !id.test(taskId)) || (mentionVenueId && !id.test(mentionVenueId)) ||
+    (referenceKind !== undefined && (referenceKind !== 'booth' || !scope.roomId || !taskId)) ||
     (halls.length > 0 && (!scope.roomId || mentionVenueId)) || halls.some(value => !id.test(value)) || halls.length > 40 ||
     users.some(value => !id.test(value)) || users.length > 40 || files.length > 3 || body.trim().length > 3000 ||
     (!body.trim() && !taskId && files.length === 0) || (kind === 'rescue' && !body.trim())) {
@@ -181,12 +187,14 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
     images.push(path);
   }
   const bearer = await getBearer(client, scope, signal);
-  const procedure = halls.length ? 'send_field_chat_room_message_with_halls' : scope.roomId ? 'send_field_chat_room_message' : 'send_field_chat_message';
+  const procedure = referenceKind === 'booth' ? 'send_field_chat_room_message_with_booth'
+    : halls.length ? 'send_field_chat_room_message_with_halls' : scope.roomId ? 'send_field_chat_room_message' : 'send_field_chat_message';
   const request = client.rpc(procedure, {
     p_team_id: scope.teamId, p_event_id: scope.eventId, p_operation_id: operationId, p_expected_user: scope.userId,
     p_kind: kind ?? 'message', p_body: body, p_task_id: taskId ?? null, p_images: images, p_mention_users: users,
     p_mention_all: mentionAll === true,
-    ...(halls.length ? { p_mention_hall_ids: halls } : { p_mention_venue_id: mentionVenueId ?? null }),
+    ...(referenceKind === 'booth' ? { p_mention_hall_ids: halls, p_mention_venue_id: mentionVenueId ?? null }
+      : halls.length ? { p_mention_hall_ids: halls } : { p_mention_venue_id: mentionVenueId ?? null }),
     ...(scope.roomId ? { p_room_id: scope.roomId } : {}),
   }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
@@ -195,7 +203,7 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
   if (error?.code === '22023') throw new FieldChatError('发送条件已变化。请检查任务、成员或展厅后重试。', { rejected: true });
   if (error) throw new FieldChatError('发送结果尚未确认，可以重试同一条消息。');
   const message = messageFrom(data, scope);
-  if (message.id !== operationId || message.authorId !== scope.userId) {
+  if (message.id !== operationId || message.authorId !== scope.userId || message.referenceKind !== referenceKind) {
     throw new FieldChatError('发送结果尚未确认，可以重试同一条消息。');
   }
   return message;

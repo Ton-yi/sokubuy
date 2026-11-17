@@ -385,6 +385,14 @@ try {
   await verify(cutoverFixture, cutoverFixtureSql.replace('-- APPLY_ACTIVITY_LEGACY_MEMBERSHIP_CUTOVER',
     () => legacyCutover.replace('\nbegin;\n', '\n').replace(/commit;\n$/, '')));
 
+  stage = 'chat booth references';
+  const boothReferences = await read('database/field-chat-booth-references.sql');
+  const boothReferenceMigrations = names.filter(name => name.endsWith('_stallrun_field_chat_booth_references.sql'));
+  assert.equal(boothReferenceMigrations.length, 1, 'Expected one chat booth references migration.');
+  assert.equal(await read('supabase/migrations/' + boothReferenceMigrations[0]), boothReferences);
+  await db.exec(boothReferences);
+  await verify('verify-field-chat-booth-references.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',

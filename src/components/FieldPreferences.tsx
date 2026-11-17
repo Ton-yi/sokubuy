@@ -12,6 +12,7 @@ import {
   FIELD_REMINDER_MINUTES,
   FIELD_SHORTCUT_ACTIONS,
   FIELD_TAB_LABELS,
+  FIELD_TASK_CONTROLS,
   FIELD_THUMBNAILS,
   requiredFieldTab,
   type FieldAction,
@@ -27,8 +28,10 @@ import './field-preferences.css';
 const gestureNames = { single: '单击', double: '双击', hold: '长按' } as const;
 const gestures: FieldGesture[] = ['single', 'double', 'hold'];
 const sideLabels = { left: '左侧', right: '右侧' } as const;
-const imageActionLabels = { view: '查看缩略图', switch: '切换品书图与摊位图', select: FIELD_ACTION_LABELS.select } as const;
-const thumbnailLabels = { map: '地图定位', booth: '摊位图', catalog: '品书图', none: '隐藏缩略图' } as const;
+const imageActionLabels = { ...FIELD_ACTION_LABELS, view: '查看缩略图', switch: '切换品书图与摊位图' } as const;
+const thumbnailLabels = { map: '地图定位', booth: '摊位图', catalog: '品书图' } as const;
+const controlLabels = { both: '同时显示', checkbox: '只显示勾选框', image: '只显示缩略图', none: '均不显示' } as const;
+const purchaseChoices = { label: '勾选操作', choices: FIELD_PURCHASE_CHECKBOX_ACTIONS } as const;
 const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
 const purchaseSyncLabels = { 15: '15 秒', 30: '30 秒', 60: '1 分钟', 120: '2 分钟', 300: '5 分钟' } as const;
@@ -118,18 +121,25 @@ export function FieldTimeWheel({ value, step, onChange, disabled }: {
   </div>;
 }
 
-function Select<Value extends string | number>({ label, value, labels, choices, onChange }: {
+type ChoiceGroup<Value> = { label: string; choices: readonly Value[] };
+
+function Select<Value extends string | number>({ label, value, labels, choices, group, onChange }: {
   label: string;
   value: Value;
   labels: Record<Value, string>;
   choices: readonly Value[];
+  group?: ChoiceGroup<Value>;
   onChange: (value: Value) => void;
 }) {
+  const option = (choice: Value) => <option key={choice} value={choice}>{labels[choice]}</option>;
   return <label className="field-preference-select"><span>{label}</span><select value={value} onChange={event => {
-    const option = choices.find(choice => String(choice) === event.currentTarget.value);
-    if (option !== undefined) onChange(option);
+    const next = choices.find(choice => String(choice) === event.currentTarget.value);
+    if (next !== undefined) onChange(next);
   }}>
-    {choices.map(choice => <option key={choice} value={choice}>{labels[choice]}</option>)}
+    {group ? <>
+      {choices.filter(choice => !group.choices.includes(choice)).map(option)}
+      <optgroup label={group.label}>{group.choices.map(option)}</optgroup>
+    </> : choices.map(option)}
   </select></label>;
 }
 
@@ -142,15 +152,16 @@ function Toggle({ label, checked, disabled, onChange }: {
   return <label className="field-preference-toggle"><input type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.currentTarget.checked)} /><span>{label}</span></label>;
 }
 
-function GestureChoices<Action extends string>({ value, actions, labels, onChange }: {
+function GestureChoices<Action extends string>({ value, actions, labels, group, onChange }: {
   value: FieldGestures<Action>;
   actions: readonly Action[];
   labels: Record<Action, string>;
+  group?: ChoiceGroup<Action>;
   onChange: (value: FieldGestures<Action>) => void;
 }) {
   return <div className="field-preference-choices">
     {gestures.map(gesture => <Select key={gesture} label={gestureNames[gesture]} value={value[gesture]} choices={actions}
-      labels={labels} onChange={action => onChange({ ...value, [gesture]: action })} />)}
+      labels={labels} group={group} onChange={action => onChange({ ...value, [gesture]: action })} />)}
   </div>;
 }
 
@@ -180,18 +191,23 @@ function TaskSettings({ value, onChange, deferralEnabled }: {
   }
 
   return <>
-    <PreferenceGroup label="缩略图与勾选框">
-      <Select label="缩略图" value={value.thumbnail} choices={FIELD_THUMBNAILS} labels={thumbnailLabels} onChange={thumbnail => update({ thumbnail })} />
-      <Select label="缩略图位置" value={value.imageSide} choices={['left', 'right']} labels={sideLabels} onChange={imageSide => update({ imageSide })} />
+    <Select label="卡片显示" value={value.controls} choices={FIELD_TASK_CONTROLS} labels={controlLabels} onChange={controls => update({ controls })} />
+    <Toggle label="显示更多操作按钮（⋯）" checked={value.showMoreActions} onChange={showMoreActions => update({ showMoreActions })} />
+    {(value.controls === 'both' || value.controls === 'checkbox') && <PreferenceGroup label="勾选框操作">
       <Select label="勾选框位置" value={value.checkSide} choices={['left', 'right']} labels={sideLabels} onChange={checkSide => update({ checkSide })} />
-      <Select label="单击图片" value={value.image.single} choices={FIELD_IMAGE_ACTIONS} labels={imageActionLabels} onChange={single => update({ image: { ...value.image, single } })} />
-      <Select label="双击图片" value={value.image.double} choices={FIELD_IMAGE_ACTIONS} labels={imageActionLabels} onChange={double => update({ image: { ...value.image, double } })} />
-    </PreferenceGroup>
-    <PreferenceGroup label="勾选框操作">
       <GestureChoices value={value.checkbox} actions={FIELD_CHECKBOX_ACTIONS} labels={FIELD_ACTION_LABELS} onChange={checkbox => update({ checkbox })} />
-    </PreferenceGroup>
+    </PreferenceGroup>}
+    {(value.controls === 'both' || value.controls === 'image') && <PreferenceGroup label="缩略图操作">
+      <Select label="默认缩略图" value={value.thumbnail} choices={FIELD_THUMBNAILS} labels={thumbnailLabels} onChange={thumbnail => update({ thumbnail })} />
+      <Select label="缩略图位置" value={value.imageSide} choices={['left', 'right']} labels={sideLabels} onChange={imageSide => update({ imageSide })} />
+      <GestureChoices value={value.image} actions={FIELD_IMAGE_ACTIONS} labels={imageActionLabels} group={purchaseChoices}
+        onChange={image => update({ image })} />
+    </PreferenceGroup>}
     <PreferenceGroup label="任务主体操作">
-      <GestureChoices value={value.body} actions={FIELD_BODY_ACTIONS} labels={FIELD_ACTION_LABELS} onChange={body => update({ body })} />
+      <p className="field-preference-hint">单击打开任务详情。</p>
+      {(['double', 'hold'] as const).map(gesture => <Select key={gesture} label={gestureNames[gesture]} value={value.body[gesture]}
+        choices={FIELD_BODY_ACTIONS} labels={FIELD_ACTION_LABELS} group={purchaseChoices}
+        onChange={action => update({ body: { ...value.body, [gesture]: action } })} />)}
     </PreferenceGroup>
     {(['left', 'right'] as const).map(side => {
       const swipe = value.swipe[side];
