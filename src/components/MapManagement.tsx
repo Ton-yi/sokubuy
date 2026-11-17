@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, Layers3, Map as MapIcon, MessageCircle, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
+import { boothHitPolygon, generateBoothUnits } from '../domain/booths.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import type { EventMapRow, HallRow, MapReplacementPreview } from '../lib/event-maps.ts';
+import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { operationId } from '../lib/id.ts';
+import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import ActivityMapTemplateTabs from './ActivityMapTemplateTabs.tsx';
+import MapBoothLabels from './MapBoothLabels.tsx';
+import { useMapSvgSize } from './useMapSvgSize.ts';
 import './map-management.css';
 
 type VenueLabel = Pick<Venue, 'id' | 'name'>;
@@ -109,25 +113,24 @@ export function MapGeometryPreview({ file, large = false }: { file: MapTemplateF
     try { return generateBoothUnits([cell], file.numbering).map(unit => ({ unit, key: `${index}:${unit.id}` })); }
     catch { return [{ unit: { id: cell.id, cellId: cell.id, prefix: cell.prefix, number: cell.number, suffix: '', code: '', hitArea: cell.geometry }, key: `${index}:raw` }]; }
   }), [file]);
-  const width = 1000;
-  const ratio = file.background ? file.background.width / file.background.height : 1.5;
-  const height = width / ratio;
-  const size = Math.max(width, height);
+  const [svgRef, svgSize] = useMapSvgSize(large);
+  const canvas = useMemo(() => fieldMapCanvasSize(file.background), [file.background]);
+  const { width, height } = canvas;
+  const units = useMemo(() => shapes.map(({ unit }) => unit).filter(unit => unit.code), [shapes]);
+  const cellLabelStyles = useMemo(() => Object.fromEntries(file.cells.flatMap(cell =>
+    cell.labelStyle ? [[cell.id, cell.labelStyle] as const] : [])), [file.cells]);
 
   return <div className={`map-management-geometry${large ? ' is-large' : ''}`}>
-    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" aria-label={`${file.name}，${draftCount(file)} 个摊位`} role="img">
+    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" aria-label={`${file.name}，${draftCount(file)} 个摊位`} role="img">
       <rect className="map-management-canvas" width={width} height={height} />
       {shapes.map(({ unit, key }) => {
         const area = unit.hitArea;
         const polygon = boothHitPolygon(area);
-        const center = boothLabelPoint(area);
-        const fontSize = Math.min(area.width * width / Math.max(unit.code.length * .62, 2), area.height * height * .3, size * .022);
-        return <g key={key}>
-          {polygon ? <polygon className="map-management-booth" points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} />
-            : <rect className="map-management-booth" x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height} />}
-          {large && fontSize >= size * .006 && <text x={center.x * width} y={center.y * height} fontSize={fontSize} textAnchor="middle" dominantBaseline="central">{unit.code}</text>}
-        </g>;
+        return polygon ? <polygon key={key} className="map-management-booth" points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} />
+          : <rect key={key} className="map-management-booth" x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height} />;
       })}
+      {large && <MapBoothLabels units={units} canvas={canvas} numbering={file.numbering} labelStyle={file.labelStyle}
+        cellLabelStyles={cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)} />}
     </svg>
     {!file.cells.length && <span>空白地图 · 尚未添加摊位</span>}
   </div>;

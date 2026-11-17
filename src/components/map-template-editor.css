@@ -56,7 +56,7 @@
 .map-editor-preview[data-pan="true"], .map-editor-preview[data-pan="true"] :is(.map-editor-selection, .map-editor-resize-handle) { cursor: grab; }
 .map-editor-preview[data-panning="true"], .map-editor-preview[data-panning="true"] :is(.map-editor-selection, .map-editor-resize-handle) { cursor: grabbing; }
 .map-editor-preview g[data-batch-preview="true"] .map-editor-unit { fill: #e8d9fb; fill-opacity: .84; stroke: #8262ad; stroke-dasharray: 4 2; }
-.map-editor-preview g[data-batch-preview="true"] text { fill: #4b3567; }
+.map-editor-preview .map-editor-batch-labels text { fill: #4b3567; }
 .map-editor-preview g[data-covered="true"] { opacity: 0; }
 .map-editor-preview g[data-covered="true"] .map-editor-unit { pointer-events: all; }
 .map-editor-actions .text-button { display: inline-flex; align-items: center; gap: 5px; }
@@ -183,5 +183,22 @@
 .map-editor-format-switch:focus-visible { outline: 2px solid #5d8867; outline-offset: 3px; }
 .map-editor-format-example { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .map-editor-format-example code { color: #355741; font-size: 13px; }
+.map-label-style-fields { display: grid; gap: 10px; min-width: 0; margin: 14px 0 0; padding: 11px; border: 1px solid var(--line); border-radius: 8px; }
+.map-label-style-fields legend, .map-label-style-overrides summary { color: #344b3c; font-size: 13px; font-weight: 650; }
+.map-label-style-fields > small { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.map-label-style-fields :is(input, select) { min-height: 36px; padding: 7px 10px; background: #fff; font-size: 13px; }
+.map-label-style-percent { position: relative; display: block; }
+.map-label-style-percent input { padding-inline-end: 25px; }
+.map-label-style-percent input[aria-invalid="true"] { border-color: #c98879; }
+.map-label-style-percent > span { position: absolute; inset-inline-end: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.map-label-style-overrides { margin-top: 14px; }
+.map-label-style-overrides summary { padding-block: 6px; cursor: pointer; }
+.map-label-style-overrides .map-label-style-fields { margin-top: 3px; }
+.map-label-style-font { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }
+.map-label-style-font > label:only-child { grid-column: 1 / -1; }
+.map-label-style-fields .text-button { min-height: 36px; font-size: 12px; }
+.map-label-style-reset { justify-self: start; }
+.map-editor-complete-booth-code { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 10px; color: #344b3c; }
+.map-editor-complete-booth-code small { color: var(--muted); }
 .map-editor-format-example small { color: #7b8b7f; font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .map-editor-format-switch > span { transition: none; } }

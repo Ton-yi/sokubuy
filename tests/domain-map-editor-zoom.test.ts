@@ -38,7 +38,8 @@ test('fixed zoom uses the same percentage before and after the panel is measured
   assert.equal(mapEditorDefaultZoom({ mode: 'height', percent: 100 }, { width: 0, height: 400 }), 1);
 });
 
-test('fixed percentages accept whole values within the editor zoom range', () => {
+test('fixed percentages accept whole values and retain a smaller range than gesture zoom', () => {
+  assert.equal(mapEditorMaxZoom, 8);
   for (const value of [25, 175, 400]) assert.equal(validMapEditorZoomPercent(value), true);
-  for (const value of [24, 125.5, 401, NaN, '175']) assert.equal(validMapEditorZoomPercent(value), false);
+  for (const value of [24, 125.5, 401, 800, NaN, '175']) assert.equal(validMapEditorZoomPercent(value), false);
 });

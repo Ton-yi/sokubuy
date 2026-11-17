@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MapPin, RefreshCw, Smartphone } from 'lucide-react';
-import { boothHitPolygon, boothLabelPoint } from '../domain/booths.ts';
-import { defaultEventMap, loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import { boothHitPolygon } from '../domain/booths.ts';
+import { defaultEventMap, loadEventFieldMap, loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
+import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
+import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import EventMapSelector from './EventMapSelector.tsx';
+import MapBoothLabels from './MapBoothLabels.tsx';
+import { useMapSvgSize } from './useMapSvgSize.ts';
 import './event-maps.css';
 
 interface Props {
@@ -13,43 +17,45 @@ interface Props {
 }
 
 type ReadState<T> = { status: 'loading' } | { status: 'error' } | { status: 'ready'; rows: T[] };
+type PreviewMap = Awaited<ReturnType<typeof loadEventFieldMap>>;
 
 function BoothPreview({ client, teamId, eventId, mapId, mapName }: Props & { mapId: string; mapName: string }) {
-  const [booths, setBooths] = useState<ReadState<EventBoothRow>>({ status: 'loading' });
+  const [data, setData] = useState<PreviewMap>();
+  const [failed, setFailed] = useState(false);
+  const [svgRef, svgSize] = useMapSvgSize(Boolean(data));
+  const canvas = useMemo(() => fieldMapCanvasSize(data?.background), [data?.background]);
+  const { width, height } = canvas;
 
   useEffect(() => {
     const request = new AbortController();
-    setBooths({ status: 'loading' });
-    void loadEventBooths(client, teamId, eventId, mapId, request.signal).then(rows => {
-      if (!request.signal.aborted) setBooths({ status: 'ready', rows });
+    setData(undefined);
+    setFailed(false);
+    void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, false).then(snapshot => {
+      if (!request.signal.aborted) setData(snapshot);
     }).catch(() => {
-      if (!request.signal.aborted) setBooths({ status: 'error' });
+      if (!request.signal.aborted) setFailed(true);
     });
     return () => request.abort();
   }, [client, teamId, eventId, mapId]);
 
-  if (booths.status === 'loading') return <p className="environment-loading" role="status">正在读取摊位…</p>;
-  if (booths.status === 'error') return <p className="environment-error" role="alert">摊位暂时无法读取，请刷新地图后重试。</p>;
-  if (booths.rows.length === 0) return <p className="event-map-note">这张地图暂无可查看的摊位。</p>;
+  if (failed) return <p className="environment-error" role="alert">摊位暂时无法读取，请刷新地图后重试。</p>;
+  if (!data) return <p className="environment-loading" role="status">正在读取摊位…</p>;
 
-  const canPreview = booths.rows.every(({ geometry }) => !geometry.rotation);
+  const { map } = data;
+  const canPreview = map.units.every(({ hitArea }) => !('rotation' in hitArea && hitArea.rotation));
   return <>
-    {canPreview ? <svg className="event-map-preview" viewBox="0 0 1 1" role="img" aria-label={`${mapName}摊位格子预览`}>
-      {booths.rows.map(({ id, code, geometry }) => {
-        const { x, y, width, height } = geometry;
-        const polygon = boothHitPolygon(geometry);
-        const label = boothLabelPoint(geometry);
-        return <g key={id}>
-          {polygon ? <polygon points={polygon.map(point => `${point.x},${point.y}`).join(' ')} vectorEffect="non-scaling-stroke" />
-            : <rect x={x} y={y} width={width} height={height} vectorEffect="non-scaling-stroke" />}
-          <text x={label.x} y={label.y} fontSize={Math.min(.024, width / (code.length + 1), height * .45)}
-            textAnchor="middle" dominantBaseline="central">{code}</text>
-        </g>;
+    {canPreview ? <svg ref={svgRef} className="event-map-preview" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${mapName}摊位格子预览`}>
+      {map.units.map(({ id, hitArea: area }) => {
+        const polygon = boothHitPolygon(area);
+        return polygon ? <polygon key={id} points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} vectorEffect="non-scaling-stroke" />
+          : <rect key={id} x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height} vectorEffect="non-scaling-stroke" />;
       })}
+      <MapBoothLabels units={map.units} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
+        cellLabelStyles={map.cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)} />
     </svg> : <p className="event-map-note">这张地图包含旋转的摊位，请查看下方编号。</p>}
     <details className="event-map-booths">
-      <summary>摊位编号（{booths.rows.length}）</summary>
-      <ul>{booths.rows.map(({ id, code }) => <li key={id}>{code}</li>)}</ul>
+      <summary>摊位编号（{map.units.length}）</summary>
+      <ul>{map.units.map(({ id, code }) => <li key={id}>{code}</li>)}</ul>
     </details>
   </>;
 }

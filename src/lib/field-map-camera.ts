@@ -1,4 +1,4 @@
-import { mapEditorCanvasSize, mapEditorFraming, type MapEditorSize, type MapEditorZoomRule } from './map-editor-zoom.ts';
+import { mapEditorCanvasSize, mapEditorFraming, mapFitScale, type MapEditorSize, type MapEditorZoomRule } from './map-editor-zoom.ts';
 
 export type FieldMapPoint = { x: number; y: number };
 export type FieldMapCamera = FieldMapPoint & { scale: number };
@@ -24,7 +24,7 @@ export function defaultFieldMapScale(rule: MapEditorZoomRule, viewport: MapEdito
   const height = viewport.height / canvas.height;
   if (rule.mode === 'width') return width;
   if (rule.mode === 'height') return height;
-  return Math.min(width, height) / mapEditorFraming * rule.percent / 100;
+  return mapFitScale(viewport, canvas) / mapEditorFraming * rule.percent / 100;
 }
 
 export function fieldMapAnchor(viewport: MapEditorSize, detailOpen: boolean): FieldMapPoint {

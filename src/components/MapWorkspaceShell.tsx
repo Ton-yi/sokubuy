@@ -3,7 +3,8 @@ import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
   History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, UsersRound, X,
 } from 'lucide-react';
-import { mapEditorMaxZoom, mapEditorMinZoom, validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
+import { mapZoomPercentMax, mapZoomPercentMin } from '../domain/map-zoom-rule.ts';
+import { validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import { fieldMapTitleOrderHint } from '../lib/field-event-menu.ts';
 import './map-workspace-shell.css';
 
@@ -117,7 +118,7 @@ function ZoomRuleChoices({ value, onChange }: { value: MapEditorZoomRule; onChan
     </label>
     {value.mode === 'percent' && <label>默认缩放百分比
       <span className="map-ws-zoom-input">
-        <input type="number" min={mapEditorMinZoom * 100} max={mapEditorMaxZoom * 100} step={1} value={percent}
+        <input type="number" min={mapZoomPercentMin} max={mapZoomPercentMax} step={1} value={percent}
           onChange={event => {
             const input = event.currentTarget.value;
             const next = Number(input);

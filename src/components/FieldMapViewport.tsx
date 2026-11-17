@@ -6,7 +6,7 @@ import {
   defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, locateFieldMap, moveFieldMapCamera, updateFieldMapLayout,
   type FieldMapCamera, type FieldMapLayout, type FieldMapPoint,
 } from '../lib/field-map-camera.ts';
-import { defaultMapEditorZoomRule, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
+import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { suppressReleaseClick } from './useFieldGesture.ts';
 import './field-map-viewport.css';
@@ -331,11 +331,11 @@ export default function FieldMapViewport({
     pendingTap.current = tap;
   }
 
-  function openBooth(code: string, element: SVGElement) {
+  const openBooth = useCallback((code: string, element: SVGElement) => {
     if (!interactionAvailable(element)) return;
     actions.current.onMapInteraction?.();
     actions.current.onBoothSingle(code, element);
-  }
+  }, []);
 
   function stepZoom(multiplier: number) {
     actions.current.onMapInteraction?.();
@@ -355,6 +355,7 @@ export default function FieldMapViewport({
         transform: `translate3d(${camera.x}px,${camera.y}px,0)`, visibility: measured ? undefined : 'hidden',
       }}>
         <FieldMapCanvas map={map} zoom={1} managed published={published} background={background} backgroundOpacity={backgroundOpacity}
+          labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}
     </div>

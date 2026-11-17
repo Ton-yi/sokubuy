@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateBoothUnits } from '../src/domain/booths.ts';
+import { createEventMapSnapshot, generateBoothUnits, publishTemplate } from '../src/domain/booths.ts';
+import { pasteMapBoothCells } from '../src/domain/map-cell-transforms.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, parseMapTemplateFile, serializeMapTemplateFile, type MapTemplateFile } from '../src/domain/map-template-file.ts';
 
 const template: MapTemplateFile = {
@@ -41,6 +42,40 @@ test('default zoom is optional in legacy templates and portable across saved rev
     { mode: 'height', percent: '175' }, { mode: 'height', percent: 101.5 }, { mode: 'percent', percent: 401 },
     { mode: 'percent', percent: 100, extra: true }]) {
     assert.throws(() => parseMapTemplateFile(JSON.stringify({ ...template, zoomRule })), /默认放大规则/u);
+  }
+});
+
+test('numbering display follows legacy defaults and round-trips independent per-cell overrides', () => {
+  const legacy = parseMapTemplateFile(serializeMapTemplateFile(template));
+  assert.equal(legacy.labelStyle, undefined);
+  assert.ok(legacy.cells.every(cell => cell.labelStyle === undefined));
+
+  const styled: MapTemplateFile = { ...template, labelStyle: { mode: 'auto', showPrefix: true, fontScale: 1.25, splitZoom: 2.25 },
+    cells: [{ ...template.cells[0], labelStyle: { showPrefix: false, mode: 'split' } }, { ...template.cells[1], labelStyle: { fontScale: 1.5 } }] };
+  const reopened = parseMapTemplateFile(serializeMapTemplateFile(styled));
+  assert.deepEqual(reopened, styled);
+  assert.deepEqual(generateBoothUnits(reopened.cells, reopened.numbering), generateBoothUnits(template.cells, template.numbering));
+
+  const ids = ['copy-1', 'copy-2'];
+  const copies = pasteMapBoothCells(reopened.cells, reopened.cells, () => ids.shift()!, { x: .6, y: .4 });
+  assert.deepEqual(copies.map(cell => cell.labelStyle), reopened.cells.map(cell => cell.labelStyle));
+
+  const createdAt = '2026-11-17T00:00:00Z';
+  const published = publishTemplate({ ...reopened, id: 'team-template', hallId: 'hall', revision: 2 }, { versionId: 'rev-2', publishedAt: createdAt });
+  const snapshot = createEventMapSnapshot(published, { id: 'applied-map', eventId: 'event', createdAt });
+  assert.deepEqual(snapshot.labelStyle, styled.labelStyle);
+  assert.deepEqual(snapshot.cellLabelStyles, { first: { showPrefix: false, mode: 'split' }, second: { fontScale: 1.5 } });
+  assert.ok(Object.isFrozen(snapshot.cellLabelStyles?.second));
+});
+
+test('portable files reject invalid numbering display settings and per-cell zoom thresholds', () => {
+  const labelStyle = { showPrefix: true, fontScale: 1, mode: 'auto', splitZoom: 2 };
+  for (const style of [null, {}, { ...labelStyle, mode: 'invalid' }, { ...labelStyle, showPrefix: 1 },
+    { ...labelStyle, fontScale: 8 }, { ...labelStyle, splitZoom: .05 }, { ...labelStyle, extra: false }]) {
+    assert.throws(() => parseMapTemplateFile(JSON.stringify({ ...template, labelStyle: style })), /编号显示设置/u);
+  }
+  for (const style of [null, [], { splitZoom: 2 }, { mode: 'invalid' }, { fontScale: .1 }, { showPrefix: 'false' }]) {
+    assert.throws(() => parseMapTemplateFile(JSON.stringify({ ...template, cells: [{ ...template.cells[0], labelStyle: style }] })), /编号显示设置/u);
   }
 });
 

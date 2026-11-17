@@ -47,13 +47,15 @@ test('self-contained packages round-trip the exact raster bytes and enforce the 
     else Reflect.deleteProperty(globalThis, 'createImageBitmap');
   });
   const image = await readTemplateImage(new File([png], '东厅.png'));
-  const packaged = new File([await createTemplateDownload(template, image)], 'packaged.json');
+  const styled: MapTemplateFile = { ...template, labelStyle: { showPrefix: true, fontScale: 1.25, mode: 'auto', splitZoom: 2.5 },
+    cells: [{ ...template.cells[0], labelStyle: { showPrefix: false } }] };
+  const packaged = new File([await createTemplateDownload(styled, image)], 'packaged.json');
   const imported = await readTemplateImport(packaged, true);
-  assert.deepEqual(imported.template, template);
+  assert.deepEqual(imported.template, styled);
   assert.equal(imported.image?.blob.type, 'image/png');
   assert.equal(imported.image?.name, '东厅.png');
   assert.deepEqual(new Uint8Array(await imported.image!.blob.arrayBuffer()), png);
-  assert.deepEqual(await readTemplateImport(packaged, false), { template });
+  assert.deepEqual(await readTemplateImport(packaged, false), { template: styled });
   await assert.rejects(readTemplateImport(templateFile({
     format: 'stallrun.map-template-package.v1', template: { ...template, background: { ...template.background, height: 2 } },
     image: { type: 'image/png', base64: pngBase64 },

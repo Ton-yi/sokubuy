@@ -115,8 +115,11 @@ export function publishTemplate(draft: MapTemplateDraft, options: { versionId: s
 export function createEventMapSnapshot(template: PublishedMapTemplate, options: { id: string; eventId: string; createdAt: string }): EventMapSnapshot {
   nonempty(options.id, '活动地图 ID'); nonempty(options.eventId, '活动 ID'); timestamp(options.createdAt);
   assertDomain(template.kind === 'published', 'UNPUBLISHED_TEMPLATE', '活动地图只能使用已发布模板。');
+  const overrides = template.cells.flatMap(cell => cell.labelStyle ? [[cell.id, cell.labelStyle] as const] : []);
   return frozenCopy({ ...options, hallId: template.hallId, templateId: template.id, templateVersionId: template.versionId, name: template.name, numbering: template.numbering, units: template.units,
-    ...(template.zoomRule ? { zoomRule: template.zoomRule } : {}) });
+    ...(template.zoomRule ? { zoomRule: template.zoomRule } : {}),
+    ...(template.labelStyle ? { labelStyle: template.labelStyle } : {}),
+    ...(overrides.length ? { cellLabelStyles: Object.fromEntries(overrides) } : {}) });
 }
 export function findBooth(map: EventMapSnapshot, input: string, context: { eventMapId: string; hallId: string; prefix: string; suffix?: string }): BoothUnit | undefined {
   assertDomain(map.id === context.eventMapId && map.hallId === context.hallId, 'MAP_SCOPE_MISMATCH', '必须使用本活动地图和展厅上下文匹配摊位。');

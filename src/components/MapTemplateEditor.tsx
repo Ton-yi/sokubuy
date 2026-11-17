@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ClipboardPaste, Copy, Group, Ungroup, Plus, X } from 'lucide-react';
-import { boothHitPolygon, boothLabelPoint, generateBoothUnits } from '../domain/booths.ts';
+import { boothHitPolygon, generateBoothUnits } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile, type MapTemplateGroup } from '../domain/map-template-file.ts';
 import { pasteMapBoothCells, pasteMapBoothGroup, rotateMapBoothCellClockwise } from '../domain/map-cell-transforms.ts';
@@ -8,7 +8,7 @@ import { selectMapBooth, selectMapBoothsInRect } from '../domain/map-selection.t
 import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldMapTitleOrderHint } from '../lib/field-event-menu.ts';
-import { mapEditorCanvasSize, mapEditorFraming, mapEditorMaxZoom, mapEditorMinZoom, type MapEditorSize } from '../lib/map-editor-zoom.ts';
+import { mapEditorCanvasSize, mapEditorFraming, mapEditorMaxZoom, mapEditorMinZoom, mapFitScale, type MapEditorSize } from '../lib/map-editor-zoom.ts';
 import BoothEditForm from './BoothEditForm.tsx';
 import MapBatchPanel from './MapBatchPanel.tsx';
 import DockPanels from './DockPanels.tsx';
@@ -25,6 +25,9 @@ import { analyzeMapPattern, inferMapPattern, extrapolateMapPattern, nearestFreeP
 import { planMapPatternFill } from '../domain/map-pattern-fill.ts';
 import { analyzeMapGroupPattern, planMapGroupPatternFill, type MapGroupPatternFill } from '../domain/map-group-pattern-fill.ts';
 import { mapGroupSnapReferences, resizeRectFromHandle, snapMapRect, type MapSnapGuide } from '../domain/map-snapping.ts';
+import { defaultMapLabelStyle, type MapCellLabelStyle, type MapLabelStyle } from '../domain/map-label-style.ts';
+import MapBoothLabels from './MapBoothLabels.tsx';
+import { CellMapLabelStyleControls, TemplateMapLabelStyleControls } from './MapLabelStyleControls.tsx';
 import './map-template-editor.css';
 
 export type MapEditorTool = 'select' | 'range' | 'draw' | 'matrix' | 'pan' | 'settings' | 'browse';
@@ -101,6 +104,7 @@ function makeCell(draft: CellDraft, original?: BoothCell): BoothCell {
     id: draft.id, prefix: normalizeMapPrefix(draft.prefix), number: Number(draft.number),
     ...shape,
     geometry: { x: coordinate('x'), y: coordinate('y'), width: coordinate('width'), height: coordinate('height') },
+    ...(original?.labelStyle && { labelStyle: original.labelStyle }),
   };
 }
 
@@ -132,16 +136,27 @@ function canvasRect(rect: Rect, canvas: MapEditorSize): Rect {
 function BoothDrawing({ unit, canvas }: { unit: BoothUnit; canvas: MapEditorSize }) {
   const rect = canvasRect(unit.hitArea, canvas);
   const polygon = boothHitPolygon(unit.hitArea);
-  const labelPoint = boothLabelPoint(unit.hitArea);
-  const fontSize = Math.min(.026 * Math.min(canvas.width, canvas.height), rect.width * (polygon ? .7 : 1) / (unit.code.length + 1), rect.height * .45);
-  return <>
-    {polygon
-      ? <polygon className="map-editor-unit" points={polygon.map(point => `${point.x * canvas.width},${point.y * canvas.height}`).join(' ')} vectorEffect="non-scaling-stroke" />
-      : <rect className="map-editor-unit" {...rect} vectorEffect="non-scaling-stroke" />}
-    <text x={labelPoint.x * canvas.width} y={labelPoint.y * canvas.height} fontSize={fontSize} textAnchor="middle" dominantBaseline="central">{unit.code}</text>
-  </>;
+  return polygon
+    ? <polygon className="map-editor-unit" points={polygon.map(point => `${point.x * canvas.width},${point.y * canvas.height}`).join(' ')} vectorEffect="non-scaling-stroke" />
+    : <rect className="map-editor-unit" {...rect} vectorEffect="non-scaling-stroke" />;
 }
 
+const noCells: readonly BoothCell[] = [];
+
+function labelStylesFor(cells: readonly BoothCell[]): Readonly<Record<string, MapCellLabelStyle>> {
+  return Object.fromEntries(cells.flatMap(cell => cell.labelStyle ? [[cell.id, cell.labelStyle]] : []));
+}
+
+function updateCellLabelStyle(cell: BoothCell, patch?: MapCellLabelStyle): BoothCell {
+  const { labelStyle, ...rest } = cell;
+  if (!patch) return labelStyle ? rest : cell;
+  const style = { ...labelStyle, ...patch };
+  if (style.showPrefix === labelStyle?.showPrefix && style.fontScale === labelStyle?.fontScale && style.mode === labelStyle?.mode) return cell;
+  if (style.showPrefix === undefined) delete style.showPrefix;
+  if (style.fontScale === undefined) delete style.fontScale;
+  if (style.mode === undefined) delete style.mode;
+  return Object.keys(style).length ? { ...rest, labelStyle: style } : rest;
+}
 
 type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 type EditorGesture = {
@@ -156,18 +171,19 @@ type FillPreview = { cells: readonly BoothCell[]; groups: readonly MapTemplateGr
 
 export default function MapTemplateEditor({
   value, onChange, onCellEditChange, background, disabled = false, workspace = false, zoom = 1, maxZoom = mapEditorMaxZoom, fitKey,
-  tool: controlledTool, onToolChange, onZoomChange, historyRevision, backgroundControls,
+  tool: controlledTool, onToolChange, onZoomChange, historyRevision, backgroundControls, viewportSize,
   drawPreset = { prefix: 'A', shape: 'single', width: .08, height: .06 }, drawRequest = 0, matrixRequest = 0, registerActionGuard,
 }: {
   value: MapTemplateFile; onChange: (value: MapTemplateFile, change?: MapEditorChange) => void;
   onCellEditChange: (editing: boolean) => void; background?: Background; disabled?: boolean; workspace?: boolean;
   zoom?: number; maxZoom?: number; fitKey?: number; tool?: MapEditorTool; onToolChange?: (tool: MapEditorTool) => void;
-  onZoomChange?: (zoom: number) => void; historyRevision?: number; backgroundControls?: ReactNode;
+  onZoomChange?: (zoom: number) => void; historyRevision?: number; backgroundControls?: ReactNode; viewportSize?: MapEditorSize;
   drawPreset?: DrawPreset; drawRequest?: number; matrixRequest?: number;
   registerActionGuard?: (guard: ((action: () => void) => void) | null) => void;
 }) {
   const titleOrderHintId = useId();
   const [draft, setDraft] = useState<CellDraft | null>(null);
+  const [selectedUnitId, setSelectedUnitId] = useState<string>();
   const [createdId, setCreatedId] = useState<string>();
   const [localTool, setLocalTool] = useState<MapEditorTool>('select');
   const tool = controlledTool ?? localTool;
@@ -215,6 +231,7 @@ export default function MapTemplateEditor({
   const [notice, setNotice] = useState('');
   const [noticeKey, setNoticeKey] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [validationPreviewOpen, setValidationPreviewOpen] = useState(false);
   const [actionPosition, setActionPosition] = useState<Point | null>(null);
   const groups = value.groups ?? [];
   const latestValue = useRef(value);
@@ -226,6 +243,8 @@ export default function MapTemplateEditor({
   const contextGroup = groups.find(group => group.id === contextGroupId);
   const original = value.cells.find(cell => cell.id === draft?.id);
   const canvas = background ?? value.background ?? mapEditorCanvasSize;
+  const canvasWidth = canvas.width, canvasHeight = canvas.height;
+  const canvasSize = useMemo(() => ({ width: canvasWidth, height: canvasHeight }), [canvasWidth, canvasHeight]);
   const span = workspace ? mapEditorFraming / zoom : 1;
   const viewport = {
     x: cameraPosition.x + canvas.width * (1 - span) / 2,
@@ -238,7 +257,7 @@ export default function MapTemplateEditor({
   const activeBounds = selectedGroup || (!draft && selection.ids.length > 1)
     ? mapGroupBounds(displayedCells, activeIds) : gestureGeometry ?? original?.geometry;
   const activeRect = activeBounds && canvasRect(activeBounds, canvas);
-  const selectedIds = new Set(marquee ? selectMapBoothsInRect(value.cells, marquee) : selection.ids);
+  const selectedIds = useMemo(() => new Set(marquee ? selectMapBoothsInRect(value.cells, marquee) : selection.ids), [marquee, value.cells, selection.ids]);
   const editingCell = Boolean(gestureCells || gestureGeometry || pendingGroup || groupNormalization);
   const zoomAtPointer = useEffectEvent((delta: number, clientX: number, clientY: number) => {
     const svg = canvasRef.current, matrix = svg?.getScreenCTM();
@@ -338,20 +357,32 @@ export default function MapTemplateEditor({
     return { units, labels, cells: new Map(displayedCells.map(cell => [cell.id, cell])),
       duplicateIds: new Set([...byCode.values()].filter(ids => ids.length > 1).flat()) };
   }, [displayedCells, value.numbering]);
-  const fillUnits = (fillPreview?.cells ?? []).flatMap(cell => { try { return generateBoothUnits([cell], value.numbering); } catch { return []; } });
-  const matrixUnits = matrixCells.flatMap(cell => { try { return generateBoothUnits([cell], value.numbering); } catch { return []; } });
-  let validationError = '';
-  try { validateMapTemplateFile(value); } catch (failure) { validationError = failure instanceof Error ? failure.message : '地图需要修正后才能保存。'; }
+  const unitDrawings = useMemo(() => preview.units.map(unit => <g key={unit.id} data-booth-id={unit.cellId} data-booth-unit={unit.id}
+    data-clickable={!panMode && !disabled} data-selected={selectedIds.has(unit.cellId)} data-duplicate={preview.duplicateIds.has(unit.cellId)}>
+    <title>{unit.code}</title><BoothDrawing unit={unit} canvas={canvasSize} />
+  </g>), [preview, panMode, disabled, selectedIds, canvasSize]);
+  const cellLabelStyles = useMemo(() => labelStylesFor(value.cells), [value.cells]);
+  const fillCells = fillPreview?.cells ?? noCells;
+  const fillLabelStyles = useMemo(() => labelStylesFor(fillCells), [fillCells]);
+  const fillUnits = useMemo(() => fillCells.flatMap(cell => { try { return generateBoothUnits([cell], value.numbering); } catch { return []; } }), [fillCells, value.numbering]);
+  const matrixUnits = useMemo(() => matrixCells.flatMap(cell => { try { return generateBoothUnits([cell], value.numbering); } catch { return []; } }), [matrixCells, value.numbering]);
+  const validationError = useMemo(() => {
+    try { validateMapTemplateFile(value); return ''; }
+    catch (failure) { return failure instanceof Error ? failure.message : '地图需要修正后才能保存。'; }
+  }, [value]);
 
   useLayoutEffect(() => {
+    if (!activeBounds || activeIds.length < 2 || draft || selectedGroupIds.length > 1) {
+      setActionPosition(null);
+      return;
+    }
+    const bounds = activeBounds;
     function locate() {
       const svg = canvasRef.current, matrix = svg?.getScreenCTM();
       if (!svg || !matrix) { setActionPosition(null); return; }
       const parent = svg.parentElement!.getBoundingClientRect();
-      if (activeBounds && activeIds.length >= 2 && !draft && selectedGroupIds.length <= 1) {
-        const screen = new DOMPoint((activeBounds.x + activeBounds.width / 2) * canvas.width, activeBounds.y * canvas.height).matrixTransform(matrix);
-        setActionPosition({ x: clamp(screen.x - parent.left, 30, parent.width - 30), y: Math.max(65, screen.y - parent.top - 38) });
-      } else setActionPosition(null);
+      const screen = new DOMPoint((bounds.x + bounds.width / 2) * canvas.width, bounds.y * canvas.height).matrixTransform(matrix);
+      setActionPosition({ x: clamp(screen.x - parent.left, 30, parent.width - 30), y: Math.max(65, screen.y - parent.top - 38) });
     }
     locate(); const observer = new ResizeObserver(locate); if (canvasRef.current) observer.observe(canvasRef.current);
     return () => observer.disconnect();
@@ -372,18 +403,32 @@ export default function MapTemplateEditor({
     } catch (failure) { setError(failure instanceof Error ? failure.message : '请检查摊位输入。'); return false; }
   }
   function applyCells(cells: readonly BoothCell[], historyGroup?: string) { return applyFile({ ...latestValue.current, cells }, historyGroup); }
-  function showBoothInspector(cell: BoothCell) {
+  function changeLabelSettings(file: MapTemplateFile, historyGroup?: string) {
+    latestValue.current = file;
+    latestOnChange.current(file, { kind: 'booth', historyGroup });
+  }
+  function changeTemplateLabelStyle(patch: Partial<MapLabelStyle>, historyGroup?: string) {
+    const file = latestValue.current;
+    changeLabelSettings({ ...file, labelStyle: { ...(file.labelStyle ?? defaultMapLabelStyle), ...patch } }, historyGroup);
+  }
+  function changeCellLabelStyles(ids: readonly string[], patch?: MapCellLabelStyle, historyGroup?: string) {
+    const selected = new Set(ids);
+    const file = latestValue.current;
+    const cells = file.cells.map(cell => selected.has(cell.id) ? updateCellLabelStyle(cell, patch) : cell);
+    if (cells.some((cell, index) => cell !== file.cells[index])) changeLabelSettings({ ...file, cells }, historyGroup);
+  }
+  function showBoothInspector(cell: BoothCell, unitId?: string) {
     if (!pointer) { setLocalTool('select'); onToolChange?.('select'); }
-    setDraft(editCell(cell)); setSelection({ ids: [cell.id], anchor: cell.id });
+    setDraft(editCell(cell)); setSelectedUnitId(unitId); setSelection({ ids: [cell.id], anchor: cell.id });
     setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); activatePanel('editor');
     setCreatedId(undefined);
     rangeAnchor.current = null;
     setSelectedGroupId(undefined); setContextGroupId(latestValue.current.groups?.find(group => group.cellIds.includes(cell.id))?.id);
     setConfirmDelete(false); setError('');
   }
-  function openBooth(cell: BoothCell, afterSelect?: () => void) {
+  function openBooth(cell: BoothCell, afterSelect?: () => void, unitId?: string) {
     callGuard(() => {
-      showBoothInspector(latestValue.current.cells.find(item => item.id === cell.id) ?? cell);
+      showBoothInspector(latestValue.current.cells.find(item => item.id === cell.id) ?? cell, unitId);
       afterSelect?.();
     });
   }
@@ -469,7 +514,7 @@ export default function MapTemplateEditor({
     setDraft(null); setCreatedId(undefined); setSelectedGroupId(undefined); setSelection({ ids, anchor }); setConfirmDelete(false); setError('');
     if (activateEditor && ids.length > 1) activatePanel('editor');
   }
-  function clickBooth(event: MouseEvent<SVGElement>, id: string) {
+  function clickBooth(event: MouseEvent<SVGElement>, id: string, unitId?: string) {
     if (suppressClick.current) { suppressClick.current = false; return; }
     if (disabled || panMode || tool === 'pan') return;
     const cell = preview.cells.get(id); if (!cell) return;
@@ -502,7 +547,8 @@ export default function MapTemplateEditor({
     }
     const group = groups.find(item => item.cellIds.includes(id));
     if (group && selectedGroupId !== group.id && !(draft && contextGroupId === group.id)) selectGroup(group.id);
-    else if (draft?.id !== id) openBooth(cell);
+    else if (draft?.id !== id) openBooth(cell, undefined, unitId);
+    else if (unitId) setSelectedUnitId(unitId);
   }
   function closeInspector() {
     callGuard(() => { setDraft(null); setCreatedId(undefined); setMatrixOpen(false); setPickingMatrixOrigin(false); setMatrixCells([]); setSelection(noSelection); setSelectedGroupId(undefined); setContextGroupId(undefined);
@@ -797,7 +843,7 @@ export default function MapTemplateEditor({
   function beginGesture(event: PointerEvent<SVGSVGElement>) {
     if (event.pointerType === 'mouse') canvasPointer.current = { x: event.clientX, y: event.clientY };
     if (disabled || gesture.current || panGesture.current || !event.isPrimary) return;
-    const target = event.target as Element, boothId = target.closest('[data-booth-id]')?.getAttribute('data-booth-id');
+    const target = event.target as Element, booth = target.closest<SVGGElement>('[data-booth-id]'), boothId = booth?.dataset.boothId;
     const start = position(event, canvas, true); if (!start) return;
     if (pickingMatrixOrigin && matrixOpen && event.button === 0) {
       setMatrixOrigin(start); setPickingMatrixOrigin(false);
@@ -813,7 +859,7 @@ export default function MapTemplateEditor({
       callGuard(() => {
         if (immediate) accepted = true;
         else if (event.button === 0 && clearOnBlank) clearSelection();
-        else if (event.button === 0 && boothId && !activeIds.includes(boothId)) clickBooth(event, boothId);
+        else if (event.button === 0 && boothId && !activeIds.includes(boothId)) clickBooth(event, boothId, booth?.dataset.boothUnit);
       });
       immediate = false;
       if (!accepted) { event.preventDefault(); return; }
@@ -965,9 +1011,10 @@ export default function MapTemplateEditor({
   }
   function doubleClickBooth(event: MouseEvent<SVGSVGElement>) {
     if (disabled || spaceHeld) return;
-    const id = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-booth-id]')?.getAttribute('data-booth-id');
+    const booth = document.elementFromPoint(event.clientX, event.clientY)?.closest<SVGGElement>('[data-booth-id]');
+    const id = booth?.dataset.boothId;
     const cell = id && preview.cells.get(id); if (!cell) return;
-    if (tool === 'pan') { openBooth(cell); return; }
+    if (tool === 'pan') { openBooth(cell, undefined, booth?.dataset.boothUnit); return; }
     const candidate = groupDoubleClick.current;
     groupDoubleClick.current = null;
     if (!pointer || !candidate || candidate.cellId !== cell.id || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -984,14 +1031,27 @@ export default function MapTemplateEditor({
     });
   }
 
+  function cellLabelControls(ids: readonly string[]) {
+    const selected = new Set(ids);
+    return <CellMapLabelStyleControls key={JSON.stringify(ids)} cells={value.cells.filter(cell => selected.has(cell.id))}
+      template={value.labelStyle} disabled={disabled} onChange={(patch, historyGroup) => changeCellLabelStyles(ids, patch, historyGroup)}
+      onReset={() => changeCellLabelStyles(ids)} />;
+  }
+
+  const selectedUnit = original && selectedUnitId ? preview.units.find(unit => unit.id === selectedUnitId && unit.cellId === original.id) : undefined;
   const boothPanel = draft && original ? <div data-live-booth-editor={error ? 'invalid' : 'valid'}>
+    <div className="map-editor-complete-booth-code">
+      <strong>{preview.labels.get(draft.id)}</strong>
+      {selectedUnit?.suffix && <small>当前分格 {selectedUnit.code}</small>}
+    </div>
     <BoothEditForm key={draft.id} draft={draft} mode={createdId === draft.id ? 'create' : 'edit'} disabled={disabled} error={error}
       confirmDelete={confirmDelete} canCopy={!error} boothLabel={preview.labels.get(draft.id)}
       prefixSuggestions={[...new Set(value.cells.map(cell => cell.prefix))].sort(compareMapPrefixes)} formRef={formRef} prefixRef={prefixRef}
       onChange={changeDraft} onCopy={copyCell} onRotate={rotateSelectedCell} onAskDelete={() => setConfirmDelete(true)} onCancelDelete={() => setConfirmDelete(false)} onDelete={deleteBooth}
       onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeInspector(); } }} />
+    {cellLabelControls([draft.id])}
   </div> : null;
-  const templatePanel = <section className="map-editor-template-settings" aria-label="摊位模板首选项">
+  const templatePanel = (tool === 'settings' || !workspace) && <section className="map-editor-template-settings" aria-label="摊位模板首选项">
     <div className="map-editor-settings">
       <label>地图名称<input value={value.name} maxLength={200} aria-label="地图名称" aria-describedby={titleOrderHintId}
         onChange={event => onChange({ ...value, name: event.currentTarget.value })} />
@@ -1013,11 +1073,15 @@ export default function MapTemplateEditor({
       <label>摊位编号数字最少位数<select value={value.numbering.numberWidth} onChange={event => onChange({ ...value, numbering: { ...value.numbering, numberWidth: Number(event.currentTarget.value) } })}>
         {[1, 2, 3, ...(value.numbering.numberWidth > 3 ? [value.numbering.numberWidth] : [])].map(width => <option key={width} value={width}>{width}</option>)}</select></label>
     </div>
+    <TemplateMapLabelStyleControls value={value.labelStyle} disabled={disabled} onChange={changeTemplateLabelStyle} />
     <div className="map-template-standardize"><MapNormalizeDialog value={value} disabled={disabled} onChange={next => applyFile(next)} /></div>
     {backgroundControls}
-    <details className="map-editor-validation"><summary>校验和预览 · {preview.units.length} 个摊位号</summary>
+    <details className="map-editor-validation" open={validationPreviewOpen} onToggle={event => setValidationPreviewOpen(event.currentTarget.open)}>
+      <summary>校验和预览 · {preview.units.length} 个摊位号</summary>
       {validationError && <p className="environment-error" role="alert">{validationError}</p>}
-      <ul aria-label="生成的摊位号">{preview.units.map(unit => <li key={unit.id}><button type="button" onClick={() => { const cell = preview.cells.get(unit.cellId); if (cell) openBooth(cell); }}>{unit.code}</button></li>)}</ul>
+      {validationPreviewOpen && <ul aria-label="生成的摊位号">{preview.units.map(unit => <li key={unit.id}><button type="button" onClick={() => {
+        const cell = preview.cells.get(unit.cellId); if (cell) openBooth(cell, undefined, unit.id);
+      }}>{unit.code}</button></li>)}</ul>}
     </details>
   </section>;
   const editorContent = matrixOpen ? <MapBatchPanel key="matrix-create" value={value} disabled={disabled} matrixOnly matrixPreset={drawPreset}
@@ -1034,6 +1098,7 @@ export default function MapTemplateEditor({
       : '选中至少三个前缀连续、近似等距的分组后，可右键拖动续绘。'}</p>
     : boothPanel ?? (selection.ids.length > 1 ? <>
       <button type="button" className="secondary" onClick={makeGroup}><Group size={16} />组成分组</button>
+      {cellLabelControls(selection.ids)}
       <MapBatchPanel key="selection-edit" value={value} disabled={disabled} onChange={next => applyFile(next)} onPreviewChange={() => undefined} selectedCellIds={selection.ids}
         onSelectedCellIdsChange={ids => updateSelection(ids)} onRequestMatrixOrigin={() => undefined}
         onPendingChange={setPendingGroup} registerBeforeLeave={guard => { groupGuard.current = guard; }} />
@@ -1059,10 +1124,9 @@ export default function MapTemplateEditor({
         }} /> }] : []),
   ];
   const handles: readonly ResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-  const matrix = canvasRef.current?.getScreenCTM();
-  const handleSize = 8 / (matrix ? Math.hypot(matrix.a, matrix.b) : 1);
-  const previewSize = canvasRef.current?.getBoundingClientRect();
-  const labelScale = previewSize ? Math.max(.001, Math.min(previewSize.width / viewport.width, previewSize.height / viewport.height)) : 1;
+  const previewSize = viewportSize ?? canvasRef.current?.getBoundingClientRect();
+  const labelScale = previewSize ? Math.max(.001, mapFitScale(previewSize, viewport)) : 1;
+  const handleSize = 8 / labelScale;
   const clipboard = cellClipboard.current;
 
   return <div className={`map-template-editor${workspace ? ' map-template-editor--workspace' : ''}`}>
@@ -1076,8 +1140,12 @@ export default function MapTemplateEditor({
         onContextMenu={event => { if (pointer) event.preventDefault(); }} onDoubleClick={doubleClickBooth}>
         <rect className="map-editor-artboard" width={canvas.width} height={canvas.height} vectorEffect="non-scaling-stroke" />
         {background?.url && <image href={background.url} width={canvas.width} height={canvas.height} opacity={background.opacity} pointerEvents="none" />}
-        {preview.units.map(unit => <g key={unit.id} data-booth-id={unit.cellId} data-clickable={!panMode && !disabled} data-selected={selectedIds.has(unit.cellId)} data-duplicate={preview.duplicateIds.has(unit.cellId)}
-          onClick={event => clickBooth(event, unit.cellId)}><BoothDrawing unit={unit} canvas={canvas} /></g>)}
+        <g onClick={event => {
+          const booth = (event.target as Element).closest<SVGGElement>('[data-booth-unit]');
+          if (booth?.dataset.boothId) clickBooth(event, booth.dataset.boothId, booth.dataset.boothUnit);
+        }}>{unitDrawings}</g>
+        <MapBoothLabels units={preview.units} numbering={value.numbering} labelStyle={value.labelStyle} cellLabelStyles={cellLabelStyles}
+          canvas={canvasSize} zoom={zoom} pixelsPerUnit={labelScale} />
         {groups.map(group => {
           const bounds = mapGroupBounds(displayedCells, group.cellIds);
           if (!bounds) return null;
@@ -1100,13 +1168,17 @@ export default function MapTemplateEditor({
             </g>
           </g>;
         })}
-        {fillUnits.map(unit => <g key={unit.id} data-batch-preview="true" pointerEvents="none"><BoothDrawing unit={unit} canvas={canvas} /></g>)}
+        {fillUnits.map(unit => <g key={unit.id} data-batch-preview="true" pointerEvents="none"><BoothDrawing unit={unit} canvas={canvasSize} /></g>)}
+        {!!fillUnits.length && <MapBoothLabels units={fillUnits} numbering={value.numbering} labelStyle={value.labelStyle} cellLabelStyles={fillLabelStyles}
+          canvas={canvasSize} zoom={zoom} pixelsPerUnit={labelScale} className="map-editor-batch-labels" />}
         {fillPreview?.groups.map(group => {
           const bounds = mapGroupBounds(fillPreview.cells, group.cellIds);
           return bounds && <rect key={group.id} className="map-editor-fill-group" {...canvasRect(bounds, canvas)}
             data-batch-group-preview="true" vectorEffect="non-scaling-stroke" pointerEvents="none" />;
         })}
-        {matrixUnits.map(unit => <g key={`matrix-${unit.id}`} data-batch-preview="true" pointerEvents="none"><BoothDrawing unit={unit} canvas={canvas} /></g>)}
+        {matrixUnits.map(unit => <g key={`matrix-${unit.id}`} data-batch-preview="true" pointerEvents="none"><BoothDrawing unit={unit} canvas={canvasSize} /></g>)}
+        {!!matrixUnits.length && <MapBoothLabels units={matrixUnits} numbering={value.numbering} labelStyle={value.labelStyle} cellLabelStyles={cellLabelStyles}
+          canvas={canvasSize} zoom={zoom} pixelsPerUnit={labelScale} className="map-editor-batch-labels" />}
         {activeRect && (!drawing || draft) && <rect className={`map-editor-selection${selectedGroupIds.length ? ' map-editor-selection--group' : ''}`} {...activeRect} data-gesture="move" data-booth-id={draft?.id}
           onClick={event => { if (draft) clickBooth(event, draft.id); }} vectorEffect="non-scaling-stroke" pointerEvents="stroke" />}
         {activeRect && !panMode && (!drawing || draft) && ['n', 's', 'e', 'w'].map(edge => {

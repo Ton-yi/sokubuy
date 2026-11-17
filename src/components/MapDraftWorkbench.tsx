@@ -35,7 +35,7 @@ type Target = 'template' | 'activity';
 type Draft = CloudMapDraft & { localOnly?: true };
 type Drafts = Record<Target, Draft[]>;
 type Edit = Omit<Draft, 'scope'> & { dirty: boolean; liveDirty?: boolean };
-type EditSnapshot = Pick<MapTemplateFile, 'cells' | 'numbering' | 'groups'>;
+type EditSnapshot = Pick<MapTemplateFile, 'cells' | 'numbering' | 'groups' | 'labelStyle'>;
 type EditHistory = { id: string; past: EditSnapshot[]; future: EditSnapshot[]; latest: EditSnapshot; group?: string };
 type SaveReason = 'manual' | 'interval' | 'booth';
 type CreateMode = 'blank' | 'image';
@@ -73,6 +73,10 @@ const tools = [
   { id: 'draw', label: '绘制摊位', Icon: MapPlus }, { id: 'browse', label: '摊位查看工具', Icon: ListTree },
   { id: 'settings', label: '地图与编号设置', Icon: Settings2 },
 ] satisfies { id: MapEditorTool; label: string; Icon: typeof Hand }[];
+
+function editorSnapshot({ cells, numbering, groups, labelStyle }: MapTemplateFile): EditSnapshot {
+  return { cells, numbering, groups, labelStyle };
+}
 
 function editSaved(draft: Draft | undefined): Edit | null {
   if (!draft) return null;
@@ -411,6 +415,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setMainMenuOpen(next === 'settings');
   }
 
+  function openTemplatePreferences() {
+    const action = () => { setTool('settings'); setMainMenuOpen(false); };
+    if (editorActionGuard.current) editorActionGuard.current(action); else action();
+  }
+
   function openMatrix() {
     const action = () => { setTool('matrix'); setMainMenuOpen(false); setMatrixRequest(request => request + 1); };
     if (editorActionGuard.current) editorActionGuard.current(action); else action();
@@ -463,16 +472,16 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   function changeEditorFile(file: MapTemplateFile, change?: MapEditorChange) {
     if (!edit || busy) return;
     const journal: EditHistory = history.current?.id === edit.id ? history.current : {
-      id: edit.id, past: [], future: [], latest: edit.file,
+      id: edit.id, past: [], future: [], latest: editorSnapshot(edit.file),
     };
     const before = journal.latest;
-    if (file.cells !== before.cells || file.numbering !== before.numbering || file.groups !== before.groups) {
+    if (file.cells !== before.cells || file.numbering !== before.numbering || file.groups !== before.groups || file.labelStyle !== before.labelStyle) {
       if (!change?.historyGroup || journal.group !== change.historyGroup) {
         if (journal.past.length >= historyLimit) journal.past.shift();
-        journal.past.push({ cells: before.cells, numbering: before.numbering, groups: before.groups });
+        journal.past.push(before);
       }
       journal.future.length = 0;
-      journal.latest = { cells: file.cells, numbering: file.numbering, groups: file.groups };
+      journal.latest = editorSnapshot(file);
       journal.group = change?.historyGroup;
       history.current = journal;
     }
@@ -1069,6 +1078,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           setEdit({ ...edit, file: { ...edit.file, name: name.trim() }, dirty: true });
         }
       }}
+      onOpenPreferences={edit ? openTemplatePreferences : undefined}
       onUploadBackground={() => newTemplateDialog('image')} onCreateBlank={() => newTemplateDialog('blank')}
       onClose={() => { if (!locked) onWorkspaceChange(false); }} onSave={() => void persist()}
       autoSave={mode === 'template' && edit ? autoSave : undefined} onToggleAutoSave={mode === 'template' && edit ? toggleAutoSave : undefined}
@@ -1139,7 +1149,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           <button type="button" className="primary" disabled={!canApplyCurrent || applyDay.date !== activityDay} onClick={() => void applyCurrentMap()}>{busy ? '正在套用…' : '确认套用'}</button>
         </WorkspaceDialog>}
       </>}>
-      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} maxZoom={maxZoom} onZoomChange={changeZoom} fitKey={fitKey} historyRevision={historyRevision}
+      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} maxZoom={maxZoom} onZoomChange={changeZoom} fitKey={fitKey} historyRevision={historyRevision} viewportSize={viewportSize}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {

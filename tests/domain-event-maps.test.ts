@@ -122,7 +122,7 @@ test('a duplicate private upload can resume the same map replacement request', a
   assert.deepEqual(requests, [`/storage/v1/object/stallrun-event-maps/${path}`, '/rest/v1/rpc/replace_event_map']);
 });
 
-function appliedFieldClient(background: unknown, zoomRule?: unknown) {
+function appliedFieldClient(background: unknown, zoomRule?: unknown, labelSettings?: { label_style?: unknown; cell_label_styles?: unknown }) {
   const imageRequests: string[] = [];
   const units = generateBoothUnits(file.cells, file.numbering);
   const client = clientWith(async (input, init) => {
@@ -139,9 +139,11 @@ function appliedFieldClient(background: unknown, zoomRule?: unknown) {
     const select = url.searchParams.get('select');
     if (select === 'template_version_id') return Response.json([{ template_version_id: 'version' }]);
     assert.ok(select?.includes('zoom_rule:template_snapshot->zoomRule'));
+    assert.ok(select?.includes('label_style:template_snapshot->labelStyle'));
+    assert.ok(select?.includes('cell_label_styles:template_snapshot->cellLabelStyles'));
     return Response.json([{ id: scope.mapId, hall_id: 'hall', name: file.name, event_day: '2026-11-12', created_at: '2026-11-06T01:00:00+00:00',
       template_version_id: 'version', template: { template_id: 'template' }, event: { name: '活动' }, hall: { name: '东厅', venue: null },
-      schema_version: 1, rules: file.numbering, units, background, zoom_rule: zoomRule }]);
+      schema_version: 1, rules: file.numbering, units, background, zoom_rule: zoomRule, ...labelSettings }]);
   });
   return { client, imageRequests };
 }
@@ -152,9 +154,25 @@ test('the field map reads its saved zoom even without a background and tolerates
     const { client, imageRequests } = appliedFieldClient({}, zoomRule);
     const result = await loadEventFieldMap(client, scope, new AbortController().signal);
     assert.deepEqual(result.map.zoomRule, expected);
+    assert.equal(result.map.labelStyle, undefined);
+    assert.equal(result.map.cellLabelStyles, undefined);
     assert.equal(result.background, undefined);
     assert.deepEqual(imageRequests, []);
   }
+});
+
+test('the applied map reads pinned display metadata and can skip downloading the background', async () => {
+  const labelStyle = { mode: 'auto', showPrefix: true, fontScale: 1.25, splitZoom: 2.5 };
+  const { client, imageRequests } = appliedFieldClient({ ...file.background, path }, undefined, {
+    label_style: labelStyle, cell_label_styles: { cell: { showPrefix: false }, invalid: { splitZoom: 3 } },
+  });
+  const result = await loadEventFieldMap(client, scope, new AbortController().signal, false);
+  assert.deepEqual(result.map.labelStyle, labelStyle);
+  assert.deepEqual(result.map.cellLabelStyles, { cell: { showPrefix: false } });
+  assert.deepEqual(result.map.units, generateBoothUnits(file.cells, file.numbering));
+  assert.deepEqual(result.background, file.background);
+  assert.equal(result.image, undefined);
+  assert.deepEqual(imageRequests, []);
 });
 
 test('an applied map reads the exact pinned private image without exposing storage metadata to the canvas', async () => {

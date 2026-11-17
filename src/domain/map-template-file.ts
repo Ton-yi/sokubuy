@@ -1,5 +1,6 @@
 import { generateBoothUnits } from './booths.ts';
 import { assertDomain, DomainError } from './common.ts';
+import { validMapCellLabelStyle, validMapLabelStyle } from './map-label-style.ts';
 import { validMapZoomRule } from './map-zoom-rule.ts';
 import type { MapTemplateDraft } from './types.ts';
 
@@ -10,7 +11,7 @@ export type MapTemplateBackground = {
 export type MapTemplateGroup = {
   readonly id: string; readonly name: string; readonly cellIds: readonly string[];
 };
-export type MapTemplateFile = Pick<MapTemplateDraft, 'name' | 'numbering' | 'cells' | 'zoomRule'> & {
+export type MapTemplateFile = Pick<MapTemplateDraft, 'name' | 'numbering' | 'cells' | 'zoomRule' | 'labelStyle'> & {
   readonly format: typeof MAP_TEMPLATE_FILE_FORMAT;
   readonly background?: MapTemplateBackground;
   readonly groups?: readonly MapTemplateGroup[];
@@ -36,10 +37,11 @@ export function validMapImageSize(width: unknown, height: unknown): boolean {
 }
 
 export function validateMapTemplateFile(value: unknown): asserts value is MapTemplateFile {
-  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background', 'groups', 'zoomRule'], '地图模板');
+  const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background', 'groups', 'zoomRule', 'labelStyle'], '地图模板');
   assertDomain(document.format === MAP_TEMPLATE_FILE_FORMAT, INVALID_FILE, '请选择 StallRun 的地图模板 JSON 文件。');
   validateText(document.name, 200, '模板名称');
   assertDomain(document.zoomRule === undefined || validMapZoomRule(document.zoomRule), INVALID_FILE, '默认放大规则无效。');
+  assertDomain(document.labelStyle === undefined || validMapLabelStyle(document.labelStyle), INVALID_FILE, '模板的编号显示设置无效。');
 
   if (document.background !== undefined) {
     const background = readObject(document.background, ['name', 'width', 'height', 'opacity'], '底图信息');
@@ -54,12 +56,13 @@ export function validateMapTemplateFile(value: unknown): asserts value is MapTem
   assertDomain(Array.isArray(document.cells), INVALID_FILE, '摊位格子须为 JSON 数组。');
   for (const [index, row] of document.cells.entries()) {
     const label = `第 ${index + 1} 个格子`;
-    const cell = readObject(row, ['id', 'prefix', 'number', 'split', 'splitDirection', 'splitReversed', 'geometry'], label);
+    const cell = readObject(row, ['id', 'prefix', 'number', 'split', 'splitDirection', 'splitReversed', 'geometry', 'labelStyle'], label);
     validateText(cell.id, 100, `${label} ID`);
     assertDomain(typeof cell.prefix === 'string' && typeof cell.number === 'number', INVALID_FILE, `${label}须填写前缀和数字编号。`);
     assertDomain(cell.split !== 'single' || cell.splitDirection === undefined, INVALID_FILE, `${label}为单格，无须填写分割方向。`);
     assertDomain(cell.splitReversed === undefined || (cell.split === 'double' && typeof cell.splitReversed === 'boolean'),
       INVALID_FILE, `${label}的双格顺序无效。`);
+    assertDomain(cell.labelStyle === undefined || validMapCellLabelStyle(cell.labelStyle), INVALID_FILE, `${label}的编号显示设置无效。`);
     const { x, y, width, height } = readObject(cell.geometry, ['x', 'y', 'width', 'height'], `${label}坐标`);
     assertDomain([x, y, width, height].every(n => typeof n === 'number' && n >= 0 && n <= 1),
       INVALID_FILE, `${label}的坐标及尺寸须为 0 至 1 的数字。`);
@@ -103,17 +106,19 @@ export function parseMapTemplateFile(text: string): MapTemplateFile {
 
 export function serializeMapTemplateFile(value: MapTemplateFile): string {
   validateMapTemplateFile(value);
-  const { name, numbering, cells, background, groups, zoomRule } = value;
+  const { name, numbering, cells, background, groups, zoomRule, labelStyle } = value;
   const portable = {
     format: MAP_TEMPLATE_FILE_FORMAT,
     name,
     numbering: { format: numbering.format, numberWidth: numbering.numberWidth },
-    cells: cells.map(({ id, prefix, number, split, splitDirection, splitReversed, geometry: { x, y, width, height } }) => ({
+    cells: cells.map(({ id, prefix, number, split, splitDirection, splitReversed, labelStyle: style, geometry: { x, y, width, height } }) => ({
       id, prefix, number, split, splitDirection, splitReversed, geometry: { x, y, width, height },
+      labelStyle: style && { showPrefix: style.showPrefix, fontScale: style.fontScale, mode: style.mode },
     })),
     background: background && { name: background.name, width: background.width, height: background.height, opacity: background.opacity },
     groups: groups?.map(({ id, name, cellIds }) => ({ id, name, cellIds: [...cellIds] })),
     zoomRule: zoomRule && { mode: zoomRule.mode, percent: zoomRule.percent },
+    labelStyle: labelStyle && { showPrefix: labelStyle.showPrefix, fontScale: labelStyle.fontScale, mode: labelStyle.mode, splitZoom: labelStyle.splitZoom },
   };
   return JSON.stringify(portable, null, 2) + '\n';
 }

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { validMapCellLabelStyle, validMapLabelStyle } from '../domain/map-label-style.ts';
 import { validMapImageSize, type MapTemplateBackground } from '../domain/map-template-file.ts';
 import { validMapZoomRule } from '../domain/map-zoom-rule.ts';
 import type { BoothHitArea, BoothUnit, EventMapSnapshot, NumberingRule } from '../domain/types.ts';
@@ -163,6 +164,8 @@ type MapDetailRow = {
   schema_version: number;
   rules: NumberingRule;
   zoom_rule?: unknown;
+  label_style?: unknown;
+  cell_label_styles?: unknown;
   units: BoothUnit[];
   background: Background | Record<string, never>;
 };
@@ -176,9 +179,15 @@ export async function loadEventMapVersionId(client: SupabaseClient, { teamId, ev
   return data?.template_version_id ?? null;
 }
 
-async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal) {
+function readCellLabelStyles(value: unknown): EventMapSnapshot['cellLabelStyles'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const styles = Object.entries(value).flatMap(([id, style]) => validMapCellLabelStyle(style) ? [[id, style] as const] : []);
+  return styles.length ? Object.fromEntries(styles) : undefined;
+}
+
+async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal, downloadBackground: boolean) {
   const result = await client.from('event_maps')
-    .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,zoom_rule:template_snapshot->zoomRule,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
+    .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,zoom_rule:template_snapshot->zoomRule,label_style:template_snapshot->labelStyle,cell_label_styles:template_snapshot->cellLabelStyles,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
     .overrideTypes<MapDetailRow, { merge: false }>();
   if (result.error?.code === '42501') throw new FieldMapUnavailableError();
@@ -207,17 +216,20 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   const booths = new Map(rows.map(booth => [booth.code, booth]));
   const expected = row.units;
   if (booths.size !== expected.length || expected.some(unit => !booths.has(unit.code))) throw new Error('活动地图的摊位编号不完整，请重试读取。');
+  const cellLabelStyles = readCellLabelStyles(row.cell_label_styles);
   const map: EventMapSnapshot = {
     id: row.id, eventId, hallId: row.hall_id, name: row.name, createdAt: new Date(row.created_at).toISOString(),
     templateId: row.template.template_id, templateVersionId: row.template_version_id, numbering: row.rules,
     ...(validMapZoomRule(row.zoom_rule) ? { zoomRule: row.zoom_rule } : {}),
+    ...(validMapLabelStyle(row.label_style) ? { labelStyle: row.label_style } : {}),
+    ...(cellLabelStyles ? { cellLabelStyles } : {}),
     units: expected.map(unit => {
       const booth = booths.get(unit.code)!;
       return { ...unit, id: booth.id, hitArea: booth.geometry };
     }),
   };
   let image: Blob | undefined;
-  if (path) {
+  if (path && downloadBackground) {
     const result = await client.storage.from(bucket).download(path, {}, { signal, cache: 'no-store' });
     if (result.error || !result.data) {
       const currentVersion = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
@@ -230,9 +242,9 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   return { map, eventDay: row.event_day ?? null, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, image };
 }
 
-export async function loadEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal) {
+export async function loadEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal, downloadBackground = true) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const map = await readEventFieldMap(client, location, signal);
+    const map = await readEventFieldMap(client, location, signal, downloadBackground);
     if (map) return map;
   }
   throw new Error('活动地图正在更新，请稍候重试。');

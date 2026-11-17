@@ -426,6 +426,14 @@ try {
   await db.exec(fieldBoothMarks);
   await verify('verify-field-booth-marks.sql');
 
+  stage = 'map label styles';
+  const mapLabelStyles = await read('database/map-label-styles.sql');
+  const mapLabelStyleMigrations = names.filter(name => name.endsWith('_stallrun_map_label_styles.sql'));
+  assert.equal(mapLabelStyleMigrations.length, 1, 'Expected one map label styles migration.');
+  assert.equal(await read('supabase/migrations/' + mapLabelStyleMigrations[0]), mapLabelStyles);
+  await db.exec(mapLabelStyles);
+  await verify('verify-map-label-styles.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
