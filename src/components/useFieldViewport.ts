@@ -23,7 +23,8 @@ export function useFieldSheetEditorVisibility(panel: RefObject<HTMLElement | nul
       if (!sheet || !editingField(input) || !sheet.contains(input)) return;
       // A purchase dialog has its own scrollable product rows and fixed amount field.
       // Scrolling the drawer behind it would change the return position after closing.
-      const scroller = input.closest('dialog') ? input.closest<HTMLElement>('[data-field-editor-scroll]') : sheet;
+      if (input.closest('dialog[open]')) return;
+      const scroller = sheet.hasAttribute('data-field-sheet-subpanel') ? input.closest<HTMLElement>('[data-field-editor-scroll]') : sheet;
       if (!scroller) return;
       const bounds = scroller.getBoundingClientRect();
       const viewportTop = viewport?.offsetTop ?? 0;

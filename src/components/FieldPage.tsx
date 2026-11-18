@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { liveQuery } from 'dexie';
+import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
+import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, ChevronUp, ClipboardList, CloudOff, ListChecks, Map as MapIcon, MapPin, Minus, Plus, Search, X } from 'lucide-react';
 import { DEMO_ACTORS } from '../data/demo.ts';
 import { type PurchaseRecord, type WorkbenchState } from '../domain/index.ts';
@@ -56,52 +58,66 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   detailHeader?: FieldDetailHeaderOptions;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const layers = useMemo(() => ({ host, backdrop }), []);
   const [expanded, setExpanded] = useState(false);
   const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
+  function closeFromSurface() {
+    if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) closeRef.current();
+  }
+  const backdropHandlers = useFieldBackdropDismiss(closeFromSurface);
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
-  useFieldSheetDrag(panel, close, dragBody, dismissDisabled, mapPreview && !expanded ? () => setExpanded(true) : undefined);
+  useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, mapPreview && !expanded ? () => setExpanded(true) : undefined);
   useEffect(() => {
     const previous = restoreTo ?? document.activeElement;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    if (!panel.current?.contains(document.activeElement)) {
+    if (!host.current?.firstElementChild && !panel.current?.contains(document.activeElement)) {
       (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
     }
     function keydown(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
-      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
-      if (event.key !== 'Tab') return;
-      const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]') ?? [])].filter(item => item.getClientRects().length);
-      const first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      if (panel.current && !host.current?.firstElementChild) handleFieldPanelKey(event, panel.current, closeFromSurface);
     }
     document.addEventListener('keydown', keydown);
     return () => {
       document.body.style.overflow = overflow;
       document.removeEventListener('keydown', keydown);
-      if ((previous instanceof HTMLElement || previous instanceof SVGElement) && previous.isConnected) previous.focus({ preventScroll: true });
+      if ((previous instanceof HTMLElement || previous instanceof SVGElement) && previous.isConnected && !previous.closest('[inert]')) {
+        previous.focus({ preventScroll: true });
+      }
     };
   }, [initialFocus, restoreTo]);
-  return <div className="field-backdrop" data-map-preview={mapPreview || undefined} onClick={close}>
-    <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
-      data-drag-body={dragBody || undefined} data-map-expanded={mapPreview && expanded || undefined}
-      data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
-      <div className="field-sheet-grip">
-        {detailHeader && mapPreview && !expanded
-          ? <button type="button" className="field-detail-expand" aria-label="展开完整详情" onClick={() => setExpanded(true)}><span className="field-sheet-handle" /></button>
-          : <div className="field-sheet-handle" />}
-        {detailHeader ? <FieldDetailHeader {...detailHeader} title={title} titleId={titleId} onClose={close} closeLabel={'关闭' + label} />
-          : <header><div><small>{label} · {mapPreview && !expanded ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
-          {mapPreview && !expanded && <button type="button" data-no-swipe className="field-icon-button field-sheet-expand" onClick={() => setExpanded(true)} aria-label="展开完整详情"><ChevronUp size={19} /></button>}
-          <button type="button" data-no-swipe className="field-icon-button" onClick={close} aria-label={'关闭' + label}><X size={21} /></button>
-        </header>}
-      </div>
-      {children}
-    </section>
-  </div>;
+  return <FieldSheetLayers.Provider value={layers}>
+    <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined} {...backdropHandlers}
+      onClickCapture={event => {
+        // A queued activation can still name a control in the now-inert drawer.
+        // Portal events share this React ancestry, but their DOM targets are in the editing layer.
+        if (host.current?.firstElementChild && event.currentTarget.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}>
+      <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        data-drag-body={dragBody || undefined} data-map-expanded={mapPreview && expanded || undefined}
+        data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
+        <div className="field-sheet-grip">
+          {detailHeader && mapPreview && !expanded
+            ? <button type="button" className="field-detail-expand" aria-label="展开完整详情" onClick={() => setExpanded(true)}><span className="field-sheet-handle" /></button>
+            : <div className="field-sheet-handle" />}
+          {detailHeader ? <FieldDetailHeader {...detailHeader} title={title} titleId={titleId} onClose={close} closeLabel={'关闭' + label} />
+            : <header><div><small>{label} · {mapPreview && !expanded ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
+            {mapPreview && !expanded && <button type="button" data-no-swipe className="field-icon-button field-sheet-expand" onClick={() => setExpanded(true)} aria-label="展开完整详情"><ChevronUp size={19} /></button>}
+            <button type="button" data-no-swipe className="field-icon-button" onClick={close} aria-label={'关闭' + label}><X size={21} /></button>
+          </header>}
+        </div>
+        {children}
+      </section>
+    </div>
+    <div ref={host} className="field-sheet-subpanel-host" />
+  </FieldSheetLayers.Provider>;
 }
 
 export default function FieldPage(props: Props) {

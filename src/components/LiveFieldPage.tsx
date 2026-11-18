@@ -520,7 +520,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       const next = landscape();
       if (previous === next) return;
       previous = next;
-      if (routeVisitState || loadingRoute || document.querySelector('dialog.field-image-viewer[open]')) return;
+      if (routeVisitState || loadingRoute || document.querySelector('dialog.field-image-viewer[open], [data-field-sheet-subpanel]')) return;
       setChromeHidden(false);
       setDeferred(false);
       setTab(next ? 'map' : 'tasks');
@@ -1168,7 +1168,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (accessLost || !routeVisit || tab !== 'map' || eventMenuOpen || (sheet && !routeOwnsSheet)) return;
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        document.visibilityState === 'hidden' || document.querySelector('dialog[open]')) return;
+        document.visibilityState === 'hidden' || document.querySelector('dialog[open], [data-field-sheet-subpanel]')) return;
       const key = [event.key, event.code];
       if (key.some(value => value === 'AudioVolumeDown' || value === 'VolumeDown')) {
         event.preventDefault();
@@ -2135,7 +2135,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <FieldDetailSections order={sectionOrder} sections={{
           goods: <FieldBoothProducts scope={purchaseScope} rows={detailGroup.rows} editableKeys={detailEditableProductKeys}
             onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
-              ? (key, field) => purchaseEditor.current?.openProducts(key, field) : undefined} />,
+              ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined} />,
           purchase: <>
             {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}

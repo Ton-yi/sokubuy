@@ -298,6 +298,12 @@ body.field-document-lock {
 .live-field-mini-map { display:block; width:100%; max-width:65px; height:auto; }
 .live-field-page .field-backdrop { position:absolute; inset:0; padding-top:max(12px,env(safe-area-inset-top,0px)); }
 .live-field-page .field-sheet { max-height:100%; min-height:0; }
+.field-sheet-subpanel-host { position:absolute; inset:0; z-index:51; pointer-events:none; }
+.field-sheet-subpanel-layer {
+  position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+  pointer-events:auto; background:rgb(22 44 32 / 25%); overscroll-behavior:contain;
+}
+body > .field-sheet-subpanel-layer { position:fixed; z-index:51; }
 @media (max-width:360px) {
   .live-field-page { --live-field-content-inset:12px; }
   .live-field-page .field-main[data-panel="tasks"] { scroll-padding-top:calc(var(--live-field-safe-top) + 115px); }

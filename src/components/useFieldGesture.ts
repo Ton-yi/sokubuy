@@ -28,7 +28,7 @@ type Press = {
   hasHold: boolean;
   holdTimer?: ReturnType<typeof setTimeout>;
   samples?: TaskCardSwipeSample[];
-  observeOutside?: AbortController;
+  observer: AbortController;
 };
 type Tap = { at: number; pointerType: string; scope?: string; timer: ReturnType<typeof setTimeout> };
 
@@ -110,20 +110,11 @@ export function useFieldGesture(options: Options): Handlers {
     tap.current = null;
   }, []);
 
-  const cancelAdditionalTouch = useCallback((event: PointerEvent) => {
-    const active = press.current;
-    if (!active || active.id === event.pointerId || event.isPrimary || active.phase === 'held') return;
-    clearHold(active);
-    if (active.phase === 'swipe') latest.current.onOffset?.(0);
-    active.phase = 'cancelled';
-  }, []);
-
   const resetPress = useCallback((active: Press) => {
     press.current = null;
     clearHold(active);
-    active.observeOutside?.abort();
-    document.removeEventListener('pointerdown', cancelAdditionalTouch, true);
-  }, [cancelAdditionalTouch]);
+    active.observer.abort();
+  }, []);
 
   useEffect(() => () => {
     clearTap();
@@ -155,14 +146,7 @@ export function useFieldGesture(options: Options): Handlers {
       const { disabled, onDouble, onHold, onSwipe, retainNativeClick, scope } = latest.current;
       if (!retainNativeClick) event.stopPropagation();
       if (disabled || !event.isPrimary) return;
-      const previousPress = press.current;
-      if (previousPress) {
-        if (!retainNativeClick || previousPress.pointerType !== event.pointerType) return;
-        // A fresh primary press of the same type supersedes an observer whose
-        // native release was not delivered (for example outside the window).
-        resetPress(previousPress);
-        if (previousPress.phase === 'swipe') latest.current.onOffset?.(0);
-      }
+      if (press.current) return;
       suppressClickUntil.current = 0;
       const previous = tap.current;
       const secondTap = Boolean(previous && onDouble
@@ -172,6 +156,7 @@ export function useFieldGesture(options: Options): Handlers {
         id: event.pointerId, pointerType: event.pointerType,
         x: event.clientX, y: event.clientY, startedAt: event.timeStamp, secondTap, scope,
         phase: 'tap', hasHold: Boolean(onHold), samples: onSwipe ? [{ x: 0, at: event.timeStamp }] : undefined,
+        observer: new AbortController(),
       };
       press.current = active;
       const target = event.currentTarget;
@@ -184,22 +169,36 @@ export function useFieldGesture(options: Options): Handlers {
         suppressReleaseClick(target, active.id, active.pointerType, 'hold');
         onHold(target);
       }, holdDelay);
-      document.addEventListener('pointerdown', cancelAdditionalTouch, true);
+      const doc = target.ownerDocument;
+      const listenerOptions = { capture: true, signal: active.observer.signal };
+      const interrupt = () => {
+        resetPress(active);
+        if (active.phase === 'swipe') latest.current.onOffset?.(0);
+      };
+      doc.addEventListener('pointerdown', down => {
+        // WebKit can lose the release during system input. A new primary
+        // contact of the same type supersedes it, even with a reused ID.
+        if (down.isPrimary) {
+          if (down.button === 0 && down.pointerType === active.pointerType) interrupt();
+        } else if (down.pointerId !== active.id && active.phase !== 'held') {
+          clearHold(active);
+          if (active.phase === 'swipe') latest.current.onOffset?.(0);
+          active.phase = 'cancelled';
+        }
+      }, listenerOptions);
+      doc.defaultView?.addEventListener('blur', interrupt, { signal: active.observer.signal });
+      doc.addEventListener('visibilitychange', () => { if (doc.hidden) interrupt(); }, listenerOptions);
       if (!retainNativeClick) {
         capturePointer(target, event.pointerId);
       } else {
         // Native controls keep their pointer until a horizontal drag wins. A
         // release outside the observer must still end an unclaimed press.
-        const observer = new AbortController();
-        active.observeOutside = observer;
         const finishOutside = (up: PointerEvent) => {
           if (press.current !== active || up.pointerId !== active.id || up.composedPath().includes(target)) return;
-          resetPress(active);
-          if (active.phase === 'swipe') latest.current.onOffset?.(0);
+          interrupt();
         };
-        const options = { capture: true, signal: observer.signal };
-        target.ownerDocument.addEventListener('pointerup', finishOutside, options);
-        target.ownerDocument.addEventListener('pointercancel', finishOutside, options);
+        doc.addEventListener('pointerup', finishOutside, listenerOptions);
+        doc.addEventListener('pointercancel', finishOutside, listenerOptions);
       }
     },
     onPointerMove(event) {

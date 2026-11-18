@@ -109,22 +109,24 @@ export function FieldProductName({ product, scope }: { product: FieldBoothProduc
 }
 
 export function FieldBoothProducts({ rows, scope, onEdit, editableKeys }: Props & {
-  onEdit?: (key?: string, field?: 'quantity' | 'price') => void; editableKeys?: ReadonlySet<string>;
+  onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
 }) {
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   return <section className="booth-detail-products" aria-label="商品明细" data-editable={Boolean(onEdit) || undefined}
-    onClick={onEdit ? () => onEdit() : undefined}>
-    {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => { event.stopPropagation(); onEdit(); }}>编辑商品明细</button>}
+    onClick={onEdit ? event => onEdit(undefined, undefined, event.currentTarget.querySelector<HTMLButtonElement>('.booth-product-keyboard-edit') ?? undefined) : undefined}>
+    {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => {
+      event.stopPropagation(); onEdit(undefined, undefined, event.currentTarget);
+    }}>编辑商品明细</button>}
     <table><thead><tr><th scope="col">商品名</th><th scope="col">参考单价</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">需要数</th></tr></thead>
       <tbody>{products.map(product => {
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
         return <tr key={product.key} onClick={event => {
           event.stopPropagation();
-          if (editable) onEdit?.(product.key, 'quantity');
+          if (editable) onEdit?.(product.key, 'quantity', event.currentTarget.querySelector<HTMLButtonElement>('.booth-product-quantity button') ?? undefined);
         }}>
           <td><FieldProductName product={product} scope={scope} /></td>
           <td className="booth-product-price" onClick={editable ? event => {
-            event.stopPropagation(); onEdit?.(product.key, 'price');
+            event.stopPropagation(); onEdit?.(product.key, 'price', event.currentTarget.querySelector('button') ?? undefined);
           } : undefined}>{editable ? <button type="button" className="booth-product-value"
             aria-label={'编辑' + product.name + '的实际单价'}>{fieldMoney(product.unitPriceMinor)}</button> : fieldMoney(product.unitPriceMinor)}</td>
           <td className="booth-product-times" aria-hidden="true">×</td>
