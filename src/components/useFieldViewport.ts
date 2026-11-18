@@ -32,7 +32,10 @@ export function useFieldSheetEditorVisibility(panel: RefObject<HTMLElement | nul
         top = Math.max(top, sheet.firstElementChild?.getBoundingClientRect().bottom ?? top);
       }
       const bottom = Math.min(bounds.bottom, viewportTop + (viewport?.height ?? window.innerHeight));
-      const delta = fieldEditorScrollDelta(input.getBoundingClientRect(), top, bottom);
+      const field = input.getBoundingClientRect();
+      // A visible product cell should keep its row at exactly the same position on tap.
+      if (scroller !== sheet && field.top >= top && field.bottom <= bottom) return;
+      const delta = fieldEditorScrollDelta(field, top, bottom);
       if (delta) scroller.scrollBy({ top: delta, behavior: 'instant' });
     }
     function schedule() { frame ??= window.requestAnimationFrame(reveal); }

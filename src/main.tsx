@@ -2,6 +2,8 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { getSupabaseClient } from './lib/supabase.ts';
+import { discardOtherFieldMediaActors } from './lib/field-media-cache.ts';
+import { syncFieldImageByteActor } from './lib/field-image-bytes.ts';
 import { syncFieldPushActor } from './lib/field-notifications.ts';
 import './styles.css';
 
@@ -22,8 +24,11 @@ if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigat
   });
 }
 
-getSupabaseClient()?.auth.onAuthStateChange((event, session) => {
+const client = getSupabaseClient();
+client?.auth.onAuthStateChange((event, session) => {
   if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+    discardOtherFieldMediaActors(client, session?.user.id ?? null);
+    void syncFieldImageByteActor(client, session?.user.id ?? null);
     void syncFieldPushActor(session?.user.id ?? null).catch(() => {});
   }
 });

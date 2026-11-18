@@ -1,3 +1,4 @@
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
@@ -30,7 +31,7 @@ function demandEntries(images: readonly FieldDemandImage[], label: string): Fiel
 }
 
 function photoEntries(photos: readonly FieldPhoto[], label: string): ImageViewerEntry[] {
-  return photos.map(({ id, url }, index) => ({ id, url, label: label + ' ' + (index + 1) }));
+  return photos.map(({ id, url, resource }, index) => ({ id, url, resource, label: label + ' ' + (index + 1) }));
 }
 
 export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId }, rows, revision, showGallery = true, children }:
@@ -182,7 +183,7 @@ export function FieldBoothNotes({ rows, scope }: Props) {
       <button type="button" className="booth-detail-note-thumb" dir="ltr" key={entry.id}
         data-first={index === 0 || undefined} aria-label={'查看' + entry.label}
         onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
-        {entry.url ? <img src={entry.url} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={14} />}
+        {entry.url ? <FieldCachedImage resource={entry.resource} src={entry.url} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={14} />}
       </button>)}</div>}
     {selected.text && <p className="booth-detail-note-text" ref={body}>{selected.text}</p>}
     {selected.text && (overflows || expanded) && <button type="button" className="booth-detail-note-toggle" aria-expanded={expanded}
@@ -193,6 +194,58 @@ export function FieldBoothNotes({ rows, scope }: Props) {
   </section>;
 }
 
+function BoothImageCarousel({ entries, onOpen }: { entries: readonly ImageViewerEntry[]; onOpen: (opening: Opening) => void }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState(0);
+  const [size, setSize] = useState<{ id: string; ratio: number }>();
+  const referenceId = entries[0]?.id;
+  const style = size && size.id === referenceId ? { '--booth-image-ratio': size.ratio } as CSSProperties : undefined;
+  const count = entries.length;
+  useLayoutEffect(() => {
+    const track = strip.current;
+    if (!track) return;
+    // The trailing gutter puts the last slide at the same snap position as the others.
+    let travel = 0;
+    const updatePosition = () => {
+      const progress = travel > 0 ? Math.min(1, Math.max(0, track.scrollLeft / travel)) : 0;
+      const position = progress * (count - 1);
+      track.parentElement?.style.setProperty('--booth-image-position', String(position));
+      setCurrent(Math.round(position));
+    };
+    const measure = () => {
+      travel = track.scrollWidth - track.clientWidth;
+      updatePosition();
+    };
+    measure();
+    if (count < 2) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    track.addEventListener('scroll', updatePosition, { passive: true });
+    return () => {
+      observer.disconnect();
+      track.removeEventListener('scroll', updatePosition);
+    };
+  }, [count]);
+
+  return <div className="booth-detail-carousel" data-field-sheet-pull>
+    {count > 1 && <div className="booth-detail-image-progress" role="progressbar" aria-label="图片位置"
+      aria-valuemin={1} aria-valuemax={count} aria-valuenow={Math.min(current + 1, count)} aria-valuetext={`第 ${Math.min(current + 1, count)} 张，共 ${count} 张`}>
+      {entries.map((entry, index) => <span key={entry.id} data-current={current === index || undefined} style={{ '--slide-index': index } as CSSProperties} />)}
+    </div>}
+    <div className="booth-detail-image-strip" data-multiple={count > 1 || undefined} ref={strip} style={style} role="group" aria-label="品书图、摊位图和实拍图" data-field-sheet-pull>
+      {entries.map((entry, index) => <button type="button" key={entry.id} aria-label={'查看' + entry.label}
+        onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'start' }); }}
+        onClick={event => onOpen({ id: entry.id, trigger: event.currentTarget })}>
+        {entry.url ? <FieldCachedImage resource={entry.resource} src={entry.url} alt={entry.alt || entry.label} draggable={false} loading={index ? 'lazy' : 'eager'}
+          referrerPolicy="no-referrer" onLoad={index === 0 ? event => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth && naturalHeight) setSize({ id: entry.id, ratio: naturalWidth / naturalHeight });
+          } : undefined} /> : <span>{entry.label}</span>}
+      </button>)}
+    </div>
+  </div>;
+}
+
 export function FieldBoothImages({ rows, scope }: Props) {
   const media = useContext(BoothPhotos);
   const demand = useMemo(() => buildFieldImageGallery(rows), [rows]);
@@ -200,20 +253,8 @@ export function FieldBoothImages({ rows, scope }: Props) {
   const actual = media?.photos && (media.photos.dedicated.length ? media.photos.dedicated : media.photos.notes);
   const entries = [...signed.images, ...photoEntries(actual ?? [], '实拍图')];
   const [opening, setOpening] = useState<Opening>();
-  const [size, setSize] = useState<{ id: string; ratio: number }>();
-  const referenceId = entries[0]?.id;
-  const style = size && size.id === referenceId ? { '--booth-image-ratio': size.ratio } as CSSProperties : undefined;
   return entries.length || media?.error || media?.loading ? <section className="booth-detail-images" aria-label="图片">
-    {entries.length > 0 && <div className="booth-detail-image-strip" data-multiple={entries.length > 1 || undefined} style={style} role="group" aria-label="品书图、摊位图和实拍图" data-field-sheet-pull>
-      {entries.map((entry, index) => <button type="button" key={entry.id} aria-label={'查看' + entry.label}
-        onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
-        {entry.url ? <img src={entry.url} alt={entry.alt || entry.label} draggable={false} loading={index ? 'lazy' : 'eager'}
-          referrerPolicy="no-referrer" onLoad={index === 0 ? event => {
-            const { naturalWidth, naturalHeight } = event.currentTarget;
-            if (naturalWidth && naturalHeight) setSize({ id: entry.id, ratio: naturalWidth / naturalHeight });
-          } : undefined} /> : <span>{entry.label}</span>}
-      </button>)}
-    </div>}
+    {entries.length > 0 && <BoothImageCarousel entries={entries} onOpen={setOpening} />}
     {media?.loading && !entries.length && <p className="field-shared-empty" role="status">正在读取图片…</p>}
     {media?.error && <p className="field-error" role="status">{media.error} <button type="button" className="text-button" onClick={media.retry}>重试</button></p>}
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger}

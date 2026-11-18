@@ -6,7 +6,7 @@ import { useFieldChatImageOutbox, type ChatImageOutbox } from './useFieldChatIma
 import type { ChatImageJob } from '../lib/field-chat-image-outbox.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
-import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
+import { endsAuthorGroup, fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
   createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
   filterFieldChatBooths, findFieldChatBoothQuery, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
@@ -521,7 +521,7 @@ function ChatRoom({
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
   const boothChoices = filteredBooths.slice(0, boothLimit);
   const hasMoreBooths = filteredBooths.length > boothLimit;
-  const avatarAuthors = useMemo(() => visibleMessages.filter((message, index) => visibleMessages[index + 1]?.authorId !== message.authorId)
+  const avatarAuthors = useMemo(() => visibleMessages.filter((_, index) => endsAuthorGroup(visibleMessages, index))
     .map(message => message.authorId), [visibleMessages]);
   const avatarUrls = useFieldChatAvatarUrls(client, scope, avatarAuthors);
 
@@ -1155,7 +1155,7 @@ function ChatRoom({
       {!visibleMessages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
       {visibleMessages.map((message, index) => {
-        const showAvatar = visibleMessages[index + 1]?.authorId !== message.authorId;
+        const showAvatar = endsAuthorGroup(visibleMessages, index);
         const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothReference?.(message.taskId) : undefined;
         const marks = message.marks ?? (message.mark ? [message.mark] : []);
         const bodyPieces = splitFieldChatBoothText(message.body, boothLookup, { eventDay: boothRoomDay });

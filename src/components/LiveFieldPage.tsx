@@ -26,7 +26,7 @@ import { useFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import { useFieldRouteLibrary, type FieldRouteDraft, type FieldSavedRoute } from '../lib/field-route-library.ts';
 import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { clearFieldMediaCache } from '../lib/field-media-cache.ts';
+import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media-cache.ts';
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { fieldTodoCandidates, matchesBoothPurchaseFilter, matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
@@ -240,8 +240,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const purchaseEditor = useRef<BoothPurchaseEditorHandle>(null);
   useEffect(() => {
     const scope = { client, teamId, eventId, userId };
-    if (accessLost) clearFieldMediaCache(scope);
-    return () => clearFieldMediaCache(scope);
+    if (accessLost) void clearFieldMediaCache(scope);
+    return () => releaseFieldMediaCache(scope);
   }, [client, teamId, eventId, userId, accessLost]);
   const mainViewport = useRef<HTMLElement>(null);
   useFieldListPull(mainViewport, !sheet && !accessLost && (tab === 'tasks' || tab === 'differences') ? tab : undefined);
@@ -1984,17 +1984,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => {
-          const button = <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
-            trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
-            onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)}
+          const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
+          const selectTab = () => chooseTab(item);
+          const toggleDeferred = () => showDeferred(true);
+          const button = (onSelect = selectTab) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
+            trigger={trigger} onSelect={onSelect} onDeferred={toggleDeferred}
             onNextMap={item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
-          if (item !== 'tasks' || tab !== 'tasks') return button;
+          if (item !== 'tasks' || tab !== 'tasks') return button();
           return <FieldTodoFilter key={item} status={taskPurchaseFilter}
+            nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
             onStatus={value => { setFocusedTodoBooth(undefined); setPurchaseFilter(value); }}
             mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
-            } }}>{button}</FieldTodoFilter>;
+            } }}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldTodoFilter>;
         })}
       </nav>
       {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} />}
@@ -2141,7 +2144,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               group={detailGroup} states={states} storageKey={groupDraftKey(detailGroup)} statusTarget={statusTarget}
               canEdit={detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected))}
               busy={busy || batchBusy} intent={detailSheet.intent} restoredDraft={detailAttempt?.draft} restoredOperationId={detailAttempt?.id}
-              onSave={async (draft, id, versions) => {
+              onSave={async (draft, id, versions, closeEditor) => {
                 if (batchWriting.current || write.current) return false;
                 batchWriting.current = true;
                 setBatchBusy(true);
@@ -2152,6 +2155,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   if (mounted.current) setBatchBusy(false);
                 }
                 if (mounted.current) {
+                  closeEditor();
                   if (routeOwnsSheet && routeVisit?.mode === 'live') showRouteStop({ ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1) });
                   else closeSheet();
                   setNotice({ body: '已记录摊位购买情况', signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });

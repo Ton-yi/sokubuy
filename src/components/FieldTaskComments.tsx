@@ -12,6 +12,7 @@ import { addCommentImage, commentImageScope, fieldCommentImageSent, retrieveComm
   type CommentImageJob, type FieldCommentImageSent } from '../lib/field-comment-image-outbox.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import { operationId } from '../lib/id.ts';
+import { endsAuthorGroup } from '../lib/field-chat-scroll.ts';
 import FieldMessageBubble from './FieldMessageBubble.tsx';
 import FieldChatAvatar from './FieldChatAvatar.tsx';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
@@ -553,12 +554,13 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
       {comments.map((comment, index) => {
         const own = comment.authorId === userId;
         const continuation = index > 0 && comments[index - 1].authorId === comment.authorId;
+        const showAvatar = endsAuthorGroup(comments, index);
         const isEditing = editing?.id === comment.id;
         return <article key={comment.id} tabIndex={-1} id={`field-comment-${headingId}-${comment.id}`}
           className={`field-chat-message field-task-comment${own ? ' own' : ''}`}
           data-chat-highlighted={focusCommentId === comment.id || undefined}
           data-comment-editing={isEditing || undefined} data-continuation={continuation || undefined}>
-          {continuation ? <span className="field-chat-avatar-space" aria-hidden="true" /> : <FieldChatAvatar authorName={comment.authorName} />}
+          {showAvatar ? <FieldChatAvatar authorName={comment.authorName} /> : <span className="field-chat-avatar-space" aria-hidden="true" />}
           <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={clock.format(new Date(comment.createdAt))}
             metadata={<>
               {comment.editedAt && <small title={`编辑于 ${clock.format(new Date(comment.editedAt))}（日本时间）`}>已编辑</small>}

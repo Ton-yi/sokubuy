@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
+import { fieldImageBytes, fieldPrivateImageAge, type FieldImageScope } from './field-image-bytes.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
 import type { FieldPhoto } from './field-photos.ts';
 
 type Entry<T> = { expires: number; value?: T; pending?: Promise<T | undefined> };
@@ -19,6 +21,8 @@ export class FieldMediaCache<T> {
     const entry = this.entries.get(key);
     return entry && entry.expires > Date.now() ? entry.value : undefined;
   }
+
+  clear() { this.entries.clear(); }
 
   forget(keys: readonly string[]) {
     for (const key of keys) this.entries.delete(key);
@@ -74,6 +78,73 @@ export function fieldMediaCache(scope: Scope) {
   return cache;
 }
 
+export function releaseFieldMediaCache(scope: Scope) {
+  const group = scopes.get(scope.client);
+  const cache = group?.get(scopeKey(scope));
+  cache?.urls.clear();
+  cache?.albums.clear();
+  group?.delete(scopeKey(scope));
+}
+
 export function clearFieldMediaCache(scope: Scope) {
-  scopes.get(scope.client)?.delete(scopeKey(scope));
+  releaseFieldMediaCache(scope);
+  return fieldImageBytes(scope.client).clear(scope);
+}
+
+export const fieldMediaPathKey = (bucket: string, path: string) => JSON.stringify([bucket, path]);
+
+export async function signFieldMediaPaths(scope: FieldImageScope, bucket: string, paths: string[], signal?: AbortSignal) {
+  const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
+  const urls = await fieldMediaCache(scope).urls.read(paths.map(path => fieldMediaPathKey(bucket, path)), async (keys, active) => {
+    const missing = keys.map(key => (JSON.parse(key) as [string, string])[1]);
+    const { data, error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer).createSignedUrls(missing, 120);
+    await mapRequestBearer(scope.client, scope.userId, active);
+    if (error) throw new Error('暂时无法读取图片。');
+    return new Map((data ?? []).flatMap(item => item.path && item.signedUrl && !item.error
+      ? [[fieldMediaPathKey(bucket, item.path), item.signedUrl]] : []));
+  });
+  await mapRequestBearer(scope.client, scope.userId, signal);
+  return new Map(paths.flatMap(path => {
+    const url = urls.get(fieldMediaPathKey(bucket, path));
+    return url ? [[path, url] as const] : [];
+  }));
+}
+
+export function discardOtherFieldMediaActors(client: SupabaseClient, userId: string | null) {
+  const entries = scopes.get(client);
+  if (!entries) return;
+  for (const [key, cache] of entries) {
+    if (userId !== null && JSON.parse(key)[0] === userId) continue;
+    cache.albums.clear();
+    cache.urls.clear();
+    entries.delete(key);
+  }
+}
+
+class RecheckAttachmentAccess extends Error {}
+
+export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: string, path: string,
+  download: (signal: AbortSignal) => Promise<Blob>, verify: (bytes: Blob) => Promise<boolean>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const cache = fieldImageBytes(scope.client);
+  const key = fieldMediaPathKey(bucket, path);
+  try {
+    const bytes = await cache.read(scope, key, fieldPrivateImageAge,
+      async active => ({ blob: await download(active) }), async (active, bytes, fromDisk) => {
+        if (fromDisk && !await verify(bytes)) throw new RecheckAttachmentAccess();
+        try {
+          if ((await signFieldMediaPaths(scope, bucket, [path], active)).has(path)) return;
+        } catch { active.throwIfAborted(); }
+        throw new RecheckAttachmentAccess();
+      });
+    signal?.throwIfAborted();
+    return bytes;
+  } catch (cause) {
+    signal?.throwIfAborted();
+    if (!(cause instanceof RecheckAttachmentAccess)) throw cause;
+    await cache.clear(scope, key);
+    signal?.throwIfAborted();
+    // A damaged body or unavailable signature requires a fresh authenticated download.
+    return withFieldRequestDeadline(signal ?? new AbortController().signal, download);
+  }
 }

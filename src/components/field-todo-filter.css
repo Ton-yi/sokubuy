@@ -31,6 +31,18 @@
   cursor:pointer;
   touch-action:none;
 }
+/* A real select lets touch browsers open their system picker from the whole tab. */
+@media (pointer:coarse) {
+  .live-field-task-nav__filter[data-full-tap] {
+    inset:-4px 0 0;
+    width:auto;
+    height:auto;
+    translate:none;
+    align-items:start;
+    padding-top:3px;
+    box-sizing:border-box;
+  }
+}
 .live-field-task-nav__picker {
   position:fixed;
   inset:auto 0 calc(var(--live-field-nav-height,70px) + 8px);

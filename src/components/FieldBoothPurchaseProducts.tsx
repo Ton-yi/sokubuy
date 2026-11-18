@@ -23,11 +23,11 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
           <td>{scope ? <FieldProductName product={product} scope={scope} /> : product.name}</td>
           <td><input data-product-field="price" inputMode="numeric" type="text" aria-label={product.name + '实际单价'} value={unitPrice}
             title={'参考单价 ' + fieldMoney(reference)} data-reference={unitPrice === String(reference) || undefined}
-            autoComplete="off" placeholder="待补价" disabled={disabled} onFocus={event => event.target.select()}
+            autoComplete="off" placeholder="待补价" disabled={disabled}
             onChange={event => onChange(product.key, 'price', event.target.value)} /></td>
           <td><input data-product-field="quantity" inputMode="numeric" type="text" aria-label={product.name + '实购数量'}
             value={productQuantityInput(input, product)} autoComplete="off" placeholder="0" disabled={disabled}
-            onFocus={event => event.target.select()} onChange={event => onChange(product.key, 'quantity', event.target.value)} />
+            onChange={event => onChange(product.key, 'quantity', event.target.value)} />
             <small>／{product.quantity}{product.unitLabel}</small></td>
           <td>{fieldMoney(productLineTotal(input, product))}</td>
         </tr>;

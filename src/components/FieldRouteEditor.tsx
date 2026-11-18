@@ -1,3 +1,4 @@
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
@@ -76,7 +77,7 @@ function RouteThumbnail({ group, kind, scope, onToggle }: {
   }, [visible]);
   return <button ref={target} type="button" className="live-field-task__thumbnail"
     aria-label={`${imageLabels[kind]} · 切换到${imageLabels[oppositeImage(kind)]}`} onClick={onToggle}>
-    {image?.url && image.url !== failed ? <img src={image.url} alt={image.alt} loading="lazy" decoding="async"
+    {image?.url && image.url !== failed ? <FieldCachedImage resource={image.resource} src={image.url} alt={image.alt} loading="lazy" decoding="async"
       draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(image.url)} /> : <ImageIcon size={23} aria-hidden="true" />}
     <span>{imageLabels[kind]}</span>
   </button>;

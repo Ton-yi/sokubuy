@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fieldChatAtEnd, mergeFieldChatMessages } from '../src/lib/field-chat-scroll.ts';
+import { endsAuthorGroup, fieldChatAtEnd, mergeFieldChatMessages } from '../src/lib/field-chat-scroll.ts';
 import type { FieldChatMessage } from '../src/lib/field-chat.ts';
 
 const message = (id: string, sequence: string): FieldChatMessage => ({
@@ -30,4 +30,10 @@ test('reading even slightly above the newest chat message disables following the
   assert.equal(fieldChatAtEnd({ scrollHeight: 1000, clientHeight: 300, scrollTop: 699.5 }), true);
   assert.equal(fieldChatAtEnd({ scrollHeight: 1000, clientHeight: 300, scrollTop: 704 }), true);
   assert.equal(fieldChatAtEnd({ scrollHeight: 200, clientHeight: 300, scrollTop: 0 }), true);
+});
+
+test('chat and comment avatars mark the last message of every adjacent author group', () => {
+  const entries = ['A', 'A', 'A', 'B', 'A', 'A'].map(authorId => ({ authorId }));
+  assert.deepEqual(entries.map((_, i) => endsAuthorGroup(entries, i)), [false, false, true, true, false, true]);
+  assert.equal(endsAuthorGroup([...entries, { authorId: 'A' }], entries.length - 1), false);
 });

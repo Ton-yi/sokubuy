@@ -1,3 +1,4 @@
+import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import { fieldBoothProductGroups } from './field-booth-todos.ts';
@@ -184,14 +185,12 @@ export async function loadBoothPurchaseNotePhotos(client: SupabaseClient, scope:
   const paths = await request(client, scope, 'list_field_booth_purchase_images', { p_task_ids: taskIds }, signal);
   if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string')) throw new Error('暂时无法读取备注图片。');
   if (!paths.length) return [];
-  const bearer = await mapRequestBearer(client, scope.userId, signal);
-  const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
-  const { data, error } = await storage.createSignedUrls(paths, 120);
-  await mapRequestBearer(client, scope.userId, signal);
-  if (error || !data || data.length !== paths.length) throw new Error('暂时无法打开备注图片。');
-  return data.map(item => {
-    if (item.error || !item.path || !item.signedUrl) throw new Error('暂时无法打开备注图片。');
-    return { id: item.path, url: item.signedUrl };
+  const owner = { client, ...scope };
+  const urls = await signFieldMediaPaths(owner, bucket, paths, signal);
+  return paths.map(path => {
+    const url = urls.get(path);
+    if (!url) throw new Error('暂时无法打开备注图片。');
+    return { id: path, url, resource: { scope: owner, bucket, path } };
   });
 }
 

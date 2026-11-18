@@ -60,7 +60,7 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId, la
     {!resolved && !error && <p role="status">正在读取{label}…</p>}
     {resolved?.length === 0 && <p className="field-shared-empty">暂时无法打开这组{label}。</p>}
     {thumbnails.length > 0 && <div className="live-field-gallery" role="group" aria-label={label}>{thumbnails.map(({ entry, url }) => <FieldGalleryThumbnail
-      key={entry.id} url={url} label={entry.image.alt || entry.label} onClick={event => {
+      key={entry.id} url={url} resource={{ scope, bucket: 'stallrun-demand-images', path: entry.image.path }} label={entry.image.alt || entry.label} onClick={event => {
         setOpening({ source, id: entry.id, trigger: event.currentTarget });
       }} />)}</div>}
     {opening?.source === source && <FieldImageViewer scope={scope} entries={entries}

@@ -1,3 +1,4 @@
+import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import { prepareUploadImage } from './upload-image.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseFieldMarkTarget, type FieldMarkTarget } from './field-marks.ts';
@@ -285,13 +286,17 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
 export async function downloadFieldChatImage(client: SupabaseClient, scope: FieldChatScope, path: string, signal?: AbortSignal) {
   const { hash, extension } = imageParts(path, scope);
   const bearer = await getBearer(client, scope, signal);
-  const { data, error } = await client.storage.from(bucket).setHeader('Authorization', bearer).download(path, {}, { signal, cache: 'no-store' });
-  const contentType = Object.entries(imageExt).find(([, value]) => value === extension)?.[0];
-  if (error || !data || data.size > maxImageBytes || !data.size || await hashImage(data) !== hash) {
-    throw new FieldChatError('聊天图片暂时无法读取。');
-  }
+  const blob = await readFieldAttachmentBytes({ client, ...scope }, bucket, path, async active => {
+    const { data, error } = await client.storage.from(bucket).setHeader('Authorization', bearer).download(path, {}, { signal: active, cache: 'no-store' });
+    const contentType = Object.entries(imageExt).find(([, value]) => value === extension)?.[0];
+    if (error || !data || data.size > maxImageBytes || !data.size || await hashImage(data) !== hash) {
+      throw new FieldChatError('聊天图片暂时无法读取。');
+    }
+    await getBearer(client, scope, active);
+    return data.slice(0, data.size, contentType);
+  }, async bytes => bytes.size > 0 && bytes.size <= maxImageBytes && await hashImage(bytes) === hash, signal);
   await getBearer(client, scope, signal);
-  return data.slice(0, data.size, contentType);
+  return blob;
 }
 
 async function chatRoomRpc(

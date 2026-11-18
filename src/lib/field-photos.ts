@@ -1,9 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { prepareUploadImage } from './upload-image.ts';
+import { signFieldMediaPaths } from './field-media-cache.ts';
+import type { FieldImageResource } from './field-image-bytes.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 type PhotoScope = { teamId: string; eventId: string; taskId: string; userId: string };
-export type FieldPhoto = { id: string; url: string };
+export type FieldPhoto = { id: string; url: string; resource?: FieldImageResource };
 const bucket = 'stallrun-field-photos';
 const folder = (scope: PhotoScope) => [scope.teamId, scope.eventId, scope.taskId].join('/');
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
@@ -28,8 +30,8 @@ export async function loadFieldPhotos(client: SupabaseClient, scope: PhotoScope,
   const { data, error } = await storage.list(folder(scope), { limit: 100, sortBy: { column: 'created_at', order: 'desc' } });
   if (error) throw new Error('暂时无法读取实拍图。');
   if (!data?.length) return [];
-  const { data: urls, error: urlError } = await storage.createSignedUrls(data.filter(row => row.id).map(row => folder(scope) + '/' + row.name), 120);
-  await mapRequestBearer(client, scope.userId, signal);
-  if (urlError) throw new Error('暂时无法打开实拍图。');
-  return (urls ?? []).flatMap(row => !row.error && row.signedUrl && row.path ? [{ id: row.path, url: row.signedUrl }] : []);
+  const owner = { client, ...scope };
+  const paths = data.filter(row => row.id).map(row => folder(scope) + '/' + row.name);
+  const urls = await signFieldMediaPaths(owner, bucket, paths, signal);
+  return [...urls].map(([path, url]) => ({ id: path, url, resource: { scope: owner, bucket, path } }));
 }

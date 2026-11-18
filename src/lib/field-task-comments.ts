@@ -1,3 +1,4 @@
+import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { checkFieldChatImage, type FieldChatHall, type FieldChatMember } from './field-chat.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -201,11 +202,15 @@ export async function downloadFieldTaskCommentImage(client: SupabaseClient, scop
   path: string, signal?: AbortSignal) {
   const { hash, contentType } = imageParts(path, scope);
   const bearer = await commentBearer(client, scope, signal);
-  const { data, error } = await client.storage.from(bucket).setHeader('Authorization', bearer)
-    .download(path, {}, { signal, cache: 'no-store' });
-  if (error || !data || !data.size || data.size > maxImageBytes || await hashImage(data) !== hash) {
-    throw new FieldTaskCommentError('评论图片暂时无法读取。');
-  }
+  const blob = await readFieldAttachmentBytes({ client, ...scope }, bucket, path, async active => {
+    const { data, error } = await client.storage.from(bucket).setHeader('Authorization', bearer)
+      .download(path, {}, { signal: active, cache: 'no-store' });
+    if (error || !data || !data.size || data.size > maxImageBytes || await hashImage(data) !== hash) {
+      throw new FieldTaskCommentError('评论图片暂时无法读取。');
+    }
+    await commentBearer(client, scope, active);
+    return data.slice(0, data.size, contentType);
+  }, async bytes => bytes.size > 0 && bytes.size <= maxImageBytes && await hashImage(bytes) === hash, signal);
   await commentBearer(client, scope, signal);
-  return data.slice(0, data.size, contentType);
+  return blob;
 }

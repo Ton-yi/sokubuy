@@ -32,7 +32,7 @@ type Props = {
   intent?: PurchaseIntent;
   restoredDraft?: BoothPurchaseDraft;
   restoredOperationId?: string;
-  onSave: (draft: BoothPurchaseDraft, id: string, versions: Readonly<Record<string, string>>) => Promise<boolean>;
+  onSave: (draft: BoothPurchaseDraft, id: string, versions: Readonly<Record<string, string>>, closeEditor: () => void) => Promise<boolean>;
 };
 const labels = { unavailable: '无货', partial: '少货', purchased: '买全' } as const;
 const symbols = { unavailable: '无', partial: '少', purchased: '全' } as const;
@@ -52,7 +52,7 @@ function DraftPhotos({ images, remove }: { images: BoothPurchaseDraft['images'];
     {entries.map(item => <div key={item.id} className="booth-purchase-photo">
       <button type="button" aria-label={'查看' + item.label} className="booth-purchase-preview"
         onClick={event => setOpening({ id: item.id, trigger: event.currentTarget })}><img src={item.url} draggable={false} alt={item.alt ?? ''} /></button>
-      {remove && <button type="button" aria-label={'移除' + item.label} className="booth-purchase-remove" onClick={() => remove(item.id)}><X size={13} /></button>}
+      {remove && <button type="button" aria-label={'移除' + item.label} className="booth-purchase-remove" onClick={() => remove(item.id)}><X size={11} /></button>}
     </div>)}
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger} onClose={() => setOpening(undefined)} />}
   </div>;
@@ -132,7 +132,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
   function setFields(fields: Partial<BoothPurchaseInput>) { update({ ...(current.current?.input ?? input), ...fields }); }
 
   function startEditing(next: InputView, productKey?: string, field: PurchaseProductField = 'quantity') {
-    if (waiting || view || (!canEdit && next !== 'note')) return;
+    if (waiting || dialog.current?.open || (!canEdit && next !== 'note')) return;
     const value = current.current?.input ?? input;
     const outcome = next === 'note' ? 'unavailable' : next === 'amount' ? 'partial' : undefined;
     if (canEdit && outcome && value.outcome !== outcome) {
@@ -142,17 +142,20 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
       setFields({ outcome, counts });
     }
     flushSync(() => setView(next));
-    if (next === 'note') note.current?.focus({ preventScroll: true });
-    else if (next === 'amount') {
-      amount.current?.focus({ preventScroll: true });
-      amount.current?.select();
-    } else {
-      const row = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-product-key]') ?? [])
-        .find(row => row.dataset.productKey === productKey);
-      const target = row?.querySelector<HTMLInputElement>('[data-product-field="' + field + '"]');
-      // Keep focus in the original click handler so a touch opens the numeric keyboard.
-      (target ?? dialog.current)?.focus({ preventScroll: true });
-      target?.select();
+    const panel = dialog.current;
+    if (!panel?.isConnected) return;
+    let target: HTMLElement | null = next === 'note' ? note.current : amount.current;
+    if (next === 'products') {
+      const row = Array.from(panel.querySelectorAll<HTMLElement>('[data-product-key]')).find(row => row.dataset.productKey === productKey);
+      target = row?.querySelector<HTMLInputElement>('[data-product-field="' + field + '"]') ?? panel.querySelector<HTMLButtonElement>('.booth-purchase-close');
+    }
+    // Let the native dialog focus the requested field once, within the opening tap.
+    if (target) target.autofocus = true;
+    panel.showModal();
+    if (target) {
+      target.autofocus = false;
+      if (document.activeElement !== target) target.focus({ preventScroll: true });
+      if (target instanceof HTMLInputElement) target.setSelectionRange(0, target.value.length);
     }
   }
 
@@ -169,7 +172,6 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     if (!view) return;
     const panel = dialog.current;
     if (!panel) return;
-    panel.showModal();
     return () => { if (panel.open) panel.close(); };
   }, [Boolean(view)]);
 
@@ -190,11 +192,10 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
   }, [ready, canEdit]);
 
   function closeEditor() {
-    if (!view) return;
     swipe.current = undefined;
     outside.current = false;
-    dialog.current?.close();
-    setView(undefined);
+    if (dialog.current?.open) dialog.current.close();
+    if (mounted.current) setView(undefined);
   }
 
   function beginSwipe(target: EventTarget, x: number, y: number) {
@@ -236,13 +237,17 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     setSaving(true);
     try {
       await writes.current;
-      if (!await onSave(payload, attempt.id, value.versions)) { setError('保存未完成，请重试。'); return; }
+      const recorded = await onSave(payload, attempt.id, value.versions, closeEditor);
+      if (!recorded) {
+        if (mounted.current) setError('保存未完成，请重试。');
+        return;
+      }
+      if (dialog.current?.open) closeEditor();
       await clearBoothPurchaseDraft(storageKey, attempt.id).catch(() => undefined);
       if (mounted.current && current.current?.id === attempt.id) {
         current.current = undefined;
         storedId.current = undefined;
         setDraft(undefined);
-        closeEditor();
       }
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : '购买记录暂时无法保存，请重试。');
@@ -303,7 +308,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     </div>}
     {!hideSummary && !view && <>{photos}{feedback}</>}
     {view && <dialog ref={dialog} className="booth-purchase-dialog" data-view={view}
-      tabIndex={-1} aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
+      aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
       onPointerDown={event => {
         outside.current = event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY);
         if (event.pointerType !== 'touch' && event.button === 0 && !outside.current) beginSwipe(event.target, event.clientX, event.clientY);
@@ -327,13 +332,21 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
         if (!event.touches.length && event.changedTouches.length === 1 &&
           endSwipe(event.changedTouches[0].clientX, event.changedTouches[0].clientY)) event.preventDefault();
       }}
-      onCancel={event => { event.preventDefault(); closeEditor(); }}
-      onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); closeEditor(); } }}>
+      onClose={event => {
+        if (event.target === event.currentTarget && event.currentTarget === dialog.current && !event.currentTarget.open) closeEditor();
+      }}
+      onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeEditor(); } }}
+      onKeyDown={event => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        event.stopPropagation();
+        if (event.key === 'Escape') { event.preventDefault(); closeEditor(); }
+      }}>
       <header><strong>{view === 'note' ? '购买备注' : '商品购买情况'}</strong>
-        {view !== 'note' && <button type="button" className="booth-purchase-note-link" onClick={() => {
-          flushSync(() => setView('note'));
-          note.current?.focus({ preventScroll: true });
-        }}>购买备注</button>}
+        {canEdit && <button type="button" className="booth-purchase-note-link" onClick={() => {
+          const showNote = view !== 'note';
+          flushSync(() => setView(showNote ? 'note' : 'amount'));
+          (showNote ? note.current : amount.current)?.focus({ preventScroll: true });
+        }}>{view === 'note' ? '商品购买情况' : '购买备注'}</button>}
         <button type="button" onClick={closeEditor} aria-label="收起购买编辑" className="booth-purchase-close"><X size={21} /></button>
       </header>
       {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label="购买备注内容" maxLength={2000}
@@ -348,10 +361,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
         {statusButton}
         <label className="booth-purchase-money"><span aria-hidden="true">¥</span><input ref={amount} aria-label="实际使用金额" title="整摊实付"
           inputMode="numeric" autoComplete="off" enterKeyHint="done" value={amountValue} placeholder="输入金额" disabled={locked}
-          onFocus={event => {
-            event.target.select();
-            if (view === 'note') setView('amount');
-          }} onChange={event => setFields({ amount: event.target.value, amountSource: 'manual' })} /></label>
+          onChange={event => setFields({ amount: event.target.value, amountSource: 'manual' })} /></label>
         {confirmButton}
       </div>
       <input type="file" accept="image/*" multiple hidden ref={gallery} onChange={addPhotos} />

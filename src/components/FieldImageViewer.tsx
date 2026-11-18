@@ -1,3 +1,5 @@
+import type { FieldImageResource } from '../lib/field-image-bytes.ts';
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, RotateCw, X } from 'lucide-react';
@@ -7,7 +9,7 @@ import { useFieldImageOrientation } from './useFieldImageOrientation.ts';
 import { useFieldImageViewerGesture } from './useFieldImageViewerGesture.ts';
 import './field-image-viewer.css';
 
-export type ImageViewerEntry = { id: string; label: string; alt?: string; url?: string; failed?: boolean };
+export type ImageViewerEntry = { id: string; label: string; alt?: string; url?: string; failed?: boolean; resource?: FieldImageResource };
 type ViewerSlide = ImageViewerEntry & { kind?: FieldImageGalleryKind; loading?: boolean };
 type ImageLoader = (id: string, signal: AbortSignal) => Promise<Blob>;
 
@@ -172,7 +174,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
     }}>
     <div className="field-image-viewer__frame" style={frameStyle} data-orientation-turn={turn || undefined}>
       <div ref={surfaceRef} className="field-image-viewer__surface" {...surfaceHandlers}>
-        {selected && url && !selectedFailed && <img key={selectedKey} style={imageStyle} src={url} alt={selected.alt || selected.label}
+        {selected && url && !selectedFailed && <FieldCachedImage key={selectedKey} resource={selected.resource} style={imageStyle} src={url} alt={selected.alt || selected.label}
           draggable={false} referrerPolicy="no-referrer" onError={() => recordImageError(selectedKey)} onLoad={event => {
             const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
             if (width && height) setDimensions({ key: selectedKey, width, height });

@@ -1,5 +1,10 @@
 import type { FieldChatMessage } from './field-chat.ts';
 
+export function endsAuthorGroup(messages: readonly { authorId: string }[], index: number) {
+  const message = messages[index];
+  return !!message && messages[index + 1]?.authorId !== message.authorId;
+}
+
 /** Refreshing mention metadata must not retrigger scroll-to-end for identical rows. */
 export function mergeFieldChatMessages(current: FieldChatMessage[], next: readonly FieldChatMessage[]): FieldChatMessage[] {
   const rows = new Map(current.map(item => [item.id, item]));

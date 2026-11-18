@@ -1,3 +1,4 @@
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Trash2 } from 'lucide-react';
 import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
@@ -7,7 +8,7 @@ import { taskProductImages } from '../lib/field-task-images.ts';
 import { demandImagePath, uploadDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
-import FieldImageViewer from './FieldImageViewer.tsx';
+import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import './field-task-location.css';
 
 type Props = {
@@ -59,7 +60,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
   useEffect(() => () => { lifetime.current?.abort(); for (const url of urls.current) URL.revokeObjectURL(url); }, []);
   const stale = Object.keys(initial.versions).length !== Object.keys(boothVersions).length ||
     Object.entries(initial.versions).some(([id, version]) => !version || boothVersions[id] !== version);
-  const entries = [...signed.images.filter(image => !removed.has(image.id)),
+  const entries: ImageViewerEntry[] = [...signed.images.filter(image => !removed.has(image.id)),
     ...added.map(item => ({ id: item.id, url: item.url, label: item.file.name }))];
   const changes = useMemo(() => {
     const result: Record<string, string[]> = {};
@@ -141,7 +142,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
       {entries.length ? <ul className="booth-product-image-list">{entries.map(entry => <li key={entry.id}>
         <button type="button" className="booth-product-image-preview" aria-label={'查看' + entry.label}
           onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
-          {entry.url && <img src={entry.url} loading="lazy" referrerPolicy="no-referrer" alt="" />}<span>{entry.label}</span>
+          {entry.url && <FieldCachedImage resource={entry.resource} src={entry.url} loading="lazy" referrerPolicy="no-referrer" alt="" />}<span>{entry.label}</span>
         </button>
         <button type="button" className="field-icon-button" disabled={disabled || busy || stale}
           aria-label={'移除' + entry.label} onClick={() => remove(entry.id)}><Trash2 size={16} /></button>
