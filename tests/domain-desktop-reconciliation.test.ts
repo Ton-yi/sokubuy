@@ -90,3 +90,15 @@ test('an exact historical version never uses current draft lines or the latest f
   assert.equal(result.dayReports.get(closedDay)?.version?.id, 'first');
   assert.equal(result.dayReports.has(openDay), false);
 });
+
+test('a pending product total is counted once for the booth, without assigning spend to either customer', () => {
+  const boothPricing = { receiptId: 'r', productKey: 'p', pendingRequestCount: 2, amountSource: 'manual' as const,
+    referenceUnitPriceMinor: 300, actualUnitPriceMinor: 250, productQuantity: 1,
+    productAmountMinor: 277, receiptAmountMinor: 277, pendingAllocation: true };
+  const first = { ...unrecorded, plannedMinor: '300', boothPricing };
+  const second = { ...first, taskId: 'other', requestId: 'other' };
+  assert.equal(desktopLedgerStatus(first), '待分配');
+  const paired = desktopLedgerMetrics([first, second], () => undefined);
+  assert.deepEqual([paired.actual, paired.delta, paired.actualUnknown, paired.pending], [277n, -323n, 0, 2]);
+  assert.equal(desktopLedgerMetrics([first], () => undefined).actual, null);
+});

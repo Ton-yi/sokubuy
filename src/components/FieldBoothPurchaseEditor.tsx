@@ -1,12 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Image as ImageIcon, X } from 'lucide-react';
-import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothProductGroup, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
+import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { boothRecordingRows, validateBoothPurchasePhoto, type BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
-import { clearBoothPurchaseDraft, fromBoothSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, editBoothProduct, fromBoothSubmission, initialBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
-import { fieldInteger, fieldMoney, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
+import { fieldMoney } from '../lib/field-money.ts';
+import type { PurchaseIntent } from './FieldPurchaseEditor.tsx';
+import FieldBoothPurchaseProducts from './FieldBoothPurchaseProducts.tsx';
 import { FieldRecordedPurchasePhotos } from './FieldBoothDetailSections.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import './field-booth-purchase-editor.css';
@@ -14,8 +17,11 @@ import './field-booth-purchase-editor.css';
 export { boothRecordingRows };
 
 type Outcome = BoothPurchaseDraft['outcome'];
-type InputView = 'note' | 'amount';
+type InputView = 'note' | 'amount' | 'products';
+export type BoothPurchaseEditorHandle = { openProducts: (key?: string) => void };
 type Props = {
+  ref?: Ref<BoothPurchaseEditorHandle>;
+  scope?: FieldTaskLocationScope;
   group: FieldBoothTodo;
   states: ReadonlyMap<string, FieldTaskState>;
   storageKey: string;
@@ -30,24 +36,6 @@ type Props = {
 const labels = { unavailable: '无货', partial: '少货', purchased: '买全' } as const;
 const symbols = { unavailable: '无', partial: '少', purchased: '全' } as const;
 const nextOutcome: Record<Outcome, Outcome> = { unavailable: 'partial', partial: 'purchased', purchased: 'unavailable' };
-
-function makeSubmission(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[]): BoothPurchaseDraft {
-  const quantities = products.map(product => {
-    const raw = input.counts[product.key]?.trim() ?? '';
-    const quantity = input.outcome === 'unavailable' ? 0 : input.outcome === 'purchased' ? product.quantity
-      : raw ? fieldInteger(raw, product.quantity) : 0;
-    if (quantity === null) throw new Error(product.name + '的实购数量须在 0 至 ' + product.quantity + ' 之间。');
-    return { key: product.key, quantity };
-  });
-  if (input.outcome === 'partial') {
-    if (!quantities.some(item => item.quantity > 0)) throw new Error('请填写至少一种商品的实购数量，全部没买到可选「无」。');
-    if (!quantities.some((item, i) => item.quantity < products[i].quantity)) throw new Error('实购数已达到需求数，可选「全」或调整数量。');
-  }
-  const entered = input.amount.trim();
-  const amountMinor = input.outcome === 'unavailable' ? 0 : entered ? fieldInteger(entered) : null;
-  if (entered && amountMinor === null) throw new Error('实际使用金额请填写非负整数日元。');
-  return { outcome: input.outcome, products: quantities, amountMinor, note: input.note.trim(), images: input.images };
-}
 
 function DraftPhotos({ images, remove }: { images: BoothPurchaseDraft['images']; remove?: (id: string) => void }) {
   const [entries, setEntries] = useState<ImageViewerEntry[]>([]);
@@ -73,13 +61,13 @@ export default function FieldBoothPurchaseEditor(props: Props) {
   return <PurchaseEntry key={props.storageKey} {...props} />;
 }
 
-function PurchaseEntry({ group, states, storageKey, statusTarget, canEdit, busy = false, intent, restoredDraft, restoredOperationId, onSave }: Props) {
+function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, canEdit, busy = false, intent, restoredDraft, restoredOperationId, onSave }: Props) {
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
   const initial = useMemo(() => restoredDraft ? fromBoothSubmission(restoredDraft, versions, restoredOperationId)
     : initialBoothPurchaseInput(rows, products, states, versions), [restoredDraft, restoredOperationId, rows, products, states, versions]);
-  const [draft, setDraft] = useState<{ id: string; input: BoothPurchaseInput }>();
+  const [draft, setDraft] = useState<{ id: string; input: BoothPurchaseInput; legacyRetry?: boolean }>();
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState('');
   const [error, setError] = useState('');
@@ -98,7 +86,8 @@ function PurchaseEntry({ group, states, storageKey, statusTarget, canEdit, busy 
   const storedId = useRef<string>(undefined);
   const writes = useRef(Promise.resolve());
   const sending = useRef(false);
-  const closing = useRef(false);
+  const outside = useRef(false);
+  const swipe = useRef<{ x: number; y: number; target: Element } | undefined>(undefined);
   const mounted = useRef(false);
   const initialFocus = useRef(intent);
   const waiting = busy || saving || !ready;
@@ -122,13 +111,13 @@ function PurchaseEntry({ group, states, storageKey, statusTarget, canEdit, busy 
   }, [storageKey, restoredOperationId, restoring]);
 
   function update(input: BoothPurchaseInput) {
-    const next = { id: operationId(), input };
+    const next = { id: operationId(), input: { ...input, amountSource: boothAmountSource(input) } };
     current.current = next;
     setDraft(next);
     setError('');
     writes.current = writes.current.then(async () => {
       try {
-        await writeBoothPurchaseDraft(storageKey, next.id, input, storedId.current);
+        await writeBoothPurchaseDraft(storageKey, next.id, next.input, storedId.current);
         storedId.current = next.id;
         if (mounted.current) setStorageError('');
       } catch (cause) {
@@ -140,12 +129,35 @@ function PurchaseEntry({ group, states, storageKey, statusTarget, canEdit, busy 
 
   function setFields(fields: Partial<BoothPurchaseInput>) { update({ ...(current.current?.input ?? input), ...fields }); }
 
-  function startEditing(next: InputView) {
-    if (closing.current || waiting || view || (!canEdit && next !== 'note')) return;
-    const outcome: Outcome = next === 'note' ? 'unavailable' : 'partial';
-    if (canEdit && input.outcome !== outcome) setFields({ outcome });
+  function startEditing(next: InputView, productKey?: string) {
+    if (waiting || view || (!canEdit && next !== 'note')) return;
+    const value = current.current?.input ?? input;
+    const outcome = next === 'note' ? 'unavailable' : next === 'amount' ? 'partial' : undefined;
+    if (canEdit && outcome && value.outcome !== outcome) {
+      const hasQuantities = products.some(product => value.counts[product.key]?.trim());
+      const counts = outcome === 'partial' && !hasQuantities
+        ? Object.fromEntries(products.map(product => [product.key, productQuantityInput(value, product)])) : value.counts;
+      setFields({ outcome, counts });
+    }
     flushSync(() => setView(next));
-    (next === 'note' ? note.current : amount.current)?.focus({ preventScroll: true });
+    if (next === 'note') note.current?.focus({ preventScroll: true });
+    else if (next === 'amount') {
+      amount.current?.focus({ preventScroll: true });
+      amount.current?.select();
+    } else {
+      const row = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-product-key]') ?? [])
+        .find(row => row.dataset.productKey === productKey);
+      (row?.querySelector<HTMLInputElement>('[data-field-quantity]') ?? dialog.current)?.focus();
+    }
+  }
+
+  useImperativeHandle(ref, () => ({ openProducts: key => startEditing('products', key) }));
+
+  function openWithKeyboard(event: KeyboardEvent, next: InputView) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      startEditing(next);
+    }
   }
 
   useLayoutEffect(() => {
@@ -165,27 +177,51 @@ function PurchaseEntry({ group, states, storageKey, statusTarget, canEdit, busy 
         const outcome = wanted === 'unavailable' ? 'unavailable' : 'partial';
         if (input.outcome !== outcome) flushSync(() => setFields({ outcome }));
       }
-      const selector = wanted === 'price' ? '[data-field-price]' : wanted === 'note' ? '[data-field-purchase-note]'
-        : wanted === 'complete-partial' || wanted === 'partial' ? '[data-field-quantity]' : undefined;
-      if (selector) entry.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      if (wanted === 'price') startEditing('amount');
+      else if (wanted === 'note') startEditing('note');
+      else if (wanted === 'partial' || wanted === 'complete-partial') startEditing('products', products[0]?.key);
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, canEdit]);
 
   function closeEditor() {
     if (!view) return;
-    closing.current = true;
+    swipe.current = undefined;
+    outside.current = false;
     dialog.current?.close();
     setView(undefined);
-    // Native dialog restores its invoking input synchronously or after layout.
-    requestAnimationFrame(() => { closing.current = false; });
+  }
+
+  function beginSwipe(target: EventTarget, x: number, y: number) {
+    swipe.current = undefined;
+    if (!(target instanceof Element) || !dialog.current?.contains(target) ||
+      target.closest('button, input, img, a, [contenteditable]')) return;
+    // Scrolling through an existing note or product list belongs to that field.
+    for (let node: Element | null = target; node && node !== dialog.current; node = node.parentElement) {
+      if (node.scrollTop > 1) return;
+    }
+    swipe.current = { x, y, target };
+  }
+
+  function trackSwipe(x: number, y: number) {
+    const start = swipe.current;
+    if (start && (y < start.y - 8 || Math.abs(x - start.x) > Math.max(20, y - start.y))) swipe.current = undefined;
+  }
+
+  function endSwipe(x: number, y: number) {
+    const start = swipe.current;
+    swipe.current = undefined;
+    if (!start) return;
+    if (start.target instanceof HTMLTextAreaElement && start.target.selectionStart !== start.target.selectionEnd) return;
+    const dy = y - start.y;
+    if (dy >= 72 && dy > Math.abs(x - start.x) * 1.6) closeEditor();
   }
 
   async function confirm() {
     if (locked || sending.current || changed) return;
     const value = current.current?.input ?? input;
     let payload: BoothPurchaseDraft;
-    try { payload = makeSubmission(value, products); }
+    try { payload = boothPurchaseSubmission(value, products, current.current?.legacyRetry); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '请核对购买记录。'); return; }
     const attempt = current.current ?? update(value);
     setError('');
@@ -231,49 +267,77 @@ function PurchaseEntry({ group, states, storageKey, statusTarget, canEdit, busy 
       <button type="button" disabled={locked} onClick={() => setFields({ versions })}>核对后保留我的输入</button></div>}
     {(error || storageError) && <p className="field-error" role="alert">{error || storageError}</p>}
   </>;
-  const quantityInputs = input.outcome === 'partial' && <fieldset className="booth-purchase-quantities" disabled={locked}>
-    <legend>实购数量</legend>
-    {products.map(product => <label key={product.key}><span>{product.name}</span>
-      <input data-field-quantity inputMode="numeric" aria-label={product.name + '实购数量'} value={input.counts[product.key] ?? ''}
-        placeholder="0" onChange={event => setFields({ counts: { ...input.counts, [product.key]: event.target.value } })} />
-      <small>／{product.quantity}</small></label>)}
-  </fieldset>;
+  const productInputs = <FieldBoothPurchaseProducts products={products} input={input} scope={scope} disabled={locked}
+    onChange={(key, field, value) => update(editBoothProduct(current.current?.input ?? input, products, key, field, value))} />;
   const photos = input.images.length > 0 && <DraftPhotos images={input.images} remove={locked ? undefined : id =>
     setFields({ images: input.images.filter(item => item.id !== id) })} />;
-  const amountValue = input.outcome === 'unavailable' ? '' : input.amount;
+  const amountValue = boothAmountInput(input, products);
+  const isOutside = (panel: Element, x: number, y: number) => {
+    const box = panel.getBoundingClientRect();
+    return x < box.left || x >= box.right || y < box.top || y >= box.bottom;
+  };
 
   return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-purchase-input-unsaved={draft ? true : undefined} data-no-swipe>
     {!view && (statusTarget ? createPortal(statusButton, statusTarget) : statusButton)}
     <div className="booth-purchase-summary">
       <label><span>购买备注</span><textarea data-field-purchase-note rows={1} aria-label="购买备注" placeholder="少货无货理由输入"
-        value={input.note} readOnly={!canEdit} disabled={waiting} onFocus={() => startEditing('note')} onClick={() => startEditing('note')}
-        onChange={event => setFields({ note: event.target.value })} maxLength={2000} /></label>
+        value={input.note} readOnly disabled={waiting} aria-haspopup="dialog"
+        onKeyDown={event => openWithKeyboard(event, 'note')} onClick={() => startEditing('note')} /></label>
       <label><span>实际使用</span><span className="booth-purchase-money"><span>¥</span><input data-field-price aria-label="实际使用金额"
-        inputMode="numeric" placeholder="输入金额" value={amountValue} disabled={locked} onFocus={() => startEditing('amount')}
-        onClick={() => startEditing('amount')} onChange={event => setFields({ amount: event.target.value })} /></span></label>
+        inputMode="numeric" placeholder="输入金额" value={amountValue} readOnly disabled={locked} aria-haspopup="dialog"
+        onKeyDown={event => openWithKeyboard(event, 'amount')} onClick={() => startEditing('amount')} /></span></label>
       <div className="booth-purchase-summary-confirm"><span>{expectedLabel} {fieldMoney(expected)}</span>{confirmButton}</div>
     </div>
-    {!view && <>{quantityInputs}{photos}{feedback}</>}
+    {!view && <>{photos}{feedback}</>}
     {view && <dialog ref={dialog} className="booth-purchase-dialog" data-view={view}
-      aria-label={view === 'note' ? '编辑购买备注' : '编辑实际使用金额'}
+      tabIndex={-1} aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
+      onPointerDown={event => {
+        outside.current = event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY);
+        if (event.pointerType !== 'touch' && event.button === 0 && !outside.current) beginSwipe(event.target, event.clientX, event.clientY);
+      }}
+      onPointerMove={event => { if (event.pointerType !== 'touch') trackSwipe(event.clientX, event.clientY); }}
+      onPointerUp={event => { if (event.pointerType !== 'touch') endSwipe(event.clientX, event.clientY); }}
+      onClick={event => {
+        if (outside.current && event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY)) closeEditor();
+        outside.current = false;
+      }}
+      onTouchStart={event => {
+        if (event.touches.length === 1) beginSwipe(event.target, event.touches[0].clientX, event.touches[0].clientY);
+        else swipe.current = undefined;
+      }}
+      onTouchCancel={() => { swipe.current = undefined; }}
+      onTouchMove={event => {
+        if (event.touches.length === 1) trackSwipe(event.touches[0].clientX, event.touches[0].clientY);
+        else swipe.current = undefined;
+      }}
+      onTouchEnd={event => {
+        if (!event.touches.length && event.changedTouches.length === 1) endSwipe(event.changedTouches[0].clientX, event.changedTouches[0].clientY);
+      }}
       onCancel={event => { event.preventDefault(); closeEditor(); }}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); closeEditor(); } }}>
-      <header><strong>{view === 'note' ? '购买备注' : '实际使用金额'}</strong>
+      <header><strong>{view === 'note' ? '购买备注' : '商品购买情况'}</strong>
+        {view !== 'note' && <button type="button" className="booth-purchase-note-link" onClick={() => {
+          flushSync(() => setView('note'));
+          note.current?.focus({ preventScroll: true });
+        }}>购买备注</button>}
         <button type="button" onClick={closeEditor} aria-label="收起购买编辑" className="booth-purchase-close"><X size={21} /></button>
       </header>
       {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label="购买备注内容" maxLength={2000}
         placeholder={canEdit ? '输入购买备注' : '暂无购买备注'} value={input.note} readOnly={!canEdit} disabled={waiting} onChange={event => setFields({ note: event.target.value })} />}
-      <div className="booth-purchase-extras">{view === 'note' && <FieldRecordedPurchasePhotos />}{photos}{quantityInputs}{feedback}</div>
+      <div className="booth-purchase-extras">{view === 'note' ? <><FieldRecordedPurchasePhotos />{photos}</> : productInputs}{feedback}</div>
       <div className="booth-purchase-dock">
         {view === 'note' && canEdit && <div className="booth-purchase-tools">
           <button type="button" disabled={locked} aria-label="从图库添加备注图片" onClick={() => gallery.current?.click()}><ImageIcon size={19} /></button>
           <button type="button" disabled={locked} aria-label="拍摄备注图片" onClick={() => camera.current?.click()}><Camera size={19} /></button>
         </div>}
+        {view !== 'note' && <span className="booth-purchase-pay-label">整摊实付</span>}
         {statusButton}
-        <label className="booth-purchase-money"><span>¥</span><input ref={amount} aria-label="实际使用金额" inputMode="numeric" enterKeyHint="done"
-          value={amountValue} placeholder="输入金额" disabled={locked} onFocus={() => {
-            if (input.outcome !== 'partial') setFields({ outcome: 'partial' });
-          }} onClick={() => { if (input.outcome !== 'partial') setFields({ outcome: 'partial' }); }} onChange={event => setFields({ amount: event.target.value })} /></label>
+        <label className="booth-purchase-money"><span aria-hidden="true">¥</span><input ref={amount} aria-label="实际使用金额" title="整摊实付"
+          inputMode="numeric" autoComplete="off" enterKeyHint="done" value={amountValue} placeholder="输入金额" disabled={locked}
+          onFocus={event => {
+            event.target.select();
+            if (view === 'note') setView('amount');
+          }} onChange={event => setFields({ amount: event.target.value, amountSource: 'manual' })} /></label>
         {confirmButton}
       </div>
       <input type="file" accept="image/*" multiple hidden ref={gallery} onChange={addPhotos} />

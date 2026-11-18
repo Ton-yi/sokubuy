@@ -449,7 +449,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     </div>
     {notice && <p className="field-route-editor__notice" role="status">{notice}</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
-    <ol ref={list} className="field-task-list field-route-editor__list" aria-label="路线摊位顺序"
+    <ol ref={list} className="field-task-list field-route-editor__list field-list-motion" data-list-content="tasks" aria-label="路线摊位顺序"
       data-drop-end={drag?.targeted && !drag.before ? true : undefined}>
       {stops.map((stop, index) => {
         const group = byBooth.get(stop.boothId);

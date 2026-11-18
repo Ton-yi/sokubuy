@@ -113,7 +113,7 @@ export function useFieldChatAvatarUrls(client: SupabaseClient, scope: AvatarScop
 }
 
 export default function FieldChatAvatar({ url, authorName, onMention, onMentionRelease }: {
-  url?: string; authorName: string; onMention?: (focus: boolean) => boolean; onMentionRelease: () => void;
+  url?: string; authorName: string; onMention?: (focus: boolean) => boolean; onMentionRelease?: () => void;
 }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const touchPointer = useRef<number | undefined>(undefined);
@@ -142,7 +142,7 @@ export default function FieldChatAvatar({ url, authorName, onMention, onMentionR
       if (shouldFocus) focusOnRelease.current = undefined;
       gesture.onPointerUp?.(event);
       // Insert at the hold threshold, then let the trusted touch release open the keyboard.
-      if (shouldFocus) onMentionRelease();
+      if (shouldFocus) onMentionRelease?.();
     }} onPointerCancel={event => {
       if (focusOnRelease.current === event.pointerId) focusOnRelease.current = undefined;
       gesture.onPointerCancel?.(event);

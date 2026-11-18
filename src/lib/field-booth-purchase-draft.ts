@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { fieldInteger } from './field-money.ts';
 import type { FieldBoothProductGroup } from './field-booth-todos.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
@@ -8,6 +9,8 @@ export type BoothPurchaseInput = {
   outcome: BoothPurchaseDraft['outcome'];
   restoredOperationId?: string;
   amount: string;
+  amountSource?: 'manual' | 'products';
+  unitPrices?: Record<string, string>;
   note: string;
   counts: Record<string, string>;
   images: BoothPurchaseDraft['images'];
@@ -15,7 +18,10 @@ export type BoothPurchaseInput = {
 };
 
 export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<string, string>, restoredOperationId?: string): BoothPurchaseInput {
+  const unitPrices = Object.fromEntries(draft.products.filter(product => product.actualUnitPriceMinor !== undefined)
+    .map(product => [product.key, product.actualUnitPriceMinor == null ? '' : String(product.actualUnitPriceMinor)]));
   return { outcome: draft.outcome, amount: draft.amountMinor == null ? '' : String(draft.amountMinor), note: draft.note,
+    amountSource: draft.amountSource ?? (draft.amountMinor == null ? 'products' : 'manual'), unitPrices,
     counts: Object.fromEntries(draft.products.map(product => [product.key, String(product.quantity)])),
     images: draft.images, versions, restoredOperationId };
 }
@@ -25,14 +31,16 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
   const records = rows.map(row => states.get(row.taskId));
   const receipt = records[0]?.boothPurchase;
   if (receipt && records.every(state => state?.boothPurchase?.id === receipt.id)) {
-    return fromBoothSubmission({ ...receipt, images: [] }, versions);
+    return fromBoothSubmission({ ...receipt, amountSource: receipt.amountSource ?? undefined, images: [] }, versions);
   }
 
   const counts: Record<string, string> = {};
+  const unitPrices: Record<string, string> = {};
   let bought = 0;
   let requested = 0;
   let totalAmount: number | null = 0;
   for (const product of products) {
+    const recordedPrices = new Set<number | null>();
     let productCount = 0;
     let recorded = false;
     const pendingReceipts = new Set<string>();
@@ -48,9 +56,16 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
         line = receipt.products.find(item => item.key === product.key);
       }
       if (!line) continue;
+      const receiptPrice = receipt?.products.find(item => item.key === product.key)?.actualUnitPriceMinor;
+      const recordedPrice = receipt ? receiptPrice : state?.purchase?.unitPriceMinor;
+      if (recordedPrice !== undefined) recordedPrices.add(recordedPrice);
       productCount += line.quantity;
       totalAmount = totalAmount === null || line.amountMinor == null ? null : totalAmount + line.amountMinor;
       recorded = true;
+    }
+    if (recordedPrices.size) {
+      const [price] = recordedPrices;
+      unitPrices[product.key] = recordedPrices.size === 1 && price != null ? String(price) : '';
     }
     counts[product.key] = recorded ? String(productCount) : '';
     bought += productCount;
@@ -61,9 +76,105 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
   if (recorded) outcome = bought === 0 ? 'unavailable' : bought < requested ? 'partial' : 'purchased';
   else if (records.some(state => state?.provisional === 'partial')) outcome = 'partial';
   else if (records.length && records.every(state => state?.provisional === 'unavailable')) outcome = 'unavailable';
+  const boothExpenses = new Map(records.flatMap(state => {
+    const receipt = state?.boothPurchase;
+    return receipt && receipt.boothExpenseMinor !== undefined ? [[receipt.id, receipt.boothExpenseMinor] as const] : [];
+  }));
+  for (const expense of boothExpenses.values()) {
+    totalAmount = totalAmount === null || expense === null ? null : totalAmount + expense;
+  }
   const amount = recorded && Number.isSafeInteger(totalAmount) ? String(totalAmount) : '';
   const notes = [...new Set(records.map(state => state?.boothPurchase?.note ?? state?.purchase?.note).filter(Boolean))];
-  return { outcome, amount, counts, note: notes.join('\n'), versions, images: [] };
+  return { outcome, amount, amountSource: recorded ? 'manual' : 'products', unitPrices, counts, note: notes.join('\n'), versions, images: [] };
+}
+
+export function productQuantityInput(input: BoothPurchaseInput, product: FieldBoothProductGroup) {
+  if (input.outcome === 'purchased') return String(product.quantity);
+  if (input.outcome === 'unavailable') return '0';
+  return input.counts[product.key] ?? '';
+}
+
+export function productUnitPriceInput(input: BoothPurchaseInput, product: FieldBoothProductGroup) {
+  return input.unitPrices?.[product.key] ?? (product.unitPriceMinor == null ? '' : String(product.unitPriceMinor));
+}
+
+function productNumbers(input: BoothPurchaseInput, product: FieldBoothProductGroup) {
+  const count = productQuantityInput(input, product).trim();
+  const price = productUnitPriceInput(input, product).trim();
+  const quantity = count ? fieldInteger(count, product.quantity) : 0;
+  const actualUnitPriceMinor = price ? fieldInteger(price) : null;
+  return { quantity, actualUnitPriceMinor, invalidPrice: Boolean(price && actualUnitPriceMinor === null) };
+}
+
+export function productLineTotal(input: BoothPurchaseInput, product: FieldBoothProductGroup) {
+  const { quantity, actualUnitPriceMinor } = productNumbers(input, product);
+  if (quantity === 0) return 0;
+  if (quantity == null || actualUnitPriceMinor == null) return null;
+  const total = quantity * actualUnitPriceMinor;
+  return Number.isSafeInteger(total) ? total : null;
+}
+
+export function boothAmountSource(input: BoothPurchaseInput) {
+  // Older drafts stored a non-empty amount only when supplied by the operator or a previous receipt.
+  return input.amountSource ?? (input.amount.trim() ? 'manual' : 'products');
+}
+
+export function boothAmountInput(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[]) {
+  if (boothAmountSource(input) === 'manual') return input.amount;
+  let total = 0;
+  for (const product of products) {
+    const subtotal = productLineTotal(input, product);
+    if (subtotal === null || !Number.isSafeInteger(total + subtotal)) return '';
+    total += subtotal;
+  }
+  return String(total);
+}
+
+export function editBoothProduct(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[], key: string,
+  field: 'quantity' | 'price', value: string): BoothPurchaseInput {
+  const next: BoothPurchaseInput = { ...input, amountSource: 'products' };
+  if (field === 'price') next.unitPrices = { ...input.unitPrices, [key]: value };
+  else {
+    const counts = Object.fromEntries(products.map(product => [product.key, productQuantityInput(input, product)]));
+    counts[key] = value;
+    const values = products.map(product => fieldInteger(counts[product.key], product.quantity));
+    next.outcome = 'partial';
+    if (values.every(quantity => quantity === 0)) next.outcome = 'unavailable';
+    else if (values.every((quantity, index) => quantity === products[index].quantity)) next.outcome = 'purchased';
+    next.counts = counts;
+  }
+  next.amount = boothAmountInput(next, products);
+  return next;
+}
+
+export function boothPurchaseSubmission(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[], legacyRetry = false): BoothPurchaseDraft {
+  const quantities = products.map(product => {
+    const { quantity, actualUnitPriceMinor, invalidPrice } = productNumbers(input, product);
+    if (quantity === null) throw new Error(product.name + '的实购数量须在 0 至 ' + product.quantity + ' 之间。');
+    if (invalidPrice) throw new Error(product.name + '的实际单价请填写非负整数日元。');
+    if (quantity && actualUnitPriceMinor !== null && productLineTotal(input, product) === null) throw new Error(product.name + '的金额过大。');
+    return { key: product.key, quantity, actualUnitPriceMinor };
+  });
+  if (input.outcome === 'partial') {
+    if (!quantities.some(item => item.quantity > 0)) throw new Error('请填写至少一种商品的实购数量，全部没买到可选「无」。');
+    if (!quantities.some((item, i) => item.quantity < products[i].quantity)) throw new Error('实购数已达到需求数，可选「全」或调整数量。');
+  }
+  if (legacyRetry) {
+    // An old draft may already have reached the server before its acknowledgement arrived.
+    const entered = input.amount.trim();
+    const amountMinor = input.outcome === 'unavailable' ? 0 : entered ? fieldInteger(entered) : null;
+    if (entered && amountMinor === null) throw new Error('整摊实付请填写非负整数日元。');
+    return { outcome: input.outcome, amountMinor, note: input.note.trim(), images: input.images,
+      products: quantities.map(({key, quantity}) => ({ key, quantity })) };
+  }
+  const amountSource = boothAmountSource(input);
+  const text = boothAmountInput(input, products).trim();
+  const amountMinor = text ? fieldInteger(text) : null;
+  if (amountSource === 'products' && !text && quantities.every(line => !line.quantity || line.actualUnitPriceMinor !== null)) {
+    throw new Error('整摊商品合计过大。');
+  }
+  if (text && amountMinor === null) throw new Error('整摊实付请填写非负整数日元。');
+  return { outcome: input.outcome, products: quantities, amountMinor, amountSource, note: input.note.trim(), images: input.images };
 }
 
 type StoredDraft = Omit<BoothPurchaseInput, 'images'> & {
@@ -87,8 +198,8 @@ export function readBoothPurchaseDraft(scope: string) {
       if (!photo) throw new Error('购买草稿的附图暂时无法读取。');
       return { id: photo.id, file: photo.file };
     });
-    return { id: saved.id, input: { outcome: saved.outcome, amount: saved.amount, note: saved.note,
-      counts: saved.counts, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
+    return { id: saved.id, legacyRetry: saved.amountSource === undefined && saved.unitPrices === undefined, input: { outcome: saved.outcome, amount: saved.amount, note: saved.note,
+      counts: saved.counts, amountSource: saved.amountSource, unitPrices: saved.unitPrices ?? {}, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
   });
 }
 

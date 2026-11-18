@@ -328,3 +328,10 @@ body.field-document-lock {
 .live-field-page[data-compact-viewport] .field-chat-room-controls select { min-height:36px; height:36px; padding-block:4px; }
 .live-field-page[data-compact-viewport] .field-chat-room-controls > .field-icon-button { min-height:36px; height:36px; }
 .live-field-page[data-compact-viewport] .field-chat-compose { padding:4px; }
+
+.field-list-motion { transition: translate 170ms cubic-bezier(.2,.72,.25,1); }
+.field-list-motion[data-list-pulled] { translate: 0 var(--field-list-pull); transition: none; }
+.field-comparison-rows { display: grid; min-width: 0; gap: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .field-list-motion, .field-list-motion[data-list-pulled] { translate: none; transition: none; }
+}

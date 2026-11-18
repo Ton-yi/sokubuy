@@ -572,6 +572,8 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
           onSaved={savedItem} onRefresh={refreshTaskEditor} />
         {row.note && <p className="task-management-task-note">{row.note}</p>}
         {row.boothCustomerNote && <p className="task-management-task-note">{row.boothCustomerNote}</p>}
+        {Boolean(row.orderNoteImages?.length || row.importedOrderNote?.images.length) && <FieldDemandGallery {...scope}
+          images={[...(row.orderNoteImages ?? []), ...(row.importedOrderNote?.images ?? [])]} label="订单备注图" />}
         {row.boothTaskNote?.text && <section className="task-management-booth-note" aria-label="摊位备注">
           <h3>摊位备注</h3>
           <p className="task-management-task-note">{row.boothTaskNote.text}</p>

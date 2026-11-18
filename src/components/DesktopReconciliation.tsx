@@ -263,7 +263,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
                   {line.boothCode || '未定位摊位'}</button>
                   {line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}
                   <small>{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
-                <td><strong>{line.itemName}</strong><small>{[line.buyerName, line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
+                <td><strong>{line.itemName}</strong><small>{[line.buyerName, !line.boothExpenseId && line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
                 <td className="desktop-ledger-money">{ledgerMoney(line.actualMinor)}</td>
                 <td><span className="desktop-ledger-status" data-status={status}>{status}</span></td>
               </tr>;

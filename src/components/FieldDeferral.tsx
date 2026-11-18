@@ -145,9 +145,9 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       {!existing && outcome && <p className="field-deferral-outcome" role="status">
         {outcome.resolution === 'signed' ? '已签名' : '签名安排已取消'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
       </p>}
-      {showNote && <label className="field-deferral-note">签名备注
+      {showNote && <label className="field-deferral-note">滞后备注
         <textarea maxLength={500} rows={2} value={note} disabled={busy || disabled} onChange={event => setNote(event.target.value)}
-          placeholder="签名时段、要带的书或放在哪个袋子" />
+          placeholder="记录返摊原因或到摊后要做的事" />
       </label>}
     </>}
     {recipientsOpen && <div id={recipientsId} className="field-deferral-recipients" role="group" aria-label="提醒对象" onKeyDown={event => {

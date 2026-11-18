@@ -84,7 +84,7 @@ export function PendingFormalProposals({ report, busy, onSubmit, taskId }: Pick<
           <p>摊位 {proposal.previousBoothCode} → {proposal.nextBoothCode}</p>}
         {proposal.kind === 'transfer' ? <p>{proposal.targetDay ? `移至 ${formalDayLabel(proposal.targetDay)} · ` : ''}转出 {ledgerMoney(proposal.previousActualMinor)}</p>
           : <p>{ledgerMoney(proposal.previousActualMinor)} → {ledgerMoney(proposal.nextActualMinor)} · {signedFormalMoney(proposal.deltaMinor)}
-            {proposal.resultStatus && ` · ${ledgerResultLabels[proposal.resultStatus]}`}</p>}
+            {!item?.boothExpenseId && proposal.resultStatus && ` · ${ledgerResultLabels[proposal.resultStatus]}`}</p>}
         {report.canManage && <div className="live-field-detail-actions">
           {review ? <>
             <p role="status">{review.type === 'approve' ? '批准后会生成新的正式账目版本。' : '确认驳回这项申请？'}</p>
@@ -230,14 +230,14 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
   if (pending) return <small>这项任务已有待处理的更正申请。</small>;
   if (!editing) return <div className="live-field-detail-actions">
     <button type="button" className="secondary" disabled={busy} onClick={() => setEditing('correction')}>申请结算后更正</button>
-    {transferDays.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing('transfer')}>申请移至另一天</button>}
+    {!line.boothExpenseId && transferDays.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing('transfer')}>申请移至另一天</button>}
   </div>;
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
     {editing === 'correction' ? <>
-      <label>更正后摊位号<input value={correctedBooth} maxLength={80} onChange={event => setCorrectedBooth(event.target.value)} disabled={busy} required /></label>
+      {!line.boothExpenseId && <label>更正后摊位号<input value={correctedBooth} maxLength={80} onChange={event => setCorrectedBooth(event.target.value)} disabled={busy} required /></label>}
       <div className="field-entry-grid">
-        <label>更正后实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} disabled={busy} required /></label>
-        <label>更正后实际单价（日元）<input inputMode="numeric" value={price} onChange={event => setPrice(event.target.value)} disabled={busy || count === 0} required={count !== 0} /></label>
+        {!line.boothExpenseId && <label>更正后实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} disabled={busy} required /></label>}
+        <label>{line.boothExpenseId ? '更正后摊位费用（日元）' : line.boothPricing ? '更正后分摊单价（日元）' : '更正后实际单价（日元）'}<input inputMode="numeric" value={price} onChange={event => setPrice(event.target.value)} disabled={busy || count === 0} required={count !== 0} /></label>
       </div>
       {count === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}
         onChange={event => setCancelled(event.target.checked)} disabled={busy} />将结果记为取消</label>}

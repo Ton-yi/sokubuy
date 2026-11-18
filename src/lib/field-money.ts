@@ -1,0 +1,12 @@
+const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
+
+export function fieldInteger(raw: string, limit = Number.MAX_SAFE_INTEGER) {
+  const text = raw.normalize('NFKC').trim();
+  if (!/^[0-9]+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value <= limit ? value : null;
+}
+
+export function fieldMoney(amount: number | null | undefined) {
+  return amount == null ? '待补价' : yen.format(amount);
+}

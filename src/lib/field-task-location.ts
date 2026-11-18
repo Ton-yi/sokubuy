@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldDemandImage } from './cloud-demand.ts';
+import { fieldMediaCache } from './field-media-cache.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type LocationTask = { taskId: string; version: string };
@@ -58,10 +59,13 @@ export async function signDemandImages(scope: FieldTaskLocationScope, images: re
   const paths = [...new Set(images.flatMap(image => image.path ? [image.path] : []))];
   if (!paths.length) return [...images];
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
-  const { data, error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer).createSignedUrls(paths, 120);
+  const urls = await fieldMediaCache(scope).urls.read(paths, async (missing, lifetime) => {
+    const { data, error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer).createSignedUrls(missing, 120);
+    await mapRequestBearer(scope.client, scope.userId, lifetime);
+    if (error) throw new Error('暂时无法读取已上传的图片。');
+    return new Map((data ?? []).flatMap(item => item.path && item.signedUrl && !item.error ? [[item.path, item.signedUrl]] : []));
+  });
   await mapRequestBearer(scope.client, scope.userId, signal);
-  if (error) throw new Error('暂时无法读取已上传的图片。');
-  const urls = new Map((data ?? []).flatMap(item => item.path && item.signedUrl && !item.error ? [[item.path, item.signedUrl]] : []));
   return images.flatMap(image => {
     const url = image.path ? urls.get(image.path) : image.url;
     return url ? [{ ...image, url }] : [];

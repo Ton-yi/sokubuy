@@ -97,6 +97,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const catalogImages = selectedBooth?.catalogImages ?? boothNote?.images ?? [];
   const boothUploadCount = boothNote?.images?.length ?? 0;
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
+  const [orderNote, setOrderNote] = useState('');
+  const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
   const [customer, setCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
   const [priority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
@@ -191,11 +193,14 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       await onSave({ boothId: booth.id, ...(joinedMatch ? { joinedBoothId: joinedMatch.right.id } : {}),
         ...(boothName !== undefined ? { boothName, expectedBoothName: existingBoothName } : {}),
         customerName: customer.trim(), priority, boothNote: draftNote,
+        ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), images: orderPictures.map(image => image.file) } } : {}),
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       if (!keepOpen) { onClose(); return; }
       boothField.confirm('');
       setProducts([blankProduct(nextId.current++)]);
+      setOrderNote('');
+      setOrderPictures([]);
       setBoothDrafts(previous => {
         const next = { ...previous };
         delete next[boothNoteKey];
@@ -284,6 +289,11 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
             </div>
           </section>;
         })}
+      </div>
+      <div className="task-entry-note" {...imageInputEvents(files => addImages(files, orderPictures, setOrderPictures))}>
+        <label>客户订单备注<textarea rows={2} maxLength={2000} value={orderNote} onChange={event => setOrderNote(event.target.value)} /></label>
+        <ImagePicker label="上传订单备注图" onFiles={files => addImages(files, orderPictures, setOrderPictures)} />
+        <DraftImages images={orderPictures} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))} />
       </div>
       <div className="task-entry-note">
         <label htmlFor={notesId}>摊位备注</label>

@@ -9,6 +9,8 @@ import {
   type FieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentTargets, type FieldTaskCommentWrite,
 } from '../lib/field-task-comments.ts';
 import { operationId } from '../lib/id.ts';
+import FieldMessageBubble from './FieldMessageBubble.tsx';
+import FieldChatAvatar from './FieldChatAvatar.tsx';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import './field-chat.css';
 import './field-task-comments.css';
@@ -252,15 +254,18 @@ function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel
   const matching = search === undefined ? [] : options.filter(item => item.label.normalize('NFKC').toLowerCase().includes(search) ||
     item.hint?.normalize('NFKC').toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const disabled = Boolean(pending);
+  const sendLabel = sending ? '保存中…' : pending ? '重试保存' : editing ? '保存修改' : '发表评论';
   return <form className="field-chat-compose field-task-comment-compose" onSubmit={submit}>
-    {keptImages.map((path, index) => <div className="field-chat-compose-chip" key={path}><ImagePlus size={16} /><span>评论图 {index + 1}</span>
-      <button type="button" className="field-icon-button" aria-label={`移除评论图 ${index + 1}`} disabled={disabled}
-        onClick={() => setKeptImages(current => current.filter(item => item !== path))}><X size={16} /></button>
-    </div>)}
-    {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
-      <button type="button" className="field-icon-button" aria-label={`移除待上传图片 ${index + 1}`} disabled={disabled}
-        onClick={() => setFiles(current => current.filter((_, position) => position !== index))}><X size={16} /></button>
-    </div>)}
+    {(keptImages.length > 0 || files.length > 0) && <div className="field-task-comment-attachments">
+      {keptImages.map((path, index) => <div className="field-chat-compose-chip" key={path}><ImagePlus size={16} /><span>评论图 {index + 1}</span>
+        <button type="button" className="field-icon-button" aria-label={`移除评论图 ${index + 1}`} disabled={disabled}
+          onClick={() => setKeptImages(current => current.filter(item => item !== path))}><X size={16} /></button>
+      </div>)}
+      {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
+        <button type="button" className="field-icon-button" aria-label={`移除待上传图片 ${index + 1}`} disabled={disabled}
+          onClick={() => setFiles(current => current.filter((_, position) => position !== index))}><X size={16} /></button>
+      </div>)}
+    </div>}
     {query && !disabled && <div className="field-chat-mentions" aria-label="选择提及对象" data-no-swipe>
       {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()}
         onClick={() => insertMention(item)}><span>@{item.label}</span>{item.hint && <small>展厅 · {item.hint}</small>}</button>)}
@@ -292,8 +297,9 @@ function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel
       <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
         onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
       {editing && <button type="button" className="text-button" disabled={disabled} onClick={onCancel}>取消</button>}
-      <button type="submit" className="field-chat-send" disabled={sending || (!pending && !body.trim() && !imageCount)}>
-        <Send size={16} />{sending ? '保存中…' : pending ? '重试保存' : editing ? '保存修改' : '发表评论'}</button>
+      <button type="submit" className="field-chat-send" aria-label={sendLabel} title={sendLabel} aria-busy={sending || undefined}
+        disabled={sending || (!pending && !body.trim() && !imageCount)}>
+        <Send size={18} aria-hidden="true" /></button>
     </div>
     {error && <p className="field-error" role="alert">{error}</p>}
   </form>;
@@ -467,24 +473,31 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     {status === 'loading' && !comments.length && <p className="field-task-comments-empty" role="status">正在读取评论…</p>}
     {status === 'ready' && !comments.length && <p className="field-task-comments-empty">暂无评论</p>}
     {status !== 'denied' && <div className="field-task-comment-list">
-      {comments.map(comment => <article className="field-task-comment" key={comment.id} tabIndex={-1}
-        id={`field-comment-${headingId}-${comment.id}`} data-comment-highlight={focusCommentId === comment.id || undefined}>
-        <header>
-          <div className="field-task-comment-author"><strong>{comment.authorName}</strong>
-            <time dateTime={comment.createdAt}>{clock.format(new Date(comment.createdAt))}</time>
-            {comment.editedAt && <small title={`编辑于 ${clock.format(new Date(comment.editedAt))}（日本时间）`}>已编辑</small>}
-          </div>
-          {canWrite && !editing && comment.authorId === userId && <button className="field-icon-button" type="button" aria-label="编辑这条评论"
-            onClick={() => setEditing(comment)}><Pencil size={15} /></button>}
-        </header>
-        {editing?.id === comment.id ? <CommentComposer key={editing.id} client={client} scope={scopes.get(comment.taskId)!} editing={editing}
-          lifetime={controller?.signal} autoFocus onCancel={() => setEditing(undefined)} onSaved={saved} onDenied={deny} /> : <>
-          {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
-            {comment.mentionLabels.map((label, index) => <span key={`${label}:${index}`}>@{label}</span>)}</div>}
-          {comment.body && <p>{comment.body}</p>}
-          {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label="评论图" loadImage={loadAttachment} />}
-        </>}
-      </article>)}
+      {comments.map((comment, index) => {
+        const own = comment.authorId === userId;
+        const continuation = index > 0 && comments[index - 1].authorId === comment.authorId;
+        const isEditing = editing?.id === comment.id;
+        return <article key={comment.id} tabIndex={-1} id={`field-comment-${headingId}-${comment.id}`}
+          className={`field-chat-message field-task-comment${own ? ' own' : ''}`}
+          data-chat-highlighted={focusCommentId === comment.id || undefined}
+          data-comment-editing={isEditing || undefined} data-continuation={continuation || undefined}>
+          {continuation ? <span className="field-chat-avatar-space" aria-hidden="true" /> : <FieldChatAvatar authorName={comment.authorName} />}
+          <FieldMessageBubble author={comment.authorName} dateTime={comment.createdAt} timeLabel={clock.format(new Date(comment.createdAt))}
+            metadata={<>
+              {comment.editedAt && <small title={`编辑于 ${clock.format(new Date(comment.editedAt))}（日本时间）`}>已编辑</small>}
+              {canWrite && own && !editing && <button className="field-icon-button field-task-comment-edit" type="button"
+                aria-label="编辑这条评论" onClick={() => setEditing(comment)}><Pencil size={15} aria-hidden="true" /></button>}
+            </>}>
+            {isEditing ? <CommentComposer key={comment.id} client={client} scope={scopes.get(comment.taskId)!} editing={comment}
+              lifetime={controller?.signal} autoFocus onCancel={() => setEditing(undefined)} onSaved={saved} onDenied={deny} /> : <>
+              {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
+                {comment.mentionLabels.map((label, i) => <span key={`${label}:${i}`}>@{label}</span>)}</div>}
+              {comment.body && <p>{comment.body}</p>}
+              {comment.images.length > 0 && <FieldAttachmentGallery paths={comment.images} label="评论图" loadImage={loadAttachment} />}
+            </>}
+          </FieldMessageBubble>
+        </article>;
+      })}
     </div>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
       <CommentComposer client={client} scope={scope} lifetime={controller?.signal}

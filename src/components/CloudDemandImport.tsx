@@ -153,12 +153,13 @@ function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: Fie
   const boothPhoto = taskBoothPhoto(row);
   const catalogImages = taskCatalogImages(row);
   const productImages = taskProductImages(row);
-  if (!(row.note || row.boothCustomerNote || catalogImages.length || productImages.length || boothPhoto || boothURL)) return null;
+  if (!(row.note || row.boothCustomerNote || row.importedOrderNote?.images.length || row.orderNoteImages?.length || catalogImages.length || productImages.length || boothPhoto || boothURL)) return null;
   return <details className="cloud-demand-details" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>备注与参考资料</summary>
     {row.note && <p>需求备注 · {row.note}</p>}
     {row.boothCustomerNote && <p>该客户在本摊位的备注 · {row.boothCustomerNote}</p>}
     {open && <>
+      <SharedImageGroup scope={scope} images={[...(row.importedOrderNote?.images ?? []), ...(row.orderNoteImages ?? [])]} label="订单备注图" />
       <SharedImageGroup images={catalogImages} label="品书图" scope={scope} />
       <SharedImageGroup images={productImages} label="商品图" scope={scope} />
       {boothPhoto && <SharedImageGroup images={[boothPhoto]} label="摊位图" scope={scope} />}

@@ -16,6 +16,7 @@ export type BoothManagementItem = {
   priority?: DemandPriority;
   note?: string | null;
   productImages?: (string | File)[];
+  noteImages?: (string | File)[];
 };
 
 export type BoothManagementDraft = {
@@ -30,7 +31,7 @@ export type BoothManagementDraft = {
 type Upload = { path: string; file: File };
 type BoothCommand = Omit<BoothManagementDraft, 'catalogImages' | 'items'> & {
   catalogImages?: string[];
-  items?: (Omit<BoothManagementItem, 'productImages'> & { productImages?: string[] })[];
+  items?: (Omit<BoothManagementItem, 'productImages' | 'noteImages'> & { productImages?: string[]; noteImages?: string[] })[];
 };
 type Attempt = { id: string; signature: string; uploads: Upload[]; command: BoothCommand };
 
@@ -65,8 +66,10 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
     const { catalogImages, items, ...booth } = draft;
     const command: BoothCommand = { ...booth };
     if (catalogImages) command.catalogImages = imagePaths(catalogImages);
-    if (items?.length) command.items = items.map(({ productImages, ...item }) =>
-      productImages ? { ...item, productImages: imagePaths(productImages, item.taskId) } : item);
+    if (items?.length) command.items = items.map(({ productImages, noteImages, ...item }) => ({ ...item,
+      ...(productImages ? { productImages: imagePaths(productImages, item.taskId) } : {}),
+      ...(noteImages ? { noteImages: imagePaths(noteImages, item.taskId) } : {}),
+    }));
     return { id: operationId(), signature, uploads, command };
   }
 
@@ -82,7 +85,7 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
     await withFieldRequestDeadline(signal, async deadline => {
       const { client, teamId, eventId, userId } = scope;
       const bearer = await mapRequestBearer(client, userId, deadline);
-      const { data, error } = await client.rpc('task_booth_edit', {
+      const { data, error } = await client.rpc(current.command.items?.some(item => item.noteImages) ? 'task_booth_edit_with_order_images' : 'task_booth_edit', {
         p_team_id: teamId, p_event_id: eventId, p_operation_id: current.id, p_command: current.command,
       }).setHeader('Authorization', bearer).abortSignal(deadline);
       await mapRequestBearer(client, userId, deadline);

@@ -9,7 +9,23 @@ export const ledgerMetrics = [
 export type LedgerMetric = typeof ledgerMetrics[number][0];
 type PurchaseResult = 'purchased' | 'partial' | 'unavailable' | 'cancelled';
 
+export type LedgerBoothPricing = {
+  receiptId: string;
+  productKey: string;
+  pendingRequestCount: number;
+  amountSource: 'manual' | 'products' | null;
+  referenceUnitPriceMinor: number | null;
+  actualUnitPriceMinor?: number | null;
+  productQuantity: number;
+  productAmountMinor: number | null;
+  receiptAmountMinor: number | null;
+  pendingAllocation: boolean;
+};
+
 export type ReconciliationLine = {
+  boothPricing?: LedgerBoothPricing;
+  boothExpenseId?: string;
+  originalReceiptAmountMinor?: number | null;
   requestId: string;
   taskId: string | null;
   boothId: string | null;
@@ -69,6 +85,7 @@ export const ledgerResultLabels: Record<PurchaseResult, string> = {
 
 export function ledgerStatus(line: ReconciliationLine) {
   if (line.proposal) return '补正待确认';
+  if (line.boothPricing?.pendingAllocation) return '待分配';
   if (line.recorderId) return '已确认';
   return line.purchaseId ? '待核对' : '待记录';
 }
@@ -124,12 +141,36 @@ export function ledgerMoney(value: string | bigint | number | null) {
 export function ledgerTotal(lines: readonly ReconciliationLine[], metric: LedgerMetric) {
   let known = 0n;
   let unknown = 0;
+  let values = 0;
+  const groups = new Map<string, ReconciliationLine[]>();
   for (const line of lines) {
+    const pricing = line.boothPricing;
+    if (metric !== 'plannedMinor' && pricing?.pendingAllocation) {
+      const key = JSON.stringify([pricing.receiptId, pricing.productKey]);
+      const group = groups.get(key);
+      if (group) group.push(line);
+      else groups.set(key, [line]);
+      continue;
+    }
+    values++;
     const value = line[metric];
     if (value === null) unknown++;
     else known += BigInt(value);
   }
-  return { amount: unknown === lines.length && unknown > 0 ? null : known, unknown };
+  // Product-level money can be counted in a booth/day total before customer
+  // allocation, but only when every candidate is present in the selected rows.
+  for (const candidates of groups.values()) {
+    const pricing = candidates[0].boothPricing!;
+    const planKnown = candidates.every(line => line.plannedMinor !== null);
+    values++;
+    if (pricing.pendingRequestCount !== candidates.length || pricing.productAmountMinor === null
+      || (metric === 'correctionMinor' && !planKnown)) unknown++;
+    else {
+      known += BigInt(pricing.productAmountMinor);
+      if (metric === 'correctionMinor') for (const line of candidates) known -= BigInt(line.plannedMinor!);
+    }
+  }
+  return { amount: unknown === values && unknown > 0 ? null : known, unknown };
 }
 
 function csvCell(value: string | number | bigint | null) {
@@ -166,7 +207,7 @@ export function exportReconciliation(report: ReconciliationReport, eventId: stri
   const lines = report.lines.map(line => [
     report.eventName, eventId, line.dayNumber, line.eventDay, line.venueName, line.hallName, line.boothCode, line.itemName, line.unitLabel,
     line.quantityRequested, line.referencePriceMinor, money(line.plannedMinor), line.quantity, line.unitPriceMinor, money(line.correctionMinor),
-    money(line.actualMinor), line.resultStatus ? ledgerResultLabels[line.resultStatus] : null, line.note, ledgerStatus(line),
+    money(line.actualMinor), line.boothExpenseId ? '摊位费用' : line.resultStatus ? ledgerResultLabels[line.resultStatus] : null, line.note, ledgerStatus(line),
     line.buyerName, line.buyerId, line.boughtAt, line.recorderName, line.recorderId, line.reconciledAt,
     line.customerName, line.customerRef, line.customerSource, line.requestId,
   ]);
@@ -191,6 +232,18 @@ export function exportReconciliation(report: ReconciliationReport, eventId: stri
         entry.previousBoothCode ?? null, entry.nextBoothCode ?? null, null, null, null, null]);
     }
     if (rows.length === 1) rows.push([...eventFields, ...version, '正式账目', ...Array<null>(extra.length - version.length - 1).fill(null)]);
+  }
+  if (report.lines.some(line => line.boothPricing || line.boothExpenseId)) {
+    rows[0][header.indexOf('实际单价（JPY）')] = '记账单价（JPY）';
+    rows[0].push('摊位收据编号', '参考原单价（JPY）', '现场商品单价（JPY）', '整摊实付（JPY，按收据编号去重）', '实付来源', '商品归属');
+    for (let index = 1; index < rows.length; index++) {
+      const line = report.lines[index - 1];
+      const price = line?.boothPricing;
+      rows[index].push(price?.receiptId ?? line?.boothExpenseId ?? null, price?.referenceUnitPriceMinor ?? null,
+        price?.actualUnitPriceMinor ?? null, price?.receiptAmountMinor ?? line?.originalReceiptAmountMinor ?? null,
+        line?.boothExpenseId || price?.amountSource === 'manual' ? '手填' : price?.amountSource === 'products' ? '商品合计' : null,
+        line?.boothExpenseId ? '独立摊位费用' : price?.pendingAllocation ? '待分配' : null);
+    }
   }
   if (report.lines.some(line => line.boothName)) {
     rows[0].push('社团名');

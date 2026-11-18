@@ -56,6 +56,7 @@ export type TaskEntryDraft = {
   priority: DemandPriority;
   boothNote?: { text: string; version: string | null };
   catalogImages?: File[];
+  orderNote?: { text: string; images: File[] };
   items: {
     name: string;
     referenceUnitPriceMinor: number | null;
@@ -66,14 +67,14 @@ export type TaskEntryDraft = {
 };
 
 type Upload = { file: File; path: string };
-type TaskEntryItem = Omit<TaskEntryDraft['items'][number], 'productImages'> & { taskId: string; images: string[] };
+type TaskEntryItem = Omit<TaskEntryDraft['items'][number], 'productImages'> & { taskId: string; images: string[]; orderNote?: { text: string; images: string[] } };
 type TaskEntryNote = NonNullable<TaskEntryDraft['boothNote']> & { images: string[] };
 
 type EntryAttempt = {
   id: string;
   signature: string;
   uploads: Upload[];
-  command: Omit<TaskEntryDraft, 'items' | 'boothNote' | 'catalogImages'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
+  command: Omit<TaskEntryDraft, 'items' | 'boothNote' | 'catalogImages' | 'orderNote'> & { items: TaskEntryItem[]; boothNote?: TaskEntryNote };
 };
 
 export class TaskEntryConflictError extends Error {}
@@ -104,10 +105,10 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: TaskEntryDraft): EntryAttempt {
-    const { items: draftItems, boothNote, catalogImages, expectedBoothName, ...entry } = draft;
+    const { items: draftItems, boothNote, catalogImages, orderNote, expectedBoothName, ...entry } = draft;
     // A refreshed catalog may show the new name before the save receipt arrives.
     // Replay that write with its original expected name and operation ID.
-    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages },
+    const signature = JSON.stringify({ ...entry, items: draftItems, boothNote, catalogImages, orderNote },
       (_key, value: unknown) => value instanceof File ? imageId(value) : value);
     if (attempt?.signature === signature) return attempt;
 
@@ -120,9 +121,10 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
         return path;
       });
     }
-    const items = draftItems.map(({ productImages, ...item }) => {
+    const items = draftItems.map(({ productImages, ...item }, index) => {
       const taskId = operationId();
-      return { ...item, taskId, images: imagePaths(productImages, taskId) };
+      return { ...item, taskId, images: imagePaths(productImages, taskId),
+        ...(index === 0 && orderNote ? { orderNote: { text: orderNote.text, images: imagePaths(orderNote.images, taskId) } } : {}) };
     });
     const command: EntryAttempt['command'] = { ...entry, expectedBoothName, items };
     if (boothNote) command.boothNote = { ...boothNote, images: imagePaths(catalogImages ?? [], 'note') };

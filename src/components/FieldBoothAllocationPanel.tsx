@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { FieldProductPriceFacts, paidLabel } from './FieldReceiptPrices.tsx';
 import { allocateBoothPurchase, loadBoothPurchaseAllocations, type BoothPurchaseAllocation } from '../lib/field-booth-purchase.ts';
 import { initialBoothAllocation, checkBoothAllocation } from '../lib/field-booth-allocation-draft.ts';
 import { formalDayLabel } from '../lib/field-formal-settlement.ts';
@@ -71,11 +72,15 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
     void submit();
   }}>
     <header><strong>{allocation.boothCode || '未定位摊位'}</strong><small>{formalDayLabel(allocation.eventDay)}</small></header>
+    <p>{paidLabel(allocation.amountSource)} {ledgerMoney(allocation.amountMinor)}</p>
     {allocation.note && <p className="field-booth-allocation-note">{allocation.note}</p>}
     {products.map(({ product, invalidTasks, remaining }) => <fieldset key={product.key} disabled={saving || blocked}>
       <legend>{product.name}</legend>
+      {product.actualUnitPriceMinor !== undefined && <dl className="field-ledger-details">
+        <FieldProductPriceFacts {...product} />
+      </dl>}
       <div className="field-booth-allocation-amount">
-        <span>实购 {product.quantity} {product.unitLabel}{product.amountMinor !== null && ' · ' + ledgerMoney(product.amountMinor)}</span>
+        <span>实购 {product.quantity} {product.unitLabel}{product.amountMinor !== null && ' · 分摊金额 ' + ledgerMoney(product.amountMinor)}</span>
         <span data-invalid={Boolean(invalidTasks.size) || remaining < 0 || undefined} aria-live="polite">
           {progressLabel(Boolean(invalidTasks.size), remaining, product.unitLabel)}
         </span>

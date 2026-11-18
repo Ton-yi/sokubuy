@@ -70,3 +70,28 @@
 .field-event-schedule legend { font-weight:600;margin-bottom:6px; }
 .field-event-schedule fieldset>div { display:flex;flex-wrap:wrap;gap:8px; }
 .field-event-schedule .text-button { justify-self:start; }
+
+.field-deferral-picker:not([data-compact]) {
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.field-deferral-picker:not([data-compact]) .field-deferral-clock-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+.field-deferral-picker:not([data-compact]) .field-time-wheels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+.field-deferral-picker:not([data-compact]) .field-wheel { min-width: 0; }
+.field-deferral-picker:not([data-compact]) .field-deferral-confirm { align-self: end; min-height: 48px; }
+.field-deferral-note, .field-deferral-note textarea, .field-deferral-recipients { min-width: 0; width: 100%; }
+.field-deferral-note textarea { resize: vertical; }
+.field-detail-sections .live-field-detail-defer .field-deferral-picker {
+  padding: 8px 0 0;
+  border: 0;
+  background: transparent;
+}

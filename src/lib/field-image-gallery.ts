@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CloudDemandTask, FieldDemandImage } from './cloud-demand.ts';
+import { fieldMediaCache } from './field-media-cache.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from './field-task-images.ts';
 import { signDemandImages, type FieldTaskLocationScope } from './field-task-location.ts';
@@ -48,6 +49,7 @@ export function useFieldImageSource({ client, teamId, eventId, userId }: FieldTa
     ({ image }) => image.path ? [image.path] : [],
   ))].sort()), [entries]);
   const key = JSON.stringify([teamId, eventId, userId, pathsKey, attempt]);
+  const cache = fieldMediaCache({ client, teamId, eventId, userId }).urls;
   const available = signed?.client === client && signed.key === key ? signed.urls : undefined;
 
   useEffect(() => {
@@ -65,10 +67,13 @@ export function useFieldImageSource({ client, teamId, eventId, userId }: FieldTa
   }, [client, teamId, eventId, userId, key, pathsKey]);
 
   const images = useMemo(() => entries.map(({ id, kind, label, image }): FieldImageSource => {
-    const url = image.path ? available?.get(image.path) : image.url || undefined;
-    const loading = Boolean(image.path && !available);
+    const url = image.path ? (available?.get(image.path) ?? cache.peek(image.path)) : image.url || undefined;
+    const loading = Boolean(image.path && !url && !available);
     return { id, kind, label, alt: image.alt || label, url, loading, failed: !loading && !url };
-  }), [entries, available]);
-  const retry = useCallback(() => setAttempt(previous => previous + 1), []);
+  }), [entries, available, cache]);
+  const retry = useCallback(() => {
+    cache.forget(JSON.parse(pathsKey) as string[]);
+    setAttempt(previous => previous + 1);
+  }, [cache, pathsKey]);
   return { images, retry };
 }

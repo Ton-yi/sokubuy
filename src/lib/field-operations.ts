@@ -28,6 +28,7 @@ export type FieldTaskState = TaskVersion & {
 
 export type FieldOperationsSnapshot = {
   tasks: FieldTaskState[];
+  boothExpenses?: { receiptId: string; eventDay: string | null; amountMinor: number | null }[];
   revision: string;
   startsAt: string | null;
   canWrite: boolean;
@@ -46,7 +47,8 @@ export type FieldOperation =
   | ({ type: 'assign'; assigneeIds: string[] } & TaskVersion)
   | ({ type: 'record'; quantity: number; unitPriceMinor: number | null; note: string; resultStatus: PurchaseResult } & TaskVersion)
   | ({ type: 'mark'; mark: ProvisionalResult } & TaskVersion)
-  | { type: 'add'; boothId: string; itemName: string; quantity: number; unitPriceMinor: number | null; customerName: string; note: string }
+  | { type: 'add'; boothId: string; itemName: string; quantity: number; unitPriceMinor: number | null; customerName: string; note: string;
+      referenceUnitPriceMinor?: number; productImages?: string[]; temporaryTaskId?: string }
   | { type: 'finalize'; expectedRevision: string };
 
 export type FieldOperationReceipt = {
@@ -125,6 +127,7 @@ export async function executeFieldOperation(
   if (error?.code === '42501') throw new FieldWriteRejectedError(command.type === 'assign'
     ? '当前账号或所选队友已无法操作这项任务。' : '当前账号无权执行此操作。');
   if (error?.code === '40001') throw new FieldWriteRejectedError('任务或活动记录已变更，请刷新后核对。');
+  if (error?.code === '23503' && command.type === 'add') throw new FieldWriteRejectedError('商品图尚未保存，请保留图片后重试。');
   if (error?.code === '23P01' && command.type === 'add') throw new FieldWriteRejectedError(
     error.message === 'An independent booth task already uses one of these halves.'
       ? '这个合摊的半摊已有独立任务，请刷新后核对摊位。'

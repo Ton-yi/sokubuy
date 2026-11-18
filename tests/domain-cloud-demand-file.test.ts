@@ -30,6 +30,17 @@ test('cloud demand files preserve source labels and distinguish unset prices fro
   assert.equal(document.boothCustomerNotes[0].note, '1 行目\n2 行目');
 });
 
+test('customer notes can contain attachments alone and keep them out of catalog and product references', () => {
+  const input = sample();
+  const note = { boothRef: 'one', customerRef: 'buyer', images: [{ url: 'https://example.test/note.png', alt: '客户附图' }] };
+  const doc = parseCloudDemandFile(JSON.stringify({ ...input, boothCustomerNotes: [note] }));
+  assert.deepEqual(doc.boothCustomerNotes[0], { ...note, note: '' });
+  assert.deepEqual(doc.booths[0].boothImage, []);
+  assert.deepEqual(doc.requests[0].requestImage, []);
+  assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, boothCustomerNotes: [{ ...note, images: [] }] })));
+  assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, boothCustomerNotes: [{ ...note, images: [{ url: 'http://example.test/p.png' }] }] })));
+});
+
 test('cloud demand files reject ambiguous identifiers and detached booth notes', () => {
   const input = sample();
   assert.throws(() => parseCloudDemandFile(JSON.stringify({ ...input, requests: [...input.requests, input.requests[0]] })), /需求编号.*重复/);

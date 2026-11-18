@@ -6,11 +6,13 @@ import { mapRequestBearer } from './map-request-auth.ts';
 import type { FieldPhoto } from './field-photos.ts';
 
 export type BoothPurchaseOutcome = 'purchased' | 'partial' | 'unavailable';
+export type BoothPaidSource = 'manual' | 'products';
 export type BoothPurchaseDraft = {
   outcome: BoothPurchaseOutcome;
   amountMinor: number | null;
   note: string;
-  products: readonly { key: string; quantity: number }[];
+  amountSource?: BoothPaidSource;
+  products: readonly { key: string; quantity: number; actualUnitPriceMinor?: number | null }[];
   images: readonly { id: string; file: File }[];
 };
 export type BoothPurchaseSummary = {
@@ -18,7 +20,10 @@ export type BoothPurchaseSummary = {
   outcome: BoothPurchaseOutcome;
   amountMinor: number | null;
   note: string;
-  products: { key: string; quantity: number; amountMinor?: number | null }[];
+  amountSource?: BoothPaidSource | null;
+  boothExpenseMinor?: number | null;
+  products: { key: string; quantity: number; amountMinor?: number | null;
+    actualUnitPriceMinor?: number | null; referenceUnitPriceMinor?: number | null }[];
   pendingAllocation: boolean;
   memberPendingAllocation?: boolean;
   unallocatedAmountMinor?: number | null;
@@ -31,7 +36,10 @@ export type BoothPurchaseAllocation = {
   boothCode: string;
   note: string;
   amountMinor: number | null;
+  amountSource?: BoothPaidSource | null;
   products: {
+    referenceUnitPriceMinor?: number | null;
+    actualUnitPriceMinor?: number | null;
     key: string;
     name: string;
     unitLabel: string;
@@ -85,6 +93,20 @@ export function boothPurchaseProductAmounts(products: readonly { quantity: numbe
   });
 }
 
+export function pricedBoothPayment(products: readonly { key: string; quantity: number; actualUnitPriceMinor: number | null }[],
+  amountSource: BoothPaidSource, manualAmount: number | null) {
+  const prices = products.map(row => ({ quantity: row.quantity, unitPriceMinor: row.actualUnitPriceMinor }));
+  if (!products.every(row => validMoney(row.actualUnitPriceMinor)) || !validMoney(manualAmount)) {
+    throw new FieldWriteRejectedError('请核对商品单价与整摊实付。');
+  }
+  const amounts = amountSource === 'manual' && manualAmount === null ? products.map(row => row.quantity ? null : 0)
+    : boothPurchaseProductAmounts(prices, amountSource === 'manual' ? manualAmount : null);
+  const amountMinor = amountSource === 'manual' ? manualAmount : amounts.every((value): value is number => value !== null)
+    ? amounts.reduce((sum, value) => sum + value, 0) : null;
+  if (!amounts.every(validMoney) || !validMoney(amountMinor)) throw new FieldWriteRejectedError('摊位金额超出可记录范围。');
+  return { amountMinor, products: products.map((row, index) => ({ ...row, amountMinor: amounts[index] })) };
+}
+
 export function boothRecordingRows(rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>) {
   const outstanding = rows.filter(row => (states.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done');
   return outstanding.length ? outstanding : rows;
@@ -101,16 +123,21 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   const working = boothRecordingRows(rows, states).slice().sort((a, b) => a.taskId.localeCompare(b.taskId));
   const anchor = working[0];
   if (!anchor || !validMoney(draft.amountMinor)) throw new FieldWriteRejectedError('请核对摊位和实际使用金额。');
-  const quantities = new Map(draft.products.map(item => [item.key, item.quantity]));
+  const entries = new Map(draft.products.map(item => [item.key, item]));
   const grouping = fieldBoothProductGroups(working);
   const products = grouping.map(group => {
-    const quantity = draft.outcome === 'unavailable' ? 0 : draft.outcome === 'purchased' ? group.quantity : quantities.get(group.key);
+    const quantity = draft.outcome === 'unavailable' ? 0 : draft.outcome === 'purchased' ? group.quantity : entries.get(group.key)?.quantity;
     if (quantity === undefined || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > group.quantity) {
       throw new FieldWriteRejectedError('请按商品核对实际购买数。');
     }
-    return { key: group.key, quantity, unitPriceMinor: group.unitPriceMinor };
+    const actual = entries.get(group.key)?.actualUnitPriceMinor;
+    return { key: group.key, quantity, unitPriceMinor: group.unitPriceMinor, actualUnitPriceMinor: actual === undefined ? group.unitPriceMinor : actual };
   });
-  const amounts = boothPurchaseProductAmounts(products, draft.amountMinor);
+  // Replays of v0.1.93 operations must retain the original JSON and operation hash.
+  const priced = draft.amountSource && pricedBoothPayment(products.map(({ key, quantity, actualUnitPriceMinor }) => ({
+    key, quantity, actualUnitPriceMinor,
+  })), draft.amountSource, draft.amountMinor);
+  const amounts = priced ? priced.products.map(item => item.amountMinor) : boothPurchaseProductAmounts(products, draft.amountMinor);
   if (!amounts.every(validMoney)) throw new FieldWriteRejectedError('摊位金额超出可记录范围。');
   const knownTotal = amounts.every((n): n is number => n !== null) ? amounts.reduce((sum, amount) => sum + amount, 0) : null;
   if (!validMoney(knownTotal)) throw new FieldWriteRejectedError('摊位金额超出可记录范围。');
@@ -138,9 +165,10 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
     p_anchor_task_id: anchor.taskId,
     p_record: {
       outcome: draft.outcome,
-      amountMinor: draft.amountMinor ?? knownTotal,
+      amountMinor: priced ? priced.amountMinor : draft.amountMinor ?? knownTotal,
+      ...(priced ? { amountSource: draft.amountSource } : {}),
       note: draft.note,
-      products: products.map((row, index) => ({ key: row.key, quantity: row.quantity, amountMinor: amounts[index] })),
+      products: priced?.products ?? products.map((row, index) => ({ key: row.key, quantity: row.quantity, amountMinor: amounts[index] })),
       lines,
       imagePaths: paths,
     },
@@ -175,6 +203,8 @@ export async function loadBoothPurchaseAllocations(client: SupabaseClient, scope
       && (item.eventDay === null || typeof item.eventDay === 'string') && Array.isArray(item.products)
       && item.products.every(product => product && typeof product.key === 'string' && typeof product.name === 'string'
         && typeof product.unitLabel === 'string' && Number.isSafeInteger(product.quantity) && product.quantity > 0
+        && (product.actualUnitPriceMinor === undefined || validMoney(product.actualUnitPriceMinor))
+        && (product.referenceUnitPriceMinor === undefined || validMoney(product.referenceUnitPriceMinor))
         && validMoney(product.amountMinor) && Array.isArray(product.requests)
         && product.requests.every(row => row && typeof row.taskId === 'string' && typeof row.customerName === 'string'
           && Number.isSafeInteger(row.requested) && row.requested > 0));

@@ -21,7 +21,9 @@ import {
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
 import FieldChatRoomPresence from './FieldChatRoomPresence.tsx';
+import FieldMessageBubble from './FieldMessageBubble.tsx';
 import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
+import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './field-chat.css';
 
@@ -488,6 +490,12 @@ function ChatRoom({
   const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
   const canCompose = status !== 'denied';
   const editorDisabled = pending !== undefined || !canCompose;
+  useFieldListPull(transcript, active ? 'chat' : undefined, () => {
+    const editor = input.current;
+    if (!archive && !editorDisabled && editor && !editor.closest('[inert]') && editor !== document.activeElement) {
+      editor.focus({ preventScroll: true });
+    }
+  });
   const boothLookup = useMemo(() => createFieldChatBoothIndex(booths), [booths]);
   const filteredBooths = useMemo(() => query?.kind === 'booth'
     ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
@@ -1066,6 +1074,7 @@ function ChatRoom({
         // Hidden tabs report zero-sized logs; that is not a return to the end.
         if (active && event.currentTarget.clientHeight > 0) followEnd.current = fieldChatAtEnd(event.currentTarget);
       }}>
+      <div className="field-list-motion field-chat-message-list" data-list-content="chat">
       {unavailableMessageRoom && <div role="status">当前日期下无法打开标记所在的聊天室。
         <button type="button" className="text-button" onClick={onRequestedMessageConsumed}>关闭</button></div>}
       {requestedMessage && jumpError && <div role="status">{jumpError}
@@ -1104,34 +1113,32 @@ function ChatRoom({
             onMention={!editorDisabled && message.authorId !== userId ? focus => mentionAuthor(message, focus) : undefined}
             onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
             : <span className="field-chat-avatar-space" aria-hidden="true" />}
-          <div className="field-chat-message-content">
-            <div className="field-chat-message-meta"><strong>{message.authorName}</strong><time dateTime={message.createdAt}>{clock.format(new Date(message.createdAt))}</time></div>
-            <div className="field-chat-bubble">
-              {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
-              {marks.filter(mark => !shownInline.has(mark)).map(mark => {
-                const key = `${mark.mapId}/${mark.boothId ?? ''}`;
-                const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
-                return onMarkOpen
-                  ? <button key={key} type="button" className="field-chat-task field-chat-mark"
-                    onClick={() => onMarkOpen(mark)}>{label}</button>
-                  : <span key={key} className="field-chat-task">{label}</span>;
-              })}
-              {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
-              {message.body && <p>{bodyContent}</p>}
-              {attachmentBooth && onBoothOpen && <ChatBoothLink attachment booth={attachmentBooth}
-                text={message.taskLabel ?? attachmentBooth.code} onOpen={onBoothOpen} />}
-              {message.taskId && !(attachmentBooth && onBoothOpen) && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                onTaskOpen(message.taskId!, message.referenceKind);
-              }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
-              {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
-              {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label="聊天图片"
-                active={active} loadImage={loadAttachment} />}
-            </div>
-          </div>
+          <FieldMessageBubble author={message.authorName} dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
+            {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+            {marks.filter(mark => !shownInline.has(mark)).map(mark => {
+              const key = `${mark.mapId}/${mark.boothId ?? ''}`;
+              const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
+              return onMarkOpen
+                ? <button key={key} type="button" className="field-chat-task field-chat-mark"
+                  onClick={() => onMarkOpen(mark)}>{label}</button>
+                : <span key={key} className="field-chat-task">{label}</span>;
+            })}
+            {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
+            {message.body && <p>{bodyContent}</p>}
+            {attachmentBooth && onBoothOpen && <ChatBoothLink attachment booth={attachmentBooth}
+              text={message.taskLabel ?? attachmentBooth.code} onOpen={onBoothOpen} />}
+            {message.taskId && !(attachmentBooth && onBoothOpen) && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onTaskOpen(message.taskId!, message.referenceKind);
+            }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
+            {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
+            {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label="聊天图片"
+              active={active} loadImage={loadAttachment} />}
+          </FieldMessageBubble>
         </article>;
       })}
+      </div>
     </div>
     {canCompose && <form className="field-chat-compose" onSubmit={submit}>
       {hasAttachments && <div className="field-chat-attachments" aria-label="消息附件与提示">

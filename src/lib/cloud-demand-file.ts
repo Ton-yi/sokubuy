@@ -23,7 +23,7 @@ export interface CloudDemandBooth {
   boothImage: CloudDemandImage[];
   boothURL: string | null;
 }
-export interface CloudDemandBoothCustomerNote { boothRef: string; customerRef: string; note: string }
+export interface CloudDemandBoothCustomerNote { boothRef: string; customerRef: string; note: string; images?: CloudDemandImage[] }
 export interface CloudDemandRequest {
   externalRequestId: string;
   customerRef: string;
@@ -185,10 +185,11 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
   const boothCustomerNotes = (data.boothCustomerNotes === undefined ? [] : entries(data.boothCustomerNotes, '客户摊位备注', 0, maxEntries))
     .map((item, index): CloudDemandBoothCustomerNote => {
       const label = `客户摊位备注第 ${index + 1} 条`;
-      const row = object(item, label, ['boothRef', 'customerRef', 'note']);
+      const row = object(item, label, ['boothRef', 'customerRef', 'note', 'images']);
       const refs = references(row, label);
       if (!requestPairs.has(pairKey(refs))) invalid(label, '该客户在此摊位没有对应需求');
-      return { ...refs, note: text(row.note, label, 2000, false, true) };
+      const pictures = images(row.images, label + '附图', bundled);
+      return { ...refs, note: text(row.note ?? '', label, 2000, pictures.length > 0, true), ...(pictures.length ? { images: pictures } : {}) };
     });
   ensureUnique(boothCustomerNotes.map(pairKey), '同一客户与摊位的备注');
   return { format: CLOUD_DEMAND_FORMAT, sourceSystem, currency: 'JPY', customers, booths, boothCustomerNotes, requests };

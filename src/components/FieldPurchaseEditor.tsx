@@ -1,3 +1,5 @@
+import { fieldInteger, fieldMoney } from '../lib/field-money.ts';
+export { fieldInteger, fieldMoney };
 import { useRef, useState, type FormEvent } from 'react';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import { suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
@@ -19,19 +21,6 @@ export type PurchaseEditorRecovery = {
   onReview?: () => void;
 };
 type SavePurchase = (command: RecordOperation, draft?: PurchaseDraft) => void;
-const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
-
-export function fieldInteger(raw: string, limit = Number.MAX_SAFE_INTEGER) {
-  const text = raw.normalize('NFKC').trim();
-  if (!/^[0-9]+$/.test(text)) return null;
-  const value = Number(text);
-  return Number.isSafeInteger(value) && value <= limit ? value : null;
-}
-
-export function fieldMoney(amount: number | null | undefined) {
-  return amount == null ? '待补价' : yen.format(amount);
-}
-
 function usePurchaseInput(initial: () => PurchaseDraftInput, recovery?: PurchaseEditorRecovery) {
   const draft = useRef(recovery?.draft);
   const [input, setInput] = useState<PurchaseDraftInput>(() => {

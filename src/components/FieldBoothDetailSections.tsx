@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
-import { fieldBoothProductGroups, fieldBoothTodoKey } from '../lib/field-booth-todos.ts';
+import { fieldBoothProductGroups, fieldBoothTodoKey, type FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import { loadBoothPurchaseNotePhotos } from '../lib/field-booth-purchase.ts';
 import { buildFieldImageGallery, useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
-import { withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { fieldMediaCache } from '../lib/field-media-cache.ts';
 import { loadFieldPhotos, type FieldPhoto } from '../lib/field-photos.ts';
+import { fieldOrderNotes } from '../lib/field-order-notes.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -35,40 +36,52 @@ function photoEntries(photos: readonly FieldPhoto[], label: string): ImageViewer
 export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId }, rows, revision, children }:
   Props & { revision?: string | number; children: ReactNode }) {
   const idsKey = JSON.stringify([...new Set(rows.map(row => row.taskId))].sort());
-  const request = useMemo(() => ({ client, teamId, eventId, userId, ids: JSON.parse(idsKey) as string[], revision }),
-    [client, teamId, eventId, userId, idsKey, revision]);
+  const ids = useMemo(() => JSON.parse(idsKey) as string[], [idsKey]);
+  const albums = fieldMediaCache({ client, teamId, eventId, userId }).albums;
+  const key = JSON.stringify([idsKey, revision]);
+  const dedicatedKey = key + '/dedicated';
+  const notesKey = key + '/notes';
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ request: typeof request; photos?: Photos; error?: string }>();
-  const retry = useCallback(() => setAttempt(index => index + 1), []);
+  const [result, setResult] = useState<{ albums: typeof albums; key: string; attempt: number;
+    dedicated?: FieldPhoto[] | null; notes?: FieldPhoto[] | null }>();
+  const retry = useCallback(() => {
+    albums.forget([dedicatedKey, notesKey]);
+    setAttempt(index => index + 1);
+  }, [albums, dedicatedKey, notesKey]);
   useEffect(() => {
-    const controller = new AbortController();
-    async function readDedicated(): Promise<FieldPhoto[]> {
-      const result: FieldPhoto[] = [];
-      // Existing field photos live in task-specific folders. Bound the number of simultaneous reads.
-      for (let index = 0; index < request.ids.length; index += 6) {
-        controller.signal.throwIfAborted();
-        const batch = request.ids.slice(index, index + 6);
-        const pages = await withFieldRequestDeadline(controller.signal, signal =>
-          Promise.all(batch.map(taskId => loadFieldPhotos(client, { teamId, eventId, userId, taskId }, signal))));
-        result.push(...pages.flat());
+    let active = true;
+    const read = async (kind: 'dedicated' | 'notes', cacheKey: string, fetch: (signal: AbortSignal) => Promise<FieldPhoto[]>) => {
+      let photos: FieldPhoto[] | null;
+      try {
+        const entries = await albums.read([cacheKey], async (_, signal) => new Map([[cacheKey, await fetch(signal)]]));
+        photos = entries.get(cacheKey) ?? [];
+      } catch { photos = null; }
+      if (active) setResult(previous => ({
+        ...(previous?.albums === albums && previous.key === key && previous.attempt === attempt ? previous : undefined),
+        albums, key, attempt, [kind]: photos,
+      }));
+    };
+    void read('dedicated', dedicatedKey, async signal => {
+      const photos: FieldPhoto[] = [];
+      for (let index = 0; index < ids.length; index += 6) {
+        signal.throwIfAborted();
+        const part = await Promise.all(ids.slice(index, index + 6).map(taskId =>
+          loadFieldPhotos(client, { teamId, eventId, userId, taskId }, signal)));
+        photos.push(...part.flat());
       }
-      return result;
-    }
-    void Promise.allSettled([
-      readDedicated(),
-      withFieldRequestDeadline(controller.signal, signal => loadBoothPurchaseNotePhotos(client, { teamId, eventId, userId }, request.ids, signal)),
-    ]).then(([dedicated, notes]) => {
-      if (controller.signal.aborted) return;
-      const unavailable = [dedicated.status === 'rejected' && '实拍图', notes.status === 'rejected' && '购买备注图'].filter(Boolean);
-      setResult({ request, photos: { dedicated: dedicated.status === 'fulfilled' ? dedicated.value : [],
-        notes: notes.status === 'fulfilled' ? notes.value : [] },
-        error: unavailable.length ? '暂时无法读取' + unavailable.join('、') + '。' : undefined });
+      return photos;
     });
-    return () => controller.abort();
-  }, [request, client, teamId, eventId, userId, attempt]);
-  const current = result?.request === request ? result : undefined;
+    void read('notes', notesKey, signal => loadBoothPurchaseNotePhotos(client, { teamId, eventId, userId }, ids, signal));
+    return () => { active = false; };
+  }, [albums, key, dedicatedKey, notesKey, ids, client, teamId, eventId, userId, attempt]);
+  const current = result?.albums === albums && result.key === key && result.attempt === attempt ? result : undefined;
+  const dedicated = current?.dedicated === null ? null : current?.dedicated ?? albums.peek(dedicatedKey);
+  const notes = current?.notes === null ? null : current?.notes ?? albums.peek(notesKey);
+  const unavailable = [dedicated === null && '实拍图', notes === null && '购买备注图'].filter(Boolean);
   const booth = rows[0] ? fieldBoothTodoKey(rows[0]) : null;
-  return <BoothPhotos.Provider key={JSON.stringify([teamId, eventId, userId, booth])} value={{ ...current, loading: !current, retry }}>
+  return <BoothPhotos.Provider key={JSON.stringify([teamId, eventId, userId, booth])} value={{ photos: { dedicated: dedicated ?? [], notes: notes ?? [] },
+    error: unavailable.length ? '暂时无法读取' + unavailable.join('、') + '。' : undefined,
+    loading: dedicated === undefined || notes === undefined, retry }}>
     {children}
   </BoothPhotos.Provider>;
 }
@@ -79,33 +92,39 @@ export function FieldRecordedPurchasePhotos() {
     empty={null} onRetry={media?.retry} />;
 }
 
-export function FieldBoothProducts({ rows, scope }: Props) {
-  const products = useMemo(() => fieldBoothProductGroups(rows).map(product => ({ ...product,
-    images: demandEntries(product.rows.flatMap(row => taskProductImages(row)), '商品图') })), [rows]);
-  const [opening, setOpening] = useState<{ productKey: string; trigger: HTMLButtonElement }>();
-  const selected = opening && products.find(product => product.key === opening.productKey);
-  return <section className="booth-detail-products" aria-label="商品明细">
-    <table><thead><tr><th scope="col">商品名</th><th scope="col">参考单价</th><th scope="col">需要数</th></tr></thead>
-      <tbody>{products.map(product => <tr key={product.key}><td>{product.images.length
-        ? <button type="button" data-no-swipe onClick={event => setOpening({ productKey: product.key, trigger: event.currentTarget })}>
-          {product.name}</button> : product.name}</td>
-        <td>{fieldMoney(product.unitPriceMinor)}</td><td>× {product.quantity}{product.unitLabel}</td></tr>)}</tbody>
+export function FieldProductName({ product, scope }: { product: FieldBoothProductGroup; scope: FieldTaskLocationScope }) {
+  const images = useMemo(() => demandEntries(product.rows.flatMap(row => taskProductImages(row)), '商品图'), [product]);
+  const [opener, setOpener] = useState<HTMLButtonElement>();
+  if (!images.length) return <>{product.name}</>;
+  return <span onClick={event => event.stopPropagation()}>
+    <button className="booth-product-name" type="button" data-no-swipe onClick={event => setOpener(event.currentTarget)}>{product.name}</button>
+    {opener && <FieldImageViewer scope={scope} entries={images} restoreTo={opener} onClose={() => setOpener(undefined)} />}
+  </span>;
+}
+
+export function FieldBoothProducts({ rows, scope, onEdit }: Props & { onEdit?: (key?: string) => void }) {
+  const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
+  return <section className="booth-detail-products" aria-label="商品明细" data-editable={Boolean(onEdit) || undefined}
+    onClick={onEdit ? () => onEdit() : undefined}>
+    {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => { event.stopPropagation(); onEdit(); }}>编辑商品明细</button>}
+    <table><thead><tr><th scope="col">商品名</th><th scope="col">参考单价</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">需要数</th></tr></thead>
+      <tbody>{products.map(product => <tr key={product.key} onClick={onEdit ? event => { event.stopPropagation(); onEdit(product.key); } : undefined}><td><FieldProductName product={product} scope={scope} /></td>
+        <td>{fieldMoney(product.unitPriceMinor)}</td><td className="booth-product-times" aria-hidden="true">×</td><td className="booth-product-quantity">{product.quantity}</td></tr>)}</tbody>
     </table>
     {!products.length && <p className="field-shared-empty">此摊位暂无商品需求。</p>}
-    {opening && selected?.images.length ? <FieldImageViewer scope={scope} entries={selected.images}
-      restoreTo={opening.trigger} onClose={() => setOpening(undefined)} /> : null}
   </section>;
 }
 
-export function FieldBoothNotes({ rows, scope, purchaseNotes = [] }: Props & { purchaseNotes?: readonly string[] }) {
-  const media = useContext(BoothPhotos);
-  const notes = [...new Set([...rows.flatMap(row => [row.boothTaskNote?.text, row.boothCustomerNote, row.note]), ...purchaseNotes]
-    .flatMap(note => note?.trim() ? [note.trim()] : []))].join('\n');
-  const noteEntries = useMemo(() => demandEntries(rows.flatMap(row => row.boothTaskNote?.images ?? []), '备注图'), [rows]);
+export function FieldBoothNotes({ rows, scope }: Props) {
+  const groups = useMemo(() => fieldOrderNotes(rows), [rows]);
+  const groupId = useId();
+  const [selectedId, setSelectedId] = useState('');
+  const selected = groups.find(group => group.id === selectedId) ?? groups[0];
+  const noteEntries = useMemo(() => demandEntries(selected?.images ?? [], '备注图'), [selected]);
   const signed = useFieldImageSource(scope, noteEntries);
-  const entries: ImageViewerEntry[] = [...signed.images, ...photoEntries(media?.photos?.notes ?? [], '购买备注图')];
   const [opening, setOpening] = useState<Opening>();
-  const [expanded, setExpanded] = useState(false);
+  const [expandedId, setExpandedId] = useState('');
+  const expanded = selected?.id === expandedId;
   const [overflows, setOverflows] = useState(false);
   const body = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -116,23 +135,40 @@ export function FieldBoothNotes({ rows, scope, purchaseNotes = [] }: Props & { p
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [notes, expanded]);
-  if (!notes && !entries.length) return null;
+  }, [selected, expanded]);
+  if (!selected) return null;
+  function selectNote(id: string) { setSelectedId(id); setExpandedId(''); setOpening(undefined); }
   return <section className="booth-detail-notes" aria-label="备注" data-expanded={expanded || undefined}>
-    <div className="booth-detail-note-head">
-      <h3>备注</h3>
-      {entries.length > 0 && <div className="booth-detail-note-images" aria-label="备注图片" dir="rtl">{entries.map((entry, index) =>
-        <button type="button" className="booth-detail-note-thumb" data-no-swipe dir="ltr" key={entry.id}
-          data-first={index === 0 || undefined} aria-label={'查看' + entry.label}
-          onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
-          {entry.url ? <img src={entry.url} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={14} />}
-        </button>)}</div>}
+    <div className="booth-detail-note-head"><h3>备注</h3>
+      {groups.length > 1 && <div className="booth-order-note-tabs" role="tablist" aria-label="选择订单备注">{groups.map((group, index) =>
+        <button type="button" data-no-swipe key={group.id} id={groupId + '-' + index} role="tab" aria-selected={selected.id === group.id}
+          aria-controls={groupId + '-panel'} tabIndex={selected.id === group.id ? 0 : -1} onClick={() => selectNote(group.id)}
+          onKeyDown={event => {
+            let next: number;
+            if (event.key === 'ArrowRight') next = (index + 1) % groups.length;
+            else if (event.key === 'ArrowLeft') next = (index + groups.length - 1) % groups.length;
+            else if (event.key === 'Home') next = 0;
+            else if (event.key === 'End') next = groups.length - 1;
+            else return;
+            event.preventDefault();
+            selectNote(groups[next].id);
+            document.getElementById(groupId + '-' + next)?.focus();
+          }}>{group.label}</button>)}</div>}
     </div>
-    {notes && <p className="booth-detail-note-text" ref={body}>{notes}</p>}
-    {(overflows || expanded) && <button type="button" className="booth-detail-note-toggle" aria-expanded={expanded}
-      aria-label={expanded ? '收起备注' : '展开全部备注'} onClick={() => setExpanded(value => !value)} />}
-    {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger}
-      onRetry={() => { signed.retry(); media?.retry(); }} onClose={() => setOpening(undefined)} />}
+    <div id={groupId + '-panel'} role={groups.length > 1 ? 'tabpanel' : undefined}
+      aria-labelledby={groups.length > 1 ? groupId + '-' + groups.indexOf(selected) : undefined}>
+    {signed.images.length > 0 && <div className="booth-detail-note-images" aria-label="备注图片" dir="rtl">{signed.images.map((entry,index) =>
+      <button type="button" className="booth-detail-note-thumb" data-no-swipe dir="ltr" key={entry.id}
+        data-first={index === 0 || undefined} aria-label={'查看' + entry.label}
+        onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
+        {entry.url ? <img src={entry.url} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={14} />}
+      </button>)}</div>}
+    {selected.text && <p className="booth-detail-note-text" ref={body}>{selected.text}</p>}
+    {selected.text && (overflows || expanded) && <button type="button" className="booth-detail-note-toggle" aria-expanded={expanded}
+      aria-label={expanded ? '收起备注' : '展开全部备注'} onClick={() => setExpandedId(expanded ? '' : selected.id)} />}
+    </div>
+    {opening && <FieldImageViewer entries={signed.images} initialImageId={opening.id} restoreTo={opening.trigger}
+      onRetry={signed.retry} onClose={() => setOpening(undefined)} />}
   </section>;
 }
 

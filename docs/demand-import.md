@@ -6,6 +6,8 @@
 
 旧格式的 `booths[].boothImage` 和 `requests[].requestImage` 仍可导入。活动里将这两处的参考图片汇入对应摊位的品书图，并去除重复图片。任务管理里从商品栏上传的图片随各自的商品保存。
 
+客户在摊位的订单备注可写入 `boothCustomerNotes[]`。用 `boothRef` 和 `customerRef` 关联需求，`note` 保存文字，`images` 接受最多 10 个含 HTTPS `url` 和可选 `alt` 的图片对象。有附图时可以省略文字。现场详情按客户分别显示这些附件。
+
 摊位的 `day` 为从 `1` 开始的整数，按活动安排的日期顺序对应第几天。例如活动定在 11 月 13 日和 11 月 16 日时，`day: 2` 对应 11 月 16 日。需求和客户摊位备注通过 `boothRef` 归入相应活动日。同一会场、展厅、摊位编号可在不同日出现，分别使用独立 `boothRef`。`externalRequestId` 在同一活动及来源系统内仍须唯一。
 
 ```json

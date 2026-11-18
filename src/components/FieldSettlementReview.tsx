@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, Download, Search } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import FieldFormalSettlement, { FrozenLedgerTaskActions } from './FieldFormalSettlement.tsx';
+import { FieldProductPriceFacts, paidLabel } from './FieldReceiptPrices.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import { operationId } from '../lib/id.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -54,13 +55,20 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
       <span>{frozen ? '正式账目' : ledgerStatus(line)}</span>
     </div>}
     <dl className="field-ledger-details">
-      <div><dt>计划</dt><dd>{line.quantityRequested} · 参考单价 {ledgerMoney(line.referencePriceMinor)}
-        <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>
-      <div><dt>实际</dt><dd>{line.resultStatus && line.quantity !== null
+      {!line.boothExpenseId && <div><dt>计划</dt><dd>{line.quantityRequested} · 参考单价 {ledgerMoney(line.referencePriceMinor)}
+        <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>}
+      {line.boothPricing && <>
+        <FieldProductPriceFacts {...line.boothPricing} quantity={line.boothPricing.productQuantity} />
+        <div><dt>{paidLabel(line.boothPricing.amountSource)}</dt><dd>{ledgerMoney(line.boothPricing.receiptAmountMinor)}</dd></div>
+      </>}
+      {line.boothExpenseId ? <><div><dt>无实购商品的摊位费用</dt><dd>{ledgerMoney(line.originalReceiptAmountMinor ?? null)}</dd></div>
+        <div><dt>核对金额</dt><dd>{ledgerMoney(line.actualMinor)}</dd></div></> : <div><dt>{line.boothPricing ? '本需求分摊' : '实际'}</dt><dd>{line.resultStatus && line.quantity !== null
         ? <>{line.quantity} · {ledgerResultLabels[line.resultStatus]}
-          {line.quantity > 0 && ' · 单价 ' + ledgerMoney(line.unitPriceMinor)}
+          {line.quantity > 0 && (line.boothPricing
+            ? line.unitPriceMinor !== null && ' · 分摊单价 ' + ledgerMoney(line.unitPriceMinor)
+            : ' · 单价 ' + ledgerMoney(line.unitPriceMinor))}
           <br />金额 {ledgerMoney(line.actualMinor)}</>
-        : '尚未记录'}</dd></div>
+        : line.boothPricing?.pendingAllocation ? '待分配' : '尚未记录'}</dd></div>}
       <div><dt>补正金额</dt><dd>{ledgerMoney(line.correctionMinor)}</dd></div>
       <div><dt>购买人</dt><dd>{line.buyerName || '—'}</dd></div>
       <div><dt>录入人</dt><dd>{line.recorderName || '—'}</dd></div>
@@ -71,13 +79,13 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
     {line.note && <p className="field-ledger-note">{line.note}</p>}
     {proposal && <div className="field-ledger-proposal">
       <strong>{proposal.actorName} 提出的补正</strong>
-      <p>{proposal.quantity} · {ledgerResultLabels[proposal.resultStatus]}
-        {proposal.quantity > 0 && ' · 单价 ' + ledgerMoney(proposal.unitPriceMinor)} · 金额 {ledgerMoney(proposal.amountMinor)}</p>
+      <p>{!line.boothExpenseId && <>{proposal.quantity} · {ledgerResultLabels[proposal.resultStatus]}</>}
+        {!line.boothExpenseId && proposal.quantity > 0 && ' · 单价 ' + ledgerMoney(proposal.unitPriceMinor)} · 金额 {ledgerMoney(proposal.amountMinor)}</p>
       {proposal.note && <p className="field-ledger-note">{proposal.note}</p>}
     </div>}
     {feedback?.error && <p className="field-error" role="alert">{feedback.error}</p>}
     {feedback?.notice && <p className="field-notice" role="status">{feedback.notice}</p>}
-    {onEdit && <button type="button" className="text-button" disabled={busy} onClick={onEdit}>编辑摊位号与商品图</button>}
+    {onEdit && !line.boothExpenseId && <button type="button" className="text-button" disabled={busy} onClick={onEdit}>编辑摊位号与商品图</button>}
     {onSave && commandBase && (editing ? <ReconciliationEditor line={line} base={commandBase} busy={busy}
       onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
       : <div className="live-field-detail-actions">
@@ -123,9 +131,9 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
 
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
     <div className="field-entry-grid">
-      <label>实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)}
-        disabled={busy || changed} required /></label>
-      <label>实际单价（日元）<input inputMode="numeric" placeholder="未知可留空" value={price}
+      {!line.boothExpenseId && <label>实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)}
+        disabled={busy || changed} required /></label>}
+      <label>{line.boothExpenseId ? '摊位费用（日元）' : line.boothPricing ? '分摊单价（日元）' : '实际单价（日元）'}<input inputMode="numeric" placeholder="未知可留空" value={price}
         onChange={event => setPrice(event.target.value)} disabled={busy || changed} /></label>
     </div>
     {fieldInteger(quantity) === 0 && <label className="live-field-inline"><input type="checkbox" checked={cancelled}

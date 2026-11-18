@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { initialBoothPurchaseInput } from '../src/lib/field-booth-purchase-draft.ts';
+import { boothAmountInput, boothPurchaseSubmission, editBoothProduct, fromBoothSubmission, initialBoothPurchaseInput, productLineTotal, productUnitPriceInput } from '../src/lib/field-booth-purchase-draft.ts';
 import type { FieldTaskState } from '../src/lib/field-operations.ts';
+import { fieldOrderNotes } from '../src/lib/field-order-notes.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, groupFieldBoothTodos, summarizeFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
 
@@ -121,4 +122,60 @@ test('reopening mixed receipts counts each unallocated product once and preserve
   assert.equal(value.counts[key], '2');
   assert.equal(value.amount, '980');
   assert.equal(value.note, '限购\n旧记录');
+});
+
+
+test('observed prices and quantities recalculate the visible total without distributing a manual total back to goods', () => {
+  const rows = [demand('first', { quantityRequested: 3 }), demand('second', { itemName: '吊饰', referenceUnitPriceMinor: null })];
+  const products = fieldBoothProductGroups(rows);
+  let input = initialBoothPurchaseInput(rows, products, new Map(), {});
+  const [book, charm] = products;
+  assert.equal(productUnitPriceInput(input,book), '500');
+  assert.equal(boothAmountInput(input,products), '');
+  input = editBoothProduct(input, products, charm.key, 'price', '０');
+  assert.equal(boothAmountInput(input, products), '1500');
+  input = editBoothProduct(input, products, book.key, 'quantity', '2');
+  input = editBoothProduct(input, products, book.key, 'price', '４５０');
+  assert.equal(input.outcome, 'partial');
+  assert.equal(productLineTotal(input, book), 900);
+  input = { ...input, amount: '812', amountSource: 'manual' };
+  const saved = boothPurchaseSubmission(input, products);
+  assert.equal(saved.amountMinor, 812);
+  assert.equal(saved.amountSource, 'manual');
+  assert.deepEqual(saved.products.map(({ quantity, actualUnitPriceMinor }) => [quantity, actualUnitPriceMinor]), [[2,450],[1,0]]);
+  input = fromBoothSubmission(saved, {});
+  assert.equal(boothAmountInput(input,products), '812');
+  input = editBoothProduct(input, products, book.key, 'quantity', '1');
+  assert.equal(boothAmountInput(input,products), '450');
+  input = { ...input, amount: '', amountSource: 'manual' };
+  assert.equal(boothPurchaseSubmission(input,products).amountMinor, null);
+  input = { ...input, outcome: 'unavailable', amount: '200' };
+  assert.equal(boothPurchaseSubmission(input,products).amountMinor, 200);
+});
+
+
+test('keeps customer order notes and shared text distinct even for customers sharing a name', () => {
+  const catalog = { url: 'https://example.test/catalog', alt: 'catalog' };
+  const imageA = { url: 'https://example.test/a', alt: 'A' };
+  const imageB = { url: 'https://example.test/b', alt: 'B' };
+  const first = demand('first', { customerName: '同名', orderNoteCustomerId: 'A', boothTaskNote: { text: 'Shared', images: [catalog], version: '1' },
+    catalogImages: [catalog], productImages: [catalog], note: 'Order A', orderNoteImages: [imageA] });
+  const second = demand('second', { customerName: '同名', orderNoteCustomerId: 'B', importedOrderNote: {
+    customerId: 'B', customerName: '同名', text: '', images: [imageB],
+  } });
+  assert.deepEqual(fieldOrderNotes([first, first, second]), [
+    { id: 'shared', label: '摊位', text: 'Shared', images: [] },
+    { id: 'A', label: '同名', text: 'Order A', images: [imageA] },
+    { id: 'B', label: '同名', text: '', images: [imageB] },
+  ]);
+});
+
+
+test('an untouched v0.1.93 operation retries its exact old payload', () => {
+  const rows = [demand('old')];
+  const products = fieldBoothProductGroups(rows);
+  const input = initialBoothPurchaseInput(rows, products, new Map(), {});
+  const payload = boothPurchaseSubmission(input, products, true);
+  assert.deepEqual(payload, { outcome: 'purchased', amountMinor: null, note: '', images: [],
+    products: [{key: products[0].key, quantity: 1}] });
 });

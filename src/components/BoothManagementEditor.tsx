@@ -22,7 +22,7 @@ type Props = {
   onAddDemand?: () => void;
 };
 
-type ItemValues = ManagedProductValues & { note: string };
+type ItemValues = ManagedProductValues & { note: string; noteImages: ManagementPicture[] };
 type CustomerValues = { customerName: string; priority: DemandPriority };
 type Values = {
   boothName: string;
@@ -54,7 +54,7 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
     }
     group.tasks.push(task);
     group.locked ||= managedProductLocked(task);
-    items[row.taskId] = { ...managedProductValues(row), note: row.note ?? '' };
+    items[row.taskId] = { ...managedProductValues(row), note: row.note ?? '', noteImages: (row.orderNoteImages ?? []).map(managementImageValue) };
   }
   return {
     signature: JSON.stringify([first?.eventBoothId, first?.boothName, first?.boothTaskNote?.version, catalogImages,
@@ -93,6 +93,7 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
       patch.customerName = customer.customerName.trim();
     }
     if (customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
+    if (!sameManagementPictures(item.noteImages, original.noteImages)) patch.noteImages = item.noteImages;
     if (item.note !== original.note) patch.note = item.note.trim() ? item.note : null;
     if (Object.keys(patch).length > 2) items.push(patch);
   }
@@ -149,6 +150,8 @@ function ItemEditor({ scope, task, item, writable, onChange, onOpenTask, navigat
       <summary>需求备注</summary>
       <label>需求备注<textarea rows={2} maxLength={2000} value={item.note} disabled={!writable || state.settlementFrozen}
         onChange={event => onChange({ note: event.target.value })} /></label>
+      <BoothPictures scope={scope} label="订单备注图" original={row.orderNoteImages ?? []} value={item.noteImages}
+        disabled={!writable || !!state.settlementFrozen} onChange={noteImages => onChange({ noteImages })} />
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </details>
   </fieldset>;

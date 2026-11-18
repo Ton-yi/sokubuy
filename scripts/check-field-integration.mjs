@@ -480,6 +480,34 @@ try {
   await db.exec(productImages);
   await verify('verify-field-product-images.sql');
 
+  stage = 'temporary field orders';
+  const temporaryOrders = await read('database/field-temporary-order.sql');
+  assert.equal(await read('supabase/migrations/20261118023000_stallrun_field_temporary_order.sql'), temporaryOrders);
+  await db.exec(temporaryOrders);
+  await verify('verify-field-temporary-order.sql');
+
+  stage = 'observed product prices and independent receipt payment';
+  const boothPrices = await read('database/field-booth-purchase-prices.sql');
+  assert.equal(await read('supabase/migrations/20261118024000_stallrun_field_booth_purchase_prices.sql'), boothPrices);
+  await db.exec(boothPrices);
+  await verify('verify-field-booth-purchase-prices.sql');
+  // Existing clients and immutable versions still execute on the upgraded schema.
+  await verify('verify-field-booth-purchase.sql');
+  await verify('verify-field-formal-settlement.sql');
+  await verify('verify-field-formal-settlement-transfer.sql');
+
+  stage = 'customer order note images';
+  const orderNoteImages = await read('database/field-order-note-images.sql');
+  assert.equal(await read('supabase/migrations/20261118025000_stallrun_field_order_note_images.sql'), orderNoteImages);
+  await db.exec(orderNoteImages);
+  await verify('verify-field-order-note-images.sql');
+
+  stage = 'archive the complete booth';
+  const removeBooth = await read('database/remove-field-booth.sql');
+  assert.equal(await read('supabase/migrations/20261118031000_stallrun_remove_field_booth.sql'), removeBooth);
+  await db.exec(removeBooth);
+  await verify('verify-remove-field-booth.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',

@@ -48,6 +48,7 @@ export type CloudDemandTask = CloudDemandMatch & {
   taskVersion?: string;
   requestId: string;
   eventMapId: string;
+  sourceSystem?: string;
   customerRef: string;
   customerName: string;
   itemName: string;
@@ -67,6 +68,9 @@ export type CloudDemandTask = CloudDemandMatch & {
   boothIsMapped?: boolean;
   note: string | null;
   boothCustomerNote: string | null;
+  orderNoteCustomerId?: string;
+  orderNoteImages?: FieldDemandImage[];
+  importedOrderNote?: { customerId: string; customerName: string; text: string; images: FieldDemandImage[] };
   boothTaskNote?: BoothTaskNote | null;
   boothName?: string | null;
   /** Compatibility with old imported catalog images. */

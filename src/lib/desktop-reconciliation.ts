@@ -1,5 +1,5 @@
 import { loadFormalSettlement, type FormalReport, type FormalSettlementScope } from './field-formal-settlement.ts';
-import { loadReconciliation, type ReconciliationLine } from './field-reconciliation.ts';
+import { ledgerTotal, loadReconciliation, type ReconciliationLine } from './field-reconciliation.ts';
 
 export const desktopQueueKinds = [
   ['price', '待补价'],
@@ -10,7 +10,7 @@ export const desktopQueueKinds = [
 ] as const;
 
 export type DesktopQueueKind = (typeof desktopQueueKinds)[number][0];
-export type DesktopLedgerStatus = '待补价' | '待记录' | '待核对' | '待确认补正' | '已核对' | '已结算';
+export type DesktopLedgerStatus = '待分配' | '待补价' | '待记录' | '待核对' | '待确认补正' | '已核对' | '已结算';
 
 export function desktopLedgerIsFrozen(line: ReconciliationLine, formal?: FormalReport) {
   return Boolean(formal?.legacyFinalized || formal?.days.find(day => day.day === line.eventDay)?.latestVersion);
@@ -24,6 +24,7 @@ function hasPendingCorrection(line: ReconciliationLine, formal?: FormalReport) {
 export function desktopLedgerStatus(line: ReconciliationLine, formal?: FormalReport): DesktopLedgerStatus {
   if (hasPendingCorrection(line, formal)) return '待确认补正';
   if (desktopLedgerIsFrozen(line, formal)) return '已结算';
+  if (line.boothPricing?.pendingAllocation) return '待分配';
   if (!line.purchaseId) return '待记录';
   if (line.actualMinor === null) return '待补价';
   return line.recorderId ? '已核对' : '待核对';
@@ -67,6 +68,12 @@ export function desktopLedgerMetrics(
     if (status !== '已核对' && status !== '已结算') pending++;
   }
   const total = (known: bigint, unknown: number) => unknown > 0 && unknown === lines.length ? null : known;
+  if (lines.some(line => line.boothPricing?.pendingAllocation)) {
+    const paid = ledgerTotal(lines, 'actualMinor');
+    const difference = ledgerTotal(lines, 'correctionMinor');
+    return { planned: total(planned, plannedUnknown), actual: paid.amount, delta: difference.amount,
+      pending, plannedUnknown, actualUnknown: paid.unknown, deltaUnknown: difference.unknown };
+  }
   return { planned: total(planned, plannedUnknown), actual: total(actual, actualUnknown), delta: total(delta, deltaUnknown),
     pending, plannedUnknown, actualUnknown, deltaUnknown };
 }

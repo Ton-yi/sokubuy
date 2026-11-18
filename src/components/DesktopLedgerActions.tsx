@@ -37,7 +37,7 @@ function QuickUnitPrice({ line, busy, onSave }: { line: ReconciliationLine; busy
   }
 
   return <form className="live-field-form desktop-ledger-price" onSubmit={submit}>
-    <label>实际单价（日元）<input value={price} onChange={event => setPrice(event.target.value)}
+    <label>{line.boothExpenseId ? '摊位费用（日元）' : line.boothPricing ? '分摊单价（日元）' : '实际单价（日元）'}<input value={price} onChange={event => setPrice(event.target.value)}
       inputMode="numeric" placeholder="输入收据上的单价" disabled={busy} required /></label>
     <p className="field-ledger-caption">实付金额 {ledgerMoney(total)} · 保存后进入待确认补正</p>
     {error && <p className="field-error" role="alert">{error}</p>}
@@ -78,7 +78,7 @@ function LedgerLine({
   const draftSave = draftWritable && !frozen ? onSave : undefined;
   const actual = line.proposal ?? line;
   const showQuickPrice = Boolean(quickPrice && draftSave && line.purchaseId && line.taskId &&
-    actual.quantity !== null && actual.quantity > 0 && actual.unitPriceMinor === null);
+    actual.quantity !== null && actual.quantity > 0 && (line.proposal ? line.proposal.amountMinor : line.actualMinor) === null);
   const latest = formal?.days.find(item => item.day === day)?.latestVersion;
   const version = formal?.version;
   const formalAction = frozen && onSubmit && formal && version && latest?.id === version.id && line.taskId
@@ -87,7 +87,7 @@ function LedgerLine({
   const hasFormalProposal = Boolean(formalAction && formal?.proposals.some(proposal => proposal.taskId === line.taskId));
   const hasPendingFormalProposal = Boolean(formalAction && formal?.proposals.some(proposal =>
     proposal.taskId === line.taskId && proposal.status === 'pending'));
-  const canRecord = draftWritable && !frozen && !line.purchaseId && task && task.row.taskId === line.taskId &&
+  const canRecord = draftWritable && !frozen && !line.purchaseId && !line.boothPricing?.pendingAllocation && task && task.row.taskId === line.taskId &&
     !task.state.purchase && !task.state.settlementFrozen && onRecord;
   const location = [line.eventDay, line.venueName, line.hallName].filter(Boolean).join(' · ');
   const purchaseTime = line.boughtAt && Number.isFinite(Date.parse(line.boughtAt)) ? formalTime(line.boughtAt) : null;
@@ -108,7 +108,7 @@ function LedgerLine({
       <PendingFormalProposals report={formal} taskId={line.taskId} busy={busy} onSubmit={onSubmit} />
     </section>}
     {purchaseTime && <p className="field-ledger-caption">购买时间 {purchaseTime}（日本时间）</p>}
-    {scope && line.taskId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
+    {scope && line.taskId && !line.boothExpenseId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
       <summary>查看现场实拍</summary>
       {showPhotos && <FieldPhotoGallery {...scope} taskId={line.taskId} />}
     </details>}

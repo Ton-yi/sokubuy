@@ -4,7 +4,7 @@ import { FieldWriteRejectedError, type FieldTaskState } from './field-operations
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type FieldBoothAction = { type: 'mark'; mark: 'partial' | 'unavailable' }
-  | { type: 'cancel' }
+  | { type: 'cancel' } | { type: 'remove' }
   | { type: 'assign'; assigneeIds: string[] };
 
 export async function executeFieldBoothAction(
@@ -30,6 +30,9 @@ export async function executeFieldBoothAction(
   await mapRequestBearer(client, scope.userId, signal);
   if (error?.code === '40001') throw new FieldWriteRejectedError('摊位的任务或状态已变化，请刷新后核对。');
   if (error?.code === '42501') throw new FieldWriteRejectedError('当前账号或所选成员无法操作这个摊位。');
+  if (error?.code === '23514' && action.type === 'remove') {
+    throw new FieldWriteRejectedError('该摊位有受结算保护或仍待分配的记录，暂时无法删除。');
+  }
   if (error && ['22023', '22P02', '23505', '23514'].includes(error.code)) {
     throw new FieldWriteRejectedError('请核对摊位状态和操作内容。');
   }
