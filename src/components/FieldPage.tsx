@@ -1,5 +1,5 @@
 import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { liveQuery } from 'dexie';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
@@ -53,15 +53,15 @@ const noSharedRows: readonly CloudDemandTask[] = [];
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false, detailHeader }: {
+export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false, detailHeader, navigation }: {
   title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapPreview?: boolean;
-  detailHeader?: FieldDetailHeaderOptions;
+  detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
 }) {
   const panel = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
-  const layers = useMemo(() => ({ host, backdrop }), []);
+  const layers = useMemo(() => ({ host, backdrop, navigation }), [navigation]);
   const [expanded, setExpanded] = useState(false);
   const titleId = useId();
   const closeRef = useRef(close);
@@ -80,17 +80,18 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
       (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
     }
     function keydown(event: KeyboardEvent) {
-      if (panel.current && !host.current?.firstElementChild) handleFieldPanelKey(event, panel.current, closeFromSurface);
+      if (panel.current && !host.current?.firstElementChild) handleFieldPanelKey(event, panel.current, closeFromSurface, navigation?.current);
     }
     document.addEventListener('keydown', keydown);
     return () => {
       document.body.style.overflow = overflow;
       document.removeEventListener('keydown', keydown);
-      if ((previous instanceof HTMLElement || previous instanceof SVGElement) && previous.isConnected && !previous.closest('[inert]')) {
+      if (!navigation?.current?.contains(document.activeElement) && (previous instanceof HTMLElement || previous instanceof SVGElement) &&
+        previous.isConnected && previous.getClientRects().length && !previous.closest('[inert]')) {
         previous.focus({ preventScroll: true });
       }
     };
-  }, [initialFocus, restoreTo]);
+  }, [initialFocus, restoreTo, navigation]);
   return <FieldSheetLayers.Provider value={layers}>
     <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined} {...backdropHandlers}
       onClickCapture={event => {
@@ -101,7 +102,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
           event.stopPropagation();
         }
       }}>
-      <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
+      <section className="field-sheet" ref={panel} role="dialog" aria-modal={navigation ? undefined : true} aria-labelledby={titleId}
         data-drag-body={dragBody || undefined} data-map-expanded={mapPreview && expanded || undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
         <div className="field-sheet-grip">
@@ -149,6 +150,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   const mounted = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
   const sheetOpener = useRef<HTMLElement | SVGElement | null>(null);
+  const navigation = useRef<HTMLElement>(null);
   useEffect(() => () => {
     const dirtyDrafts = Object.fromEntries(Object.entries(currentDrafts.current).filter(([, draft]) => dirty(draft)));
     if (Object.keys(dirtyDrafts).length) retainedDrafts.set(scope, dirtyDrafts);
@@ -238,6 +240,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   if (entry && request) { try { parsed = parseFieldPurchase(entry.value, request.quantityRequested); } catch { /* Incomplete inputs remain editable. */ } }
 
   const openBooth = useCallback((code: string, opener?: HTMLElement | SVGElement, id?: string) => {
+    if (pending.current) return;
     sheetOpener.current = opener ?? (document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null);
     setBoothCode(code); setMessage(''); setSavedMessage(''); setError('');
     setRequestId(id ?? null);
@@ -247,6 +250,12 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     setBoothCode(null); setMessage(''); setError('');
   }
   function chooseTab(next: Tab) {
+    if (boothCode !== null) {
+      navigation.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus({ preventScroll: true });
+      setBoothCode(null);
+      setMessage('');
+      setError('');
+    }
     if (tab === next) return;
     tabScroll.current[tab] = window.scrollY;
     setTab(next);
@@ -330,7 +339,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     });
   }
 
-  return <div className="field-page">
+  return <div className="field-page field-rehearsal">
     <div className="field-frame" inert={boothCode !== null}>
       <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : sharedRequests ? '共享地图' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />演练仅本机</span></header>
       <main className="field-main" {...viewSwipe}>
@@ -387,10 +396,10 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
           </section>
         </> : <div className="field-empty"><MapPin size={28} /><h2>{error ? '暂时无法打开演练' : '正在读取本机数据…'}</h2><p>{error || '需求和已保存的记录会一同恢复。'}</p></div>}
       </main>
-      <nav className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
       <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
-    {boothCode !== null && <FieldSheet title={boothCode} close={closeSheet} restoreTo={sheetOpener.current} dragBody dismissDisabled={busy}>
+    <nav ref={navigation} className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button type="button" key={value} data-tab={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
+    {boothCode !== null && <FieldSheet navigation={navigation} title={boothCode} close={closeSheet} restoreTo={sheetOpener.current} dragBody dismissDisabled={busy}>
       {sharedRequests && <section className="field-shared-booth" aria-label="此摊位的共享购买需求">
         <h3>共享购买需求{sharedRequests.status === 'ready' ? ` · ${selectedSharedRows.length} 项` : ''}<small>只读</small></h3>
         {sharedRequests.status === 'ready' ? selectedSharedRows.length ? <SharedDemandTasks rows={selectedSharedRows} /> : <p>这个摊位暂无共享购买需求。</p>

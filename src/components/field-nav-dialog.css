@@ -1,0 +1,7 @@
+.field-nav-dialog-layer {
+  position:absolute;
+  inset:0 0 var(--live-field-nav-height,0px);
+  z-index:50;
+  background:#142d2659;
+}
+body > .field-nav-dialog-layer { position:fixed; }

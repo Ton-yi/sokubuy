@@ -5,7 +5,7 @@ import { fieldListPullDistance, fieldListPullFocusesComposer, fieldListPullOffse
 type List = 'tasks' | 'differences' | 'chat';
 type Drag = {
   id: number; kind: 'touch' | 'pointer'; x: number; y: number; top: number; max: number;
-  axis: 'pending' | 'vertical' | 'horizontal'; distance: number; moved: boolean; manual: boolean; leftCheck: boolean;
+  axis: 'pending' | 'vertical' | 'horizontal'; moved: boolean; manual: boolean; leftCheck: boolean;
 };
 
 export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?: List, focusComposer?: () => void) {
@@ -22,6 +22,7 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
     let layer: HTMLElement | null = null;
     let content: HTMLElement | null = null;
     let wheelDistance = 0;
+    let wheelHorizontal = 0;
     let wheelEvents = 0;
     let wheelMax = 0;
     let wheelFocused = false;
@@ -48,6 +49,7 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
     function stopWheel() {
       clearTimeout(wheelEnd);
       wheelDistance = 0;
+      wheelHorizontal = 0;
       wheelEvents = 0;
       wheelFocused = false;
       release();
@@ -63,7 +65,7 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
       // A translated layer can temporarily extend CSS scrollable overflow.
       // Use the resting extent for this gesture, including through release.
       const max = maxScroll();
-      drag = { kind, id, x, y, max, top: Math.min(max, Math.max(0, viewport.scrollTop)), axis: 'pending', distance: 0, moved: false, manual: kind === 'pointer', leftCheck };
+      drag = { kind, id, x, y, max, top: Math.min(max, Math.max(0, viewport.scrollTop)), axis: 'pending', moved: false, manual: kind === 'pointer', leftCheck };
     }
     function move(event: TouchEvent | PointerEvent, id: number, x: number, y: number) {
       if (!drag || drag.id !== id) return;
@@ -96,17 +98,18 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
         if (drag.kind === 'touch' && event.cancelable) event.preventDefault();
         if (max > 1) viewport.scrollTop = Math.min(max, Math.max(0, drag.top - dy));
       }
-      drag.distance = fieldListPullDistance(drag.top, viewport.scrollTop, max, dy);
       drag.moved ||= Math.abs(dy) > 12;
-      paint(drag.distance);
+      paint(fieldListPullDistance(drag.top, viewport.scrollTop, max, dy));
     }
-    function finish(kind: Drag['kind'], id: number) {
+    function finish(kind: Drag['kind'], id: number, x: number, y: number) {
       if (!drag || drag.kind !== kind || drag.id !== id) return;
-      const { distance, moved, max } = drag;
+      const { axis, top, max, moved } = drag;
+      const distance = fieldListPullDistance(top, viewport.scrollTop, max, y - drag.y);
+      const horizontal = x - drag.x;
       cancel();
       if (moved) discardClickUntil = performance.now() + 400;
       // A synchronous touchend/pointerup preserves mobile keyboard activation.
-      if (fieldListPullFocusesComposer(distance, max)) focus.current?.();
+      if (axis === 'vertical' && fieldListPullFocusesComposer(distance, max, horizontal)) focus.current?.();
     }
 
     viewport.addEventListener('touchstart', event => {
@@ -120,7 +123,8 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
       if (drag?.kind === 'touch') move(event, finger.identifier, finger.clientX, finger.clientY);
     }, cancelable);
     viewport.addEventListener('touchend', event => {
-      if (!event.touches.length && event.changedTouches.length) finish('touch', event.changedTouches[0].identifier);
+      const finger = event.changedTouches[0];
+      if (!event.touches.length && finger) finish('touch', finger.identifier, finger.clientX, finger.clientY);
     }, options);
     viewport.addEventListener('touchcancel', cancel, options);
     viewport.addEventListener('pointerdown', event => {
@@ -129,13 +133,14 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
     document.addEventListener('pointermove', event => {
       if (drag?.kind === 'pointer') move(event, event.pointerId, event.clientX, event.clientY);
     }, cancelable);
-    document.addEventListener('pointerup', event => finish('pointer', event.pointerId), options);
+    document.addEventListener('pointerup', event => finish('pointer', event.pointerId, event.clientX, event.clientY), options);
     document.addEventListener('pointercancel', event => { if (drag?.kind === 'pointer' && drag.id === event.pointerId) cancel(); }, options);
     viewport.addEventListener('click', event => {
       if (event.detail > 0 && performance.now() < discardClickUntil) { event.preventDefault(); event.stopPropagation(); }
     }, cancelable);
     viewport.addEventListener('wheel', event => {
-      if (drag || event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      if (drag) return;
+      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { stopWheel(); return; }
       const target = findLayer(event.target);
       const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
       const delta = -event.deltaY * multiplier;
@@ -146,11 +151,12 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
       layer = target;
       wheelMax = max;
       wheelDistance += delta;
+      wheelHorizontal += event.deltaX * multiplier;
       wheelEvents++;
       paint(wheelDistance);
       clearTimeout(wheelEnd);
       wheelEnd = setTimeout(stopWheel, 145);
-      if (!wheelFocused && wheelEvents >= 2 && fieldListPullFocusesComposer(wheelDistance, max)) {
+      if (!wheelFocused && wheelEvents >= 2 && fieldListPullFocusesComposer(wheelDistance, max, wheelHorizontal)) {
         wheelFocused = true;
         focus.current?.();
       }

@@ -3,21 +3,30 @@ import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { createPortal } from 'react-dom';
 import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 
-type SheetLayers = { host: RefObject<HTMLDivElement | null>; backdrop: RefObject<HTMLDivElement | null> };
+type SheetLayers = { host: RefObject<HTMLDivElement | null>; backdrop: RefObject<HTMLDivElement | null>; navigation?: RefObject<HTMLElement | null> };
 export const FieldSheetLayers = createContext<SheetLayers | null>(null);
 
-export function handleFieldPanelKey(event: KeyboardEvent, panel: HTMLElement, dismiss: () => void) {
-  if (event.defaultPrevented || (event.key !== 'Escape' && event.key !== 'Tab') || document.querySelector('dialog[open]')) return;
+export function handleFieldPanelKey(event: KeyboardEvent, panel: HTMLElement, dismiss: () => void, navigation?: HTMLElement | null) {
+  if (event.defaultPrevented || (event.key !== 'Escape' && event.key !== 'Tab') ||
+    document.querySelector('dialog[open]:not([data-field-navigation-dialog])')) return;
   if (event.key === 'Escape') { event.preventDefault(); dismiss(); return; }
-  const targets = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]')]
-    .filter(node => node.getClientRects().length && node.tabIndex >= 0 && !node.closest('[inert]'));
-  const first = targets[0], last = targets.at(-1);
-  if (!first || !last) return;
+  const selector = 'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]';
+  const groups = [panel, navigation].flatMap(region => {
+    if (!region || !region.getClientRects().length) return [];
+    const controls = [...region.querySelectorAll<HTMLElement>(selector)].filter(node =>
+      node.getClientRects().length && node.tabIndex >= 0 && !node.closest('[inert]'));
+    return controls.length ? [controls] : [];
+  });
+  if (!groups.length) return;
   const active = document.activeElement;
-  if (!panel.contains(active) || (event.shiftKey ? active === first : active === last)) {
-    event.preventDefault();
-    (event.shiftKey ? last : first).focus({ preventScroll: true });
-  }
+  const current = groups.findIndex(controls => controls.some(node => node === active));
+  const end = (controls: HTMLElement[]) => event.shiftKey ? controls[0] : controls[controls.length - 1];
+  if (current >= 0 && end(groups[current]) !== active) return;
+  const next = current < 0 ? (event.shiftKey ? groups.length - 1 : 0)
+    : (current + (event.shiftKey ? -1 : 1) + groups.length) % groups.length;
+  const controls = groups[next];
+  event.preventDefault();
+  (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus({ preventScroll: true });
 }
 
 export default function FieldSheetSubpanel({ children, onDismiss, returnFocus }: {
@@ -37,7 +46,7 @@ export default function FieldSheetSubpanel({ children, onDismiss, returnFocus }:
     const wasInert = background?.inert ?? false;
     if (background) background.inert = true;
     function keyDown(event: KeyboardEvent) {
-      if (surface) handleFieldPanelKey(event, surface, () => close.current());
+      if (surface) handleFieldPanelKey(event, surface, () => close.current(), layers?.navigation?.current);
     }
     document.addEventListener('keydown', keyDown);
     return () => {

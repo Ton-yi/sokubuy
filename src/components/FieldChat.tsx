@@ -10,9 +10,10 @@ import { endsAuthorGroup, fieldChatAtEnd, mergeFieldChatMessages } from '../lib/
 import {
   createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
   filterFieldChatBooths, findFieldChatBoothQuery, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
-  serializeFieldChatBoothBody, serializeFieldChatBoothReference, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick,
+  serializeFieldChatBoothBody, serializeFieldChatBoothReference, splitFieldChatBoothText, type FieldChatBooth, type FieldChatBoothPick, type FieldChatBoothToken,
 } from '../lib/field-chat-booths.ts';
 import type { FieldGesture } from '../lib/field-preferences.ts';
+import { findFieldChatMentions, fieldChatHallContent } from '../lib/field-chat-hall-mentions.ts';
 import { fieldMarkLabel, type FieldMarkTarget } from '../lib/field-marks.ts';
 import {
   checkFieldChatImageInput, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageInputTypes, isFieldChatFileDrag,
@@ -22,6 +23,7 @@ import {
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
 } from '../lib/field-chat.ts';
 import FieldAttachmentGallery from './FieldAttachmentGallery.tsx';
+import FieldNavDialog from './FieldNavDialog.tsx';
 import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEditor.tsx';
 import FieldChatRoomPresence from './FieldChatRoomPresence.tsx';
 import FieldMessageBubble from './FieldMessageBubble.tsx';
@@ -40,7 +42,7 @@ export type FieldChatSharedDraft = {
   mention?: Mention;
   caret?: number;
 };
-type MarkHall = { id: string; name: string; mapId: string; eventDay: string | null };
+type MarkHall = { id: string; name: string; venueName?: string; mapId: string; eventDay: string | null };
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
 export type FieldChatMessageTarget = { roomId: string; id: string; sequence: string };
@@ -99,28 +101,23 @@ function ChatBoothLink({ booth, text, onOpen, onMarkOpen, attachment = false }: 
   </button>;
 }
 
+function ChatHallLink({ label, target, onOpen }: {
+  label: string; target?: FieldMarkTarget; onOpen?: FieldChatProps['onMarkOpen'];
+}) {
+  return target && onOpen
+    ? <button type="button" className="field-chat-hall-link" aria-label={`定位展厅 ${label}`}
+      onClick={() => onOpen(target)}>{label}</button>
+    : <span className="field-chat-hall-link">{label}</span>;
+}
+
 function ChatDialog({ open, title, blocked = false, onClose, children }: {
   open: boolean; title: string; blocked?: boolean; onClose: () => void; children: ReactNode;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!open || !element) return;
-    const previous = document.activeElement;
-    element.showModal();
-    return () => {
-      element.close();
-      if (previous instanceof HTMLElement && previous.isConnected && previous.getClientRects().length) previous.focus({ preventScroll: true });
-    };
-  }, [open]);
   if (!open) return null;
-  return <dialog className="field-chat-dialog" ref={dialog} aria-label={title} onCancel={event => {
-    event.preventDefault();
-    if (!blocked) onClose();
-  }}>
+  return <FieldNavDialog className="field-chat-dialog" title={title} onDismiss={() => { if (!blocked) onClose(); }}>
     <header><h2>{title}</h2><button type="button" className="field-icon-button" aria-label={`关闭${title}`} disabled={blocked} onClick={onClose}><X size={20} /></button></header>
     {children}
-  </dialog>;
+  </FieldNavDialog>;
 }
 
 export default function FieldChat(props: FieldChatProps) {
@@ -495,10 +492,16 @@ function ChatRoom({
   const [stagingImages, setStagingImages] = useState(false);
   const [restoredId, setRestoredId] = useState<string>();
   const roomJobs = useMemo(() => imageOutbox.entries.filter(job => job.input.roomId === roomId), [imageOutbox.entries, roomId]);
-  const hasAttachments = kind === 'rescue' || Boolean(task || mark) || files.length > 0 || Boolean(error) || Boolean(restoredId);
+  const activeMentionRanges = useMemo(() => findFieldChatMentions(body, selected.map(item => item.label)), [body, selected]);
+  const hallDraftRanges = activeMentionRanges.filter(range => selected.some(item => item.kind === 'hall' && item.label === range.label));
+  const inlineDraftMark = mark && mark.boothId === null && selected.some(item => item.kind === 'hall' && item.id === mark.hallId
+    && hallDraftRanges.some(range => range.label === item.label));
+  const attachmentMark = inlineDraftMark ? undefined : mark;
+  const hasAttachments = kind === 'rescue' || Boolean(task || attachmentMark) || files.length > 0 || Boolean(error) || Boolean(restoredId);
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
   const session = useRef<AbortController>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const draftUnderline = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const ignoreImeBreakUntil = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -523,6 +526,7 @@ function ChatRoom({
       editor.focus({ preventScroll: true });
     }
   });
+  const venueByHall = useMemo(() => new Map(markHalls.flatMap(hall => hall.venueName ? [[hall.id, hall.venueName] as const] : [])), [markHalls]);
   const boothLookup = useMemo(() => createFieldChatBoothIndex(booths), [booths]);
   const filteredBooths = useMemo(() => query?.kind === 'booth'
     ? filterFieldChatBooths(boothLookup, query.text, { eventDay, mapId: preferredBoothMapId }, boothLimit + 1) : [],
@@ -532,6 +536,26 @@ function ChatRoom({
   const avatarAuthors = useMemo(() => visibleMessages.filter((_, index) => endsAuthorGroup(visibleMessages, index))
     .map(message => message.authorId), [visibleMessages]);
   const avatarUrls = useFieldChatAvatarUrls(client, scope, avatarAuthors);
+
+  // Keep the native editor in charge of selection, IME, keyboard and scrolling.
+  // The noninteractive mirror draws only the underline of selected locations.
+  const draftRanges = [...hallDraftRanges, ...composer.picks].sort((a, b) => a.start - b.start);
+  const hasDraftRanges = draftRanges.length > 0;
+  useLayoutEffect(() => {
+    const editor = input.current, overlay = draftUnderline.current;
+    if (!editor || !overlay || !hasDraftRanges || !active) return;
+    function align() {
+      if (!editor || !overlay) return;
+      overlay.style.width = editor.clientWidth + 'px';
+      overlay.scrollTop = editor.scrollTop;
+      overlay.scrollLeft = editor.scrollLeft;
+    }
+    align();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(align) : undefined;
+    observer?.observe(editor);
+    editor.addEventListener('scroll', align, { passive: true });
+    return () => { observer?.disconnect(); editor.removeEventListener('scroll', align); };
+  }, [active, hasDraftRanges]);
 
   function merge(next: readonly FieldChatMessage[]) {
     if (!next.length) return;
@@ -857,6 +881,8 @@ function ChatRoom({
   }
   function editBody(event: ChangeEvent<HTMLTextAreaElement>) {
     const { value, selectionStart } = event.currentTarget;
+    if (inlineDraftMark && !findFieldChatMentions(value, selected.filter(item =>
+      item.kind === 'hall' && item.id === mark?.hallId).map(item => item.label)).length) setMark(undefined);
     setComposer(previous => ({ text: value, picks: editFieldChatBoothPicks(previous.picks, previous.text, value) }));
     findQuery(value, selectionStart);
   }
@@ -1029,8 +1055,7 @@ function ChatRoom({
     event.preventDefault();
     if (!active || requestSending.current || status === 'denied') return;
     if (pending) { void executeSend(pending); return; }
-    const mentionTokens = body.split(/(?:^|\s)@(?![@＠])/u).slice(1);
-    const targets = selected.filter(item => mentionTokens.some(token => token === item.label || token.startsWith(`${item.label} `)));
+    const targets = selected.filter(item => activeMentionRanges.some(range => range.label === item.label));
     const storedBody = serializeFieldChatBoothBody(body, composer.picks);
     if (storedBody.trim().length > 3000) {
       setError('带摊位引用的消息超过长度限制，请缩短后发送。');
@@ -1040,6 +1065,7 @@ function ChatRoom({
     const hallIds = targets.filter(item => item.kind === 'hall').map(item => item.id);
     const markTargets: NonNullable<FieldChatSend['markTargets']>[number][] = mark ? [mark] : [];
     for (const hallId of hallIds) {
+      if (mark?.hallId === hallId && mark.boothId === null) continue;
       const maps = markHalls.filter(hall => hall.id === hallId);
       const dayMaps = maps.filter(hall => hall.eventDay === (boothRoomDay === undefined ? eventDay : boothRoomDay));
       const match = dayMaps.find(hall => hall.mapId === preferredBoothMapId) ?? dayMaps[0]
@@ -1181,9 +1207,12 @@ function ChatRoom({
         const showAvatar = endsAuthorGroup(visibleMessages, index);
         const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothReference?.(message.taskId) : undefined;
         const marks = message.marks ?? (message.mark ? [message.mark] : []);
-        const bodyPieces = splitFieldChatBoothText(message.body, boothLookup, { eventDay: boothRoomDay });
+        const halls = fieldChatHallContent(message, venueByHall);
+        const bodyPieces = halls.pieces.flatMap<FieldChatBoothToken | typeof halls.pieces[number]>(piece =>
+          piece.kind === 'hall' ? [piece] : splitFieldChatBoothText(piece.text, boothLookup, { eventDay: boothRoomDay }));
         const shownInline = new Set<FieldMarkTarget>();
         const bodyContent = bodyPieces.map((piece, part) => {
+          if (piece.kind === 'hall') return <ChatHallLink key={part} {...piece.reference} onOpen={onMarkOpen} />;
           if (piece.kind !== 'booth') return piece.text;
           const target = piece.booth.boothId && marks.find(mark => mark.mapId === piece.booth.mapId && mark.boothId === piece.booth.boothId);
           if (onBoothOpen) {
@@ -1209,7 +1238,7 @@ function ChatRoom({
             : <span className="field-chat-avatar-space" aria-hidden="true" />}
           <FieldMessageBubble author={message.authorName} dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
             {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
-            {marks.filter(mark => !shownInline.has(mark)).map(mark => {
+            {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
               const key = `${mark.mapId}/${mark.boothId ?? ''}`;
               const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
               return onMarkOpen
@@ -1217,8 +1246,10 @@ function ChatRoom({
                   onClick={() => onMarkOpen(mark)}>{label}</button>
                 : <span key={key} className="field-chat-task">{label}</span>;
             })}
-            {message.mentionLabels.length > 0 && <div className="field-chat-tags">{message.mentionLabels.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
-            {message.body && <p>{bodyContent}</p>}
+            {halls.tags.length > 0 && <div className="field-chat-tags">{halls.tags.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
+            {(message.body || halls.leading.length > 0) && <p>{halls.leading.map((ref, index) => <span key={ref.target?.mapId ?? ref.label}>
+              <ChatHallLink {...ref} onOpen={onMarkOpen} />{(index + 1 < halls.leading.length || message.body) && ' '}
+            </span>)}{bodyContent}</p>}
             {attachmentBooth && onBoothOpen && <ChatBoothLink attachment booth={attachmentBooth}
               text={message.taskLabel ?? attachmentBooth.code} onOpen={onBoothOpen} />}
             {message.taskId && !(attachmentBooth && onBoothOpen) && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
@@ -1251,7 +1282,9 @@ function ChatRoom({
       {pending?.source === 'drop' && <button type="button" className="field-chat-compose-chip" onClick={() => { setPending(undefined); setError(''); }}>
         放弃本次拖入的图片<X size={14} /></button>}
       {error && <button type="button" className="field-chat-compose-error" title={error} onClick={() => setErrorOpen(true)}><TriangleAlert size={16} /><span role="alert">{error}</span></button>}
-      {mark && <div className="field-chat-compose-chip"><MapPin size={16} aria-hidden="true" /><span>{fieldMarkLabel(mark)}</span>
+      {attachmentMark && <div className={attachmentMark.boothId === null ? 'field-chat-compose-hall' : 'field-chat-compose-chip'}>
+        {attachmentMark.boothId === null ? <span className="field-chat-hall-link">{attachmentMark.hallName}</span>
+          : <><MapPin size={16} aria-hidden="true" /><span>{fieldMarkLabel(attachmentMark)}</span></>}
         <button type="button" className="field-icon-button" aria-label="移除标记" disabled={editorDisabled} onClick={() => setMark(undefined)}><X size={16} /></button>
       </div>}
       {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />救援请求 · @全体成员
@@ -1282,14 +1315,20 @@ function ChatRoom({
         </button>)}
         {!boothChoices.length && <p>没有匹配的摊位。仍可输入编号或其他文字。</p>}
       </div>}
-      <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
-        disabled={pending !== undefined || !canCompose} readOnly={stagingImages} enterKeyHint="send" onKeyDown={composeKey}
-        aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
-        aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
-        onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
-          composing.current = false;
-          ignoreImeBreakUntil.current = performance.now() + 50;
-        }} />
+      <div className="field-chat-draft">
+        <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
+          disabled={pending !== undefined || !canCompose} readOnly={stagingImages} enterKeyHint="send" onKeyDown={composeKey}
+          aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
+          aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
+          onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
+            composing.current = false;
+            ignoreImeBreakUntil.current = performance.now() + 50;
+          }} />
+        {hasDraftRanges && <div className="field-chat-draft-underline" ref={draftUnderline} aria-hidden="true">
+          {draftRanges.map(({ start, end }, i) => <span key={start}>{body.slice(i ? draftRanges[i - 1].end : 0, start)}
+            <u>{body.slice(start, end)}</u></span>)}{body.slice(draftRanges[draftRanges.length - 1].end)}{'\u200b'}
+        </div>}
+      </div>
       <div className="field-chat-compose-actions">
         <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅" onClick={addAt}><AtSign size={19} /></button>
         <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={chooseFiles} />

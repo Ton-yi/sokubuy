@@ -59,6 +59,7 @@ import type { BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
 import FieldTodoFilter from './FieldTodoFilter.tsx';
+import { FieldNavDialogs } from './FieldNavDialog.tsx';
 import FieldTaskSearch, { FieldSearchBox } from './FieldTaskSearch.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
 import FieldDeferral, { FieldEventSchedule } from './FieldDeferral.tsx';
@@ -187,6 +188,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [dayWithoutMap, setDayWithoutMap] = useState<string>();
   const [deferred, setDeferred] = useState(location.view === 'deferred');
   const [sheet, setSheet] = useState<Sheet>();
+  const visibleSheet = useRef(sheet);
+  visibleSheet.current = sheet;
+  const navigation = useRef<HTMLElement>(null);
+  const [navDialogs, setNavDialogs] = useState<string[]>([]);
+  const navigationRevision = useRef(0);
+  const originNavigationRevision = navigationRevision.current;
   const markCommands = useFieldMarkCommands(client, { teamId, eventId, userId }, !accessLost, sheet?.kind === 'settings' || sheet?.kind === 'mark');
   const [query, setQuery] = useState('');
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
@@ -233,9 +240,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [dismissedImageFailure, setDismissedImageFailure] = useState<string>();
   const imageFailureId = commentImageFailure?.id ?? chatImageFailure?.operationId ?? failedPhotos[0]?.photo.id;
   useEffect(() => { if (!imageFailureId) setDismissedImageFailure(undefined); }, [imageFailureId]);
-  const chatKeyboardVisible = tab === 'chat' && Boolean(viewportBounds?.keyboardVisible);
-  const mapKeyboardVisible = tab === 'map' && mapSearch && Boolean(viewportBounds?.keyboardVisible);
-  const mapControlsHidden = tab === 'map' && mapChromeHidden;
+  // The visual viewport can stay shortened for a frame after leaving a purchase input.
+  const keyboardField = viewportBounds?.keyboardVisible ? document.activeElement : null;
+  const chatKeyboardVisible = tab === 'chat' && !sheet && Boolean(keyboardField?.closest('.live-field-chat-panel'));
+  const mapKeyboardVisible = tab === 'map' && !sheet && mapSearch && Boolean(keyboardField?.hasAttribute('data-field-map-query'));
+  const mapControlsHidden = tab === 'map' && mapChromeHidden && !sheet;
   const mapDetailOpen = tab === 'map' && (sheet?.kind === 'task' || sheet?.kind === 'booth');
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
@@ -293,7 +302,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const fieldMarks = useFieldMarks(client, { teamId, eventId, userId, eventDay: selectedDay }, !accessLost && chatDay !== undefined);
   const markNotice = fieldMarks.queue[0];
   const markHalls = useMemo(() => orderFieldEventMaps(maps).flatMap(map => map.hall
-    ? [{ id: map.hall.id, mapId: map.id, name: map.hall.name, eventDay: map.event_day ?? null }] : []), [maps]);
+    ? [{ id: map.hall.id, mapId: map.id, name: map.hall.name, venueName: map.hall.venue?.name, eventDay: map.event_day ?? null }] : []), [maps]);
   const rowsByBooth = useMemo(() => {
     const groups = new Map<string, CloudDemandTask[]>();
     for (const row of rows) {
@@ -661,7 +670,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function closeSheet() {
-    if (write.current || batchWriting.current) return;
+    if (write.current || batchWriting.current || visibleSheet.current !== sheet) return;
     setSheet(undefined);
     setWriteError('');
   }
@@ -696,7 +705,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         purchaseQueue.journal.queue(command, draft, id);
         trackTaskMark(command.taskId);
         retry.current = undefined;
-        if (close) setSheet(undefined);
+        if (close) setSheet(current => current === sheet ? undefined : current);
         setWriteError('');
         setNotice(undefined);
         return true;
@@ -729,7 +738,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         try { purchaseQueue.journal.discardDraft(draft); }
         catch { /* The cloud write was confirmed even if local storage is unavailable. */ }
       }
-      if (close) setSheet(undefined);
+      if (close) setSheet(current => current === sheet ? undefined : current);
       if (preparingEditor && command.type === 'mark') {
         setSheet(current => current?.kind === 'task' && current.id === command.taskId
           ? { ...current, confirmedVersion: receipt.taskVersion } : current);
@@ -982,6 +991,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeLibrary = useFieldRouteLibrary({ teamId, eventId, userId, eventDay: selectedDay }, dayMaps);
   const routeDraft = routeDraftState && dayMapIds.has(routeDraftState.mapId) ? routeDraftState : undefined;
   const routeVisit = routeVisitState && routeVisitState.route.mapId === mapId && !dayWithoutMap ? routeVisitState : undefined;
+  const activeVisit = useRef(routeVisit);
+  activeVisit.current = routeVisit;
   const routeDisplayed = routeVisit?.route ?? loadingRoute ?? (routeDraft?.mapId === mapId ? routeDraft : undefined);
   const routeStop = routeVisit?.route.stops[routeVisit.index];
   const visitSheet = sheet?.kind === 'booth' ? sheet : sheet?.kind === 'task' ? sheet.backToBooth : undefined;
@@ -1134,6 +1145,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     showRouteStop({ ...routeVisit, index });
   }
 
+  function advanceRecordedVisit(visit: RouteVisit, recordedTask?: string) {
+    if (activeVisit.current !== visit) return;
+    const next = { ...visit, index: nextRouteStop(visit, visit.index + 1, recordedTask) };
+    // A late receipt advances the active route without reopening a drawer the user left.
+    if (mapScope.current === 'map' && visibleSheet.current === sheet && navigationRevision.current === originNavigationRevision) {
+      showRouteStop(next);
+    } else setRouteVisit(next);
+  }
+
   async function completeCurrentRouteStop() {
     if (accessLost || !routeVisit || !routeStop || write.current || batchWriting.current) return;
     if (activity?.map.id !== routeStop.mapId) return;
@@ -1148,9 +1168,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         if (!await quickBoothPurchase(group, 'purchased')) return;
       }
     }
-    const next = { ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1) };
-    if (mapScope.current === 'map') showRouteStop(next);
-    else setRouteVisit(next);
+    advanceRecordedVisit(routeVisit);
   }
 
   function stopRoute() {
@@ -1167,8 +1185,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const belongs = Boolean(group?.rows.some(row => row.taskId === command.taskId));
     if (!await save(command, !belongs, false, draft) || !belongs || !routeVisit || !group) return;
     const remaining = group.rows.some(row => row.taskId !== command.taskId && !completeRouteTask(row));
-    if (remaining && visitSheet) { setSheet(visitSheet); return; }
-    showRouteStop({ ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1, command.taskId) });
+    if (remaining && visitSheet) {
+      if (visibleSheet.current === sheet) setSheet(visitSheet);
+      return;
+    }
+    advanceRecordedVisit(routeVisit, command.taskId);
   }
 
   const routeKeys = useRef({ step: stepRoute, complete: completeCurrentRouteStop });
@@ -1640,7 +1661,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (action.type === 'remove') deferrals.refresh();
       await refresh();
       setNotice({ body: action.type === 'remove' ? '已删除摊位任务' : action.type === 'assign' ? '摊位指派已保存' : action.type === 'cancel' ? '摊位任务已取消' : '已暂记' + (action.mark === 'partial' ? '少货' : '无货') });
-      if (action.type !== 'mark') setSheet(undefined);
+      if (action.type !== 'mark') setSheet(current => current === sheet ? undefined : current);
     } catch (cause) {
       if (!request.signal.aborted) {
         setWriteError(cause instanceof Error ? cause.message : '暂时无法更新摊位，请重试。');
@@ -1805,6 +1826,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </button>;
   const pageStatus = readError || writeError || (commentImageFailure ? '评论图片发送失败' : '') || (chatImageFailure ? '聊天图片发送失败' : '') || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : failedPhotos.length ? '照片等待重新上传' : '');
   const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
+  const hideNavigation = chatKeyboardVisible || mapKeyboardVisible || routeEditingTasks || imageViewerOpen;
+  function selectFromNavigation(item: FieldTab) {
+    navigationRevision.current++;
+    if (!sheet) { chooseTab(item); return; }
+    // Selecting even the current tab returns to its panel. Do not return focus to the old drawer opener.
+    flushSync(() => {
+      setSheet(undefined);
+      setWriteError('');
+      if (item !== tab) chooseTab(item);
+      else { setChromeHidden(false); setMapChromeHidden(false); }
+    });
+    navigation.current?.querySelector<HTMLButtonElement>('button[aria-current="page"]')?.focus({ preventScroll: true });
+  }
   const changeTaskQuery = (value: string) => { setFocusedTodoBooth(undefined); setQuery(value); };
   const eventHeading = <span className="live-field-event-heading" title={activity?.eventName}>
     <strong>{activity?.eventName ?? '活动现场'}</strong>
@@ -1852,13 +1886,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
   </header>;
 
-  return <div className="field-page live-field-page" ref={root} data-panel={tab} data-route-editing={routeEditingTasks || undefined}
-    data-map-chrome-hidden={mapControlsHidden || undefined}
-    data-chat-keyboard={chatKeyboardVisible || undefined}
+  return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
+  <div className="field-page live-field-page" ref={root} data-panel={tab} data-route-editing={routeEditingTasks || undefined}
+    data-map-chrome-hidden={mapControlsHidden || undefined} data-sheet-navigation={sheet && !hideNavigation ? true : undefined}
+    data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && viewportBounds?.keyboardVisible || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
-    <div className="field-frame" inert={Boolean(sheet)} data-chrome-hidden={!routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
+    <div className="field-frame" data-chrome-hidden={!sheet && !routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
+      <div className="live-field-workspace" inert={Boolean(sheet) || navDialogs.length > 0}>
       {tab !== 'tasks' && tab !== 'map' && topbar}
       <main className="field-main" ref={mainViewport} data-panel={tab}
         onScroll={event => {
@@ -2051,26 +2087,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible || routeEditingTasks} inert={mapControlsHidden}
-        aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
-        style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
-        {activeNav.map(({ tab: item }) => {
-          const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
-          const selectTab = () => chooseTab(item);
-          const toggleDeferred = () => showDeferred(true);
-          const button = (onSelect = selectTab) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
-            trigger={trigger} onSelect={onSelect} onDeferred={toggleDeferred}
-            onNextMap={item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
-          if (item !== 'tasks' || tab !== 'tasks') return button();
-          return <FieldTodoFilter key={item} status={taskPurchaseFilter}
-            nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
-            onStatus={value => { setFocusedTodoBooth(undefined); setPurchaseFilter(value); }}
-            mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => {
-              setFocusedTodoBooth(undefined);
-              setAssignedToMe(value => !value);
-            } }}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldTodoFilter>;
-        })}
-      </nav>
       {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} />}
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
@@ -2088,6 +2104,27 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         }}>安排返摊</button>}
         <button type="button" className="text-button" onClick={() => setNotice(undefined)}>关闭</button>
       </div>}
+      </div>
+      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={mapControlsHidden}
+        aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
+        style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
+        {activeNav.map(({ tab: item }) => {
+          const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
+          const selectTab = () => selectFromNavigation(item);
+          const toggleDeferred = () => showDeferred(true);
+          const button = (onSelect = selectTab) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
+            trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred}
+            onNextMap={!sheet && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
+          if (sheet || item !== 'tasks' || tab !== 'tasks') return button();
+          return <FieldTodoFilter key={item} status={taskPurchaseFilter}
+            nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
+            onStatus={value => { setFocusedTodoBooth(undefined); setPurchaseFilter(value); }}
+            mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => {
+              setFocusedTodoBooth(undefined);
+              setAssignedToMe(value => !value);
+            } }}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldTodoFilter>;
+        })}
+      </nav>
     </div>
     {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel(markNotice)}
       title={`${markNotice.actorName} 标记了${markNotice.boothId ? '摊位' : '展厅'}`}
@@ -2124,7 +2161,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {imageViewerCategory && <FieldImageViewer key={imageGroupId ?? task?.taskId} scope={{ client, teamId, eventId, userId }}
       entries={imageViewerEntries} initialCategory={imageViewerCategory} onClose={closeSheet} restoreTo={opener.current} />}
     {sheet && !imageViewerOpen && <FieldSheet key={routeOwnsSheet ? `${routeVisit?.route.id}:${routeVisit?.index}` : undefined}
-      detailHeader={header}
+      navigation={navigation} detailHeader={header}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -2241,8 +2278,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   if (mounted.current) setBatchBusy(false);
                 }
                 if (mounted.current) {
-                  closeEditor();
-                  if (routeOwnsSheet && routeVisit?.mode === 'live') showRouteStop({ ...routeVisit, index: nextRouteStop(routeVisit, routeVisit.index + 1) });
+                  if (visibleSheet.current === sheet) closeEditor();
+                  if (routeOwnsSheet && routeVisit?.mode === 'live') advanceRecordedVisit(routeVisit);
                   else closeSheet();
                   setNotice({ body: '已记录摊位购买情况', signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });
                 }
@@ -2305,5 +2342,5 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id], back: sheet }) : undefined}
         onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids, back: sheet }) : undefined} />}
     </FieldSheet>}
-  </div>;
+  </div></FieldNavDialogs.Provider>;
 }

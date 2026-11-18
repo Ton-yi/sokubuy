@@ -11,6 +11,9 @@ export function fieldListPullOffset(distance: number) {
   return Math.sign(distance) * 32 * (1 - Math.exp(-Math.abs(distance) / 88));
 }
 
-export function fieldListPullFocusesComposer(distance: number, maxScroll: number) {
-  return distance <= -56 || (maxScroll <= 1 && distance >= 56);
+const composerPullThreshold = 120;
+
+export function fieldListPullFocusesComposer(distance: number, maxScroll: number, horizontalTravel: number) {
+  if (Math.abs(distance) < Math.abs(horizontalTravel) * 1.4) return false;
+  return distance <= -composerPullThreshold || (maxScroll <= 1 && distance >= composerPullThreshold);
 }

@@ -34,6 +34,10 @@ const boothCodeParts = /^([A-Za-zぁ-ゖァ-ヺー]+)-?(\d+)(ab|[a-z])?$/u;
 const leadingProseKana = /^[ぁ-ゖァ-ヺー\u3099-\u309A\uFF66-\uFF9F]+(?=[A-Za-zＡ-Ｚａ-ｚ])/u;
 const collator = new Intl.Collator('ja', { numeric: true });
 
+export function fieldChatProtectedRanges(text: string): [number, number][] {
+  return Array.from(text.matchAll(protectedText), match => [match.index, match.index + match[0].length]);
+}
+
 export function normalizeFieldChatBoothCode(value: string) {
   return value.normalize('NFKC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/gu, '-').replace(/\s/gu, '');
 }
@@ -119,7 +123,7 @@ export function findFieldChatBoothQuery(text: string, cursor: number) {
   const before = text.slice(0, cursor);
   const query = /[@＠]{2}([^\s@＠[\]()（）【】「」『』"'，、。！？：；,:;!?]*)$/u.exec(before);
   if (!query || wordNeighbor.test(before[query.index - 1] ?? '')
-    || Array.from(before.matchAll(protectedText)).some(match => match.index + match[0].length > query.index)) return undefined;
+    || fieldChatProtectedRanges(before).some(([, end]) => end > query.index)) return undefined;
   const tail = /^[^\s@＠[\]()（）【】「」『』"'，、。！？：；,:;!?]*/u.exec(text.slice(cursor))?.[0] ?? '';
   return { start: query.index, end: before.length + tail.length, text: query[1] };
 }
@@ -169,7 +173,7 @@ export function splitFieldChatBoothText(
   text: string, index: FieldChatBoothIndex, context?: FieldChatBoothContext,
 ): FieldChatBoothToken[] {
   const tokens: FieldChatBoothToken[] = [];
-  const protectedRanges = Array.from(text.matchAll(protectedText), match => [match.index, match.index + match[0].length]);
+  const protectedRanges = fieldChatProtectedRanges(text);
   function pushText(value: string) {
     if (!value) return;
     const previous = tokens[tokens.length - 1];

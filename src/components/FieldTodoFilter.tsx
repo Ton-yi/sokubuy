@@ -1,7 +1,8 @@
-import { useId, useRef, type PointerEvent, type ReactNode } from 'react';
+import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Check, ChevronUp } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
+import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
 
 type Props = {
@@ -15,17 +16,16 @@ type Props = {
 
 export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onHold, children }: Props) {
   const picker = useRef<HTMLSelectElement>(null);
-  const fallback = useRef<HTMLDialogElement>(null);
+  const [fallbackOpen, setFallbackOpen] = useState(false);
   const gesture = useRef<{ id: number; x: number; y: number }>(undefined);
   const releaseClick = useRef<number>(0);
-  const label = useId();
   const nativeGestures = useFieldGesture({ retainNativeClick: true, onHold: nativeTap ? onHold : undefined });
 
   const options: { value: string; name: string; selected: boolean }[] = purchaseFilters.map(([value, name]) => ({ value: String(value), name, selected: status === value }));
   if (mine) options.push({ value: 'mine', name: '指派给我', selected: mine.active });
 
   function pick(value: string) {
-    fallback.current?.close();
+    setFallbackOpen(false);
     if (value === 'mine') mine?.toggle();
     else {
       const matching = purchaseFilters.find(([key]) => key === value);
@@ -34,7 +34,7 @@ export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onH
   }
 
   function begin(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || fallback.current?.open) return;
+    if (!event.isPrimary || event.button !== 0 || fallbackOpen) return;
     releaseClick.current = 0;
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
   }
@@ -50,6 +50,7 @@ export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onH
   }
 
   function openMenu() {
+    if (fallbackOpen) { setFallbackOpen(false); return; }
     const select = picker.current;
     if (!select) return;
     try {
@@ -61,13 +62,13 @@ export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onH
     } catch {
       // Some webviews block a programmatic native picker even inside pointerup.
     }
-    if (!fallback.current?.open) fallback.current?.showModal();
+    setFallbackOpen(true);
   }
 
   return <div className="live-field-task-nav" onPointerDownCapture={begin}
     onPointerUpCapture={finish} onPointerCancel={() => { gesture.current = undefined; }}
     onClickCapture={event => {
-      if (event.detail && event.timeStamp <= releaseClick.current && !fallback.current?.contains(event.target as Node)) {
+      if (event.detail && event.timeStamp <= releaseClick.current && event.currentTarget.contains(event.target as Node)) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -84,14 +85,10 @@ export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onH
         {options.map(({ value, name, selected }) => <option key={value} value={value}>{selected ? '✓ ' + name : name}</option>)}
       </select>
     </span>
-    <dialog ref={fallback} className="live-field-task-nav__picker" aria-labelledby={label} onClick={event => {
-      if (event.target !== event.currentTarget) return;
-      const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) event.currentTarget.close();
-    }}>
-      <h2 id={label}>筛选待办</h2>
+    {fallbackOpen && <FieldNavDialog className="live-field-task-nav__picker" title="筛选待办" onDismiss={() => setFallbackOpen(false)}>
+      <h2>筛选待办</h2>
       {options.map(({ value, name, selected }) => <button key={value} type="button" aria-pressed={selected}
         onClick={() => pick(value)}>{name}{selected && <Check size={16} aria-hidden="true" />}</button>)}
-    </dialog>
+    </FieldNavDialog>}
   </div>;
 }

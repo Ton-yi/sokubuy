@@ -44,11 +44,11 @@
   }
 }
 .live-field-task-nav__picker {
-  position:fixed;
-  inset:auto 0 calc(var(--live-field-nav-height,70px) + 8px);
+  position:absolute;
+  inset:auto 0 8px;
   margin:0 auto;
   inline-size:min(calc(100% - 28px), 310px);
-  max-block-size:calc(var(--live-field-viewport,100dvh) - var(--live-field-nav-height,70px) - 20px);
+  max-block-size:calc(100% - 20px);
   padding:8px;
   border:1px solid var(--field-line);
   border-radius:16px;
@@ -56,7 +56,7 @@
   color:var(--field-ink);
   box-shadow:0 10px 32px #203c3038;
 }
-.live-field-task-nav__picker::backdrop { background:#203c301a; }
+.field-nav-dialog-layer:has(.live-field-task-nav__picker) { background:#203c301a; }
 .live-field-task-nav__picker h2 { margin:5px 10px; font-size:.88rem; }
 .live-field-page .live-field-task-nav__picker button {
   display:flex;

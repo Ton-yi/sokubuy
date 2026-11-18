@@ -36,6 +36,7 @@ export type FieldChatMessage = {
   marks?: FieldMarkTarget[];
   images: string[];
   mentionLabels: string[];
+  hallMentionLabels?: string[];
   mentioned: boolean;
   createdAt: string;
 };
@@ -122,6 +123,7 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     (m.referenceKind != null && (m.referenceKind !== 'booth' || m.taskId === null)) ||
     (m.taskRestricted !== undefined && typeof m.taskRestricted !== 'boolean') ||
     !strings(m.images) || m.images.length > 3 || !strings(m.mentionLabels) ||
+    (m.hallMentionLabels !== undefined && !strings(m.hallMentionLabels)) ||
     typeof m.mentioned !== 'boolean' || typeof m.createdAt !== 'string' || !Number.isFinite(Date.parse(m.createdAt))) {
     throw new FieldChatError('无法核对活动消息，请重新读取。');
   }
@@ -147,6 +149,7 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     ...(m.referenceKind === 'booth' ? { referenceKind: m.referenceKind } : {}),
     ...(mark ? { mark } : {}),
     ...(marks?.length ? { marks } : {}),
+    ...(m.hallMentionLabels !== undefined ? { hallMentionLabels: m.hallMentionLabels } : {}),
     images: m.images, mentionLabels: m.mentionLabels, mentioned: m.mentioned, createdAt: m.createdAt,
   };
 }

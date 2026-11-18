@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
+import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
@@ -12,7 +12,7 @@ import type { PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldBoothPurchaseProducts, { type PurchaseProductField } from './FieldBoothPurchaseProducts.tsx';
 import { FieldRecordedPurchasePhotos } from './FieldBoothDetailSections.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
-import FieldSheetSubpanel from './FieldSheetSubpanel.tsx';
+import FieldSheetSubpanel, { FieldSheetLayers } from './FieldSheetSubpanel.tsx';
 import './field-booth-purchase-editor.css';
 
 export { boothRecordingRows };
@@ -69,6 +69,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
   const initial = useMemo(() => restoredDraft ? fromBoothSubmission(restoredDraft, versions, restoredOperationId)
     : initialBoothPurchaseInput(rows, products, states, versions), [restoredDraft, restoredOperationId, rows, products, states, versions]);
+  const sheetLayers = useContext(FieldSheetLayers);
   const [draft, setDraft] = useState<{ id: string; input: BoothPurchaseInput; legacyRetry?: boolean }>();
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState('');
@@ -289,7 +290,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     </div>}
     {!hideSummary && !view && <>{photos}{feedback}</>}
     {view && <FieldSheetSubpanel onDismiss={closeEditor} returnFocus={returnFocus.current}>
-      <section ref={editor} role="dialog" aria-modal="true" className="booth-purchase booth-purchase-dialog" data-view={view}
+      <section ref={editor} role="dialog" aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view}
         aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
         onPointerDown={event => {
           if (event.pointerType !== 'touch' && event.button === 0) beginSwipe(event.target, event.clientX, event.clientY);

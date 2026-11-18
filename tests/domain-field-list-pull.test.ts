@@ -19,11 +19,20 @@ test('short lists can be pulled both ways and limit visible travel', () => {
   assert.equal(fieldListPullOffset(-50), -fieldListPullOffset(50));
 });
 
-test('chat focuses beyond the latest end, or after a downwards pull when the conversation fits', () => {
-  assert.equal(fieldListPullFocusesComposer(-65, 600), true);
-  assert.equal(fieldListPullFocusesComposer(65, 600), false);
-  assert.equal(fieldListPullFocusesComposer(65, 0), true);
-  assert.equal(fieldListPullFocusesComposer(-65, 0), true);
-  assert.equal(fieldListPullFocusesComposer(18, 0), false);
-  assert.equal(fieldListPullFocusesComposer(-18, 600), false);
+test('chat requires 120px past the latest end, excluding the travel used to scroll existing messages', () => {
+  const pull = (travel: number) => fieldListPullDistance(270, 600, 600, travel);
+  assert.equal(fieldListPullFocusesComposer(pull(-330), 600, 0), false);
+  assert.equal(fieldListPullFocusesComposer(pull(-395), 600, 0), false);
+  assert.equal(fieldListPullFocusesComposer(pull(-449), 600, 0), false);
+  assert.equal(fieldListPullFocusesComposer(pull(-450), 600, 0), true);
+  assert.equal(fieldListPullFocusesComposer(180, 600, 0), false);
+});
+
+test('short conversations allow a deliberate pull either way while light and diagonal pulls keep the input unfocused', () => {
+  for (const direction of [-1, 1]) {
+    assert.equal(fieldListPullFocusesComposer(direction * 65, 0, 0), false);
+    assert.equal(fieldListPullFocusesComposer(direction * 119, 0, 0), false);
+    assert.equal(fieldListPullFocusesComposer(direction * 120, 0, 35), true);
+    assert.equal(fieldListPullFocusesComposer(direction * 120, 0, 100), false);
+  }
 });

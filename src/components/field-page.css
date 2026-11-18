@@ -66,3 +66,8 @@
 .field-local-heading { margin:14px 0;font-size:15px; }
 .field-booth-unknown :is(rect,polygon) { fill:#e0e5ed; }
 .field-map-legend .unknown { background:#a5b1c2; }
+
+.field-rehearsal { --rehearsal-nav-height: calc(70px + env(safe-area-inset-bottom, 0px)); }
+.field-rehearsal > .field-backdrop { bottom: var(--rehearsal-nav-height); }
+.field-rehearsal .field-sheet { max-height: 100%; padding-bottom: 17px; }
+.field-rehearsal > .field-bottom-nav { z-index: 52; }
