@@ -49,6 +49,23 @@ test('personal map prefix settings survive reload and use the template by defaul
   assert.equal(parseFieldPreferences({ map: { boothPrefix: true } }).map.boothPrefix, 'template');
 });
 
+test('personal map sheet height defaults on old profiles and round-trips a bounded integer percentage', () => {
+  assert.equal(defaultFieldPreferences().map.mapSheetMiddlePercent, 42);
+  for (const version of [1, 2, 3] as const) {
+    const legacy = parseFieldPreferences({ map: { boothPrefix: 'hide' } }, version);
+    assert.equal(legacy.map.mapSheetMiddlePercent, 42);
+    assert.equal(legacy.map.boothPrefix, 'hide');
+  }
+  for (const [saved, expected] of [[25, 25], [42, 42], [75, 75], [52.7, 53], [-8, 25], [100, 75]]) {
+    const value = parseFieldPreferences({ map: { mapSheetMiddlePercent: saved } });
+    assert.equal(value.map.mapSheetMiddlePercent, expected);
+    assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))), value);
+  }
+  for (const invalid of ['50', null, NaN, Infinity, true]) {
+    assert.equal(parseFieldPreferences({ map: { mapSheetMiddlePercent: invalid } }).map.mapSheetMiddlePercent, 42);
+  }
+});
+
 test('map gestures, color, opacity and highlight precedence survive reload with invalid entries repaired', () => {
   const value = parseFieldPreferences({ map: {
     gestures: { single: 'mark', double: 'mark-chat', hold: 'focus-comparison' },

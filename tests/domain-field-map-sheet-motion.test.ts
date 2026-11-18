@@ -75,6 +75,7 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   });
   const sheet = {
     dataset: {} as { sheetMotion?: string },
+    scrollTop: 0,
     style: properties(style),
     parentElement: { append() {} },
     closest: () => ({ style: properties(pageStyle) }),
@@ -138,5 +139,12 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   controller.settle('middle');
   controller.suspend();
   assertRest('middle');
+  controller.settle('high');
+  finishFrame();
+  sheet.scrollTop = 175;
+  controller.settle('middle');
+  finishFrame();
+  assertRest('middle');
+  assert.equal(sheet.scrollTop, 0);
   controller.destroy();
 });

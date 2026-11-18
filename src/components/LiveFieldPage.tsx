@@ -1794,7 +1794,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onSelect: () => { void groupAction(detailGroup, { type: 'remove' }); } });
     }
     header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
-      compact: compactMapDetail, subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
+      subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
       status: <span ref={setStatusTarget} />, actions };
   }
 
@@ -1961,8 +1961,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined} data-nav-keyboard={coveredNavigation || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
-    style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px',
-      '--live-field-nav-offset': viewportBounds.navigationOffset + 'px' } as CSSProperties : undefined}>
+    style={{ '--live-field-map-middle-height': preferences.map.mapSheetMiddlePercent + '%',
+      ...(viewportBounds && { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px',
+        '--live-field-nav-offset': viewportBounds.navigationOffset + 'px' }) } as CSSProperties}>
     <div className="field-frame" data-chrome-hidden={!sheet && !routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
       <div className="live-field-workspace" inert={Boolean(sheet && !mapAvailable) || navDialogs.length > 0}>
       {tab !== 'tasks' && tab !== 'map' && topbar}

@@ -57,7 +57,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     if (next !== 'closed') {
       present(next);
       level = next;
-      if (next === 'low') sheet.scrollTop = 0;
+      if (next !== 'high') sheet.scrollTop = 0;
     }
     sheet.dataset.sheetMotion = next === 'closed' ? 'closing' : 'settling';
     destination = next;

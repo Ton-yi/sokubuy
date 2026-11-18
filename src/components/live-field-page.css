@@ -184,8 +184,8 @@ body.field-document-lock {
 }
 .live-field-page .field-backdrop[data-map-preview] {
   /* Drawer and gesture measurements share this full-height containing block. */
-  --map-sheet-middle-height:40%;
   --map-sheet-high-height:calc(100% - var(--live-field-safe-top) - 8px);
+  --map-sheet-stop-gap:8px;
   --map-compact-product-row:1.25rem;
   --map-compact-handle:10px;
   --map-compact-header:38px;
@@ -196,8 +196,10 @@ body.field-document-lock {
   --map-sheet-product-space:calc(2.5 * var(--map-compact-product-row));
   --map-sheet-product-height:calc(var(--map-sheet-product-space) + 2 * var(--map-compact-product-padding));
   --map-sheet-content-height:calc(var(--map-sheet-product-height) + var(--map-compact-gap) + var(--map-compact-action));
-  --map-sheet-low-height:min(calc(var(--map-sheet-middle-height) - 8px),
+  --map-sheet-low-height:min(calc(var(--map-sheet-high-height) - 2 * var(--map-sheet-stop-gap)),
     calc(var(--map-compact-handle) + var(--map-compact-header) + var(--map-sheet-content-height) + var(--map-compact-bottom)));
+  --map-sheet-middle-height:clamp(calc(var(--map-sheet-low-height) + var(--map-sheet-stop-gap)),
+    var(--live-field-map-middle-height),calc(var(--map-sheet-high-height) - var(--map-sheet-stop-gap)));
   pointer-events:none; background:transparent; backdrop-filter:none; padding:0; box-sizing:border-box;
 }
 .live-field-page .field-backdrop[data-map-preview]:is([data-map-product-rows="0"],[data-map-product-rows="1"]) {
@@ -223,6 +225,14 @@ body.field-document-lock {
   padding-bottom:var(--map-compact-bottom);
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="high"] { --map-sheet-rest-height:var(--map-sheet-high-height); }
+.live-field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]) {
+  overflow:clip;
+  touch-action:pan-x pinch-zoom;
+}
+/* A horizontal gallery is itself a scroll container, so it needs the same gesture directions. */
+.field-sheet:is([data-map-level="low"],[data-map-level="middle"]) :is([data-field-sheet-pull], .booth-order-note-tabs) {
+  touch-action:pan-x pinch-zoom;
+}
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:#fff; touch-action:none;
 }

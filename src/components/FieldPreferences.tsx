@@ -30,6 +30,7 @@ import {
   FIELD_MAP_COLORS,
   FIELD_MAP_HIGHLIGHT_LABELS,
   FIELD_MAP_MARK_ACTIONS,
+  FIELD_MAP_SHEET_MIDDLE_PERCENT,
   type FieldMapColor,
   type FieldMapHighlightSetting,
   type FieldMapPreferences,
@@ -263,12 +264,17 @@ function TaskSettings({ value, onChange, deferralEnabled }: {
   </>;
 }
 
-function MapOpacity({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
-  return <label className="field-map-preference-opacity">
-    <span>{label}</span><span aria-hidden="true">{value}%</span>
-    <input type="range" aria-label={label} aria-valuetext={`${value}%`} min={0} max={100} value={value}
+function MapPercentage({ label, value, min = 0, max = 100, defaultValue, onChange }: {
+  label: string; value: number; min?: number; max?: number; defaultValue?: number; onChange: (value: number) => void;
+}) {
+  const id = useId();
+  return <div className="field-map-preference-percentage">
+    <label htmlFor={id}>{label}</label><span aria-hidden="true">{value}%</span>
+    <input id={id} type="range" aria-label={label} aria-valuetext={`${value}%`} min={min} max={max} step={1} value={value}
       onChange={event => onChange(Number(event.currentTarget.value))} />
-  </label>;
+    {defaultValue !== undefined && <button type="button" className="text-button" disabled={value === defaultValue}
+      aria-label={`恢复默认（${label} ${defaultValue}%）`} onClick={() => onChange(defaultValue)}>恢复默认</button>}
+  </div>;
 }
 
 function MapHighlightSettings({ value, onChange }: {
@@ -293,7 +299,7 @@ function MapHighlightSettings({ value, onChange }: {
           <i style={{ backgroundColor: FIELD_MAP_COLORS[option].hex }} aria-hidden="true" />
         </label>)}
       </fieldset>
-      <MapOpacity label="高亮不透明度" value={value.opacity} onChange={opacity => onChange({ ...value, opacity })} />
+      <MapPercentage label="高亮不透明度" value={value.opacity} onChange={opacity => onChange({ ...value, opacity })} />
     </div>
   </details>;
 }
@@ -308,6 +314,9 @@ function MapSettings({ value, onChange }: { value: FieldMapPreferences; onChange
   }
 
   return <>
+    <MapPercentage label="详情抽屉中档高度" value={value.mapSheetMiddlePercent} min={FIELD_MAP_SHEET_MIDDLE_PERCENT.min}
+      max={FIELD_MAP_SHEET_MIDDLE_PERCENT.max} defaultValue={FIELD_MAP_SHEET_MIDDLE_PERCENT.default}
+      onChange={mapSheetMiddlePercent => onChange({ ...value, mapSheetMiddlePercent })} />
     <Select label="摊位编号前缀" value={value.boothPrefix} choices={FIELD_MAP_BOOTH_PREFIX_OPTIONS} labels={mapBoothPrefixLabels}
       onChange={boothPrefix => onChange({ ...value, boothPrefix })} />
     <PreferenceGroup label="摊位格子操作">
@@ -330,7 +339,7 @@ function MapSettings({ value, onChange }: { value: FieldMapPreferences; onChange
         </li>)}
       </ol>
     </PreferenceGroup>
-    <MapOpacity label="地图底图不透明度" value={value.backgroundOpacity} onChange={backgroundOpacity => onChange({ ...value, backgroundOpacity })} />
+    <MapPercentage label="地图底图不透明度" value={value.backgroundOpacity} onChange={backgroundOpacity => onChange({ ...value, backgroundOpacity })} />
   </>;
 }
 

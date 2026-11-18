@@ -57,18 +57,20 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const { disabled, dragBody, options } = latest.current;
       if (drag || releaseTimer || disabled || !(target instanceof Element)) return;
       suppressClickUntil = 0;
+      const preview = Boolean(map && options?.mapSheet?.level !== 'high');
       const control = target.closest(controls);
       const pullArea = control?.hasAttribute('data-field-sheet-pull') === true;
-      if (control && !pullArea && !options?.allowDragFrom?.(control)) return;
       const grip = target.closest(grips);
+      // A tap still activates a purchase or product button. A vertical drag on it changes the preview height.
+      const previewButton = preview && !grip && control?.matches('button[data-no-swipe]');
+      if (control && !pullArea && !previewButton && !options?.allowDragFrom?.(control)) return;
       if (!grip && !dragBody) return;
       const scroller = options?.scrollArea?.current ?? sheet;
-      // Media and the purchase summary can dismiss from their current scroll position.
-      // Keep upward movement there for scrolling and horizontal movement for the gallery.
-      const canMove = pullArea || Boolean(grip) || scroller.scrollTop <= 1;
+      // Expanded map content scrolls back to its top before a body pull can collapse it.
+      const canMove = preview || Boolean(grip) || scroller.scrollTop <= 1 || (!map && pullArea);
       const keyboardInput = grip ? undefined : options?.keyboardInput?.();
       // A nested card still recognizes short moves as taps.
-      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: Boolean(map) && options?.mapSheet?.level !== 'high',
+      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: preview,
         keyboardInput, startDistance: control && !pullArea ? 13 : 7 };
       if (touch && drag) {
         // A touch keeps its original target even when compact content is replaced

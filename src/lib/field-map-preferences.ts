@@ -48,11 +48,14 @@ export type FieldMapHighlightRule = keyof typeof FIELD_MAP_HIGHLIGHT_LABELS;
 export const FIELD_MAP_BOOTH_PREFIX_OPTIONS = ['template', 'show', 'hide'] as const;
 export type FieldMapBoothPrefix = typeof FIELD_MAP_BOOTH_PREFIX_OPTIONS[number];
 
+export const FIELD_MAP_SHEET_MIDDLE_PERCENT = { min: 25, max: 75, default: 42 } as const;
+
 export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
 export type FieldMapPreferences = {
   gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
   highlights: FieldMapHighlightSetting[];
   backgroundOpacity: number;
+  mapSheetMiddlePercent: number;
   boothPrefix: FieldMapBoothPrefix;
 };
 
@@ -75,6 +78,7 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     gestures: { double: 'focus-todo', hold: 'catalog-images' },
     highlights: defaultHighlights.map(highlight => ({ ...highlight })),
     backgroundOpacity: 100,
+    mapSheetMiddlePercent: FIELD_MAP_SHEET_MIDDLE_PERCENT.default,
     boothPrefix: 'template',
   };
 }
@@ -83,8 +87,8 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function readOpacity(value: unknown, fallback: number) {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : fallback;
+function readPercent(value: unknown, fallback: number, min = 0, max = 100) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback;
 }
 
 function readAction(value: unknown, fallback: FieldMapBoothAction): FieldMapBoothAction {
@@ -110,7 +114,7 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
       highlights.push({
         rule: fallback.rule,
         color: isColor(saved.color) ? saved.color : fallback.color,
-        opacity: readOpacity(saved.opacity, fallback.opacity),
+        opacity: readPercent(saved.opacity, fallback.opacity),
       });
     }
   }
@@ -120,7 +124,9 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
       hold: readAction(gestures.hold, defaults.gestures.hold),
     },
     highlights: [...highlights, ...remaining.values()],
-    backgroundOpacity: readOpacity(settings.backgroundOpacity, defaults.backgroundOpacity),
+    backgroundOpacity: readPercent(settings.backgroundOpacity, defaults.backgroundOpacity),
+    mapSheetMiddlePercent: readPercent(settings.mapSheetMiddlePercent, defaults.mapSheetMiddlePercent,
+      FIELD_MAP_SHEET_MIDDLE_PERCENT.min, FIELD_MAP_SHEET_MIDDLE_PERCENT.max),
     boothPrefix: FIELD_MAP_BOOTH_PREFIX_OPTIONS.find(option => option === settings.boothPrefix) ?? defaults.boothPrefix,
   };
 }

@@ -19,6 +19,7 @@ import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
+import { fieldEditorScrollDelta } from '../lib/field-viewport.ts';
 import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useSwipe } from './useSwipe.ts';
@@ -126,6 +127,21 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   };
   const keyState = useRef({ requestClose, level: mapSheet?.level });
   keyState.current = { requestClose, level: mapSheet?.level };
+  const tabbing = useRef(false);
+
+  function revealPreviewFocus(target: HTMLElement) {
+    const drawer = panel.current;
+    const grip = drawer?.firstElementChild;
+    if (mapSheet?.level !== 'middle' || !drawer || !grip || !drawer.contains(target) || grip.contains(target) || host.current?.firstElementChild) return;
+    const bounds = target.getBoundingClientRect();
+    const clipped = bounds.top < grip.getBoundingClientRect().bottom || bounds.bottom > drawer.getBoundingClientRect().bottom;
+    if (!target.matches('textarea[data-field-comment]') && !(tabbing.current && clipped)) return;
+    snap('high', () => {
+      if (document.activeElement !== target || !drawer.contains(target)) return;
+      const delta = fieldEditorScrollDelta(target.getBoundingClientRect(), grip.getBoundingClientRect().bottom, drawer.getBoundingClientRect().bottom);
+      if (delta) drawer.scrollBy({ top: delta, behavior: 'instant' });
+    });
+  }
 
   useLayoutEffect(() => {
     const drawer = panel.current;
@@ -153,17 +169,28 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
     if (!host.current?.firstElementChild && !panel.current?.contains(document.activeElement)) {
       (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
     }
+    let tabReset: number | undefined;
     function keydown(event: KeyboardEvent) {
       if (!panel.current || host.current?.firstElementChild) return;
       const { requestClose, level } = keyState.current;
       // The exposed part of the map remains keyboard-accessible in both preview sizes.
-      if (event.key === 'Tab' && level && level !== 'high') return;
+      if (event.key === 'Tab' && level && level !== 'high') {
+        // The browser chooses the next control as the default action of this keypress.
+        if (level === 'middle' && !event.defaultPrevented) {
+          tabbing.current = true;
+          window.clearTimeout(tabReset);
+          tabReset = window.setTimeout(() => { tabbing.current = false; }, 0);
+        }
+        return;
+      }
       handleFieldPanelKey(event, panel.current, requestClose, navigation?.current);
     }
     document.addEventListener('keydown', keydown);
     return () => {
       document.body.style.overflow = overflow;
       document.removeEventListener('keydown', keydown);
+      window.clearTimeout(tabReset);
+      tabbing.current = false;
       const target = restoration.current ?? previous;
       const active = document.activeElement;
       const usingMap = mapPreview && active?.closest('.live-field-workspace') && !active.closest('[inert]');
@@ -186,7 +213,8 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
       }}>
       <section className="field-sheet" ref={panel} role="dialog" aria-modal={mapSheet ? mapSheet.level === 'high' || undefined : navigation ? undefined : true} aria-labelledby={titleId}
         data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level}
-        data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
+        data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}
+        onFocusCapture={event => revealPreviewFocus(event.target)}>
         <div className="field-sheet-grip">
           {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheet.level === 'high' ? '收至中档' : '向上展开一档'}
             onClick={() => snap(mapSheet.level === 'middle' ? 'high' : 'middle')}
@@ -196,7 +224,8 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
               if (event.key === 'ArrowUp') snap(mapSheet.level === 'low' ? 'middle' : 'high');
               else snap(mapSheet.level === 'high' ? 'middle' : mapSheet.level === 'middle' ? 'low' : 'closed');
             }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}
-          {detailHeader ? <FieldDetailHeader {...detailHeader} title={title} titleId={titleId} onClose={requestClose} closeLabel={'关闭' + label} />
+          {detailHeader ? <FieldDetailHeader {...detailHeader} anchorMenu={mapSheet?.level === 'low' || mapSheet?.level === 'middle'}
+            title={title} titleId={titleId} onClose={requestClose} closeLabel={'关闭' + label} />
             : <header><div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
             <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={'关闭' + label}><X size={21} /></button>
           </header>}

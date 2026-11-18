@@ -5,13 +5,12 @@ import './field-detail-sheet.css';
 export type FieldDetailHeaderOptions = {
   subtitle: string;
   subtitleEnd?: ReactNode;
-  compact?: boolean;
   status?: ReactNode;
   actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean }[];
 };
 
-export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, compact, status, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
-  title: string; titleId: string; onClose: () => void; closeLabel: string;
+export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, anchorMenu, status, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
+  title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -21,7 +20,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, compa
   useLayoutEffect(() => {
     const popup = items.current;
     const button = trigger.current;
-    if (!open || !compact || !popup || !button) return;
+    if (!open || !anchorMenu || !popup || !button) return;
     popup.showPopover?.();
     function position() {
       if (!popup || !button) return;
@@ -49,7 +48,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, compa
       window.visualViewport?.removeEventListener('resize', position);
       if (popup.isConnected && popup.hasAttribute('popover')) popup.hidePopover?.();
     };
-  }, [open, compact]);
+  }, [open, anchorMenu]);
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {
@@ -82,7 +81,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, compa
         aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen(previous => !previous)}>
         <img src="/icons/field-detail-menu.svg" alt="" />
       </button>
-      {open && <div id={menuId} ref={items} popover={compact ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
+      {open && <div id={menuId} ref={items} popover={anchorMenu ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
         {actions.map(({ label, icon: Icon, onSelect, disabled }) => <button type="button" key={label} disabled={disabled}
           onClick={() => {
             setOpen(false);
