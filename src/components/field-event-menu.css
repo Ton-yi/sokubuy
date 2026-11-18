@@ -25,7 +25,7 @@
   box-shadow:none;
 }
 .field-event-menu__arrow { display:grid; place-items:center; }
-.live-field-page .live-field-tasks-topbar > .field-event-menu[data-with-heading] { flex:1 1 auto; min-width:0; width:auto; }
+.live-field-page .live-field-search-topbar > .field-event-menu[data-with-heading] { flex:1 1 auto; min-width:0; width:auto; }
 .field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger {
   display:flex; align-items:center; gap:clamp(5px,2vw,10px); width:100%; padding:0;
   border:0; border-radius:12px; background:transparent; box-shadow:none; text-align:start;

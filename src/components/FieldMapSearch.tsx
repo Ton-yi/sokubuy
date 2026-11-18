@@ -33,7 +33,7 @@ export function FieldMapSearchBar({ open, query, onOpen, onQuery, onClose }: {
     }}>
     <label>
       <Search size={20} aria-hidden="true" />
-      <input type="search" inputMode="search" enterKeyHint="search" autoComplete="off" maxLength={300} data-field-map-query
+      <input type="search" inputMode="search" enterKeyHint="search" autoComplete="off" maxLength={300} data-field-map-query data-field-park-nav
         aria-label="搜索摊位号、社团名或描述" placeholder="搜索摊位号、社团名或描述" value={query}
         onFocus={onOpen} onClick={onOpen} onChange={event => onQuery(event.target.value)} />
     </label>

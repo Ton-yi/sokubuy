@@ -10,7 +10,12 @@
   -webkit-user-select:none;
   user-select:none;
 }
+.field-map-camera-stop {
+  position:absolute; inset:0 auto auto 0; width:0; visibility:hidden; pointer-events:none;
+}
 .field-map-camera-surface {
+  bottom:auto;
+  height:calc(100% + var(--live-field-nav-offset,0px));
   touch-action:none;
   overscroll-behavior:none;
   cursor:grab;

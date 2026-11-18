@@ -44,6 +44,18 @@ test('settling starts at the release position, preserves its direction and comes
   }
 });
 
+test('level changes run at 1.25× while keeping the actual release velocity and a smooth stop', () => {
+  for (const [from, to, speed] of [[170, 280, .6], [680, 280, -1.2], [280, 680, 0]]) {
+    const regular = mapSheetSettle(from, to, speed);
+    const transition = mapSheetSettle(from, to, speed, true);
+    assert.equal(transition.duration, regular.duration / 1.25);
+    assert.equal(transition.heightAt(0), from);
+    assert.equal(transition.heightAt(transition.duration), to);
+    assert.ok(Math.abs((transition.heightAt(.1) - from) / .1 - speed) < .02);
+    assert.ok(Math.abs(transition.heightAt(transition.duration - .1) - to) < .01);
+  }
+});
+
 test('a brief deceleration retains a forceful launch but a pause, reversal or long drag cancels it', () => {
   const destination = (age: number, idle: number, release: number, launch = -2.35) =>
     mapSheetDestination('high', sizes, 606, -74, release, mapSheetLaunchSpeed(launch, age, idle, release));
@@ -99,7 +111,8 @@ test('changing compact layout, interrupting an animation and resizing all resolv
     Object.defineProperty(globalThis, key, { value, configurable: true });
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
   }
-  const controller = createMapSheetDrag(sheet as unknown as HTMLElement, () => ({ level, onLevel: next => { level = next; } }), assert.fail);
+  let closed = false;
+  const controller = createMapSheetDrag(sheet as unknown as HTMLElement, () => ({ level, onLevel: next => { level = next; } }), () => { closed = true; });
   function finishFrame(elapsed = 400) {
     const callback = nextFrame;
     nextFrame = undefined;
@@ -112,6 +125,8 @@ test('changing compact layout, interrupting an animation and resizing all resolv
     assert.equal(style.size, 0);
     assert.equal(pageStyle.get('--live-field-map-sheet-height'), `${heights[expected]}px`);
   }
+  finishFrame(mapSheetSettle(0, heights.low, 0).duration * .9);
+  assert.equal(sheet.dataset.sheetMotion, 'settling'); // Opening retains its original duration.
   finishFrame();
   controller.begin({ y: 500, at: 0 });
   controller.move({ y: 462, at: 160 });
@@ -140,11 +155,17 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   controller.suspend();
   assertRest('middle');
   controller.settle('high');
-  finishFrame();
+  finishFrame(mapSheetSettle(heights.middle, heights.high, 0).duration * .9);
+  assertRest('high'); // An actual change of level has already landed at this point.
   sheet.scrollTop = 175;
   controller.settle('middle');
   finishFrame();
   assertRest('middle');
   assert.equal(sheet.scrollTop, 0);
+  controller.settle('closed');
+  finishFrame(mapSheetSettle(heights.middle, 0, 0).duration * .9);
+  assert.equal(closed, false);
+  finishFrame();
+  assert.equal(closed, true);
   controller.destroy();
 });

@@ -6,6 +6,7 @@ import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
 
 type Props = {
+  label: string;
   status: PurchaseFilter;
   onStatus: (status: PurchaseFilter) => void;
   mine?: { active: boolean; toggle: () => void };
@@ -14,7 +15,7 @@ type Props = {
   children: (openMenu: () => void) => ReactNode;
 };
 
-export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onHold, children }: Props) {
+export default function FieldPurchaseFilterMenu({ label, status, onStatus, mine, nativeTap, onHold, children }: Props) {
   const picker = useRef<HTMLSelectElement>(null);
   const [fallbackOpen, setFallbackOpen] = useState(false);
   const gesture = useRef<{ id: number; x: number; y: number }>(undefined);
@@ -76,17 +77,17 @@ export default function FieldTodoFilter({ status, onStatus, mine, nativeTap, onH
     {children(openMenu)}
     <span className="live-field-task-nav__filter" data-full-tap={nativeTap || undefined} data-assigned={mine?.active || undefined}>
       <ChevronUp size={13} aria-hidden="true" />
-      <select ref={picker} aria-label="筛选待办" value="" {...nativeGestures} onChange={event => {
+      <select ref={picker} aria-label={label} value="" {...nativeGestures} onChange={event => {
         const value = event.currentTarget.value;
         event.currentTarget.value = '';
         pick(value);
       }}>
-        <option value="" disabled>筛选待办</option>
+        <option value="" disabled>{label}</option>
         {options.map(({ value, name, selected }) => <option key={value} value={value}>{selected ? '✓ ' + name : name}</option>)}
       </select>
     </span>
-    {fallbackOpen && <FieldNavDialog className="live-field-task-nav__picker" title="筛选待办" onDismiss={() => setFallbackOpen(false)}>
-      <h2>筛选待办</h2>
+    {fallbackOpen && <FieldNavDialog className="live-field-task-nav__picker" title={label} onDismiss={() => setFallbackOpen(false)}>
+      <h2>{label}</h2>
       {options.map(({ value, name, selected }) => <button key={value} type="button" aria-pressed={selected}
         onClick={() => pick(value)}>{name}{selected && <Check size={16} aria-hidden="true" />}</button>)}
     </FieldNavDialog>}

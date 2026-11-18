@@ -55,6 +55,7 @@ export type FieldMapPreferences = {
   gestures: { double: FieldMapBoothAction; hold: FieldMapBoothAction };
   highlights: FieldMapHighlightSetting[];
   backgroundOpacity: number;
+  showZoomButtons: boolean;
   mapSheetMiddlePercent: number;
   boothPrefix: FieldMapBoothPrefix;
 };
@@ -79,6 +80,7 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     highlights: defaultHighlights.map(highlight => ({ ...highlight })),
     backgroundOpacity: 100,
     mapSheetMiddlePercent: FIELD_MAP_SHEET_MIDDLE_PERCENT.default,
+    showZoomButtons: true,
     boothPrefix: 'template',
   };
 }
@@ -125,6 +127,7 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
     },
     highlights: [...highlights, ...remaining.values()],
     backgroundOpacity: readPercent(settings.backgroundOpacity, defaults.backgroundOpacity),
+    showZoomButtons: typeof settings.showZoomButtons === 'boolean' ? settings.showZoomButtons : defaults.showZoomButtons,
     mapSheetMiddlePercent: readPercent(settings.mapSheetMiddlePercent, defaults.mapSheetMiddlePercent,
       FIELD_MAP_SHEET_MIDDLE_PERCENT.min, FIELD_MAP_SHEET_MIDDLE_PERCENT.max),
     boothPrefix: FIELD_MAP_BOOTH_PREFIX_OPTIONS.find(option => option === settings.boothPrefix) ?? defaults.boothPrefix,

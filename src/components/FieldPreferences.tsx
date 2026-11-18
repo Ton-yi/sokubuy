@@ -317,6 +317,8 @@ function MapSettings({ value, onChange }: { value: FieldMapPreferences; onChange
     <MapPercentage label="详情抽屉中档高度" value={value.mapSheetMiddlePercent} min={FIELD_MAP_SHEET_MIDDLE_PERCENT.min}
       max={FIELD_MAP_SHEET_MIDDLE_PERCENT.max} defaultValue={FIELD_MAP_SHEET_MIDDLE_PERCENT.default}
       onChange={mapSheetMiddlePercent => onChange({ ...value, mapSheetMiddlePercent })} />
+    <Toggle label="显示地图缩放按钮（＋／－）" checked={value.showZoomButtons}
+      onChange={showZoomButtons => onChange({ ...value, showZoomButtons })} />
     <Select label="摊位编号前缀" value={value.boothPrefix} choices={FIELD_MAP_BOOTH_PREFIX_OPTIONS} labels={mapBoothPrefixLabels}
       onChange={boothPrefix => onChange({ ...value, boothPrefix })} />
     <PreferenceGroup label="摊位格子操作">

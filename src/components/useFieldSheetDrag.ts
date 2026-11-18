@@ -68,7 +68,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const scroller = options?.scrollArea?.current ?? sheet;
       // Expanded map content scrolls back to its top before a body pull can collapse it.
       const canMove = preview || Boolean(grip) || scroller.scrollTop <= 1 || (!map && pullArea);
-      const keyboardInput = grip ? undefined : options?.keyboardInput?.();
+      const keyboardInput = grip ? undefined : options?.keyboardInput?.() ??
+        (canMove ? sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input, textarea):focus') ?? undefined : undefined);
       // A nested card still recognizes short moves as taps.
       if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: preview,
         keyboardInput, startDistance: control && !pullArea ? 13 : 7 };

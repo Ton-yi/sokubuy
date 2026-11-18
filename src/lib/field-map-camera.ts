@@ -7,7 +7,6 @@ export type FieldMapLayout = {
   mapId: string;
   viewport: MapEditorSize;
   canvas: MapEditorSize;
-  detailOpen: boolean;
   focusCode?: string;
   focus: FieldMapPoint;
   focusRevision?: number;
@@ -28,8 +27,8 @@ export function defaultFieldMapScale(rule: MapEditorZoomRule, viewport: MapEdito
   return mapFitScale(viewport, canvas) / mapEditorFraming * rule.percent / 100;
 }
 
-export function fieldMapAnchor(viewport: MapEditorSize, detailOpen: boolean): FieldMapPoint {
-  return { x: viewport.width / 2, y: viewport.height * (detailOpen ? .29 : .5) };
+export function fieldMapAnchor(viewport: MapEditorSize, coveredHeight = 0): FieldMapPoint {
+  return { x: viewport.width / 2, y: Math.max(0, viewport.height - coveredHeight) / 2 };
 }
 
 export function positionFieldMap(scale: number, anchor: FieldMapPoint, mapPoint: FieldMapPoint): FieldMapCamera {
@@ -40,12 +39,22 @@ export function moveFieldMapCamera(camera: FieldMapCamera, source: FieldMapPoint
   return positionFieldMap(scale, destination, { x: (source.x - camera.x) / camera.scale, y: (source.y - camera.y) / camera.scale });
 }
 
-export function boundFieldMapCamera(camera: FieldMapCamera, anchor: FieldMapPoint, canvas: MapEditorSize): FieldMapCamera {
+function boundTranslation(value: number, min: number, max: number, previous?: number) {
+  // A changed drawer height may leave the camera outside its new bounds.
+  // Allow movement back toward the interval without snapping or moving farther out.
+  if (previous !== undefined) {
+    min = Math.min(min, previous);
+    max = Math.max(max, previous);
+  }
+  return Math.max(min, Math.min(max, value));
+}
+
+export function boundFieldMapCamera(camera: FieldMapCamera, anchor: FieldMapPoint, canvas: MapEditorSize, previous?: FieldMapCamera): FieldMapCamera {
   // Let a booth on either edge reach the viewport's focus position.
   return {
     scale: camera.scale,
-    x: Math.min(anchor.x, Math.max(anchor.x - canvas.width * camera.scale, camera.x)),
-    y: Math.min(anchor.y, Math.max(anchor.y - canvas.height * camera.scale, camera.y)),
+    x: boundTranslation(camera.x, anchor.x - canvas.width * camera.scale, anchor.x, previous?.x),
+    y: boundTranslation(camera.y, anchor.y - canvas.height * camera.scale, anchor.y, previous?.y),
   };
 }
 
@@ -81,27 +90,34 @@ export function coastFieldMapCamera(camera: FieldMapCamera, velocity: FieldMapPo
   return { camera: { x: camera.x + velocity.x * effectiveTime, y: camera.y + velocity.y * effectiveTime, scale: camera.scale }, done: elapsed >= duration };
 }
 
-export function locateFieldMap(layout: FieldMapLayout, scale: number) {
-  return positionFieldMap(scale, fieldMapAnchor(layout.viewport, layout.detailOpen),
-    { x: layout.canvas.width * layout.focus.x, y: layout.canvas.height * layout.focus.y });
+// Leave one typical display frame inside the 230ms tap-to-center budget.
+export const fieldMapFocusDuration = 210;
+
+export function focusFieldMapFrame(from: FieldMapCamera, to: FieldMapCamera, elapsed: number): FieldMapCamera {
+  if (elapsed <= 0) return from;
+  if (elapsed >= fieldMapFocusDuration) return to;
+  const t = elapsed / fieldMapFocusDuration;
+  const eased = t * t * (3 - 2 * t);
+  return { x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased, scale: from.scale + (to.scale - from.scale) * eased };
 }
 
-export function updateFieldMapLayout(camera: FieldMapCamera, previous: FieldMapLayout | undefined, next: FieldMapLayout, rule: MapEditorZoomRule) {
-  if (!previous || previous.mapId !== next.mapId || previous.resetRevision !== next.resetRevision) {
-    return locateFieldMap(next, defaultFieldMapScale(rule, next.viewport, next.canvas));
-  }
-  if (previous.focusRevision !== next.focusRevision || previous.focusCode !== next.focusCode
-    || previous.focus.x !== next.focus.x || previous.focus.y !== next.focus.y) {
-    return locateFieldMap(next, camera.scale);
-  }
+export function locateFieldMap(layout: FieldMapLayout, scale: number, anchor = fieldMapAnchor(layout.viewport)) {
+  return positionFieldMap(scale, anchor, { x: layout.canvas.width * layout.focus.x, y: layout.canvas.height * layout.focus.y });
+}
 
-  const from = fieldMapAnchor(previous.viewport, previous.detailOpen);
-  const to = fieldMapAnchor(next.viewport, next.detailOpen);
-  const widthRatio = next.canvas.width / previous.canvas.width;
-  const heightRatio = next.canvas.height / previous.canvas.height;
-  if (from.x === to.x && from.y === to.y && widthRatio === 1 && heightRatio === 1) return camera;
-  return positionFieldMap(camera.scale, to, {
-    x: (from.x - camera.x) / camera.scale * widthRatio,
-    y: (from.y - camera.y) / camera.scale * heightRatio,
+export function updateFieldMapLayout(camera: FieldMapCamera, previous: FieldMapLayout | undefined, next: FieldMapLayout, rule: MapEditorZoomRule,
+  anchor = fieldMapAnchor(next.viewport)) {
+  if (!previous || previous.mapId !== next.mapId || previous.resetRevision !== next.resetRevision) {
+    return locateFieldMap(next, defaultFieldMapScale(rule, next.viewport, next.canvas), anchor);
+  }
+  if (next.focusCode && (previous.focusRevision !== next.focusRevision || previous.focusCode !== next.focusCode)) {
+    return locateFieldMap(next, camera.scale, anchor);
+  }
+  // A drawer, browser toolbar or keyboard changing height only crops the current view.
+  if (previous.viewport.width === next.viewport.width && previous.canvas.width === next.canvas.width && previous.canvas.height === next.canvas.height) return camera;
+  const from = fieldMapAnchor(previous.viewport);
+  return positionFieldMap(camera.scale, fieldMapAnchor(next.viewport), {
+    x: (from.x - camera.x) / camera.scale * next.canvas.width / previous.canvas.width,
+    y: (from.y - camera.y) / camera.scale * next.canvas.height / previous.canvas.height,
   });
 }

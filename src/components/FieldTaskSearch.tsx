@@ -1,15 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Plus, Search, X } from 'lucide-react';
-import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import './field-task-search.css';
 
 type QueryProps = { query: string; onQuery: (value: string) => void };
-type FilterProps = {
-  status: PurchaseFilter;
-  onStatus: (value: PurchaseFilter) => void;
-
-};
-
 type SearchBoxProps = QueryProps & {
   compact?: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -79,17 +72,5 @@ export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜
       }}><X size={18} aria-hidden="true" /></button>}
     </form>
     {expanded && results?.()}
-  </div>;
-}
-
-export default function FieldTaskSearch({ query, onQuery, status, onStatus }: QueryProps & FilterProps) {
-  return <div className="live-field-task-search">
-    <FieldSearchBox query={query} onQuery={onQuery} />
-    <select aria-label="购买状态" value={status} onChange={event => {
-      const match = purchaseFilters.find(([value]) => value === event.target.value);
-      if (match) onStatus(match[0]);
-    }}>
-      {purchaseFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>
   </div>;
 }

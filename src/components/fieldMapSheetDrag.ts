@@ -22,7 +22,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   }
 
   let frame = 0;
-  let destination: MapSheetDestination | undefined;
+  let destination: { target: MapSheetDestination; changingLevel: boolean } | undefined;
   let onSettled: (() => void) | undefined;
   let level = options().level;
   let displayedLevel = level;
@@ -48,6 +48,8 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     sheet.dataset.sheetMotion = 'rest';
   }
   function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false) {
+    // Keep the transition's timing when a resize updates its physical destination.
+    const changingLevel = !opening && next !== 'closed' && (next !== level || (destination?.target === next && destination.changingLevel));
     const anchors = stops();
     const start = opening ? 0 : visibleHeight ?? sheet.getBoundingClientRect().height;
     const target = next === 'closed' ? 0 : anchors[next];
@@ -60,7 +62,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       if (next !== 'high') sheet.scrollTop = 0;
     }
     sheet.dataset.sheetMotion = next === 'closed' ? 'closing' : 'settling';
-    destination = next;
+    destination = { target: next, changingLevel };
     const finish = () => {
       destination = undefined;
       page?.style.setProperty('--live-field-map-sheet-height', `${target}px`);
@@ -69,7 +71,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
     };
     if (immediate || Math.abs(start - target) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
-    const motion = mapSheetSettle(start, target, speed);
+    const motion = mapSheetSettle(start, target, speed, changingLevel);
     const began = performance.now();
     paint(start, anchors.low);
     const tick = (now: number) => {
@@ -134,7 +136,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       drag.stops = next;
       drag.from = height - (drag.start.y - drag.last.y);
       paint(height, next.low);
-    } else if (destination) settle(destination, 0, false, onSettled);
+    } else if (destination) settle(destination.target, 0, false, onSettled);
   }
   const observer = new ResizeObserver(resize);
   for (const probe of Object.values(probes)) observer.observe(probe);
@@ -145,7 +147,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     sync(next: MapSheetLevel) { if (next !== displayedLevel) settle(next); },
     cancel: () => settle(level),
     suspend() {
-      if (drag || destination) settle(destination ?? level, 0, false, onSettled, true);
+      if (drag || destination) settle(destination?.target ?? level, 0, false, onSettled, true);
     },
     destroy() {
       cancelAnimationFrame(frame);

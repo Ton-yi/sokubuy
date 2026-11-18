@@ -37,10 +37,11 @@ export function mapSheetDestination(level: MapSheetLevel, stops: MapSheetStops,
 
 // A cubic Hermite curve starts at the measured release velocity and ends at rest.
 // Constraining its slope keeps extremely fast releases monotonic and within the detents.
-export function mapSheetSettle(from: number, to: number, velocity: number) {
+export function mapSheetSettle(from: number, to: number, velocity: number, changingLevel = false) {
   const distance = Math.abs(to - from);
   const speed = Math.max(0, Math.sign(to - from) * velocity);
-  const duration = Math.max(135, Math.min(340, 135 + 6.8 * Math.sqrt(distance) - Math.min(55, speed * 28)));
+  const baseDuration = Math.max(135, Math.min(340, 135 + 6.8 * Math.sqrt(distance) - Math.min(55, speed * 28)));
+  const duration = changingLevel ? baseDuration / 1.25 : baseDuration;
   const slope = distance ? Math.min(2.8, speed * duration / distance) : 0;
   return { duration, heightAt(elapsed: number) {
     const t = Math.min(1, Math.max(0, elapsed / duration));

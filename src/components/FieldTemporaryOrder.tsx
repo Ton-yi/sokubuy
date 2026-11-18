@@ -112,7 +112,7 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
       if (!controller.signal.aborted) setUploading(false);
     }
   }
-  return <form className="live-field-form field-temporary-order" onSubmit={submit}>
+  return <form className="live-field-form field-temporary-order" data-field-sheet-keyboard-first onSubmit={submit}>
     <fieldset disabled={busy || uploading}>
       <label>摊位 · {activity.hallName}<select value={currentBoothId} onChange={event => setBoothId(event.target.value)} required>
         <option value="">选择摊位</option>{booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>)}

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LocateFixed, Minus, Plus } from 'lucide-react';
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
   boundFieldMapCamera, coastFieldMapCamera, defaultFieldMapScale, fieldMapAnchor, fieldMapCanvasSize, locateFieldMap,
-  moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout,
+  focusFieldMapFrame, moveFieldMapCamera, recordFieldMapPan, releaseFieldMapPan, updateFieldMapLayout,
   type FieldMapCamera, type FieldMapLayout, type FieldMapPanSample, type FieldMapPoint,
 } from '../lib/field-map-camera.ts';
 import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
@@ -30,9 +31,12 @@ interface Props {
   focusAliases?: readonly string[];
   focusRevision?: number;
   resetRevision?: number;
-  detailOpen?: boolean;
+  detailLevel?: MapSheetLevel;
+  searchOpen?: boolean;
+  boothProductRows: (code: string) => number | undefined;
   active?: boolean;
   controlsVisible?: boolean;
+  showZoomButtons?: boolean;
   onBoothSingle: (code: string, opener: SVGElement) => void;
   onBoothDouble: (code: string, opener: SVGElement) => void;
   onBoothHold: (code: string, opener: SVGElement) => void;
@@ -52,7 +56,7 @@ type Press = {
   second: boolean;
   phase: 'tap' | 'pan' | 'zoom' | 'held';
 };
-type Tap = { at: number; point: FieldMapPoint; booth?: BoothTarget; pointerType: string; timer?: ReturnType<typeof setTimeout> };
+type Tap = { camera: FieldMapCamera; at: number; point: FieldMapPoint; booth?: BoothTarget; pointerType: string; timer?: ReturnType<typeof setTimeout> };
 type Pinch = { center: FieldMapPoint; distance: number; camera: FieldMapCamera };
 
 const doubleDelay = 290;
@@ -68,15 +72,22 @@ const interactionAvailable = (element: Element) =>
 export default function FieldMapViewport({
   map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases,
-  focusRevision, resetRevision, detailOpen = false, active = true, controlsVisible = true,
+  focusRevision, resetRevision, detailLevel, searchOpen, boothProductRows, active = true, controlsVisible = true,
+  showZoomButtons = true,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
+  const detailOpen = Boolean(detailLevel);
+  const stopMeter = useRef<HTMLSpanElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<MapEditorSize>({ width: 0, height: 0 });
   const [camera, setCamera] = useState<FieldMapCamera>({ x: 0, y: 0, scale: 1 });
   const liveCamera = useRef(camera);
+  const focusFrame = useRef<number>(undefined);
+  const focusTarget = useRef<FieldMapCamera>(undefined);
   const inertiaFrame = useRef<number>(undefined);
   const prevLayout = useRef<FieldMapLayout>(undefined);
+  const wasDetailOpen = useRef(detailOpen);
+  const gestureAnchor = useRef<FieldMapPoint>({ x: 0, y: 0 });
   const pointers = useRef(new Map<number, FieldMapPoint>());
   const press = useRef<Press>(undefined);
   const pinch = useRef<Pinch>(undefined);
@@ -93,26 +104,36 @@ export default function FieldMapViewport({
     }
     return result;
   }, [joinedBooths]);
-  let focusPoint = centerPoint;
-  for (const code of [focusCode, ...(focusAliases ?? [])]) {
-    if (!code) continue;
+  const boothCenter = useCallback((code: string) => {
     const unit = map.units.find(item => item.code === code);
     const joined = joinedBooths?.get(code) ?? (unit && joinedByHalf.get(unit.id));
-    if (joined) {
-      focusPoint = { x: joined.area.x + joined.area.width / 2, y: joined.area.y + joined.area.height / 2 };
-      break;
+    if (joined) return { x: joined.area.x + joined.area.width / 2, y: joined.area.y + joined.area.height / 2 };
+    return unit && boothLabelPoint(unit.hitArea);
+  }, [map.units, joinedBooths, joinedByHalf]);
+  const focusPoint = useMemo(() => {
+    for (const code of [focusCode, ...(focusAliases ?? [])]) {
+      const point = code && boothCenter(code);
+      if (point) return point;
     }
-    if (unit) {
-      focusPoint = boothLabelPoint(unit.hitArea);
-      break;
-    }
-  }
-  const anchor = fieldMapAnchor(viewport, detailOpen);
+  }, [focusCode, focusAliases, boothCenter]);
   const defaultScale = defaultFieldMapScale(zoomRule, viewport, canvas);
   const layout = useMemo<FieldMapLayout>(() => ({
-    mapId: map.id, viewport, canvas, detailOpen, focusCode, focusRevision, resetRevision,
-    focus: { x: focusPoint.x, y: focusPoint.y },
-  }), [map.id, viewport, canvas, detailOpen, focusCode, focusRevision, resetRevision, focusPoint.x, focusPoint.y]);
+    mapId: map.id, viewport, canvas, focusCode: focusPoint ? focusCode : undefined, focusRevision, resetRevision,
+    focus: focusPoint ?? centerPoint,
+  }), [map.id, viewport, canvas, focusCode, focusRevision, resetRevision, focusPoint]);
+  const focusedProductRows = useMemo(() => focusCode ? boothProductRows(focusCode) : 0, [focusCode, boothProductRows]);
+  function mapAnchor(size: MapEditorSize, level?: MapSheetLevel, productRows = 0) {
+    const meter = stopMeter.current;
+    if (!meter || !level) return fieldMapAnchor(size);
+    const rows = String(Math.min(2, productRows));
+    const height = `var(--map-sheet-${level}-height)`;
+    if (meter.dataset.mapProductRows !== rows) meter.dataset.mapProductRows = rows;
+    if (meter.style.height !== height) meter.style.height = height;
+    return fieldMapAnchor(size, meter.getBoundingClientRect().height);
+  }
+  function currentAnchor() {
+    return mapAnchor(viewport, detailLevel, focusedProductRows);
+  }
 
   function place(next: FieldMapCamera) {
     liveCamera.current = next;
@@ -124,6 +145,36 @@ export default function FieldMapViewport({
     cancelAnimationFrame(inertiaFrame.current);
     inertiaFrame.current = undefined;
   }, []);
+
+  const cancelFocus = useCallback(() => {
+    if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = undefined;
+    focusTarget.current = undefined;
+  }, []);
+  const clearTap = useCallback(() => {
+    clearTimeout(pendingTap.current?.timer);
+    pendingTap.current = undefined;
+  }, []);
+  const flyTo = useCallback((target: FieldMapCamera, start = performance.now()) => {
+    const currentTarget = focusTarget.current;
+    // Opening the drawer confirms the same selection after the double-tap window.
+    if (currentTarget && currentTarget.x === target.x && currentTarget.y === target.y && currentTarget.scale === target.scale) return;
+    cancelFocus();
+    cancelInertia();
+    const from = liveCamera.current;
+    if (Math.abs(from.x - target.x) < .01 && Math.abs(from.y - target.y) < .01 && from.scale === target.scale) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { place(target); return; }
+    focusTarget.current = target;
+    const tick = (now: number) => {
+      const next = focusFieldMapFrame(from, target, now - start);
+      place(next);
+      if (next === target) {
+        focusTarget.current = undefined;
+        focusFrame.current = undefined;
+      } else focusFrame.current = requestAnimationFrame(tick);
+    };
+    focusFrame.current = requestAnimationFrame(tick);
+  }, [cancelFocus, cancelInertia]);
 
   useLayoutEffect(() => {
     const node = surface.current;
@@ -140,15 +191,28 @@ export default function FieldMapViewport({
   }, []);
 
   useLayoutEffect(() => {
-    cancelInertia();
+    const closing = wasDetailOpen.current && !detailOpen;
+    wasDetailOpen.current = detailOpen;
     if (!active || !layout.viewport.width || !layout.viewport.height) return;
-    const next = updateFieldMapLayout(liveCamera.current, prevLayout.current, layout, zoomRule);
+    const previous = prevLayout.current;
     prevLayout.current = layout;
-    place(next);
-  }, [active, layout, zoomRule, cancelInertia]);
+    const refocus = previous && previous.mapId === layout.mapId && layout.focusCode &&
+      (previous.focusRevision !== layout.focusRevision || previous.focusCode !== layout.focusCode);
+    if (searchOpen || (closing && !refocus)) {
+      clearTap(); cancelFocus(); cancelInertia();
+    }
+    const anchor = mapAnchor(layout.viewport, detailLevel, focusedProductRows);
+    const next = updateFieldMapLayout(liveCamera.current, previous, layout, zoomRule, anchor);
+    if (next === liveCamera.current) return;
+    if (refocus) {
+      flyTo(next);
+    } else {
+      cancelFocus(); cancelInertia(); place(next);
+    }
+  }, [active, layout, zoomRule, detailOpen, detailLevel, focusedProductRows, searchOpen, clearTap, cancelFocus, cancelInertia, flyTo]);
 
   function scrollToCamera(next: FieldMapCamera) {
-    const bounded = boundFieldMapCamera(next, anchor, canvas);
+    const bounded = boundFieldMapCamera(next, gestureAnchor.current, canvas, liveCamera.current);
     const current = liveCamera.current;
     if (bounded.x === current.x && bounded.y === current.y && bounded.scale === current.scale) return false;
     place(bounded);
@@ -172,7 +236,7 @@ export default function FieldMapViewport({
   }
 
   function zoomAt(base: FieldMapCamera, source: FieldMapPoint, destination: FieldMapPoint, multiplier: number) {
-    cancelInertia();
+    cancelInertia(); cancelFocus();
     const minimum = Math.min(viewport.width / canvas.width, viewport.height / canvas.height) / 8;
     const maximum = Math.max(viewport.width / canvas.width, viewport.height / canvas.height) * 24;
     const scale = Math.max(minimum, Math.min(maximum, base.scale * multiplier));
@@ -189,6 +253,7 @@ export default function FieldMapViewport({
     cancelInertia();
     if (!active || !viewport.width || !viewport.height || !event.deltaY || pointers.current.size) return;
     event.preventDefault();
+    gestureAnchor.current = currentAnchor();
     const point = pointAt(event.clientX, event.clientY);
     const pixelDelta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1);
     zoomAt(liveCamera.current, point, point, Math.exp(Math.max(-260, Math.min(260, -pixelDelta)) * .002));
@@ -216,18 +281,14 @@ export default function FieldMapViewport({
     };
   }, []);
 
-  const clearTap = useCallback(() => {
-    clearTimeout(pendingTap.current?.timer);
-    pendingTap.current = undefined;
-  }, []);
-
   useEffect(() => {
     const node = surface.current;
     if (!active || !node) return;
     const clearOutside = (event: Event) => {
       cancelInertia();
       if (event.composedPath().includes(node)) return;
-      if (pendingTap.current && !pendingTap.current.booth) clearTap();
+      if (event.type === 'pointerdown') { cancelFocus(); clearTap(); }
+      else if (pendingTap.current && !pendingTap.current.booth) clearTap();
     };
     node.ownerDocument.addEventListener('pointerdown', clearOutside, true);
     node.ownerDocument.addEventListener('focusin', clearOutside, true);
@@ -239,16 +300,16 @@ export default function FieldMapViewport({
       node.ownerDocument.removeEventListener('visibilitychange', cancelInertia);
       node.ownerDocument.defaultView?.removeEventListener('blur', cancelInertia);
     };
-  }, [active, clearTap, cancelInertia]);
+  }, [active, clearTap, cancelFocus, cancelInertia]);
 
   useLayoutEffect(() => () => {
-    cancelInertia();
+    cancelInertia(); cancelFocus();
     clearTap();
     clearTimeout(hold.current);
     press.current = undefined;
     pinch.current = undefined;
     pointers.current.clear();
-  }, [active, map.id, clearTap, cancelInertia]);
+  }, [active, map.id, clearTap, cancelFocus, cancelInertia]);
 
   function boothAt(event: PointerEvent<HTMLDivElement>): BoothTarget | undefined {
     if (!(event.target instanceof Element)) return;
@@ -268,9 +329,10 @@ export default function FieldMapViewport({
   }
 
   function start(event: PointerEvent<HTMLDivElement>) {
-    cancelInertia();
+    cancelInertia(); cancelFocus();
     if (!active || event.button !== 0 || !viewport.width || !viewport.height || pointers.current.size >= 2 || press.current?.phase === 'held') return;
     event.preventDefault();
+    gestureAnchor.current = currentAnchor();
     const point = pointAt(event.clientX, event.clientY);
     pointers.current.set(event.pointerId, point);
     try { event.currentTarget.setPointerCapture(event.pointerId); }
@@ -284,10 +346,21 @@ export default function FieldMapViewport({
       pinch.current = { ...pair, camera };
       return;
     }
-    const booth = boothAt(event);
+    let booth = boothAt(event);
     const previous = pendingTap.current;
-    const second = Boolean(previous && previous.pointerType === event.pointerType && previous.booth?.code === booth?.code
-      && event.timeStamp - previous.at <= doubleDelay && distance(previous.point, point) <= doubleTolerance);
+    const nearPrevious = previous && previous.pointerType === event.pointerType &&
+      event.timeStamp - previous.at <= doubleDelay && distance(previous.point, point) <= doubleTolerance;
+    // A booth can slide away between the two taps. Resolve the second tap in the
+    // first map frame as well, without swallowing taps on adjacent original cells.
+    if (nearPrevious && previous.booth && previous.camera !== camera && previous.booth.code !== booth?.code &&
+      (!booth || distance(previous.point, point) < movementTolerance)) {
+      const original = previous.camera;
+      const hit = hitTestBooth(map, { x: (point.x - original.x) / (canvas.width * original.scale),
+        y: (point.y - original.y) / (canvas.height * original.scale) });
+      if ((hit && (joinedByHalf.get(hit.id)?.code ?? hit.code) === previous.booth.code) ||
+        distance(previous.point, point) < 2) booth = previous.booth;
+    }
+    const second = Boolean(nearPrevious && previous.booth?.code === booth?.code);
     clearTap();
     const started: Press = { id: event.pointerId, startedAt: event.timeStamp, point, booth, camera, second, phase: 'tap',
       panSamples: [{ x: camera.x, y: camera.y, at: event.timeStamp }] };
@@ -334,6 +407,7 @@ export default function FieldMapViewport({
   }
 
   function finish(event: PointerEvent<HTMLDivElement>, cancelled: boolean) {
+    const released = performance.now();
     if (!pointers.current.delete(event.pointerId)) return;
     if (pinch.current) {
       pinch.current = undefined;
@@ -367,7 +441,15 @@ export default function FieldMapViewport({
     }
     clearTap();
     const target = event.currentTarget;
-    const tap: Tap = { at: event.timeStamp, point, pointerType: event.pointerType, booth };
+    const tap: Tap = { camera: liveCamera.current, at: event.timeStamp, point, pointerType: event.pointerType, booth };
+    if (booth) {
+      const point = boothCenter(booth.code);
+      const products = boothProductRows(booth.code);
+      if (point && products !== undefined) {
+        const anchor = mapAnchor(viewport, detailLevel ?? 'middle', products);
+        flyTo(locateFieldMap({ ...layout, focus: point }, liveCamera.current.scale, anchor), released);
+      }
+    }
     tap.timer = setTimeout(() => {
       if (pendingTap.current !== tap) return;
       pendingTap.current = undefined;
@@ -386,6 +468,8 @@ export default function FieldMapViewport({
 
   function stepZoom(multiplier: number) {
     actions.current.onMapInteraction?.();
+    const anchor = currentAnchor();
+    gestureAnchor.current = anchor;
     zoomAt(liveCamera.current, anchor, anchor, multiplier);
   }
 
@@ -396,7 +480,7 @@ export default function FieldMapViewport({
       clearTap();
       onLocateCurrentRouteStop(trigger);
     } else {
-      place(locateFieldMap(layout, defaultScale));
+      flyTo(locateFieldMap(layout, defaultScale, currentAnchor()));
     }
   }
 
@@ -408,6 +492,7 @@ export default function FieldMapViewport({
       onLostPointerCapture={event => { if (event.target === event.currentTarget) finish(event, true); }}
       onDoubleClick={event => event.preventDefault()}
       onContextMenu={event => event.preventDefault()}>
+      <span ref={stopMeter} className="field-map-camera-stop" aria-hidden="true" />
       {active && <div className="field-map-camera-art" style={{
         width: canvas.width * camera.scale, height: canvas.height * camera.scale,
         transform: `translate3d(${camera.x}px,${camera.y}px,0)`, visibility: measured ? undefined : 'hidden',
@@ -418,10 +503,12 @@ export default function FieldMapViewport({
           requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}
     </div>
-    {active && measured && <div className="field-map-camera-controls" aria-label="地图缩放"
+    {active && measured && <div className="field-map-camera-controls" role="group" aria-label="地图工具"
       data-controls-hidden={!controlsVisible || undefined} inert={!controlsVisible}>
-      <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
-      <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
+      {showZoomButtons && <>
+        <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
+        <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
+      </>}
       <button type="button" title={locateLabel} aria-label={locateLabel} onClick={event => locate(event.currentTarget)}><LocateFixed size={18} /></button>
     </div>}
   </div>;

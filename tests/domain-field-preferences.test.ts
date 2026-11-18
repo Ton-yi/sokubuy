@@ -76,7 +76,7 @@ test('map gestures, color, opacity and highlight precedence survive reload with 
       { rule: 'unknown', color: 'green', opacity: 999 },
       { rule: 'teammate', color: 'constructor', opacity: -20 },
     ],
-    backgroundOpacity: 52,
+    backgroundOpacity: 52, showZoomButtons: false,
   } });
   assert.deepEqual(value.map.gestures, { double: 'mark-chat', hold: 'focus-comparison' });
   assert.deepEqual(value.map.highlights.slice(0, 3), [
@@ -86,6 +86,9 @@ test('map gestures, color, opacity and highlight precedence survive reload with 
   ]);
   assert.equal(value.map.highlights.length, 11);
   assert.equal(value.map.backgroundOpacity, 52);
+  assert.equal(value.map.showZoomButtons, false);
+  assert.equal(parseFieldPreferences({ map: { backgroundOpacity: 52 } }).map.showZoomButtons, true);
+  assert.equal(parseFieldPreferences({ map: { showZoomButtons: 'false' } }).map.showZoomButtons, true);
   assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))), value);
 
   const matching = new Set<FieldMapHighlightRule>(['completed', 'focused', 'teammate']);
