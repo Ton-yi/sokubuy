@@ -117,3 +117,32 @@
 .field-mark-hint, .field-mark-panel > .field-error {
   margin: 0;
 }
+
+.field-mark-commands {
+  display: grid;
+  gap: 5px;
+  color: var(--field-muted);
+  font-size: 13px;
+}
+
+.field-mark-commands > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.field-mark-commands button {
+  min-height: 38px;
+  padding: 4px 10px;
+  border: 1px solid var(--field-line);
+  border-radius: 999px;
+  color: var(--field-ink);
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.field-mark-commands button[aria-pressed='true'] {
+  border-color: #688e70;
+  color: #315c44;
+  background: #e0ebd9;
+}

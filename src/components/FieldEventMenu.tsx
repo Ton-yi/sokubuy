@@ -28,10 +28,11 @@ type Props = {
   dayHoursLabel?: string;
   disabled?: boolean;
   children?: ReactNode;
+  triggerHeading?: ReactNode;
 };
 
 export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMapChange, onDayWithoutMap, maps, selectedMapId,
-  selectedDay, eventDays, selectableDays, eventName, venueName, hallName, dayHoursLabel, disabled, children,
+  selectedDay, eventDays, selectableDays, eventName, venueName, hallName, dayHoursLabel, disabled, children, triggerHeading,
   routes, currentRouteId, onRouteSelect, onRouteEdit, onRouteAdd }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -87,13 +88,15 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
-  return <div className="field-event-menu" data-open={open || undefined} onBlur={event => {
+  return <div className="field-event-menu" data-open={open || undefined} data-with-heading={triggerHeading ? true : undefined} onBlur={event => {
     if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onOpenChange(false);
   }}>
     <button type="button" className="field-icon-button field-event-menu__trigger" ref={trigger}
       aria-label={open ? '退出跑摊面板' : '展开活动信息'} aria-expanded={open ? undefined : false} aria-controls={id}
+      aria-description={triggerHeading && !open ? [eventName, selectedDay && fieldEventDayLabel(selectedDay, eventDays)].filter(Boolean).join(' · ') : undefined}
       onClick={() => open ? onBack() : onOpenChange(true)}>
-      {open ? <ArrowLeft size={21} /> : <ChevronDown size={21} />}
+      <span className="field-event-menu__arrow">{open ? <ArrowLeft size={21} /> : <ChevronDown size={21} />}</span>
+      {triggerHeading && !open && triggerHeading}
     </button>
     {open && <>
       <div className="field-event-menu__dismiss" aria-hidden="true" onClick={close} />

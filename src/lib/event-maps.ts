@@ -1,3 +1,4 @@
+import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { validMapCellLabelStyle, validMapLabelStyle } from '../domain/map-label-style.ts';
 import { validMapImageSize, type MapTemplateBackground } from '../domain/map-template-file.ts';
@@ -185,7 +186,16 @@ function readCellLabelStyles(value: unknown): EventMapSnapshot['cellLabelStyles'
   return styles.length ? Object.fromEntries(styles) : undefined;
 }
 
-async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal, downloadBackground: boolean) {
+export function validFieldMapImagePath(teamId: string, eventId: string, bucket: string, path?: string) {
+  const segments = typeof path === 'string' ? path.split('/') : [];
+  const [first, second, third, fourth] = segments;
+  return bucket === imageBucket
+    ? path === undefined || (segments.length === 3 && first === teamId && second === eventId && uuid.test(third))
+    : bucket === draftImageBucket && segments.length === 4 && uuid.test(first) && second === teamId &&
+      (third === 'template' || third === eventId) && /^[0-9a-f]{64}$/u.test(fourth);
+}
+
+async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapId }: EventMapLocation, signal: AbortSignal, downloadBackground: boolean, userId?: string) {
   const result = await client.from('event_maps')
     .select('id,hall_id,name,event_day,created_at,template_version_id,schema_version:template_snapshot->schemaVersion,rules:template_snapshot->rules,units:template_snapshot->units,background:template_snapshot->background,zoom_rule:template_snapshot->zoomRule,label_style:template_snapshot->labelStyle,cell_label_styles:template_snapshot->cellLabelStyles,hall:halls(name,venue:venues(name)),event:events(name),template:template_versions(template_id)')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId).abortSignal(signal).maybeSingle()
@@ -197,12 +207,7 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
 
   const { path, bucket = imageBucket, ...metadata } = row.background;
   const background = Object.keys(metadata).length ? metadata as MapTemplateBackground : undefined;
-  const segments = typeof path === 'string' ? path.split('/') : [];
-  const [first, second, third, fourth] = segments;
-  const validPath = bucket === imageBucket
-    ? path === undefined || (segments.length === 3 && first === teamId && second === eventId && uuid.test(third))
-    : bucket === draftImageBucket && segments.length === 4 && uuid.test(first) && second === teamId &&
-      (third === 'template' || third === eventId) && /^[0-9a-f]{64}$/u.test(fourth);
+  const validPath = validFieldMapImagePath(teamId, eventId, bucket, path);
   if (row.schema_version !== 1 || !Array.isArray(row.units) || !row.units.length || !row.rules ||
     (background && (!validMapImageSize(background.width, background.height) || typeof background.opacity !== 'number' || background.opacity < 0 || background.opacity > 1)) ||
     !validPath || (path && !background)) {
@@ -230,21 +235,31 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   };
   let image: Blob | undefined;
   if (path && downloadBackground) {
-    const result = await client.storage.from(bucket).download(path, {}, { signal, cache: 'no-store' });
-    if (result.error || !result.data) {
+    const download = async (active: AbortSignal) => {
+      const storage = client.storage.from(bucket);
+      if (userId) storage.setHeader('Authorization', await mapRequestBearer(client, userId, active));
+      const result = await storage.download(path, {}, { signal: active, cache: 'no-store' });
+      if (result.error || !result.data) throw new Error('活动地图底图暂时无法读取，请重试。');
+      return result.data;
+    };
+    try {
+      image = userId ? await readFieldAttachmentBytes({ client, userId, teamId, eventId }, bucket, path,
+        download, async bytes => bytes.size > 0, signal) : await download(signal);
+      if (userId) await mapRequestBearer(client, userId, signal);
+    } catch (error) {
+      signal.throwIfAborted();
       const currentVersion = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
       if (!currentVersion) throw new FieldMapUnavailableError();
       if (currentVersion !== row.template_version_id) return undefined;
-      throw new Error('活动地图底图暂时无法读取，请重试。');
+      throw error;
     }
-    image = result.data;
   }
   return { map, eventDay: row.event_day ?? null, eventName: row.event.name, venueName: row.hall.venue?.name, hallName: row.hall.name, background, image };
 }
 
-export async function loadEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal, downloadBackground = true) {
+export async function loadEventFieldMap(client: SupabaseClient, location: EventMapLocation, signal: AbortSignal, downloadBackground = true, userId?: string) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const map = await readEventFieldMap(client, location, signal, downloadBackground);
+    const map = await readEventFieldMap(client, location, signal, downloadBackground, userId);
     if (map) return map;
   }
   throw new Error('活动地图正在更新，请稍候重试。');

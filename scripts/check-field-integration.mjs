@@ -508,7 +508,19 @@ try {
   await db.exec(removeBooth);
   await verify('verify-remove-field-booth.sql');
 
-  for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
+  stage = 'field mark quick commands';
+  const markCommands = await read('database/field-mark-commands.sql');
+  assert.equal(await read('supabase/migrations/20261118040000_stallrun_field_mark_commands.sql'), markCommands);
+  await db.exec(markCommands);
+  await verify('verify-field-mark-commands.sql');
+
+  stage = 'independent booth completion';
+  const boothCompletion = await read('database/field-booth-completion.sql');
+  assert.equal(await read('supabase/migrations/20261118040500_stallrun_field_booth_completion.sql'), boothCompletion);
+  await db.exec(boothCompletion);
+  await verify('verify-field-booth-completion.sql');
+
+  for (const table of ['private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',

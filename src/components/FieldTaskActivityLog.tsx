@@ -23,6 +23,8 @@ const commandLabels: Record<string, string> = {
   field_record: '记录购买结果',
   field_booth_purchase: '记录摊位购买结果',
   field_booth_allocate: '分配少货商品',
+  field_booth_complete: '完成摊位任务',
+  field_booth_reopen: '取消摊位任务完成',
   field_mark: '更新购买标记',
   field_task_relocate: '调整任务位置',
   field_task_edit: '编辑商品与摊位',

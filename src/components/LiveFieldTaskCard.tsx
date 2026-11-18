@@ -1,3 +1,4 @@
+import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
@@ -68,7 +69,6 @@ const compactActionLabels: Partial<Record<FieldAction, string>> = {
   camera: '拍照',
   'edit-partial': '记录少货',
   'edit-unavailable': '记录无货',
-  'complete-full': '完成',
   'complete-partial': '少货完成',
   'complete-unavailable': '无货完成',
   'complete-cancelled': '取消完成',
@@ -140,8 +140,13 @@ export default function LiveFieldTaskCard({
   const menuVisible = menuOpen && showMore && !activeDirection;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
   const pendingAllocation = tasks.some(row => states?.get(row.taskId)?.boothPurchase?.pendingAllocation);
+  const hasPurchase = tasks.some(row => {
+    const state = states?.get(row.taskId);
+    return state?.purchase || state?.boothPurchase || (state?.resultStatus ?? row.resultStatus) !== 'not_recorded';
+  });
   const shortageLabel = pendingAllocation ? '少货 · 待分配'
-    : status === 'recorded' && matchesBoothPurchaseFilter({ rows: tasks }, states, 'partial') ? '少货' : '';
+    : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'partial') ? '少货'
+    : hasPurchase && matchesBoothPurchaseFilter({ rows: tasks }, states, 'unavailable') ? '无货' : '';
   const products = summary.products.map(({ name, unitPriceMinor, quantity }) =>
     `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
   const total = summary.totalMinor !== null ? yen.format(summary.totalMinor)
@@ -308,7 +313,9 @@ export default function LiveFieldTaskCard({
     disabled: selecting,
   });
   const selectionLabel = selected ? '取消选择' : '选择';
-  const checkActionLabel = selecting ? selectionLabel : FIELD_ACTION_LABELS[preferences.checkbox.single];
+  const completionLabel = status === 'recorded' ? '取消完成' : '标记完成';
+  const actionLabel = (action: FieldAction) => action === 'complete-full' ? completionLabel : FIELD_ACTION_LABELS[action];
+  const checkActionLabel = selecting ? selectionLabel : actionLabel(preferences.checkbox.single);
   // Retain the last rail behind the face while the face animates closed.
   const railDirection = activeDirection ?? dragDirection ?? (lastRailDirection && canOpen(lastRailDirection) ? lastRailDirection : undefined);
   const sidebar = railDirection && preferences.swipe[railDirection];
@@ -320,9 +327,10 @@ export default function LiveFieldTaskCard({
   const firstImageAction = preferences.image.single;
   const thumbnailAction = firstImageAction === 'switch' ? `切换到${imageLabels[nextImage]}`
     : firstImageAction === 'view' ? imageKind === 'map' ? '在地图上查看' : '查看图片'
-    : FIELD_ACTION_LABELS[firstImageAction];
+    : actionLabel(firstImageAction);
   const thumbnailLabel = selecting ? `${selectionLabel} · ${heading}` : `${imageLabels[imageKind]} · ${thumbnailAction}`;
-  const check = showCheckbox && <button type="button" className="live-field-task__check" aria-pressed={selecting ? selected : undefined}
+  const completionPressed = preferences.checkbox.single === 'complete-full' ? status === 'recorded' : undefined;
+  const check = showCheckbox && <button type="button" className="live-field-task__check" aria-pressed={selecting ? selected : completionPressed}
     tabIndex={activeDirection ? -1 : undefined} aria-label={`${checkActionLabel} · ${heading}`} {...checkGesture}>
     <span className="live-field-task__check-mark">{status === 'partial' && !selecting
       ? <Minus size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}</span>
@@ -330,7 +338,7 @@ export default function LiveFieldTaskCard({
   const thumbnailButton = showThumbnail && <button ref={thumbnail} type="button" className="live-field-task__thumbnail"
     aria-label={thumbnailLabel} aria-pressed={selecting ? selected : undefined}
     tabIndex={activeDirection ? -1 : undefined} {...imageGesture}>
-    {image && imageUrl ? <img src={imageUrl} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+    {image && imageUrl ? <FieldCachedImage resource={{ scope, bucket: 'stallrun-demand-images', path: image.path }} src={imageUrl} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
       onError={() => setFailedImages(previous => new Set([...previous, image.path ?? image.url]))} />
       : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
     <span>{imageLabels[imageKind]}</span>
@@ -342,15 +350,15 @@ export default function LiveFieldTaskCard({
 
   function actionButton(action: FieldAction, compact = false) {
     const Icon = actionIcons[action] ?? Pencil;
-    const label = FIELD_ACTION_LABELS[action];
+    const label = actionLabel(action);
     return <button key={action} type="button" className="live-field-task__action" aria-label={label}
       disabled={busy && writeActions.has(action)} onClick={event => perform(action, event.currentTarget)}>
-      <Icon size={17} aria-hidden="true" /><span>{compact ? compactActionLabels[action] ?? label : label}</span>
+      <Icon size={17} aria-hidden="true" /><span>{compact && action !== 'complete-full' ? compactActionLabels[action] ?? label : label}</span>
     </button>;
   }
 
   return <article className="live-field-task" data-no-swipe data-check={showCheckbox} data-check-side={preferences.checkSide}
-    data-selected={selected} data-priority={priority} data-result={status} aria-busy={busy || undefined}
+    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-result={status} aria-busy={busy || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || !(activeDirection || menuVisible)) return;
       event.preventDefault();

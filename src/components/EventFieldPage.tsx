@@ -148,7 +148,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
     const { projectRef } = cloudConfig;
     const request = new AbortController();
     mapRequest.current = request;
-    void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal).then(({ image, background, ...details }) => {
+    void loadEventFieldMap(client, { teamId, eventId, mapId }, request.signal, true, userId).then(({ image, background, ...details }) => {
       if (request.signal.aborted) return;
       const imageUrl = image && URL.createObjectURL(image);
       setMapLoad({ userId, mapId, activity: { ...details, background: background && { ...background, url: imageUrl },

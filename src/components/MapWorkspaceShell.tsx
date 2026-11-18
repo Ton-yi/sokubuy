@@ -1,3 +1,4 @@
+import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
@@ -178,7 +179,7 @@ export default function MapWorkspaceShell({
   useEffect(() => {
     setShowNotice(Boolean(notice));
     if (!notice) return;
-    const timer = window.setTimeout(() => setShowNotice(false), 4_000);
+    const timer = window.setTimeout(() => setShowNotice(false), NOTICE_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [notice, noticeId]);
 

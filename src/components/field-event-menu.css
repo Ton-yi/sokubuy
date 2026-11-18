@@ -24,6 +24,16 @@
   border-color:transparent;
   box-shadow:none;
 }
+.field-event-menu__arrow { display:grid; place-items:center; }
+.live-field-page .live-field-tasks-topbar > .field-event-menu[data-with-heading] { flex:1 1 auto; min-width:0; width:auto; }
+.field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__trigger {
+  display:flex; align-items:center; gap:clamp(5px,2vw,10px); width:100%; padding:0;
+  border:0; border-radius:12px; background:transparent; box-shadow:none; text-align:start;
+}
+.field-event-menu[data-with-heading]:not([data-open]) .field-event-menu__arrow {
+  flex:0 0 44px; height:44px; border:1px solid var(--field-line); border-radius:50%;
+  background:#fff; box-shadow:0 2px 10px #25432d1a;
+}
 .field-event-menu__dismiss {
   position:fixed;
   inset:0;

@@ -1,3 +1,4 @@
+import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { fieldImageBytes, fieldPrivateImageAge, type FieldImageScope } from './field-image-bytes.ts';
@@ -124,7 +125,7 @@ export function discardOtherFieldMediaActors(client: SupabaseClient, userId: str
 class RecheckAttachmentAccess extends Error {}
 
 export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: string, path: string,
-  download: (signal: AbortSignal) => Promise<Blob>, verify: (bytes: Blob) => Promise<boolean>, signal?: AbortSignal) {
+  download: (signal: AbortSignal) => Promise<Blob>, verify: (bytes: Blob) => Promise<boolean>, signal?: AbortSignal, preload?: FieldPreloadBudget) {
   signal?.throwIfAborted();
   const cache = fieldImageBytes(scope.client);
   const key = fieldMediaPathKey(bucket, path);
@@ -136,7 +137,7 @@ export async function readFieldAttachmentBytes(scope: FieldImageScope, bucket: s
           if ((await signFieldMediaPaths(scope, bucket, [path], active)).has(path)) return;
         } catch { active.throwIfAborted(); }
         throw new RecheckAttachmentAccess();
-      });
+      }, preload);
     signal?.throwIfAborted();
     return bytes;
   } catch (cause) {

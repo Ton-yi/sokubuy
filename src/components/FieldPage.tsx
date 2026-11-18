@@ -1,3 +1,4 @@
+import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { liveQuery } from 'dexie';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
@@ -159,7 +160,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
 
   useEffect(() => {
     if (!savedMessage) return;
-    const timer = setTimeout(() => setSavedMessage(''), 5000);
+    const timer = setTimeout(() => setSavedMessage(''), NOTICE_DURATION_MS);
     return () => clearTimeout(timer);
   }, [savedMessage]);
 

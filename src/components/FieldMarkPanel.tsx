@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { normalizeFieldChatBoothCode } from '../lib/field-chat-booths.ts';
+import type { FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './field-mark-panel.css';
 
@@ -10,6 +11,7 @@ export type FieldMarkBoothOption = {
   code: string;
   hallId: string;
   mapId: string;
+  hasTasks: boolean;
   mapName?: string;
   name?: string;
   aliases?: readonly string[];
@@ -23,7 +25,8 @@ type Props = {
   booths: readonly FieldMarkBoothOption[];
   initialHallId?: string;
   initialBoothId?: string;
-  onMark: (target: FieldMarkSelection, mode: MarkMode, trigger: HTMLElement) => void;
+  commands: readonly FieldMarkCommand[];
+  onMark: (target: FieldMarkSelection, mode: MarkMode, command?: FieldMarkCommand) => void;
   busy?: boolean;
   error?: string;
 };
@@ -42,33 +45,38 @@ function resolveBooth(booths: readonly FieldMarkBoothOption[], input: string) {
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-function FieldMarkAction({ target, label, onMark, busy, description }: {
+function FieldMarkAction({ target, label, onMark, busy, command, description }: {
   target: FieldMarkSelection | undefined;
   label: string;
   onMark: Props['onMark'];
   busy?: boolean;
+  command?: FieldMarkCommand;
   description: string;
 }) {
   const disabled = busy || !target;
-  const openChat = (trigger: HTMLElement) => { if (target) onMark(target, 'chat', trigger); };
-  const gesture = useFieldGesture({ disabled, scope: JSON.stringify(target),
-    onSingle: trigger => { if (target) onMark(target, 'direct', trigger); }, onDouble: openChat, onHold: openChat });
+  const openChat = () => { if (target) onMark(target, 'chat', command); };
+  const gesture = useFieldGesture({ disabled, scope: JSON.stringify([target, command?.id]),
+    onSingle: command ? openChat : () => { if (target) onMark(target, 'direct'); },
+    onDouble: command ? undefined : openChat, onHold: command ? undefined : openChat });
 
   return <button type="button" className="primary field-mark-action" disabled={disabled}
     aria-describedby={description} aria-keyshortcuts="Shift+Enter" {...gesture} onKeyDown={event => {
       if (event.key !== 'Enter' || !event.shiftKey) return;
       event.preventDefault();
-      if (!event.repeat) openChat(event.currentTarget);
+      if (!event.repeat) openChat();
     }}>{label}</button>;
 }
 
-export default function FieldMarkPanel({ halls, booths, initialHallId, initialBoothId, busy, error, onMark }: Props) {
+export default function FieldMarkPanel({ halls, booths, initialHallId, initialBoothId, commands, busy, error, onMark }: Props) {
   const id = useId();
   const boothInput = useRef<HTMLInputElement>(null);
   const [hallChoice, setHallChoice] = useState<string>();
   const [boothChoice, setBoothChoice] = useState<{ query: string; id?: string }>();
   const [menu, setMenu] = useState<'all' | 'filtered'>();
   const [activeOption, setActiveOption] = useState<string>();
+  const [commandId, setCommandId] = useState<string>();
+  const command = commands.find(item => item.id === commandId);
+  const commandUnavailable = Boolean(commandId && !command);
   const hallId = halls.find(hall => hall.id === (hallChoice ?? initialHallId))?.id ?? halls[0]?.id;
   const hallBooths = useMemo(() => booths.filter(booth => booth.hallId === hallId)
     .sort((first, second) => boothCollator.compare(first.code, second.code)), [booths, hallId]);
@@ -78,8 +86,9 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
   const matches = useMemo(() => {
     const code = menu === 'filtered' ? searchCode(query) : '';
     const name = menu === 'filtered' ? searchText(query) : '';
-    return hallBooths.filter(booth => !name || Boolean(code && [booth.code, ...(booth.aliases ?? [])].some(value => searchCode(value).includes(code)))
-      || Boolean(booth.name && searchText(booth.name).includes(name))).slice(0, 60);
+    return hallBooths.filter(booth => booth.hasTasks && (!name
+      || Boolean(code && [booth.code, ...(booth.aliases ?? [])].some(value => searchCode(value).includes(code)))
+      || Boolean(booth.name && searchText(booth.name).includes(name)))).slice(0, 60);
   }, [hallBooths, menu, query]);
 
   function closeMenu() {
@@ -131,7 +140,7 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
         {halls.map(hall => <option key={hall.id} value={hall.id}>{hall.name}</option>)}
       </select>
       <FieldMarkAction target={hallId ? { kind: 'hall', hallId } : undefined} label="标记展厅" onMark={onMark}
-        busy={busy} description={`${id}-hint`} />
+        busy={busy || commandUnavailable} command={command} description={`${id}-hint`} />
     </div>
     <div className="field-mark-row">
       <div className="field-mark-booth" onBlur={event => {
@@ -160,13 +169,22 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
             {(booth.name || booth.mapName) && <span>{[booth.name, booth.mapName].filter(Boolean).join(' · ')}</span>}
           </li>)}
         </ul>
-        {menu && !matches.length && <p className="field-mark-booth-empty" role="status">{query ? '未找到匹配的摊位' : '暂无摊位'}</p>}
+        {menu && !matches.length && !selectedBooth && <p className="field-mark-booth-empty" role="status">
+          {query ? '未找到有任务的摊位，可输入完整格子号。' : '暂无有任务的摊位，可输入完整格子号。'}
+        </p>}
       </div>
       <FieldMarkAction target={selectedBooth && { kind: 'booth', hallId: selectedBooth.hallId,
         mapId: selectedBooth.mapId, boothId: selectedBooth.id, boothCode: selectedBooth.code }} label="标记摊位" onMark={onMark}
-        busy={busy} description={`${id}-hint`} />
+        busy={busy || commandUnavailable} command={command} description={`${id}-hint`} />
     </div>
-    <p className="field-mark-hint" id={`${id}-hint`}>双击、长按标记按钮或按 Shift+Enter 可转到聊天。</p>
+    <p className="field-mark-hint" id={`${id}-hint`}>{commandUnavailable ? '所选指令已更新，请重新选择或取消。'
+      : command ? '点击标记后，在聊天中编辑并发送。' : '双击、长按标记按钮或按 Shift+Enter 可转到聊天。'}</p>
+    {commandUnavailable && <button type="button" className="text-button" onClick={() => setCommandId(undefined)}>取消指令选择</button>}
+    {!!commands.length && <div className="field-mark-commands" role="group" aria-label="快捷指令">
+      <span>快捷指令</span>
+      <div>{commands.map(item => <button key={item.id} type="button" aria-pressed={command?.id === item.id}
+        disabled={busy} onClick={() => setCommandId(previous => previous === item.id ? undefined : item.id)}>{item.label}</button>)}</div>
+    </div>}
     {error && <p className="field-error" role="alert">{error}</p>}
   </div>;
 }

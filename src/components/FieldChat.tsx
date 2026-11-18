@@ -32,7 +32,14 @@ import './field-chat.css';
 
 type SharedTask = { id: string; label: string; referenceKind?: FieldChatReferenceKind; eventDay?: string | null };
 type Mention = { kind: 'user' | 'hall' | 'all'; id: string; label: string; venueName?: string };
-export type FieldChatSharedDraft = { body: string; kind?: FieldChatMessage['kind']; booth?: FieldChatBooth; mark?: FieldMarkTarget };
+export type FieldChatSharedDraft = {
+  body: string;
+  kind?: FieldChatMessage['kind'];
+  mark?: FieldMarkTarget;
+  boothPick?: FieldChatBoothPick;
+  mention?: Mention;
+  caret?: number;
+};
 type MarkHall = { id: string; name: string; mapId: string; eventDay: string | null };
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
@@ -504,6 +511,7 @@ function ChatRoom({
   const requestSending = useRef(false);
   const consumedTask = useRef<SharedTask | null>(null);
   const consumedDraft = useRef<FieldChatSharedDraft | null>(null);
+  const sharedDraftCaret = useRef<{ body: string; position: number } | null>(null);
   const optionsCheckedAt = useRef(0);
   const optionsLoading = useRef(false);
   const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
@@ -670,23 +678,38 @@ function ChatRoom({
     onSharedTaskConsumed?.();
   }, [sharedTask, pending, onSharedTaskConsumed]);
 
-  useEffect(() => {
-    if (pending || !sharedDraft || consumedDraft.current === sharedDraft) return;
+  useLayoutEffect(() => {
+    if (!active || editorDisabled || !sharedDraft || consumedDraft.current === sharedDraft) return;
     consumedDraft.current = sharedDraft;
     if (sharedDraft.mark) setMark(sharedDraft.mark);
-    if (sharedDraft.body) setComposer(value => {
-      const next = value.text.trim() ? `${value.text.trimEnd()}\n${sharedDraft.body}` : sharedDraft.body;
-      const picks = editFieldChatBoothPicks(value.picks, value.text, next);
-      const booth = sharedDraft.booth;
-      if (booth) {
-        const code = `@@${booth.code}`;
-        if (sharedDraft.body.endsWith(code)) picks.push({ booth, start: next.length - code.length, end: next.length });
+    if (sharedDraft.mention) {
+      const mention = sharedDraft.mention;
+      setSelected(current => [...current.filter(item => item.id !== mention.id || item.kind !== mention.kind), mention]);
+    }
+    if (sharedDraft.body) {
+      const prefix = body && !body.endsWith('\n') ? body + '\n' : body;
+      const next = prefix + sharedDraft.body;
+      const pick = sharedDraft.boothPick;
+      setComposer({ text: next, picks: pick
+        ? [...composer.picks, { ...pick, start: pick.start + prefix.length, end: pick.end + prefix.length }]
+        : composer.picks });
+      if (sharedDraft.caret !== undefined) {
+        sharedDraftCaret.current = { body: next, position: prefix.length + sharedDraft.caret };
       }
-      return { text: next, picks };
-    });
+      setQuery(undefined);
+    }
     setKind(sharedDraft.kind ?? 'message');
     onSharedDraftConsumed?.();
-  }, [sharedDraft, pending, onSharedDraftConsumed]);
+  }, [active, body, composer.picks, editorDisabled, onSharedDraftConsumed, sharedDraft]);
+
+  useLayoutEffect(() => {
+    const caret = sharedDraftCaret.current;
+    const editor = input.current;
+    if (!active || !caret || caret.body !== body || !editor) return;
+    sharedDraftCaret.current = null;
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(caret.position, caret.position);
+  }, [active, body]);
 
   useEffect(() => {
     if (!active || !error) setErrorOpen(false);

@@ -20,7 +20,7 @@ export const FIELD_ACTION_LABELS = {
   'edit-partial': '标记少货并弹出记录窗口',
   'mark-unavailable': '标记无货',
   'edit-unavailable': '标记无货并弹出记录窗口',
-  'complete-full': '按预期记录并完成',
+  'complete-full': '完成／取消完成',
   'complete-partial': '标记少货并完成',
   'complete-unavailable': '标记无货并完成',
   'complete-cancelled': '标记取消并完成',

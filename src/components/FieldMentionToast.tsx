@@ -1,10 +1,12 @@
+import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { AtSign, X, type LucideIcon } from 'lucide-react';
 
-export default function FieldMentionToast({ body, sender, title, more, persistent, dismissLabel, icon: Icon = AtSign, onOpen, onDismiss }: {
+export default function FieldMentionToast({ body, sender, title, more, persistent, manualDismiss, dismissLabel, icon: Icon = AtSign, onOpen, onDismiss }: {
   body: string; sender?: string; title?: string; more: number; onOpen: () => void; onDismiss: () => void;
-  persistent?: boolean; dismissLabel?: string; icon?: LucideIcon;
+  persistent?: boolean; manualDismiss?: boolean; dismissLabel?: string; icon?: LucideIcon;
 }) {
+  useNoticeTimeout(manualDismiss ? undefined : true, onDismiss);
   const drag = useRef<{ id: number; x: number; y: number; axis?: 'x' | 'y' }>(undefined);
   const suppress = useRef(false);
   const [offset, setOffset] = useState<{ x: number; y: number }>();

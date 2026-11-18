@@ -5,6 +5,8 @@ import type { FieldTaskState } from '../src/lib/field-operations.ts';
 import { fieldOrderNotes } from '../src/lib/field-order-notes.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, groupFieldBoothTodos, summarizeFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
+import { displayBoothCompletions } from '../src/lib/field-booth-actions.ts';
+import { matchesBoothPurchaseFilter } from '../src/lib/field-task-search.ts';
 
 function demand(taskId: string, partial: Partial<CloudDemandTask> = {}): CloudDemandTask {
   return {
@@ -15,6 +17,42 @@ function demand(taskId: string, partial: Partial<CloudDemandTask> = {}): CloudDe
     note: null, boothCustomerNote: null, boothURL: null, executionStatus: 'assigned', resultStatus: 'not_recorded', ...partial,
   };
 }
+
+test('checking and reopening a booth keeps its shortage, actual spend and unrelated task progress', () => {
+  const rows = [demand('book', { quantityRequested: 3 }), demand('other', { eventBoothId: 'booth-b' })];
+  const [group, other] = groupFieldBoothTodos(rows);
+  const groups = new Map([[group.id, group], [other.id, other]]);
+  const purchase: NonNullable<FieldTaskState['purchase']> = { id: 'receipt', resultStatus: 'partial', quantity: 1,
+    unitPriceMinor: 430, amountMinor: 440, note: '另收袋费', recordedBy: 'operator', recordedAt: '2026-11-17' };
+  const states = new Map<string, FieldTaskState>([
+    ['book', { taskId: 'book', version: '7', executionStatus: 'buying', resultStatus: 'partial', provisional: null, purchase }],
+    ['other', { taskId: 'other', version: '9', executionStatus: 'queuing', resultStatus: 'not_recorded', provisional: 'unavailable', purchase: null }],
+  ]);
+  const attempt = { rows: group.rows, states, target: true, completed: true };
+  const toggled = (completed: boolean) => new Map([[group.id, { ...attempt, target: completed, completed }]]);
+  const checked = displayBoothCompletions(states, groups, toggled(true));
+  const reopened = displayBoothCompletions(checked, groups, toggled(false));
+  assert.equal(checked.get('book')?.executionStatus, 'done');
+  assert.equal(reopened.get('book')?.executionStatus, 'assigned');
+  assert.equal(matchesBoothPurchaseFilter(group, checked, 'pending'), false);
+  assert.equal(matchesBoothPurchaseFilter(group, reopened, 'pending'), true);
+  for (const display of [checked, reopened]) {
+    assert.equal(display.get('book')?.purchase, purchase);
+    assert.equal(display.get('other'), states.get('other'));
+    assert.equal(matchesBoothPurchaseFilter(group, display, 'partial'), true);
+    assert.equal(matchesBoothPurchaseFilter(group, display, 'purchased'), false);
+  }
+  assert.equal(states.get('book')?.executionStatus, 'buying');
+  const provisional = displayBoothCompletions(states, groups, new Map([[other.id, { ...attempt, rows: other.rows }]]));
+  assert.deepEqual(provisional.get('other'), { ...states.get('other'), executionStatus: 'done' });
+  assert.equal(matchesBoothPurchaseFilter(other, provisional, 'unavailable'), true);
+  assert.equal(displayBoothCompletions(states, groups, new Map([[group.id, { ...attempt, rejected: '版本已变更' }]])), states);
+  assert.equal(displayBoothCompletions(states, groups, new Map([[group.id, { ...attempt, rows: other.rows }]])), states);
+  const teammateReopened = new Map(states);
+  teammateReopened.set('book', { ...states.get('book')!, version: '9', executionStatus: 'assigned' });
+  const acknowledged = new Map([[group.id, { ...attempt, acknowledged: true }]]);
+  assert.equal(displayBoothCompletions(teammateReopened, groups, acknowledged), teammateReopened);
+});
 
 test('uses the shared booth identity across customers and preserves independent booths, dates and merged halves', () => {
   const first = demand('first');

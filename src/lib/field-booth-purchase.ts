@@ -180,10 +180,15 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   return data as { revision: string; purchaseIds: string[] };
 }
 
-export async function loadBoothPurchaseNotePhotos(client: SupabaseClient, scope: Scope, taskIds: readonly string[], signal: AbortSignal): Promise<FieldPhoto[]> {
+export async function listBoothPurchaseNotePaths(client: SupabaseClient, scope: Scope, taskIds: readonly string[], signal: AbortSignal): Promise<string[]> {
   if (!taskIds.length) return [];
   const paths = await request(client, scope, 'list_field_booth_purchase_images', { p_task_ids: taskIds }, signal);
   if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string')) throw new Error('暂时无法读取备注图片。');
+  return paths;
+}
+
+export async function loadBoothPurchaseNotePhotos(client: SupabaseClient, scope: Scope, taskIds: readonly string[], signal: AbortSignal): Promise<FieldPhoto[]> {
+  const paths = await listBoothPurchaseNotePaths(client, scope, taskIds, signal);
   if (!paths.length) return [];
   const owner = { client, ...scope };
   const urls = await signFieldMediaPaths(owner, bucket, paths, signal);

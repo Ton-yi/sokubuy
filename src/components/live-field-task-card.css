@@ -37,9 +37,17 @@
   border-inline-start-color: #ca8c68;
 }
 
-.live-field-task[data-result='recorded'] .live-field-task__face {
-  border-inline-start-color: #87ad75;
+.live-field-task[data-result='recorded'] {
+  --task-ink: #687069;
+  --task-muted: #707871;
 }
+.live-field-task[data-result='recorded'] .live-field-task__face {
+  border-inline-start-color: #abb3ad;
+  background: #f4f5f4;
+}
+.live-field-task[data-result='recorded'] .live-field-task__thumbnail { filter: grayscale(1); }
+.live-field-task[data-result='recorded'] .live-field-task__title { text-decoration: line-through; }
+
 
 .live-field-task[data-selected='true'] .live-field-task__face {
   border-color: #6e9c67;
@@ -169,16 +177,20 @@
   visibility: hidden;
 }
 
-.live-field-task[data-selected='true'] .live-field-task__check-mark,
-.live-field-task[data-result='recorded'] .live-field-task__check:not([aria-pressed]) .live-field-task__check-mark {
+.live-field-task[data-result='recorded']:not([data-selecting]) .live-field-task__check .live-field-task__check-mark {
+  border-color: #747e76;
+  background: #747e76;
+  color: #fff;
+}
+.live-field-task[data-selected='true'] .live-field-task__check-mark {
   border-color: #315c44;
   background: #315c44;
   color: #fff;
 }
 
 .live-field-task[data-selected='true'] .live-field-task__check-mark svg,
-.live-field-task[data-result='recorded'] .live-field-task__check:not([aria-pressed]) .live-field-task__check-mark svg,
-.live-field-task[data-result='partial'] .live-field-task__check:not([aria-pressed]) .live-field-task__check-mark svg {
+.live-field-task[data-result='recorded']:not([data-selecting]) .live-field-task__check .live-field-task__check-mark svg,
+.live-field-task[data-result='partial']:not([data-selecting]) .live-field-task__check .live-field-task__check-mark svg {
   visibility: visible;
 }
 

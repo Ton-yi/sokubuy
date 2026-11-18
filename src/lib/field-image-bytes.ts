@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { deleteFieldImageBytes, readFieldImageBytes, retainFieldImageByteActor, writeFieldImageBytes, type FieldImageByteScope } from './field-image-byte-store.ts';
+import { deleteFieldImageBytes, readFieldImageBytes, retainFieldImageByteActor, writeFieldImageBytes, type FieldImageByteScope, type FieldPreloadBudget } from './field-image-byte-store.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 
 export type FieldImageScope = FieldImageByteScope & { client: SupabaseClient };
@@ -69,6 +69,19 @@ export class FieldImageBytes {
     while (this.size > this.capacity || this.memory.size > 64) this.evict(this.memory.keys().next().value!);
   }
 
+  private write(scope: FieldImageByteScope, id: string, key: string, blob: Blob, lifetime: number, preload?: FieldPreloadBudget) {
+    // Display immediately. Account/scope invalidation also cancels a pending write.
+    const previous = this.writes.get(id);
+    previous?.controller.abort();
+    const writer = new AbortController();
+    const done = Promise.resolve(previous?.done).then(() => {
+      if (!writer.signal.aborted) return this.storage.write(scope, key, blob, lifetime, writer.signal, preload);
+    }).catch(() => {}).finally(() => {
+      if (this.writes.get(id)?.controller === writer) this.writes.delete(id);
+    });
+    this.writes.set(id, { scope, key, controller: writer, done });
+  }
+
   private clearMatching(matches: (scope: FieldImageByteScope, key: string) => boolean) {
     for (const [id, row] of this.memory) if (matches(row.scope, row.key)) this.evict(id);
     for (const [id, row] of this.writes) if (matches(row.scope, row.key)) {
@@ -93,8 +106,12 @@ export class FieldImageBytes {
     return this.removing;
   }
 
+  async finishWrites(scope: FieldImageByteScope) {
+    await Promise.all([...this.writes.values()].filter(row => scopeKey(row.scope) === scopeKey(scope)).map(row => row.done));
+  }
+
   async read(scope: FieldImageByteScope, key: string, maxAge: number, download: (signal: AbortSignal) => Promise<Download>,
-    authorizeHit?: (signal: AbortSignal, bytes: Blob, fromDisk: boolean) => Promise<void>): Promise<Blob> {
+    authorizeHit?: (signal: AbortSignal, bytes: Blob, fromDisk: boolean) => Promise<void>, preload?: FieldPreloadBudget): Promise<Blob> {
     if (this.actor !== undefined && scope.userId !== this.actor) throw new Error('图片所属账号已变更。');
     const id = JSON.stringify([scopeKey(scope), key]);
     const underway = this.pending.get(id);
@@ -114,6 +131,7 @@ export class FieldImageBytes {
         if (authorizeHit) await authorizeHit(signal, hit, !current);
         signal.throwIfAborted();
         if (current) {
+          if (preload) this.write(scope, id, key, hit, Math.max(0, current.expires - Date.now()), preload);
           if (this.memory.get(id) === current) {
             this.memory.delete(id);
             this.memory.set(id, current);
@@ -128,12 +146,7 @@ export class FieldImageBytes {
       const lifetime = Math.min(maxAge, responseAge);
       if (retain && lifetime > 0 && blob.size > 0 && blob.size <= imageLimit) {
         this.remember(id, scope, key, blob, Date.now() + lifetime);
-        // Display immediately. Account/scope invalidation also cancels a pending write.
-        const writer = new AbortController();
-        const done = this.storage.write(scope, key, blob, lifetime, writer.signal).catch(() => {}).finally(() => {
-          if (this.writes.get(id)?.controller === writer) this.writes.delete(id);
-        });
-        this.writes.set(id, { scope, key, controller: writer, done });
+        this.write(scope, id, key, blob, lifetime, preload);
       }
       return blob;
     }).finally(() => { if (this.pending.get(id)?.controller === controller) this.pending.delete(id); });

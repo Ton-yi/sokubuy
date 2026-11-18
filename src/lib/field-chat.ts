@@ -1,3 +1,4 @@
+import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import { prepareUploadImage } from './upload-image.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -283,7 +284,7 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
   return message;
 }
 
-export async function downloadFieldChatImage(client: SupabaseClient, scope: FieldChatScope, path: string, signal?: AbortSignal) {
+export async function downloadFieldChatImage(client: SupabaseClient, scope: FieldChatScope, path: string, signal?: AbortSignal, preload?: FieldPreloadBudget) {
   const { hash, extension } = imageParts(path, scope);
   const bearer = await getBearer(client, scope, signal);
   const blob = await readFieldAttachmentBytes({ client, ...scope }, bucket, path, async active => {
@@ -294,7 +295,7 @@ export async function downloadFieldChatImage(client: SupabaseClient, scope: Fiel
     }
     await getBearer(client, scope, active);
     return data.slice(0, data.size, contentType);
-  }, async bytes => bytes.size > 0 && bytes.size <= maxImageBytes && await hashImage(bytes) === hash, signal);
+  }, async bytes => bytes.size > 0 && bytes.size <= maxImageBytes && await hashImage(bytes) === hash, signal, preload);
   await getBearer(client, scope, signal);
   return blob;
 }

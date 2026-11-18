@@ -2,10 +2,34 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import { FieldWriteRejectedError, type FieldTaskState } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import type { FieldBoothTodo } from './field-booth-todos.ts';
+import { boothCompletionMemberReflected, type BoothCompletionAttempt } from './field-booth-outbox.ts';
 
 export type FieldBoothAction = { type: 'mark'; mark: 'partial' | 'unavailable' }
+  | { type: 'completion'; completed: boolean }
   | { type: 'cancel' } | { type: 'remove' }
   | { type: 'assign'; assigneeIds: string[] };
+
+export function displayBoothCompletions(states: ReadonlyMap<string, FieldTaskState>, groups: ReadonlyMap<string, FieldBoothTodo>,
+  attempts: ReadonlyMap<string, Pick<BoothCompletionAttempt, 'rows' | 'states' | 'target' | 'completed' | 'rejected' | 'acknowledged'>>) {
+  if (!attempts.size) return states;
+  let display: Map<string, FieldTaskState> | undefined;
+  for (const [groupId, attempt] of attempts) {
+    if (attempt.rejected) continue;
+    const group = groups.get(groupId);
+    const members = new Set(attempt.rows.map(row => row.taskId));
+    if (!group || members.size !== group.rows.length || group.rows.some(row => !members.has(row.taskId))) continue;
+    for (const row of group.rows) {
+      const state = states.get(row.taskId);
+      if (state && (state.executionStatus === 'done') !== attempt.completed) {
+        if (attempt.acknowledged && boothCompletionMemberReflected(attempt, state)) continue;
+        display ??= new Map(states);
+        display.set(row.taskId, { ...state, executionStatus: attempt.completed ? 'done' : 'assigned' });
+      }
+    }
+  }
+  return display ?? states;
+}
 
 export async function executeFieldBoothAction(
   client: SupabaseClient, scope: { teamId: string; eventId: string; userId: string }, operationId: string,
@@ -32,6 +56,9 @@ export async function executeFieldBoothAction(
   if (error?.code === '42501') throw new FieldWriteRejectedError('当前账号或所选成员无法操作这个摊位。');
   if (error?.code === '23514' && action.type === 'remove') {
     throw new FieldWriteRejectedError('该摊位有受结算保护或仍待分配的记录，暂时无法删除。');
+  }
+  if (error?.code === '23514' && action.type === 'completion') {
+    throw new FieldWriteRejectedError('活动或当天结算已关闭，无法更改任务完成状态。');
   }
   if (error && ['22023', '22P02', '23505', '23514'].includes(error.code)) {
     throw new FieldWriteRejectedError('请核对摊位状态和操作内容。');

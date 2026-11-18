@@ -1,3 +1,4 @@
+import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ClipboardPaste, Copy, Group, Ungroup, Plus, X } from 'lucide-react';
 import { boothHitPolygon, generateBoothUnits } from '../domain/booths.ts';
@@ -298,7 +299,7 @@ export default function MapTemplateEditor({
   function notify(message: string) { setNotice(message); setNoticeKey(key => key + 1); }
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(''), 4_000);
+    const timer = window.setTimeout(() => setNotice(''), NOTICE_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [notice, noticeKey]);
   useEffect(() => {
