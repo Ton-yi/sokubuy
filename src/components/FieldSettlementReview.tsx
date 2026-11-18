@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, Download, Search } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import FieldFormalSettlement, { FrozenLedgerTaskActions } from './FieldFormalSettlement.tsx';
+import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import { operationId } from '../lib/id.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { FormalSettlementError, loadFormalSettlement, submitFormalSettlement,
@@ -189,6 +190,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
   const [expanded, setExpanded] = useState<string | null>();
   const [feedback, setFeedback] = useState<{ taskId: string; error?: string; notice?: string; revision?: string }>();
   const [saving, setSaving] = useState(false);
+  const [allocationsPending, setAllocationsPending] = useState(false);
   const write = useRef<AbortController | undefined>(undefined);
   const retry = useRef<{ payload: string; id: string } | undefined>(undefined);
   const formalRetry = useRef<{ payload: string; id: string } | undefined>(undefined);
@@ -334,6 +336,13 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
   }
 
   return <div className="live-field-form field-ledger">
+    {formal && !formal.legacyFinalized && !frozen && !versionId && <FieldBoothAllocationPanel client={client} teamId={teamId}
+      eventId={eventId} userId={userId} day={summarizing ? undefined : eventDay} revision={revision} settlement
+      onPendingChange={setAllocationsPending} onSaved={() => {
+        setFormalLoading(true);
+        setAttempt(value => value + 1);
+        onRevision?.();
+      }} />}
     {formalError && <div className="field-ledger-toolbar">
       <p className="field-error" role="alert">{formalError}</p>
       <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取正式结算</button>
@@ -343,7 +352,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       <ArrowLeft size={16} aria-hidden />返回结算汇总</button>}
     {formal && <FieldFormalSettlement report={formal} day={eventDay} selectedVersion={versionId} summarizing={showingSummary}
       busy={busy || Boolean(formalError)} loading={formalLoading}
-      canFreeze={report?.revision === formal.revision && !readError}
+      canFreeze={report?.revision === formal.revision && !readError && !allocationsPending}
       feedback={formalFeedback?.taskId ? undefined : formalFeedback}
       onOpenDay={onOpenDay} onBackToSummary={onBackToSummary} onSelectVersion={setVersionId} onSubmit={submitFormal} />}
     {!showingSummary && !frozen && readError && <div className="field-ledger-toolbar">

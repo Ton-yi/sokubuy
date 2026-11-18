@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { initialBoothPurchaseInput } from '../src/lib/field-booth-purchase-draft.ts';
+import type { FieldTaskState } from '../src/lib/field-operations.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
-import { fieldBoothTodoKey, groupFieldBoothTodos, summarizeFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
+import { fieldBoothProductGroups, fieldBoothTodoKey, groupFieldBoothTodos, summarizeFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
 
 function demand(taskId: string, partial: Partial<CloudDemandTask> = {}): CloudDemandTask {
   return {
@@ -61,7 +63,14 @@ test('consolidates identical products and prices and exposes an explicitly parti
     demand('legacy-price', { itemName: '贴纸', referenceUnitPriceMinor: undefined, maxUnitPriceMinor: 350 }),
     demand('free', { itemName: '赠品', referenceUnitPriceMinor: 0 }),
   ];
+  const groups = fieldBoothProductGroups(rows);
+  assert.deepEqual(groups.map(group => group.rows.map(row => row.taskId)), [
+    ['book1', 'book2'], ['different-price'], ['set'], ['unknown'], ['no-reference'], ['legacy-price'], ['free'],
+  ]);
+  assert.equal(groups[0].key, JSON.stringify(['场刊', 500, '件']));
+  assert.equal(new Set(groups.map(group => group.key)).size, groups.length);
   const summary = summarizeFieldBoothTodos(rows);
+  assert.deepEqual(groups.map(({ name, unitPriceMinor, quantity }) => ({ name, unitPriceMinor, quantity })), summary.products);
   assert.deepEqual(summary, {
     products: [
       { name: '场刊', unitPriceMinor: 500, quantity: 5 }, { name: '场刊', unitPriceMinor: 600, quantity: 1 },
@@ -88,4 +97,28 @@ test('keeps precise per-product quantities and omits an unsafe aggregate', () =>
   assert.equal(over.totalMinor, null);
   assert.equal(over.pricedSubtotalMinor, null);
   assert.deepEqual(over.products.map(product => product.quantity), [Number.MAX_SAFE_INTEGER, 1]);
+});
+
+
+test('reopening mixed receipts counts each unallocated product once and preserves legacy purchases', () => {
+  const rows = ['one', 'two', 'three'].map(id => demand(id));
+  const products = fieldBoothProductGroups(rows);
+  const key = products[0].key;
+  const oldPurchase: NonNullable<FieldTaskState['purchase']> = {
+    id: 'legacy', resultStatus: 'purchased', quantity: 1, unitPriceMinor: 500, amountMinor: 500,
+    note: '旧记录', recordedBy: 'operator', recordedAt: '2026-11-17',
+  };
+  const receipt: NonNullable<FieldTaskState['boothPurchase']> = {
+    id: 'receipt', outcome: 'partial', products: [{ key, quantity: 1, amountMinor: 480 }],
+    amountMinor: 480, note: '限购', pendingAllocation: true, memberPendingAllocation: true,
+  };
+  const states = new Map<string, FieldTaskState>(rows.map(row => [row.taskId, {
+    taskId: row.taskId, version: '3', executionStatus: 'done', resultStatus: 'purchased',
+    provisional: null, purchase: oldPurchase, boothPurchase: row.taskId === 'three' ? undefined : receipt,
+  }]));
+  const value = initialBoothPurchaseInput(rows, products, states, {});
+  assert.equal(value.outcome, 'partial');
+  assert.equal(value.counts[key], '2');
+  assert.equal(value.amount, '980');
+  assert.equal(value.note, '限购\n旧记录');
 });

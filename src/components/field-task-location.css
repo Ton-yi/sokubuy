@@ -60,3 +60,7 @@
 .field-task-location-delete {
   color: #a33d39;
 }
+
+.booth-product-image-preview { display:flex; gap:8px; align-items:center; min-width:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:start; cursor:zoom-in; }
+.booth-product-image-preview img { flex:none; width:48px; height:48px; object-fit:cover; border-radius:5px; }
+.booth-product-image-preview span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

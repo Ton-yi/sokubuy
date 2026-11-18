@@ -40,6 +40,39 @@ export function suggestedPurchasePrice(task: Pick<BoothTodoDemand,
   return task.customerDemandId ? null : task.maxUnitPriceMinor;
 }
 
+function productPrice(row: BoothTodoDemand) {
+  const price = suggestedPurchasePrice(row);
+  return price != null && Number.isSafeInteger(price) && price >= 0 ? price : null;
+}
+
+function productKey(row: BoothTodoDemand, unitPriceMinor: number | null) {
+  return JSON.stringify([row.itemName, unitPriceMinor, row.unitLabel]);
+}
+
+export type FieldBoothProductGroup = FieldBoothTodoProduct & {
+  key: string;
+  unitLabel: string;
+  rows: CloudDemandTask[];
+};
+
+export function fieldBoothProductGroups(rows: readonly CloudDemandTask[]): FieldBoothProductGroup[] {
+  const byProduct = new Map<string, FieldBoothProductGroup>();
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.quantityRequested) || row.quantityRequested < 1) continue;
+    const price = productPrice(row);
+    const key = productKey(row, price);
+    const group = byProduct.get(key);
+    if (group) {
+      group.rows.push(row);
+      group.quantity += row.quantityRequested;
+    } else {
+      byProduct.set(key, { key, name: row.itemName, unitPriceMinor: price, unitLabel: row.unitLabel,
+        quantity: row.quantityRequested, rows: [row] });
+    }
+  }
+  return [...byProduct.values()];
+}
+
 function safeInteger(value: bigint): number | null {
   return value <= Number.MAX_SAFE_INTEGER ? Number(value) : null;
 }
@@ -60,8 +93,7 @@ export function summarizeFieldBoothTodos(rows: readonly BoothTodoDemand[]): Fiel
       continue;
     }
 
-    const suggested = suggestedPurchasePrice(row);
-    const unitPriceMinor = suggested != null && Number.isSafeInteger(suggested) && suggested >= 0 ? suggested : null;
+    const unitPriceMinor = productPrice(row);
     const amount = BigInt(row.quantityRequested);
     quantity += amount;
     if (unitPriceMinor === null) unpricedCount++;
@@ -70,7 +102,7 @@ export function summarizeFieldBoothTodos(rows: readonly BoothTodoDemand[]): Fiel
       pricedSubtotal += BigInt(unitPriceMinor) * amount;
     }
 
-    const key = JSON.stringify([row.itemName, unitPriceMinor, row.unitLabel]);
+    const key = productKey(row, unitPriceMinor);
     const product = byProduct.get(key);
     if (product) {
       const combined = safeInteger(BigInt(product.quantity) + amount);

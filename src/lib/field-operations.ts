@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { BoothPurchaseSummary } from './field-booth-purchase.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 type PurchaseResult = 'purchased' | 'partial' | 'unavailable' | 'cancelled';
@@ -7,6 +8,7 @@ type TaskVersion = { taskId: string; version: string };
 
 export type FieldTaskState = TaskVersion & {
   assigneeIds?: string[];
+  boothPurchase?: BoothPurchaseSummary;
   settlementFrozen?: boolean;
   settlementLocationLocked?: boolean;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';

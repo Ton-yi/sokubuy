@@ -120,6 +120,18 @@ export async function loadFieldTaskComments(client: SupabaseClient, scope: Field
   return data.map(value => commentFrom(value, scope));
 }
 
+export async function loadFieldBoothComments(client: SupabaseClient, scope: FieldTaskCommentScope,
+  before?: CommentCursor, signal?: AbortSignal) {
+  const data = await commentRpc(client, scope, 'list_field_booth_comments', {
+    p_before: before?.createdAt ?? null, p_before_id: before?.id ?? null,
+  }, signal);
+  if (!Array.isArray(data)) throw new FieldTaskCommentError('摊位评论暂时无法读取。');
+  return data.map(value => {
+    if (!value || typeof value.taskId !== 'string' || !uuid.test(value.taskId)) throw new FieldTaskCommentError('无法核对摊位评论。');
+    return commentFrom(value, { ...scope, taskId: value.taskId });
+  });
+}
+
 export async function loadFieldTaskComment(client: SupabaseClient, scope: FieldTaskCommentScope,
   commentId: string, signal?: AbortSignal) {
   const data = await commentRpc(client, scope, 'get_field_task_comment', { p_comment_id: commentId }, signal);

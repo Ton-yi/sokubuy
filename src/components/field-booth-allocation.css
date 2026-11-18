@@ -1,0 +1,25 @@
+.field-booth-allocation {
+  min-width: 0;
+  margin-block: 0 14px;
+  padding: 14px;
+  border: 1px solid #dce5da;
+  border-radius: 14px;
+  background: white;
+  color: #24463a;
+}
+
+.field-booth-allocation h2 { margin: 0 0 8px; font-size: 16px; }
+.field-booth-allocation p { margin: 8px 0; overflow-wrap: anywhere; font-size: 13px; }
+.field-booth-allocation p[role='alert'], .field-booth-allocation [data-invalid] { color: #97412b; }
+.field-booth-allocation-form + .field-booth-allocation-form { margin-top: 16px; padding-top: 12px; border-top: 1px solid #dce5da; }
+.field-booth-allocation-form > header, .field-booth-allocation-amount { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.field-booth-allocation-form > header strong, .field-booth-allocation-form legend { overflow-wrap: anywhere; }
+.field-booth-allocation-form small, .field-booth-allocation-amount { color: #61736a; font-size: 12px; }
+.field-booth-allocation-note { white-space: pre-wrap; }
+.field-booth-allocation-form fieldset { min-width: 0; margin: 10px 0; padding: 7px 10px 9px; border: 1px solid #dce5da; border-radius: 10px; }
+.field-booth-allocation-form legend { padding: 0 3px; font-size: 14px; font-weight: 650; }
+.field-booth-allocation-form label { display: grid; grid-template-columns: minmax(0,1fr) auto 62px; gap: 8px; align-items: center; margin: 6px 0 0; font-size: 14px; }
+.field-booth-allocation-form label span { overflow-wrap: anywhere; }
+.field-booth-allocation-form input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 38px; padding: 5px 8px; border: 1px solid #becdc1; border-radius: 7px; background: white; color: inherit; font-size: 16px; text-align: right; }
+.field-booth-allocation-form input[aria-invalid='true'] { border-color: #ab573c; }
+.field-booth-allocation-form button[type='submit'] { min-height: 38px; padding: 7px 13px; }

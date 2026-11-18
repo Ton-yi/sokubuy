@@ -40,18 +40,49 @@ export function matchesTaskSearch(terms: readonly string[], values: readonly (st
   return terms.every(term => fields.some(value => value.includes(term)));
 }
 
+type PurchaseState = Pick<FieldTaskState, 'executionStatus' | 'resultStatus' | 'provisional' | 'purchase' | 'boothPurchase'>;
+type SearchableBooth = { rows: readonly Pick<CloudDemandTask, 'taskId' | 'quantityRequested' | 'executionStatus' | 'resultStatus'>[] };
+
+function memberAwaitsAllocation(state?: PurchaseState) {
+  const receipt = state?.boothPurchase;
+  return receipt?.memberPendingAllocation ?? receipt?.pendingAllocation ?? false;
+}
+
+function rowPurchaseResult(row: Pick<CloudDemandTask, 'resultStatus'>, state?: PurchaseState) {
+  if (memberAwaitsAllocation(state)) return 'partial';
+  return state?.purchase?.resultStatus ?? state?.provisional ?? state?.resultStatus ?? row.resultStatus;
+}
+
+export function matchesBoothPurchaseFilter(group: SearchableBooth, states: ReadonlyMap<string, PurchaseState> | undefined, filter: PurchaseFilter): boolean {
+  if (filter === 'all') return true;
+  if (!group.rows.length) return false;
+  if (filter === 'pending') return group.rows.some(row => (states?.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done');
+
+  // Reconciliation filters individual customer rows. The booth card classifies the combined goods.
+  const results = group.rows.map(row => {
+    const state = states?.get(row.taskId);
+    const result = rowPurchaseResult(row, state);
+    if (!state?.purchase || memberAwaitsAllocation(state) || result === 'cancelled') return result;
+    const bought = state.purchase.quantity;
+    return bought === 0 ? 'unavailable' : bought < row.quantityRequested ? 'partial' : 'purchased';
+  });
+  if (results.includes('not_recorded')) return false;
+  if (results.every(result => result === 'cancelled')) return filter === 'cancelled';
+  if (results.every(result => result === 'purchased')) return filter === 'purchased';
+  if (results.every(result => result === 'unavailable' || result === 'cancelled')) return filter === 'unavailable';
+  return filter === 'partial';
+}
+
 export function matchesFieldTask(
   row: Pick<CloudDemandTask, 'boothCode' | 'boothName' | 'joinedBoothCodes' | 'itemName' | 'customerName' | 'hallName' | 'venueName' | 'note' | 'boothCustomerNote' | 'boothTaskNote' | 'executionStatus' | 'resultStatus'>,
-  state: Pick<FieldTaskState, 'executionStatus' | 'resultStatus' | 'provisional' | 'purchase'> | undefined,
+  state: PurchaseState | undefined,
   terms: readonly string[],
   status: PurchaseFilter,
   comments: readonly string[] = [],
 ): boolean {
+  const boothPurchase = state?.boothPurchase;
   if (status === 'pending' && (state?.executionStatus ?? row.executionStatus) === 'done') return false;
-  if (status !== 'all' && status !== 'pending') {
-    const result = state?.purchase?.resultStatus ?? state?.provisional ?? state?.resultStatus ?? row.resultStatus;
-    if (status !== result) return false;
-  }
+  if (status !== 'all' && status !== 'pending' && rowPurchaseResult(row, state) !== status) return false;
   return matchesTaskSearch(terms, [row.boothCode, ...(row.joinedBoothCodes ?? []), row.boothName, row.itemName, row.customerName, row.hallName, row.venueName,
-    row.note, row.boothCustomerNote, row.boothTaskNote?.text, state?.purchase?.note, ...comments]);
+    row.note, row.boothCustomerNote, row.boothTaskNote?.text, state?.purchase?.note, boothPurchase?.note, ...comments]);
 }

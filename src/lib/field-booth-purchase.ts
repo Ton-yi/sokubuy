@@ -1,0 +1,196 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CloudDemandTask } from './cloud-demand.ts';
+import { fieldBoothProductGroups } from './field-booth-todos.ts';
+import { FieldWriteRejectedError, type FieldTaskState } from './field-operations.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
+import type { FieldPhoto } from './field-photos.ts';
+
+export type BoothPurchaseOutcome = 'purchased' | 'partial' | 'unavailable';
+export type BoothPurchaseDraft = {
+  outcome: BoothPurchaseOutcome;
+  amountMinor: number | null;
+  note: string;
+  products: readonly { key: string; quantity: number }[];
+  images: readonly { id: string; file: File }[];
+};
+export type BoothPurchaseSummary = {
+  id: string;
+  outcome: BoothPurchaseOutcome;
+  amountMinor: number | null;
+  note: string;
+  products: { key: string; quantity: number; amountMinor?: number | null }[];
+  pendingAllocation: boolean;
+  memberPendingAllocation?: boolean;
+  unallocatedAmountMinor?: number | null;
+  unpricedProductCount?: number;
+};
+export type BoothPurchaseAllocation = {
+  id: string;
+  revision: string;
+  eventDay: string | null;
+  boothCode: string;
+  note: string;
+  amountMinor: number | null;
+  products: {
+    key: string;
+    name: string;
+    unitLabel: string;
+    quantity: number;
+    amountMinor: number | null;
+    requests: { taskId: string; customerName: string; requested: number }[];
+  }[];
+};
+type Scope = { teamId: string; eventId: string; userId: string };
+const bucket = 'stallrun-booth-notes';
+const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+const validMoney = (v: number | null) => v === null || Number.isSafeInteger(v) && v >= 0;
+
+function rpcError(error: { code: string } | null, fallback: string) {
+  if (!error) return;
+  if (error.code === '42501') throw new FieldWriteRejectedError('当前账号无权操作这一天的摊位。');
+  if (error.code === '40001') throw new FieldWriteRejectedError('摊位需求或分配状态已更新，请核对最新记录。');
+  if (error.code === '23514') throw new FieldWriteRejectedError('当前账目已锁定，或该商品还需要在对照中分配。');
+  if (['22023', '22P02', '22003', '23505', '23503'].includes(error.code)) {
+    throw new FieldWriteRejectedError('请核对本摊位的商品数量、金额和已上传图片。');
+  }
+  throw new Error(fallback);
+}
+
+async function request(client: SupabaseClient, scope: Scope, name: string, args: Record<string, unknown>, signal: AbortSignal) {
+  const bearer = await mapRequestBearer(client, scope.userId, signal);
+  const { data, error } = await client.rpc(name, {
+    p_team_id: scope.teamId, p_event_id: scope.eventId, p_expected_user_id: scope.userId, ...args,
+  }).setHeader('Authorization', bearer).abortSignal(signal);
+  await mapRequestBearer(client, scope.userId, signal);
+  rpcError(error, '暂时无法确认摊位记录，请重试。');
+  return data;
+}
+
+/** Allocate whole yen to product totals. Individual customer quantities are determined during reconciliation. */
+export function boothPurchaseProductAmounts(products: readonly { quantity: number; unitPriceMinor: number | null }[], total: number | null) {
+  const counts = products.map(row => BigInt(row.quantity));
+  const estimates = products.map((row, index) => row.unitPriceMinor == null ? null : counts[index] * BigInt(row.unitPriceMinor));
+  if (total === null) return estimates.map((v, i) => counts[i] === 0n ? 0 : v === null ? null : Number(v));
+  const weighted = estimates.every((v, i) => counts[i] === 0n || v !== null) ? estimates.map(v => v ?? 0n) : counts;
+  const weights = weighted.some(v => v > 0n) ? weighted : counts;
+  const denominator = weights.reduce((sum, v) => sum + v, 0n);
+  let weight = 0n;
+  let last = 0n;
+  return weights.map(value => {
+    weight += value;
+    const next = denominator ? BigInt(total) * weight / denominator : 0n;
+    const amount = Number(next - last);
+    last = next;
+    return amount;
+  });
+}
+
+export function boothRecordingRows(rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>) {
+  const outstanding = rows.filter(row => (states.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done');
+  return outstanding.length ? outstanding : rows;
+}
+
+export function validateBoothPurchasePhoto(file: File) {
+  if (!photoTypes.has(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
+    throw new FieldWriteRejectedError('请选择 10 MB 以内的 JPEG、PNG、WebP 或 HEIC 照片。');
+  }
+}
+
+export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, operationId: string,
+  rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>, draft: BoothPurchaseDraft, signal: AbortSignal) {
+  const working = boothRecordingRows(rows, states).slice().sort((a, b) => a.taskId.localeCompare(b.taskId));
+  const anchor = working[0];
+  if (!anchor || !validMoney(draft.amountMinor)) throw new FieldWriteRejectedError('请核对摊位和实际使用金额。');
+  const quantities = new Map(draft.products.map(item => [item.key, item.quantity]));
+  const grouping = fieldBoothProductGroups(working);
+  const products = grouping.map(group => {
+    const quantity = draft.outcome === 'unavailable' ? 0 : draft.outcome === 'purchased' ? group.quantity : quantities.get(group.key);
+    if (quantity === undefined || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > group.quantity) {
+      throw new FieldWriteRejectedError('请按商品核对实际购买数。');
+    }
+    return { key: group.key, quantity, unitPriceMinor: group.unitPriceMinor };
+  });
+  const amounts = boothPurchaseProductAmounts(products, draft.amountMinor);
+  if (!amounts.every(validMoney)) throw new FieldWriteRejectedError('摊位金额超出可记录范围。');
+  const knownTotal = amounts.every((n): n is number => n !== null) ? amounts.reduce((sum, amount) => sum + amount, 0) : null;
+  if (!validMoney(knownTotal)) throw new FieldWriteRejectedError('摊位金额超出可记录范围。');
+  const lines = grouping.flatMap(group => group.rows.map(row => {
+    const version = states.get(row.taskId)?.version ?? row.taskVersion;
+    if (!version) throw new FieldWriteRejectedError('请刷新摊位后再保存。');
+    return { taskId: row.taskId, version, key: group.key };
+  }));
+  const paths: string[] = [];
+  for (const { id, file } of draft.images) {
+    validateBoothPurchasePhoto(file);
+    const path = [scope.teamId, scope.eventId, anchor.taskId, scope.userId + '-' + id].join('/');
+    const bearer = await mapRequestBearer(client, scope.userId, signal);
+    const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
+    const { error } = await storage.upload(path, file, { contentType: file.type, upsert: false });
+    await mapRequestBearer(client, scope.userId, signal);
+    if (error?.status === 403 || error?.statusCode === '403') {
+      throw new FieldWriteRejectedError('当前账号无权添加这张摊位备注图片。');
+    }
+    if (error && error.statusCode !== '409' && error.status !== 409) throw new Error('备注图片上传未确认，请重试。');
+    paths.push(path);
+  }
+  const data = await request(client, scope, 'record_field_booth_purchase', {
+    p_operation_id: operationId,
+    p_anchor_task_id: anchor.taskId,
+    p_record: {
+      outcome: draft.outcome,
+      amountMinor: draft.amountMinor ?? knownTotal,
+      note: draft.note,
+      products: products.map((row, index) => ({ key: row.key, quantity: row.quantity, amountMinor: amounts[index] })),
+      lines,
+      imagePaths: paths,
+    },
+  }, signal);
+  if (typeof data?.revision !== 'string' || !Array.isArray(data.purchaseIds)) throw new Error('未取得购买回执，请重试。');
+  return data as { revision: string; purchaseIds: string[] };
+}
+
+export async function loadBoothPurchaseNotePhotos(client: SupabaseClient, scope: Scope, taskIds: readonly string[], signal: AbortSignal): Promise<FieldPhoto[]> {
+  if (!taskIds.length) return [];
+  const paths = await request(client, scope, 'list_field_booth_purchase_images', { p_task_ids: taskIds }, signal);
+  if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string')) throw new Error('暂时无法读取备注图片。');
+  if (!paths.length) return [];
+  const bearer = await mapRequestBearer(client, scope.userId, signal);
+  const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
+  const { data, error } = await storage.createSignedUrls(paths, 120);
+  await mapRequestBearer(client, scope.userId, signal);
+  if (error || !data || data.length !== paths.length) throw new Error('暂时无法打开备注图片。');
+  return data.map(item => {
+    if (item.error || !item.path || !item.signedUrl) throw new Error('暂时无法打开备注图片。');
+    return { id: item.path, url: item.signedUrl };
+  });
+}
+
+export async function loadBoothPurchaseAllocations(client: SupabaseClient, scope: Scope, day: string | null | undefined, signal: AbortSignal) {
+  const data = await request(client, scope, 'list_field_booth_purchase_allocations', {
+    p_event_day: day ?? null, p_all_days: day === undefined,
+  }, signal);
+  function validAllocation(item: BoothPurchaseAllocation | null) {
+    return item && typeof item.id === 'string' && typeof item.revision === 'string' && /^[1-9]\d*$/.test(item.revision)
+      && typeof item.boothCode === 'string' && typeof item.note === 'string' && validMoney(item.amountMinor)
+      && (item.eventDay === null || typeof item.eventDay === 'string') && Array.isArray(item.products)
+      && item.products.every(product => product && typeof product.key === 'string' && typeof product.name === 'string'
+        && typeof product.unitLabel === 'string' && Number.isSafeInteger(product.quantity) && product.quantity > 0
+        && validMoney(product.amountMinor) && Array.isArray(product.requests)
+        && product.requests.every(row => row && typeof row.taskId === 'string' && typeof row.customerName === 'string'
+          && Number.isSafeInteger(row.requested) && row.requested > 0));
+  }
+  if (!Array.isArray(data) || !data.every(validAllocation)) {
+    throw new Error('暂时无法读取待分配商品。');
+  }
+  return data as BoothPurchaseAllocation[];
+}
+
+export async function allocateBoothPurchase(client: SupabaseClient, scope: Scope, operationId: string, allocation: BoothPurchaseAllocation,
+  quantities: Readonly<Record<string, number>>, signal: AbortSignal) {
+  const data = await request(client, scope, 'allocate_field_booth_purchase', {
+    p_operation_id: operationId, p_receipt_id: allocation.id,
+    p_expected_revision: allocation.revision, p_quantities: quantities,
+  }, signal);
+  if (typeof data?.revision !== 'string') throw new Error('未取得分配回执，请重试。');
+  return data as { revision: string };
+}

@@ -21,6 +21,8 @@ const commandLabels: Record<string, string> = {
   field_handoff: '旧版交接记录',
   field_task_assign: '更新任务指派',
   field_record: '记录购买结果',
+  field_booth_purchase: '记录摊位购买结果',
+  field_booth_allocate: '分配少货商品',
   field_mark: '更新购买标记',
   field_task_relocate: '调整任务位置',
   field_task_edit: '编辑商品与摊位',

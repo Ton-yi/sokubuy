@@ -10,7 +10,7 @@ export type FieldTimeStep = 5 | 10 | 15;
 
 export const FIELD_ACTION_LABELS = {
   detail: '打开任务详情',
-  'focus-price': '打开详情并聚焦实际单价',
+  'focus-price': '打开详情并聚焦实付金额',
   'focus-note': '打开详情并聚焦评论',
   'catalog-images': '打开品书图',
   'booth-photo': '打开摊位图',
@@ -43,6 +43,11 @@ export const FIELD_TASK_CONTROLS = ['both', 'checkbox', 'image', 'none'] as cons
 export const FIELD_THUMBNAILS = ['map', 'catalog', 'booth'] as const;
 export const FIELD_REMINDER_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45] as const;
 export const FIELD_PURCHASE_SYNC_SECONDS = [15, 30, 60, 120, 300] as const;
+export const FIELD_DETAIL_SECTION_LABELS = {
+  goods: '商品明细', purchase: '购买情况记录', notes: '备注', images: '图片', comments: '评论', deferral: '滞后',
+} as const;
+export type FieldDetailSection = keyof typeof FIELD_DETAIL_SECTION_LABELS;
+const defaultDetailOrder = Object.keys(FIELD_DETAIL_SECTION_LABELS) as FieldDetailSection[];
 
 export type FieldSwipePreferences = { mode: 'icons' | 'defer' | 'none'; actions: FieldAction[] };
 export type FieldTaskPreferences = {
@@ -62,6 +67,7 @@ export type FieldPreferencesValue = {
   rotate: boolean;
   shake: boolean;
   purchaseSyncSeconds: typeof FIELD_PURCHASE_SYNC_SECONDS[number];
+  detailOrder: FieldDetailSection[];
   normal: FieldTaskPreferences;
   deferred: FieldTaskPreferences;
   map: FieldMapPreferences;
@@ -103,6 +109,7 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     rotate: true,
     shake: false,
     purchaseSyncSeconds: 30,
+    detailOrder: [...defaultDetailOrder],
     normal: defaultTaskPreferences(),
     deferred: defaultTaskPreferences(),
     map: defaultFieldMapPreferences(),
@@ -211,8 +218,11 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
   const defaultDeferral = defaults.deferral;
   const triggerTab = choice(trigger.tab, nav.filter(row => row.visible).map(row => row.tab), defaultDeferral.trigger.tab);
   const timeStep = choice(deferral.timeStep, timeSteps, defaultDeferral.timeStep);
+  const detailOrder = Array.isArray(entry.detailOrder)
+    ? entry.detailOrder.filter((section): section is FieldDetailSection => allowed(section, defaultDetailOrder)) : [];
   return {
     nav,
+    detailOrder: [...new Set([...detailOrder, ...defaultDetailOrder])],
     rotate: boolean(entry.rotate, defaults.rotate),
     shake: boolean(entry.shake, defaults.shake),
     purchaseSyncSeconds: choice(entry.purchaseSyncSeconds, FIELD_PURCHASE_SYNC_SECONDS, defaults.purchaseSyncSeconds),

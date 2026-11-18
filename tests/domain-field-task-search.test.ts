@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fieldTodoCandidates, matchesFieldTask, taskSearchTerms } from '../src/lib/field-task-search.ts';
+import { fieldTodoCandidates, matchesBoothPurchaseFilter, matchesFieldTask, taskSearchTerms } from '../src/lib/field-task-search.ts';
 
 const task = {
   boothCode: '東Ａ－１２', itemName: '画集', customerName: '第一组', hallName: '東１', venueName: 'Big Sight',
@@ -29,6 +29,27 @@ test('field search distinguishes provisional and recorded purchase statuses', ()
   }, [], 'purchased'), false);
   assert.equal(matchesFieldTask({ ...task, executionStatus: 'done', resultStatus: 'purchased' }, undefined, [], 'pending'), false);
   assert.equal(matchesFieldTask({ ...task, executionStatus: 'done', resultStatus: 'purchased' }, undefined, [], 'purchased'), true);
+});
+
+test('a booth shortage awaiting allocation is searchable before customer results exist', () => {
+  const result: Parameters<typeof matchesFieldTask>[1] = { executionStatus: 'done', resultStatus: 'not_recorded', provisional: null, purchase: null,
+    boothPurchase: { id: 'receipt', outcome: 'partial', amountMinor: 300, note: '作者手渡', products: [], pendingAllocation: true } };
+  assert.equal(matchesFieldTask(task, result, taskSearchTerms('手渡'), 'partial'), true);
+  assert.equal(matchesFieldTask(task, result, [], 'purchased'), false);
+  assert.equal(matchesFieldTask(task, result, [], 'pending'), false);
+});
+
+test('a mixed final allocation stays a single booth shortage and retains the two customer results', () => {
+  const a = { ...task, taskId: 'a', quantityRequested: 1, executionStatus: 'done', resultStatus: 'purchased' } as const;
+  const b = { ...a, taskId: 'b', resultStatus: 'unavailable' } as const;
+  const group = { rows: [a, b] };
+  assert.equal(matchesBoothPurchaseFilter(group, undefined, 'partial'), true);
+  for (const filter of ['purchased', 'unavailable', 'pending'] as const) assert.equal(matchesBoothPurchaseFilter(group, undefined, filter), false);
+  assert.equal(matchesFieldTask(a, undefined, [], 'purchased'), true);
+  assert.equal(matchesFieldTask(b, undefined, [], 'unavailable'), true);
+  assert.equal(matchesBoothPurchaseFilter({ rows: [a, { ...b, executionStatus: 'assigned', resultStatus: 'not_recorded' }] }, undefined, 'pending'), true);
+  assert.equal(matchesBoothPurchaseFilter({ rows: [a, a] }, undefined, 'purchased'), true);
+  assert.equal(matchesBoothPurchaseFilter({ rows: [b, b] }, undefined, 'unavailable'), true);
 });
 
 test('default todo follows the exact map instead of other maps on the same day', () => {

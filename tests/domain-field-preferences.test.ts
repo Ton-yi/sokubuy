@@ -3,6 +3,14 @@ import test from 'node:test';
 import { defaultFieldPreferences, parseFieldPreferences } from '../src/lib/field-preferences.ts';
 import { FIELD_MAP_COLORS, resolveFieldMapHighlight, type FieldMapHighlightRule } from '../src/lib/field-map-preferences.ts';
 
+test('booth detail order preserves valid saved sections and restores missing sections once', () => {
+  const defaults = ['goods', 'purchase', 'notes', 'images', 'comments', 'deferral'];
+  assert.deepEqual(parseFieldPreferences({}, 1).detailOrder, defaults);
+  const value = parseFieldPreferences({ detailOrder: ['comments', 'unknown', 'goods', 'comments', null] });
+  assert.deepEqual(value.detailOrder, ['comments', 'goods', 'purchase', 'notes', 'images', 'deferral']);
+  assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))).detailOrder, value.detailOrder);
+});
+
 test('the map tab uses a hold for deferral so double tap can switch maps', () => {
   const map = parseFieldPreferences({ deferral: { trigger: { tab: 'map', gesture: 'double' } } });
   const tasks = parseFieldPreferences({ deferral: { trigger: { tab: 'tasks', gesture: 'double' } } });

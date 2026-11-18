@@ -5,6 +5,13 @@
 .field-preference-group .field-preference-group { background: #f8faf5; }
 .field-preference-nav { padding: 0; margin: 0; list-style: none; }
 .field-preference-nav li { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; }
+.field-detail-order { display: grid; padding: 0; margin: 0; list-style: none; }
+.field-detail-order > li { display: grid; grid-template-columns: minmax(0,1fr) 44px 44px; align-items: center; border-bottom: 1px solid var(--field-line); }
+.field-detail-order > li:last-child { border-bottom: 0; }
+.field-detail-order > li[data-dragged] { background: #edf3e8; border-radius: 8px; }
+.field-detail-order-grip { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 0 8px; color: inherit; background: none; touch-action: none; user-select: none; cursor: grab; text-align: start; }
+.field-detail-order-grip:active { cursor: grabbing; }
+.field-detail-order-grip svg { flex: none; color: var(--field-muted); }
 .field-preference-toggle { display: flex; flex-direction: row; align-items: center; gap: 9px; min-height: 42px; font-size: 13px; font-weight: 500; }
 .field-preference-toggle input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; flex: 0 0 18px; padding: 0; margin: 0; accent-color: #315c44; }
 .field-preference-select { display: grid; gap: 4px; min-width: 0; font-size: 12px; }

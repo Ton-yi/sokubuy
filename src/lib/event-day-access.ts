@@ -16,6 +16,7 @@ export type EventDayGrant = {
 };
 export type EventDayAccessSettings = { invites: { day: string; code: string }[]; members: EventDayGrant[] };
 export type EventDayReminder = {
+  deferralId?: string;
   taskId: string;
   eventDay: string | null;
   dueAt: string;
@@ -66,7 +67,7 @@ export async function loadEventDayRoster(client: SupabaseClient, userId: string,
 
 export async function loadEventDayReminders(context: Context, signal?: AbortSignal) {
   const { client, userId, teamId, eventId } = context;
-  const { rows } = await request<{ rows: EventDayReminder[] }>(client, userId, 'get_field_deferrals', scope(teamId, eventId), signal);
+  const { rows } = await request<{ rows: EventDayReminder[] }>(client, userId, 'get_field_booth_deferrals', scope(teamId, eventId), signal);
   return rows;
 }
 

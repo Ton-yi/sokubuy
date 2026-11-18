@@ -10,6 +10,7 @@ import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts'
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import { DesktopLedgerDayActions, DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
 import FieldFormalSettlement from './FieldFormalSettlement.tsx';
+import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import { useDesktopReconciliation } from './useDesktopReconciliation.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import './desktop-reconciliation.css';
@@ -89,6 +90,13 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const scoped = useMemo(() => lines.filter(line =>
     (selectedDay === undefined || line.eventDay === selectedDay)
     && (selectedHall === all || selectedHall === hallKey(line.venueName, line.hallName))).sort(compareLines), [lines, selectedDay, selectedHall]);
+  const allocationTaskIds = useMemo(() => {
+    if (selectedHall === all) return undefined;
+    const ids = new Set(tasks.filter(({ row }) => hallKey(row.venueName, row.hallName) === selectedHall)
+      .map(({ row }) => row.taskId));
+    for (const line of scoped) if (line.taskId) ids.add(line.taskId);
+    return ids;
+  }, [scoped, selectedHall, tasks]);
   const terms = taskSearchTerms(query);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: selectedDay ?? null },
     terms.join(' '), active && Boolean(report));
@@ -199,6 +207,11 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
         onSelectVersion={id => setVersionSelection({ day: selectedDay, id })} onSubmit={submitFormal} />}
     </div>}
 
+    {active && !versionId && <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId}
+      day={selectedDay} revision={JSON.stringify([revision, refreshKey])} taskIds={allocationTaskIds} onSaved={() => {
+        reload();
+        return onRevision?.();
+      }} />}
     <div className="desktop-ledger-grid">
       <aside className="desktop-ledger-surface desktop-ledger-queue" aria-label="待办队列">
         <h2><ListTodo size={16} aria-hidden />待办队列</h2>

@@ -35,6 +35,7 @@ import {
   type FieldMapPreferences,
 } from '../lib/field-map-preferences.ts';
 import './field-preferences.css';
+import { DetailOrderSetting } from './FieldDetailSections.tsx';
 
 const gestureNames = { single: '单击', double: '双击', hold: '长按' } as const;
 const gestures: FieldGesture[] = ['single', 'double', 'hold'];
@@ -362,6 +363,9 @@ export default function FieldPreferences({ value, onChange }: {
         <button type="button" aria-pressed={list === 'deferred'} onClick={() => setList('deferred')}>滞后</button>
       </div>
       <TaskSettings key={list} value={value[list]} deferralEnabled={deferral.enabled} onChange={task => update({ [list]: task })} />
+    </PreferenceGroup>
+    <PreferenceGroup label="任务详情区块顺序">
+      <DetailOrderSetting value={value.detailOrder} onChange={detailOrder => update({ detailOrder })} />
     </PreferenceGroup>
     <PreferenceGroup label="地图面板">
       <MapSettings value={value.map} onChange={map => update({ map })} />

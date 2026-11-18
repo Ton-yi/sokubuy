@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldBoothTodoSummary } from '../lib/field-booth-todos.ts';
+import { matchesBoothPurchaseFilter } from '../lib/field-task-search.ts';
+import type { FieldTaskState } from '../lib/field-operations.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { signDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
@@ -16,6 +18,7 @@ type Props = {
   tasks: readonly CloudDemandTask[];
   summary: FieldBoothTodoSummary;
   status: 'pending' | 'partial' | 'recorded';
+  states?: ReadonlyMap<string, FieldTaskState>;
   priority?: CloudDemandTask['priority'];
   gestureVersion?: string;
   preferences: FieldTaskPreferences;
@@ -58,7 +61,7 @@ const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
 };
 const compactActionLabels: Partial<Record<FieldAction, string>> = {
   detail: '详情',
-  'focus-price': '实际单价',
+  'focus-price': '实际金额',
   'focus-note': '评论',
   'catalog-images': '品书图',
   'booth-photo': '摊位图',
@@ -99,7 +102,7 @@ function canDragRail(target: EventTarget): target is Element {
 }
 
 export default function LiveFieldTaskCard({
-  task, tasks, summary, status, priority = task.priority, gestureVersion, preferences, scope,
+  task, tasks, summary, status, states, priority = task.priority, gestureVersion, preferences, scope,
   selected = false, selecting = false, onSelect, onStartSelect, swipeDirection, onSwipeDirectionChange, onSwipeStart,
   onAction, onImage, mapPreview, deferPanel,
   deferredLabel, provisionalLabel, purchaseSyncLabel, busy = false,
@@ -136,6 +139,9 @@ export default function LiveFieldTaskCard({
   const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection) ? swipeDirection : undefined;
   const menuVisible = menuOpen && showMore && !activeDirection;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
+  const pendingAllocation = tasks.some(row => states?.get(row.taskId)?.boothPurchase?.pendingAllocation);
+  const shortageLabel = pendingAllocation ? '少货 · 待分配'
+    : status === 'recorded' && matchesBoothPurchaseFilter({ rows: tasks }, states, 'partial') ? '少货' : '';
   const products = summary.products.map(({ name, unitPriceMinor, quantity }) =>
     `${name} ${unitPriceMinor === null ? '—' : yen.format(unitPriceMinor)} ×${quantity}`).join(' · ');
   const total = summary.totalMinor !== null ? yen.format(summary.totalMinor)
@@ -381,7 +387,8 @@ export default function LiveFieldTaskCard({
                 {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}</strong>
               <span className="live-field-task__products">{products}</span>
               <span className="live-field-task__total"><span>合计</span> {total}</span>
-              {(provisionalLabel || deferredLabel || purchaseSyncLabel) && <span className="live-field-task__flags">
+              {(shortageLabel || provisionalLabel || deferredLabel || purchaseSyncLabel) && <span className="live-field-task__flags">
+                {shortageLabel && <span>{shortageLabel}</span>}
                 {provisionalLabel && <span>{provisionalLabel}</span>}
                 {deferredLabel && <span><Clock size={13} aria-hidden="true" />{deferredLabel}</span>}
                 {purchaseSyncLabel && <span>{purchaseSyncLabel}</span>}

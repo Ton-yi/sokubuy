@@ -450,11 +450,41 @@ try {
   await db.exec(fieldLocationMarks);
   await verify('verify-field-location-marks.sql');
 
+  stage = 'booth detail comment timeline';
+  const boothComments = await read('database/field-booth-comments.sql');
+  assert.equal(await read('supabase/migrations/20261118012846_stallrun_field_booth_comments.sql'), boothComments);
+  await db.exec(boothComments);
+  await verify('verify-field-booth-comments.sql');
+
+  stage = 'booth-level deferrals';
+  const boothDeferrals = await read('database/field-booth-deferrals.sql');
+  assert.equal(await read('supabase/migrations/20261118020000_stallrun_field_booth_deferrals.sql'), boothDeferrals);
+  await db.exec(boothDeferrals);
+  await verify('verify-field-booth-deferrals.sql');
+
+  stage = 'atomic booth actions';
+  const boothActions = await read('database/field-booth-actions.sql');
+  assert.equal(await read('supabase/migrations/20261118020100_stallrun_field_booth_actions.sql'), boothActions);
+  await db.exec(boothActions);
+  await verify('verify-field-booth-actions.sql');
+
+  stage = 'aggregate booth purchases and reconciliation allocations';
+  const boothPurchase = await read('database/field-booth-purchase.sql');
+  assert.equal(await read('supabase/migrations/20261118021000_stallrun_field_booth_purchase.sql'), boothPurchase);
+  await db.exec(boothPurchase);
+  await verify('verify-field-booth-purchase.sql');
+
+  stage = 'source-aware booth product images';
+  const productImages = await read('database/field-product-images.sql');
+  assert.equal(await read('supabase/migrations/20261118022000_stallrun_field_product_images.sql'), productImages);
+  await db.exec(productImages);
+  await verify('verify-field-product-images.sql');
+
   for (const table of ['auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',
-    'private.field_booth_marks', 'private.field_chat_presence', 'public.field_location_marks']) {
+    'private.field_booth_marks', 'private.field_chat_presence', 'public.field_location_marks', 'public.field_booth_deferrals', 'private.field_booth_action_receipts', 'private.field_booth_purchase_receipts', 'private.field_booth_purchase_members']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');
   }

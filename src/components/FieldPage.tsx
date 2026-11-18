@@ -14,6 +14,7 @@ import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
+import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useSwipe } from './useSwipe.ts';
 import './field-page.css';
 
@@ -48,9 +49,10 @@ const noSharedRows: readonly CloudDemandTask[] = [];
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false }: {
+export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false, detailHeader }: {
   title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapPreview?: boolean;
+  detailHeader?: FieldDetailHeaderOptions;
 }) {
   const panel = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -83,13 +85,17 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   }, [initialFocus, restoreTo]);
   return <div className="field-backdrop" data-map-preview={mapPreview || undefined} onClick={close}>
     <section className="field-sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
-      data-drag-body={dragBody || undefined} data-map-expanded={mapPreview && expanded || undefined} onClick={event => event.stopPropagation()}>
+      data-drag-body={dragBody || undefined} data-map-expanded={mapPreview && expanded || undefined}
+      data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
       <div className="field-sheet-grip">
-        <div className="field-sheet-handle" />
-        <header><div><small>{label} · {mapPreview && !expanded ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
+        {detailHeader && mapPreview && !expanded
+          ? <button type="button" className="field-detail-expand" aria-label="展开完整详情" onClick={() => setExpanded(true)}><span className="field-sheet-handle" /></button>
+          : <div className="field-sheet-handle" />}
+        {detailHeader ? <FieldDetailHeader {...detailHeader} title={title} titleId={titleId} onClose={close} closeLabel={'关闭' + label} />
+          : <header><div><small>{label} · {mapPreview && !expanded ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
           {mapPreview && !expanded && <button type="button" data-no-swipe className="field-icon-button field-sheet-expand" onClick={() => setExpanded(true)} aria-label="展开完整详情"><ChevronUp size={19} /></button>}
           <button type="button" data-no-swipe className="field-icon-button" onClick={close} aria-label={'关闭' + label}><X size={21} /></button>
-        </header>
+        </header>}
       </div>
       {children}
     </section>

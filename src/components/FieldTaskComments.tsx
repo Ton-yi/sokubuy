@@ -5,7 +5,7 @@ import { checkFieldChatImage, fieldChatImageTypes } from '../lib/field-chat.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
   downloadFieldTaskCommentImage, FIELD_TASK_COMMENT_MAX_IMAGES, FIELD_TASK_COMMENT_MAX_LENGTH, FIELD_TASK_COMMENT_PAGE_SIZE,
-  FieldTaskCommentError, loadFieldTaskComment, loadFieldTaskComments, loadFieldTaskCommentTargets, writeFieldTaskComment,
+  FieldTaskCommentError, loadFieldBoothComments, loadFieldTaskComment, loadFieldTaskComments, loadFieldTaskCommentTargets, writeFieldTaskComment,
   type FieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentTargets, type FieldTaskCommentWrite,
 } from '../lib/field-task-comments.ts';
 import { operationId } from '../lib/id.ts';
@@ -17,6 +17,8 @@ type Props = FieldTaskCommentScope & {
   client: SupabaseClient;
   canWrite?: boolean;
   focusCommentId?: string;
+  focusTaskId?: string;
+  taskIds?: readonly string[];
   autoFocusComposer?: boolean;
   onChanged?: () => void;
 };
@@ -298,13 +300,21 @@ function CommentComposer({ client, scope, editing, lifetime, autoFocus, onCancel
 }
 
 export default function FieldTaskComments(props: Props) {
-  return <CommentThread key={`${props.teamId}:${props.eventId}:${props.taskId}:${props.userId}`} {...props} />;
+  const tasksKey = JSON.stringify([...new Set([props.taskId, ...(props.taskIds ?? [])])].sort());
+  return <CommentThread key={JSON.stringify([props.teamId, props.eventId, props.userId, props.taskId, tasksKey])} {...props} tasksKey={tasksKey} />;
 }
 
-function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = true, focusCommentId, autoFocusComposer, onChanged }: Props) {
+function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
+  focusTaskId, autoFocusComposer, onChanged }: Props & { tasksKey: string }) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
-  const loadAttachment = useCallback((path: string, signal: AbortSignal) =>
-    downloadFieldTaskCommentImage(client, scope, path, signal), [client, scope]);
+  const group = Boolean(taskIds);
+  const readPage = group ? loadFieldBoothComments : loadFieldTaskComments;
+  const scopes = useMemo(() => new Map((JSON.parse(tasksKey) as string[]).map(id => [id, { ...scope, taskId: id }])), [scope, tasksKey]);
+  const loadAttachment = useCallback((path: string, signal: AbortSignal) => {
+    const original = scopes.get(path.split('/')[3]);
+    if (!original) return Promise.reject(new FieldTaskCommentError('无法核对这张评论图片。'));
+    return downloadFieldTaskCommentImage(client, original, path, signal);
+  }, [client, scopes]);
   const headingId = useId();
   const [comments, setComments] = useState<FieldTaskComment[]>([]);
   const [editing, setEditing] = useState<FieldTaskComment>();
@@ -325,6 +335,7 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
     setComments(previous => {
       const rows = new Map(previous.map(item => [item.id, item]));
       for (const item of incoming) {
+        if (!scopes.has(item.taskId)) continue;
         const former = rows.get(item.id);
         if (!former || BigInt(item.version) >= BigInt(former.version)) rows.set(item.id, item);
       }
@@ -350,7 +361,7 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
       if (fetching) { again = true; return; }
       fetching = true;
       try {
-        const rows = await withFieldRequestDeadline(lifetime.signal, signal => loadFieldTaskComments(client, scope, undefined, signal));
+        const rows = await withFieldRequestDeadline(lifetime.signal, signal => readPage(client, scope, undefined, signal));
         if (lifetime.signal.aborted) return;
         merge(rows);
         if (!hasLoadedOlder.current) {
@@ -370,10 +381,12 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
     }
     refresh.current = () => { void read(); };
     const channel = client.channel(`task-comments:${scope.taskId}:${scope.userId}:${operationId()}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'field_task_comments', filter: `task_id=eq.${scope.taskId}` }, payload => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'field_task_comments', filter: group ? `event_id=eq.${scope.eventId}` : `task_id=eq.${scope.taskId}` }, payload => {
+        const original = 'task_id' in payload.new && typeof payload.new.task_id === 'string' ? scopes.get(payload.new.task_id) : group ? undefined : scope;
+        if (!original) return;
         const id = 'id' in payload.new ? payload.new.id : undefined;
         if (typeof id !== 'string') { void read(); return; }
-        void withFieldRequestDeadline(lifetime.signal, signal => loadFieldTaskComment(client, scope, id, signal))
+        void withFieldRequestDeadline(lifetime.signal, signal => loadFieldTaskComment(client, original, id, signal))
           .then(row => {
             if (lifetime.signal.aborted || !row) return;
             merge([row]);
@@ -393,21 +406,23 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
       document.removeEventListener('visibilitychange', foreground);
       void client.removeChannel(channel);
     };
-  }, [client, scope, deny]);
+  }, [client, scope, scopes, group, readPage, deny]);
 
   const hasFocusedComment = comments.some(comment => comment.id === focusCommentId);
   useEffect(() => {
     if (!focusCommentId || !controller || hasFocusedComment || status === 'denied') return;
+    const original = scopes.get(focusTaskId ?? taskId);
+    if (!original) return;
     const lifetime = new AbortController();
     const cancel = () => lifetime.abort();
     controller.signal.addEventListener('abort', cancel, { once: true });
-    void withFieldRequestDeadline(lifetime.signal, signal => loadFieldTaskComment(client, scope, focusCommentId, signal))
+    void withFieldRequestDeadline(lifetime.signal, signal => loadFieldTaskComment(client, original, focusCommentId, signal))
       .then(row => { if (row && !lifetime.signal.aborted) merge([row]); })
       .catch(cause => {
         if (cause instanceof FieldTaskCommentError && cause.denied && !lifetime.signal.aborted) deny();
       });
     return () => { controller.signal.removeEventListener('abort', cancel); cancel(); };
-  }, [client, scope, controller, focusCommentId, hasFocusedComment, status, deny]);
+  }, [client, scopes, taskId, focusTaskId, controller, focusCommentId, hasFocusedComment, status, deny]);
 
   useEffect(() => {
     if (!focusCommentId) { focused.current = undefined; return; }
@@ -423,7 +438,7 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
     setReadingOlder(true);
     const cursor = oldest.current;
     try {
-      const rows = await withFieldRequestDeadline(controller.signal, signal => loadFieldTaskComments(client, scope, cursor, signal));
+      const rows = await withFieldRequestDeadline(controller.signal, signal => readPage(client, scope, cursor, signal));
       if (controller.signal.aborted) return;
       hasLoadedOlder.current = true;
       oldest.current = rows.at(-1) ?? oldest.current;
@@ -462,7 +477,7 @@ function CommentThread({ client, teamId, eventId, taskId, userId, canWrite = tru
           {canWrite && !editing && comment.authorId === userId && <button className="field-icon-button" type="button" aria-label="编辑这条评论"
             onClick={() => setEditing(comment)}><Pencil size={15} /></button>}
         </header>
-        {editing?.id === comment.id ? <CommentComposer key={editing.id} client={client} scope={scope} editing={editing}
+        {editing?.id === comment.id ? <CommentComposer key={editing.id} client={client} scope={scopes.get(comment.taskId)!} editing={editing}
           lifetime={controller?.signal} autoFocus onCancel={() => setEditing(undefined)} onSaved={saved} onDenied={deny} /> : <>
           {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
             {comment.mentionLabels.map((label, index) => <span key={`${label}:${index}`}>@{label}</span>)}</div>}
