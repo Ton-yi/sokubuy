@@ -7,22 +7,23 @@ type Point = { y: number; at: number };
 export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOptions, close: () => void) {
   const backdrop = sheet.parentElement!;
   const page = sheet.closest<HTMLElement>('.live-field-page');
-  // Resolve the same CSS length as the resting low layout, including the screen's safe-area inset.
-  const probe = document.createElement('div');
-  probe.setAttribute('aria-hidden', 'true');
-  probe.style.cssText = 'position:absolute;inset:0 auto auto 0;visibility:hidden;pointer-events:none;width:0;height:var(--map-sheet-low-height,160px);overflow:hidden';
-  sheet.append(probe);
+  // These siblings resolve percentages against the same container as the sheet itself.
+  function measureStop(level: MapSheetLevel) {
+    const probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = `position:absolute;inset:0 auto auto 0;width:0;height:var(--map-sheet-${level}-height);visibility:hidden;pointer-events:none`;
+    backdrop.append(probe);
+    return probe;
+  }
+  const probes = { low: measureStop('low'), middle: measureStop('middle'), high: measureStop('high') };
   function stops(): MapSheetStops {
-    const box = getComputedStyle(backdrop);
-    const middle = backdrop.clientHeight * .4;
-    return { low: Math.min(middle - 1, probe.getBoundingClientRect().height), middle,
-      high: backdrop.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom) };
+    return { low: probes.low.getBoundingClientRect().height, middle: probes.middle.getBoundingClientRect().height,
+      high: probes.high.getBoundingClientRect().height };
   }
 
   let frame = 0;
   let destination: MapSheetDestination | undefined;
   let onSettled: (() => void) | undefined;
-  let heldTarget: MapSheetDestination | undefined;
   let level = options().level;
   let displayedLevel = level;
   let visibleHeight: number | undefined;
@@ -46,13 +47,12 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     sheet.style.removeProperty('--field-sheet-offset');
     sheet.dataset.sheetMotion = 'rest';
   }
-  function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void) {
+  function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false) {
     const anchors = stops();
     const start = opening ? 0 : visibleHeight ?? sheet.getBoundingClientRect().height;
     const target = next === 'closed' ? 0 : anchors[next];
     cancelAnimationFrame(frame);
     drag = undefined;
-    heldTarget = undefined;
     onSettled = after;
     if (next !== 'closed') {
       present(next);
@@ -68,7 +68,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       reset();
       if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
     };
-    if (Math.abs(start - target) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+    if (immediate || Math.abs(start - target) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
     const motion = mapSheetSettle(start, target, speed);
     const began = performance.now();
     paint(start, anchors.low);
@@ -85,13 +85,12 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     cancelAnimationFrame(frame);
     const from = visibleHeight ?? sheet.getBoundingClientRect().height;
     const anchors = stops();
-    if (heldTarget) {
+    if (destination) {
       // A caught animation behaves like the stop nearest the finger, not its old destination.
       const levels: MapSheetLevel[] = ['low', 'middle', 'high'];
       level = levels.reduce((near, next) => Math.abs(from - anchors[next]) < Math.abs(from - anchors[near]) ? next : near);
     }
     destination = undefined;
-    heldTarget = undefined;
     onSettled = undefined;
     drag = { from, stops: anchors, last: start, velocity: 0, start, launch: 0, launchAt: start.at };
     sheet.dataset.sheetMotion = 'dragging';
@@ -113,7 +112,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       }
       drag.last = point;
     }
-    if (level === 'low') present(height > drag.stops.low + 12 ? 'middle' : 'low');
+    // Keep the touched layout mounted until release commits the next stop.
     paint(height, drag.stops.low);
   }
   function release(point: Point) {
@@ -125,38 +124,33 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     const next = mapSheetDestination(level, drag.stops, visibleHeight ?? drag.from, drag.start.y - point.y, speed, launch);
     settle(next, speed);
   }
-  let lastWidth = backdrop.clientWidth;
-  let lastHeight = backdrop.clientHeight;
+  let lastStops = stops();
   function resize() {
-    if (backdrop.clientWidth === lastWidth && backdrop.clientHeight === lastHeight) return;
-    lastWidth = backdrop.clientWidth;
-    lastHeight = backdrop.clientHeight;
+    const next = stops();
+    if (next.low === lastStops.low && next.middle === lastStops.middle && next.high === lastStops.high) return;
+    lastStops = next;
     if (drag) {
-      const height = visibleHeight ?? drag.from;
-      drag.stops = stops();
+      const height = Math.min(visibleHeight ?? drag.from, next.high);
+      drag.stops = next;
       drag.from = height - (drag.start.y - drag.last.y);
-      paint(Math.min(height, drag.stops.high), drag.stops.low);
+      paint(height, next.low);
     } else if (destination) settle(destination, 0, false, onSettled);
   }
   const observer = new ResizeObserver(resize);
-  observer.observe(backdrop);
+  for (const probe of Object.values(probes)) observer.observe(probe);
   settle(level, 0, true);
   return {
     begin, move, release,
     settle: (next: MapSheetDestination, after?: () => void) => settle(next, 0, false, after),
     sync(next: MapSheetLevel) { if (next !== displayedLevel) settle(next); },
-    hold() {
-      if (!destination) return;
-      heldTarget = destination;
-      destination = undefined;
-      cancelAnimationFrame(frame);
-    },
-    resume() { if (heldTarget) settle(heldTarget, 0, false, onSettled); },
     cancel: () => settle(level),
+    suspend() {
+      if (drag || destination) settle(destination ?? level, 0, false, onSettled, true);
+    },
     destroy() {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      probe.remove();
+      for (const probe of Object.values(probes)) probe.remove();
       reset();
       delete sheet.dataset.sheetMotion;
     },

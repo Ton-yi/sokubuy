@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createMapSheetDrag } from '../src/components/fieldMapSheetDrag.ts';
+import type { MapSheetLevel } from '../src/lib/field-map-sheet-motion.ts';
 import { mapSheetDestination, mapSheetLaunchSpeed, mapSheetSettle } from '../src/lib/field-map-sheet-motion.ts';
 
 const sizes = { low: 170, middle: 280, high: 680 };
@@ -58,4 +60,83 @@ test('upper stops can dismiss in one continuous drag only once the actual sheet 
     assert.equal(mapSheetDestination(origin, sizes, 29, 29-sizes[origin], -2.3), 'low');
     assert.notEqual(mapSheetDestination(origin, sizes, 18, 18-sizes[origin], .4), 'closed');
   }
+});
+
+test('changing compact layout, interrupting an animation and resizing all resolve to a real CSS stop', t => {
+  const heights = { low: 116, middle: 259, high: 638 };
+  let level: MapSheetLevel = 'low';
+  let nextFrame: FrameRequestCallback | undefined;
+  let resize!: () => void;
+  const style = new Map<string, string>();
+  const pageStyle = new Map<string, string>();
+  const properties = (values: Map<string, string>) => ({
+    setProperty: (key: string, value: string) => values.set(key, value),
+    removeProperty: (key: string) => values.delete(key),
+  });
+  const sheet = {
+    dataset: {} as { sheetMotion?: string },
+    style: properties(style),
+    parentElement: { append() {} },
+    closest: () => ({ style: properties(pageStyle) }),
+    getBoundingClientRect: () => ({ height: heights[level] }),
+  };
+  const globals = {
+    document: { createElement: () => ({
+      style: { cssText: '' }, setAttribute() {}, remove() {},
+      getBoundingClientRect() {
+        const stop = /--map-sheet-(low|middle|high)-height/.exec(this.style.cssText)![1] as MapSheetLevel;
+        return { height: heights[stop] };
+      },
+    }) },
+    requestAnimationFrame: (callback: FrameRequestCallback) => { nextFrame = callback; return 1; },
+    cancelAnimationFrame: () => { nextFrame = undefined; },
+    matchMedia: () => ({ matches: false }),
+    ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+  }
+  const controller = createMapSheetDrag(sheet as unknown as HTMLElement, () => ({ level, onLevel: next => { level = next; } }), assert.fail);
+  function finishFrame(elapsed = 400) {
+    const callback = nextFrame;
+    nextFrame = undefined;
+    assert.ok(callback);
+    callback(performance.now() + elapsed);
+  }
+  function assertRest(expected: MapSheetLevel) {
+    assert.equal(level, expected);
+    assert.equal(sheet.dataset.sheetMotion, 'rest');
+    assert.equal(style.size, 0);
+    assert.equal(pageStyle.get('--live-field-map-sheet-height'), `${heights[expected]}px`);
+  }
+  finishFrame();
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 462, at: 160 });
+  assert.equal(level, 'low'); // The compact target must stay mounted until the finger lifts.
+  assert.equal(style.get('--map-sheet-motion-height'), '154px');
+  controller.release({ y: 462, at: 235 });
+  assert.equal(level, 'middle');
+  finishFrame();
+  assertRest('middle');
+
+  controller.settle('high');
+  finishFrame(20); // Catch the upward animation while it is still nearest middle.
+  controller.begin({ y: 400, at: 250 });
+  controller.move({ y: 424, at: 390 });
+  controller.release({ y: 424, at: 480 });
+  heights.low = 133; // A booth or safe-area change during the return animation.
+  resize();
+  finishFrame();
+  assertRest('low');
+
+  controller.begin({ y: 480, at: 500 });
+  controller.move({ y: 412, at: 580 });
+  controller.suspend(); // No animation frame is available while the page is hidden.
+  assertRest('low');
+  controller.settle('middle');
+  controller.suspend();
+  assertRest('middle');
+  controller.destroy();
 });

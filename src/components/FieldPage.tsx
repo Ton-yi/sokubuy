@@ -174,7 +174,8 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
     };
   }, [initialFocus, navigation, mapPreview]);
   return <FieldSheetLayers.Provider value={layers}>
-    <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined} {...(mapSheet ? {} : backdropHandlers)}
+    <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined}
+      data-map-product-rows={mapSheet ? Math.min(2, mapSheet.productRows) : undefined} {...(mapSheet ? {} : backdropHandlers)}
       onClickCapture={event => {
         // A queued activation can still name a control in the now-inert drawer.
         // Portal events share this React ancestry, but their DOM targets are in the editing layer.
@@ -184,7 +185,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
         }
       }}>
       <section className="field-sheet" ref={panel} role="dialog" aria-modal={mapSheet ? mapSheet.level === 'high' || undefined : navigation ? undefined : true} aria-labelledby={titleId}
-        data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level} data-map-product-rows={mapSheet ? Math.min(2, mapSheet.productRows) : undefined}
+        data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
         <div className="field-sheet-grip">
           {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheet.level === 'high' ? '收至中档' : '向上展开一档'}
