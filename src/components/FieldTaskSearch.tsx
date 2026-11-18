@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Plus, Route, Search, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import './field-task-search.css';
 
@@ -7,8 +7,7 @@ type QueryProps = { query: string; onQuery: (value: string) => void };
 type FilterProps = {
   status: PurchaseFilter;
   onStatus: (value: PurchaseFilter) => void;
-  mine?: { active: boolean; toggle: () => void };
-  onRoute?: () => void;
+
 };
 
 type SearchBoxProps = QueryProps & {
@@ -83,28 +82,14 @@ export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜
   </div>;
 }
 
-function FilterControls({ status, onStatus, mine, onRoute }: FilterProps) {
-  return <>
+export default function FieldTaskSearch({ query, onQuery, status, onStatus }: QueryProps & FilterProps) {
+  return <div className="live-field-task-search">
+    <FieldSearchBox query={query} onQuery={onQuery} />
     <select aria-label="购买状态" value={status} onChange={event => {
       const match = purchaseFilters.find(([value]) => value === event.target.value);
       if (match) onStatus(match[0]);
     }}>
       {purchaseFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>
-    {mine && <button type="button" aria-pressed={mine.active} onClick={mine.toggle}>指派给我</button>}
-    {onRoute && <button type="button" className="live-field-route-entry" onClick={onRoute}><Route size={15} />路线</button>}
-  </>;
-}
-
-export function FieldTaskSearchFilters(props: FilterProps) {
-  return <div className="live-field-task-search live-field-task-search-filters" role="group" aria-label="任务筛选">
-    <FilterControls {...props} />
-  </div>;
-}
-
-export default function FieldTaskSearch({ query, onQuery, ...filters }: QueryProps & FilterProps) {
-  return <div className="live-field-task-search">
-    <FieldSearchBox query={query} onQuery={onQuery} />
-    <FilterControls {...filters} />
   </div>;
 }

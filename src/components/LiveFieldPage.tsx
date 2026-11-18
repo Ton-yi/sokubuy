@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Users, Camera, ChevronLeft, ChevronRight, ClipboardList, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2, Trash2 } from 'lucide-react';
+import { Users, Camera, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2, Trash2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -53,16 +53,18 @@ import { readBoothPurchaseDraft } from '../lib/field-booth-purchase-draft.ts';
 import type { BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { executeFieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
-import FieldTaskSearch, { FieldSearchBox, FieldTaskSearchFilters } from './FieldTaskSearch.tsx';
+import FieldTodoFilter from './FieldTodoFilter.tsx';
+import FieldTaskSearch, { FieldSearchBox } from './FieldTaskSearch.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
 import FieldDeferral, { FieldEventSchedule } from './FieldDeferral.tsx';
-import FieldChat from './FieldChat.tsx';
+import FieldChat, { type FieldChatImageFailure } from './FieldChat.tsx';
 import FieldMentionToast from './FieldMentionToast.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import FieldPhotoGallery from './FieldPhotoGallery.tsx';
 import FieldImageViewer from './FieldImageViewer.tsx';
+import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import { useFieldTaskNotifications } from './useFieldTaskNotifications.ts';
 import FieldTeamTools from './FieldTeamTools.tsx';
 import FieldMarkPanel, { type FieldMarkSelection } from './FieldMarkPanel.tsx';
@@ -88,8 +90,8 @@ type Props = {
   onRetryMap: () => void;
   onBack: () => void;
 };
-type BoothSheet = { kind: 'booth'; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
-type TaskSheet = { kind: 'task'; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
+type BoothSheet = { kind: 'booth'; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
+type TaskSheet = { kind: 'task'; showPurchase?: boolean; showCommentFailure?: boolean; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
 type RouteVisit = { route: FieldSavedRoute; index: number; mode: 'practice' | 'live' };
 type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string };
 type Sheet = TaskSheet
@@ -212,7 +214,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [reminderTask, setReminderTask] = useState<{ id: string }>();
   const [sharedTask, setSharedTask] = useState<{ id: string; label: string; referenceKind?: 'booth'; eventDay?: string | null }>();
   const [sharedDraft, setSharedDraft] = useState<{ body: string; mark: FieldMarkTarget }>();
-  const [pendingPhoto, setPendingPhoto] = useState<PendingPhoto>();
+  const [failedPhotos, setFailedPhotos] = useState<{ photo: PendingPhoto; reason: string }[]>([]);
+  const photoRequests = useRef(new Map<string, AbortController>());
   const [activeBooth, setActiveBooth] = useState<{ mapId: string; code: string; aliases?: readonly string[] }>();
   const [lastTaskMark, setLastTaskMark] = useState<{ eventId: string; mapId: string; code: string; at: number }>();
   const [focusedTodoBooth, setFocusedTodoBooth] = useState<FieldChatBooth>();
@@ -220,6 +223,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [boothMentions, setBoothMentions] = useState<Map<string, { eventId: string; taskId: string | null; body: string; eventDay?: string | null }>>(() => new Map());
   const [chatCatalog, setChatCatalog] = useState<{ scope: string; entries: readonly FieldChatBoothCatalogEntry[] }>();
   const viewportBounds = useFieldViewport(!accessLost);
+  const commentImages = useFieldCommentImages(client, { teamId, eventId, userId }, !accessLost);
+  const commentImageFailure = commentImages.find(item => item.failure);
+  const [chatImageFailure, setChatImageFailure] = useState<FieldChatImageFailure | null>(null);
+  const [dismissedImageFailure, setDismissedImageFailure] = useState<string>();
+  const imageFailureId = commentImageFailure?.id ?? chatImageFailure?.operationId ?? failedPhotos[0]?.photo.id;
+  useEffect(() => { if (!imageFailureId) setDismissedImageFailure(undefined); }, [imageFailureId]);
   const chatKeyboardVisible = tab === 'chat' && Boolean(viewportBounds?.keyboardVisible);
   const mapKeyboardVisible = tab === 'map' && mapSearch && Boolean(viewportBounds?.keyboardVisible);
   const mapControlsHidden = tab === 'map' && mapChromeHidden;
@@ -746,28 +755,34 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     camera.current?.click();
   }
 
+  useEffect(() => {
+    const requests = photoRequests.current;
+    if (accessLost) {
+      for (const request of requests.values()) request.abort();
+      requests.clear();
+    }
+    return () => {
+      for (const request of requests.values()) request.abort();
+      requests.clear();
+    };
+  }, [client, teamId, eventId, userId, accessLost]);
+
   async function uploadPhoto(photo: PendingPhoto) {
-    setPendingPhoto(photo);
-    if (write.current || !navigator.onLine) { setWriteError('照片已保留。等当前保存完成或恢复联网后重试上传。'); return; }
+    if (photoRequests.current.has(photo.id)) return;
     const request = new AbortController();
-    write.current = request;
-    setBusy(true);
-    setWriteError('');
+    photoRequests.current.set(photo.id, request);
+    setFailedPhotos(previous => previous.filter(item => item.photo.id !== photo.id));
     try {
-      await saveFieldPhoto(client, { teamId, eventId, userId, taskId: photo.taskId }, photo.file, photo.id, request.signal);
+      await withFieldRequestDeadline(request.signal, signal =>
+        saveFieldPhoto(client, { teamId, eventId, userId, taskId: photo.taskId }, photo.file, photo.id, signal), 75_000);
       if (request.signal.aborted || !mounted.current) return;
-      setPendingPhoto(undefined);
       setPhotoRevision(previous => previous + 1);
-      setNotice({ body: '实拍图已上传' });
     } catch (cause) {
       if (!request.signal.aborted && mounted.current) {
-        setPendingPhoto(photo);
-        setWriteError(cause instanceof Error ? cause.message : '照片暂时无法上传。');
+        const reason = cause instanceof Error ? cause.message : '照片暂时无法上传。';
+        setFailedPhotos(previous => [...previous, { photo, reason }]);
       }
-    } finally {
-      if (write.current === request) write.current = undefined;
-      if (mounted.current) setBusy(false);
-    }
+    } finally { photoRequests.current.delete(photo.id); }
   }
 
   function choosePhoto(event: ChangeEvent<HTMLInputElement>) {
@@ -1330,7 +1345,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function dismissReminder(id: string) { setReminders(queue => queue.filter(item => item.id !== id)); }
   const activeDate = selectedDay ? `${selectedDay}T12:00:00+09:00` : deferrals.snapshot?.startsAt ?? progress?.startsAt;
   const errors = writeError && <p role="alert" className="field-error">{writeError}</p>;
-  const capture = pendingPhoto && <button type="button" className="secondary" disabled={busy} onClick={() => void uploadPhoto(pendingPhoto)}>重试上传同一张照片</button>;
+  const capture = failedPhotos.map(({ photo, reason }) => <div className="field-error" key={photo.id} role="alert">
+    {reason} <button type="button" className="text-button" disabled={!canWrite} onClick={() => void uploadPhoto(photo)}>重试上传这张照片</button>
+  </div>);
   const locationRows = sheet?.kind === 'location' ? sheet.ids.flatMap(id => rows.find(row => row.taskId === id) ?? []) : [];
   const locationItems = locationRows.flatMap(row => {
     const version = states.get(row.taskId)?.version;
@@ -1504,6 +1521,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const previewDetail = Boolean(routeOwnsSheet && routeVisit?.mode === 'practice' || sheet?.kind === 'booth' && sheet.routePick);
   const detailWritable = !!detailGroup && !previewDetail && detailGroup.rows.every(row => canSavePurchase(states.get(row.taskId)));
   const legacyWithDraft = detailGroup?.rows.find(row => purchaseQueue.tasks.has(row.taskId));
+  const hiddenDetailSections = preferences.hiddenDetailSections;
+  const hidePurchaseSummary = hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
+    (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
+  const sectionOrder = preferences.detailOrder.filter(id => {
+    if (!hiddenDetailSections.includes(id) || id === 'purchase') return true;
+    if (id === 'deferral') return detailSheet?.showDeferral;
+    if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
+    return false;
+  });
+  const detailEditableProductKeys = detailGroup && new Set(
+    fieldBoothProductGroups(boothRecordingRows(detailGroup.rows, states)).map(product => product.key));
   const groupDraftKey = (group: FieldBoothTodo) => JSON.stringify([cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId, group.id]);
 
   async function storeBoothPurchase(group: FieldBoothTodo, draft: BoothPurchaseDraft, id: string, versions: Readonly<Record<string,string>>) {
@@ -1595,6 +1623,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const actions: FieldDetailHeaderOptions['actions'][number][] = [
       { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
     ];
+    if (hidePurchaseSummary) actions.push({ label: '查看购买记录', icon: ClipboardList, onSelect: () => {
+      setSheet({ ...detailSheet, showPurchase: true });
+      requestAnimationFrame(() => document.querySelector('.field-detail-sections .booth-purchase')?.scrollIntoView({ block: 'nearest' }));
+    } });
     if (anchor.boothIsMapped !== false && anchor.eventMapId) actions.push({ label: '地图定位', icon: MapPin, onSelect: target => locateTask(anchor, target) });
     if (canEdit) {
       actions.push({ label: '编辑摊位与商品图', icon: Pencil, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'edit', back: detailSheet }) },
@@ -1667,9 +1699,31 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     </section>
   </main>;
 
+  function openFailedChat(failure: FieldChatImageFailure) {
+    if (write.current || batchWriting.current) return;
+    closeSheet();
+    if (failure.eventDay !== undefined && failure.eventDay !== chatDay) {
+      const map = maps.find(candidate => (candidate.event_day ?? null) === failure.eventDay);
+      if (map) selectFieldMap(map.id);
+      else if (failure.eventDay !== null) setDayWithoutMap(failure.eventDay);
+    }
+    setRequestedMessage(undefined);
+    setReminderRoom(failure.roomId);
+    chooseTab('chat');
+  }
+
+  function openFailedComment(target?: HTMLButtonElement) {
+    if (!commentImageFailure) return;
+    openSheet({ kind: 'task', id: commentImageFailure.target.taskId, intent: 'detail', showCommentFailure: true }, target);
+  }
+
   const pageFeedback = <>
     {!online && <p className="field-notice" role="status">网络已断开。可继续录入已读取任务的购买结果，保存后等待联网同步。</p>}
     {purchaseQueue.error && <p className="field-error" role="status">此设备暂时无法使用本机购买草稿，可联网提交。</p>}
+    {chatImageFailure && <div className="field-error" role="alert">{chatImageFailure.count} 条聊天图片消息发送失败。 <button type="button" className="text-button"
+      onClick={() => openFailedChat(chatImageFailure)}>查看待发送消息</button></div>}
+    {commentImageFailure && <div className="field-error" role="alert">有评论图片发送失败。 <button type="button" className="text-button"
+      onClick={event => openFailedComment(event.currentTarget)}>查看评论</button></div>}
     {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>重试</button></div>}
   </>;
   const queueHasAttention = failedCount > 0 || reviewCount > 0;
@@ -1682,7 +1736,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <span><strong>购买同步</strong><small>{failedCount ? '购买记录已保存在此设备' : queueTitle}</small></span>
     {failedCount > 0 && <span>{queueTitle}</span>}
   </button>;
-  const pageStatus = readError || writeError || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : pendingPhoto ? '照片等待重新上传' : '');
+  const pageStatus = readError || writeError || (commentImageFailure ? '评论图片发送失败' : '') || (chatImageFailure ? '聊天图片发送失败' : '') || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : failedPhotos.length ? '照片等待重新上传' : '');
   const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
   const changeTaskQuery = (value: string) => { setFocusedTodoBooth(undefined); setQuery(value); };
   const eventMenu = <FieldEventMenu open={eventMenuOpen} onOpenChange={open => {
@@ -1695,6 +1749,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
     routes={routeLibrary.routes} currentRouteId={routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id}
     onRouteSelect={route => startRoute(route, 'live')} onRouteEdit={editRoute}
+    onRouteAdd={dayMaps.length && data ? () => editRoute() : undefined}
     eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
     venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
     hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
@@ -1745,14 +1800,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           if (hidden !== undefined && !document.activeElement?.matches(fieldEditableTarget)) setChromeHidden(hidden);
         }} onFocusCapture={event => { if (event.target.matches(fieldEditableTarget)) setChromeHidden(false); }}>
         {tab === 'tasks' && topbar}
-        {tab === 'tasks' && !routeDraft && <div className="live-field-task-filter-bar" onFocusCapture={() => setChromeHidden(false)}>
-          <FieldTaskSearchFilters status={taskPurchaseFilter}
-            onStatus={value => { setFocusedTodoBooth(undefined); setPurchaseFilter(value); }}
-            onRoute={dayMaps.length && data && !inDeferred ? () => editRoute() : undefined}
-            mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => {
-              setFocusedTodoBooth(undefined); setAssignedToMe(value => !value);
-            } }} />
-        </div>}
         {tab !== 'map' && (tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
           onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · 查看详情</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>)}
@@ -1917,7 +1964,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         </section>
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
-            eventDay={chatDay} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
+            eventDay={chatDay} onImageFailureChange={setChatImageFailure} roomControlsTarget={chatRoomControlsTarget} roomMembersTarget={chatRoomMembersTarget}
             requestedRoomId={reminderRoom ?? location.chatRoomId}
             requestedMessage={requestedMessage} onRequestedMessageConsumed={() => setRequestedMessage(undefined)}
             booths={chatBooths.entries} preferredBoothMapId={dayWithoutMap ? undefined : mapId} markHalls={markHalls}
@@ -1936,10 +1983,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       <nav className="field-bottom-nav live-field-nav" hidden={chatKeyboardVisible || mapKeyboardVisible || routeEditingTasks} inert={mapControlsHidden}
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
-        {activeNav.map(({ tab: item }) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
-          trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
-          onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)}
-          onNextMap={item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />)}
+        {activeNav.map(({ tab: item }) => {
+          const button = <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
+            trigger={preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined}
+            onSelect={() => chooseTab(item)} onDeferred={() => showDeferred(true)}
+            onNextMap={item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
+          if (item !== 'tasks' || tab !== 'tasks') return button;
+          return <FieldTodoFilter key={item} status={taskPurchaseFilter}
+            onStatus={value => { setFocusedTodoBooth(undefined); setPurchaseFilter(value); }}
+            mine={inDeferred ? undefined : { active: assignedToMe, toggle: () => {
+              setFocusedTodoBooth(undefined);
+              setAssignedToMe(value => !value);
+            } }}>{button}</FieldTodoFilter>;
+        })}
       </nav>
       {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} />}
       {deferredReminder ? <div className="live-field-notice" role="status">
@@ -1981,6 +2037,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           closeSheet(); setReminderRoom(mention.roomId); chooseTab('chat'); dismissReminder(mention.id);
         }}
         onDismiss={() => dismissReminder(mention.id)} />}
+    {!sheet && !markNotice && !taskNotification && !mention && imageFailureId && imageFailureId !== dismissedImageFailure &&
+      <FieldMentionToast key={imageFailureId} title="图片发送失败" body="查看并重试" more={0} icon={ImageOff}
+        persistent dismissLabel="关闭图片发送提醒" onDismiss={() => setDismissedImageFailure(imageFailureId)}
+        onOpen={() => {
+          setDismissedImageFailure(imageFailureId);
+          if (commentImageFailure) openFailedComment();
+          else if (chatImageFailure) openFailedChat(chatImageFailure);
+          else openSheet({ kind: 'status' });
+        }} />}
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
     {imageViewerCategory && <FieldImageViewer key={imageGroupId ?? task?.taskId} scope={{ client, teamId, eventId, userId }}
       entries={imageViewerEntries} initialCategory={imageViewerCategory} onClose={closeSheet} restoreTo={opener.current} />}
@@ -2062,17 +2127,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             setSheet(sheet.back);
             void refresh();
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
-      {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows}
+      {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        <FieldDetailSections order={preferences.detailOrder} sections={{
-          goods: <FieldBoothProducts scope={purchaseScope} rows={detailGroup.rows}
+        <FieldDetailSections order={sectionOrder} sections={{
+          goods: <FieldBoothProducts scope={purchaseScope} rows={detailGroup.rows} editableKeys={detailEditableProductKeys}
             onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
-              ? key => purchaseEditor.current?.openProducts(key) : undefined} />,
+              ? (key, field) => purchaseEditor.current?.openProducts(key, field) : undefined} />,
           purchase: <>
             {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
-            {detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
-            <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
+            {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
+            <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
               group={detailGroup} states={states} storageKey={groupDraftKey(detailGroup)} statusTarget={statusTarget}
               canEdit={detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected))}
               busy={busy || batchBusy} intent={detailSheet.intent} restoredDraft={detailAttempt?.draft} restoredOperationId={detailAttempt?.id}
@@ -2097,7 +2162,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           notes: <FieldBoothNotes scope={purchaseScope} rows={detailGroup.rows} />,
           images: <FieldBoothImages scope={purchaseScope} rows={detailGroup.rows} />,
           comments: <FieldTaskComments client={client} userId={userId} teamId={teamId} eventId={eventId}
-            taskId={detailIds[0]} taskIds={detailIds} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
+            taskId={detailIds[0]} taskIds={detailIds} imageJobs={commentImages} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
+            focusImageFailure={detailSheet.kind === 'task' && detailSheet.showCommentFailure}
             focusCommentId={detailSheet.kind === 'task' ? detailSheet.focusCommentId : undefined}
             focusTaskId={detailSheet.kind === 'task' ? detailSheet.id : undefined}
             autoFocusComposer={detailSheet.kind === 'booth' && detailSheet.focusComments} />,

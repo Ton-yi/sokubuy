@@ -7,6 +7,7 @@ type Drag = {
   start: Point;
   samples: Point[];
   canMove: boolean;
+  canExpand: boolean;
   startDistance: number;
   keyboardInput?: HTMLElement;
   moving?: 'down' | 'up';
@@ -19,7 +20,7 @@ type DragOptions = {
 };
 
 const releaseMs = 170;
-const controls = 'input, textarea, select, a, [contenteditable], [role=listbox], [data-no-swipe]';
+const controls = 'input, textarea, select, a, dialog, [contenteditable], [role=listbox], [data-no-swipe], [data-field-sheet-pull]';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 
 export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean,
@@ -40,14 +41,18 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (drag || releaseTimer || disabled || !(target instanceof Element)) return;
       suppressClickUntil = 0;
       const control = target.closest(controls);
-      if (control && !options?.allowDragFrom?.(control)) return;
+      const pullArea = control?.hasAttribute('data-field-sheet-pull') === true;
+      if (control && !pullArea && !options?.allowDragFrom?.(control)) return;
       const grip = target.closest(grips);
       if (!grip && !dragBody) return;
       const scroller = options?.scrollArea?.current ?? sheet;
-      const canMove = Boolean(grip) || scroller.scrollTop <= 1;
+      // Media and the purchase summary can dismiss from their current scroll position.
+      // Keep upward movement there for scrolling and horizontal movement for the gallery.
+      const canMove = pullArea || Boolean(grip) || scroller.scrollTop <= 1;
       const keyboardInput = grip ? undefined : options?.keyboardInput?.();
       // A nested card still recognizes short moves as taps.
-      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, keyboardInput, startDistance: control ? 13 : 7 };
+      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: !pullArea && Boolean(latest.current.expand),
+        keyboardInput, startDistance: control && !pullArea ? 13 : 7 };
     }
 
     function move(event: Event, id: number, point: Point) {
@@ -56,7 +61,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const dx = point.x - drag.start.x;
       const dy = point.y - drag.start.y;
       if (!drag.moving) {
-        if ((dy < -7 && !latest.current.expand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { drag = undefined; return; }
+        if ((dy < -7 && !drag.canExpand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { drag = undefined; return; }
         if (Math.abs(dy) < drag.startDistance || Math.abs(dy) < Math.abs(dx) * 1.2) return;
         if (dy > 0 && drag.keyboardInput) {
           // End this gesture at the keyboard. The next pull can dismiss the drawer.

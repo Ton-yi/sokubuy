@@ -17,7 +17,7 @@ import './field-booth-detail-sections.css';
 type Props = { scope: FieldTaskLocationScope; rows: readonly CloudDemandTask[] };
 type Opening = { id: string; trigger: HTMLButtonElement };
 type Photos = { dedicated: readonly FieldPhoto[]; notes: readonly FieldPhoto[] };
-type PhotoResult = { photos?: Photos; error?: string; loading: boolean; retry: () => void };
+type PhotoResult = { photos?: Photos; error?: string; loading: boolean; retry: () => void; requestNotes: () => void };
 const BoothPhotos = createContext<PhotoResult | null>(null);
 
 function demandEntries(images: readonly FieldDemandImage[], label: string): FieldImageGalleryEntry[] {
@@ -33,14 +33,17 @@ function photoEntries(photos: readonly FieldPhoto[], label: string): ImageViewer
   return photos.map(({ id, url }, index) => ({ id, url, label: label + ' ' + (index + 1) }));
 }
 
-export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId }, rows, revision, children }:
-  Props & { revision?: string | number; children: ReactNode }) {
+export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId }, rows, revision, showGallery = true, children }:
+  Props & { revision?: string | number; showGallery?: boolean; children: ReactNode }) {
   const idsKey = JSON.stringify([...new Set(rows.map(row => row.taskId))].sort());
   const ids = useMemo(() => JSON.parse(idsKey) as string[], [idsKey]);
   const albums = fieldMediaCache({ client, teamId, eventId, userId }).albums;
   const key = JSON.stringify([idsKey, revision]);
   const dedicatedKey = key + '/dedicated';
   const notesKey = key + '/notes';
+  const [notesRequested, setNotesRequested] = useState(false);
+  const requestNotes = useCallback(() => setNotesRequested(true), []);
+  const showNotePhotos = showGallery || notesRequested;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ albums: typeof albums; key: string; attempt: number;
     dedicated?: FieldPhoto[] | null; notes?: FieldPhoto[] | null }>();
@@ -61,7 +64,7 @@ export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId
         albums, key, attempt, [kind]: photos,
       }));
     };
-    void read('dedicated', dedicatedKey, async signal => {
+    if (showGallery) void read('dedicated', dedicatedKey, async signal => {
       const photos: FieldPhoto[] = [];
       for (let index = 0; index < ids.length; index += 6) {
         signal.throwIfAborted();
@@ -71,9 +74,9 @@ export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId
       }
       return photos;
     });
-    void read('notes', notesKey, signal => loadBoothPurchaseNotePhotos(client, { teamId, eventId, userId }, ids, signal));
+    if (showNotePhotos) void read('notes', notesKey, signal => loadBoothPurchaseNotePhotos(client, { teamId, eventId, userId }, ids, signal));
     return () => { active = false; };
-  }, [albums, key, dedicatedKey, notesKey, ids, client, teamId, eventId, userId, attempt]);
+  }, [albums, key, dedicatedKey, notesKey, ids, client, teamId, eventId, userId, attempt, showGallery, showNotePhotos]);
   const current = result?.albums === albums && result.key === key && result.attempt === attempt ? result : undefined;
   const dedicated = current?.dedicated === null ? null : current?.dedicated ?? albums.peek(dedicatedKey);
   const notes = current?.notes === null ? null : current?.notes ?? albums.peek(notesKey);
@@ -81,13 +84,15 @@ export function FieldBoothDetailMedia({ scope: { client, teamId, eventId, userId
   const booth = rows[0] ? fieldBoothTodoKey(rows[0]) : null;
   return <BoothPhotos.Provider key={JSON.stringify([teamId, eventId, userId, booth])} value={{ photos: { dedicated: dedicated ?? [], notes: notes ?? [] },
     error: unavailable.length ? '暂时无法读取' + unavailable.join('、') + '。' : undefined,
-    loading: dedicated === undefined || notes === undefined, retry }}>
+    loading: (showGallery && dedicated === undefined) || (showNotePhotos && notes === undefined), retry, requestNotes }}>
     {children}
   </BoothPhotos.Provider>;
 }
 
 export function FieldRecordedPurchasePhotos() {
   const media = useContext(BoothPhotos);
+  const requestNotes = media?.requestNotes;
+  useEffect(() => { requestNotes?.(); }, [requestNotes]);
   return <FieldImageGallery images={media?.photos?.notes ?? []} label="购买备注图" className="booth-purchase-photos"
     empty={null} onRetry={media?.retry} />;
 }
@@ -102,14 +107,30 @@ export function FieldProductName({ product, scope }: { product: FieldBoothProduc
   </span>;
 }
 
-export function FieldBoothProducts({ rows, scope, onEdit }: Props & { onEdit?: (key?: string) => void }) {
+export function FieldBoothProducts({ rows, scope, onEdit, editableKeys }: Props & {
+  onEdit?: (key?: string, field?: 'quantity' | 'price') => void; editableKeys?: ReadonlySet<string>;
+}) {
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   return <section className="booth-detail-products" aria-label="商品明细" data-editable={Boolean(onEdit) || undefined}
     onClick={onEdit ? () => onEdit() : undefined}>
     {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => { event.stopPropagation(); onEdit(); }}>编辑商品明细</button>}
     <table><thead><tr><th scope="col">商品名</th><th scope="col">参考单价</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">需要数</th></tr></thead>
-      <tbody>{products.map(product => <tr key={product.key} onClick={onEdit ? event => { event.stopPropagation(); onEdit(product.key); } : undefined}><td><FieldProductName product={product} scope={scope} /></td>
-        <td>{fieldMoney(product.unitPriceMinor)}</td><td className="booth-product-times" aria-hidden="true">×</td><td className="booth-product-quantity">{product.quantity}</td></tr>)}</tbody>
+      <tbody>{products.map(product => {
+        const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
+        return <tr key={product.key} onClick={event => {
+          event.stopPropagation();
+          if (editable) onEdit?.(product.key, 'quantity');
+        }}>
+          <td><FieldProductName product={product} scope={scope} /></td>
+          <td className="booth-product-price" onClick={editable ? event => {
+            event.stopPropagation(); onEdit?.(product.key, 'price');
+          } : undefined}>{editable ? <button type="button" className="booth-product-value"
+            aria-label={'编辑' + product.name + '的实际单价'}>{fieldMoney(product.unitPriceMinor)}</button> : fieldMoney(product.unitPriceMinor)}</td>
+          <td className="booth-product-times" aria-hidden="true">×</td>
+          <td className="booth-product-quantity">{editable ? <button type="button" className="booth-product-value"
+            aria-label={'编辑' + product.name + '的实购数量'}>{product.quantity}</button> : product.quantity}</td>
+        </tr>;
+      })}</tbody>
     </table>
     {!products.length && <p className="field-shared-empty">此摊位暂无商品需求。</p>}
   </section>;
@@ -157,11 +178,11 @@ export function FieldBoothNotes({ rows, scope }: Props) {
     </div>
     <div id={groupId + '-panel'} role={groups.length > 1 ? 'tabpanel' : undefined}
       aria-labelledby={groups.length > 1 ? groupId + '-' + groups.indexOf(selected) : undefined}>
-    {signed.images.length > 0 && <div className="booth-detail-note-images" aria-label="备注图片" dir="rtl">{signed.images.map((entry,index) =>
-      <button type="button" className="booth-detail-note-thumb" data-no-swipe dir="ltr" key={entry.id}
+    {signed.images.length > 0 && <div className="booth-detail-note-images" data-field-sheet-pull aria-label="备注图片" dir="rtl">{signed.images.map((entry,index) =>
+      <button type="button" className="booth-detail-note-thumb" dir="ltr" key={entry.id}
         data-first={index === 0 || undefined} aria-label={'查看' + entry.label}
         onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
-        {entry.url ? <img src={entry.url} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={14} />}
+        {entry.url ? <img src={entry.url} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={14} />}
       </button>)}</div>}
     {selected.text && <p className="booth-detail-note-text" ref={body}>{selected.text}</p>}
     {selected.text && (overflows || expanded) && <button type="button" className="booth-detail-note-toggle" aria-expanded={expanded}
@@ -183,10 +204,10 @@ export function FieldBoothImages({ rows, scope }: Props) {
   const referenceId = entries[0]?.id;
   const style = size && size.id === referenceId ? { '--booth-image-ratio': size.ratio } as CSSProperties : undefined;
   return entries.length || media?.error || media?.loading ? <section className="booth-detail-images" aria-label="图片">
-    {entries.length > 0 && <div className="booth-detail-image-strip" style={style} role="group" aria-label="品书图、摊位图和实拍图" data-no-swipe>
+    {entries.length > 0 && <div className="booth-detail-image-strip" data-multiple={entries.length > 1 || undefined} style={style} role="group" aria-label="品书图、摊位图和实拍图" data-field-sheet-pull>
       {entries.map((entry, index) => <button type="button" key={entry.id} aria-label={'查看' + entry.label}
         onClick={event => setOpening({ id: entry.id, trigger: event.currentTarget })}>
-        {entry.url ? <img src={entry.url} alt={entry.alt || entry.label} loading={index ? 'lazy' : 'eager'}
+        {entry.url ? <img src={entry.url} alt={entry.alt || entry.label} draggable={false} loading={index ? 'lazy' : 'eager'}
           referrerPolicy="no-referrer" onLoad={index === 0 ? event => {
             const { naturalWidth, naturalHeight } = event.currentTarget;
             if (naturalWidth && naturalHeight) setSize({ id: entry.id, ratio: naturalWidth / naturalHeight });

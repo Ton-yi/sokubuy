@@ -1,5 +1,16 @@
 export type FieldViewportBounds = { height: number; top: number };
 
+/** Scroll only the obscured part of an input plus a little space for its caret. */
+export function fieldEditorScrollDelta(input: Pick<DOMRect, 'top' | 'bottom'>, top: number, bottom: number): number {
+  if (bottom <= top || input.bottom <= input.top) return 0;
+  const padding = Math.min(8, Math.max(0, (bottom - top - (input.bottom - input.top)) / 2));
+  if (input.top < top + padding) {
+    if (input.bottom >= bottom && input.top <= top) return 0;
+    return Math.floor(input.top - top - padding);
+  }
+  return Math.max(0, Math.ceil(input.bottom + padding - bottom));
+}
+
 export type FieldViewportMetrics = {
   layoutHeight: number;
   height: number;

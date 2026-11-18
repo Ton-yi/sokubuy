@@ -38,7 +38,7 @@ export function FieldGalleryThumbnail({ url, label, onClick }: {
   url: string; label: string; onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
   return <button type="button" className="field-gallery-thumbnail" aria-label={`查看${label}`} data-no-swipe onClick={onClick}>
-    <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+    <img src={url} alt="" draggable={false} loading="lazy" referrerPolicy="no-referrer" />
   </button>;
 }
 

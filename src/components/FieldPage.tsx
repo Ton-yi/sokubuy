@@ -14,6 +14,7 @@ import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
+import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useSwipe } from './useSwipe.ts';
 import './field-page.css';
@@ -59,6 +60,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
+  useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   useFieldSheetDrag(panel, close, dragBody, dismissDisabled, mapPreview && !expanded ? () => setExpanded(true) : undefined);
   useEffect(() => {
     const previous = restoreTo ?? document.activeElement;

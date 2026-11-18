@@ -17,8 +17,9 @@ function moveSection(order: readonly FieldDetailSection[], id: FieldDetailSectio
 
 type Drag = { pointerId: number; id: FieldDetailSection; index: number };
 
-export function DetailOrderSetting({ value, onChange }: {
-  value: readonly FieldDetailSection[]; onChange: (order: FieldDetailSection[]) => void;
+export function DetailOrderSetting({ value, hidden, onChange, onVisibilityChange }: {
+  value: readonly FieldDetailSection[]; hidden: readonly FieldDetailSection[];
+  onChange: (order: FieldDetailSection[]) => void; onVisibilityChange: (id: FieldDetailSection, visible: boolean) => void;
 }) {
   const list = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<Drag>();
@@ -62,6 +63,10 @@ export function DetailOrderSetting({ value, onChange }: {
         <GripVertical size={16} aria-hidden="true" />
         {FIELD_DETAIL_SECTION_LABELS[id]}
       </button>
+      <label className="field-detail-order-visibility">
+        <input type="checkbox" role="switch" aria-label={'显示' + FIELD_DETAIL_SECTION_LABELS[id]} checked={!hidden.includes(id)}
+          onChange={event => onVisibilityChange(id, event.currentTarget.checked)} />
+      </label>
       <button type="button" className="field-icon-button" aria-label={`${FIELD_DETAIL_SECTION_LABELS[id]}上移`}
         disabled={index === 0} onClick={() => onChange(moveSection(value, id, index - 1))}><ArrowUp size={16} /></button>
       <button type="button" className="field-icon-button" aria-label={`${FIELD_DETAIL_SECTION_LABELS[id]}下移`}

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, Link2, MapPin, Send, Settings, TriangleAlert, X } from 'lucide-react';
+import { useFieldChatImageOutbox, type ChatImageOutbox } from './useFieldChatImageOutbox.ts';
+import type { ChatImageJob } from '../lib/field-chat-image-outbox.ts';
+import { cloudConfig } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
@@ -12,8 +15,8 @@ import {
 import type { FieldGesture } from '../lib/field-preferences.ts';
 import { fieldMarkLabel, type FieldMarkTarget } from '../lib/field-marks.ts';
 import {
-  checkFieldChatImage, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageTypes, isFieldChatFileDrag,
-  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms, prepareFieldChatDroppedImages,
+  checkFieldChatImageInput, createFieldChatVenueRoom, downloadFieldChatImage, FieldChatError, fieldChatImageInputTypes, isFieldChatFileDrag,
+  loadFieldChat, loadFieldChatMainGrants, loadFieldChatRoomHalls, loadFieldChatRoomMembers, loadFieldChatRooms,
   readFieldChatDroppedImages, sendFieldChatMessage, setFieldChatMainGrant,
   type FieldChatHall, type FieldChatMainGrant, type FieldChatMember, type FieldChatMessage, type FieldChatReferenceKind,
   type FieldChatRoom, type FieldChatScope, type FieldChatSend,
@@ -34,9 +37,10 @@ type MarkHall = { id: string; name: string; mapId: string; eventDay: string | nu
 type ChatComposer = { text: string; picks: readonly FieldChatBoothPick[] };
 type ChatQuery = { kind: 'mention' | 'booth'; start: number; end: number; text: string };
 export type FieldChatMessageTarget = { roomId: string; id: string; sequence: string };
-type PendingChatSend = { input: FieldChatSend; source: 'composer' }
-  | { input: FieldChatSend; source: 'drop'; prepared?: true };
+type PendingChatSend = { input: FieldChatSend; source: 'composer' | 'drop' };
+export type FieldChatImageFailure = { count: number; roomId: string; operationId: string; eventDay?: string | null };
 export type FieldChatProps = FieldChatScope & {
+  onImageFailureChange?: (failure: FieldChatImageFailure | null) => void;
   client: SupabaseClient;
   eventDay: string | null | undefined;
   roomControlsTarget: HTMLElement | null;
@@ -113,13 +117,25 @@ function ChatDialog({ open, title, blocked = false, onClose, children }: {
 }
 
 export default function FieldChat(props: FieldChatProps) {
+  const imageOutbox = useFieldChatImageOutbox(props.client, props, cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local');
+  const failures = imageOutbox.entries.filter(job => job.state === 'failed');
+  const count = failures.length;
+  const latest = failures.at(-1);
+  const failureRoom = latest?.input.roomId;
+  const failedOperation = latest?.id;
+  const failedDay = latest?.eventDay;
+  const notifyFailure = useRef(props.onImageFailureChange);
+  notifyFailure.current = props.onImageFailureChange;
+  useEffect(() => {
+    notifyFailure.current?.(failureRoom && failedOperation ? { count, roomId: failureRoom, operationId: failedOperation, eventDay: failedDay } : null);
+  }, [count, failureRoom, failedOperation, failedDay]);
   if (props.eventDay === undefined) {
     return <section className="field-chat" hidden={props.active === false} aria-label="活动聊天"><p>正在读取活动日期…</p></section>;
   }
-  return <RoomSelection key={`${props.teamId}:${props.eventId}:${props.userId}:${props.eventDay}`} {...props} eventDay={props.eventDay} />;
+  return <RoomSelection key={`${props.teamId}:${props.eventId}:${props.userId}:${props.eventDay}`} {...props} imageOutbox={imageOutbox} eventDay={props.eventDay} />;
 }
 
-type ChatDayProps = FieldChatProps & { eventDay: string | null };
+type ChatDayProps = FieldChatProps & { eventDay: string | null; imageOutbox: ChatImageOutbox };
 
 function RoomSelection(props: ChatDayProps) {
   const { client, teamId, eventId, userId, eventDay, requestedRoomId, onRequestedRoomConsumed, requestedMessage, active = true } = props;
@@ -423,8 +439,9 @@ function ChatRoom({
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, preferredBoothMapId, onBoothOpen, onMarkOpen,
   markHalls = [],
   resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages, requestedMessage, onRequestedMessageConsumed,
-  unavailableMessageRoom,
+  unavailableMessageRoom, imageOutbox,
 }: FieldChatProps & {
+  imageOutbox: ChatImageOutbox;
   roomId: string; boothRoomDay?: string | null; unavailableMessageRoom: boolean; onSendingChange: (sending: boolean) => void;
 }) {
   const scope = useMemo(() => ({ teamId, eventId, userId, roomId }), [teamId, eventId, userId, roomId]);
@@ -468,8 +485,10 @@ function ChatRoom({
   const chatPanel = useRef<HTMLElement>(null);
   const imageDragActive = useRef(false);
   const dragLeaveTimer = useRef<number | undefined>(undefined);
-  const droppedImagePending = pending?.source === 'drop';
-  const hasAttachments = kind === 'rescue' || Boolean(task || mark) || files.length > 0 || Boolean(error) || droppedImagePending;
+  const [stagingImages, setStagingImages] = useState(false);
+  const [restoredId, setRestoredId] = useState<string>();
+  const roomJobs = useMemo(() => imageOutbox.entries.filter(job => job.input.roomId === roomId), [imageOutbox.entries, roomId]);
+  const hasAttachments = kind === 'rescue' || Boolean(task || mark) || files.length > 0 || Boolean(error) || Boolean(restoredId);
   const refresh = useRef<(mentionCheck?: boolean) => void>(() => {});
   const session = useRef<AbortController>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -489,7 +508,7 @@ function ChatRoom({
   const optionsLoading = useRef(false);
   const chooseBoothFromKeyboard = useRef<() => boolean>(() => false);
   const canCompose = status !== 'denied';
-  const editorDisabled = pending !== undefined || !canCompose;
+  const editorDisabled = pending !== undefined || stagingImages || !canCompose;
   useFieldListPull(transcript, active ? 'chat' : undefined, () => {
     const editor = input.current;
     if (!archive && !editorDisabled && editor && !editor.closest('[inert]') && editor !== document.activeElement) {
@@ -755,6 +774,38 @@ function ChatRoom({
     finishSend(pending.source);
   }, [finishSend, messages, pending, sending, userId]);
 
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const message = (event as CustomEvent<FieldChatMessage>).detail;
+      if (message.roomId === roomId) {
+        merge([message]);
+        refresh.current();
+      }
+    };
+    imageOutbox.receipts.addEventListener('sent', receive);
+    return () => imageOutbox.receipts.removeEventListener('sent', receive);
+  }, [imageOutbox.receipts, roomId]);
+
+  useEffect(() => {
+    if (!roomJobs.length) return;
+    const awaiting = new Set(roomJobs.map(job => job.id));
+    const visible = messages.filter(message => awaiting.has(message.id));
+    if (visible.length) imageOutbox.acknowledge(roomId, visible);
+  }, [roomJobs, messages, roomId, imageOutbox.acknowledge]);
+
+  function restoreImageDraft(job: ChatImageJob) {
+    if (editorDisabled || body.trim() || files.length || task || mark || !job.editable) return;
+    setRestoredId(job.id);
+    setComposer(job.draft?.composer ?? emptyComposer);
+    setSelected(job.draft?.selected ?? []);
+    setKind(job.draft?.kind ?? 'message');
+    setTask(job.draft?.task ?? null);
+    setMark(job.draft?.mark);
+    setFiles([...(job.input.files ?? [])]);
+    setError('');
+    input.current?.focus();
+  }
+
   function refreshMentionOptions() {
     if (optionsLoading.current || Date.now() - optionsCheckedAt.current < 30_000) return;
     optionsLoading.current = true;
@@ -877,7 +928,7 @@ function ChatRoom({
     const next = [...files, ...Array.from(event.target.files ?? [])];
     event.target.value = '';
     if (next.length > 3) { setError('每条消息最多发送 3 张图片。'); return; }
-    try { next.forEach(checkFieldChatImage); }
+    try { next.forEach(checkFieldChatImageInput); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法读取所选图片。'); return; }
     setError('');
     setFiles(next);
@@ -987,6 +1038,33 @@ function ChatRoom({
   }
 
   async function executeSend(attempt: PendingChatSend) {
+    if (attempt.input.files?.length || (restoredId && attempt.source === 'composer')) {
+      const fromComposer = attempt.source === 'composer';
+      const current = session.current;
+      requestSending.current = true;
+      if (fromComposer) setStagingImages(true);
+      try {
+        await imageOutbox.enqueue(attempt.input, fromComposer ? { composer, selected, kind, task, mark } : undefined,
+          fromComposer ? restoredId : undefined, eventDay);
+        if (!current?.signal.aborted) {
+          if (fromComposer) { setRestoredId(undefined); setQuery(undefined); }
+          finishSend(attempt.source);
+          setArchive(undefined);
+          setHighlightedMessage(undefined);
+          if (!touchingTranscript.current) followEnd.current = true;
+        }
+      } catch (cause) {
+        if (!current?.signal.aborted) {
+          // If local storage is unavailable, a dropped file stays retryable in this room.
+          if (!fromComposer) setPending(attempt);
+          setError(cause instanceof Error ? cause.message : '本机未能保存图片草稿，请重试。');
+        }
+      } finally {
+        requestSending.current = false;
+        if (!current?.signal.aborted && fromComposer) setStagingImages(false);
+      }
+      return;
+    }
     requestSending.current = true;
     setSending(true);
     setPending(attempt);
@@ -994,14 +1072,7 @@ function ChatRoom({
     setError('');
     const current = session.current;
     try {
-      let { input } = attempt;
-      if (attempt.source === 'drop' && !attempt.prepared && input.files) {
-        const preparedFiles = await prepareFieldChatDroppedImages(input.files, current?.signal);
-        current?.signal.throwIfAborted();
-        input = { ...input, files: preparedFiles };
-        // A retry must send the same encoded bytes and upload paths as the first attempt.
-        setPending({ source: 'drop', input, prepared: true });
-      }
+      const { input } = attempt;
       const message = await sendFieldChatMessage(client, input, current?.signal);
       if (current?.signal.aborted) return;
       // A realtime receipt may have already merged this message. Sending is an
@@ -1138,16 +1209,24 @@ function ChatRoom({
           </FieldMessageBubble>
         </article>;
       })}
+      {roomJobs.filter(job => job.id !== restoredId && !messages.some(message => message.id === job.id)).map(job => (
+        <article key={job.id} className="field-chat-image-queued" aria-label="待发送图片消息">
+          <div><ImagePlus size={16} aria-hidden="true" /><span>{job.draft?.composer.text || job.input.body || job.input.files?.map(file => file.name).join('、')}</span></div>
+          <small role="status">{job.state === 'failed' ? job.error : job.owner ? '正在发送图片…' : '等待发送图片…'}</small>
+          {job.state === 'failed' && <div className="field-chat-image-recovery">
+            <button type="button" onClick={() => void imageOutbox.change(job.id, 'retry').catch(cause => setError(cause.message))}>重试发送</button>
+            {job.editable && <button type="button" disabled={editorDisabled || !!(body.trim() || task || mark || files.length)} onClick={() => restoreImageDraft(job)}>恢复到输入框</button>}
+            <button type="button" onClick={() => void imageOutbox.change(job.id, 'discard').catch(cause => setError(cause.message))}>移除草稿</button>
+          </div>}
+        </article>))}
       </div>
     </div>
     {canCompose && <form className="field-chat-compose" onSubmit={submit}>
       {hasAttachments && <div className="field-chat-attachments" aria-label="消息附件与提示">
-      {droppedImagePending && <div className="field-chat-compose-chip"><ImagePlus size={16} /><span role="status">{sending ? '正在发送图片…' : '图片等待重试'}</span>
-        {!sending && <button type="button" className="field-icon-button" aria-label="关闭图片重试" onClick={() => {
-          setPending(undefined);
-          setError('');
-        }}><X size={16} /></button>}
-      </div>}
+      {restoredId && <button type="button" className="field-chat-compose-chip"
+        onClick={() => { finishSend('composer'); setRestoredId(undefined); }}>返回原草稿<X size={14} /></button>}
+      {pending?.source === 'drop' && <button type="button" className="field-chat-compose-chip" onClick={() => { setPending(undefined); setError(''); }}>
+        放弃本次拖入的图片<X size={14} /></button>}
       {error && <button type="button" className="field-chat-compose-error" title={error} onClick={() => setErrorOpen(true)}><TriangleAlert size={16} /><span role="alert">{error}</span></button>}
       {mark && <div className="field-chat-compose-chip"><MapPin size={16} aria-hidden="true" /><span>{fieldMarkLabel(mark)}</span>
         <button type="button" className="field-icon-button" aria-label="移除标记" disabled={editorDisabled} onClick={() => setMark(undefined)}><X size={16} /></button>
@@ -1181,7 +1260,7 @@ function ChatRoom({
         {!boothChoices.length && <p>没有匹配的摊位。仍可输入编号或其他文字。</p>}
       </div>}
       <textarea ref={input} value={body} onChange={editBody} rows={1} maxLength={3000} aria-label="消息内容" placeholder="输入消息"
-        disabled={editorDisabled} enterKeyHint="send" onKeyDown={composeKey}
+        disabled={pending !== undefined || !canCompose} readOnly={stagingImages} enterKeyHint="send" onKeyDown={composeKey}
         aria-autocomplete="list" aria-controls={query?.kind === 'booth' ? boothListId : undefined}
         aria-activedescendant={query?.kind === 'booth' && boothChoices[boothIndex] ? `${boothListId}-${boothIndex}` : undefined}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => {
@@ -1190,11 +1269,11 @@ function ChatRoom({
         }} />
       <div className="field-chat-compose-actions">
         <button type="button" className="field-icon-button" disabled={editorDisabled} aria-label="提及成员或展厅" onClick={addAt}><AtSign size={19} /></button>
-        <input hidden ref={fileInput} type="file" accept={fieldChatImageTypes} multiple onChange={chooseFiles} />
+        <input hidden ref={fileInput} type="file" accept={fieldChatImageInputTypes} multiple onChange={chooseFiles} />
         <button type="button" className="field-icon-button" disabled={editorDisabled || files.length >= 3} aria-label="添加图片" onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-        <button type="submit" className="field-chat-send" disabled={!canSend || sending} aria-busy={sending || undefined}
-          aria-label={sending ? '发送中' : droppedImagePending ? '重试发送图片' : pending ? '重试发送' : '发送'}
-          title={droppedImagePending ? '重试发送图片' : pending && !sending ? '重试发送' : '发送'}>
+        <button type="submit" className="field-chat-send" onPointerDown={event => { if (document.activeElement === input.current) event.preventDefault(); }} disabled={!canSend || sending || stagingImages} aria-busy={sending || undefined}
+          aria-label={sending ? '发送中' : pending ? '重试发送' : '发送'}
+          title={pending && !sending ? '重试发送' : '发送'}>
           <Send size={20} aria-hidden="true" />
         </button>
       </div>

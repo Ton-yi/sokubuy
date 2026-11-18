@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FieldChatError, fieldChatImageTypes, isFieldChatFileDrag, prepareFieldChatDroppedImages, readFieldChatDroppedImages } from '../src/lib/field-chat.ts';
+import { FieldChatError, checkFieldChatImageInput, fieldChatImageInputTypes, fieldChatImageTypes, isFieldChatFileDrag, prepareFieldChatDroppedImages, readFieldChatDroppedImages } from '../src/lib/field-chat.ts';
 
 type Transfer = Pick<DataTransfer, 'types' | 'items' | 'files'>;
 
@@ -70,4 +70,12 @@ test('empty, unsupported, and oversized animated files produce distinct errors',
     new File([webpAnimation, oversized], 'Animation.webp', { type: 'image/webp' }),
     new File([pngAnimation, oversized], 'Animation.png', { type: 'image/png' }),
   ]) await assert.rejects(prepareFieldChatDroppedImages([image]), rejected(/超过 8 MiB/));
+});
+
+
+test('picking a large still or HEIF file leaves the output size and format checks to image preparation', () => {
+  assert.ok(fieldChatImageInputTypes.includes('image/heif'));
+  checkFieldChatImageInput(new File([new Uint8Array(9 * 1024 * 1024)], 'Photo.jpg', { type: 'image/jpeg' }));
+  checkFieldChatImageInput(new File(['camera'], 'Photo.heif', { type: 'image/heif' }));
+  assert.throws(() => checkFieldChatImageInput(new File([], 'Empty.png')), /文件为空/);
 });

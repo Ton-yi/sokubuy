@@ -201,9 +201,8 @@
 .map-ws-zoom { gap: 2px; padding: 3px; }
 .map-ws-zoom .map-ws-icon, .map-ws-help .map-ws-icon { width: 35px; min-height: 35px; }
 .map-ws-fit { min-width: 49px; padding: 0 5px; border-radius: 7px; background: transparent; font-size: 11px; font-variant-numeric: tabular-nums; }
+.map-ws-zoom > .map-ws-zoom-popover { right: 0; bottom: calc(100% + 7px); }
 .map-ws-zoom-popover {
-  right: 0;
-  bottom: calc(100% + 7px);
   display: grid;
   gap: 10px;
   padding: 12px;

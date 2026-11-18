@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockFieldEdgeNavigation, fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
+import { blockFieldEdgeNavigation, fieldEditorScrollDelta, fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
 
 const normal = { layoutHeight: 812, height: 812, offsetTop: 0, scale: 1, editing: false };
+
+test('the drawer reveals the clipped input edge and keeps visible editors stationary on focus switches', () => {
+  const viewportTop = 96, keyboardTop = 400;
+  assert.equal(fieldEditorScrollDelta({ top: 190, bottom: 234 }, viewportTop, keyboardTop), 0);
+  assert.equal(fieldEditorScrollDelta({ top: 220, bottom: 264 }, viewportTop, keyboardTop), 0);
+  assert.equal(fieldEditorScrollDelta({ top: 381, bottom: 425 }, viewportTop, keyboardTop), 33);
+  assert.equal(fieldEditorScrollDelta({ top: 348, bottom: 392 }, viewportTop, keyboardTop), 0);
+  assert.equal(fieldEditorScrollDelta({ top: 67, bottom: 111 }, viewportTop, keyboardTop), -37);
+  assert.equal(fieldEditorScrollDelta({ top: 60, bottom: 480 }, viewportTop, keyboardTop), 0);
+});
 
 test('ordinary viewport scroll and edge overscroll never translate the fixed field shell', () => {
   for (const offsetTop of [-90, 0, 84, 600]) {

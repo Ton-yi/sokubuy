@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
@@ -9,7 +9,7 @@ import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldMoney } from '../lib/field-money.ts';
 import type { PurchaseIntent } from './FieldPurchaseEditor.tsx';
-import FieldBoothPurchaseProducts from './FieldBoothPurchaseProducts.tsx';
+import FieldBoothPurchaseProducts, { type PurchaseProductField } from './FieldBoothPurchaseProducts.tsx';
 import { FieldRecordedPurchasePhotos } from './FieldBoothDetailSections.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import './field-booth-purchase-editor.css';
@@ -18,7 +18,7 @@ export { boothRecordingRows };
 
 type Outcome = BoothPurchaseDraft['outcome'];
 type InputView = 'note' | 'amount' | 'products';
-export type BoothPurchaseEditorHandle = { openProducts: (key?: string) => void };
+export type BoothPurchaseEditorHandle = { openProducts: (key?: string, field?: PurchaseProductField) => void };
 type Props = {
   ref?: Ref<BoothPurchaseEditorHandle>;
   scope?: FieldTaskLocationScope;
@@ -26,6 +26,7 @@ type Props = {
   states: ReadonlyMap<string, FieldTaskState>;
   storageKey: string;
   statusTarget?: HTMLElement | null;
+  hideSummary?: boolean;
   canEdit: boolean;
   busy?: boolean;
   intent?: PurchaseIntent;
@@ -50,7 +51,7 @@ function DraftPhotos({ images, remove }: { images: BoothPurchaseDraft['images'];
   return <div className="booth-purchase-photos" aria-label="购买备注附图">
     {entries.map(item => <div key={item.id} className="booth-purchase-photo">
       <button type="button" aria-label={'查看' + item.label} className="booth-purchase-preview"
-        onClick={event => setOpening({ id: item.id, trigger: event.currentTarget })}><img src={item.url} alt={item.alt ?? ''} /></button>
+        onClick={event => setOpening({ id: item.id, trigger: event.currentTarget })}><img src={item.url} draggable={false} alt={item.alt ?? ''} /></button>
       {remove && <button type="button" aria-label={'移除' + item.label} className="booth-purchase-remove" onClick={() => remove(item.id)}><X size={13} /></button>}
     </div>)}
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger} onClose={() => setOpening(undefined)} />}
@@ -61,7 +62,7 @@ export default function FieldBoothPurchaseEditor(props: Props) {
   return <PurchaseEntry key={props.storageKey} {...props} />;
 }
 
-function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, canEdit, busy = false, intent, restoredDraft, restoredOperationId, onSave }: Props) {
+function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, onSave }: Props) {
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
@@ -76,6 +77,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
   const changed = !!draft && (Object.keys(versions).length !== Object.keys(input.versions).length ||
     Object.entries(versions).some(([taskId, version]) => input.versions[taskId] !== version));
   const [view, setView] = useState<InputView>();
+  const summaryId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const note = useRef<HTMLTextAreaElement>(null);
   const amount = useRef<HTMLInputElement>(null);
@@ -129,7 +131,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
 
   function setFields(fields: Partial<BoothPurchaseInput>) { update({ ...(current.current?.input ?? input), ...fields }); }
 
-  function startEditing(next: InputView, productKey?: string) {
+  function startEditing(next: InputView, productKey?: string, field: PurchaseProductField = 'quantity') {
     if (waiting || view || (!canEdit && next !== 'note')) return;
     const value = current.current?.input ?? input;
     const outcome = next === 'note' ? 'unavailable' : next === 'amount' ? 'partial' : undefined;
@@ -147,11 +149,14 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
     } else {
       const row = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-product-key]') ?? [])
         .find(row => row.dataset.productKey === productKey);
-      (row?.querySelector<HTMLInputElement>('[data-field-quantity]') ?? dialog.current)?.focus();
+      const target = row?.querySelector<HTMLInputElement>('[data-product-field="' + field + '"]');
+      // Keep focus in the original click handler so a touch opens the numeric keyboard.
+      (target ?? dialog.current)?.focus({ preventScroll: true });
+      target?.select();
     }
   }
 
-  useImperativeHandle(ref, () => ({ openProducts: key => startEditing('products', key) }));
+  useImperativeHandle(ref, () => ({ openProducts: (key, field) => startEditing('products', key, field) }));
 
   function openWithKeyboard(event: KeyboardEvent, next: InputView) {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -194,11 +199,13 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
 
   function beginSwipe(target: EventTarget, x: number, y: number) {
     swipe.current = undefined;
-    if (!(target instanceof Element) || !dialog.current?.contains(target) ||
-      target.closest('button, input, img, a, [contenteditable]')) return;
-    // Scrolling through an existing note or product list belongs to that field.
-    for (let node: Element | null = target; node && node !== dialog.current; node = node.parentElement) {
-      if (node.scrollTop > 1) return;
+    if (!(target instanceof Element) || !dialog.current?.contains(target)) return;
+    if (!target.closest('.booth-purchase-photos')) {
+      if (target.closest('button, input, img, a, [contenteditable]')) return;
+      // Scrolling through an existing note or product list belongs to that field.
+      for (let node: Element | null = target; node && node !== dialog.current; node = node.parentElement) {
+        if (node.scrollTop > 1) return;
+      }
     }
     swipe.current = { x, y, target };
   }
@@ -214,7 +221,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
     if (!start) return;
     if (start.target instanceof HTMLTextAreaElement && start.target.selectionStart !== start.target.selectionEnd) return;
     const dy = y - start.y;
-    if (dy >= 72 && dy > Math.abs(x - start.x) * 1.6) closeEditor();
+    if (dy >= 72 && dy > Math.abs(x - start.x) * 1.6) { closeEditor(); return true; }
   }
 
   async function confirm() {
@@ -256,7 +263,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
   }
 
   const expected = summarizeFieldBoothTodos(rows).totalMinor;
-  const expectedLabel = rows.length < group.rows.length ? '剩余预计' : '预计使用';
+  const expectedLabel = (rows.length < group.rows.length ? '剩余预计' : '预计使用') + ' ' + fieldMoney(expected);
   const statusButton = <button type="button" className="booth-purchase-status" data-outcome={input.outcome} disabled={locked}
     aria-label={'购买状态 ' + labels[input.outcome] + '，点击切换至' + labels[nextOutcome[input.outcome]]}
     onMouseDown={event => event.preventDefault()} onClick={() => setFields({ outcome: nextOutcome[input.outcome] })}>{symbols[input.outcome]}</button>;
@@ -277,18 +284,24 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
     return x < box.left || x >= box.right || y < box.top || y >= box.bottom;
   };
 
-  return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-purchase-input-unsaved={draft ? true : undefined} data-no-swipe>
-    {!view && (statusTarget ? createPortal(statusButton, statusTarget) : statusButton)}
-    <div className="booth-purchase-summary">
-      <label><span>购买备注</span><textarea data-field-purchase-note rows={1} aria-label="购买备注" placeholder="少货无货理由输入"
+  return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-summary-hidden={hideSummary || undefined}
+    data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
+    {!view && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
+    {!hideSummary && <div className="booth-purchase-summary">
+      <div className="booth-purchase-headings">
+        <label htmlFor={summaryId + '-note'}>购买备注</label>
+        <label htmlFor={summaryId + '-amount'}>实际使用</label>
+        <span title={expectedLabel}>{expectedLabel}</span>
+      </div>
+      <textarea id={summaryId + '-note'} data-field-purchase-note data-field-sheet-pull rows={1} aria-label="购买备注" placeholder="少货无货理由输入"
         value={input.note} readOnly disabled={waiting} aria-haspopup="dialog"
-        onKeyDown={event => openWithKeyboard(event, 'note')} onClick={() => startEditing('note')} /></label>
-      <label><span>实际使用</span><span className="booth-purchase-money"><span>¥</span><input data-field-price aria-label="实际使用金额"
+        onKeyDown={event => openWithKeyboard(event, 'note')} onClick={() => startEditing('note')} />
+      <label className="booth-purchase-money"><span>¥</span><input id={summaryId + '-amount'} data-field-price data-field-sheet-pull aria-label="实际使用金额"
         inputMode="numeric" placeholder="输入金额" value={amountValue} readOnly disabled={locked} aria-haspopup="dialog"
-        onKeyDown={event => openWithKeyboard(event, 'amount')} onClick={() => startEditing('amount')} /></span></label>
-      <div className="booth-purchase-summary-confirm"><span>{expectedLabel} {fieldMoney(expected)}</span>{confirmButton}</div>
-    </div>
-    {!view && <>{photos}{feedback}</>}
+        onKeyDown={event => openWithKeyboard(event, 'amount')} onClick={() => startEditing('amount')} /></label>
+      {confirmButton}
+    </div>}
+    {!hideSummary && !view && <>{photos}{feedback}</>}
     {view && <dialog ref={dialog} className="booth-purchase-dialog" data-view={view}
       tabIndex={-1} aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
       onPointerDown={event => {
@@ -311,7 +324,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
         else swipe.current = undefined;
       }}
       onTouchEnd={event => {
-        if (!event.touches.length && event.changedTouches.length === 1) endSwipe(event.changedTouches[0].clientX, event.changedTouches[0].clientY);
+        if (!event.touches.length && event.changedTouches.length === 1 &&
+          endSwipe(event.changedTouches[0].clientX, event.changedTouches[0].clientY)) event.preventDefault();
       }}
       onCancel={event => { event.preventDefault(); closeEditor(); }}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); closeEditor(); } }}>
@@ -324,7 +338,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, ca
       </header>
       {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label="购买备注内容" maxLength={2000}
         placeholder={canEdit ? '输入购买备注' : '暂无购买备注'} value={input.note} readOnly={!canEdit} disabled={waiting} onChange={event => setFields({ note: event.target.value })} />}
-      <div className="booth-purchase-extras">{view === 'note' ? <><FieldRecordedPurchasePhotos />{photos}</> : productInputs}{feedback}</div>
+      <div className="booth-purchase-extras" data-field-editor-scroll>{view === 'note' ? <><FieldRecordedPurchasePhotos />{photos}</> : productInputs}{feedback}</div>
       <div className="booth-purchase-dock">
         {view === 'note' && canEdit && <div className="booth-purchase-tools">
           <button type="button" disabled={locked} aria-label="从图库添加备注图片" onClick={() => gallery.current?.click()}><ImageIcon size={19} /></button>

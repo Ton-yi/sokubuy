@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { prepareUploadImage } from './upload-image.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 type PhotoScope = { teamId: string; eventId: string; taskId: string; userId: string };
@@ -8,13 +9,15 @@ const folder = (scope: PhotoScope) => [scope.teamId, scope.eventId, scope.taskId
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 
 export async function saveFieldPhoto(client: SupabaseClient, scope: PhotoScope, file: File, id: string, signal?: AbortSignal) {
-  if (!imageTypes.has(file.type) || file.size < 1 || file.size > 10 * 1024 * 1024) {
+  if (file.type && !imageTypes.has(file.type)) {
     throw new Error('请选择 10 MB 以内的 JPEG、PNG、WebP 或 HEIC 照片。');
   }
+  const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
+  if (!imageTypes.has(prepared.type)) throw new Error('请选择 JPEG、PNG、WebP 或 HEIC 照片。');
   const bearer = await mapRequestBearer(client, scope.userId, signal);
   const path = folder(scope) + '/' + scope.userId + '-' + id;
   const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
-  const { error } = await storage.upload(path, file, { contentType: file.type, upsert: false });
+  const { error } = await storage.upload(path, prepared, { contentType: prepared.type, upsert: false });
   await mapRequestBearer(client, scope.userId, signal);
   if (error && error.statusCode !== '409' && error.status !== 409) throw new Error('照片上传未确认。请重试这张照片。');
 }

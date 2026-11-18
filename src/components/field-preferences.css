@@ -6,7 +6,7 @@
 .field-preference-nav { padding: 0; margin: 0; list-style: none; }
 .field-preference-nav li { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; }
 .field-detail-order { display: grid; padding: 0; margin: 0; list-style: none; }
-.field-detail-order > li { display: grid; grid-template-columns: minmax(0,1fr) 44px 44px; align-items: center; border-bottom: 1px solid var(--field-line); }
+.field-detail-order > li { display: grid; grid-template-columns: minmax(0,1fr) 44px 44px 44px; align-items: center; border-bottom: 1px solid var(--field-line); }
 .field-detail-order > li:last-child { border-bottom: 0; }
 .field-detail-order > li[data-dragged] { background: #edf3e8; border-radius: 8px; }
 .field-detail-order-grip { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 0 8px; color: inherit; background: none; touch-action: none; user-select: none; cursor: grab; text-align: start; }
@@ -64,3 +64,11 @@
 .field-map-preference-opacity { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
 .field-map-preference-opacity > span:last-of-type { font-variant-numeric: tabular-nums; }
 .field-map-preference-opacity > input[type="range"] { grid-column: 1 / -1; width: 100%; min-height: 38px; margin: 0; padding: 0; accent-color: #315c44; }
+
+.field-detail-order-visibility { min-height:44px; display:grid; place-items:center; }
+.field-detail-order-visibility input[type="checkbox"] { appearance:none; display:block; position:relative; width:34px; min-height:20px; height:20px; margin:0; padding:0; border:1px solid #8b9a90; border-radius:12px; background:#e4e9e2; cursor:pointer; }
+.field-detail-order-visibility input::before { content:''; position:absolute; left:2px; top:2px; width:14px; height:14px; border-radius:50%; background:#607468; }
+.field-detail-order-visibility input:checked { background:#285141; border-color:#285141; }
+.field-detail-order-visibility input:checked::before { left:16px; background:white; }
+.field-detail-order-visibility input:focus-visible { outline:2px solid #285141; outline-offset:3px; }
+@media (forced-colors:active) { .field-detail-order-visibility input[type="checkbox"] { appearance:auto; } }

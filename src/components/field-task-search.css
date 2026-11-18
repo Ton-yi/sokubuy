@@ -6,7 +6,6 @@
 }
 .field-task-section > .live-field-task-search { margin-bottom:12px; }
 .live-field-task-search > .field-task-search-box { flex:1 1 150px; }
-.live-field-task-search-filters > .live-field-route-entry { margin-inline-start:auto; }
 .field-task-search-box { position:relative; min-width:0; }
 .field-task-search-form { display:flex; align-items:stretch; gap:7px; min-width:0; margin:0; }
 .field-task-search-form .field-search { flex:1 1 0; min-width:0; }

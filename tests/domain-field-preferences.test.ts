@@ -11,6 +11,16 @@ test('booth detail order preserves valid saved sections and restores missing sec
   assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(value))).detailOrder, value.detailOrder);
 });
 
+test('detail section visibility survives sorting, older profiles, and future or repeated keys', () => {
+  const original = parseFieldPreferences({ detailOrder: ['images', 'purchase'] }, 1);
+  assert.deepEqual(original.hiddenDetailSections, []);
+  const stored = parseFieldPreferences({ ...original, hiddenDetailSections: ['goods', 'future', 'goods', false, 'purchase'] });
+  assert.deepEqual(stored.hiddenDetailSections, ['goods', 'purchase']);
+  assert.deepEqual(stored.detailOrder, original.detailOrder);
+  assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(stored))).hiddenDetailSections, ['goods', 'purchase']);
+  assert.deepEqual(parseFieldPreferences({ hiddenDetailSections: original.detailOrder }).hiddenDetailSections, original.detailOrder);
+});
+
 test('the map tab uses a hold for deferral so double tap can switch maps', () => {
   const map = parseFieldPreferences({ deferral: { trigger: { tab: 'map', gesture: 'double' } } });
   const tasks = parseFieldPreferences({ deferral: { trigger: { tab: 'tasks', gesture: 'double' } } });

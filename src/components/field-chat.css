@@ -80,3 +80,10 @@
 .field-chat-dialog > header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .field-chat-dialog > header h2 { margin:0; font-size:17px; }
 .field-chat-dialog .field-chat-room-actions { margin-bottom:12px; }
+
+.field-chat-image-queued { align-self: end; margin: 4px 0 6px auto; max-width: min(88%, 30rem); padding: 8px 12px; border: 1px solid #cdd8d1; border-radius: 12px; color: #284738; background: #f5f7f3; }
+.field-chat-image-queued > div:first-child { display: flex; align-items: center; gap: 6px; }
+.field-chat-image-queued > div:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-chat-image-queued small { display: block; margin-top: 3px; font-size: 12px; }
+.field-chat-image-recovery { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; }
+.field-chat-image-recovery button { border: 0; padding: 4px 0; color: inherit; background: transparent; font-size: 13px; text-decoration: underline; }

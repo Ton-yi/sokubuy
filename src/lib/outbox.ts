@@ -1,4 +1,6 @@
 import Dexie, { type Table } from 'dexie';
+import type { CommentImageJob } from './field-comment-image-outbox.ts';
+import type { ChatImageJob } from './field-chat-image-outbox.ts';
 
 /** Transport-neutral future sync envelope. Never store credentials in this database. */
 export interface PendingOperation {
@@ -23,6 +25,8 @@ interface DeviceSequence { scope: string; next: number }
 export class OutboxRepository extends Dexie {
   operations!: Table<PendingOperation, string>;
   sequences!: Table<DeviceSequence, string>;
+  chatImages!: Table<ChatImageJob, string>;
+  commentImages!: Table<CommentImageJob, string>;
 
   constructor() {
     super('stallrun-outbox-v1');
@@ -30,6 +34,8 @@ export class OutboxRepository extends Dexie {
       operations: 'opId, [teamId+userId+eventId+status], &[teamId+userId+deviceId+clientSeq]',
       sequences: 'scope',
     });
+    this.version(2).stores({ chatImages: 'id, scope' });
+    this.version(3).stores({ commentImages: 'id, scope' });
   }
 
   async enqueue(input: Omit<PendingOperation, 'clientSeq' | 'status' | 'createdAt'>): Promise<PendingOperation> {

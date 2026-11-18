@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import { fieldBoothProductGroups } from './field-booth-todos.ts';
 import { FieldWriteRejectedError, type FieldTaskState } from './field-operations.ts';
+import { prepareUploadImage } from './upload-image.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { FieldPhoto } from './field-photos.ts';
 
@@ -149,10 +150,11 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   const paths: string[] = [];
   for (const { id, file } of draft.images) {
     validateBoothPurchasePhoto(file);
+    const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
     const path = [scope.teamId, scope.eventId, anchor.taskId, scope.userId + '-' + id].join('/');
     const bearer = await mapRequestBearer(client, scope.userId, signal);
     const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
-    const { error } = await storage.upload(path, file, { contentType: file.type, upsert: false });
+    const { error } = await storage.upload(path, prepared, { contentType: prepared.type, upsert: false });
     await mapRequestBearer(client, scope.userId, signal);
     if (error?.status === 403 || error?.statusCode === '403') {
       throw new FieldWriteRejectedError('当前账号无权添加这张摊位备注图片。');

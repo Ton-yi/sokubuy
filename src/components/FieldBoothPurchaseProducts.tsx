@@ -4,12 +4,14 @@ import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FieldProductName } from './FieldBoothDetailSections.tsx';
 
+export type PurchaseProductField = 'price' | 'quantity';
+
 export default function FieldBoothPurchaseProducts({ products, scope, input, disabled, onChange }: {
   products: readonly FieldBoothProductGroup[];
   scope?: FieldTaskLocationScope;
   input: BoothPurchaseInput;
   disabled: boolean;
-  onChange: (productKey: string, field: 'price' | 'quantity', value: string) => void;
+  onChange: (productKey: string, field: PurchaseProductField, value: string) => void;
 }) {
   return <section className="booth-detail-products booth-purchase-products" aria-label="实购商品明细">
     <table>
@@ -19,11 +21,11 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
         const reference = product.unitPriceMinor;
         return <tr key={product.key} data-product-key={product.key}>
           <td>{scope ? <FieldProductName product={product} scope={scope} /> : product.name}</td>
-          <td><input inputMode="numeric" type="text" aria-label={product.name + '实际单价'} value={unitPrice}
+          <td><input data-product-field="price" inputMode="numeric" type="text" aria-label={product.name + '实际单价'} value={unitPrice}
             title={'参考单价 ' + fieldMoney(reference)} data-reference={unitPrice === String(reference) || undefined}
             autoComplete="off" placeholder="待补价" disabled={disabled} onFocus={event => event.target.select()}
             onChange={event => onChange(product.key, 'price', event.target.value)} /></td>
-          <td><input data-field-quantity inputMode="numeric" type="text" aria-label={product.name + '实购数量'}
+          <td><input data-product-field="quantity" inputMode="numeric" type="text" aria-label={product.name + '实购数量'}
             value={productQuantityInput(input, product)} autoComplete="off" placeholder="0" disabled={disabled}
             onFocus={event => event.target.select()} onChange={event => onChange(product.key, 'quantity', event.target.value)} />
             <small>／{product.quantity}{product.unitLabel}</small></td>

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldDemandImage } from './cloud-demand.ts';
 import { fieldMediaCache } from './field-media-cache.ts';
+import { prepareUploadImage } from './upload-image.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type LocationTask = { taskId: string; version: string };
@@ -46,9 +47,10 @@ export function demandImagePath(scope: FieldTaskLocationScope, taskId: string, f
 }
 
 export async function uploadDemandImage(scope: FieldTaskLocationScope, path: string, file: File, signal: AbortSignal) {
+  const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: true }, signal);
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
   const { error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer)
-    .upload(path, file, { contentType: file.type, upsert: false });
+    .upload(path, prepared, { contentType: prepared.type, upsert: false });
   await mapRequestBearer(scope.client, scope.userId, signal);
   if (error && error.statusCode !== '409' && error.status !== 409) {
     throw new Error('图片上传未确认。可重试同一次操作。');

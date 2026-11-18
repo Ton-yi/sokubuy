@@ -68,6 +68,7 @@ export type FieldPreferencesValue = {
   shake: boolean;
   purchaseSyncSeconds: typeof FIELD_PURCHASE_SYNC_SECONDS[number];
   detailOrder: FieldDetailSection[];
+  hiddenDetailSections: FieldDetailSection[];
   normal: FieldTaskPreferences;
   deferred: FieldTaskPreferences;
   map: FieldMapPreferences;
@@ -110,6 +111,7 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     shake: false,
     purchaseSyncSeconds: 30,
     detailOrder: [...defaultDetailOrder],
+    hiddenDetailSections: [],
     normal: defaultTaskPreferences(),
     deferred: defaultTaskPreferences(),
     map: defaultFieldMapPreferences(),
@@ -223,6 +225,8 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
   return {
     nav,
     detailOrder: [...new Set([...detailOrder, ...defaultDetailOrder])],
+    hiddenDetailSections: Array.isArray(entry.hiddenDetailSections)
+      ? [...new Set(entry.hiddenDetailSections.filter((id): id is FieldDetailSection => allowed(id, defaultDetailOrder)))] : [],
     rotate: boolean(entry.rotate, defaults.rotate),
     shake: boolean(entry.shake, defaults.shake),
     purchaseSyncSeconds: choice(entry.purchaseSyncSeconds, FIELD_PURCHASE_SYNC_SECONDS, defaults.purchaseSyncSeconds),

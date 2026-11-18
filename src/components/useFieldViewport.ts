@@ -1,15 +1,57 @@
-import { useLayoutEffect, useState } from 'react';
-import { fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument, type FieldViewportBounds } from '../lib/field-viewport.ts';
+import { useLayoutEffect, useState, type RefObject } from 'react';
+import { fieldEditorScrollDelta, fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument, type FieldViewportBounds } from '../lib/field-viewport.ts';
 
 export type FieldViewportState = FieldViewportBounds & { keyboardVisible: boolean };
 
-function editingField() {
-  const active = document.activeElement;
+function editingField(active: Element | null = document.activeElement): active is HTMLElement {
   if (!(active instanceof HTMLElement)) return false;
   if (active.isContentEditable) return true;
   if (active instanceof HTMLTextAreaElement) return !active.readOnly && !active.disabled;
   return active instanceof HTMLInputElement && !active.readOnly && !active.disabled &&
     !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(active.type);
+}
+
+export function useFieldSheetEditorVisibility(panel: RefObject<HTMLElement | null>, enabled: boolean) {
+  useLayoutEffect(() => {
+    const sheet = panel.current;
+    if (!enabled || !sheet) return;
+    const viewport = window.visualViewport;
+    let frame: number | undefined;
+    function reveal() {
+      frame = undefined;
+      const input = document.activeElement;
+      if (!sheet || !editingField(input) || !sheet.contains(input)) return;
+      // A purchase dialog has its own scrollable product rows and fixed amount field.
+      // Scrolling the drawer behind it would change the return position after closing.
+      const scroller = input.closest('dialog') ? input.closest<HTMLElement>('[data-field-editor-scroll]') : sheet;
+      if (!scroller) return;
+      const bounds = scroller.getBoundingClientRect();
+      const viewportTop = viewport?.offsetTop ?? 0;
+      let top = Math.max(bounds.top, viewportTop);
+      if (scroller === sheet && sheet.parentElement?.hasAttribute('data-map-preview')) {
+        top = Math.max(top, sheet.firstElementChild?.getBoundingClientRect().bottom ?? top);
+      }
+      const bottom = Math.min(bounds.bottom, viewportTop + (viewport?.height ?? window.innerHeight));
+      const delta = fieldEditorScrollDelta(input.getBoundingClientRect(), top, bottom);
+      if (delta) scroller.scrollBy({ top: delta, behavior: 'instant' });
+    }
+    function schedule() { frame ??= window.requestAnimationFrame(reveal); }
+    // The shell and the keyboard resize on different frames on mobile browsers.
+    const observer = new ResizeObserver(schedule);
+    observer.observe(sheet);
+    viewport?.addEventListener('resize', schedule);
+    viewport?.addEventListener('scroll', schedule);
+    window.addEventListener('resize', schedule);
+    sheet.addEventListener('focusin', schedule);
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      sheet.removeEventListener('focusin', schedule);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [panel, enabled]);
 }
 
 export function useFieldViewport(active: boolean): FieldViewportState | undefined {

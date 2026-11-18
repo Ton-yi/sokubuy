@@ -365,7 +365,9 @@ export default function FieldPreferences({ value, onChange }: {
       <TaskSettings key={list} value={value[list]} deferralEnabled={deferral.enabled} onChange={task => update({ [list]: task })} />
     </PreferenceGroup>
     <PreferenceGroup label="任务详情区块顺序">
-      <DetailOrderSetting value={value.detailOrder} onChange={detailOrder => update({ detailOrder })} />
+      <DetailOrderSetting value={value.detailOrder} hidden={value.hiddenDetailSections} onChange={detailOrder => update({ detailOrder })}
+        onVisibilityChange={(id, visible) => update({ hiddenDetailSections: visible
+          ? value.hiddenDetailSections.filter(section => section !== id) : [...value.hiddenDetailSections, id] })} />
     </PreferenceGroup>
     <PreferenceGroup label="地图面板">
       <MapSettings value={value.map} onChange={map => update({ map })} />

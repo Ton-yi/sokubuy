@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
-import { ArrowLeft, Check, ChevronDown, History, Pencil, Route, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, History, Pencil, Plus, Route, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import { fieldEventDayLabel, groupFieldEventMaps } from '../lib/field-event-menu.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
@@ -15,6 +15,7 @@ type Props = {
   routes?: readonly FieldSavedRoute[];
   currentRouteId?: string;
   onRouteSelect?: (route: FieldSavedRoute) => void;
+  onRouteAdd?: () => void;
   onRouteEdit?: (route: FieldSavedRoute) => void;
   maps: readonly EventMapRow[];
   selectedMapId?: string;
@@ -31,7 +32,7 @@ type Props = {
 
 export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMapChange, onDayWithoutMap, maps, selectedMapId,
   selectedDay, eventDays, selectableDays, eventName, venueName, hallName, dayHoursLabel, disabled, children,
-  routes, currentRouteId, onRouteSelect, onRouteEdit }: Props) {
+  routes, currentRouteId, onRouteSelect, onRouteEdit, onRouteAdd }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const closeMenu = useRef(onOpenChange);
@@ -115,7 +116,11 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
           }}><History size={16} />查看操作记录</button>
           {children}
           {days.length > 0 && <div className="field-event-menu__choices" aria-label={choicesLabel}>
-            <h3>{choicesLabel}</h3>
+            <div className="field-event-menu__choices-heading">
+              <h3>{choicesLabel}</h3>
+              {onRouteAdd && <button type="button" className="field-event-menu__route-add" disabled={disabled}
+                onClick={() => { close(); onRouteAdd(); }}><Plus size={15} aria-hidden="true" />添加路线</button>}
+            </div>
             {days.map(({ date, halls }) => <section className="field-event-menu__day" key={date ?? 'undated'}
               aria-label={fieldEventDayLabel(date, eventDays)}>
               <h4>{fieldEventDayLabel(date, eventDays)}</h4>

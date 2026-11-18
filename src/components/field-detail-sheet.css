@@ -28,11 +28,11 @@
 .field-detail-header-close { grid-area: 1 / 1 / 3 / 2; align-self: center; }
 .field-detail-header-close img, .field-detail-more img { display: block; }
 .field-booth-detail-header .field-detail-subtitle {
-  grid-area: 1 / 2 / 2 / 4;
+  grid-area: 1 / 2 / 2 / 3;
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: #718276; font-size: 11px; line-height: 1.5;
 }
-.field-detail-header-status { grid-area: 2 / 3 / 3 / 4; display: flex; align-items: center; }
+.field-detail-header-status { grid-area: 1 / 3 / 3 / 4; align-self: center; display: flex; align-items: center; }
 .field-sheet[data-booth-detail] .field-sheet-grip .field-booth-detail-header h2 {
   grid-area: 2 / 2 / 3 / 3;
   min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
