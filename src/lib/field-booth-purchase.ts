@@ -9,7 +9,15 @@ import type { FieldPhoto } from './field-photos.ts';
 
 export type BoothPurchaseOutcome = 'purchased' | 'partial' | 'unavailable';
 export type BoothPaidSource = 'manual' | 'products';
+export type BoothProductEdit = {
+  key: string;
+  actualUnitPriceMinor?: number | null;
+  quantity?: number;
+  priceRevision?: string;
+  quantityRevision?: string;
+};
 export type BoothPurchaseDraft = {
+  productEditRevisions?: Record<string, Pick<BoothProductEdit, 'priceRevision' | 'quantityRevision'>>;
   outcome: BoothPurchaseOutcome;
   amountMinor: number | null;
   note: string;
@@ -24,10 +32,11 @@ export type BoothPurchaseSummary = {
   note: string;
   amountSource?: BoothPaidSource | null;
   boothExpenseMinor?: number | null;
-  products: { key: string; quantity: number; amountMinor?: number | null;
+  products: { key: string; quantity: number; requestedQuantity?: number; amountMinor?: number | null;
     actualUnitPriceMinor?: number | null; referenceUnitPriceMinor?: number | null }[];
   pendingAllocation: boolean;
   memberPendingAllocation?: boolean;
+  memberProductKey?: string;
   unallocatedAmountMinor?: number | null;
   unpricedProductCount?: number;
 };
@@ -74,6 +83,20 @@ async function request(client: SupabaseClient, scope: Scope, name: string, args:
   await mapRequestBearer(client, scope.userId, signal);
   rpcError(error, '暂时无法确认摊位记录，请重试。');
   return data;
+}
+
+export async function saveBoothProductEdit(client: SupabaseClient, scope: Scope, edit: {
+  operationId: string; anchorTaskId: string; versions: Record<string, string>; key: string;
+  field: 'price' | 'quantity'; value: number | null; expectedRevision: string | null;
+}, signal: AbortSignal): Promise<BoothProductEdit> {
+  const data = await request(client, scope, 'save_field_booth_product_edit', {
+    p_operation_id: edit.operationId, p_anchor_task_id: edit.anchorTaskId, p_versions: edit.versions,
+    p_key: edit.key, p_field: edit.field, p_value: edit.value, p_expected_revision: edit.expectedRevision,
+  }, signal);
+  if (data?.key !== edit.key || data[edit.field === 'price' ? 'priceRevision' : 'quantityRevision'] !== edit.operationId) {
+    throw new Error('未取得这项商品修改的保存回执，请重试。');
+  }
+  return data as BoothProductEdit;
 }
 
 /** Allocate whole yen to product totals. Individual customer quantities are determined during reconciliation. */
@@ -168,6 +191,7 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
     p_anchor_task_id: anchor.taskId,
     p_record: {
       outcome: draft.outcome,
+      ...(draft.productEditRevisions ? { productEditRevisions: draft.productEditRevisions } : {}),
       amountMinor: priced ? priced.amountMinor : draft.amountMinor ?? knownTotal,
       ...(priced ? { amountSource: draft.amountSource } : {}),
       note: draft.note,

@@ -1,9 +1,12 @@
+import { boothProductSaving } from './useBoothProductEdits.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, type FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
-import { loadBoothPurchaseNotePhotos } from '../lib/field-booth-purchase.ts';
+import { boothProductSummary } from '../lib/field-booth-purchase-draft.ts';
+import type { FieldTaskState } from '../lib/field-operations.ts';
+import { boothRecordingRows, loadBoothPurchaseNotePhotos, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
 import { buildFieldImageGallery, useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { fieldMediaCache } from '../lib/field-media-cache.ts';
 import { loadFieldPhotos, type FieldPhoto } from '../lib/field-photos.ts';
@@ -108,17 +111,36 @@ export function FieldProductName({ product, scope }: { product: FieldBoothProduc
   </span>;
 }
 
-export function FieldBoothProducts({ rows, scope, onEdit, editableKeys }: Props & {
+export function FieldProductEditStatus({ status, onRetry }: { status?: string; onRetry?: () => void }) {
+  if (!status) return null;
+  const sending = status === boothProductSaving;
+  return <p className={sending ? 'booth-product-saving' : 'field-notice'} role="status" onClick={event => event.stopPropagation()}>
+    {status}{!sending && onRetry && <button type="button" onClick={onRetry}>重试同步</button>}
+  </p>;
+}
+
+export function FieldBoothProducts({ rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync }: Props & {
+  states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
+  syncStatus?: string; retrySync?: () => void;
   onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
 }) {
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
+  const summary = useMemo(() => states && boothProductSummary(rows, boothRecordingRows(rows, states), states, edits ?? new Map()), [rows, states, edits]);
+  const anyPrice = products.some(p => summary && summary.get(p.key)?.price !== p.unitPriceMinor);
+  const anyQuantity = products.some(p => summary && summary.get(p.key)?.quantity !== p.quantity);
   return <section className="booth-detail-products" aria-label="商品明细" data-editable={Boolean(onEdit) || undefined}
     onClick={onEdit ? event => onEdit(undefined, undefined, event.currentTarget.querySelector<HTMLButtonElement>('.booth-product-keyboard-edit') ?? undefined) : undefined}>
     {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => {
       event.stopPropagation(); onEdit(undefined, undefined, event.currentTarget);
     }}>编辑商品明细</button>}
-    <table><thead><tr><th scope="col">商品名</th><th scope="col">参考单价</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">需要数</th></tr></thead>
+    <table><thead><tr><th scope="col">商品名</th><th scope="col">{anyPrice ? '单价' : '参考单价'}</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">{anyQuantity ? '数量' : '需要数'}</th></tr></thead>
       <tbody>{products.map(product => {
+        const value = summary?.get(product.key);
+        const price = value ? value.price : product.unitPriceMinor;
+        const quantity = value?.quantity ?? product.quantity;
+        const priceLabel = fieldMoney(price);
+        const previousPrice = price !== product.unitPriceMinor ? <small className="booth-product-original">原 {fieldMoney(product.unitPriceMinor)}</small> : null;
+        const requested = quantity !== product.quantity ? <small className="booth-product-original">需 {product.quantity}</small> : null;
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
         return <tr key={product.key} data-summary-product-key={product.key} onClick={event => {
           event.stopPropagation();
@@ -128,13 +150,16 @@ export function FieldBoothProducts({ rows, scope, onEdit, editableKeys }: Props 
           <td className="booth-product-price" onClick={editable ? event => {
             event.stopPropagation(); onEdit?.(product.key, 'price', event.currentTarget.querySelector('button') ?? undefined);
           } : undefined}>{editable ? <button type="button" className="booth-product-value"
-            aria-label={'编辑' + product.name + '的实际单价'}>{fieldMoney(product.unitPriceMinor)}</button> : fieldMoney(product.unitPriceMinor)}</td>
+            aria-label={'编辑' + product.name + '的实际单价'} aria-description={previousPrice
+              ? '现场单价 ' + priceLabel + '，参考单价 ' + fieldMoney(product.unitPriceMinor) : priceLabel}>{priceLabel}</button> : priceLabel}{previousPrice}</td>
           <td className="booth-product-times" aria-hidden="true">×</td>
           <td className="booth-product-quantity">{editable ? <button type="button" className="booth-product-value"
-            aria-label={'编辑' + product.name + '的实购数量'}>{product.quantity}</button> : product.quantity}</td>
+            aria-label={'编辑' + product.name + '的实购数量'} aria-description={requested
+              ? '实购 ' + quantity + '，需要 ' + product.quantity : String(quantity)}>{quantity}</button> : quantity}{requested}</td>
         </tr>;
       })}</tbody>
     </table>
+    <FieldProductEditStatus status={syncStatus} onRetry={retrySync} />
     {!products.length && <p className="field-shared-empty">此摊位暂无商品需求。</p>}
   </section>;
 }

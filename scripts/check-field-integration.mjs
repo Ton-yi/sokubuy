@@ -490,7 +490,6 @@ try {
   const boothPrices = await read('database/field-booth-purchase-prices.sql');
   assert.equal(await read('supabase/migrations/20261118024000_stallrun_field_booth_purchase_prices.sql'), boothPrices);
   await db.exec(boothPrices);
-  await verify('verify-field-booth-purchase-prices.sql');
   // Existing clients and immutable versions still execute on the upgraded schema.
   await verify('verify-field-booth-purchase.sql');
   await verify('verify-field-formal-settlement.sql');
@@ -526,7 +525,20 @@ try {
   await db.exec(chatHallLabels);
   await verify('verify-field-chat-hall-labels.sql');
 
-  for (const table of ['private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
+  stage = 'shared pending booth product edits and atomic completion';
+  const productEdits = await read('database/field-product-edits.sql');
+  assert.equal(await read('supabase/migrations/20261118060000_stallrun_field_product_edits.sql'), productEdits);
+  await db.exec(productEdits);
+  await verify('verify-field-product-edits.sql');
+  await verify('verify-field-booth-completion.sql');
+
+  stage = 'original and observed whole-product quantities in receipts';
+  const receiptQuantities = await read('database/field-booth-receipt-quantities.sql');
+  assert.equal(await read('supabase/migrations/20261118060100_stallrun_field_booth_receipt_quantities.sql'), receiptQuantities);
+  await db.exec(receiptQuantities);
+  await verify('verify-field-booth-purchase-prices.sql');
+
+  for (const table of ['private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',

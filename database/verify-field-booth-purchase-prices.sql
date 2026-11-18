@@ -73,20 +73,21 @@ begin
   v_receipt:=public.record_field_booth_purchase(v_team,v_event,v_writer,v_op,v_task1,v_input);
   if public.record_field_booth_purchase(v_team,v_event,v_writer,v_op,v_task1,v_input)<>v_receipt then raise exception 'Price replay failed.'; end if;
   v_snapshot:=public.field_snapshot(v_team,v_event);
-  if v_snapshot->>'knownTotalMinor'<>'901' or not(v_snapshot->'tasks' @> jsonb_build_array(jsonb_build_object('taskId',v_task1,'boothPurchase',
-    '{"amountSource":"manual","amountMinor":901,"products":[{"referenceUnitPriceMinor":500,"actualUnitPriceMinor":480,"amountMinor":901}]}'::jsonb))) then
+  if v_snapshot->>'knownTotalMinor'<>'901' or not(v_snapshot->'tasks' @> jsonb_build_array(jsonb_build_object('taskId',v_task1,
+    'boothPurchase',jsonb_build_object('memberProductKey',v_req_key)))) or not(v_snapshot->'tasks' @> jsonb_build_array(jsonb_build_object('taskId',v_task1,'boothPurchase',
+    '{"amountSource":"manual","amountMinor":901,"products":[{"referenceUnitPriceMinor":500,"actualUnitPriceMinor":480,"requestedQuantity":3,"quantity":2,"amountMinor":901}]}'::jsonb))) then
     raise exception 'Payment or product unit price changed in snapshot: %',v_snapshot; end if;
   v_list:=public.list_field_booth_purchase_allocations(v_team,v_event,v_writer,v_day1,false);
   v_r:=v_list->0;
   if not(v_r @> '{"amountSource":"manual","amountMinor":901,"products":[{"actualUnitPriceMinor":480,"referenceUnitPriceMinor":500}]}'::jsonb) then
     raise exception 'Pending allocation lost prices.'; end if;
   v_review:=public.field_reconciliation_report(v_team,v_event,v_day1);
-  if not(v_review->'lines' @> '[{"boothPricing":{"pendingAllocation":true,"actualUnitPriceMinor":480,"receiptAmountMinor":901},"actualMinor":null}]'::jsonb) then
+  if not(v_review->'lines' @> '[{"boothPricing":{"pendingAllocation":true,"productRequestedQuantity":3,"productQuantity":2,"actualUnitPriceMinor":480,"receiptAmountMinor":901},"actualMinor":null}]'::jsonb) then
     raise exception 'Pending review attributed goods or lost original/current price: %',v_review; end if;
   perform pg_temp.price_actor(v_reader);
   perform public.allocate_field_booth_purchase(v_team,v_event,v_reader,v_alloc_op,(v_r->>'id')::uuid,v_r->>'revision',jsonb_build_object(v_task1,2,v_sibling,0));
   v_review:=public.field_reconciliation_report(v_team,v_event,v_day1);
-  if not(v_review->'lines' @> '[{"actualMinor":"901","quantity":2,"unitPriceMinor":null,"boothPricing":{"pendingAllocation":false,"referenceUnitPriceMinor":500,"actualUnitPriceMinor":480,"productQuantity":2,"productAmountMinor":901,"receiptAmountMinor":901}}]'::jsonb) then
+  if not(v_review->'lines' @> '[{"actualMinor":"901","quantity":2,"unitPriceMinor":null,"boothPricing":{"pendingAllocation":false,"productRequestedQuantity":3,"referenceUnitPriceMinor":500,"actualUnitPriceMinor":480,"productQuantity":2,"productAmountMinor":901,"receiptAmountMinor":901}}]'::jsonb) then
     raise exception 'Post-allocation ledger price or accounting amount wrong.'; end if;
   v_snapshot:=public.field_snapshot(v_team,v_event);
   v_input:=v_input||jsonb_build_object('products',jsonb_build_array(jsonb_build_object('key',v_req_key,'quantity',0,'actualUnitPriceMinor',0,'amountMinor',0)),
@@ -114,7 +115,7 @@ begin
   perform public.field_formal_settlement_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','freeze','day',v_day1,'expectedRevision',v_formal->>'revision'));
   v_formal:=public.field_formal_settlement_report(v_team,v_event,v_day1);
   if v_formal#>>'{version,actualMinor}' is distinct from '250' or not(v_formal#>'{version,lines}' @>
-    '[{"itemName":"摊位费用","actualMinor":"250","originalActualMinor":"200"},{"boothPricing":{"actualUnitPriceMinor":0,"referenceUnitPriceMinor":500}}]'::jsonb) then
+    '[{"itemName":"摊位费用","actualMinor":"250","originalActualMinor":"200"},{"boothPricing":{"actualUnitPriceMinor":0,"referenceUnitPriceMinor":500,"productRequestedQuantity":3,"productQuantity":0}}]'::jsonb) then
     raise exception 'Frozen expense or price history missing: %',v_formal; end if;
   v_result:=public.field_formal_settlement_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','propose','day',v_day1,
     'baseVersionId',v_formal#>>'{version,id}','taskId',v_expense->>'taskId','quantity',1,'unitPriceMinor',210,'cancelled',false,'reason','check independent fee'));
@@ -132,7 +133,7 @@ begin
   v_result:=public.record_field_booth_purchase(v_team,v_event,v_other_day,v_op,v_task2,v_input);
   if public.record_field_booth_purchase(v_team,v_event,v_other_day,v_op,v_task2,v_input)<>v_result then raise exception 'Old offline replay changed.'; end if;
   select l->'boothPricing' into strict v_price from jsonb_array_elements(public.field_reconciliation_report(v_team,v_event,v_day2)->'lines') l;
-  if v_price?'actualUnitPriceMinor' or not(v_price @> '{"receiptAmountMinor":455,"referenceUnitPriceMinor":500}'::jsonb) then
+  if v_price?'actualUnitPriceMinor' or not(v_price @> '{"receiptAmountMinor":455,"referenceUnitPriceMinor":500,"productRequestedQuantity":1,"productQuantity":1}'::jsonb) then
     raise exception 'Legacy receipt fabrication or amount loss: %',v_price; end if;
   v_input:=v_input||jsonb_build_object('amountSource','products','amountMinor',0,
     'products',jsonb_build_array(jsonb_build_object('key',v_req_key,'quantity',1,'actualUnitPriceMinor',0,'amountMinor',0)),
@@ -169,5 +170,5 @@ begin
     or public.field_snapshot(v_team,v_unscheduled)->>'knownTotalMinor'<>'0' then raise exception 'Replaced receipt retained superseded expense.'; end if;
   reset role;
 end $$;
-select 'Observed units, independent payment, unresolved and resolved allocations, expense-only receipts, scoped review and frozen corrections verified.' verification;
+select 'Receipt-level requested and actual quantities, observed units, independent payment, unresolved and resolved allocations, expense-only receipts, scoped review and frozen corrections verified.' verification;
 rollback;

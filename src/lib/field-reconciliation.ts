@@ -17,6 +17,7 @@ export type LedgerBoothPricing = {
   referenceUnitPriceMinor: number | null;
   actualUnitPriceMinor?: number | null;
   productQuantity: number;
+  productRequestedQuantity?: number;
   productAmountMinor: number | null;
   receiptAmountMinor: number | null;
   pendingAllocation: boolean;
@@ -235,14 +236,15 @@ export function exportReconciliation(report: ReconciliationReport, eventId: stri
   }
   if (report.lines.some(line => line.boothPricing || line.boothExpenseId)) {
     rows[0][header.indexOf('实际单价（JPY）')] = '记账单价（JPY）';
-    rows[0].push('摊位收据编号', '参考原单价（JPY）', '现场商品单价（JPY）', '整摊实付（JPY，按收据编号去重）', '实付来源', '商品归属');
+    rows[0].push('摊位收据编号', '参考原单价（JPY）', '现场商品单价（JPY）', '整摊实付（JPY，按收据编号去重）', '实付来源', '商品归属', '整摊商品原需数量', '整摊商品实购数量');
     for (let index = 1; index < rows.length; index++) {
       const line = report.lines[index - 1];
       const price = line?.boothPricing;
       rows[index].push(price?.receiptId ?? line?.boothExpenseId ?? null, price?.referenceUnitPriceMinor ?? null,
         price?.actualUnitPriceMinor ?? null, price?.receiptAmountMinor ?? line?.originalReceiptAmountMinor ?? null,
         line?.boothExpenseId || price?.amountSource === 'manual' ? '手填' : price?.amountSource === 'products' ? '商品合计' : null,
-        line?.boothExpenseId ? '独立摊位费用' : price?.pendingAllocation ? '待分配' : null);
+        line?.boothExpenseId ? '独立摊位费用' : price?.pendingAllocation ? '待分配' : null,
+        price?.productRequestedQuantity ?? null, price?.productQuantity ?? null);
     }
   }
   if (report.lines.some(line => line.boothName)) {

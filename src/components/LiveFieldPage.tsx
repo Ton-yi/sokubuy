@@ -53,8 +53,9 @@ import FieldBoothPurchaseEditor, { boothRecordingRows, type BoothPurchaseEditorH
 import { FieldBoothProducts, FieldBoothDetailMedia, FieldBoothNotes, FieldBoothImages } from './FieldBoothDetailSections.tsx';
 import FieldDetailSections from './FieldDetailSections.tsx';
 import type { FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
+import { useBoothProductEdits } from './useBoothProductEdits.ts';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
-import { readBoothPurchaseDraft } from '../lib/field-booth-purchase-draft.ts';
+import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
 import type { BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
@@ -465,6 +466,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }), [client, teamId, eventId, userId]);
   const { refresh } = reads;
+  const productEdits = useBoothProductEdits(client, {
+    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
+  }, !accessLost, refresh);
   const [syncedPurchases, setSyncedPurchases] = useState(() => new Map<string, { receiptId: string; version: string }>());
   const purchaseQueue = useFieldPurchaseQueue(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
@@ -1579,6 +1583,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
     return false;
   });
+  const detailProductEdits = detailGroup ? productEdits.forGroup(detailGroup, states) : undefined;
+  const detailProductStatus = detailGroup ? productEdits.status(detailGroup) : undefined;
   const detailEditableProductKeys = detailGroup && new Set(
     fieldBoothProductGroups(boothRecordingRows(detailGroup.rows, states)).map(product => product.key));
   const groupDraftKey = (group: FieldBoothTodo) => JSON.stringify([cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId, group.id]);
@@ -1601,10 +1607,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         throw new Error('请先在摊位详情核对已有购买记录。');
       }
       if (await readBoothPurchaseDraft(groupDraftKey(group)).catch(() => undefined)) throw new Error('这个摊位有购买草稿，请在详情中核对后保存。');
-      const products = fieldBoothProductGroups(boothRecordingRows(group.rows, states));
+      await productEdits.flush(group);
+      const working = boothRecordingRows(group.rows, states);
+      const products = fieldBoothProductGroups(working);
       const versions = Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? '']));
-      await storeBoothPurchase(group, { outcome, note: '', images: [], amountMinor: outcome === 'unavailable' ? 0 : null,
-        products: products.map(product => ({ key: product.key, quantity: outcome === 'purchased' ? product.quantity : 0 })) }, operationId(), versions);
+      const edits = productEdits.forGroup(group, states);
+      const initial = initialBoothPurchaseInput(working, products, states, versions);
+      // The route's next stop records the quantities actually observed at this booth.
+      // The separate no-stock command explicitly sets all purchased quantities to zero.
+      const input = withBoothProductEdits(edits.size ? initial : { ...initial, outcome }, products, edits);
+      const draft = boothPurchaseSubmission(outcome === 'unavailable'
+        ? { ...input, outcome, amountSource: 'products' } : input, products);
+      await storeBoothPurchase(group, draft, operationId(), versions);
       return true;
     } catch (cause) {
       setWriteError(cause instanceof Error ? cause.message : '暂时无法记录购买结果。');
@@ -1626,6 +1640,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setBatchBusy(true);
     setWriteError('');
     try {
+      if (completed) await productEdits.flush(group);
       await boothQueue.submitCompletion(group, states, completed, undefined, replacing);
     } catch (cause) {
       if (mounted.current) setWriteError(cause instanceof Error ? cause.message : '暂时无法更改摊位完成状态。');
@@ -2048,9 +2063,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               : actual.quantity : state?.boothPurchase?.pendingAllocation ? '待分配' : state?.provisional === 'partial' ? '暂记少货' : state?.provisional === 'unavailable' ? '暂记无货' : '尚未记录';
             const reference = suggestedPurchasePrice(row);
             const receipt = state?.boothPurchase;
-            const productKey = receipt && fieldBoothProductGroups([row])[0]?.key;
+            const productKey = receipt?.memberProductKey ?? (receipt && fieldBoothProductGroups([row])[0]?.key);
             const product = receipt?.products.find(item => item.key === productKey);
-            const changedPrice = product?.actualUnitPriceMinor !== undefined &&
+            const changedQuantity = product?.requestedQuantity !== undefined && product.requestedQuantity !== product.quantity;
+            const changedPrice = product?.actualUnitPriceMinor !== undefined && product.referenceUnitPriceMinor !== undefined &&
               product.actualUnitPriceMinor !== product.referenceUnitPriceMinor;
             return <div key={row.taskId} ref={focused && row.taskId === comparisonFocusGroup?.task.taskId ? comparisonFocusTarget : undefined}
               data-chat-focused={focused || undefined} tabIndex={focused ? -1 : undefined}><button type="button" className="field-difference-card"
@@ -2061,6 +2077,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 {row.referenceUnitPriceMinor != null && <span>参考单价 {fieldMoney(row.referenceUnitPriceMinor)}</span>}
                 {row.maxUnitPriceMinor !== null && <span>单价上限 {fieldMoney(row.maxUnitPriceMinor)}</span>}</dd></div>
               <div><dt>买到</dt><dd>{recorded}
+                {changedQuantity && <span>整摊原需 {product.requestedQuantity} → 实购 {product.quantity}</span>}
                 {changedPrice && <span>原参考单价 {fieldMoney(product?.referenceUnitPriceMinor)} → 现场单价 {fieldMoney(product?.actualUnitPriceMinor)}</span>}
                 {actual && <span>{!receipt && actual.quantity > 0 && '实际单价 ' + fieldMoney(actual.unitPriceMinor) + ' · '}{receipt ? '分配金额' : '金额'} {fieldMoney(actual.amountMinor)}</span>}</dd></div></dl>
               {actual && (actual.quantity !== row.quantityRequested || (actual.unitPriceMinor !== null && (
@@ -2258,7 +2275,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
         <FieldDetailSections order={sectionOrder} sections={{
-          goods: <FieldBoothProducts scope={purchaseScope} rows={detailGroup.rows} editableKeys={detailEditableProductKeys}
+          goods: <FieldBoothProducts scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
+            syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
+            retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
             onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
               ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined} />,
           purchase: <>
@@ -2266,6 +2285,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
             {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
             <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
+              edits={detailProductEdits} productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
+              onProductEdit={(key, field, value, revision, versions) => productEdits.save(detailGroup, versions, key, field, value, revision)}
+              flushProductEdits={() => productEdits.flush(detailGroup)}
               group={detailGroup} states={states} storageKey={groupDraftKey(detailGroup)} statusTarget={statusTarget}
               canEdit={detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected))}
               busy={busy || batchBusy} intent={detailSheet.intent} restoredDraft={detailAttempt?.draft} restoredOperationId={detailAttempt?.id}
@@ -2280,9 +2302,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   if (mounted.current) setBatchBusy(false);
                 }
                 if (mounted.current) {
-                  if (visibleSheet.current === sheet) closeEditor();
-                  if (routeOwnsSheet && routeVisit?.mode === 'live') advanceRecordedVisit(routeVisit);
-                  else closeSheet();
+                  if (visibleSheet.current === sheet) {
+                    closeEditor();
+                    if (routeOwnsSheet && routeVisit?.mode === 'live') advanceRecordedVisit(routeVisit);
+                    else closeSheet();
+                  }
                   setNotice({ body: '已记录摊位购买情况', signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });
                 }
                 return true;

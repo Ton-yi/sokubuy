@@ -1,13 +1,14 @@
 import Dexie, { type Table } from 'dexie';
 import { fieldInteger } from './field-money.ts';
-import type { FieldBoothProductGroup } from './field-booth-todos.ts';
+import { fieldBoothProductGroups, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
-import type { BoothPurchaseDraft } from './field-booth-purchase.ts';
+import type { BoothProductEdit, BoothPurchaseDraft } from './field-booth-purchase.ts';
 
 export type BoothPurchaseInput = {
   outcome: BoothPurchaseDraft['outcome'];
   restoredOperationId?: string;
+  productEditRevisions?: BoothPurchaseDraft['productEditRevisions'];
   amount: string;
   amountSource?: 'manual' | 'products';
   unitPrices?: Record<string, string>;
@@ -21,7 +22,7 @@ export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<
   const unitPrices = Object.fromEntries(draft.products.filter(product => product.actualUnitPriceMinor !== undefined)
     .map(product => [product.key, product.actualUnitPriceMinor == null ? '' : String(product.actualUnitPriceMinor)]));
   return { outcome: draft.outcome, amount: draft.amountMinor == null ? '' : String(draft.amountMinor), note: draft.note,
-    amountSource: draft.amountSource ?? (draft.amountMinor == null ? 'products' : 'manual'), unitPrices,
+    productEditRevisions: draft.productEditRevisions, amountSource: draft.amountSource ?? (draft.amountMinor == null ? 'products' : 'manual'), unitPrices,
     counts: Object.fromEntries(draft.products.map(product => [product.key, String(product.quantity)])),
     images: draft.images, versions, restoredOperationId };
 }
@@ -130,6 +131,12 @@ export function boothAmountInput(input: BoothPurchaseInput, products: readonly F
   return String(total);
 }
 
+function quantityOutcome(products: readonly FieldBoothProductGroup[], counts: Record<string,string>): BoothPurchaseInput['outcome'] {
+  const values = products.map(product => fieldInteger(counts[product.key], product.quantity));
+  if (values.every(quantity => quantity === 0)) return 'unavailable';
+  return values.every((quantity, index) => quantity === products[index].quantity) ? 'purchased' : 'partial';
+}
+
 export function editBoothProduct(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[], key: string,
   field: 'quantity' | 'price', value: string): BoothPurchaseInput {
   const next: BoothPurchaseInput = { ...input, amountSource: 'products' };
@@ -137,14 +144,81 @@ export function editBoothProduct(input: BoothPurchaseInput, products: readonly F
   else {
     const counts = Object.fromEntries(products.map(product => [product.key, productQuantityInput(input, product)]));
     counts[key] = value;
-    const values = products.map(product => fieldInteger(counts[product.key], product.quantity));
-    next.outcome = 'partial';
-    if (values.every(quantity => quantity === 0)) next.outcome = 'unavailable';
-    else if (values.every((quantity, index) => quantity === products[index].quantity)) next.outcome = 'purchased';
+    next.outcome = quantityOutcome(products, counts);
     next.counts = counts;
   }
   next.amount = boothAmountInput(next, products);
   return next;
+}
+
+/** Apply each shared revision once. A later local choice of outcome or manual
+ * amount must survive reopening, including when the same shared save is replayed. */
+export function withBoothProductEdits(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[],
+  edits: ReadonlyMap<string, BoothProductEdit>, baseline?: BoothPurchaseInput): BoothPurchaseInput {
+  if (!edits.size && (!baseline || !input.productEditRevisions)) return input;
+  const revisions = { ...input.productEditRevisions };
+  let counts: Record<string,string> | undefined;
+  let prices: Record<string,string> | undefined;
+  let received = false;
+  for (const product of products) {
+    const edit = edits.get(product.key);
+    const seen = { ...revisions[product.key] };
+    // A rejected optimistic revision (or edits consumed in a receipt) can disappear
+    // while this device's separate note/amount draft still includes the old field.
+    // Rebase that field on the current recorded purchase without losing the note.
+    if (seen.priceRevision !== edit?.priceRevision && (edit?.actualUnitPriceMinor !== undefined || baseline)) {
+      const price = edit?.actualUnitPriceMinor !== undefined
+        ? edit.actualUnitPriceMinor === null ? '' : String(edit.actualUnitPriceMinor) : productUnitPriceInput(baseline!, product);
+      if (price !== productUnitPriceInput(input, product)) {
+        prices ??= { ...input.unitPrices };
+        prices[product.key] = price;
+      }
+      seen.priceRevision = edit?.priceRevision;
+      received = true;
+    }
+    if (seen.quantityRevision !== edit?.quantityRevision && (edit?.quantity !== undefined || baseline)) {
+      const quantity = edit?.quantity !== undefined ? String(edit.quantity) : productQuantityInput(baseline!, product);
+      if (quantity !== productQuantityInput(input, product)) {
+        counts ??= Object.fromEntries(products.map(p => [p.key, productQuantityInput(input, p)]));
+        counts[product.key] = quantity;
+      }
+      seen.quantityRevision = edit?.quantityRevision;
+      received = true;
+    }
+    if (seen.priceRevision || seen.quantityRevision) revisions[product.key] = seen;
+    else delete revisions[product.key];
+  }
+  if (!received) return input;
+  const next = { ...input, productEditRevisions: Object.keys(revisions).length ? revisions : undefined };
+  if (prices || counts) {
+    if (prices) next.unitPrices = prices;
+    if (counts) { next.counts = counts; next.outcome = quantityOutcome(products, counts); }
+    if (!baseline || input === baseline || boothAmountSource(input) !== 'manual') {
+      next.amountSource = 'products';
+      next.amount = boothAmountInput(next, products);
+    }
+  }
+  return next;
+}
+
+export function boothProductSummary(rows: readonly CloudDemandTask[], workingRows: readonly CloudDemandTask[],
+  states: ReadonlyMap<string, FieldTaskState>, edits: ReadonlyMap<string, BoothProductEdit>) {
+  const result = new Map<string, { price: number | null; quantity: number }>();
+  const working = new Set(workingRows.map(row => row.taskId));
+  const olderRows = rows.filter(row => !working.has(row.taskId));
+  for (const part of [olderRows, workingRows]) {
+    if (!part.length) continue;
+    const products = fieldBoothProductGroups(part);
+    const saved = initialBoothPurchaseInput(part, products, states, {});
+    const effective = part === workingRows ? withBoothProductEdits(saved, products, edits) : saved;
+    for (const product of products) {
+      const count = productQuantityInput(effective, product);
+      const prior = result.get(product.key);
+      result.set(product.key, { price: fieldInteger(productUnitPriceInput(effective, product)),
+        quantity: (prior?.quantity ?? 0) + (fieldInteger(count, product.quantity) ?? product.quantity) });
+    }
+  }
+  return result;
 }
 
 export function boothPurchaseSubmission(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[], legacyRetry = false): BoothPurchaseDraft {
@@ -174,7 +248,7 @@ export function boothPurchaseSubmission(input: BoothPurchaseInput, products: rea
     throw new Error('整摊商品合计过大。');
   }
   if (text && amountMinor === null) throw new Error('整摊实付请填写非负整数日元。');
-  return { outcome: input.outcome, products: quantities, amountMinor, amountSource, note: input.note.trim(), images: input.images };
+  return { ...(input.productEditRevisions && { productEditRevisions: input.productEditRevisions }), outcome: input.outcome, products: quantities, amountMinor, amountSource, note: input.note.trim(), images: input.images };
 }
 
 type StoredDraft = Omit<BoothPurchaseInput, 'images'> & {
@@ -199,7 +273,7 @@ export function readBoothPurchaseDraft(scope: string) {
       return { id: photo.id, file: photo.file };
     });
     return { id: saved.id, legacyRetry: saved.amountSource === undefined && saved.unitPrices === undefined, input: { outcome: saved.outcome, amount: saved.amount, note: saved.note,
-      counts: saved.counts, amountSource: saved.amountSource, unitPrices: saved.unitPrices ?? {}, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
+      counts: saved.counts, productEditRevisions: saved.productEditRevisions, amountSource: saved.amountSource, unitPrices: saved.unitPrices ?? {}, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
   });
 }
 

@@ -131,6 +131,7 @@
 }
 .field-sheet-subpanel-layer[data-field-editor-scroll] .booth-purchase-extras { overflow:visible; }
 .booth-detail-products[data-purchase-lifted] { opacity:0; }
+.booth-purchase-dialog[data-purchase-lift='closing'] input { caret-color:transparent; }
 .booth-detail-products.booth-purchase-products { position:relative; isolation:isolate; background:transparent; }
 .booth-purchase-product-surface {
   position:absolute; inset:0; z-index:-1; border-radius:inherit; background:#f4f6ee;

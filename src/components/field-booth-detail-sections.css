@@ -66,3 +66,7 @@
 .booth-detail-notes:has(.booth-order-note-tabs) .booth-detail-note-images { inset-block-start:40px; max-width:45%; }
 .booth-detail-notes:has(.booth-order-note-tabs):has(.booth-detail-note-images) { min-height:102px; }
 .booth-detail-notes:has(.booth-order-note-tabs):has(.booth-detail-note-images) .booth-detail-note-text { margin-inline-end:47%; }
+
+.booth-product-original { display:block; color:#607568; font-size:.68rem; font-weight:400; line-height:1.25; }
+
+.booth-product-saving { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }

@@ -58,7 +58,7 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
       {!line.boothExpenseId && <div><dt>计划</dt><dd>{line.quantityRequested} · 参考单价 {ledgerMoney(line.referencePriceMinor)}
         <br />金额 {ledgerMoney(line.plannedMinor)}</dd></div>}
       {line.boothPricing && <>
-        <FieldProductPriceFacts {...line.boothPricing} quantity={line.boothPricing.productQuantity} />
+        <FieldProductPriceFacts {...line.boothPricing} quantity={line.boothPricing.productQuantity} requestedQuantity={line.boothPricing.productRequestedQuantity} />
         <div><dt>{paidLabel(line.boothPricing.amountSource)}</dt><dd>{ledgerMoney(line.boothPricing.receiptAmountMinor)}</dd></div>
       </>}
       {line.boothExpenseId ? <><div><dt>无实购商品的摊位费用</dt><dd>{ledgerMoney(line.originalReceiptAmountMinor ?? null)}</dd></div>

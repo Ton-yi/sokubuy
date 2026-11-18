@@ -76,9 +76,9 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
     {allocation.note && <p className="field-booth-allocation-note">{allocation.note}</p>}
     {products.map(({ product, invalidTasks, remaining }) => <fieldset key={product.key} disabled={saving || blocked}>
       <legend>{product.name}</legend>
-      {product.actualUnitPriceMinor !== undefined && <dl className="field-ledger-details">
-        <FieldProductPriceFacts {...product} />
-      </dl>}
+      <dl className="field-ledger-details">
+        <FieldProductPriceFacts {...product} requestedQuantity={product.requests.reduce((sum, request) => sum + request.requested, 0)} />
+      </dl>
       <div className="field-booth-allocation-amount">
         <span>实购 {product.quantity} {product.unitLabel}{product.amountMinor !== null && ' · 分摊金额 ' + ledgerMoney(product.amountMinor)}</span>
         <span data-invalid={Boolean(invalidTasks.size) || remaining < 0 || undefined} aria-live="polite">

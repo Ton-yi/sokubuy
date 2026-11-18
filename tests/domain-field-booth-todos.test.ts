@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boothAmountInput, boothPurchaseSubmission, editBoothProduct, fromBoothSubmission, initialBoothPurchaseInput, productLineTotal, productUnitPriceInput } from '../src/lib/field-booth-purchase-draft.ts';
+import { boothAmountInput, boothProductSummary, boothPurchaseSubmission, editBoothProduct, fromBoothSubmission, initialBoothPurchaseInput, productLineTotal, productUnitPriceInput, withBoothProductEdits } from '../src/lib/field-booth-purchase-draft.ts';
 import type { FieldTaskState } from '../src/lib/field-operations.ts';
 import { fieldOrderNotes } from '../src/lib/field-order-notes.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
@@ -216,4 +216,50 @@ test('an untouched v0.1.93 operation retries its exact old payload', () => {
   const payload = boothPurchaseSubmission(input, products, true);
   assert.deepEqual(payload, { outcome: 'purchased', amountMinor: null, note: '', images: [],
     products: [{key: products[0].key, quantity: 1}] });
+});
+
+test('blurred booth edits hydrate one pooled line, preserve unknown or free prices and independent confirmed intent', () => {
+  const rows = [demand('first', { quantityRequested: 2 }), demand('second')];
+  const products = fieldBoothProductGroups(rows);
+  const key = products[0].key;
+  const initial = initialBoothPurchaseInput(rows, products, new Map(), {});
+  const edit = {key, actualUnitPriceMinor: 0, quantity: 2, priceRevision: 'p1', quantityRevision: 'q1'};
+  const edits = new Map([[key, edit]]);
+  const hydrated = withBoothProductEdits(initial, products, edits);
+  assert.equal(hydrated.outcome, 'partial');
+  assert.deepEqual(boothPurchaseSubmission(hydrated, products).products, [{key, quantity: 2, actualUnitPriceMinor: 0}]);
+  assert.deepEqual(boothProductSummary(rows, rows, new Map(), edits).get(key), {price: 0, quantity: 2});
+  const manual = {...hydrated, outcome: 'unavailable' as const, amountSource:'manual' as const, amount:'150'};
+  assert.equal(withBoothProductEdits(manual, products, edits), manual);
+  assert.equal(boothPurchaseSubmission(manual, products).amountMinor, 150);
+  const revised = withBoothProductEdits(hydrated, products, new Map([[key, {...edit, priceRevision:'p2', actualUnitPriceMinor:null}]]));
+  assert.equal(productUnitPriceInput(revised, products[0]), '');
+  assert.deepEqual(boothPurchaseSubmission(revised, products).productEditRevisions, {[key]:{priceRevision:'p2', quantityRevision:'q1'}});
+  assert.deepEqual(boothProductSummary(rows, rows, new Map(), new Map([[key,{key,quantityRevision:'q0',quantity:0}]])).get(key),
+    {price:500,quantity:0});
+});
+
+test('goods summary combines previously recorded units and the shared quantity for the remaining customers', () => {
+  const old = demand('old', {quantityRequested:4}), open = demand('open', {quantityRequested:5});
+  const key = fieldBoothProductGroups([open])[0].key;
+  const states = new Map<string, FieldTaskState>([['old', {taskId:'old',version:'1',executionStatus:'done',resultStatus:'partial',provisional:null,
+    purchase:{id:'receipt',resultStatus:'partial',quantity:2,unitPriceMinor:500,amountMinor:1000,note:'',recordedBy:'operator',recordedAt:'2026-11-17'}}]]);
+  const stored = new Map([[key,{key,actualUnitPriceMinor:450,quantity:3,priceRevision:'price',quantityRevision:'quantity'}]]);
+  assert.deepEqual(boothProductSummary([old,open], [open], states, stored).get(key), {price:450,quantity:5});
+});
+
+test('a rejected optimistic unit price never survives in a separate note or manual payment draft', () => {
+  const rows = [demand('book')], products = fieldBoothProductGroups(rows), key = products[0].key;
+  const base = initialBoothPurchaseInput(rows, products, new Map(), {});
+  const pending = withBoothProductEdits(base, products, new Map([[key, {key,actualUnitPriceMinor:700,priceRevision:'mine'}]]));
+  const local = {...pending, note:'棚番号', amount:'825', amountSource:'manual' as const};
+  const rejected = withBoothProductEdits(local, products, new Map(), base);
+  assert.equal(productUnitPriceInput(rejected, products[0]), '500');
+  assert.equal(rejected.note, '棚番号');
+  assert.equal(boothAmountInput(rejected, products), '825');
+  assert.equal(rejected.productEditRevisions, undefined);
+  const newer = withBoothProductEdits(local, products, new Map([[key,{key,actualUnitPriceMinor:650,priceRevision:'theirs'}]]), base);
+  assert.equal(productUnitPriceInput(newer, products[0]), '650');
+  assert.equal(newer.productEditRevisions?.[key].priceRevision, 'theirs');
+  assert.equal(boothAmountInput(newer, products), '825');
 });
