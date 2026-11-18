@@ -120,7 +120,7 @@ export function FieldBoothProducts({ rows, scope, onEdit, editableKeys }: Props 
     <table><thead><tr><th scope="col">商品名</th><th scope="col">参考单价</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">需要数</th></tr></thead>
       <tbody>{products.map(product => {
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
-        return <tr key={product.key} onClick={event => {
+        return <tr key={product.key} data-summary-product-key={product.key} onClick={event => {
           event.stopPropagation();
           if (editable) onEdit?.(product.key, 'quantity', event.currentTarget.querySelector<HTMLButtonElement>('.booth-product-quantity button') ?? undefined);
         }}>

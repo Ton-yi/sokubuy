@@ -29,8 +29,8 @@ export function handleFieldPanelKey(event: KeyboardEvent, panel: HTMLElement, di
   (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus({ preventScroll: true });
 }
 
-export default function FieldSheetSubpanel({ children, onDismiss, returnFocus }: {
-  children: ReactNode; onDismiss: () => void; returnFocus: HTMLElement | null;
+export default function FieldSheetSubpanel({ children, onDismiss, returnFocus, scrollForm = false }: {
+  children: ReactNode; onDismiss: () => void; returnFocus: HTMLElement | null; scrollForm?: boolean;
 }) {
   const layers = useContext(FieldSheetLayers);
   const layer = useRef<HTMLDivElement>(null);
@@ -59,7 +59,7 @@ export default function FieldSheetSubpanel({ children, onDismiss, returnFocus }:
       });
     };
   }, [layers]);
-  return createPortal(<div ref={layer} className="field-sheet-subpanel-layer" data-field-sheet-subpanel=""
+  return createPortal(<div ref={layer} className="field-sheet-subpanel-layer" data-field-sheet-subpanel="" data-field-editor-scroll={scrollForm || undefined}
     {...backdropHandlers} onClick={event => { event.stopPropagation(); backdropHandlers.onClick(event); }}>
     {children}
   </div>, layers?.host.current ?? document.body);

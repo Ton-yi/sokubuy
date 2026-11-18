@@ -1,10 +1,14 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { taskCardSwipeIntent } from '../lib/swipe.ts';
-import { fieldListPullDistance, fieldListPullFocusesComposer, fieldListPullOffset } from '../lib/field-list-pull.ts';
+import {
+  fieldListDragVelocity, fieldListGlide, fieldListPullDistance, fieldListPullFocusesComposer,
+  fieldListPullOffset, fieldListRebound, fieldListReleaseVelocity,
+} from '../lib/field-list-pull.ts';
 
-type List = 'tasks' | 'differences' | 'chat';
+type List = 'tasks' | 'differences' | 'chat' | 'settings';
 type Drag = {
   id: number; kind: 'touch' | 'pointer'; x: number; y: number; top: number; max: number;
+  lastY: number; lastAt: number; speed: number; caughtOffset: number;
   axis: 'pending' | 'vertical' | 'horizontal'; moved: boolean; manual: boolean; leftCheck: boolean;
 };
 
@@ -24,48 +28,97 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
     let wheelDistance = 0;
     let wheelHorizontal = 0;
     let wheelEvents = 0;
-    let wheelMax = 0;
     let wheelFocused = false;
     let wheelEnd: ReturnType<typeof setTimeout>;
     let discardClickUntil = 0;
+    let frame = 0;
+    let offset = 0;
+    let restingMax = 0;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const maxScroll = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight);
     function findLayer(target: EventTarget | null) {
       if (!(target instanceof Element) || target.closest('input, textarea, select, [contenteditable="true"], .field-deferral-picker')) return null;
+      if (list === 'settings' && target.closest('.field-sheet-grip, [data-no-swipe], [draggable="true"]')) return null;
       if (!content?.isConnected) content = viewport.querySelector<HTMLElement>(`[data-list-content="${list}"]`);
       return content && (content.contains(target) || target === viewport || target === content.parentElement) ? content : null;
     }
-    function release() {
-      if (layer?.hasAttribute('data-list-pulled')) {
+    function stopAnimation() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    function display(value: number) {
+      if (reduced.matches) value = 0;
+      if (value === offset) return;
+      offset = value;
+      if (offset) {
+        layer?.setAttribute('data-list-pulled', '');
+        layer?.style.setProperty('--field-list-pull', offset.toFixed(2) + 'px');
+      } else if (layer?.hasAttribute('data-list-pulled')) {
         layer.removeAttribute('data-list-pulled');
         layer.style.removeProperty('--field-list-pull');
       }
     }
-    function paint(distance: number) {
-      if (!distance || !layer) { release(); return; }
-      if (!layer.hasAttribute('data-list-pulled')) layer.setAttribute('data-list-pulled', '');
-      layer.style.setProperty('--field-list-pull', fieldListPullOffset(distance).toFixed(2) + 'px');
+    function rebound(speed = 0) {
+      stopAnimation();
+      if ((!offset && !speed) || reduced.matches) { display(0); return; }
+      const initial = offset;
+      const started = performance.now();
+      function advance(now: number) {
+        const elapsed = Math.max(0, now - started);
+        const next = fieldListRebound(initial, speed, elapsed);
+        if ((elapsed > 16 && Math.abs(next) < .15) || reduced.matches) { frame = 0; display(0); return; }
+        display(next);
+        frame = requestAnimationFrame(advance);
+      }
+      frame = requestAnimationFrame(advance);
     }
-    function stopWheel() {
+    function coast(speed: number, max: number) {
+      stopAnimation();
+      const start = viewport.scrollTop;
+      const height = viewport.clientHeight;
+      const started = performance.now();
+      function advance(now: number) {
+        const next = fieldListGlide(speed, height, now - started);
+        const target = start - next.travel;
+        viewport.scrollTop = Math.max(0, Math.min(max, target));
+        if ((target < 0 || target > max) && Math.abs(next.speed) >= .2) rebound(next.speed);
+        else if (!next.done && !reduced.matches && target >= 0 && target <= max) frame = requestAnimationFrame(advance);
+        else frame = 0;
+      }
+      if (speed && !reduced.matches) frame = requestAnimationFrame(advance);
+    }
+    function resetWheel() {
       clearTimeout(wheelEnd);
       wheelDistance = 0;
       wheelHorizontal = 0;
       wheelEvents = 0;
       wheelFocused = false;
-      release();
     }
-    function cancel() { drag = undefined; release(); }
-    function start(kind: Drag['kind'], target: EventTarget | null, id: number, x: number, y: number) {
-      stopWheel();
-      cancel();
+    function stopWheel() { resetWheel(); rebound(); }
+    function cancel() { drag = undefined; rebound(); }
+    function start(kind: Drag['kind'], target: EventTarget | null, id: number, x: number, y: number, at: number) {
+      resetWheel();
+      stopAnimation();
+      drag = undefined;
       discardClickUntil = 0;
-      layer = findLayer(target);
+      const next = findLayer(target);
+      if (layer !== next) display(0);
+      layer = next;
       if (!layer || !(target instanceof Element)) return;
       const leftCheck = kind === 'touch' && x <= 48 && list === 'tasks' && Boolean(target.closest('.live-field-task[data-check-side="left"] .live-field-task__check'));
       // A translated layer can temporarily extend CSS scrollable overflow.
-      // Use the resting extent for this gesture, including through release.
-      const max = maxScroll();
-      drag = { kind, id, x, y, max, top: Math.min(max, Math.max(0, viewport.scrollTop)), axis: 'pending', moved: false, manual: kind === 'pointer', leftCheck };
+      // Regrabbing the rebound uses the last measured resting extent.
+      if (!offset) restingMax = maxScroll();
+      const max = restingMax;
+      drag = { kind, id, x, y, max, top: Math.min(max, Math.max(0, viewport.scrollTop)), axis: 'pending', moved: false,
+        manual: kind === 'pointer', leftCheck, lastY: y, lastAt: at, speed: 0, caughtOffset: offset };
+    }
+    function sample(active: Drag, y: number, at: number) {
+      if (y === active.lastY || at <= active.lastAt) return;
+      active.speed = fieldListDragVelocity(active.speed, y - active.lastY, at - active.lastAt);
+      active.lastY = y;
+      active.lastAt = at;
     }
     function move(event: TouchEvent | PointerEvent, id: number, x: number, y: number) {
       if (!drag || drag.id !== id) return;
@@ -89,6 +142,10 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
         return;
       }
       if (event.defaultPrevented || (layer?.classList.contains('field-route-editor__list') && layer.querySelector('[data-picked="true"]'))) { cancel(); return; }
+      // At the top of Settings a downward body drag belongs to the existing
+      // dismiss gesture. The grip and reorder controls also keep their gestures.
+      if (list === 'settings' && drag.top <= 1 && dy > 0) { cancel(); return; }
+      sample(drag, y, event.timeStamp);
       const max = drag.max;
       // A drag that begins outward at an edge has no native scroll to consume.
       // If it reverses, move back into the real list on the very same touch.
@@ -99,14 +156,24 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
         if (max > 1) viewport.scrollTop = Math.min(max, Math.max(0, drag.top - dy));
       }
       drag.moved ||= Math.abs(dy) > 12;
-      paint(fieldListPullDistance(drag.top, viewport.scrollTop, max, dy));
+      const pull = fieldListPullOffset(fieldListPullDistance(drag.top, viewport.scrollTop, max, dy));
+      // On a re-grab, start where the user caught the spring. Blend into their
+      // new drag over a few pixels, including if they turn back into the list.
+      display(Math.max(-32, Math.min(32, pull + drag.caughtOffset * Math.max(0, 1 - Math.abs(dy) / 32))));
     }
-    function finish(kind: Drag['kind'], id: number, x: number, y: number) {
+    function finish(kind: Drag['kind'], id: number, x: number, y: number, at: number) {
       if (!drag || drag.kind !== kind || drag.id !== id) return;
       const { axis, top, max, moved } = drag;
       const distance = fieldListPullDistance(top, viewport.scrollTop, max, y - drag.y);
       const horizontal = x - drag.x;
-      cancel();
+      sample(drag, y, at);
+      const velocity = fieldListReleaseVelocity(drag.speed, at - drag.lastAt);
+      const manual = drag.manual;
+      drag = undefined;
+      if (offset) rebound(velocity);
+      // Touch scrolling through the list and trackpad wheel events already
+      // carry the platform's momentum. Only synthesize it for manual drags.
+      else if (axis === 'vertical' && moved && manual && max > 1) coast(velocity, max);
       if (moved) discardClickUntil = performance.now() + 400;
       // A synchronous touchend/pointerup preserves mobile keyboard activation.
       if (axis === 'vertical' && fieldListPullFocusesComposer(distance, max, horizontal)) focus.current?.();
@@ -115,7 +182,7 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
     viewport.addEventListener('touchstart', event => {
       if (event.touches.length !== 1) { cancel(); return; }
       const finger = event.touches[0];
-      start('touch', event.target, finger.identifier, finger.clientX, finger.clientY);
+      start('touch', event.target, finger.identifier, finger.clientX, finger.clientY, event.timeStamp);
     }, options);
     viewport.addEventListener('touchmove', event => {
       if (event.touches.length !== 1) { cancel(); return; }
@@ -124,36 +191,38 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
     }, cancelable);
     viewport.addEventListener('touchend', event => {
       const finger = event.changedTouches[0];
-      if (!event.touches.length && finger) finish('touch', finger.identifier, finger.clientX, finger.clientY);
+      if (!event.touches.length && finger) finish('touch', finger.identifier, finger.clientX, finger.clientY, event.timeStamp);
     }, options);
     viewport.addEventListener('touchcancel', cancel, options);
     viewport.addEventListener('pointerdown', event => {
-      if (event.pointerType !== 'touch' && event.isPrimary && event.button === 0) start('pointer', event.target, event.pointerId, event.clientX, event.clientY);
+      if (event.pointerType !== 'touch' && event.isPrimary && event.button === 0) start('pointer', event.target, event.pointerId, event.clientX, event.clientY, event.timeStamp);
     }, options);
     document.addEventListener('pointermove', event => {
       if (drag?.kind === 'pointer') move(event, event.pointerId, event.clientX, event.clientY);
     }, cancelable);
-    document.addEventListener('pointerup', event => finish('pointer', event.pointerId, event.clientX, event.clientY), options);
+    document.addEventListener('pointerup', event => finish('pointer', event.pointerId, event.clientX, event.clientY, event.timeStamp), options);
     document.addEventListener('pointercancel', event => { if (drag?.kind === 'pointer' && drag.id === event.pointerId) cancel(); }, options);
     viewport.addEventListener('click', event => {
       if (event.detail > 0 && performance.now() < discardClickUntil) { event.preventDefault(); event.stopPropagation(); }
     }, cancelable);
     viewport.addEventListener('wheel', event => {
       if (drag) return;
-      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { stopWheel(); return; }
+      stopAnimation();
+      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { resetWheel(); if (offset) rebound(); return; }
       const target = findLayer(event.target);
       const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
       const delta = -event.deltaY * multiplier;
-      const max = wheelEvents ? wheelMax : maxScroll();
+      const max = wheelEvents || offset ? restingMax : maxScroll();
       const atEdge = delta < 0 ? viewport.scrollTop >= max - 1 : viewport.scrollTop <= 1;
-      if (!target || !atEdge) { stopWheel(); return; }
-      if (layer !== target || Math.sign(wheelDistance) !== Math.sign(delta)) stopWheel();
+      if (!target || !atEdge) { resetWheel(); if (offset) rebound(); return; }
+      if (layer !== target) display(0);
+      if (layer !== target || Math.sign(wheelDistance) !== Math.sign(delta)) resetWheel();
       layer = target;
-      wheelMax = max;
+      restingMax = max;
       wheelDistance += delta;
       wheelHorizontal += event.deltaX * multiplier;
       wheelEvents++;
-      paint(wheelDistance);
+      display(fieldListPullOffset(wheelDistance));
       clearTimeout(wheelEnd);
       wheelEnd = setTimeout(stopWheel, 145);
       if (!wheelFocused && wheelEvents >= 2 && fieldListPullFocusesComposer(wheelDistance, max, wheelHorizontal)) {
@@ -161,7 +230,9 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
         focus.current?.();
       }
     }, options);
-    document.defaultView?.addEventListener('blur', cancel, options);
-    return () => { controller.abort(); stopWheel(); cancel(); };
+    function stopMotion() { resetWheel(); stopAnimation(); display(0); drag = undefined; }
+    document.defaultView?.addEventListener('blur', stopMotion, options);
+    reduced.addEventListener('change', stopMotion, { signal: controller.signal });
+    return () => { controller.abort(); stopMotion(); };
   }, [scroller, list]);
 }

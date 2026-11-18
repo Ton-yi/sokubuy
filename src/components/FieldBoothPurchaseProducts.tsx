@@ -14,6 +14,7 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
   onChange: (productKey: string, field: PurchaseProductField, value: string) => void;
 }) {
   return <section className="booth-detail-products booth-purchase-products" aria-label="实购商品明细">
+    <span className="booth-purchase-product-surface" aria-hidden="true" />
     <table>
       <thead><tr><th scope="col">商品名</th><th scope="col">实际单价</th><th scope="col">实购数</th><th scope="col">行合计</th></tr></thead>
       <tbody>{products.map(product => {

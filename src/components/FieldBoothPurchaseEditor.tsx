@@ -13,6 +13,7 @@ import FieldBoothPurchaseProducts, { type PurchaseProductField } from './FieldBo
 import { FieldRecordedPurchasePhotos } from './FieldBoothDetailSections.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import FieldSheetSubpanel, { FieldSheetLayers } from './FieldSheetSubpanel.tsx';
+import { liftBoothProducts, type ProductLift } from './fieldBoothProductLift.ts';
 import './field-booth-purchase-editor.css';
 
 export { boothRecordingRows };
@@ -82,6 +83,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
   const summaryId = useId();
   const editor = useRef<HTMLElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const productSource = useRef<HTMLElement | null>(null);
+  const lift = useRef<ProductLift | undefined>(undefined);
   const note = useRef<HTMLTextAreaElement>(null);
   const amount = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
@@ -136,6 +139,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
   function startEditing(next: InputView, trigger?: HTMLElement, productKey?: string, field: PurchaseProductField = 'quantity') {
     if (waiting || view || (!canEdit && next !== 'note')) return;
     returnFocus.current = trigger ?? entry.current?.querySelector<HTMLButtonElement>(next === 'note' ? '[data-field-purchase-note]' : '[data-field-price]') ?? null;
+    productSource.current = next === 'products' ? trigger?.closest<HTMLElement>('.booth-detail-products[data-editable]') ?? null : null;
     const value = current.current?.input ?? input;
     const outcome = next === 'note' ? 'unavailable' : next === 'amount' ? 'partial' : undefined;
     if (canEdit && outcome && value.outcome !== outcome) {
@@ -149,13 +153,34 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     if (!panel?.isConnected) return;
     let target: HTMLElement | null = next === 'note' ? note.current : amount.current;
     if (next === 'products') {
-      const row = Array.from(panel.querySelectorAll<HTMLElement>('[data-product-key]')).find(row => row.dataset.productKey === productKey);
+      const rows = Array.from(panel.querySelectorAll<HTMLElement>('[data-product-key]'));
+      const row = productKey === undefined ? rows[0] : rows.find(row => row.dataset.productKey === productKey);
       target = row?.querySelector<HTMLInputElement>('[data-product-field="' + field + '"]') ?? panel.querySelector<HTMLButtonElement>('.booth-purchase-close');
     }
     // Keep the keyboard request inside the initiating tap on iOS.
     target?.focus({ preventScroll: true });
     if (target instanceof HTMLInputElement) target.setSelectionRange(0, target.value.length);
   }
+
+  useLayoutEffect(() => {
+    const panel = editor.current;
+    const layer = panel?.parentElement;
+    if (!panel || !layer || !view || view === 'note') return;
+    const source = view === 'products' ? productSource.current : null;
+    const bounds = layer.getBoundingClientRect();
+    const headerHeight = panel.querySelector('header')?.offsetHeight ?? 40;
+    const preferredTop = source ? source.getBoundingClientRect().top - bounds.top - headerHeight : bounds.height * .18;
+    // Anchor once per opening. The keyboard can cover the end of a long form;
+    // its amount and confirm controls stay in the form's own scrolling content.
+    const top = Math.min(preferredTop, bounds.height * .28, bounds.height - panel.offsetHeight - 8);
+    panel.style.marginTop = Math.max(12, Math.round(top)) + 'px';
+    if (source) lift.current = liftBoothProducts(source, panel, layer);
+    return () => {
+      lift.current?.dispose();
+      lift.current = undefined;
+      panel.style.removeProperty('margin-top');
+    };
+  }, [view]);
 
   useImperativeHandle(ref, () => ({ openProducts: (key, field, trigger) => startEditing('products', trigger, key, field) }));
 
@@ -177,7 +202,9 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
 
   function closeEditor() {
     swipe.current = undefined;
-    if (mounted.current) setView(undefined);
+    const finish = () => { if (mounted.current) setView(undefined); };
+    if (lift.current) lift.current.dismiss(finish);
+    else finish();
   }
 
   function beginSwipe(target: EventTarget, x: number, y: number) {
@@ -185,6 +212,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     if (!(target instanceof Element) || !editor.current?.contains(target)) return;
     if (!target.closest('.booth-purchase-photos')) {
       if (target.closest('button, input, img, a, [contenteditable]')) return;
+      // A long purchase form must be able to scroll back before a pull dismisses it.
+      if (editor.current.parentElement?.scrollTop && !target.closest('header')) return;
       // Scrolling through an existing note or product list belongs to that field.
       for (let node: Element | null = target; node && node !== editor.current; node = node.parentElement) {
         if (node.scrollTop > 1) return;
@@ -289,8 +318,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
       {confirmButton}
     </div>}
     {!hideSummary && !view && <>{photos}{feedback}</>}
-    {view && <FieldSheetSubpanel onDismiss={closeEditor} returnFocus={returnFocus.current}>
-      <section ref={editor} role="dialog" aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view}
+    {view && <FieldSheetSubpanel scrollForm={view !== 'note'} onDismiss={closeEditor} returnFocus={returnFocus.current}>
+      <section ref={editor} role="dialog" aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view} data-field-park-nav={view !== 'note' || undefined}
         aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
         onPointerDown={event => {
           if (event.pointerType !== 'touch' && event.button === 0) beginSwipe(event.target, event.clientX, event.clientY);
@@ -320,7 +349,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
         </header>
         {view === 'note' && <textarea ref={note} className="booth-purchase-note" aria-label="购买备注内容" maxLength={2000}
           placeholder={canEdit ? '输入购买备注' : '暂无购买备注'} value={input.note} readOnly={!canEdit} disabled={waiting} onChange={event => setFields({ note: event.target.value })} />}
-        <div className="booth-purchase-extras" data-field-editor-scroll>{view === 'note' ? <><FieldRecordedPurchasePhotos />{photos}</> : productInputs}{feedback}</div>
+        <div className="booth-purchase-extras" data-field-editor-scroll={view === 'note' || undefined}>{view === 'note' ? <><FieldRecordedPurchasePhotos />{photos}</> : productInputs}{feedback}</div>
         <div className="booth-purchase-dock">
           {view === 'note' && canEdit && <div className="booth-purchase-tools">
             <button type="button" disabled={locked} aria-label="从图库添加备注图片" onClick={() => gallery.current?.click()}><ImageIcon size={19} /></button>

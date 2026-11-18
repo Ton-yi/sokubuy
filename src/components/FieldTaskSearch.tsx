@@ -68,7 +68,7 @@ export function FieldSearchBox({ query, onQuery, compact, inputRef, label = '搜
       else if (compact) collapse();
     }}>
       <label className="field-search"><Search size={17} aria-hidden="true" />
-        <input ref={inputRef} type="search" aria-label={label} placeholder={placeholder} value={query} maxLength={maxLength}
+        <input ref={inputRef} type="search" data-field-park-nav="" aria-label={label} placeholder={placeholder} value={query} maxLength={maxLength}
           enterKeyHint={compact && !onSubmit ? 'done' : 'search'}
           onChange={event => onQuery(event.target.value)} />
       </label>

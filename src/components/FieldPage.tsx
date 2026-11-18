@@ -16,6 +16,7 @@ import { SharedDemandTasks } from './CloudDemandImport.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
+import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
@@ -53,9 +54,9 @@ const noSharedRows: readonly CloudDemandTask[] = [];
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false, detailHeader, navigation }: {
+export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false, settingsList = false, detailHeader, navigation }: {
   title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
-  label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapPreview?: boolean;
+  label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapPreview?: boolean; settingsList?: boolean;
   detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
 }) {
   const panel = useRef<HTMLElement>(null);
@@ -70,6 +71,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
     if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) closeRef.current();
   }
   const backdropHandlers = useFieldBackdropDismiss(closeFromSurface);
+  useFieldListPull(panel, settingsList ? 'settings' : undefined);
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, mapPreview && !expanded ? () => setExpanded(true) : undefined);
   useEffect(() => {

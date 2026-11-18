@@ -1826,7 +1826,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </button>;
   const pageStatus = readError || writeError || (commentImageFailure ? '评论图片发送失败' : '') || (chatImageFailure ? '聊天图片发送失败' : '') || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : failedPhotos.length ? '照片等待重新上传' : '');
   const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
-  const hideNavigation = chatKeyboardVisible || mapKeyboardVisible || routeEditingTasks || imageViewerOpen;
+  const coveredNavigation = Boolean(viewportBounds?.navigationCovered);
+  const hideNavigation = chatKeyboardVisible || mapKeyboardVisible || coveredNavigation || routeEditingTasks || imageViewerOpen;
   function selectFromNavigation(item: FieldTab) {
     navigationRevision.current++;
     if (!sheet) { chooseTab(item); return; }
@@ -1889,10 +1890,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-panel={tab} data-route-editing={routeEditingTasks || undefined}
     data-map-chrome-hidden={mapControlsHidden || undefined} data-sheet-navigation={sheet && !hideNavigation ? true : undefined}
-    data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && viewportBounds?.keyboardVisible || undefined}
-    data-map-keyboard={mapKeyboardVisible || undefined}
+    data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
+    data-map-keyboard={mapKeyboardVisible || undefined} data-nav-keyboard={coveredNavigation || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
-    style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px' } as CSSProperties : undefined}>
+    style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px',
+      '--live-field-nav-offset': viewportBounds.navigationOffset + 'px' } as CSSProperties : undefined}>
     <div className="field-frame" data-chrome-hidden={!sheet && !routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
       <div className="live-field-workspace" inert={Boolean(sheet) || navDialogs.length > 0}>
       {tab !== 'tasks' && tab !== 'map' && topbar}
@@ -2087,7 +2089,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               tab: 'chat', roomId: message.roomId, sender: message.authorName })} />
         </section>
       </main>
-      {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} />}
+      {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} hidden={coveredNavigation} />}
       {deferredReminder ? <div className="live-field-notice" role="status">
         <button type="button" onClick={() => {
           setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined);
@@ -2173,7 +2175,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
       close={() => { if (!fieldMarks.busy && !mapMarks.busy) closeSheet(); }} restoreTo={opener.current} label="现场操作"
-      mapPreview={mapDetailOpen} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'}
+      mapPreview={mapDetailOpen} settingsList={sheet.kind === 'settings'} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'}
       dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy}>
       {errors}{capture}
       {routeOwnsSheet && <div className="live-field-route-sheet-actions">{routeNavigation}
@@ -2220,7 +2222,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">暂无待同步记录。</p>}
         {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>立即同步</button>}
       </section>}
-      {sheet.kind === 'settings' && <div className="live-field-form"><FieldPushSettings client={client} userId={userId} />
+      {sheet.kind === 'settings' && <div className="live-field-form field-list-motion" data-list-content="settings"><FieldPushSettings client={client} userId={userId} />
         <FieldMarkCommandSettings key={JSON.stringify([userId, teamId, eventId])} controller={markCommands} />
         <FieldPreferences value={preferences} onChange={setPreferences} />
         <FieldImagePreload {...imagePreload} /></div>}

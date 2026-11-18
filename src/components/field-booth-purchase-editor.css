@@ -119,3 +119,20 @@
   .booth-purchase-dock { gap:4px; }
   .booth-purchase-confirm { font-size:.82rem; }
 }
+
+.field-sheet-subpanel-layer[data-field-editor-scroll] {
+  display:block; overflow:auto; overscroll-behavior:contain;
+  padding-inline:max(6px,env(safe-area-inset-left,0px)) max(6px,env(safe-area-inset-right,0px));
+}
+.field-sheet-subpanel-layer[data-field-editor-scroll] > .booth-purchase-dialog {
+  margin:12px auto 8px; max-height:none; overflow:visible;
+  border:1px solid #d8e1d5; border-radius:16px;
+  padding-top:8px; padding-bottom:8px;
+}
+.field-sheet-subpanel-layer[data-field-editor-scroll] .booth-purchase-extras { overflow:visible; }
+.booth-detail-products[data-purchase-lifted] { opacity:0; }
+.booth-detail-products.booth-purchase-products { position:relative; isolation:isolate; background:transparent; }
+.booth-purchase-product-surface {
+  position:absolute; inset:0; z-index:-1; border-radius:inherit; background:#f4f6ee;
+  transform-origin:top left; pointer-events:none;
+}

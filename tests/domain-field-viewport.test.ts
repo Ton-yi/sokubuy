@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockFieldEdgeNavigation, fieldEditorScrollDelta, fieldKeyboardVisible, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
+import { blockFieldEdgeNavigation, fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
 
 const normal = { layoutHeight: 812, height: 812, offsetTop: 0, scale: 1, editing: false };
+
+test('bottom navigation stays at its resting edge through keyboard animation and restores when the keyboard closes', () => {
+  const screen = { height: 812, top: 0, width: 375, scale: 1 };
+  for (const [height, top, offset, covered] of [[812, 0, 0, false], [778, 0, 34, false], [480, 70, 262, true],
+    [480, 332, 0, true], [802, 0, 10, false], [812, 0, 0, false]] as const) {
+    assert.deepEqual(fieldNavigationOcclusion(screen, { ...screen, height, top }), { offset, covered });
+  }
+  assert.equal(fieldNavigationOcclusion(screen, { ...screen, width: 812, height: 375 }), undefined);
+  assert.equal(fieldNavigationOcclusion(screen, { ...screen, scale: 2, height: 406 }), undefined);
+});
 
 test('the drawer reveals the clipped input edge and keeps visible editors stationary on focus switches', () => {
   const viewportTop = 96, keyboardTop = 400;

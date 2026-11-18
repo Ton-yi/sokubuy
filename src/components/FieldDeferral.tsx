@@ -109,6 +109,11 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   const showAll = '全体成员'.includes(query);
   const timing = `${(dueDay || day).slice(5).replace('-', '/')}（日本时间）${range ? ` · 当天活动允许 ${displayRangeTime(range.min)}–${displayRangeTime(range.max)}` : ''}${leadMinutes > 0 ? ` · 提前 ${leadMinutes} 分钟提醒` : ''}`;
   const invalidTime = range ? '请选择允许范围内的时间。' : '请选择有效的时间。';
+  const compactStatus = error || (!valid ? invalidTime : [
+    draft.time === null ? '滞后' : '待确认',
+    leadMinutes > 0 && `提前 ${leadMinutes} 分钟`,
+    draft.time === null && existing?.audienceLabel,
+  ].filter(Boolean).join(' · '));
 
   return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} aria-label="滞后时间">
     {!compact && <div className="field-deferral-heading">
@@ -118,7 +123,7 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     <div className="field-deferral-clock-row" hidden={compact && recipientsOpen}>
       <fieldset className="field-deferral-wheel" disabled={busy || disabled}>
         <legend className="field-deferral-visually-hidden">日本时间</legend>
-        <FieldTimeWheel value={time} step={step} disabled={busy || disabled} onChange={draft.saveTime} />
+        <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled} onChange={draft.saveTime} />
       </fieldset>
       <button type="button" ref={confirmRef} className="field-deferral-confirm" {...gesture}
         aria-label="确认滞后，单击提醒自己，双击提醒全体，长按或按方向下键选择对象"
@@ -134,8 +139,8 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       </button>
     </div>
     {compact ? !recipientsOpen && <p className={`field-deferral-help${!valid || error ? ' field-deferral-invalid' : ''}`}
-      role={error ? 'alert' : 'status'} title={error || (!valid ? invalidTime : timing)}>
-      {error || (!valid ? invalidTime : `${draft.time === null ? '滞后' : '待确认'} · ${(dueDay || day).slice(5).replace('-', '/')}${leadMinutes > 0 ? ` · 提前 ${leadMinutes} 分钟` : ''}${existing && draft.time === null ? ` · ${existing.audienceLabel}` : ''}`)}
+      role={error ? 'alert' : 'status'} title={compactStatus}>
+      {compactStatus}
     </p> : <>
       <p className="field-deferral-help">{timing}</p>
       {draft.time !== null && <p className="field-deferral-help">时间已暂存，待确认。</p>}

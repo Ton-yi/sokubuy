@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import {
@@ -50,12 +50,12 @@ const mapBoothPrefixLabels = { template: '跟随地图模板', show: '显示前�
 const swipeLabels = { icons: '快捷操作', defer: '滞后时间', none: '无动作' } as const;
 const timeStepLabels = { 5: '5 分钟', 10: '10 分钟', 15: '15 分钟' } as const;
 const purchaseSyncLabels = { 15: '15 秒', 30: '30 秒', 60: '1 分钟', 120: '2 分钟', 300: '5 分钟' } as const;
-const wheelItemHeight = 36;
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
 
-function Wheel({ items, index, label, onChange, disabled }: {
+function Wheel({ items, index, compact = false, label, onChange, disabled }: {
   items: readonly string[];
   index: number;
+  compact?: boolean;
   label: string;
   onChange: (index: number) => void;
   disabled?: boolean;
@@ -64,22 +64,30 @@ function Wheel({ items, index, label, onChange, disabled }: {
   const viewport = useRef<HTMLDivElement>(null);
   const scrolledIndex = useRef<number | null>(null);
   const itemCount = useRef(items.length);
+  const itemHeight = compact ? 28 : 36;
+  const first = compact ? items.length : 0;
+  // Keep one turn on either side so crossing midnight doesn't interrupt native momentum.
+  const displayItems = compact ? [...items, ...items, ...items] : items;
+  function logicalIndex(row: number) {
+    return compact ? ((row % items.length) + items.length) % items.length
+      : Math.max(0, Math.min(row, items.length - 1));
+  }
 
   useLayoutEffect(() => {
     const scrolled = scrolledIndex.current === index && itemCount.current === items.length;
     scrolledIndex.current = null;
     itemCount.current = items.length;
-    if (!scrolled && viewport.current) viewport.current.scrollTop = index * wheelItemHeight;
-  }, [index, items.length]);
+    if (!scrolled && viewport.current) viewport.current.scrollTop = (first + index) * itemHeight;
+  }, [index, items.length, itemHeight, first]);
 
   function select(index: number) {
     if (disabled) return;
-    const next = Math.max(0, Math.min(index, items.length - 1));
-    if (viewport.current) viewport.current.scrollTop = next * wheelItemHeight;
+    const next = logicalIndex(index);
+    if (viewport.current) viewport.current.scrollTop = (first + next) * itemHeight;
     onChange(next);
   }
 
-  return <div className="field-wheel" data-no-swipe>
+  return <div className="field-wheel" data-no-swipe style={{ '--field-wheel-row-height': `${itemHeight}px` } as CSSProperties}>
     <span className="field-wheel-label">{label}</span>
     <div
       ref={viewport}
@@ -91,11 +99,22 @@ function Wheel({ items, index, label, onChange, disabled }: {
       className="field-wheel-options"
       onScroll={event => {
         if (disabled) return;
-        const nearest = Math.max(0, Math.min(items.length - 1, Math.round(event.currentTarget.scrollTop / wheelItemHeight)));
+        const element = event.currentTarget;
+        const row = Math.max(0, Math.min(displayItems.length - 1, Math.round(element.scrollTop / itemHeight)));
+        const nearest = logicalIndex(row);
+        if (compact && (row === 0 || row === displayItems.length - 1)) {
+          element.scrollTop = (first + nearest) * itemHeight;
+        }
         if (nearest !== index) {
           scrolledIndex.current = nearest;
           onChange(nearest);
         }
+      }}
+      onScrollEnd={event => {
+        if (!compact) return;
+        const element = event.currentTarget;
+        const row = Math.round(element.scrollTop / itemHeight);
+        if (row < first || row >= first + items.length) element.scrollTop = (first + logicalIndex(row)) * itemHeight;
       }}
       onKeyDown={event => {
         let next: number;
@@ -110,29 +129,30 @@ function Wheel({ items, index, label, onChange, disabled }: {
         select(next);
       }}
     >
-      {items.map((text, item) => <div
-        key={text}
-        id={`${id}-${item}`}
-        className="field-wheel-option"
-        role="option"
-        aria-selected={index === item}
-        onClick={() => select(item)}
-      >{text}</div>)}
+      {displayItems.map((text, row) => {
+        const item = logicalIndex(row);
+        const copy = row < first || row >= first + items.length;
+        return <div key={row} id={copy ? undefined : `${id}-${item}`}
+          className="field-wheel-option" role={copy ? undefined : 'option'} aria-hidden={copy || undefined}
+          aria-selected={copy ? undefined : index === item} data-selected={index === item || undefined}
+          onClick={() => select(item)}>{text}</div>;
+      })}
     </div>
   </div>;
 }
 
-export function FieldTimeWheel({ value, step, onChange, disabled }: {
+export function FieldTimeWheel({ value, step, onChange, disabled, compact = false }: {
   value: string;
   step: FieldTimeStep;
   onChange: (value: string) => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const [hour, minute] = alignFieldClock(value, step).split(':');
   const minutes = Array.from({ length: 60 / step }, (_, index) => String(index * step).padStart(2, '0'));
   return <div className="field-time-wheels" role="group" aria-label="滞后时间">
-    <Wheel items={hours} index={Number(hour)} label="小时" onChange={index => onChange(`${hours[index]}:${minute}`)} disabled={disabled} />
-    <Wheel items={minutes} index={Number(minute) / step} label="分钟" onChange={index => onChange(`${hour}:${minutes[index]}`)} disabled={disabled} />
+    <Wheel items={hours} index={Number(hour)} compact={compact} label="小时" onChange={index => onChange(`${hours[index]}:${minute}`)} disabled={disabled} />
+    <Wheel items={minutes} index={Number(minute) / step} compact={compact} label="分钟" onChange={index => onChange(`${hour}:${minutes[index]}`)} disabled={disabled} />
   </div>;
 }
 

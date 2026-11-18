@@ -1,5 +1,20 @@
 export type FieldViewportBounds = { height: number; top: number };
 
+export type FieldNavigationViewport = FieldViewportBounds & { width: number; scale: number };
+
+/** Keep bottom controls at the visible viewport's pre-keyboard edge while the
+ * browser animates its size and pan. A rotation or pinch starts a new baseline. */
+export function fieldNavigationOcclusion(resting: FieldNavigationViewport, current: FieldNavigationViewport) {
+  if (Math.abs(resting.width - current.width) > 2 || Math.abs(resting.scale - current.scale) > .01) {
+    return undefined;
+  }
+  const loss = resting.height - current.height;
+  return {
+    offset: loss > 0 ? Math.max(0, Math.round(loss + resting.top - current.top)) : 0,
+    covered: loss >= Math.max(96 / current.scale, resting.height * .15),
+  };
+}
+
 /** Scroll only the obscured part of an input plus a little space for its caret. */
 export function fieldEditorScrollDelta(input: Pick<DOMRect, 'top' | 'bottom'>, top: number, bottom: number): number {
   if (bottom <= top || input.bottom <= input.top) return 0;
