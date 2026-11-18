@@ -1,9 +1,9 @@
 import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { liveQuery } from 'dexie';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
-import { ArrowLeft, Check, CheckCircle2, ChevronRight, ChevronUp, ClipboardList, CloudOff, ListChecks, Map as MapIcon, MapPin, Minus, Plus, Search, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, ChevronRight, ClipboardList, CloudOff, ListChecks, Map as MapIcon, MapPin, Minus, Plus, Search, X } from 'lucide-react';
 import { DEMO_ACTORS } from '../data/demo.ts';
 import { type PurchaseRecord, type WorkbenchState } from '../domain/index.ts';
 import { commitDemo, loadDemo, saveFieldRehearsalRequest, type ActivityRehearsal } from '../lib/demo-store.ts';
@@ -18,6 +18,7 @@ import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
+import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 import { FieldDetailHeader, type FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useSwipe } from './useSwipe.ts';
@@ -54,16 +55,24 @@ const noSharedRows: readonly CloudDemandTask[] = [];
 // Saved purchase facts still live only in demo-store; a hard unload warns below.
 const retainedDrafts = new Map<string, Record<string, DraftEntry>>();
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapPreview = false, settingsList = false, detailHeader, navigation }: {
+type MapSheet = {
+  identity: string;
+  level: MapSheetLevel;
+  onLevel: (level: MapSheetLevel) => void;
+  control: RefObject<((level: MapSheetLevel, onSettled?: () => void) => void) | null>;
+  productRows: number;
+  onSubpanelChange: (open: boolean) => void;
+};
+
+export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation }: {
   title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
-  label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapPreview?: boolean; settingsList?: boolean;
+  label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
   detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
 }) {
   const panel = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
-  const layers = useMemo(() => ({ host, backdrop, navigation }), [navigation]);
-  const [expanded, setExpanded] = useState(false);
+  const mapPreview = Boolean(mapSheet);
   const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -73,29 +82,99 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   const backdropHandlers = useFieldBackdropDismiss(closeFromSurface);
   useFieldListPull(panel, settingsList ? 'settings' : undefined);
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
-  useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, mapPreview && !expanded ? () => setExpanded(true) : undefined);
+  const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
+  const snap = useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, {
+    mapSheet: mapSheet && { level: mapSheet.level, onLevel(level) {
+      if (level !== 'high') returnAfterDeferral.current = null;
+      mapSheet.onLevel(level);
+    } },
+  });
+  const deferralSpace = useRef<(expand: boolean) => void>(() => {});
+  deferralSpace.current = expand => {
+    if (!mapSheet) return;
+    if (expand && mapSheet.level !== 'high') {
+      returnAfterDeferral.current = mapSheet.level;
+      snap('high');
+    } else if (!expand && returnAfterDeferral.current) {
+      const level = returnAfterDeferral.current;
+      returnAfterDeferral.current = null;
+      snap(level);
+    }
+  };
+  const onSubpanelChange = mapSheet?.onSubpanelChange;
+  const layers = useMemo(() => ({ host, backdrop, navigation, onSubpanelChange, deferralSpace: mapPreview ? deferralSpace : undefined }),
+    [navigation, mapPreview, onSubpanelChange]);
+  useEffect(() => { if (!mapPreview) returnAfterDeferral.current = null; }, [mapPreview]);
+  useImperativeHandle(mapSheet?.control, () => snap, [snap]);
+  const currentSheet = useRef(mapSheet);
+  currentSheet.current = mapSheet;
+  const previousIdentity = useRef(mapSheet?.identity);
+  useLayoutEffect(() => {
+    const next = currentSheet.current;
+    const previous = previousIdentity.current;
+    previousIdentity.current = next?.identity;
+    const drawer = panel.current;
+    if (!previous || !next || next.identity === previous || !drawer) return;
+    returnAfterDeferral.current = null;
+    drawer.scrollTop = 0;
+    if (drawer.dataset.sheetMotion && drawer.dataset.sheetMotion !== 'rest') snap(next.level);
+  }, [mapSheet?.identity, snap]);
+  const requestClose = () => {
+    if (dismissDisabled) return;
+    if (mapSheet) snap('closed');
+    else closeFromSurface();
+  };
+  const keyState = useRef({ requestClose, level: mapSheet?.level });
+  keyState.current = { requestClose, level: mapSheet?.level };
+
+  useLayoutEffect(() => {
+    const drawer = panel.current;
+    const page = drawer?.closest<HTMLElement>('.live-field-page');
+    if (!mapPreview || !drawer || !page) return;
+    const measure = () => {
+      if (drawer.dataset.sheetMotion && drawer.dataset.sheetMotion !== 'rest') return;
+      const height = page.getBoundingClientRect().bottom - drawer.getBoundingClientRect().top;
+      page.style.setProperty('--live-field-map-sheet-height', Math.max(0, height) + 'px');
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(drawer);
+    return () => {
+      observer.disconnect();
+      page.style.removeProperty('--live-field-map-sheet-height');
+    };
+  }, [mapPreview]);
+  const restoration = useRef(restoreTo);
+  restoration.current = restoreTo;
   useEffect(() => {
-    const previous = restoreTo ?? document.activeElement;
+    const previous = document.activeElement;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (!host.current?.firstElementChild && !panel.current?.contains(document.activeElement)) {
       (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
     }
     function keydown(event: KeyboardEvent) {
-      if (panel.current && !host.current?.firstElementChild) handleFieldPanelKey(event, panel.current, closeFromSurface, navigation?.current);
+      if (!panel.current || host.current?.firstElementChild) return;
+      const { requestClose, level } = keyState.current;
+      // The exposed part of the map remains keyboard-accessible in both preview sizes.
+      if (event.key === 'Tab' && level && level !== 'high') return;
+      handleFieldPanelKey(event, panel.current, requestClose, navigation?.current);
     }
     document.addEventListener('keydown', keydown);
     return () => {
       document.body.style.overflow = overflow;
       document.removeEventListener('keydown', keydown);
-      if (!navigation?.current?.contains(document.activeElement) && (previous instanceof HTMLElement || previous instanceof SVGElement) &&
-        previous.isConnected && previous.getClientRects().length && !previous.closest('[inert]')) {
-        previous.focus({ preventScroll: true });
+      const target = restoration.current ?? previous;
+      const active = document.activeElement;
+      const usingMap = mapPreview && active?.closest('.live-field-workspace') && !active.closest('[inert]');
+      if (!usingMap && !navigation?.current?.contains(active) && (target instanceof HTMLElement || target instanceof SVGElement) &&
+        target.isConnected && target.getClientRects().length && !target.closest('[inert]')) {
+        target.focus({ preventScroll: true });
       }
     };
-  }, [initialFocus, restoreTo, navigation]);
+  }, [initialFocus, navigation, mapPreview]);
   return <FieldSheetLayers.Provider value={layers}>
-    <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined} {...backdropHandlers}
+    <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined} {...(mapSheet ? {} : backdropHandlers)}
       onClickCapture={event => {
         // A queued activation can still name a control in the now-inert drawer.
         // Portal events share this React ancestry, but their DOM targets are in the editing layer.
@@ -104,17 +183,21 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
           event.stopPropagation();
         }
       }}>
-      <section className="field-sheet" ref={panel} role="dialog" aria-modal={navigation ? undefined : true} aria-labelledby={titleId}
-        data-drag-body={dragBody || undefined} data-map-expanded={mapPreview && expanded || undefined}
+      <section className="field-sheet" ref={panel} role="dialog" aria-modal={mapSheet ? mapSheet.level === 'high' || undefined : navigation ? undefined : true} aria-labelledby={titleId}
+        data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level} data-map-product-rows={mapSheet ? Math.min(2, mapSheet.productRows) : undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}>
         <div className="field-sheet-grip">
-          {detailHeader && mapPreview && !expanded
-            ? <button type="button" className="field-detail-expand" aria-label="展开完整详情" onClick={() => setExpanded(true)}><span className="field-sheet-handle" /></button>
-            : <div className="field-sheet-handle" />}
-          {detailHeader ? <FieldDetailHeader {...detailHeader} title={title} titleId={titleId} onClose={close} closeLabel={'关闭' + label} />
-            : <header><div><small>{label} · {mapPreview && !expanded ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
-            {mapPreview && !expanded && <button type="button" data-no-swipe className="field-icon-button field-sheet-expand" onClick={() => setExpanded(true)} aria-label="展开完整详情"><ChevronUp size={19} /></button>}
-            <button type="button" data-no-swipe className="field-icon-button" onClick={close} aria-label={'关闭' + label}><X size={21} /></button>
+          {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheet.level === 'high' ? '收至中档' : '向上展开一档'}
+            onClick={() => snap(mapSheet.level === 'middle' ? 'high' : 'middle')}
+            onKeyDown={event => {
+              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+              event.preventDefault();
+              if (event.key === 'ArrowUp') snap(mapSheet.level === 'low' ? 'middle' : 'high');
+              else snap(mapSheet.level === 'high' ? 'middle' : mapSheet.level === 'middle' ? 'low' : 'closed');
+            }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}
+          {detailHeader ? <FieldDetailHeader {...detailHeader} title={title} titleId={titleId} onClose={requestClose} closeLabel={'关闭' + label} />
+            : <header><div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
+            <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={'关闭' + label}><X size={21} /></button>
           </header>}
         </div>
         {children}

@@ -60,7 +60,7 @@ export function FieldMapSearchResults({ groups, emptyBooths = noEmptyBooths, que
     onClose();
   }
 
-  useFieldSheetDrag(panel, close, true, false, undefined, {
+  useFieldSheetDrag(panel, close, true, false, {
     scrollArea: scroller,
     allowDragFrom: control => control.matches('.live-field-task'),
     keyboardInput: focusedMapSearch,

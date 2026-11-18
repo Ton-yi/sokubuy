@@ -11,7 +11,7 @@ function visibleBounds(surface: HTMLElement, stickyGrip: HTMLElement | null, ins
 }
 
 export function animateDeferralDisclosure(card: HTMLElement, region: HTMLElement, sheet: HTMLElement,
-  picker: HTMLElement, open: boolean, memory: DeferralScroll) {
+  picker: HTMLElement, open: boolean, memory: DeferralScroll, requestMapSpace?: (expand: boolean) => void) {
   const height = region.getBoundingClientRect().height;
   if (!open && !height && memory.beforeOpen === null) return;
 
@@ -28,7 +28,7 @@ export function animateDeferralDisclosure(card: HTMLElement, region: HTMLElement
   const bottomPadding = card.clientTop + parseFloat(getComputedStyle(card).paddingBottom);
   const fullCardHeight = card.offsetHeight - height + naturalHeight;
   const backdrop = sheet.parentElement;
-  const partialMap = backdrop?.hasAttribute('data-map-preview') && !sheet.hasAttribute('data-map-expanded');
+  const partialMap = Boolean(requestMapSpace && sheet.dataset.mapLevel !== 'high');
   // Decide which controls fit the final drawer before starting. Switching from
   // the wheels to the whole card mid-frame would jump on short map previews.
   const finalBounds = backdrop ? visibleBounds(backdrop, sticky, parseFloat(getComputedStyle(backdrop).paddingTop)) : initialBounds;
@@ -39,8 +39,8 @@ export function animateDeferralDisclosure(card: HTMLElement, region: HTMLElement
   const targetBottom = open ? visibleClock ?? picker : summary;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || !region.animate;
   card.toggleAttribute('data-moving', !reduce);
-  if (open && partialMap && fullCardHeight > initialBounds.bottom - initialBounds.top) card.setAttribute('data-grow-preview', '');
-  if (!open) card.removeAttribute('data-grow-preview');
+  if (open && partialMap && fullCardHeight > initialBounds.bottom - initialBounds.top) requestMapSpace?.(true);
+  if (!open) requestMapSpace?.(false);
 
   const from = naturalHeight ? Math.min(1, height / naturalHeight) : 0;
   const finalRows = open ? '1fr' : '0fr';

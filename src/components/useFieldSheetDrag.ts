@@ -1,4 +1,6 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import { createMapSheetDrag, type MapSheetOptions } from './fieldMapSheetDrag.ts';
+import type { MapSheetDestination } from '../lib/field-map-sheet-motion.ts';
 import { shouldDismissFieldSheet } from '../lib/swipe.ts';
 
 type Point = { x: number; y: number; at: number };
@@ -14,6 +16,7 @@ type Drag = {
 };
 
 type DragOptions = {
+  mapSheet?: MapSheetOptions;
   scrollArea?: RefObject<HTMLElement | null>;
   allowDragFrom?: (control: Element) => boolean;
   keyboardInput?: () => HTMLElement | undefined;
@@ -24,14 +27,20 @@ const controls = 'input, textarea, select, a, dialog, [contenteditable], [role=l
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 
 export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean,
-  expand?: () => void, options?: DragOptions) {
-  const latest = useRef({ close, dragBody, disabled, expand, options });
-  latest.current = { close, dragBody, disabled, expand, options };
+  options?: DragOptions) {
+  const latest = useRef({ close, dragBody, disabled, options });
+  latest.current = { close, dragBody, disabled, options };
 
-  useEffect(() => {
+  const mapEnabled = Boolean(options?.mapSheet);
+  const controller = useRef<ReturnType<typeof createMapSheetDrag> | null>(null);
+  useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
     const sheet = element;
+    const map = mapEnabled ? createMapSheetDrag(sheet, () => latest.current.options!.mapSheet!, () => {
+      if (!latest.current.disabled) latest.current.close();
+    }) : undefined;
+    controller.current = map ?? null;
     let drag: Drag | undefined;
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressClickUntil = 0;
@@ -51,8 +60,9 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const canMove = pullArea || Boolean(grip) || scroller.scrollTop <= 1;
       const keyboardInput = grip ? undefined : options?.keyboardInput?.();
       // A nested card still recognizes short moves as taps.
-      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: !pullArea && Boolean(latest.current.expand),
+      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: Boolean(map) && options?.mapSheet?.level !== 'high',
         keyboardInput, startDistance: control && !pullArea ? 13 : 7 };
+      if (drag) map?.hold();
     }
 
     function move(event: Event, id: number, point: Point) {
@@ -61,19 +71,21 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const dx = point.x - drag.start.x;
       const dy = point.y - drag.start.y;
       if (!drag.moving) {
-        if ((dy < -7 && !drag.canExpand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { drag = undefined; return; }
+        if ((dy < -7 && !drag.canExpand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { map?.resume(); drag = undefined; return; }
         if (Math.abs(dy) < drag.startDistance || Math.abs(dy) < Math.abs(dx) * 1.2) return;
         if (dy > 0 && drag.keyboardInput) {
           // End this gesture at the keyboard. The next pull can dismiss the drawer.
           const input = drag.keyboardInput;
+          map?.resume();
           drag = undefined;
           suppressClickUntil = point.at + 400;
           if (event.cancelable) event.preventDefault();
           input.blur();
           return;
         }
-        if (!drag.canMove || !event.cancelable) { drag = undefined; return; }
+        if (!drag.canMove || !event.cancelable) { map?.resume(); drag = undefined; return; }
         drag.moving = dy > 0 ? 'down' : 'up';
+        if (map) map.begin(drag.start);
         sheet.dataset.sheetMotion = 'dragging';
         if (event instanceof PointerEvent) {
           try { sheet.setPointerCapture(event.pointerId); }
@@ -83,9 +95,9 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (!event.cancelable) { cancel(); return; }
       // Let the sheet keep native scrolling until a downward pull is recognized.
       event.preventDefault();
+      if (map) { map.move(point); return; }
       drag.samples = [...drag.samples.filter(sample => point.at - sample.at <= 100), point];
-      if (drag.moving === 'up') sheet.style.setProperty('--field-sheet-expansion', `${Math.max(0, -dy)}px`);
-      else sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, dy)}px`);
+      sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, dy)}px`);
     }
 
     function settle(at: number, dismiss: boolean) {
@@ -98,7 +110,6 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         if (dismiss && !latest.current.disabled) latest.current.close();
         sheet.dataset.sheetMotion = 'rest';
         sheet.style.removeProperty('--field-sheet-offset');
-        sheet.style.removeProperty('--field-sheet-expansion');
       }, reducedMotion ? 0 : releaseMs);
     }
 
@@ -106,24 +117,26 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (!drag || drag.id !== id) return;
       const ended = drag;
       drag = undefined;
-      if (!ended.moving) return;
+      if (!ended.moving) { map?.resume(); return; }
+      if (map) {
+        suppressClickUntil = point.at + 400;
+        map.release(point);
+        return;
+      }
       const distance = point.y - ended.start.y;
       const recent = ended.samples.find(sample => point.at - sample.at <= 100);
       const velocity = recent ? (point.y - recent.y) / Math.max(16, point.at - recent.at) : 0;
-      if (ended.moving === 'up') {
-        if (!latest.current.disabled && (distance < -42 || (distance < -18 && velocity < -.45))) latest.current.expand?.();
-        sheet.style.removeProperty('--field-sheet-expansion');
-        settle(point.at, false);
-        return;
-      }
       settle(point.at, !latest.current.disabled && shouldDismissFieldSheet(distance, velocity, sheet.offsetHeight));
     }
 
     function cancel(at = performance.now()) {
-      if (drag?.moving) {
-        sheet.style.removeProperty('--field-sheet-expansion');
+      if (map && drag?.moving) {
+        suppressClickUntil = at + 400;
+        map.cancel();
+      } else if (drag?.moving) {
         settle(at, false);
       }
+      if (!drag?.moving) map?.resume();
       drag = undefined;
     }
 
@@ -178,6 +191,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     sheet.addEventListener('touchcancel', touchCancel, { passive: true });
     sheet.addEventListener('click', click, true);
     return () => {
+      controller.current = null;
+      map?.destroy();
       clearTimeout(releaseTimer);
       sheet.removeEventListener('pointerdown', pointerDown);
       window.removeEventListener('pointermove', pointerMove, true);
@@ -190,5 +205,12 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       sheet.removeEventListener('touchcancel', touchCancel);
       sheet.removeEventListener('click', click, true);
     };
-  }, [panel]);
+  }, [panel, mapEnabled]);
+
+  useLayoutEffect(() => {
+    if (options?.mapSheet) controller.current?.sync(options.mapSheet.level);
+  }, [options?.mapSheet?.level]);
+  return useCallback((next: MapSheetDestination, after?: () => void) => {
+    if (!latest.current.disabled) controller.current?.settle(next, after);
+  }, []);
 }

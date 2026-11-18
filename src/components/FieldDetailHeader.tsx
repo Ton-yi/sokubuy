@@ -1,20 +1,55 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { type LucideIcon } from 'lucide-react';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
   subtitle: string;
+  subtitleEnd?: ReactNode;
+  compact?: boolean;
   status?: ReactNode;
   actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean }[];
 };
 
-export function FieldDetailHeader({ title, titleId, subtitle, status, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
+export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, compact, status, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string;
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const items = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const popup = items.current;
+    const button = trigger.current;
+    if (!open || !compact || !popup || !button) return;
+    popup.showPopover?.();
+    function position() {
+      if (!popup || !button) return;
+      const anchor = button.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const top = (viewport?.offsetTop ?? 0) + 8;
+      const bottom = (viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 8;
+      const above = anchor.top - top - 4;
+      const below = bottom - anchor.bottom - 4;
+      const upward = above >= below;
+      popup.style.maxHeight = Math.max(44, upward ? above : below) + 'px';
+      popup.style.left = Math.max((viewport?.offsetLeft ?? 0) + 8, anchor.right - popup.offsetWidth) + 'px';
+      popup.style.top = (upward ? Math.max(top, anchor.top - 4 - popup.offsetHeight) : anchor.bottom + 4) + 'px';
+    }
+    position();
+    // Keep the menu attached while a snap settles or the viewport changes.
+    const observer = new ResizeObserver(position);
+    const sheet = button.closest('.field-sheet');
+    if (sheet) observer.observe(sheet);
+    window.addEventListener('resize', position);
+    window.visualViewport?.addEventListener('resize', position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.visualViewport?.removeEventListener('resize', position);
+      if (popup.isConnected && popup.hasAttribute('popover')) popup.hidePopover?.();
+    };
+  }, [open, compact]);
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {
@@ -28,7 +63,9 @@ export function FieldDetailHeader({ title, titleId, subtitle, status, actions, o
     <button type="button" data-no-swipe className="field-detail-header-close" onClick={onClose} aria-label={closeLabel}>
       <img src="/icons/field-detail-close.svg" alt="" />
     </button>
-    {subtitle && <small className="field-detail-subtitle" title={subtitle}>{subtitle}</small>}
+    {(subtitle || subtitleEnd) && <small className="field-detail-subtitle" title={subtitle}>
+      <span>{subtitle}</span>{subtitleEnd}
+    </small>}
     {status && <div className="field-detail-header-status" data-no-swipe>{status}</div>}
     <h2 id={titleId} title={title}>{title}</h2>
     {actions.length > 0 && <div className="field-detail-menu" ref={menu} data-no-swipe
@@ -45,7 +82,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, status, actions, o
         aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen(previous => !previous)}>
         <img src="/icons/field-detail-menu.svg" alt="" />
       </button>
-      {open && <div id={menuId} className="field-detail-menu-items" role="group" aria-label="更多操作">
+      {open && <div id={menuId} ref={items} popover={compact ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
         {actions.map(({ label, icon: Icon, onSelect, disabled }) => <button type="button" key={label} disabled={disabled}
           onClick={() => {
             setOpen(false);

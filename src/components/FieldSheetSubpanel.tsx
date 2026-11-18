@@ -3,7 +3,7 @@ import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { createPortal } from 'react-dom';
 import { useFieldSheetEditorVisibility } from './useFieldViewport.ts';
 
-type SheetLayers = { host: RefObject<HTMLDivElement | null>; backdrop: RefObject<HTMLDivElement | null>; navigation?: RefObject<HTMLElement | null> };
+type SheetLayers = { host: RefObject<HTMLDivElement | null>; backdrop: RefObject<HTMLDivElement | null>; navigation?: RefObject<HTMLElement | null>; deferralSpace?: RefObject<(expand: boolean) => void>; onSubpanelChange?: (open: boolean) => void };
 export const FieldSheetLayers = createContext<SheetLayers | null>(null);
 
 export function handleFieldPanelKey(event: KeyboardEvent, panel: HTMLElement, dismiss: () => void, navigation?: HTMLElement | null) {
@@ -45,6 +45,7 @@ export default function FieldSheetSubpanel({ children, onDismiss, returnFocus, s
     const background = layers?.backdrop.current;
     const wasInert = background?.inert ?? false;
     if (background) background.inert = true;
+    layers?.onSubpanelChange?.(true);
     function keyDown(event: KeyboardEvent) {
       if (surface) handleFieldPanelKey(event, surface, () => close.current(), layers?.navigation?.current);
     }
@@ -52,6 +53,7 @@ export default function FieldSheetSubpanel({ children, onDismiss, returnFocus, s
     return () => {
       document.removeEventListener('keydown', keyDown);
       if (background) background.inert = wasInert;
+      layers?.onSubpanelChange?.(false);
       const target = opener.current;
       queueMicrotask(() => {
         if (target?.isConnected && !target.closest('[inert]') && !document.querySelector('[data-field-sheet-subpanel],dialog[open]') &&

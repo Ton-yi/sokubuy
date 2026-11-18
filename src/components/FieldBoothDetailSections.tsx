@@ -119,8 +119,8 @@ export function FieldProductEditStatus({ status, onRetry }: { status?: string; o
   </p>;
 }
 
-export function FieldBoothProducts({ rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync }: Props & {
-  states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
+export function FieldBoothProducts({ compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync }: Props & {
+  compact?: boolean; states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
   syncStatus?: string; retrySync?: () => void;
   onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
 }) {
@@ -133,8 +133,8 @@ export function FieldBoothProducts({ rows, scope, onEdit, editableKeys, states, 
     {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => {
       event.stopPropagation(); onEdit(undefined, undefined, event.currentTarget);
     }}>编辑商品明细</button>}
-    <table><thead><tr><th scope="col">商品名</th><th scope="col">{anyPrice ? '单价' : '参考单价'}</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">{anyQuantity ? '数量' : '需要数'}</th></tr></thead>
-      <tbody>{products.map(product => {
+    <div className="booth-product-list" data-product-rows={Math.min(products.length, 3)}><table><thead><tr><th scope="col">商品名</th><th scope="col">{anyPrice ? '单价' : '参考单价'}</th><th className="booth-product-times" aria-label="乘号" /><th scope="col" className="booth-product-quantity">{anyQuantity ? '数量' : '需要数'}</th></tr></thead>
+      <tbody>{products.map((product, index) => {
         const value = summary?.get(product.key);
         const price = value ? value.price : product.unitPriceMinor;
         const quantity = value?.quantity ?? product.quantity;
@@ -142,23 +142,20 @@ export function FieldBoothProducts({ rows, scope, onEdit, editableKeys, states, 
         const previousPrice = price !== product.unitPriceMinor ? <small className="booth-product-original">原 {fieldMoney(product.unitPriceMinor)}</small> : null;
         const requested = quantity !== product.quantity ? <small className="booth-product-original">需 {product.quantity}</small> : null;
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
-        return <tr key={product.key} data-summary-product-key={product.key} onClick={event => {
-          event.stopPropagation();
-          if (editable) onEdit?.(product.key, 'quantity', event.currentTarget.querySelector<HTMLButtonElement>('.booth-product-quantity button') ?? undefined);
-        }}>
+        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={product.key}>
           <td><FieldProductName product={product} scope={scope} /></td>
-          <td className="booth-product-price" onClick={editable ? event => {
-            event.stopPropagation(); onEdit?.(product.key, 'price', event.currentTarget.querySelector('button') ?? undefined);
-          } : undefined}>{editable ? <button type="button" className="booth-product-value"
+          <td className="booth-product-price">{editable && price != null ? <button type="button" className="booth-product-value"
+            onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'price', event.currentTarget); }}
             aria-label={'编辑' + product.name + '的实际单价'} aria-description={previousPrice
               ? '现场单价 ' + priceLabel + '，参考单价 ' + fieldMoney(product.unitPriceMinor) : priceLabel}>{priceLabel}</button> : priceLabel}{previousPrice}</td>
           <td className="booth-product-times" aria-hidden="true">×</td>
           <td className="booth-product-quantity">{editable ? <button type="button" className="booth-product-value"
+            onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'quantity', event.currentTarget); }}
             aria-label={'编辑' + product.name + '的实购数量'} aria-description={requested
               ? '实购 ' + quantity + '，需要 ' + product.quantity : String(quantity)}>{quantity}</button> : quantity}{requested}</td>
         </tr>;
       })}</tbody>
-    </table>
+    </table></div>
     <FieldProductEditStatus status={syncStatus} onRetry={retrySync} />
     {!products.length && <p className="field-shared-empty">此摊位暂无商品需求。</p>}
   </section>;

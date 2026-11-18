@@ -2,7 +2,7 @@ import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Users, Camera, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2, Trash2 } from 'lucide-react';
+import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2, Trash2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -34,6 +34,7 @@ import { fieldTodoCandidates, matchesBoothPurchaseFilter, matchesFieldTask, matc
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import type { Rect } from '../domain/types.ts';
+import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import FieldMapViewport from './FieldMapViewport.tsx';
 import { FieldMapSearchBar, FieldMapSearchResults } from './FieldMapSearch.tsx';
 import FieldEventMenu from './FieldEventMenu.tsx';
@@ -99,8 +100,9 @@ type Props = {
   onRetryMap: () => void;
   onBack: () => void;
 };
-type BoothSheet = { kind: 'booth'; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
-type TaskSheet = { kind: 'task'; showPurchase?: boolean; showCommentFailure?: boolean; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
+type MapDetailSection = 'comments' | 'deferral';
+type BoothSheet = { kind: 'booth'; revealSection?: MapDetailSection; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
+type TaskSheet = { kind: 'task'; revealSection?: MapDetailSection; showPurchase?: boolean; showCommentFailure?: boolean; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
 type RouteVisit = { route: FieldSavedRoute; index: number; mode: 'practice' | 'live' };
 type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string };
 type Sheet = TaskSheet
@@ -180,6 +182,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [readError, setReadError] = useState('');
   const [accessLost, setAccessLost] = useState(false);
   const [writeError, setWriteError] = useState('');
+  const [estimateTarget, setEstimateTarget] = useState<HTMLSpanElement | null>(null);
   const [statusTarget, setStatusTarget] = useState<HTMLSpanElement | null>(null);
   const [photoRevision, setPhotoRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -247,8 +250,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const keyboardField = viewportBounds?.keyboardVisible ? document.activeElement : null;
   const chatKeyboardVisible = tab === 'chat' && !sheet && Boolean(keyboardField?.closest('.live-field-chat-panel'));
   const mapKeyboardVisible = tab === 'map' && !sheet && mapSearch && Boolean(keyboardField?.hasAttribute('data-field-map-query'));
-  const mapControlsHidden = tab === 'map' && mapChromeHidden && !sheet;
   const mapDetailOpen = tab === 'map' && (sheet?.kind === 'task' || sheet?.kind === 'booth');
+  const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');
+  const [mapSubpanelOpen, setMapSubpanelOpen] = useState(false);
+  const mapSheetControl = useRef<((level: MapSheetLevel, onSettled?: () => void) => void) | null>(null);
+  const compactMapDetail = mapDetailOpen && mapSheetLevel === 'low';
+  const mapAvailable = mapDetailOpen && mapSheetLevel !== 'high' && !mapSubpanelOpen;
+  const mapControlsHidden = tab === 'map' && mapChromeHidden && (!sheet || mapDetailOpen);
+  const expandMapSheet = (onSettled?: () => void) => mapSheetControl.current?.('high', onSettled);
+  useLayoutEffect(() => {
+    if (!mapDetailOpen) setMapSheetLevel('middle');
+  }, [mapDetailOpen]);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
   const opener = useRef<HTMLElement | SVGElement | null>(null);
@@ -407,6 +419,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const detailSheet = sheet?.kind === 'task' || sheet?.kind === 'booth' ? sheet : undefined;
   const detailRow = sheet?.kind === 'task' ? task : boothSheetRows?.[0];
   const detailGroup = detailRow ? boothsById.get(fieldBoothTodoKey(detailRow)) : undefined;
+  const mapDetailIdentity = detailGroup?.id ?? (detailSheet?.kind === 'task' ? detailSheet.id : detailSheet?.code);
+  const requestedMapSection = detailSheet?.showDeferral ? 'deferral'
+    : detailSheet?.kind === 'task' ? detailSheet.focusCommentId ?? (detailSheet.showCommentFailure ? 'comment-failure' : undefined)
+    : detailSheet?.focusComments ? 'comments' : undefined;
+  useLayoutEffect(() => {
+    if (mapDetailOpen && requestedMapSection) mapSheetControl.current?.('high');
+  }, [mapDetailOpen, mapDetailIdentity, requestedMapSection]);
   const detailIds = useMemo(() => detailGroup?.rows.map(row => row.taskId).sort() ?? [], [detailGroup]);
   const toolGroup = sheet?.kind === 'booth-tools' ? boothsById.get(sheet.groupId) : undefined;
   const venues = useMemo(() => [...new Map(maps.flatMap(map => map.hall?.venue ? [[map.hall.venue.id, map.hall.venue] as const] : [])).values()], [maps]);
@@ -671,7 +690,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function openSheet(value: Sheet, target?: HTMLElement | SVGElement, focus?: string) {
     if (write.current || batchWriting.current) return;
-    if (!sheet) opener.current = target ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (!sheet || (mapDetailOpen && target?.closest('[data-field-booth]'))) {
+      opener.current = target ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    }
     if (tab === 'map' && mapSearch && (value.kind === 'booth' || value.kind === 'task')) closeMapSearch();
     setWriteError('');
     if (focus) {
@@ -1582,10 +1603,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const detailWritable = !!detailGroup && !previewDetail && detailGroup.rows.every(row => canSavePurchase(states.get(row.taskId)));
   const legacyWithDraft = detailGroup?.rows.find(row => purchaseQueue.tasks.has(row.taskId));
   const hiddenDetailSections = preferences.hiddenDetailSections;
-  const hidePurchaseSummary = hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
+  const hidePurchaseSummary = !compactMapDetail && hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
     (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
   const sectionOrder = preferences.detailOrder.filter(id => {
-    if (!hiddenDetailSections.includes(id) || id === 'purchase') return true;
+    if (!hiddenDetailSections.includes(id) || id === 'purchase' || (compactMapDetail && id === 'goods') || detailSheet?.revealSection === id) return true;
     if (id === 'deferral') return detailSheet?.showDeferral;
     if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
     return false;
@@ -1731,6 +1752,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const actions: FieldDetailHeaderOptions['actions'][number][] = [
       { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
     ];
+    if (compactMapDetail) {
+      const reveal = (section: MapDetailSection) => expandMapSheet(() => {
+        if (visibleSheet.current !== detailSheet) return;
+        flushSync(() => setSheet({ ...detailSheet, revealSection: section }));
+        const panel = root.current?.querySelector<HTMLElement>('.field-sheet[data-booth-detail]');
+        const target = panel?.querySelector<HTMLElement>(section === 'comments' ? '.field-task-comments' : '.field-deferral-disclosure');
+        if (!panel || !target) return;
+        const toggle = section === 'deferral' && target.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
+          toggle.focus({ preventScroll: true });
+          toggle.click();
+          return;
+        }
+        const top = panel.querySelector('.field-sheet-grip')?.getBoundingClientRect().bottom ?? panel.getBoundingClientRect().top;
+        panel.scrollBy({ top: target.getBoundingClientRect().top - top - 6,
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      });
+      actions.unshift({ label: '评论', icon: MessageCircle, onSelect: () => reveal('comments') });
+      if (preferences.deferral.enabled && !previewDetail && deferrals.snapshot) {
+        actions.splice(1, 0, { label: '滞后', icon: Clock3, onSelect: () => reveal('deferral') });
+      }
+    }
     if (hidePurchaseSummary) actions.push({ label: '查看购买记录', icon: ClipboardList, onSelect: () => {
       setSheet({ ...detailSheet, showPurchase: true });
       requestAnimationFrame(() => document.querySelector('.field-detail-sections .booth-purchase')?.scrollIntoView({ block: 'nearest' }));
@@ -1743,7 +1786,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
         actions.push({ label: '添加临时订单', icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); setSheet({ kind: 'add' });} });
       }
-      actions.push({ label: '删除该摊位', icon: Trash2,
+      if (!compactMapDetail) actions.push({ label: '删除该摊位', icon: Trash2,
         disabled: busy || members.some(row => {
           const state = states.get(row.taskId);
           return !state || state.settlementFrozen || state.settlementLocationLocked || state.boothPurchase?.pendingAllocation;
@@ -1751,6 +1794,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         onSelect: () => { void groupAction(detailGroup, { type: 'remove' }); } });
     }
     header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
+      compact: compactMapDetail, subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
       status: <span ref={setStatusTarget} />, actions };
   }
 
@@ -1869,6 +1913,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </span>;
   const eventMenu = <FieldEventMenu triggerHeading={tab === 'tasks' ? eventHeading : undefined} open={eventMenuOpen} onOpenChange={open => {
     if (open) {
+      if (mapDetailOpen) closeSheet();
       if (mapSearch) closeMapSearch();
       setChromeHidden(false);
     }
@@ -1911,14 +1956,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-panel={tab} data-route-editing={routeEditingTasks || undefined}
-    data-map-chrome-hidden={mapControlsHidden || undefined} data-sheet-navigation={sheet && !hideNavigation ? true : undefined}
+    data-map-sheet-level={mapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
+    data-sheet-navigation={sheet && !mapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined} data-nav-keyboard={coveredNavigation || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
     style={viewportBounds ? { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px',
       '--live-field-nav-offset': viewportBounds.navigationOffset + 'px' } as CSSProperties : undefined}>
     <div className="field-frame" data-chrome-hidden={!sheet && !routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
-      <div className="live-field-workspace" inert={Boolean(sheet) || navDialogs.length > 0}>
+      <div className="live-field-workspace" inert={Boolean(sheet && !mapAvailable) || navDialogs.length > 0}>
       {tab !== 'tasks' && tab !== 'map' && topbar}
       <main className="field-main" ref={mainViewport} data-panel={tab}
         onScroll={event => {
@@ -1934,7 +1980,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {tab !== 'map' && (queueHasAttention || (tab === 'tasks' && (recoveryRows.length > 0 || boothEntries.length > 0))) && purchaseSyncButton}
         <section className="live-field-map-panel" aria-label="活动地图" hidden={tab !== 'map'}>
           {activity && !dayWithoutMap ? <FieldMapViewport key={activity.map.id} map={activity.map} background={activity.background}
-            active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch}
+            active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!mapDetailOpen || mapAvailable)}
             zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
             highlight={mapHighlight} route={routeViewport} backgroundOpacity={preferences.map.backgroundOpacity / 100}
             showPrefixOverride={preferences.map.boothPrefix === 'template' ? undefined : preferences.map.boothPrefix === 'show'}
@@ -1947,7 +1993,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailOpen={mapDetailOpen}
             onLocateCurrentRouteStop={routeVisit && routeStop ? trigger => showRouteStop(routeVisit, trigger) : undefined}
-            onBackgroundTap={routeDisplayed ? () => undefined : toggleMapChrome} onMapInteraction={() => setMapChromeHidden(false)}
+            onBackgroundTap={!routeDisplayed || mapDetailOpen ? toggleMapChrome : undefined} onMapInteraction={() => setMapChromeHidden(false)}
             onBoothSingle={openMapCell}
             onBoothDouble={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
             onBoothHold={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.hold, target)} />
@@ -1964,7 +2010,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   {routeProgress && <span role="status">{routeVisit?.mode === 'practice' && routeStop ? '演练 · ' : ''}{routeProgress}</span>}
                 </div>
               </div>
-                : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { setEventMenuOpen(false); setMapSearch(true); }}
+                : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (mapDetailOpen) closeSheet(); setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
               {showRouteArrowSettings && <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />}
               <div className="live-field-map-header-actions">
@@ -1975,7 +2021,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               </div>
             </header>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
-              {!sheet && routeNavigation}
+              {(!sheet || compactMapDetail) && routeNavigation}
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? syncLabel : pageStatus}</span></button>}
@@ -2131,7 +2177,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <button type="button" className="text-button" onClick={() => setNotice(undefined)}>关闭</button>
       </div>}
       </div>
-      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={mapControlsHidden}
+      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={mapDetailOpen || mapControlsHidden}
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => {
@@ -2187,7 +2233,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {imageViewerCategory && <FieldImageViewer key={imageGroupId ?? task?.taskId} scope={{ client, teamId, eventId, userId }}
       entries={imageViewerEntries} initialCategory={imageViewerCategory} onClose={closeSheet} restoreTo={opener.current} />}
     {sheet && !imageViewerOpen && <FieldSheet key={routeOwnsSheet ? `${routeVisit?.route.id}:${routeVisit?.index}` : undefined}
-      navigation={navigation} detailHeader={header}
+      navigation={mapDetailOpen ? undefined : navigation} detailHeader={header}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -2199,14 +2245,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
       close={() => { if (!fieldMarks.busy && !mapMarks.busy) closeSheet(); }} restoreTo={opener.current} label="现场操作"
-      mapPreview={mapDetailOpen} settingsList={sheet.kind === 'settings'} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'}
+      mapSheet={mapDetailOpen ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
+        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings'}
       dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy}>
       {errors}{capture}
-      {routeOwnsSheet && <div className="live-field-route-sheet-actions">{routeNavigation}
+      {routeOwnsSheet && !compactMapDetail && <div className="live-field-route-sheet-actions">{routeNavigation}
         {routeVisit?.mode === 'live' && !!markHallOptions.length && <button type="button" className="secondary"
           onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={16} aria-hidden="true" />标记</button>}
       </div>}
-      {sheet.kind === 'booth' && sheet.routePick && routeDraft && <button type="button" className="primary"
+      {sheet.kind === 'booth' && sheet.routePick && routeDraft && (!compactMapDetail || !detailGroup) && <button type="button" className="primary"
         disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
           if (sheet.routePick) addRouteStop(sheet.routePick);
           closeSheet();
@@ -2282,7 +2329,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
         <FieldDetailSections order={sectionOrder} sections={{
-          goods: <FieldBoothProducts scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
+          goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
             retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
             onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
@@ -2291,7 +2338,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
             {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
-            <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
+            <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
               edits={detailProductEdits} productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
               onProductEdit={(key, field, value, revision, versions) => productEdits.save(detailGroup, versions, key, field, value, revision)}
               flushProductEdits={() => productEdits.flush(detailGroup)}

@@ -1,8 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { animateDeferralDisclosure, type DeferralScroll } from './fieldDetailMotion.ts';
 
+import { FieldSheetLayers } from './FieldSheetSubpanel.tsx';
+
 export default function FieldDeferralDisclosure({ reveal, children }: { reveal?: boolean; children: ReactNode }) {
+  const deferralSpace = useContext(FieldSheetLayers)?.deferralSpace;
   const [open, setOpen] = useState(Boolean(reveal));
   const id = useId();
   const section = useRef<HTMLElement>(null);
@@ -16,8 +19,8 @@ export default function FieldDeferralDisclosure({ reveal, children }: { reveal?:
     const sheet = card?.closest<HTMLElement>('.field-sheet');
     const picker = region?.querySelector<HTMLElement>('.field-deferral-picker');
     if (!card || !region || !sheet || !picker) return;
-    return animateDeferralDisclosure(card, region, sheet, picker, open, memory.current);
-  }, [open]);
+    return animateDeferralDisclosure(card, region, sheet, picker, open, memory.current, deferralSpace?.current);
+  }, [open, deferralSpace]);
 
   return <section ref={section} className="live-field-detail-defer field-deferral-disclosure">
     <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>

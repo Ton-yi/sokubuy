@@ -33,6 +33,7 @@ type Props = {
   productEditStatus?: string;
   retryProductEdits?: () => void;
   statusTarget?: HTMLElement | null;
+  estimateTarget?: HTMLElement | null;
   hideSummary?: boolean;
   canEdit: boolean;
   busy?: boolean;
@@ -71,7 +72,7 @@ export default function FieldBoothPurchaseEditor(props: Props) {
   return <PurchaseEntry key={props.storageKey} {...props} />;
 }
 
-function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, edits = emptyEdits, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
+function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, edits = emptyEdits, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
@@ -212,7 +213,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
   commitOnLeave.current = commitProduct;
   useLayoutEffect(() => () => { if (cell.current) commitOnLeave.current(); }, []);
 
-  function startEditing(next: InputView, trigger?: HTMLElement, productKey?: string, field: PurchaseProductField = 'quantity') {
+  function startEditing(next: InputView, trigger?: HTMLElement, productKey?: string, field?: PurchaseProductField) {
     if (waiting || view || (!canEdit && next !== 'note')) return;
     returnFocus.current = trigger ?? entry.current?.querySelector<HTMLButtonElement>(next === 'note' ? '[data-field-purchase-note]' : '[data-field-price]') ?? null;
     productSource.current = next === 'products' ? trigger?.closest<HTMLElement>('.booth-detail-products[data-editable]') ?? null : null;
@@ -229,9 +230,11 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     if (!panel?.isConnected) return;
     let target: HTMLElement | null = next === 'note' ? note.current : amount.current;
     if (next === 'products') {
-      const rows = Array.from(panel.querySelectorAll<HTMLElement>('[data-product-key]'));
-      const row = productKey === undefined ? rows[0] : rows.find(row => row.dataset.productKey === productKey);
-      target = row?.querySelector<HTMLInputElement>('[data-product-field="' + field + '"]') ?? panel.querySelector<HTMLButtonElement>('.booth-purchase-close');
+      target = panel;
+      if (productKey && field) {
+        const row = Array.from(panel.querySelectorAll<HTMLElement>('[data-product-key]')).find(row => row.dataset.productKey === productKey);
+        target = row?.querySelector<HTMLInputElement>('[data-product-field="' + field + '"]:not(:disabled)') ?? panel;
+      }
     }
     // Keep the keyboard request inside the initiating tap on iOS.
     target?.focus({ preventScroll: true });
@@ -271,7 +274,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
       }
       if (wanted === 'price') startEditing('amount');
       else if (wanted === 'note') startEditing('note');
-      else if (wanted === 'partial' || wanted === 'complete-partial') startEditing('products', undefined, products[0]?.key);
+      else if (wanted === 'partial' || wanted === 'complete-partial') startEditing('products', undefined, products[0]?.key, 'quantity');
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, canEdit]);
@@ -380,6 +383,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
 
   return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-summary-hidden={hideSummary || undefined}
     data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
+    {estimateTarget && createPortal(expectedLabel, estimateTarget)}
     {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
     {!hideSummary && <div className="booth-purchase-summary">
       <div className="booth-purchase-headings">
@@ -401,7 +405,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, hi
     </div>}
     {!hideSummary && showDetailSurroundings && <>{photos}{feedback}</>}
     {view && <FieldSheetSubpanel scrollForm={view !== 'note'} onDismiss={closeEditor} returnFocus={returnFocus.current}>
-      <section ref={editor} role="dialog" aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view} data-field-park-nav={view !== 'note' || undefined}
+      <section ref={editor} role="dialog" tabIndex={-1} aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view} data-field-park-nav={view !== 'note' || undefined}
         aria-label={view === 'note' ? '编辑购买备注' : view === 'amount' ? '编辑实际使用金额' : '编辑商品购买情况'}
         onPointerDown={event => {
           if (event.pointerType !== 'touch' && event.button === 0) beginSwipe(event.target, event.clientX, event.clientY);

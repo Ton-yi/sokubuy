@@ -402,8 +402,7 @@ export default function FieldMapViewport({
 
   const locateLabel = onLocateCurrentRouteStop ? '定位当前路线摊位' : '恢复默认缩放';
   const measured = viewport.width > 0 && viewport.height > 0;
-  const controlsHidden = detailOpen || !controlsVisible;
-  return <div className="field-map-camera">
+  return <div className="field-map-camera" data-detail-open={detailOpen || undefined}>
     <div ref={surface} className="field-map-camera-surface" onPointerDown={start} onPointerMove={move}
       onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
       onLostPointerCapture={event => { if (event.target === event.currentTarget) finish(event, true); }}
@@ -420,7 +419,7 @@ export default function FieldMapViewport({
       </div>}
     </div>
     {active && measured && <div className="field-map-camera-controls" aria-label="地图缩放"
-      data-controls-hidden={controlsHidden || undefined} inert={controlsHidden}>
+      data-controls-hidden={!controlsVisible || undefined} inert={!controlsVisible}>
       <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
       <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
       <button type="button" title={locateLabel} aria-label={locateLabel} onClick={event => locate(event.currentTarget)}><LocateFixed size={18} /></button>

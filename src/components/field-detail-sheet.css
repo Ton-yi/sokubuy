@@ -74,3 +74,77 @@
   border-radius: 12px;
 }
 .field-detail-sections > .field-task-comments { grid-template-columns: minmax(0, 1fr); }
+
+.field-detail-menu-items[popover] {
+  position:fixed; inset:auto; margin:0; overflow-y:auto; overscroll-behavior:contain;
+}
+.field-sheet[data-map-level="low"] {
+  --map-compact-product-row:1.375rem;
+}
+.field-sheet[data-map-level="low"] .field-sheet-grip > .field-booth-detail-header {
+  grid-template-columns:36px minmax(0,1fr) auto 36px; grid-template-rows:minmax(14px,auto) minmax(23px,auto);
+  align-content:center; min-height:42px; padding:0; gap:0 3px;
+}
+.field-sheet[data-map-level="low"] .field-booth-detail-header :is(.field-detail-header-close, .field-detail-more) {
+  width:36px; height:36px; min-height:36px;
+}
+.field-sheet[data-map-level="low"] .field-booth-detail-header .field-detail-subtitle {
+  display:flex; align-items:baseline; gap:4px; min-width:0; font-size:.66rem;
+}
+.field-sheet[data-map-level="low"] .field-detail-subtitle > span {
+  min-width:0; overflow:hidden; text-overflow:ellipsis;
+}
+.field-sheet[data-map-level="low"] .field-detail-estimate {
+  flex:none; max-width:100%; color:#52695c; font-variant-numeric:tabular-nums;
+}
+.field-sheet[data-map-level="low"] .field-sheet-grip .field-booth-detail-header h2 { font-size:1.05rem; line-height:1.25; }
+.field-sheet[data-map-level="low"] .field-detail-sections { gap:5px; }
+.field-sheet[data-map-level="low"] .field-detail-sections > :not(.booth-detail-products, .booth-purchase) { display:none; }
+.field-sheet[data-map-level="low"] .booth-detail-products { order:0; padding:4px 9px; border-radius:9px; }
+.field-sheet[data-map-level="low"] .booth-purchase { order:1; }
+.field-sheet[data-map-level="low"] .booth-product-list { overflow:clip; }
+.field-sheet[data-map-level="low"] .booth-product-list:is([data-product-rows="2"],[data-product-rows="3"]) {
+  height:calc(var(--map-compact-product-row) * 2.5);
+}
+.field-sheet[data-map-level="low"] .booth-product-list[data-product-rows="3"] {
+  mask-image:linear-gradient(to bottom, black 80%, rgba(0,0,0,.5) 94%, transparent);
+}
+.field-sheet[data-map-level="low"] .booth-detail-products :is(thead,.booth-product-original) { display:none; }
+.field-sheet[data-map-level="low"] .booth-detail-products tbody tr { height:var(--map-compact-product-row); }
+.field-sheet[data-map-level="low"] .booth-detail-products td {
+  height:var(--map-compact-product-row); padding-block:0; font-size:.86rem; line-height:1.25; vertical-align:middle;
+}
+.field-sheet[data-map-level="low"] .booth-detail-products td:first-child {
+  max-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;
+}
+.field-sheet[data-map-level="low"] .booth-detail-products :is(.booth-product-value,.booth-product-name) {
+  min-height:0; max-width:100%; padding-block:0; line-height:inherit; white-space:nowrap;
+}
+.field-sheet[data-map-level="low"] .booth-detail-products .booth-product-name {
+  vertical-align:middle; overflow:hidden; text-overflow:ellipsis;
+}
+.field-sheet[data-map-level="low"] .booth-purchase-headings,
+.field-sheet[data-map-level="low"] .booth-purchase > .booth-purchase-photos { display:none; }
+.field-sheet[data-map-level="low"] .booth-purchase-summary { row-gap:0; column-gap:5px; }
+.field-sheet[data-map-level="low"] .booth-purchase-summary > button { min-height:36px; height:36px; padding:4px 6px; font-size:.82rem; }
+.field-sheet[data-map-level="low"] .booth-purchase-amount-entry > :last-child { font-size:inherit; }
+.field-sheet[data-map-level="low"] .booth-detail-products .field-shared-empty {
+  margin:0; min-height:var(--map-compact-product-row); font-size:.8rem;
+}
+
+@media (orientation:landscape) and (max-height:480px) and (min-width:480px) {
+  .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"] {
+    --map-compact-product-row:1.15rem;
+  }
+  .field-sheet[data-map-level="low"] .field-detail-expand { height:9px; min-height:9px; }
+  .field-sheet[data-map-level="low"] .field-sheet-grip > .field-booth-detail-header {
+    min-height:36px; grid-template-rows:minmax(12px,auto) minmax(20px,auto);
+  }
+  .field-sheet[data-map-level="low"] .field-detail-sections {
+    grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:center; gap:7px;
+  }
+  .field-sheet[data-map-level="low"] .booth-detail-products { padding-block:3px; }
+  .field-sheet[data-map-level="low"] .booth-purchase-summary {
+    grid-template-columns:minmax(0,1.12fr) minmax(0,.9fr) minmax(54px,1fr); column-gap:3px;
+  }
+}

@@ -57,7 +57,8 @@
 .booth-product-keyboard-edit:not(:focus-visible) { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
 .booth-detail-products .booth-product-times { width:1%; padding:3px clamp(6px,2cqi,12px); text-align:center; }
 .booth-detail-products { container-type:inline-size; }
-.booth-detail-products .booth-product-value { display:inline-block; min-height:32px; padding:0; border:0; background:transparent; font:inherit; color:inherit; font-variant-numeric:tabular-nums; cursor:pointer; }
+.booth-detail-products[data-editable] tbody tr { height:38px; }
+.booth-detail-products .booth-product-value { display:inline-block; min-height:0; width:auto; padding:0; border:0; background:transparent; font:inherit; color:inherit; font-variant-numeric:tabular-nums; cursor:pointer; }
 .booth-detail-products .booth-product-quantity { min-width:var(--booth-detail-quantity-width,3.5ch); padding-inline-start:0; text-align:left; }
 .booth-detail-note-head { justify-content:flex-start; align-items:center; }
 .booth-order-note-tabs { display:flex; position:relative; z-index:2; align-items:center; gap:4px; min-width:0; overflow-x:auto; scrollbar-width:none; }

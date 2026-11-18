@@ -105,10 +105,6 @@
 .field-deferral-reveal { display:grid; grid-template-rows:0fr; overflow:clip; }
 .field-deferral-reveal > div { min-height:0; }
 .field-sheet:has(.field-deferral-disclosure[data-moving]) { overflow-anchor:none; }
-.live-field-page .field-backdrop[data-map-preview] .field-sheet:has(.field-deferral-disclosure[data-grow-preview]) { height:100%; }
-.live-field-page .field-backdrop[data-map-preview] .field-sheet:has(.field-deferral-disclosure[data-moving]):not([data-sheet-motion='dragging']) {
-  transition:height 180ms cubic-bezier(.2,.75,.3,1);
-}
 @media (prefers-reduced-motion:reduce) {
   .field-deferral-disclosure > button svg { transition:none; }
 }
