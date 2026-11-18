@@ -25,6 +25,8 @@ type CommentCursor = Pick<FieldTaskComment, 'id' | 'createdAt'>;
 export type FieldTaskCommentTargets = { members: FieldChatMember[]; halls: FieldChatHall[] };
 export type FieldTaskCommentWrite = {
   operationId: string;
+  // Older durable drafts used the task endpoint and must replay there for the same receipt.
+  boothScope?: boolean;
   comment?: Pick<FieldTaskComment, 'id' | 'version'>;
   body: string;
   keptImages: readonly string[];
@@ -33,6 +35,17 @@ export type FieldTaskCommentWrite = {
   mentionAll: boolean;
   mentionHallIds: readonly string[];
 };
+
+const commentSaves = new EventTarget();
+type CommentEventScope = Omit<FieldTaskCommentScope, 'taskId'>;
+const commentEventKey = ({ teamId, eventId, userId }: CommentEventScope) => JSON.stringify([teamId, eventId, userId]);
+
+export function subscribeFieldTaskCommentSaves(scope: CommentEventScope, saved: (comment: FieldTaskComment) => void) {
+  const key = commentEventKey(scope);
+  const receive = (event: Event) => saved((event as CustomEvent<FieldTaskComment>).detail);
+  commentSaves.addEventListener(key, receive);
+  return () => commentSaves.removeEventListener(key, receive);
+}
 
 export const FIELD_TASK_COMMENT_PAGE_SIZE = 100;
 export const FIELD_TASK_COMMENT_MAX_LENGTH = 3000;
@@ -108,7 +121,7 @@ async function commentRpc(client: SupabaseClient, scope: FieldTaskCommentScope, 
   if (error && ['22023', '22P02', '23505', '23514'].includes(error.code)) {
     throw new FieldTaskCommentError('请核对评论内容、图片和提及对象。', true);
   }
-  if (error) throw new FieldTaskCommentError(procedure === 'write_field_task_comment'
+  if (error) throw new FieldTaskCommentError(procedure === 'write_field_task_comment' || procedure === 'write_field_booth_comment'
     ? '保存结果尚未确认，可重试同一条评论。' : '评论暂时无法同步，请检查网络后重试。');
   return data;
 }
@@ -187,7 +200,7 @@ export async function writeFieldTaskComment(client: SupabaseClient, scope: Field
     if (error && !duplicate) throw new FieldTaskCommentError('图片上传未确认，可重试同一条评论。');
     images.push(path);
   }
-  const data = await commentRpc(client, scope, 'write_field_task_comment', {
+  const data = await commentRpc(client, scope, draft.boothScope ? 'write_field_booth_comment' : 'write_field_task_comment', {
     p_operation_id: operationId, p_expected_user: scope.userId, p_comment_id: comment?.id ?? null,
     p_expected_version: comment?.version ?? null, p_body: body, p_images: images, p_mention_users: users,
     p_mention_all: mentionAll, p_mention_hall_ids: halls,
@@ -196,6 +209,7 @@ export async function writeFieldTaskComment(client: SupabaseClient, scope: Field
   if (item.id !== (comment?.id ?? operationId) || item.authorId !== scope.userId) {
     throw new FieldTaskCommentError('保存结果尚未确认，可重试同一条评论。');
   }
+  commentSaves.dispatchEvent(new CustomEvent(commentEventKey(scope), { detail: item }));
   return item;
 }
 

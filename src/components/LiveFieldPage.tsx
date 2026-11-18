@@ -64,9 +64,11 @@ import { FieldNavDialogs } from './FieldNavDialog.tsx';
 import FieldTaskSearch, { FieldSearchBox } from './FieldTaskSearch.tsx';
 import LiveFieldTaskCard from './LiveFieldTaskCard.tsx';
 import FieldDeferral, { FieldEventSchedule } from './FieldDeferral.tsx';
+import FieldDeferralDisclosure from './FieldDeferralDisclosure.tsx';
 import FieldChat, { type FieldChatImageFailure, type FieldChatSharedDraft } from './FieldChat.tsx';
 import FieldMentionToast from './FieldMentionToast.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
+import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import FieldPhotoGallery from './FieldPhotoGallery.tsx';
@@ -488,9 +490,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     mounted.current = true;
     void refresh();
     let debounce: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = subscribeFieldOperations(client, eventId, () => {
+    const refreshSoon = () => {
       clearTimeout(debounce);
       debounce = setTimeout(() => void refresh(), 120);
+    };
+    const unsubscribe = subscribeFieldOperations(client, eventId, refreshSoon);
+    const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
+      if (comment.mentionUserIds.length) refreshSoon();
     });
     const poll = setInterval(() => { if (!document.hidden && navigator.onLine && !write.current) void refresh(); }, 7000);
     function connectivity() { setOnline(navigator.onLine); if (navigator.onLine && !document.hidden) void refresh(); }
@@ -504,11 +510,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       clearTimeout(debounce);
       clearInterval(poll);
       unsubscribe();
+      unsubscribeComments();
       window.removeEventListener('online', connectivity);
       window.removeEventListener('offline', connectivity);
       document.removeEventListener('visibilitychange', connectivity);
     };
-  }, [client, eventId, reads, refresh]);
+  }, [client, teamId, eventId, userId, reads, refresh]);
 
   useEffect(() => {
     setMembers([]);
@@ -1680,7 +1687,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     } catch (cause) {
       if (!request.signal.aborted) {
         setWriteError(cause instanceof Error ? cause.message : '暂时无法更新摊位，请重试。');
-        if (action.type === 'remove') void refresh();
+        if (action.type === 'remove' || action.type === 'assign') void refresh();
       }
     } finally { if (write.current === request) write.current = undefined; if (mounted.current) setBusy(false); }
   }
@@ -2320,8 +2327,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusCommentId={detailSheet.kind === 'task' ? detailSheet.focusCommentId : undefined}
             focusTaskId={detailSheet.kind === 'task' ? detailSheet.id : undefined}
             autoFocusComposer={detailSheet.kind === 'booth' && detailSheet.focusComments} />,
-          deferral: preferences.deferral.enabled && !previewDetail && deferrals.snapshot && <details className="live-field-detail-defer" open={detailSheet.showDeferral || undefined}>
-            <summary>滞后</summary>{deferralPanel(detailGroup.task, true)}</details>,
+          deferral: preferences.deferral.enabled && !previewDetail && deferrals.snapshot && <FieldDeferralDisclosure reveal={detailSheet.showDeferral}>
+            {deferralPanel(detailGroup.task, true)}</FieldDeferralDisclosure>,
         }} />
       </FieldBoothDetailMedia>}
       {sheet.kind === 'task' && !detailGroup && <p className="field-shared-empty">此摊位的任务暂时无法读取。</p>}

@@ -5,11 +5,11 @@ import { checkFieldChatImageInput, fieldChatImageInputTypes } from '../lib/field
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
   downloadFieldTaskCommentImage, FIELD_TASK_COMMENT_MAX_IMAGES, FIELD_TASK_COMMENT_MAX_LENGTH, FIELD_TASK_COMMENT_PAGE_SIZE,
-  FieldTaskCommentError, loadFieldBoothComments, loadFieldTaskComment, loadFieldTaskComments, loadFieldTaskCommentTargets, writeFieldTaskComment,
+  FieldTaskCommentError, loadFieldBoothComments, loadFieldTaskComment, loadFieldTaskComments, loadFieldTaskCommentTargets, subscribeFieldTaskCommentSaves, writeFieldTaskComment,
   type FieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentTargets, type FieldTaskCommentWrite,
 } from '../lib/field-task-comments.ts';
-import { addCommentImage, commentImageScope, fieldCommentImageSent, retrieveCommentImage, retryCommentImage,
-  type CommentImageJob, type FieldCommentImageSent } from '../lib/field-comment-image-outbox.ts';
+import { addCommentImage, retrieveCommentImage, retryCommentImage, type CommentImageJob } from '../lib/field-comment-image-outbox.ts';
+import { findFieldChatMentions } from '../lib/field-chat-hall-mentions.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import { operationId } from '../lib/id.ts';
 import { endsAuthorGroup } from '../lib/field-chat-scroll.ts';
@@ -28,7 +28,6 @@ type Props = FieldTaskCommentScope & {
   autoFocusComposer?: boolean;
   imageJobs?: readonly CommentImageJob[];
   focusImageFailure?: boolean;
-  onChanged?: () => void;
 };
 
 type Mention = { kind: 'member' | 'hall' | 'all'; id: string; label: string; hint?: string };
@@ -65,18 +64,15 @@ function mentionOptions(targets: FieldTaskCommentTargets | undefined, userId: st
   ];
 }
 
-function hasMention(body: string, label: string) {
-  return body.includes(`@${label} `) || body.includes(`@${label}\n`) || body.trimEnd().endsWith(`@${label}`);
-}
-
 function isExistingMention(mention: Mention, comment: FieldTaskComment) {
   if (mention.kind === 'all') return comment.mentionAll;
   return (mention.kind === 'member' ? comment.mentionUserIds : comment.mentionHallIds).includes(mention.id);
 }
 
-function CommentComposer({ client, scope, editing, restored, lifetime, autoFocus, onCancel, onSaved, onDenied }: {
+function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, onCancel, onSaved, onDenied }: {
   client: SupabaseClient;
   scope: FieldTaskCommentScope;
+  boothScope: boolean;
   editing?: FieldTaskComment;
   restored?: FieldTaskCommentWrite;
   lifetime: AbortSignal | undefined;
@@ -212,18 +208,20 @@ function CommentComposer({ client, scope, editing, restored, lifetime, autoFocus
   }
 
   function buildAttempt(): FieldTaskCommentWrite {
-    const keepOriginalTargets = editing && (editing.body === body || (editing.mentionLabels.length > 0 &&
-      editing.mentionLabels.every(label => hasMention(body, label))));
     const restoredMention = (item: Mention) => restored && (item.kind === 'all' ? restored.mentionAll :
       (item.kind === 'member' ? restored.mentionUsers : restored.mentionHallIds).includes(item.id));
-    const active = [...selected, ...options.filter(item => editing && isExistingMention(item, editing) || restoredMention(item))]
-      .filter(item => hasMention(body, item.label));
+    const candidates = [...selected, ...options.filter(item => editing && isExistingMention(item, editing) || restoredMention(item))];
+    const labels = new Set(findFieldChatMentions(body, [...candidates.map(item => item.label), ...(editing?.mentionLabels ?? [])]).map(match => match.label));
+    const active = candidates.filter(item => labels.has(item.label));
+    const keepOriginalTargets = editing && (editing.body === body || (editing.mentionLabels.length > 0 &&
+      new Set(editing.mentionLabels).size === editing.mentionLabels.length && editing.mentionLabels.every(label => labels.has(label))));
+    const keepRestored = restored?.body === body ? restored : undefined;
     return {
-      operationId: operationId(), comment: editing, body, keptImages, files,
-      mentionUsers: [...(keepOriginalTargets ? editing.mentionUserIds : []),
+      operationId: operationId(), boothScope: restored ? Boolean(restored.boothScope) : boothScope, comment: editing, body, keptImages, files,
+      mentionUsers: [...(keepRestored?.mentionUsers ?? []), ...(keepOriginalTargets ? editing.mentionUserIds : []),
         ...active.filter(item => item.kind === 'member').map(item => item.id)],
-      mentionAll: active.some(item => item.kind === 'all') || Boolean(keepOriginalTargets && editing.mentionAll),
-      mentionHallIds: [...(keepOriginalTargets ? editing.mentionHallIds : []),
+      mentionAll: active.some(item => item.kind === 'all') || Boolean(keepRestored?.mentionAll || keepOriginalTargets && editing.mentionAll),
+      mentionHallIds: [...(keepRestored?.mentionHallIds ?? []), ...(keepOriginalTargets ? editing.mentionHallIds : []),
         ...active.filter(item => item.kind === 'hall').map(item => item.id)],
     };
   }
@@ -297,7 +295,7 @@ function CommentComposer({ client, scope, editing, restored, lifetime, autoFocus
     </div>}
     {query && !disabled && <div className="field-chat-mentions" aria-label="选择提及对象" data-no-swipe>
       {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()}
-        onClick={() => insertMention(item)}><span>@{item.label}</span>{item.hint && <small>展厅 · {item.hint}</small>}</button>)}
+        onClick={() => insertMention(item)}><span>@{item.label}</span>{item.kind === 'member' ? <small>同时指派</small> : item.hint && <small>展厅 · {item.hint}</small>}</button>)}
       {targetsLoading && <p role="status">读取成员与展厅…</p>}
       {!matching.length && !targetsLoading && !targetError && <p>没有匹配的成员或展厅。</p>}
       {targetError && <button type="button" onClick={refreshTargets}>{targetError} 重试</button>}
@@ -346,7 +344,7 @@ function TaskComments(props: Props & { imageJobs: readonly CommentImageJob[] }) 
 }
 
 function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
-  focusTaskId, autoFocusComposer, onChanged, imageJobs, focusImageFailure }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
+  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
   const group = Boolean(taskIds);
   const readPage = group ? loadFieldBoothComments : loadFieldTaskComments;
@@ -368,8 +366,6 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   const hasLoadedOlder = useRef(false);
   const refresh = useRef<() => void>(() => {});
   const focused = useRef<string | undefined>(undefined);
-  const change = useRef(onChanged);
-  change.current = onChanged;
 
   function merge(incoming: readonly FieldTaskComment[]) {
     if (!incoming.length) return;
@@ -431,7 +427,6 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
           .then(row => {
             if (lifetime.signal.aborted || !row) return;
             merge([row]);
-            change.current?.();
           }).catch(() => { if (!lifetime.signal.aborted) void read(); });
       })
       .subscribe(status => { if (status === 'SUBSCRIBED') void read(); });
@@ -493,7 +488,8 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     } finally { if (!controller.signal.aborted) setReadingOlder(false); }
   }
 
-  const [restored, setRestored] = useState<{ id: string; draft: FieldTaskCommentWrite }>();
+  const [restored, setRestored] = useState<{ id: string; taskId: string; draft: FieldTaskCommentWrite }>();
+  const restoredNew = restored && !restored.draft.comment ? restored : undefined;
   const [outboxError, setOutboxError] = useState('');
   const matchingJobs = imageJobs.filter(job => scopes.has(job.target.taskId));
   const firstFailure = matchingJobs.find(job => job.failure)?.id;
@@ -504,16 +500,9 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     failureTarget.current?.focus({ preventScroll: true });
   }, [focusImageFailure, firstFailure]);
 
-  useEffect(() => {
-    function receive(event: Event) {
-      const { scope: jobScope, comment } = (event as CustomEvent<FieldCommentImageSent>).detail;
-      if (jobScope !== commentImageScope(scope) || !scopes.has(comment.taskId)) return;
-      merge([comment]);
-      change.current?.();
-    }
-    window.addEventListener(fieldCommentImageSent, receive);
-    return () => window.removeEventListener(fieldCommentImageSent, receive);
-  }, [scope, scopes, merge]);
+  useEffect(() => subscribeFieldTaskCommentSaves(scope, comment => {
+    if (scopes.has(comment.taskId)) merge([comment]);
+  }), [scope, scopes]);
 
   async function retrieve(job: CommentImageJob) {
     const original = job.draft.comment && comments.find(comment => comment.id === job.draft.comment?.id);
@@ -521,15 +510,13 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     try {
       if (!await retrieveCommentImage(job)) return;
       setEditing(original);
-      setRestored({ id: job.id, draft: job.draft });
+      setRestored({ id: job.id, taskId: job.target.taskId, draft: job.draft });
       setOutboxError('');
     } catch { setOutboxError('暂时无法取回待发送图片。'); }
   }
 
   function saved(comment: FieldTaskComment) {
-    merge([comment]);
     setEditing(current => current?.id === comment.id ? undefined : current);
-    change.current?.();
   }
 
   return <section className="field-task-comments" aria-labelledby={headingId}>
@@ -567,7 +554,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
               {canWrite && own && !editing && !matchingJobs.some(job => job.draft.comment?.id === comment.id) && <button className="field-icon-button field-task-comment-edit" type="button"
                 aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
             </>}>
-            {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} editing={comment}
+            {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
               restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
               lifetime={controller?.signal} autoFocus onCancel={() => { setRestored(undefined); setEditing(undefined); }} onSaved={saved} onDenied={deny} /> : <>
               {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
@@ -580,9 +567,9 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
       })}
     </div>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
-      <CommentComposer key={restored && !restored.draft.comment ? restored.id : 'new'}
-        client={client} scope={scope} restored={restored && !restored.draft.comment ? restored.draft : undefined} lifetime={controller?.signal}
-        autoFocus={autoFocusComposer || Boolean(restored && !restored.draft.comment)} onCancel={() => setRestored(undefined)} onSaved={comment => { saved(comment); setRestored(undefined); }} onDenied={deny} />
+      <CommentComposer key={restoredNew?.id ?? 'new'} client={client}
+        scope={restoredNew ? scopes.get(restoredNew.taskId)! : scope} boothScope={group} restored={restoredNew?.draft} lifetime={controller?.signal}
+        autoFocus={autoFocusComposer || Boolean(restoredNew)} onCancel={() => setRestored(undefined)} onSaved={comment => { saved(comment); setRestored(undefined); }} onDenied={deny} />
     </div>}
   </section>;
 }

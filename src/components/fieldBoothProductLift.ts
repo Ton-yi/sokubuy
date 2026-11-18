@@ -1,6 +1,4 @@
-// The drawer and its product form share the timing of the field sheet.
-const duration = 180;
-const easing = 'cubic-bezier(.2,.75,.3,1)';
+import { boothDetailMotion } from './fieldDetailMotion.ts';
 
 type Pose = Partial<Pick<CSSStyleDeclaration, 'transform' | 'opacity' | 'backgroundColor' | 'borderColor' | 'boxShadow' | 'outlineColor'>>;
 type Part = { node: HTMLElement; detail: Pose; edit: Pose };
@@ -155,7 +153,7 @@ export function liftBoothProducts(source: HTMLElement, panel: HTMLElement, layer
       if (closing && part.node instanceof HTMLInputElement) frames.push({ ...plainField, offset: .5 });
       if (closing) frames.push({ ...end, offset: .9 });
       frames.push(end);
-      return { part, animation: part.node.animate(frames, { duration, easing, fill: 'both' }) };
+      return { part, animation: part.node.animate(frames, { ...boothDetailMotion, fill: 'both' }) };
     });
     const run = moving;
     if (closing) stopFollowing = followReturnLayout(source, panel, goods, run[0].animation, startSource, startGoods);

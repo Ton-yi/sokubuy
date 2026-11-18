@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { prepareFieldChatImages } from './field-chat.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { FieldTaskCommentError, writeFieldTaskComment, type FieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentWrite } from './field-task-comments.ts';
+import { FieldTaskCommentError, writeFieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentWrite } from './field-task-comments.ts';
 import { OutboxRepository } from './outbox.ts';
 import { cloudConfig } from './supabase.ts';
 
@@ -17,8 +17,6 @@ export type CommentImageJob = {
   uncertain?: boolean;
   createdAt: number;
 };
-export const fieldCommentImageSent = 'stallrun:comment-image-sent';
-export type FieldCommentImageSent = { scope: string; comment: FieldTaskComment };
 const outbox = new OutboxRepository();
 const sending = new Set<string>();
 export const commentImageScope = ({ teamId, eventId, userId }: EventScope) =>
@@ -68,10 +66,9 @@ export async function sendCommentImage(client: SupabaseClient, job: CommentImage
     }
     if (!files) return;
     posting = true;
-    const comment = await withFieldRequestDeadline(lifetime, signal =>
+    await withFieldRequestDeadline(lifetime, signal =>
       writeFieldTaskComment(client, job.target, { ...job.draft, files }, signal), 75_000);
     await outbox.commentImages.delete(job.id);
-    window.dispatchEvent(new CustomEvent<FieldCommentImageSent>(fieldCommentImageSent, { detail: { scope: job.scope, comment } }));
   } catch (cause) {
     if (!lifetime.aborted) {
       const definite = !posting || (cause instanceof FieldTaskCommentError && cause.rejected);

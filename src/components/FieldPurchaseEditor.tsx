@@ -5,6 +5,7 @@ import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import { suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import type { FieldOperation, FieldTaskState } from '../lib/field-operations.ts';
 import type { PurchaseDraft, PurchaseDraftInput } from '../lib/field-purchase-recovery.ts';
+import { useAssigneeSelection } from './useAssigneeSelection.ts';
 
 export { suggestedPurchasePrice };
 
@@ -186,23 +187,17 @@ export function FieldTaskAssignment({ state, members, busy, onSave }: {
   onSave: (command: Extract<FieldOperation, { type: 'assign' }>) => void;
 }) {
   const initial = state.assigneeIds ?? [];
-  const [assignees, setAssignees] = useState(() => new Set(initial));
-  const changed = assignees.size !== initial.length || initial.some(id => !assignees.has(id));
+  const { selected, changed, toggle } = useAssigneeSelection(initial);
   return <details className="live-field-detail-defer live-field-assignment">
     <summary>指派任务{initial.length > 0 && ` · ${initial.length} 人`}</summary>
     <div className="live-field-form">
       {members.map(member => <label className="live-field-inline" key={member.id}>
-        <input type="checkbox" checked={assignees.has(member.id)} disabled={busy}
-          onChange={event => {
-            const next = new Set(assignees);
-            if (event.target.checked) next.add(member.id);
-            else next.delete(member.id);
-            setAssignees(next);
-          }} />{member.name}
+        <input type="checkbox" checked={selected.has(member.id)} disabled={busy}
+          onChange={event => toggle(member.id, event.currentTarget.checked)} />{member.name}
       </label>)}
       {members.length === 0 && <p className="field-notice">暂时没有可选的当天成员。</p>}
       <button type="button" className="secondary" disabled={busy || !changed} onClick={() =>
-        onSave({ type: 'assign', taskId: state.taskId, version: state.version, assigneeIds: [...assignees].sort() })}>保存指派</button>
+        onSave({ type: 'assign', taskId: state.taskId, version: state.version, assigneeIds: [...selected].sort() })}>保存指派</button>
     </div>
   </details>;
 }

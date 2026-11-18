@@ -538,6 +538,12 @@ try {
   await db.exec(receiptQuantities);
   await verify('verify-field-booth-purchase-prices.sql');
 
+  stage = 'task and booth comment mention assignments';
+  const commentAssignments = await read('database/field-comment-assignments.sql');
+  assert.equal(await read('supabase/migrations/20261118070000_stallrun_field_comment_assignments.sql'), commentAssignments);
+  await db.exec(commentAssignments);
+  await verify('verify-field-comment-assignments.sql');
+
   for (const table of ['private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',

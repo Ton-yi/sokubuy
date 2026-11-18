@@ -4,7 +4,8 @@ import { BoothManagementConflictError, createBoothManagementWriter, type BoothMa
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
-import { executeFieldOperation, FieldReadAccessError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
+import { useAssigneeSelection } from './useAssigneeSelection.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { loadEventDays } from '../lib/map-management.ts';
@@ -22,6 +23,8 @@ import {
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
+import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
+import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import ManagedTaskEditor from './ManagedTaskEditor.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
@@ -82,12 +85,11 @@ function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }
   onRefresh: () => void;
 }) {
   const current = task.state.assigneeIds ?? [];
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(current));
+  const { selected: chosen, changed, toggle, reset } = useAssigneeSelection(current);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lifetime = useRef<AbortController>(undefined);
   const attempt = useRef<{ payload: string; id: string }>(undefined);
-  const changed = chosen.size !== current.length || current.some(id => !chosen.has(id));
   useEffect(() => () => lifetime.current?.abort(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -106,9 +108,14 @@ function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }
         executeFieldOperation(scope.client, scope.teamId, scope.eventId, id, command, { expectedUserId: scope.userId, signal }));
       if (request.signal.aborted) return;
       await onSaved();
+      if (request.signal.aborted) return;
+      reset();
       attempt.current = undefined;
     } catch (cause) {
-      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存指派。');
+      if (!request.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : '暂时无法保存指派。');
+        if (cause instanceof FieldWriteRejectedError) onRefresh();
+      }
     } finally {
       lifetime.current = undefined;
       if (!request.signal.aborted) setBusy(false);
@@ -125,15 +132,8 @@ function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }
       {members?.length === 0 && <p>当天没有可指派成员。</p>}
       {members && members.length > 0 && <div className="task-management-members">
         {members.map(member => <label key={member.userId}>
-          <input type="checkbox" checked={chosen.has(member.userId)} onChange={event => {
-            const checked = event.currentTarget.checked;
-            setChosen(previous => {
-              const next = new Set(previous);
-              if (checked) next.add(member.userId);
-              else next.delete(member.userId);
-              return next;
-            });
-          }} />{member.displayName}
+          <input type="checkbox" checked={chosen.has(member.userId)}
+            onChange={event => toggle(member.userId, event.currentTarget.checked)} />{member.displayName}
         </label>)}
       </div>}
     </fieldset>
@@ -184,6 +184,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
+  const commentImages = useFieldCommentImages(client, scope, Boolean(data) && !denied);
   const [metadataAttempt, setMetadataAttempt] = useState(0);
   const [calendar, setCalendar] = useState<string[]>();
   const [calendarError, setCalendarError] = useState(false);
@@ -251,15 +252,19 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
       if (taskEditorsOpen.current) void catalogReader.refresh();
     };
     const unsubscribe = subscribeFieldOperations(client, eventId, refresh);
+    const unsubscribeComments = subscribeFieldTaskCommentSaves({ teamId, eventId, userId }, comment => {
+      if (comment.mentionUserIds.length) void reader.refresh();
+    });
     window.addEventListener('online', refresh);
     window.addEventListener('focus', refresh);
     return () => {
       reader.stop();
       unsubscribe();
+      unsubscribeComments();
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
     };
-  }, [catalogReader, client, eventId, reader]);
+  }, [catalogReader, client, teamId, eventId, userId, reader]);
 
   const authorized = !!data;
   useEffect(() => { taskEditorsOpen.current = authorized && page === 'tasks'; }, [authorized, page]);
@@ -586,11 +591,11 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
           <h3>摊位图</h3>
           <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />
         </section>}
-        <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay, state.assigneeIds])} scope={scope} task={current}
+        <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}
           onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} />
       </>}
-      {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} />}
+      {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages} />}
       {detailTab === 'history' && <FieldTaskActivityLog {...scope} taskId={row.taskId} />}
     </>;
   }
