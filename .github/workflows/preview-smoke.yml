@@ -1,0 +1,26 @@
+name: Preview PWA smoke
+on:
+  push:
+    branches: [preview-acceptance-20261119]
+    paths:
+      - '.github/workflows/preview-smoke.yml'
+      - 'scripts/preview-pwa-smoke.cjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install pinned Playwright and its Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pwa-tools" --no-audit --no-fund --no-package-lock --ignore-scripts playwright@1.65.1
+          node "$RUNNER_TEMP/pwa-tools/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Check the deployed preview in an anonymous context
+        run: NODE_PATH="$RUNNER_TEMP/pwa-tools/node_modules" node scripts/preview-pwa-smoke.cjs
