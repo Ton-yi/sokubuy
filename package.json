@@ -11,6 +11,7 @@
     "dev:setup": "node scripts/dev-setup.mjs",
     "dev:verify": "npm run dev:doctor && npm run check && npm run build",
     "dev": "vite --mode staging --host 0.0.0.0",
+    "dev:rehearsal": "vite --mode rehearsal --host 127.0.0.1",
     "build": "tsc --noEmit && vite build --mode staging",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc --noEmit",

@@ -1,0 +1,30 @@
+name: Verify application and preview build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            deploy/preview/package-lock.json
+      - name: Install, test and build
+        run: npm run dev:setup
+      - name: Check Cloudflare preview packaging
+        run: |
+          npm --prefix deploy/preview ci
+          npm --prefix deploy/preview run check

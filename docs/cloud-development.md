@@ -1,73 +1,51 @@
-# 云端开发与新会话接续
+# 从 GitHub 恢复开发环境
 
-本说明提供从源码重建工作区的步骤。当前开发进度见 [开发接续](handoff.md)，各版本的功能简记和验证详情分别见 [版本简记](release-log.md) 与 [交付状态](implementation-status.md)。
+StallRun 的独立源码仓库为 [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)。当前开发进度见[开发接续](handoff.md)，每版变化见[版本简记](release-log.md)。[托管迁移记录](hosting-migration.md)列出 Cloudflare 预览、正式域名的实际状态和回切方法。
 
-## 原项目身份
+## 首次检出
 
-| 项目 | 固定身份 |
-| --- | --- |
-| 网站 | https://s.bbeday.cc/ |
-| Sites | `appgprj_6ae95b50c78c81918487fd5219f83c93` |
-| 当前数据库 | `stallrun-staging`，`muatxhjhpynhkpogkbog`，东京 |
-| 托管输出 | `.openai/hosting.json` → 静态 `dist` |
-| Node 与依赖 | `.nvmrc` 推荐 Node 24；最低 22.13；`package-lock.json` 精确锁定 |
-
-新会话继续同一个网站与云端数据。先查询原 Sites 项目的最新版本和源码，核对项目身份，再刷新或恢复工作区。不要新建同名站点，也不要用聊天项目 ID 代替 Sites ID。
-
-## 取得最新源码
-
-1. 读取当前 Sites 开发说明，通过原 Sites 项目获取新的短期源码访问，使用官方 source helper 打开仓库；认证按返回的 `auth_mode` 处理。
-2. 核对当前远端、HEAD、工作区修改和 `.openai/hosting.json`。远端有新提交时，先保留并核对本地修改，再正常合并；不要强推覆盖。
-3. 无法连接时，记录具体失败阶段与脱敏错误。分别检查允许的目标域名和当前授权；不要靠关闭 TLS、绕过代理或复制旧 token 解决。
-4. 项目 Sources 的 v0.1.31 和 v0.1.30 恢复包是历史兜底。离线恢复在新目录按包内 `RESTORE.txt` 校验，恢复后的 `origin` 指向本地 bundle。发布前重新接入原仓库，并核对线上版本、远端提交和旧工作区尚未提交的改动。
-
-短期访问、数据库密钥和浏览器登录状态不写进交接、命令参数、日志或 Git。继续使用已授权的连接；确需补充秘密值时，在受控环境设置中提供。
-
-## 准备与验证
-
-在取得正确源码后运行：
+使用对私有仓库有读取权限的 GitHub 账户。在存放源码的位置执行以下命令。
 
 ```sh
+git clone https://github.com/Ton-yi/sokubuy.git
+cd sokubuy
+git fetch origin --tags
+git rev-parse sites-baseline-v0.1.106^{commit}
+git status --short --branch
+```
+
+迁出前基线应为 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，对应应用 v0.1.106 和 Sites 发布 112。后续开发提交可在此基线上增加。要查看当时的完整工作树，可以从同一检出执行 `git worktree add --detach ../sokubuy-baseline sites-baseline-v0.1.106`。旧 v0.1.30 和 v0.1.31 恢复包保留早期历史。
+
+## 安装、启动和检查
+
+安装 Git 和 Node 24（版本系列记录在 `.nvmrc`），在仓库根目录执行以下命令。
+
+```sh
+node --version
 npm run dev:setup
-```
-
-该命令核对项目身份和锁文件，已有完整且匹配的依赖时跳过安装，也不要求选择安装 helper。需要安装时，托管 Sites 环境使用当前已安装的官方安装 helper；便携环境使用 `npm ci`。托管环境缺少 helper 或多个版本并存时，会停止并要求使用当前 Sites 说明给出的绝对路径：
-
-```sh
-npm run dev:setup -- --sites-helper /absolute/current/sites/scripts/install-dependencies.mjs
-```
-
-随后运行只读环境检查、完整 `check` 和 `build`。任何一步失败都会停止，不会把失败当作准备完成，也不会迁移数据库、推送源码或发布。
-
-仅核对环境，或依赖已经准备好时：
-
-```sh
-npm run dev:doctor
-npm run dev:verify
 npm run dev
 ```
 
-`dev:doctor` 检查 Node/npm、原项目身份、Git 状态、锁文件、已装依赖以及 Vite 实际读取的公开配置形状，不输出配置密钥。`dev:verify` 运行 doctor、完整本机回归及构建；`dev` 启动开发服务。需要浏览器验收时，再按当前环境的预览说明启动并检查页面。
+`dev:setup` 核对锁文件，缺少依赖时执行 `npm ci`，随后运行环境检查、TypeScript、领域和数据库回归、前端构建。它只写本机依赖及构建输出。开发服务在终端打印访问地址，通常是 `http://localhost:5173/`。停止服务按 Ctrl+C。
 
-本机 PGlite 与领域检查不联网，不验证托管数据库当前结构、真实账号、Storage、双设备或网络恢复。`dev:doctor` 成功也不等于远端已连接。
-
-## 远端访问与发布
-
-远端接续至少核对：原 Sites 与 Git 访问、依赖安装所需包源、现有 Supabase 项目和该次工作实际使用的服务。当前站点构建使用公开 staging 配置；它只表示目标地址和配置格式，不表示有数据库管理权限。
-
-网络设置沿用执行环境提供的代理、证书与受控授权。Sites Git、包源和 Supabase 的域名放行分别检查；域名可访问也不代表凭据或角色有效。依照当前技能与插件提供的连接执行，不复制旧工作区的认证设置。
-
-数据库更改先读取远端实际结构、迁移记录与相关约束，再执行兼容增量和对应验证。不要在已有数据库重跑 `database/schema.sql`，也不要清空资料来完成恢复。迁移后的真实结果记录到交付状态。
-
-发布沿用原 Sites 及当前受众。通过官方源码 helper 完成检查、构建、提交与打包，再保存并部署对应来源。记录最终应用版本、source SHA、Sites 版本及部署结果。两个会话需要并行时先分配分支和合并顺序，避免同时直接发布同一主线。
-
-## 数据和工作区边界
-
-| 内容 | 接续方式 |
+| 用途 | 命令 |
 | --- | --- |
-| 网站与云端数据库、私有底图 | 保留原项目，重新确认访问 |
-| 源码、迁移、文档、锁文件 | 原 Git 仓库；历史恢复包仅用于兜底 |
-| 依赖与预览进程 | 依锁文件重建，服务重新启动 |
-| 需求、进度、待办 | 开发接续与版本简记，按需查询交付状态和专题文档 |
-| 浏览器领取、购买、结算演练 | 原浏览器 IndexedDB；需要保留时另行导出 |
-| 登录、临时 token、未提交文件 | 检查当前会话状态，不依赖自动继承 |
+| 查看当前 Node、npm、Git 提交和生效的 Supabase 项目标识 | `npm run dev:doctor` |
+| 本机全套回归与构建 | `npm run dev:verify` |
+| 共享活动的开发界面 | `npm run dev` |
+| 仅使用浏览器数据的现场演练 | `npm run dev:rehearsal` 后打开终端所示地址的 `/#field` |
+| 构建并检查发布产物 | `npm run build` 后运行 `npm run preview` |
+
+## 浏览器连接哪个数据库
+
+`dev` 与 `build` 均使用 Vite 的 `staging` 模式。仓库内的 `.env.staging` 配有共享实例 `stallrun-staging`（东京，`muatxhjhpynhkpogkbog`）的公开 URL 与 publishable key。电脑上的开发服务和独立域名的预览都可读写当前账号有权使用的真实数据。共享实例的业务验收使用独立测试账号和明确标识的测试团队、活动。
+
+要改用自己准备好的测试 Supabase 项目，把 `.env.example` 复制为 `.env.staging.local`，填入该项目的 URL 与 publishable key。重启开发服务或重新构建，并通过 `npm run dev:doctor` 核对实际项目标识。发布环境若设置了同名环境变量，Vite 会优先使用那些值。所有 `VITE_*` 值会进入浏览器，数据库密码、service-role、OAuth 客户端密钥和 VAPID 私钥只放服务端的秘密管理位置。
+
+`dev:rehearsal` 使用独立的 Vite 模式，从内置数据开始。该模式在检测到 Supabase URL 或 key 时会停止并提示检查本地环境。演练记录保存在浏览器。全套领域与 PGlite 检查同样可在本机执行，托管身份、图片、实时同步和推送另按迁移记录验收。
+
+## 发布与回滚
+
+从 GitHub 的开发分支提交改动，核对锁文件和测试结果后合并。Cloudflare 构建命令为 `npm run build`，静态产物位于 `dist/`。发布时记录 Git 完整提交、Cloudflare 部署版本、域名与实际验证结果。域名切换前在独立预览检查登录回跳、两名成员的业务读写与实时同步、图片、推送和手机 PWA 更新。[托管迁移记录](hosting-migration.md)
+
+回滚前端时，在当前承载该域名的平台恢复上一份通过验收的部署；如需修复主分支，用新提交撤销有问题的修改，再走正常流程。基线标签可用于重新构建迁出前的 UI。前端回滚与数据库迁移独立，已有实例只接受审查过的兼容增量。用户浏览器中的草稿和待同步队列随来源保存，私有图片、用户账号和数据库备份由 Supabase 管理。

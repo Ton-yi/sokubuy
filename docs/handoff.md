@@ -6,13 +6,13 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 当前源码 | v0.1.106，版本号以 `package.json` 为准。原 Sites 项目的最近成功部署记录提供线上版本和对应提交。 |
-| 上一版已核对发布 | v0.1.105，Sites 发布 111，提交 `75a5f1df027003cf956eb6007f04e3451048838b` |
-| 站点 | [StallRun](https://s.bbeday.cc/)，Sites 项目 `appgprj_6ae95b50c78c81918487fd5219f83c93` |
-| 源码与数据库 | 原 Sites 仓库 `main`，Supabase `stallrun-staging` (`muatxhjhpynhkpogkbog`) |
-| 验证记录 | 当前与历史验收见 [交付状态](implementation-status.md)。 |
+| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
+| 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
+| 正式入口 | [StallRun](https://s.bbeday.cc/)。Cloudflare 与原 Sites 的实际发布、域名与回退见[托管迁移记录](hosting-migration.md)。 |
+| 数据库 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。 |
+| 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
-新会话先核对远端 `main`、实际部署的 Sites 版本、目标数据库的迁移记录和可取得的未发布改动。v0.1.31 的恢复 ZIP 是较早的源码快照。近期发生的会话中断，已通过原仓库、旧工作区和部署记录恢复，并将未提交的截图修复接到 v0.1.86。
+新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
 
@@ -53,5 +53,5 @@
 ## 每个版本如何维护
 
 1. 在 [版本简记](release-log.md) 顶部加一行，记录这一版实际的变化。
-2. 更新本页的当前工作、已验证结果和下一步。Sites 发布记录可核实实际部署与对应提交。详细行为或验证证据按需记录在 [交付状态](implementation-status.md)。
+2. 更新本页的当前工作、已验证结果和下一步。记录实际承载域名的平台、部署版本和对应 Git 提交。详细行为或验证证据按需记录在 [交付状态](implementation-status.md)。
 3. 一时来不及总结时，记下工作分支、提交或可恢复的改动位置，加一句正在做什么、做到哪里、接着验证什么。接手后先与远端和线上状态对照。

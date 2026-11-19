@@ -2,7 +2,9 @@
 
 日本即売会现场购买协作系统。独立软件项目，优先服务手机竖屏、单手操作、多人协作与弱网现场。
 
-继续开发先看 [开发接续](docs/handoff.md) 和 [版本简记](docs/release-log.md)。
+独立源码位于 [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)。使用 Node 24 检出仓库后，运行 `npm run dev:setup` 完成安装、回归与构建，运行 `npm run dev` 启动。默认 `dev` 和 `build` 使用现有共享 staging 数据库。只做本机演练时运行 `npm run dev:rehearsal`，打开 `/#field`。
+
+新会话先看[开发接续](docs/handoff.md)和[版本简记](docs/release-log.md)。[本机开发](docs/cloud-development.md)与[托管迁移记录](docs/hosting-migration.md)列有 Git 基线、预览验收与回滚步骤。
 
 ## 活动现场
 
@@ -26,9 +28,7 @@
 
 从「对照」可进入当天账目或可访问日期的汇总。成员逐项确认购买与补正，管理者可确认当日正式结算。正式版本保存当时的账目与 CSV，更正经批准后生成新版本。跨日更正在原日期与目标日期留下关联调整。点击现场页顶部活动标题可打开操作记录，按日本时间和事件类型浏览。现场操作与剩余验收见 [交互设计](docs/interaction-design.md) 和 [交付状态](docs/implementation-status.md)。
 
-### 云端开发接续 · v0.1.31
-
-新开发会话先按 [云端开发接续](docs/cloud-development.md) 核对原站点与最新仓库，再运行 `npm run dev:setup` 准备并验证环境。已有依赖可用 `npm run dev:verify`；只检查本地准备状态用 `npm run dev:doctor`。这些命令不迁移数据库或发布网站；托管连接和数据库验证单独记录在 [交付状态](docs/implementation-status.md)。
+### 待补价兼容 · v0.1.31
 
 v0.1.31 补充购买价格可空的兼容增量与无损升级检查。正数量空价保留待补价，零数量金额为 0，正式结算前必须补齐未知金额。云端迁移的实际状态见交付记录。
 
@@ -121,7 +121,7 @@ v0.1.31 补充购买价格可空的兼容增量与无损升级检查。正数量
 
 登录页提供 Google 和邮箱账号两种入口。Google 按实际提供方启用状态显示可用性，授权回跳保留原邀请。在 Google Cloud 创建 Web OAuth 客户端后，将凭据保存在 StallRun 的 Supabase Google 提供方设置。配置与验收见 [环境接入](docs/environment.md)。
 
-手机在 Safari 或 Chrome 打开站点，使用「安装到主屏幕」。从图标启动进入独立应用窗口，云端操作需要联网。自定义域名、TLS 与回调地址见 [域名配置](docs/domain-setup.md)。
+手机在 Safari 或 Chrome 打开站点，使用「安装到主屏幕」。从图标启动进入独立应用窗口，云端操作需要联网。当前自定义域名、预览与回调地址见[托管迁移记录](docs/hosting-migration.md)。
 
 ### 尚未实现
 
@@ -131,10 +131,10 @@ v0.1.31 补充购买价格可空的兼容增量与无损升级检查。正数量
 
 ## 启动
 
-使用 Node.js 24（本轮验证版本 24.22.1）与 npm。版本由 package-lock.json 锁定。
+使用 Node.js 24 与 npm。依赖版本由 package-lock.json 锁定。
 
 ```sh
-npm ci
+npm run dev:setup
 npm run dev
 ```
 
@@ -171,9 +171,9 @@ v0.1.26 已通过 224 项领域测试，团队地图资产数据库检查含 65 
 - 写操作：可信服务端验证会员资格和角色，关键命令在数据库事务中执行。
 - 数据权限：RLS + 显式 GRANT；客户端无权直接修改关键业务表。
 - 同步：唯一操作 ID、期望版本、服务端幂等回执与按活动生成的可靠增量修订。
-- 托管：当前采用 Sites 静态托管；标准静态构建，可迁移到其他兼容托管。
+- 网页输出为标准静态 `dist/`。Cloudflare 预览、原 Sites 发布与正式域名的最新对应关系见[托管迁移记录](docs/hosting-migration.md)。
 
-`.env.example` 展示前端公开配置格式，当前 staging 配置独立管理。不得把 service-role、数据库密码或其他服务端密钥放入 VITE_ 环境变量。
+`.env.example` 展示前端公开配置格式，已提交的 `.env.staging` 含共享测试实例的浏览器配置。不得把 service-role、数据库密码或其他服务端密钥放入 VITE_ 环境变量。
 
 ## 文档
 

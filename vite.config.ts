@@ -10,6 +10,9 @@ export default defineConfig(({ mode }) => {
     VITE_SUPABASE_PUBLISHABLE_KEY: environment.VITE_SUPABASE_PUBLISHABLE_KEY,
   });
   const hasCloudValues = Boolean(environment.VITE_SUPABASE_URL?.trim() || environment.VITE_SUPABASE_PUBLISHABLE_KEY?.trim());
+  if (mode === 'rehearsal' && hasCloudValues) {
+    throw new Error('本机演练仅使用浏览器数据。请移除 .env.local 或当前终端中的 Supabase URL 和 publishable key 后重试。');
+  }
   const invalidEnvironment = environment.VITE_APP_ENVIRONMENT && !['staging', 'production'].includes(environment.VITE_APP_ENVIRONMENT);
   // Vite embeds public configuration in the bundle. Reject mistakes before bundling.
   if (invalidEnvironment || (hasCloudValues && config.status !== 'configured')) {

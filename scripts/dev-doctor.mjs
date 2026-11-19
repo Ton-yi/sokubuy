@@ -5,8 +5,6 @@ import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 
 export const projectRoot = fileURLToPath(new URL('../', import.meta.url));
-const siteId = 'appgprj_6ae95b50c78c81918487fd5219f83c93';
-const stagingRef = 'muatxhjhpynhkpogkbog';
 
 function readJson(relative) {
   return JSON.parse(readFileSync(join(projectRoot, relative), 'utf8'));
@@ -25,9 +23,6 @@ export function inspectInputs() {
       }
     }
     if (lock.lockfileVersion !== 3) errors.push('Expected the existing package-lock.json v3.');
-    if (readJson('.openai/hosting.json').project_id !== siteId) errors.push('Unexpected Sites project identity.');
-    const database = readJson('.openai/supabase.json');
-    if (database.project_ref !== stagingRef || database.environment !== 'staging') errors.push('Unexpected current staging project identity.');
     const node = process.versions.node.split('.').map(Number);
     if (node[0] < 22 || (node[0] === 22 && node[1] < 13)) errors.push('Node >=22.13.0 is required.');
   } catch (error) {
@@ -94,14 +89,16 @@ function main() {
       const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', source], { cwd: projectRoot, encoding: 'utf8' });
       try {
         const config = JSON.parse(result.stdout.trim());
-        if (result.status !== 0 || config.status !== 'configured' || config.environment !== 'staging' || config.projectRef !== stagingRef) errors.push('The effective staging public configuration is invalid or points to a different project.');
+        if (result.status !== 0 || config.status !== 'configured' || config.environment !== 'staging') {
+          errors.push('The effective staging browser configuration is invalid.');
+        } else console.log(`Staging Supabase target: ${config.projectRef}.`);
       } catch {
         errors.push('Cannot validate effective public configuration; no configuration values were printed.');
       }
     }
   }
   const git = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: projectRoot, encoding: 'utf8' });
-  if (git.status !== 0) errors.push('Git history is unavailable; restore the original repository before publishing.');
+  if (git.status !== 0) errors.push('Git history is unavailable; use a Git checkout of Ton-yi/sokubuy.');
   else {
     console.log(`Source HEAD ${git.stdout.trim()}.`);
     const status = spawnSync('git', ['status', '--porcelain'], { cwd: projectRoot, encoding: 'utf8' });
@@ -110,10 +107,10 @@ function main() {
   }
   for (const error of errors) console.error(`FAIL: ${error}`);
   if (errors.length) {
-    console.error('Run dev:setup after resolving input/identity errors. No database or deployment was changed.');
+    console.error('Run dev:setup after resolving these errors. No database or deployment was changed.');
     process.exitCode = 1;
   } else {
-    console.log('OK: project identity, lockfile, installed dependencies and public configuration.');
+    console.log('OK: Git checkout, lockfile, installed dependencies and staging browser configuration.');
     console.log('Local inspection only: hosted Git, Auth, database, Storage and deployment readiness have not been tested.');
   }
 }
