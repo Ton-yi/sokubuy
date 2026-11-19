@@ -1,0 +1,30 @@
+name: Import verified Sites baseline
+on:
+  push:
+    branches:
+      - sites-transfer-20261119
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'Ton-yi/sokubuy' && github.event.repository.private == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify bundle and import the exact Git history
+        shell: bash
+        env:
+          TRANSFER_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+          basic="$(printf '%s' "x-access-token:$TRANSFER_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          unset TRANSFER_TOKEN basic
+          git init --quiet .
+          git fetch --quiet --depth=1 https://github.com/Ton-yi/sokubuy.git "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          node migration/import-sites-baseline.mjs
