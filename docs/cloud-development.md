@@ -1,6 +1,6 @@
 # 从 GitHub 恢复开发环境
 
-StallRun 的独立源码仓库为 [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)。当前开发进度见[开发接续](handoff.md)，每版变化见[版本简记](release-log.md)。[托管迁移记录](hosting-migration.md)列出 Cloudflare 预览、正式域名的实际状态和回切方法。
+即売会オーダーメイド（ソクバイ）的独立源码仓库为 [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)。当前开发进度见[开发接续](handoff.md)，每版变化见[版本简记](release-log.md)。[托管迁移记录](hosting-migration.md)列出 Cloudflare 预览、正式域名的实际状态和回切方法。
 
 ## 首次检出
 

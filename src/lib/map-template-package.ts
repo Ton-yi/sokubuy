@@ -80,7 +80,7 @@ export async function readTemplateImport(file: File, includeImage: boolean): Pro
 
   const envelope = document as { format?: unknown; template?: unknown; image?: { type?: unknown; base64?: unknown } } | null;
   if (envelope?.format !== packageFormat) {
-    if (includeImage) throw new Error('请选择含底图的 StallRun 模板包。');
+    if (includeImage) throw new Error('请选择含底图的ソクバイ模板包。');
     if (file.size > maxTemplateBytes) throw new Error('地图模板不能超过 2 MiB。');
     validateMapTemplateFile(document);
     return { template: document };

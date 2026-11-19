@@ -365,7 +365,7 @@ export default function FieldPreferences({ value, onChange }: {
   }
 
   return <div className="field-preferences">
-    <p className="field-preference-hint">StallRun v{appVersion}</p>
+    <p className="field-preference-hint">ソクバイ v{appVersion}</p>
     <PreferenceGroup label="购买记录同步">
       <Select label="待同步记录重试间隔" value={value.purchaseSyncSeconds} choices={FIELD_PURCHASE_SYNC_SECONDS}
         labels={purchaseSyncLabels} onChange={purchaseSyncSeconds => update({ purchaseSyncSeconds })} />

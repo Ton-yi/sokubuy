@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
   const invalidEnvironment = environment.VITE_APP_ENVIRONMENT && !['staging', 'production'].includes(environment.VITE_APP_ENVIRONMENT);
   // Vite embeds public configuration in the bundle. Reject mistakes before bundling.
   if (invalidEnvironment || (hasCloudValues && config.status !== 'configured')) {
-    throw new Error('StallRun 云环境配置无效。请核对独立项目 URL、publishable key 与环境名。');
+    throw new Error('ソクバイ云环境配置无效。请核对独立项目 URL、publishable key 与环境名。');
   }
   return {
     plugins: [react()],

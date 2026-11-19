@@ -544,6 +544,19 @@ try {
   await db.exec(commentAssignments);
   await verify('verify-field-comment-assignments.sql');
 
+  stage = 'push titles use the display name';
+  const pushCandidateSources = async () => (await db.query(`select p.proname,p.prosrc from pg_proc p
+    join pg_namespace n on n.oid=p.pronamespace where n.nspname='private'
+      and p.proname in ('field_deferral_push_candidates','field_push_candidates') order by p.proname`)).rows;
+  const pushSourcesBefore = await pushCandidateSources();
+  const pushTitles = await read('database/push-title-display-name.sql');
+  assert.equal(await read('supabase/migrations/20261119063000_push_title_display_name.sql'), pushTitles);
+  await db.exec(pushTitles);
+  assert.deepEqual(await pushCandidateSources(), pushSourcesBefore.map(row => ({
+    ...row, prosrc: row.prosrc.replaceAll('StallRun · ', 'ソクバイ · '),
+  })), 'Only the push title literals may change.');
+  await verify('verify-push-title-display-name.sql');
+
   for (const table of ['private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',

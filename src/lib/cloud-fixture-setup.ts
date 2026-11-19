@@ -7,7 +7,7 @@ import { operationId } from './id.ts';
 import { applyMapTemplateRevision, loadEventMapConfiguration, loadMapHalls, saveMapHall } from './map-management.ts';
 import { createVenue, loadVenues } from './venues.ts';
 
-export const cloudFixtureName = '【测试】StallRun v2 云端清单';
+export const cloudFixtureName = '【测试】ソクバイ v2 云端清单';
 
 export interface CloudFixtureScope { projectRef: string; userId: string; teamId: string }
 type FixtureMapAttempt = { name: string; hallId: string; operationId: string; templateId?: string; mapId?: string };

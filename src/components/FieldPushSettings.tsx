@@ -29,8 +29,8 @@ export default function FieldPushSettings({ client, userId }: { client: Supabase
 
   return <section className="live-field-summary" aria-label="设备通知">
     <strong><Bell size={16} /> 设备通知</strong>
-    {state?.supported === false ? <p>此浏览器可显示站内提醒。iPhone 可把 StallRun 添加到主屏幕后再启用系统通知。</p>
-      : state?.permission === 'denied' ? <p>请在系统或浏览器设置中允许 StallRun 通知。</p>
+    {state?.supported === false ? <p>此浏览器可显示站内提醒。iPhone 可把ソクバイ添加到主屏幕后再启用系统通知。</p>
+      : state?.permission === 'denied' ? <p>请在系统或浏览器设置中允许ソクバイ通知。</p>
         : state?.ready ? <><p>本设备可以接收滞后提醒和聊天提及。</p>
           <button type="button" className="secondary" disabled={busy} onClick={toggle}>{state.subscribed ? '关闭系统通知' : '启用系统通知'}</button></>
           : <button type="button" className="secondary" onClick={() => { setError(''); retry(value => value + 1); }}>检查推送是否就绪</button>}
