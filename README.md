@@ -4,7 +4,7 @@
 
 独立源码位于 [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)。使用 Node 24 检出仓库后，运行 `npm run dev:setup` 完成安装、回归与构建，运行 `npm run dev` 启动。默认 `dev` 和 `build` 使用现有共享 staging 数据库。只做本机演练时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
-新会话先看[开发接续](docs/handoff.md)和[版本简记](docs/release-log.md)。[本机开发](docs/cloud-development.md)与[托管迁移记录](docs/hosting-migration.md)列有 Git 基线、预览验收与回滚步骤。
+新加入的开发者和 AI 从[仓库协作说明](AGENTS.md)开始，再看[开发接续](docs/handoff.md)和[版本简记](docs/release-log.md)。[本机开发](docs/cloud-development.md)与[托管迁移记录](docs/hosting-migration.md)列有 Git 基线、预览验收与回滚步骤。
 
 ## 活动现场
 
