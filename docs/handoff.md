@@ -1,6 +1,6 @@
 # 开发接续
 
-更新于 2026-11-19（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2026-11-20（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/)。Cloudflare 与原 Sites 的实际发布、域名与回退见[托管迁移记录](hosting-migration.md)。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/)，现由独立 Cloudflare 正式 Worker `sokubuy` 承载（`v0.1.107`，切域基线提交 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，Worker 版本 `c9d3ea1b-6e01-4007-8f3f-a8cb8f700551`，`main` 分支自动发布）。详细发布、域名与回退见[托管迁移记录](hosting-migration.md)。 |
 | 数据库 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
@@ -16,7 +16,7 @@
 
 ## 当前工作
 
-v0.1.107 将显示名称改为「即売会オーダーメイド」（简称「ソクバイ」），命名与保留的内部标识见 [AGENTS.md](../AGENTS.md)。推送标题的仓库迁移 `20261119063000_push_title_display_name.sql` 尚未应用到托管数据库，应用后在此记录对应的托管版本。正式入口仍由 Sites 承载旧版本，正式用户在重新发布或换域后才看到新名称。
+v0.1.107 将显示名称改为「即売会オーダーメイド」（简称「ソクバイ」），命名与保留的内部标识见 [AGENTS.md](../AGENTS.md)。推送标题的仓库迁移 `20261119063000_push_title_display_name.sql` 已于 2026-11-20 应用到托管数据库 `muatxhjhpynhkpogkbog`，对应托管迁移版本 `20261120131120`（`push_title_display_name`），已通过 `database/verify-push-title-display-name.sql` 校验。正式入口 `https://s.bbeday.cc/` 已于 2026-11-20 22:26 JST 从原 Sites 切换至独立 Cloudflare 正式 Worker `sokubuy`（提交 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，Worker 版本 `c9d3ea1b-6e01-4007-8f3f-a8cb8f700551`，部署 `341dbced-736f-4f4f-b22c-74bc433bbffb`），Supabase Auth 默认 Site URL 已同步更新为 `https://s.bbeday.cc/`，HTTPS 证书、登录回跳、同源旧 Service Worker 更新与本机草稿保留均已验收通过，原 Sites 发布 112 与验证 TXT 保留可随时回切。
 
 现场任务评论里从 @ 菜单选中队友并发送，会把队友追加到当天整摊的指派名单。管理页的单项评论只指派当前任务。编辑时新提及的队友也会追加，取消提及保留已有指派。滞后区块与商品编辑共用 180 毫秒的动画，任务详情列表会随时间轮展开或收起而滚动。
 
@@ -51,7 +51,7 @@ v0.1.107 将显示名称改为「即売会オーダーメイド」（简称「�
 | M3aki2026 地图 | 「第一展示場」现场仍使用修订 150，修订 158 已挂到活动。由管理员在「活动地图 → 第一展示場 → 确认套用」操作，套用前核对活动日期与底图不透明度变化。 |
 | 真机验收 | iPhone Safari 及主屏幕应用的路线手势、搜索键盘、系统截图拖放、横竖屏图片手势，以及双账号双手机的键盘、相机和锁屏通知。音量键处理已接入浏览器事件。 |
 | 离线和部署 | 完整离线启动、其他写入类型的离线恢复，以及独立生产环境和备份监控。 |
-| 更名收尾 | 应用推送标题迁移并记录托管版本。Google OAuth 同意屏幕的应用名称、Supabase 邮件模板与项目显示名在各自后台修改。导出文件名仍为 `stallrun-*`。 |
+| 更名收尾 | 推送标题迁移已应用（托管版本 `20261120131120`）。Google OAuth 同意屏幕的应用名称、Supabase 邮件模板与项目显示名仍在各自后台按需修改。导出文件名保留 `stallrun-*`。 |
 
 ## 每个版本如何维护
 
