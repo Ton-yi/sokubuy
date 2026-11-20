@@ -22,4 +22,4 @@
 2. 私有仓库在 GitHub 免费方案下无法启用分支保护，所有改动均须走 PR，AI 禁止直接推送或强推 `main`（本机建议配合 `pre-push` 钩子防呆）。每次从最新 `origin/main` 新建任务分支，推送或合并前先基于最新 `origin/main` 同步／变基，不使用旧快照覆盖已合并进度。一台电脑同时开发两个任务时，各自使用独立工作目录。每个分支由一位主笔维护，其他人通过 PR 提出审查意见。
 3. 普通功能／修复 PR 不修改 `package.json`（及 `package-lock.json`）版本号，也不往 `docs/release-log.md` 追加条目，避免并行分支冲突；由负责发布的人在合入后统一升版本号并更新 `docs/release-log.md` 与 `docs/handoff.md`。
 4. 主笔把改动推到任务分支，向 `main` 开 PR，填写验证结果。审查者对照验收条件检查实际差异。涉及数据库时核对迁移、RLS 和旧数据兼容性。纯界面演练优先用 `npm run dev:rehearsal`；独立测试项目建立前，联调和预览都写入共享 `stallrun-staging`，只使用独立测试团队与测试活动。
-5. 负责合并的人确认 GitHub Actions 的 `verify` 通过、审查意见已处理后再合并（分支预览修通前，PR 上 Cloudflare `Workers Builds` 检查失败属已知情况，暂只看 `verify`）。合并后核对共享预览对应的提交；含数据库迁移的 PR 合并不会自动应用到托管库，须由发布负责人按上线时机手动执行并在 `docs/handoff.md` 记录对应的托管版本。
+5. 负责合并的人确认 GitHub Actions 的 `verify` 与 Cloudflare `Workers Builds: sokubuy-preview` 检查均通过、审查意见已处理后再合并；需要手机或跨端确认的 PR 可直接使用该检查生成的 `https://*-sokubuy-preview.tongyi.workers.dev/` 分支预览链接。合并后核对共享预览对应的提交；含数据库迁移的 PR 合并不会自动应用到托管库，须由发布负责人按上线时机手动执行并在 `docs/handoff.md` 记录对应的托管版本。

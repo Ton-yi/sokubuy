@@ -5,7 +5,7 @@ export default defineConfig({
     name: 'sokubuy-preview',
     compatibilityDate: '2026-11-19',
     workersDev: false,
-    previewUrls: false,
+    previewUrls: true,
     assets: {
       notFoundHandling: 'single-page-application',
     },
