@@ -79,7 +79,7 @@ const stages = [
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return <>
     <section className="hero">
-      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.42</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>StallRun 是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> FIELD PREVIEW · 0.1.42</div><h1>为每一次跑摊，<br />建立可靠的底层。</h1><p>即売会オーダーメイド（ソクバイ）是面向日本即売会的现场购买协作系统。<br className="desktop-only" />从地图、需求和购买记录开始，让每个结果都有据可循。</p><div className="hero-actions"><button className="primary" onClick={() => navigate('field')}>进入现场预览 <ArrowRight size={17} /></button><button className="text-button" onClick={() => navigate('import')}>试导入一份清单 <ArrowUpRight size={17} /></button></div></div>
       <div className="map-illustration" aria-label="地图格子与购买单元示意图"><div className="illustration-caption">一张地图 · 一个固定版本 <span>v1</span></div><div className="venue-diagram"><span className="hall-label">EAST HALL / 东展厅</span><div className="booth-row"><span>A-01a</span><span className="active-booth">A-01b <Check size={14}/></span><span>A-02a</span><span>A-02b</span></div><div className="walkway"><i/><i/><i/><i/><i/><span>购买结果已记录</span></div><div className="booth-row second"><span>B-01a</span><span>B-01b</span><span>B-02a</span><span>B-02b</span></div></div><div className="illustration-footer"><CheckCircle2 size={15}/> 原始需求、现场记录、最终结算分别保存</div></div>
     </section>
     <div className="foundation-strip"><div><strong>独立项目</strong><span>主系统接口待定义</span></div><div><strong>18 张核心表</strong><span>可执行数据库基线</span></div><div><strong>3 层业务记录</strong><span>需求 · 购买 · 结算</span></div><div><strong>手机优先</strong><span>为单手与弱网设计</span></div></div>
@@ -207,8 +207,8 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
         : workspaceLocation?.eventId ? '活动' : workspaceLocation ? '团队' : '个人档案';
       return <div className="stallrun-workspace">
         <header className="stallrun-workspace-bar">
-          <a className="brand" href="#environment" aria-label="StallRun 个人档案" onClick={event => { event.preventDefault(); navigate('environment'); }}>
-            <img src="/icon.svg" alt="" /><span>StallRun</span>
+          <a className="brand" href="#environment" aria-label="ソクバイ个人档案" onClick={event => { event.preventDefault(); navigate('environment'); }}>
+            <img src="/icon.svg" alt="" /><span>ソクバイ</span>
           </a>
           <span>{label}</span>
         </header>
@@ -221,7 +221,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     return <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#environment" onClick={event => { event.preventDefault(); navigate('environment'); }}>
-          <img src="/icon.svg" alt="" /><span>StallRun<small>跑摊协作系统</small></span>
+          <img src="/icon.svg" alt="" /><span>ソクバイ<small>跑摊协作系统</small></span>
         </a>
         <nav aria-label="主导航">
           {navigation.map(({ id, label, icon: Icon }) => <button key={id}
@@ -232,17 +232,17 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> StallRun v{appVersion}</div>
+          <div className="version-badge"><span className="status-dot" /> ソクバイ v{appVersion}</div>
         </div>
       </aside>
       <main>
         <header className="topbar">
-          <div className="breadcrumb">StallRun <ChevronRight size={13} /><span>{navigation.find(item => item.id === page)?.label}</span></div>
+          <div className="breadcrumb">ソクバイ <ChevronRight size={13} /><span>{navigation.find(item => item.id === page)?.label}</span></div>
         </header>
         <div className="main-content">
           {navigationError && <p className="environment-error" role="alert">{navigationError}</p>}
           {content}
-          <footer><span>StallRun / スタラン</span></footer>
+          <footer><span>即売会オーダーメイド / ソクバイ</span></footer>
         </div>
       </main>
     </div>;

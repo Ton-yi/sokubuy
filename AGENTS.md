@@ -1,8 +1,9 @@
-# StallRun 开发接续
+# 即売会オーダーメイド（ソクバイ）开发接续
 
-本仓库属于「创作者信息」项目中的独立跑摊软件 StallRun，不是 ThemeMark。新会话从用户的私有 GitHub 仓库接续。
+本仓库属于「创作者信息」项目中的独立跑摊软件即売会オーダーメイド（ソクバイ，旧名 StallRun），不是 ThemeMark。新会话从用户的私有 GitHub 仓库接续。
 
 - 用户源码仓库为 `Ton-yi/sokubuy`。对外入口为 `https://s.bbeday.cc/`，当前域名与部署的对应关系见 `docs/hosting-migration.md`。
+- 命名：正式名称「即売会オーダーメイド」，读法与简称「ソクバイ」，英文标识 `sokubuy`，旧名 StallRun（スタラン）停用。页面标题、PWA `name`、登录页和页脚用正式名称；主屏幕图标（`short_name`）、顶栏、版本标记和推送标题等窄位置用「ソクバイ」。内部标识保留 `stallrun`，不得改名：包名、登录会话与本机存储键、IndexedDB 库名、文件格式（如 `stallrun.map-template.v1`）、图标文件名、CSS 类名、Supabase 项目 `stallrun-staging`、既有迁移、Edge Function `stallrun-field-push`、请求头 `x-stallrun-worker-token` 和定时任务名。改动这些会登出用户、丢失本机草稿、使已导出文件无法导入或中断推送。新增代码和迁移不必沿用 `stallrun` 前缀；历史文档中的 StallRun 指同一系统。
 - 当前数据库：`muatxhjhpynhkpogkbog`（stallrun-staging）。独立 production 尚未建立。
 - 开始时先读 `docs/handoff.md` 和 `docs/release-log.md`。环境恢复见 `docs/cloud-development.md`，功能细节和验收记录见 `docs/implementation-status.md`。专题规则随任务读取，旧版本交接包只用于历史恢复。
 - 编辑前核对 GitHub 远端、分支状态和现有修改。迁出前基线标签为 `sites-baseline-v0.1.106`。核对当前部署对应的 Git 提交，同时单独核对数据库迁移。

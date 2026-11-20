@@ -124,14 +124,14 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
   return <main className="login-screen">
     <div className="login-layout">
       <header className="login-intro">
-        <div className="login-brand"><img src="/icon.svg" alt="" width="52" height="52" /><div><strong>StallRun</strong><span>即売会 · 跑摊协作</span></div></div>
+        <div className="login-brand"><img src="/icon.svg" alt="" width="52" height="52" /><div><strong>即売会オーダーメイド</strong><span>ソクバイ · 跑摊协作</span></div></div>
         <h1>进入你的活动</h1>
         <p>跟队友一起准备清单、查看分工和记录现场结果。</p>
       </header>
       <div className="login-column">
         {invitation}
         <section className="panel login-card" aria-labelledby="login-title">
-          <h2 id="login-title">{mode === 'register' ? '注册 StallRun' : '登录 StallRun'}</h2>
+          <h2 id="login-title">{mode === 'register' ? '注册ソクバイ' : '登录ソクバイ'}</h2>
           {loading ? <p className="environment-loading" role="status">正在确认登录状态…</p>
             : !client ? <p className="environment-error" role="alert">账号服务暂时不可用，请稍后重试。</p>
             : <>

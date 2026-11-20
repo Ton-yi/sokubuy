@@ -43,7 +43,7 @@ export default function InstallApp() {
     {instructions && <div className="install-instructions">
       <p><strong>iPhone</strong> 用 Safari 打开，点「分享」→「添加到主屏幕」。若看到「作为网页 App 打开」，将它打开。</p>
       <p><strong>Android</strong> 用 Chrome 打开，从菜单选「安装应用」或「添加到主屏幕」。</p>
-      <p>安装后，从主屏幕的 StallRun 图标启动。</p>
+      <p>安装后，从主屏幕的ソクバイ图标启动。</p>
     </div>}
   </div>;
 }

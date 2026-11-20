@@ -122,7 +122,7 @@ export async function enableFieldPush(client: SupabaseClient, userId: string): P
       userVisibleOnly: true, applicationServerKey,
     });
   } catch {
-    throw new Error('系统未允许推送。iPhone 请从主屏幕打开 StallRun 后再启用。');
+    throw new Error('系统未允许推送。iPhone 请从主屏幕打开ソクバイ后再启用。');
   }
   if (subscription.options.applicationServerKey &&
     toBase64Url(subscription.options.applicationServerKey) !== setup.publicKey) {

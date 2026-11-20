@@ -186,7 +186,7 @@ export async function deleteHallMapBackground(client: SupabaseClient, scope: Clo
 }
 
 async function digest(input: BufferSource) {
-  if (!globalThis.crypto?.subtle) throw new Error('云端保存需要通过 HTTPS 打开 StallRun。');
+  if (!globalThis.crypto?.subtle) throw new Error('云端保存需要通过 HTTPS 打开ソクバイ。');
   return new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', input));
 }
 

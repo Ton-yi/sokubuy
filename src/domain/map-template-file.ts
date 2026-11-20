@@ -38,7 +38,7 @@ export function validMapImageSize(width: unknown, height: unknown): boolean {
 
 export function validateMapTemplateFile(value: unknown): asserts value is MapTemplateFile {
   const document = readObject(value, ['format', 'name', 'numbering', 'cells', 'background', 'groups', 'zoomRule', 'labelStyle'], '地图模板');
-  assertDomain(document.format === MAP_TEMPLATE_FILE_FORMAT, INVALID_FILE, '请选择 StallRun 的地图模板 JSON 文件。');
+  assertDomain(document.format === MAP_TEMPLATE_FILE_FORMAT, INVALID_FILE, '请选择ソクバイ的地图模板 JSON 文件。');
   validateText(document.name, 200, '模板名称');
   assertDomain(document.zoomRule === undefined || validMapZoomRule(document.zoomRule), INVALID_FILE, '默认放大规则无效。');
   assertDomain(document.labelStyle === undefined || validMapLabelStyle(document.labelStyle), INVALID_FILE, '模板的编号显示设置无效。');

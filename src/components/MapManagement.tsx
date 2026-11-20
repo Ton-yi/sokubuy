@@ -411,7 +411,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
     <header className="map-management-header">
       <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>{activityView ? '地图工作区' : '团队地图管理'}</h2>
-        <p>{activityView && activity ? activity.name : `StallRun · ${teamName}`}</p>
+        <p>{activityView && activity ? activity.name : `ソクバイ · ${teamName}`}</p>
       </div></div>
       {activityView && activity && (activity.days?.length ? <label className="map-management-day-select">
         <span><CalendarDays size={15} aria-hidden="true" />地图日期</span>

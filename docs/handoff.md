@@ -8,13 +8,15 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [StallRun](https://s.bbeday.cc/)。Cloudflare 与原 Sites 的实际发布、域名与回退见[托管迁移记录](hosting-migration.md)。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/)。Cloudflare 与原 Sites 的实际发布、域名与回退见[托管迁移记录](hosting-migration.md)。 |
 | 数据库 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
+
+v0.1.107 将显示名称改为「即売会オーダーメイド」（简称「ソクバイ」），命名与保留的内部标识见 [AGENTS.md](../AGENTS.md)。推送标题的仓库迁移 `20261119063000_push_title_display_name.sql` 尚未应用到托管数据库，应用后在此记录对应的托管版本。正式入口仍由 Sites 承载旧版本，正式用户在重新发布或换域后才看到新名称。
 
 现场任务评论里从 @ 菜单选中队友并发送，会把队友追加到当天整摊的指派名单。管理页的单项评论只指派当前任务。编辑时新提及的队友也会追加，取消提及保留已有指派。滞后区块与商品编辑共用 180 毫秒的动画，任务详情列表会随时间轮展开或收起而滚动。
 
@@ -49,6 +51,7 @@
 | M3aki2026 地图 | 「第一展示場」现场仍使用修订 150，修订 158 已挂到活动。由管理员在「活动地图 → 第一展示場 → 确认套用」操作，套用前核对活动日期与底图不透明度变化。 |
 | 真机验收 | iPhone Safari 及主屏幕应用的路线手势、搜索键盘、系统截图拖放、横竖屏图片手势，以及双账号双手机的键盘、相机和锁屏通知。音量键处理已接入浏览器事件。 |
 | 离线和部署 | 完整离线启动、其他写入类型的离线恢复，以及独立生产环境和备份监控。 |
+| 更名收尾 | 应用推送标题迁移并记录托管版本。Google OAuth 同意屏幕的应用名称、Supabase 邮件模板与项目显示名在各自后台修改。导出文件名仍为 `stallrun-*`。 |
 
 ## 每个版本如何维护
 

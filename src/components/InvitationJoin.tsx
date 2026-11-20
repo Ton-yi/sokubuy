@@ -115,7 +115,7 @@ export default function InvitationJoin({ client, projectRef, userId, token, onJo
   if (!effectiveToken) return null;
   return <section className="invitation-join panel" aria-label="接受活动邀请">
     <span className="eyebrow"><Link size={14} />ACTIVITY INVITATION</span><h2><Users size={21} />有人邀请你加入活动</h2>
-    <p>先登录自己的 StallRun 账号，再确认接受。加入后会载入对应活动，你的现有团队权限不会被替换。</p>
+    <p>先登录自己的ソクバイ账号，再确认接受。加入后会载入对应活动，你的现有团队权限不会被替换。</p>
     {!client ? <p className="members-warning">账号服务暂时不可用，请稍后再打开邀请。</p> : !userId ? <div className="members-signin-note"><LogIn size={18} /><p>先在下方登录或注册。若需确认邮件，请在此浏览器完成，再回到这个标签页接受邀请。</p></div> : accountPending && !acceptance ? <div className="members-pending"><strong>还有一项成员操作等待核对</strong><p>请先在活动成员区核对上次操作；若原活动已无法访问，也可选择结束本机核对。</p><EndMemberRecovery key={accountPending.id} disabled={busy || blocked || inFlightMemberAttempts.has(accountPending.id)} onEnd={endRecovery} /></div> : <form className="invitation-join-form" onSubmit={accept}>
       <label>你的显示名<input required autoComplete="nickname" maxLength={80} value={acceptance?.input.displayName ?? displayName} onChange={event => setDisplayName(event.target.value)} disabled={busy || Boolean(acceptance) || blocked} placeholder="活动成员将看到这个名字" /></label>
       {acceptance && <p className="members-warning">上次加入结果尚未确认。本次核对会沿用原邀请和显示名，不会重新加入一次。</p>}

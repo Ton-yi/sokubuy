@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "StallRun 跑摊协作",
-  "short_name": "StallRun",
+  "name": "即売会オーダーメイド",
+  "short_name": "ソクバイ",
   "description": "面向即売会的活动、清单与跑摊协作工具。",
   "lang": "zh-CN",
   "start_url": "/",
