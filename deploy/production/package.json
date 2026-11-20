@@ -1,0 +1,12 @@
+{
+  "name": "sokubuy-production-deployment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "cf deploy ../../dist --dry-run",
+    "deploy": "cf deploy ../../dist"
+  },
+  "devDependencies": {
+    "cf": "1.0.0-rc.1"
+  }
+}
