@@ -7,7 +7,7 @@
 | 独立开发仓库 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，私有。开发使用 `main`。 |
 | 迁出前的应用 | v0.1.106，Sites 发布 112，`b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`。原仓库只有 main，无历史标签。 |
 | 迁出前的文件树 | `625a432d1530ee55dade56d464e96859a6fa4226`，747 个文件，116 笔提交。独立基线标签为 `sites-baseline-v0.1.106`。 |
-| 独立预览 | [sokubuy-preview.bbeday.cc](https://sokubuy-preview.bbeday.cc/)，账号内专用 Cloudflare Worker `sokubuy-preview`。 |
+| 独立预览 | [sokubuy-preview.bbeday.cc](https://sokubuy-preview.bbeday.cc/)，账号内专用 Cloudflare Worker `sokubuy-preview`（`main` 分支自动发布；PR 分支自动生成 `https://*-sokubuy-preview.tongyi.workers.dev/` 预览链接）。 |
 | 现行正式入口 | [s.bbeday.cc](https://s.bbeday.cc/)，由 Sites 承载。原记录是指向 `custom-domains.chatgpt.site` 的 DNS-only CNAME，TTL Auto。 |
 | 数据和身份 | 现行东京 Supabase 项目 `muatxhjhpynhkpogkbog`，包括 Auth、PostgreSQL、Storage、Realtime、推送函数与定时任务。源码恢复和数据库备份分别管理。 |
 
@@ -21,7 +21,7 @@
 
 | 项目 | 验证方法 |
 | --- | --- |
-| OAuth 与邮箱 | 在 Supabase Auth 的 Redirect URLs 保留正式根地址，追加精确的 `https://sokubuy-preview.bbeday.cc/`。用预览发起 Google 登录，另用测试邮箱完成注册验证或登录，确认最终回到预览根地址，刷新后仍是同一账号。 |
+| OAuth 与邮箱 | 在 Supabase Auth 的 Redirect URLs 保留正式根地址，追加精确的 `https://sokubuy-preview.bbeday.cc/` 与 PR 分支预览通配 `https://*-sokubuy-preview.tongyi.workers.dev/`。用预览发起 Google 登录，另用测试邮箱完成注册验证或登录，确认最终回到预览根地址，刷新后仍是同一账号。 |
 | 业务读写与图片 | A 创建测试活动和任务、上传图片并记录购买，刷新后重新打开。B 在自己会话核对任务、购买结果及图片。 |
 | Realtime 与推送 | 两名成员同时打开同一测试活动，发送消息或更新任务并观察另一端能否自动刷新。使用支持的平台，从预览来源重新订阅通知，验证锁屏收到、点开回到正确活动。 |
 | 手机 PWA | 从预览安装到主屏幕，确认图标、独立启动、离线壳及重连。发布后再次打开，核对更新行为与尚待同步的记录。手机系统的权限与离线数据按来源分别保存。 |
@@ -48,8 +48,14 @@ npm run dev:setup
 npm --prefix deploy/preview ci
 npm --prefix deploy/preview run check
 npm --prefix deploy/preview run deploy
+npm --prefix deploy/preview run preview
 ```
 
 GitHub Actions 对推到 main 的提交和面向 main 的拉取请求跑同一套安装、检查、构建和 Cloudflare 打包预检。迁移后的首次 main 提交 `b5bd6c8ef9f50ecb3889a3aa90efb61a749a5429` 已在全新 GitHub 运行器通过全部步骤。[GitHub 构建记录](https://github.com/Ton-yi/sokubuy/actions/runs/44463386383)
 
-最后一条发布到 `sokubuy-preview`。本机先登录自己的 Cloudflare 账号；在 CI 里通过环境注入 `CLOUDFLARE_ACCOUNT_ID` 与限该账户的 Workers Scripts Write 令牌。域名已绑定，发布静态内容无需 DNS 写权限。2026-11-19 已核对 Cloudflare Workers Builds 已连接私有仓库 `Ton-yi/sokubuy`，监听 `main`，根目录为 `/`，构建命令为 `npm run dev:setup && npm --prefix deploy/preview ci`，部署命令为 `npm --prefix deploy/preview run deploy`。检查一次发布时，在 Worker 的 Builds 中将 Git 提交 SHA、构建结果与 Deployments 中生效的预览版本相互核对。正式 Worker 独立配置。
+`deploy` 发布到 `sokubuy-preview` 共享预览（`https://sokubuy-preview.bbeday.cc/`），`preview` 按当前分支发布独立 Worker Preview（`https://*-sokubuy-preview.tongyi.workers.dev/`）。`deploy/preview/cloudflare.config.ts` 保持 `workersDev: false`（不暴露 `sokubuy-preview.tongyi.workers.dev`），开启 `previewUrls: true` 以启用 `tongyi.workers.dev` 下的分支／版本预览地址。本机先登录自己的 Cloudflare 账号；在 CI 里通过环境注入 `CLOUDFLARE_ACCOUNT_ID` 与限该账户的 Workers Scripts Write 令牌。域名已绑定，发布静态内容无需 DNS 写权限。Cloudflare Workers Builds 已连接私有仓库 `Ton-yi/sokubuy`，根目录为 `/`：
+
+- `main` 分支：构建命令 `npm run dev:setup && npm --prefix deploy/preview ci`，部署命令 `npm --prefix deploy/preview run deploy`。
+- PR / 非主分支预览（`previews_enabled: true`）：构建命令 `npm run dev:setup && npm --prefix deploy/preview ci`，部署命令 `npm --prefix deploy/preview run preview`，自动生成 `https://*-sokubuy-preview.tongyi.workers.dev/` 预览链接并回写至 PR 检查 `Workers Builds: sokubuy-preview`。
+
+检查一次发布时，在 Worker 的 Builds 中将 Git 提交 SHA、构建结果与 Deployments／Previews 中生效的预览版本相互核对。正式 Worker 独立配置。
