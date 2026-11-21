@@ -1,20 +1,22 @@
 .field-chat-room-editor {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--field-line, var(--line));
-  border-radius: 10px;
-  background: var(--paper, #fff);
+  display: grid; gap: 8px; justify-items: start; min-width: 0; padding: 10px;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
 }
 .field-chat-room-editor form { display: grid; gap: 8px; width: 100%; min-width: 0; }
-.field-chat-room-editor input { font-size: 16px; }
+.field-chat-room-editor input {
+  font-size: 16px; background: var(--ui-surface-base); color: var(--ui-ink);
+  border: 1.5px solid var(--ui-border-subtle); border-radius: var(--ui-r-xs);
+}
 .field-chat-room-editor-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .field-chat-room-editor p { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
-.field-chat-room-editor .field-chat-room-editor-error { color: #8d3e28; }
+.field-chat-room-editor .field-chat-room-editor-error { color: var(--ui-danger-fg); }
 .field-chat-room-create { display: grid; gap: 8px; min-width: 0; }
 .field-chat-room-create label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
-.field-chat-room-create input, .field-chat-room-create select { width: 100%; min-width: 0; font-size: 16px; }
-.field-chat-room-create p { margin: 0; font-size: 12px; color: var(--field-muted, var(--muted)); }
+.field-chat-room-create input, .field-chat-room-create select {
+  width: 100%; min-width: 0; font-size: 16px;
+  background: var(--ui-surface-lowest); color: var(--ui-ink); border: 1.5px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-xs);
+}
+.field-chat-room-create p { margin: 0; font-size: 12px; color: var(--field-muted, var(--ui-ink-muted)); }
 .field-chat-room-create > button { justify-self: start; }

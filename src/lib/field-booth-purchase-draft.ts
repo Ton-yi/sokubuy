@@ -221,6 +221,21 @@ export function boothProductSummary(rows: readonly CloudDemandTask[], workingRow
   return result;
 }
 
+export function boothWorkingProductBounds(workingRows: readonly CloudDemandTask[],
+  states: ReadonlyMap<string, FieldTaskState>, edits: ReadonlyMap<string, BoothProductEdit>): Map<string, { quantity: number; max: number }> {
+  if (!workingRows.length) return new Map();
+  const products = fieldBoothProductGroups(workingRows);
+  const saved = initialBoothPurchaseInput(workingRows, products, states, {});
+  const effective = withBoothProductEdits(saved, products, edits);
+  const result = new Map<string, { quantity: number; max: number }>();
+  for (const product of products) {
+    const count = productQuantityInput(effective, product);
+    const qty = fieldInteger(count, product.quantity) ?? product.quantity;
+    result.set(product.key, { quantity: qty, max: product.quantity });
+  }
+  return result;
+}
+
 export function boothPurchaseSubmission(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[], legacyRetry = false): BoothPurchaseDraft {
   const quantities = products.map(product => {
     const { quantity, actualUnitPriceMinor, invalidPrice } = productNumbers(input, product);

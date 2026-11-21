@@ -257,7 +257,7 @@ test('applyAppearanceAttributes writes all four data-ui-* attributes', () => {
   });
 });
 
-test('resolveThemeColor and applyThemeColorMeta sync crisp canvas colors and preserve field theme-color', () => {
+test('resolveThemeColor and applyThemeColorMeta sync canvas colors for both crisp and expressive scenes', () => {
   for (const theme of APPEARANCE_THEMES) {
     for (const resolvedMode of ['light', 'dark'] as const) {
       const crispSnapshot = buildAppearanceSnapshot({ theme, mode: resolvedMode }, false, '#environment');
@@ -281,7 +281,8 @@ test('resolveThemeColor and applyThemeColorMeta sync crisp canvas colors and pre
       assert.equal(written, APPEARANCE_CANVAS_THEME_COLORS[theme][resolvedMode]);
 
       const expressiveSnapshot = buildAppearanceSnapshot({ theme, mode: resolvedMode }, false, '#field');
-      assert.equal(resolveThemeColor(expressiveSnapshot), LEGACY_FIELD_THEME_COLOR);
+      assert.equal(resolveThemeColor(expressiveSnapshot), APPEARANCE_CANVAS_THEME_COLORS[theme][resolvedMode],
+        `expressive scene should also use canvas color for theme=${theme} mode=${resolvedMode}`);
     }
   }
 

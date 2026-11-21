@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { type CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { type FieldTaskState } from '../src/lib/field-operations.ts';
 import { fieldBoothProductGroups, groupFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
-import { boothPurchaseSubmission, initialBoothPurchaseInput, withBoothProductEdits } from '../src/lib/field-booth-purchase-draft.ts';
+import { boothProductSummary, boothWorkingProductBounds, boothPurchaseSubmission, initialBoothPurchaseInput, withBoothProductEdits } from '../src/lib/field-booth-purchase-draft.ts';
+import type { BoothProductEdit } from '../src/lib/field-booth-purchase.ts';
 import { blockedProductEdits, projectedBoothProductEdits, type ProductEditEntry } from '../src/lib/field-booth-product-outbox.ts';
 
 const rows: CloudDemandTask[] = ['A', 'B', 'C'].map((customer, index) => ({
@@ -40,6 +41,42 @@ test('blur revisions project a pooled count and a changed price into one receipt
   assert.ok([...states.values()].every(row => row.purchase === null && row.executionStatus === 'assigned'));
   assert.equal(withBoothProductEdits(summary,products,shared),summary);
   assert.equal(original.outcome,'purchased');
+});
+
+test('boothProductSummary combined quantity has exact {price,quantity} shape; boothWorkingProductBounds tracks working quantity and max', () => {
+  const allRows: CloudDemandTask[] = ['P', 'Q', 'R', 'S', 'T'].map(customer => ({
+    taskId: customer, requestId: customer, eventMapId: 'map', eventBoothId: 'boothX', boothCode: 'X-01',
+    eventDay: '2026-11-18', venueName: '会场', hallName: '展厅', customerRef: customer, customerName: customer,
+    itemName: '画册', quantityRequested: 1, unitLabel: '册', referenceUnitPriceMinor: 800, maxUnitPriceMinor: null,
+    priority: 'normal', note: null, boothCustomerNote: null, boothURL: null,
+    executionStatus: 'assigned', resultStatus: 'not_recorded',
+  }));
+  const albumKey = fieldBoothProductGroups(allRows)[0].key;
+  const baseState = (taskId: string): FieldTaskState => ({
+    taskId, version: '1', executionStatus: 'assigned', resultStatus: 'not_recorded', provisional: null, purchase: null,
+  });
+  const boughtState = (taskId: string): FieldTaskState => ({
+    ...baseState(taskId), executionStatus: 'done', resultStatus: 'purchased',
+    purchase: { id: 'pur-' + taskId, quantity: 1, unitPriceMinor: 800, amountMinor: 800, note: '', resultStatus: 'purchased', recordedBy: 'user', recordedAt: '2026-11-18T00:00:00Z' },
+  });
+  const allStates = new Map<string, FieldTaskState>(allRows.map(row => [row.taskId, baseState(row.taskId)]));
+  allStates.set('P', boughtState('P'));
+  allStates.set('Q', boughtState('Q'));
+  const workingRows = allRows.filter(row => ['R', 'S', 'T'].includes(row.taskId));
+
+  // 2 bought (P, Q) + 3 open (R, S, T) = 5 combined; exact {price,quantity} shape
+  const noEdits = new Map<string, BoothProductEdit>();
+  const summary1 = boothProductSummary(allRows, workingRows, allStates, noEdits);
+  assert.deepEqual(summary1.get(albumKey), { price: 800, quantity: 5 });
+  const bounds1 = boothWorkingProductBounds(workingRows, allStates, noEdits);
+  assert.deepEqual(bounds1.get(albumKey), { quantity: 3, max: 3 });
+
+  // After an edit reducing working quantity to 2: 2+2=4 combined; working quantity=2, max=3
+  const withEdit = new Map<string, BoothProductEdit>([[albumKey, { key: albumKey, quantity: 2, quantityRevision: 'rev1' }]]);
+  const summary2 = boothProductSummary(allRows, workingRows, allStates, withEdit);
+  assert.deepEqual(summary2.get(albumKey), { price: 800, quantity: 4 });
+  const bounds2 = boothWorkingProductBounds(workingRows, allStates, withEdit);
+  assert.deepEqual(bounds2.get(albumKey), { quantity: 2, max: 3 });
 });
 
 test('in-flight retries preserve field ordering and obsolete revisions never overwrite a newer shared value or receipt', () => {

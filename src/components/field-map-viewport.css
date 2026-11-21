@@ -5,7 +5,7 @@
   overflow:hidden;
 }
 .field-map-camera {
-  background:#e6ebe4;
+  background:var(--ui-canvas);
   -webkit-touch-callout:none;
   -webkit-user-select:none;
   user-select:none;
@@ -28,7 +28,7 @@
 .field-map-camera-surface:active { cursor:grabbing; }
 .field-map-camera-art { position:absolute; inset:0 auto auto 0; }
 .field-map-camera-art .field-map-managed { display:block; min-width:0; width:100%; height:100%; aspect-ratio:auto; }
-.field-map-camera-art .field-map-managed .field-published-canvas { fill:#f0f2ed; }
+.field-map-camera-art .field-map-managed .field-published-canvas { fill:var(--ui-canvas); }
 .field-map-camera-art .field-map-managed .field-booth [data-field-shape] {
   fill-opacity:1;
   stroke:#6f8278;
@@ -50,8 +50,8 @@
   position:absolute;
   inset:0 auto auto 0;
   z-index:1;
-  background:#f8faf6;
-  color:#3e584a;
+  background:var(--ui-surface-base);
+  color:var(--ui-ink);
   pointer-events:none;
 }
 .field-map-camera-controls {
@@ -59,10 +59,10 @@
   inset:auto max(14px,env(safe-area-inset-right,0px)) var(--field-map-controls-bottom,78px) auto;
   display:grid;
   overflow:hidden;
-  border:1px solid #d6dfd5;
+  border:1px solid var(--ui-border-subtle);
   border-radius:14px;
-  background:#fff;
-  box-shadow:0 3px 12px #213d2c23;
+  background:var(--ui-surface-lowest);
+  box-shadow:0 3px 12px var(--ui-shadow-color);
   touch-action:manipulation;
   opacity:1;
   visibility:visible;
@@ -78,15 +78,15 @@
   height:44px;
   place-items:center;
   padding:0;
-  color:#294c3a;
-  background:#fff;
+  color:var(--ui-ink);
+  background:var(--ui-surface-lowest);
 }
-.field-map-camera-controls > button + button { border-top:1px solid #e5eae3; }
+.field-map-camera-controls > button + button { border-top:1px solid var(--ui-border-subtle); }
 @media (max-height:500px) and (orientation:landscape) {
   .field-map-camera[data-detail-open] .field-map-camera-controls { grid-auto-flow:column; }
-  .field-map-camera[data-detail-open] .field-map-camera-controls > button + button { border-top:0; border-inline-start:1px solid #e5eae3; }
+  .field-map-camera[data-detail-open] .field-map-camera-controls > button + button { border-top:0; border-inline-start:1px solid var(--ui-border-subtle); }
 }
-.field-map-camera-controls > button:is(:hover,:focus-visible) { background:#edf4ec; }
+.field-map-camera-controls > button:is(:hover,:focus-visible) { background:var(--ui-surface-base); }
 @media (prefers-reduced-motion:reduce) {
   .field-map-camera-controls,.field-map-camera-controls[data-controls-hidden] { transition:none; }
 }

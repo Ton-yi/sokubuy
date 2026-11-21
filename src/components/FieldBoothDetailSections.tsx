@@ -1,10 +1,10 @@
 import { boothProductSaving } from './useBoothProductEdits.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon, Minus, Plus } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, type FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
-import { boothProductSummary } from '../lib/field-booth-purchase-draft.ts';
+import { boothProductSummary, boothWorkingProductBounds } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { boothRecordingRows, loadBoothPurchaseNotePhotos, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
 import { buildFieldImageGallery, useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
@@ -119,13 +119,16 @@ export function FieldProductEditStatus({ status, onRetry }: { status?: string; o
   </p>;
 }
 
-export function FieldBoothProducts({ compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync }: Props & {
+export function FieldBoothProducts({ compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync, onStepQuantity }: Props & {
   compact?: boolean; states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
   syncStatus?: string; retrySync?: () => void;
   onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
+  onStepQuantity?: (productKey: string, nextQuantity: number, expectedRevision: string | null) => void;
 }) {
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
-  const summary = useMemo(() => states && boothProductSummary(rows, boothRecordingRows(rows, states), states, edits ?? new Map()), [rows, states, edits]);
+  const workingRows = useMemo(() => states ? boothRecordingRows(rows, states) : [], [rows, states]);
+  const summary = useMemo(() => states ? boothProductSummary(rows, workingRows, states, edits ?? new Map()) : undefined, [rows, workingRows, states, edits]);
+  const bounds = useMemo(() => onStepQuantity && states ? boothWorkingProductBounds(workingRows, states, edits ?? new Map()) : undefined, [onStepQuantity, workingRows, states, edits]);
   const anyPrice = products.some(p => summary && summary.get(p.key)?.price !== p.unitPriceMinor);
   const anyQuantity = products.some(p => summary && summary.get(p.key)?.quantity !== p.quantity);
   return <section className="booth-detail-products" aria-label="商品明细" data-editable={Boolean(onEdit) || undefined}
@@ -138,6 +141,8 @@ export function FieldBoothProducts({ compact = false, rows, scope, onEdit, edita
         const value = summary?.get(product.key);
         const price = value ? value.price : product.unitPriceMinor;
         const quantity = value?.quantity ?? product.quantity;
+        const workingQty = bounds?.get(product.key)?.quantity;
+        const workingMax = bounds?.get(product.key)?.max;
         const priceLabel = fieldMoney(price);
         const previousPrice = price !== product.unitPriceMinor ? <small className="booth-product-original">原 {fieldMoney(product.unitPriceMinor)}</small> : null;
         const requested = quantity !== product.quantity ? <small className="booth-product-original">需 {product.quantity}</small> : null;
@@ -149,10 +154,22 @@ export function FieldBoothProducts({ compact = false, rows, scope, onEdit, edita
             aria-label={'编辑' + product.name + '的实际单价'} aria-description={previousPrice
               ? '现场单价 ' + priceLabel + '，参考单价 ' + fieldMoney(product.unitPriceMinor) : priceLabel}>{priceLabel}</button> : priceLabel}{previousPrice}</td>
           <td className="booth-product-times" aria-hidden="true">×</td>
-          <td className="booth-product-quantity">{editable ? <button type="button" className="booth-product-value"
-            onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'quantity', event.currentTarget); }}
-            aria-label={'编辑' + product.name + '的实购数量'} aria-description={requested
-              ? '实购 ' + quantity + '，需要 ' + product.quantity : String(quantity)}>{quantity}</button> : quantity}{requested}</td>
+          <td className="booth-product-quantity"><span className="booth-product-stepper">{editable ? <>
+            {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
+              disabled={workingQty <= 0}
+              aria-label={'减少' + product.name + '的实购数量'}
+              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, Math.max(0, workingQty - 1), edits?.get(product.key)?.quantityRevision ?? null); }}>
+              <Minus size={13} /></button>}
+            <button type="button" className="booth-product-value"
+              onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'quantity', event.currentTarget); }}
+              aria-label={'编辑' + product.name + '的实购数量'} aria-description={requested
+                ? '实购 ' + quantity + '，需要 ' + product.quantity : String(quantity)}>{quantity}</button>
+            {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
+              disabled={workingQty >= workingMax}
+              aria-label={'增加' + product.name + '的实购数量'}
+              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, Math.min(workingMax, workingQty + 1), edits?.get(product.key)?.quantityRevision ?? null); }}>
+              <Plus size={13} /></button>}
+          </> : quantity}</span>{requested}</td>
         </tr>;
       })}</tbody>
     </table></div>

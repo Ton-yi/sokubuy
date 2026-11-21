@@ -95,8 +95,8 @@ export function liftBoothProducts(source: HTMLElement, panel: HTMLElement, layer
       if (!original) continue;
       for (const [label, control] of [
         ['td:first-child', 'td:first-child'],
-        ['.booth-product-price button', '[data-product-field="price"]'],
-        ['.booth-product-quantity button', '[data-product-field="quantity"]'],
+        ['.booth-product-price button.booth-product-value', '[data-product-field="price"]'],
+        ['.booth-product-quantity button.booth-product-value', '[data-product-field="quantity"]'],
       ]) {
         const plain = original.querySelector<HTMLElement>(label);
         const editor = row.querySelector<HTMLElement>(control);

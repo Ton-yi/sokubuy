@@ -13,13 +13,13 @@
   place-items:center;
   width:38px;
   height:20px;
-  color:#4f715e;
+  color:var(--ui-accent-soft-fg);
   opacity:.58;
 }
 .live-field-task-nav__filter[data-assigned],
 .live-field-task-nav__filter:focus-within,
 .live-field-task-nav__filter:hover { opacity:1; }
-.live-field-task-nav__filter:focus-within { outline:2px solid #4f715e; outline-offset:-2px; border-radius:7px; }
+.live-field-task-nav__filter:focus-within { outline:2px solid var(--ui-accent-ring); outline-offset:-2px; border-radius:7px; }
 .live-field-task-nav__filter select {
   position:absolute;
   inset:0;
@@ -50,13 +50,13 @@
   inline-size:min(calc(100% - 28px), 310px);
   max-block-size:calc(100% - 20px);
   padding:8px;
-  border:1px solid var(--field-line);
+  border:1px solid var(--ui-border-subtle);
   border-radius:16px;
-  background:#fff;
-  color:var(--field-ink);
-  box-shadow:0 10px 32px #203c3038;
+  background:var(--ui-surface-lowest);
+  color:var(--ui-ink);
+  box-shadow:var(--ui-popup-shadow);
 }
-.field-nav-dialog-layer:has(.live-field-task-nav__picker) { background:#203c301a; }
+.field-nav-dialog-layer:has(.live-field-task-nav__picker) { background:var(--ui-scrim); }
 .live-field-task-nav__picker h2 { margin:5px 10px; font-size:.88rem; }
 .live-field-page .live-field-task-nav__picker button {
   display:flex;
@@ -65,8 +65,8 @@
   width:100%;
   min-height:40px;
   padding:7px 11px;
-  color:var(--field-ink);
-  background:#fff;
+  color:var(--ui-ink);
+  background:var(--ui-surface-lowest);
 }
 .live-field-page .live-field-task-nav__picker button:hover,
-.live-field-page .live-field-task-nav__picker button[aria-pressed=true] { background:#eef4ec; }
+.live-field-page .live-field-task-nav__picker button[aria-pressed=true] { background:var(--ui-surface-base); }

@@ -1,110 +1,30 @@
-.field-activity-log {
-  display: grid;
-  gap: .75rem;
-}
-
-.field-activity-log-toolbar {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: .75rem;
-}
-
-.field-activity-log-toolbar label {
-  display: grid;
-  gap: .3rem;
-  font-size: .8rem;
-  font-weight: 600;
-}
-
+.field-activity-log { display: grid; gap: .75rem; }
+.field-activity-log-toolbar { display: flex; align-items: end; justify-content: space-between; gap: .75rem; }
+.field-activity-log-toolbar label { display: grid; gap: .3rem; font-size: .8rem; font-weight: 600; }
 .field-activity-log-toolbar select {
-  min-height: 2.25rem;
-  padding: .25rem .5rem;
-  border: 1px solid var(--line);
-  border-radius: .5rem;
-  color: inherit;
-  background: var(--paper);
-  font: inherit;
+  min-height: 2.25rem; padding: .25rem .5rem;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-xs);
+  color: var(--ui-ink); background: var(--ui-surface-lowest); font: inherit;
 }
-
-.field-activity-log-toolbar button,
-.field-activity-log-timezone {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
-}
-
-.field-activity-log-timezone,
-.field-activity-log-message {
-  margin: 0;
-  color: var(--muted);
-  font-size: .8rem;
-}
-
-.field-activity-log-timeline,
-.field-activity-log-tasks {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
+.field-activity-log-toolbar button, .field-activity-log-timezone { display: inline-flex; align-items: center; gap: .35rem; }
+.field-activity-log-timezone, .field-activity-log-message { margin: 0; color: var(--ui-ink-muted); font-size: .8rem; }
+.field-activity-log-timeline, .field-activity-log-tasks { margin: 0; padding: 0; list-style: none; }
 .field-activity-log-entry {
-  position: relative;
-  display: grid;
-  gap: .3rem;
-  margin-inline-start: .35rem;
-  padding: 0 0 1rem .9rem;
-  border-inline-start: 1px solid var(--line);
+  position: relative; display: grid; gap: .3rem; margin-inline-start: .35rem;
+  padding: 0 0 1rem .9rem; border-inline-start: 1px solid var(--ui-border-subtle);
 }
-
 .field-activity-log-entry::before {
-  position: absolute;
-  inset: .32rem auto auto -.23rem;
-  width: .4rem;
-  height: .4rem;
-  border-radius: 50%;
-  background: var(--green);
-  content: '';
+  position: absolute; inset: .32rem auto auto -.23rem; width: .4rem; height: .4rem;
+  border-radius: 50%; background: var(--ui-accent); content: '';
 }
-
-.field-activity-log-entry time,
-.field-activity-log-entry small,
-.field-activity-log-tasks span {
-  color: var(--muted);
-  font-size: .76rem;
+.field-activity-log-entry time, .field-activity-log-entry small, .field-activity-log-tasks span {
+  color: var(--ui-ink-muted); font-size: .76rem;
 }
-
-.field-activity-log-entry p {
-  margin: 0;
-  font-size: .92rem;
-}
-
-.field-activity-log-tasks {
-  display: grid;
-  gap: .4rem;
-  font-size: .8rem;
-}
-
-.field-activity-log-tasks li {
-  display: grid;
-  gap: .08rem;
-  overflow-wrap: anywhere;
-}
-
+.field-activity-log-entry p { margin: 0; font-size: .92rem; }
+.field-activity-log-tasks { display: grid; gap: .4rem; font-size: .8rem; }
+.field-activity-log-tasks li { display: grid; gap: .08rem; overflow-wrap: anywhere; }
 .field-activity-log-task-link {
-  justify-self: start;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  background: none;
-  font: inherit;
-  font-weight: 650;
-  text-align: start;
-  text-decoration: underline;
-  text-underline-offset: .14em;
-  cursor: pointer;
+  justify-self: start; border: 0; padding: 0; color: inherit; background: none; font: inherit;
+  font-weight: 650; text-align: start; text-decoration: underline; text-underline-offset: .14em; cursor: pointer;
 }
-
-.field-activity-log-more {
-  justify-self: start;
-}
+.field-activity-log-more { justify-self: start; }

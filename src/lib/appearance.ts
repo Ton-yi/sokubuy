@@ -162,7 +162,6 @@ export function applyAppearanceAttributes(
 }
 
 export function resolveThemeColor(snapshot: AppearanceSnapshot): string {
-  if (snapshot.scene === 'expressive') return LEGACY_FIELD_THEME_COLOR;
   return APPEARANCE_CANVAS_THEME_COLORS[snapshot.theme][snapshot.resolvedMode];
 }
 

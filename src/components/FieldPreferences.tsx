@@ -37,6 +37,7 @@ import {
 } from '../lib/field-map-preferences.ts';
 import './field-preferences.css';
 import { DetailOrderSetting } from './FieldDetailSections.tsx';
+import { AppearanceSwitcher } from '../ui/AppearanceSwitcher.tsx';
 
 const gestureNames = { single: '单击', double: '双击', hold: '长按' } as const;
 const gestures: FieldGesture[] = ['single', 'double', 'hold'];
@@ -365,7 +366,10 @@ export default function FieldPreferences({ value, onChange }: {
   }
 
   return <div className="field-preferences">
-    <p className="field-preference-hint">ソクバイ v{appVersion}</p>
+    <details className="field-preference-group" open>
+      <summary>外观与主题</summary>
+      <div><AppearanceSwitcher variant="panel" scene="expressive" /></div>
+    </details>
     <PreferenceGroup label="购买记录同步">
       <Select label="待同步记录重试间隔" value={value.purchaseSyncSeconds} choices={FIELD_PURCHASE_SYNC_SECONDS}
         labels={purchaseSyncLabels} onChange={purchaseSyncSeconds => update({ purchaseSyncSeconds })} />
@@ -431,5 +435,6 @@ export default function FieldPreferences({ value, onChange }: {
         </div>
       </>}
     </PreferenceGroup>
+    <p className="field-preference-version">ソクバイ v{appVersion}</p>
   </div>;
 }

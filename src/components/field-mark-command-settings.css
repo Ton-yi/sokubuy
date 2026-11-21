@@ -1,8 +1,33 @@
-.field-mark-command-set { min-width:0; display:grid; gap:7px; padding-block:8px; }
-.field-mark-command-set + .field-mark-command-set { border-top:1px solid var(--field-line,#dfe7df); }
-.field-mark-command-set h3 { font-size:14px; }
-.field-mark-command-row { display:grid; grid-template-columns:minmax(5ch,.62fr) minmax(0,1.6fr) auto; gap:6px; align-items:center; }
-.field-mark-command-row label { min-width:0; gap:4px; }
-.field-mark-command-row input,.field-mark-command-row textarea { width:100%; min-height:44px; font-size:16px; border-radius:8px; }
-.field-mark-command-row textarea { box-sizing:border-box; padding:6px; resize:vertical; border:1px solid var(--field-line,#dfe7df); }
-.field-mark-command-buttons { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.field-mark-command-set {
+  min-width: 0; display: grid; gap: 8px; padding-block: 10px;
+}
+.field-mark-command-set + .field-mark-command-set {
+  border-top: 1px solid var(--ui-border-hairline);
+}
+.field-mark-command-set h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.field-mark-command-row {
+  display: grid; grid-template-columns: minmax(5ch, .62fr) minmax(0, 1.6fr) auto;
+  gap: 6px; align-items: center;
+  padding: 8px 10px; border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-base);
+}
+.field-mark-command-row label { min-width: 0; gap: 4px; font-size: 12px; font-weight: 500; }
+.field-mark-command-row input, .field-mark-command-row textarea {
+  width: 100%; min-height: 44px; font-size: 16px;
+  border: 1.5px solid var(--ui-border-subtle); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest); color: var(--ui-ink); padding: 6px 10px;
+  transition: border-color var(--ui-dur-fast);
+}
+.field-mark-command-row input:focus-visible, .field-mark-command-row textarea:focus-visible {
+  outline: none; border-color: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+.field-mark-command-row textarea { box-sizing: border-box; resize: vertical; }
+/* danger delete icon */
+.field-mark-command-row > .field-icon-button {
+  color: var(--ui-ink-muted); transition: color var(--ui-dur-fast), background var(--ui-dur-fast);
+  border-radius: var(--ui-r-sm);
+}
+.field-mark-command-row > .field-icon-button:hover {
+  color: var(--ui-danger-fg); background: var(--ui-danger-bg);
+}
+.field-mark-command-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }

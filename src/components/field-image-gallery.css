@@ -1,11 +1,5 @@
 .field-gallery-thumbnail {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  overflow: hidden;
-  cursor: zoom-in;
+  min-width: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; overflow: hidden; cursor: zoom-in;
 }
 .field-gallery-thumbnail img { display: block; }
-.field-gallery-thumbnail:focus-visible { outline: 2px solid #315f48; outline-offset: 2px; }
+.field-gallery-thumbnail:focus-visible { outline: 2px solid var(--ui-accent-ring); outline-offset: 2px; }
