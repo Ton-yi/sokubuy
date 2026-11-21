@@ -1,20 +1,24 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { version as appVersion } from '../package.json';
-import { ArrowRight, ArrowUpRight, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, Database, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Boxes, Check, CheckCircle2, ChevronRight, CloudOff, FileCode2, FileInput, FlaskConical, GitBranch, Layers3, LayoutDashboard, MapPin, Route, Settings2, ShieldCheck, Smartphone, Zap } from 'lucide-react';
 import RuleLab from './components/RuleLab.tsx';
 import ImportLab from './components/ImportLab.tsx';
 import EnvironmentPage from './components/EnvironmentPage.tsx';
+import WorkspaceShell from './components/WorkspaceShell.tsx';
 import { eventFieldHash, eventFieldLocation, type EventMapLocation } from './lib/event-maps.ts';
 import { blockFieldEdgeNavigation } from './lib/field-viewport.ts';
 import { workspaceHash, workspaceRoute, type WorkspaceSelection } from './lib/workspace-selection.ts';
+import {
+  formatTaskManagementHash,
+  parseTaskManagementLocation,
+  type TaskManagementLocation,
+} from './lib/workspace-shell.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 
 type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management';
-type TaskManagementLocation = { teamId: string; eventId: string };
-const taskManagementPattern = /^#task-management\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -43,12 +47,11 @@ function workspaceViewHash(page: Page): string | undefined {
 }
 
 function taskManagementLocation(hash: string): TaskManagementLocation | undefined {
-  const match = taskManagementPattern.exec(hash);
-  return match ? { teamId: match[1].toLowerCase(), eventId: match[2].toLowerCase() } : undefined;
+  return parseTaskManagementLocation(hash);
 }
 
-function taskManagementHash({ teamId, eventId }: TaskManagementLocation) {
-  return `#task-management/${teamId}/${eventId}`;
+function taskManagementHash(location: TaskManagementLocation) {
+  return formatTaskManagementHash(location);
 }
 const navigation = [
   { id: 'overview' as Page, label: '项目概览', icon: LayoutDashboard },
@@ -202,50 +205,40 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     window.scrollTo({ top: 0 });
   }
   function frame(content: ReactNode) {
-    if (page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor' || page === 'task-management') {
-      const label = page === 'task-management' ? '任务管理' : page === 'team-maps' ? '团队地图管理' : page === 'maps' || page === 'map-editor' ? '地图与模板'
-        : workspaceLocation?.eventId ? '活动' : workspaceLocation ? '团队' : '个人档案';
-      return <div className="stallrun-workspace">
-        <header className="stallrun-workspace-bar">
-          <a className="brand" href="#environment" aria-label="ソクバイ个人档案" onClick={event => { event.preventDefault(); navigate('environment'); }}>
-            <img src="/icon.svg" alt="" /><span>ソクバイ</span>
-          </a>
-          <span>{label}</span>
-        </header>
-        <main className="main-content">
-          {navigationError && <p className="environment-error" role="alert">{navigationError}</p>}
-          {content}
-        </main>
-      </div>;
-    }
-    return <div className="app-shell">
-      <aside className="sidebar">
-        <a className="brand" href="#environment" onClick={event => { event.preventDefault(); navigate('environment'); }}>
-          <img src="/icon.svg" alt="" /><span>ソクバイ<small>跑摊协作系统</small></span>
-        </a>
-        <nav aria-label="主导航">
-          {navigation.map(({ id, label, icon: Icon }) => <button key={id}
-            className={page === id ? 'nav-item active' : 'nav-item'} aria-current={page === id ? 'page' : undefined}
-            disabled={mapDraftLocked && id !== page}
-            onClick={() => navigate(id)}>
-            <Icon size={19} /><span>{label}</span>{page === id && <span className="nav-dot" />}
-          </button>)}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="version-badge"><span className="status-dot" /> ソクバイ v{appVersion}</div>
-        </div>
-      </aside>
-      <main>
-        <header className="topbar">
-          <div className="breadcrumb">ソクバイ <ChevronRight size={13} /><span>{navigation.find(item => item.id === page)?.label}</span></div>
-        </header>
-        <div className="main-content">
-          {navigationError && <p className="environment-error" role="alert">{navigationError}</p>}
-          {content}
-          <footer><span>即売会オーダーメイド / ソクバイ</span></footer>
-        </div>
-      </main>
-    </div>;
+    const currentLabel = navigation.find(item => item.id === page)?.label ?? '工作区';
+    return (
+      <WorkspaceShell
+        brandHref="#environment"
+        brandAriaLabel="ソクバイ个人档案"
+        onBrandClick={() => navigate('environment')}
+        navigationLocked={mapDraftLocked}
+        primaryCta={{
+          title: '进入现场演练',
+          subtitle: '手机端待办、地图与采购记录',
+          icon: Zap,
+          live: true,
+          onClick: () => navigate('field'),
+        }}
+        navSectionLabel="系统与演练"
+        navItems={navigation.map(({ id, label, icon }) => ({
+          id,
+          label,
+          icon,
+          active: page === id,
+          disabled: mapDraftLocked && id !== page,
+          onSelect: () => navigate(id),
+        }))}
+        versionLabel={`v${appVersion}`}
+        breadcrumbs={[
+          { label: 'ソクバイ', onClick: () => navigate('environment') },
+          { label: currentLabel },
+        ]}
+        alertMessage={navigationError || undefined}
+      >
+        {content}
+        <footer><span>即売会オーダーメイド / ソクバイ</span></footer>
+      </WorkspaceShell>
+    );
   }
 
   const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
@@ -268,11 +261,12 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
   else content = frame(<RoadmapPage />);
   return <>
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
-      <EnvironmentPage client={workspaceClient} renderWorkspace={frame} onDemo={() => navigate('field')}
+      <EnvironmentPage client={workspaceClient} navigationError={navigationError} onDemo={() => navigate('field')}
+        onNavigateOverview={() => navigate('overview')}
         workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} teamMapsTeamId={teamMapsTeamId} onOpenTeamMaps={openTeamMaps} onProfile={() => navigate('environment')}
         onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={viewHash === '#maps'}
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
-        onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ ...taskLocation }) : navigate('environment')} />
+        onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ teamId: taskLocation.teamId, eventId: taskLocation.eventId }) : navigate('environment')} />
     </div>}
     {!workspaceVisible && !taskManagementVisible && <>{navigationError && (page === 'field' || page === 'fixture') && <p className="environment-error" role="alert">{navigationError}</p>}{content}</>}
   </>;

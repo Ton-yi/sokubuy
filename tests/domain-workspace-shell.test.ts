@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { EventMapRow } from '../src/lib/event-maps.ts';
+import type { EventRow, TeamRow } from '../src/lib/workspace-selection.ts';
+import {
+  formalTeams,
+  formatShellDayShortDate,
+  formatTaskManagementHash,
+  parseTaskManagementLocation,
+  readSidebarCollapsed,
+  resolveEventFieldEntry,
+  resolveSharedEventDayState,
+  resolveTargetEventSelection,
+  resolveTargetTeamId,
+  resolveWorkspaceScope,
+  TASK_UNDATED_FILTER,
+  WORKSPACE_SIDEBAR_STORAGE_KEY,
+  writeSidebarCollapsed,
+} from '../src/lib/workspace-shell.ts';
+
+const TEAM_A = '00000000-0000-0000-0000-000000000001';
+const TEAM_B = '00000000-0000-0000-0000-000000000002';
+const TEAM_GUEST = '00000000-0000-0000-0000-000000000003';
+const EVENT_1 = '10000000-0000-0000-0000-000000000001';
+const EVENT_2 = '10000000-0000-0000-0000-000000000002';
+const EVENT_GUEST = '10000000-0000-0000-0000-000000000003';
+
+test('workspace sidebar storage key stays isolated from legacy stallrun keys', () => {
+  assert.equal(WORKSPACE_SIDEBAR_STORAGE_KEY, 'sokubuy.workspace-sidebar.v1');
+  assert.equal(WORKSPACE_SIDEBAR_STORAGE_KEY.startsWith('stallrun'), false);
+});
+
+test('parseTaskManagementLocation and formatTaskManagementHash support default tasks and sub-tabs', () => {
+  assert.deepEqual(
+    parseTaskManagementLocation(`#task-management/${TEAM_A.toUpperCase()}/${EVENT_1.toUpperCase()}`),
+    { teamId: TEAM_A, eventId: EVENT_1 },
+  );
+  assert.deepEqual(
+    parseTaskManagementLocation(`#task-management/${TEAM_A}/${EVENT_1}?tab=reconciliation`),
+    { teamId: TEAM_A, eventId: EVENT_1, tab: 'reconciliation' },
+  );
+  assert.deepEqual(
+    parseTaskManagementLocation(`#task-management/${TEAM_A}/${EVENT_1}?tab=log`),
+    { teamId: TEAM_A, eventId: EVENT_1, tab: 'log' },
+  );
+  assert.deepEqual(
+    parseTaskManagementLocation(`#task-management/${TEAM_A}/${EVENT_1}?tab=tasks`),
+    { teamId: TEAM_A, eventId: EVENT_1 },
+  );
+
+  // Reject malformed or unexpected query params
+  assert.equal(parseTaskManagementLocation(`#task-management/${TEAM_A}/${EVENT_1}?tab=invalid`), undefined);
+  assert.equal(parseTaskManagementLocation(`#task-management/${TEAM_A}/${EVENT_1}?foo=bar`), undefined);
+  assert.equal(parseTaskManagementLocation(`#task-management/${TEAM_A}`), undefined);
+
+  assert.equal(
+    formatTaskManagementHash({ teamId: TEAM_A, eventId: EVENT_1 }),
+    `#task-management/${TEAM_A}/${EVENT_1}`,
+  );
+  assert.equal(
+    formatTaskManagementHash({ teamId: TEAM_A, eventId: EVENT_1, tab: 'tasks' }),
+    `#task-management/${TEAM_A}/${EVENT_1}`,
+  );
+  assert.equal(
+    formatTaskManagementHash({ teamId: TEAM_A, eventId: EVENT_1, tab: 'reconciliation' }),
+    `#task-management/${TEAM_A}/${EVENT_1}?tab=reconciliation`,
+  );
+});
+
+test('resolveWorkspaceScope distinguishes personal, team, and event contexts', () => {
+  assert.equal(
+    resolveWorkspaceScope({
+      hasTaskManagement: false,
+      hasEvent: false,
+      hasPreviewEvent: false,
+      hasTeam: false,
+      hasTeamMaps: false,
+      managementOnly: false,
+    }),
+    'personal',
+  );
+  assert.equal(
+    resolveWorkspaceScope({
+      hasTaskManagement: false,
+      hasEvent: false,
+      hasPreviewEvent: false,
+      hasTeam: true,
+      hasTeamMaps: false,
+      managementOnly: false,
+    }),
+    'team',
+  );
+  assert.equal(
+    resolveWorkspaceScope({
+      hasTaskManagement: false,
+      hasEvent: false,
+      hasPreviewEvent: false,
+      hasTeam: false,
+      hasTeamMaps: true,
+      managementOnly: false,
+    }),
+    'team',
+  );
+  assert.equal(
+    resolveWorkspaceScope({
+      hasTaskManagement: true,
+      hasEvent: false,
+      hasPreviewEvent: false,
+      hasTeam: false,
+      hasTeamMaps: false,
+      managementOnly: false,
+    }),
+    'event',
+  );
+  assert.equal(
+    resolveWorkspaceScope({
+      hasTaskManagement: false,
+      hasEvent: true,
+      hasPreviewEvent: false,
+      hasTeam: true,
+      hasTeamMaps: false,
+      managementOnly: false,
+    }),
+    'event',
+  );
+});
+
+test('formalTeams and resolveTargetTeamId exclude event_guest teams', () => {
+  const teams: TeamRow[] = [
+    { id: TEAM_GUEST, name: '仅参与活动团队', role: 'member', membershipKind: 'event_guest' },
+    { id: TEAM_A, name: '松叶跑摊组', role: 'owner', membershipKind: 'member' },
+    { id: TEAM_B, name: '秋叶原小队', role: 'admin', membershipKind: 'member' },
+  ];
+
+  assert.deepEqual(
+    formalTeams(teams).map(team => team.id),
+    [TEAM_A, TEAM_B],
+  );
+  assert.equal(resolveTargetTeamId([teams[0]]), null);
+  assert.equal(resolveTargetTeamId(teams, TEAM_GUEST), TEAM_A);
+  assert.equal(resolveTargetTeamId(teams, TEAM_B), TEAM_B);
+  assert.equal(resolveTargetTeamId(teams, null, { teamId: TEAM_B, eventId: null }), TEAM_B);
+});
+
+test('resolveTargetEventSelection prioritizes active event, remembered selection, active team, then first', () => {
+  const events: EventRow[] = [
+    { id: EVENT_1, team_id: TEAM_A, name: 'C107', status: 'active', starts_at: null, role: 'owner' },
+    { id: EVENT_2, team_id: TEAM_B, name: 'M3', status: 'prepared', starts_at: null, role: 'lead' },
+    { id: EVENT_GUEST, team_id: TEAM_GUEST, name: 'ComicCity', status: 'active', starts_at: null, role: 'runner', isGuest: true },
+  ];
+
+  assert.deepEqual(resolveTargetEventSelection(events, TEAM_B, EVENT_2), { teamId: TEAM_B, eventId: EVENT_2 });
+  assert.deepEqual(
+    resolveTargetEventSelection(events, null, null, { teamId: TEAM_GUEST, eventId: EVENT_GUEST }),
+    { teamId: TEAM_GUEST, eventId: EVENT_GUEST },
+  );
+  assert.deepEqual(resolveTargetEventSelection(events, TEAM_B, null, null), { teamId: TEAM_B, eventId: EVENT_2 });
+  assert.deepEqual(resolveTargetEventSelection(events, null, null, null), { teamId: TEAM_A, eventId: EVENT_1 });
+  assert.equal(resolveTargetEventSelection([], TEAM_A, EVENT_1), null);
+});
+
+test('resolveEventFieldEntry syncs with activeDay and preferredMapId', () => {
+  const maps: EventMapRow[] = [
+    {
+      id: 'map-d1-a',
+      name: '东1展厅',
+      event_day: '2026-11-22',
+      hall: { id: 'h1', name: '东1展厅', venue: { id: 'v1', name: 'Big Sight' } },
+      template: { version: 12 },
+    },
+    {
+      id: 'map-d1-b',
+      name: '西2展厅',
+      event_day: '2026-11-22',
+      hall: { id: 'h2', name: '西2展厅', venue: { id: 'v1', name: 'Big Sight' } },
+      template: { version: 8 },
+    },
+    {
+      id: 'map-d2-a',
+      name: '南1展厅',
+      event_day: '2026-11-23',
+      hall: { id: 'h3', name: '南1展厅', venue: { id: 'v1', name: 'Big Sight' } },
+      template: { version: 5 },
+    },
+  ];
+
+  const day1Preferred = resolveEventFieldEntry(maps, '2026-11-22', 'map-d1-b');
+  assert.equal(day1Preferred.map?.id, 'map-d1-b');
+  assert.equal(day1Preferred.dayMapCount, 2);
+  assert.equal(day1Preferred.totalMapCount, 3);
+
+  // Preferred map from Day 1 must not leak when switched to Day 2
+  const day2 = resolveEventFieldEntry(maps, '2026-11-23', 'map-d1-b');
+  assert.equal(day2.map?.id, 'map-d2-a');
+  assert.equal(day2.dayMapCount, 1);
+
+  // Day without applied map returns null so CTA directs user to apply a map
+  const day3 = resolveEventFieldEntry(maps, '2026-11-24', 'map-d1-b');
+  assert.equal(day3.map, null);
+  assert.equal(day3.dayMapCount, 0);
+  assert.equal(day3.totalMapCount, 3);
+
+  // Unfiltered (`undefined`, e.g. task management "all days") falls back cleanly
+  const allDays = resolveEventFieldEntry(maps, undefined, 'map-d2-a');
+  assert.equal(allDays.map?.id, 'map-d2-a');
+  assert.equal(allDays.dayMapCount, 3);
+});
+
+test('formatShellDayShortDate formats ISO dates compactly and tolerates non-ISO labels', () => {
+  assert.equal(formatShellDayShortDate('2026-11-22'), '11/22');
+  assert.equal(formatShellDayShortDate('2026-08-09'), '08/09');
+  assert.equal(formatShellDayShortDate('日期待定'), '日期待定');
+});
+
+test('resolveSharedEventDayState preserves undated sentinel alongside all and dated selections', () => {
+  const numberedDays = [
+    { date: '2026-11-22', number: 1 },
+    { date: '2026-11-23', number: 2 },
+  ];
+
+  // Selecting "未指定日期" in task management must stay "undated" instead of resetting to ""
+  const undatedTask = resolveSharedEventDayState({
+    storedChoice: TASK_UNDATED_FILTER,
+    numberedDays,
+    taskManagement: true,
+    hasCalendarSummary: false,
+  });
+  assert.equal(undatedTask.taskDayFilter, TASK_UNDATED_FILTER);
+  assert.equal(undatedTask.preferredCalendarDay, undefined);
+  assert.equal(undatedTask.fieldDay, null);
+
+  // Explicit calendar date syncs across task management and field entry
+  const day2Task = resolveSharedEventDayState({
+    storedChoice: '2026-11-23',
+    numberedDays,
+    taskManagement: true,
+    hasCalendarSummary: false,
+  });
+  assert.equal(day2Task.taskDayFilter, '2026-11-23');
+  assert.equal(day2Task.preferredCalendarDay, '2026-11-23');
+  assert.equal(day2Task.fieldDay, '2026-11-23');
+
+  // "all" clears task filter and leaves fieldDay unfiltered
+  const allTask = resolveSharedEventDayState({
+    storedChoice: 'all',
+    numberedDays,
+    taskManagement: true,
+    hasCalendarSummary: false,
+  });
+  assert.equal(allTask.taskDayFilter, '');
+  assert.equal(allTask.preferredCalendarDay, undefined);
+  assert.equal(allTask.fieldDay, undefined);
+
+  // Stale date not in numberedDays falls back cleanly to "" in task management
+  const staleTask = resolveSharedEventDayState({
+    storedChoice: '2026-11-29',
+    numberedDays,
+    taskManagement: true,
+    hasCalendarSummary: false,
+  });
+  assert.equal(staleTask.taskDayFilter, '');
+});
+
+test('sidebar collapsed storage helpers round-trip and survive storage failures', () => {
+  const memory = new Map<string, string>();
+  const mockStorage = {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memory.set(key, value);
+    },
+  };
+
+  assert.equal(readSidebarCollapsed(mockStorage), false);
+  writeSidebarCollapsed(true, mockStorage);
+  assert.equal(readSidebarCollapsed(mockStorage), true);
+  writeSidebarCollapsed(false, mockStorage);
+  assert.equal(readSidebarCollapsed(mockStorage), false);
+
+  const throwingStorage = {
+    getItem: () => {
+      throw new Error('blocked');
+    },
+    setItem: () => {
+      throw new Error('quota');
+    },
+  };
+  assert.equal(readSidebarCollapsed(throwingStorage), false);
+  assert.doesNotThrow(() => writeSidebarCollapsed(true, throwingStorage));
+});

@@ -78,6 +78,20 @@ export const APPEARANCE_SCENE_META: Record<
   },
 };
 
+/** Legacy mobile field theme-color preserved until #field migrates to dynamic themes. */
+export const LEGACY_FIELD_THEME_COLOR = '#1f463d';
+
+/** Exact sRGB hex equivalents of `--ui-canvas` OKLCH values for `meta[name="theme-color"]`. */
+export const APPEARANCE_CANVAS_THEME_COLORS: Record<
+  AppearanceTheme,
+  Record<ResolvedColorMode, string>
+> = {
+  pine: { light: '#f1f5f1', dark: '#080c08' },
+  sky: { light: '#f0f5f8', dark: '#070c0f' },
+  terracotta: { light: '#f8f3ef', dark: '#0e0a07' },
+  indigo: { light: '#f1f4f9', dark: '#080b0f' },
+};
+
 const FIELD_SCENE_HASH_PATTERN = /^#(?:field|fixture)(?:$|[/?#])/i;
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
 
@@ -145,6 +159,27 @@ export function applyAppearanceAttributes(
   target.dataset.uiMode = snapshot.mode;
   target.dataset.uiResolvedMode = snapshot.resolvedMode;
   target.dataset.uiScene = snapshot.scene;
+}
+
+export function resolveThemeColor(snapshot: AppearanceSnapshot): string {
+  if (snapshot.scene === 'expressive') return LEGACY_FIELD_THEME_COLOR;
+  return APPEARANCE_CANVAS_THEME_COLORS[snapshot.theme][snapshot.resolvedMode];
+}
+
+export function applyThemeColorMeta(
+  doc:
+    | {
+        querySelector?: (
+          selector: string,
+        ) => { setAttribute: (name: string, value: string) => void } | null;
+      }
+    | null
+    | undefined,
+  snapshot: AppearanceSnapshot,
+): void {
+  if (!doc || typeof doc.querySelector !== 'function') return;
+  const meta = doc.querySelector('meta[name="theme-color"]');
+  meta?.setAttribute('content', resolveThemeColor(snapshot));
 }
 
 function getBrowserStorage(): Storage | null {
@@ -226,6 +261,7 @@ function commitSnapshot(next: AppearanceSnapshot, notify: boolean): AppearanceSn
   const active = currentSnapshot ?? Object.freeze(next);
   if (typeof document !== 'undefined' && document.documentElement) {
     applyAppearanceAttributes(document.documentElement, active);
+    applyThemeColorMeta(document, active);
   }
   if (changed && notify) {
     for (const listener of listeners) listener();

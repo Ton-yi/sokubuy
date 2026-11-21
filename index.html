@@ -43,6 +43,19 @@
         root.dataset.uiMode = mode;
         root.dataset.uiResolvedMode = resolved;
         root.dataset.uiScene = scene;
+        if (typeof document.querySelector === 'function') {
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            const canvasColors = {
+              pine: { light: '#f1f5f1', dark: '#080c08' },
+              sky: { light: '#f0f5f8', dark: '#070c0f' },
+              terracotta: { light: '#f8f3ef', dark: '#0e0a07' },
+              indigo: { light: '#f1f4f9', dark: '#080b0f' },
+            };
+            const themeColor = scene === 'expressive' ? '#1f463d' : canvasColors[theme][resolved];
+            meta.setAttribute('content', themeColor);
+          }
+        }
       })();
     </script>
   </head>

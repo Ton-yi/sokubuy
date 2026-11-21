@@ -1,18 +1,53 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { ArrowLeft, ChevronDown, ClipboardList, LogOut, Plus, RefreshCw } from 'lucide-react';
+import {
+  CalendarDays,
+  ChevronDown,
+  ClipboardList,
+  FileInput,
+  LayoutDashboard,
+  ListTodo,
+  LogOut,
+  MapPin,
+  Palette,
+  Plus,
+  ReceiptText,
+  RefreshCw,
+  Smartphone,
+  UserRound,
+  Users,
+  Zap,
+} from 'lucide-react';
+import { version as appVersion } from '../../package.json';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
 import { clearWorkspaceAttempt, readWorkspaceAttempt, saveWorkspaceAttempt, type WorkspaceInput as SetupInput, type WorkspaceAttempt as SetupAttempt } from '../lib/workspace-attempt.ts';
 import { canClearRejectedEventAttempt, clearEventAttempt, readEventAttempt, saveEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
 import { authorizeWorkspaceSelection, eventRoleLabels, initialEventRole, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, teamRoleLabels, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken, parseInvitationToken, readPendingInviteToken, savePendingInviteToken } from '../lib/member-operations.ts';
-import type { EventMapLocation } from '../lib/event-maps.ts';
+import { loadEventMaps, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { blankDayHours, resolveEventHours, sameEventDates, sameEventHours, validEventDates, type DayHours } from '../lib/event-calendar.ts';
 import { activityLocationArguments, carryActivityHallSelections, emptyActivityLocations, normalizeActivityLocations } from '../lib/activity-locations.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
-import ActivityCalendar, { type ActivityDayContext } from './ActivityCalendar.tsx';
+import { APPEARANCE_SCENE_META, APPEARANCE_THEME_META } from '../lib/appearance.ts';
+import { useAppearance } from '../lib/use-appearance.ts';
+import {
+  formalTeams,
+  formatShellDayShortDate,
+  resolveEventFieldEntry,
+  resolveSharedEventDayState,
+  resolveTargetEventSelection,
+  resolveTargetTeamId,
+  resolveWorkspaceScope,
+  type EventWorkspaceSection,
+  type PersonalWorkspaceSection,
+  type TaskManagementLocation,
+  type TeamWorkspaceSection,
+  type WorkspaceScope,
+} from '../lib/workspace-shell.ts';
+import { AppearanceSwitcher } from '../ui/index.ts';
+import ActivityCalendar, { type ActivityCalendarSummary, type ActivityDayContext } from './ActivityCalendar.tsx';
 import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
 import EventMembers from './EventMembers.tsx';
@@ -31,6 +66,13 @@ import { EventDayAccessDenied, loadMyEventDayScope } from '../lib/event-day-acce
 import { loadTeamMembers, type TeamMember } from '../lib/team-members.ts';
 import { accountDisplayName } from '../lib/account-profile.ts';
 import PersonalProfile from './PersonalProfile.tsx';
+import WorkspaceShell, {
+  type WorkspaceShellBreadcrumbItem,
+  type WorkspaceShellContextGroup,
+  type WorkspaceShellDayOption,
+  type WorkspaceShellNavItem,
+  type WorkspaceShellPrimaryCta,
+} from './WorkspaceShell.tsx';
 import { ActivityJoinPreview, ProfileDirectory, TeamDirectory } from './WorkspaceDirectory.tsx';
 import './environment-page.css';
 
@@ -79,18 +121,21 @@ function clearAuthReturn() {
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
-export default function EnvironmentPage({ client: providedClient, renderWorkspace, onDemo, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
+export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
   workspaceLocation, onOpenWorkspace, teamMapsTeamId, onOpenTeamMaps, onProfile }: {
   client?: SupabaseClient;
-  renderWorkspace: (content: ReactNode) => ReactNode; onDemo: () => void; onMapDraftLockChange: (locked: boolean) => void;
+  navigationError?: string;
+  onDemo: () => void;
+  onNavigateOverview: () => void;
+  onMapDraftLockChange: (locked: boolean) => void;
   onEventField: (location: EventMapLocation) => void;
   lastFieldMap: EventMapLocation | null;
   mapWorkspace: boolean;
   managementOnly?: boolean;
   onMapWorkspaceChange: (open: boolean) => void;
-  taskManagement?: { teamId: string; eventId: string };
-  onTaskManagement: (location: { teamId: string; eventId: string }) => void;
+  taskManagement?: TaskManagementLocation;
+  onTaskManagement: (location: TaskManagementLocation) => void;
   onCloseTaskManagement: () => void;
   workspaceLocation?: WorkspaceSelection;
   onOpenWorkspace: (location: WorkspaceSelection) => void;
@@ -98,6 +143,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   onOpenTeamMaps: (teamId: string) => void;
   onProfile: () => void;
 }) {
+  const appearance = useAppearance();
   const [authReturn] = useState(readAuthReturn);
   const pendingAuthReturn = useRef(authReturn.present);
   const [client] = useState(() => providedClient ?? getSupabaseClient());
@@ -163,6 +209,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const creationFormOpen = useRef(false);
   creationFormOpen.current = setupOpen || eventOpen;
   const demandDraftOpen = useRef(false);
+  const [demandDraft, setDemandDraft] = useState(false);
   const mapEditorOpen = useRef(false);
   const mapEditorLocked = useRef(false);
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
@@ -170,7 +217,10 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const onMapEditorOpen = useCallback((open: boolean) => { mapEditorOpen.current = open; }, []);
   const onVenueFormOpen = useCallback((open: boolean) => { venueFormOpen.current = open; }, []);
   const onProfileFormOpen = useCallback((open: boolean) => { profileFormOpen.current = open; }, []);
-  const onDemandDraft = useCallback((open: boolean) => { demandDraftOpen.current = open; }, []);
+  const onDemandDraft = useCallback((open: boolean) => {
+    demandDraftOpen.current = open;
+    setDemandDraft(open);
+  }, []);
   const updateNavigationLock = useCallback(() => {
     const { venue, demand, fixture, access, calendar, team, directory, profile } = childBusy.current;
     onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access || calendar || team || directory || profile);
@@ -615,16 +665,23 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   }
 
   const pendingAttempt = uncertainAttempt?.userId === user?.id ? uncertainAttempt : null;
-  const currentSelection = teamMapsTeamId ? { teamId: teamMapsTeamId, eventId: null } : managementOnly ? selection : workspaceLocation;
+  const currentSelection = taskManagement
+    ? { teamId: taskManagement.teamId, eventId: taskManagement.eventId }
+    : teamMapsTeamId
+      ? { teamId: teamMapsTeamId, eventId: null }
+      : managementOnly
+        ? selection
+        : workspaceLocation;
   const selectedTeam = teams.find(team => team.id === currentSelection?.teamId &&
     (managementOnly || currentSelection?.eventId || team.membershipKind !== 'event_guest'));
   const selectedEvent = events.find(activity => activity.id === currentSelection?.eventId && activity.team_id === selectedTeam?.id);
   const selectedEvents = events.filter(activity => activity.team_id === selectedTeam?.id);
   const canCreateEvent = selectedTeam?.role === 'owner' || selectedTeam?.role === 'admin';
   const canManageEvent = isEventManager(selectedEvent?.role);
-  const profilePage = !managementOnly && !workspaceLocation;
-  const teamPage = !managementOnly && Boolean(workspaceLocation && !workspaceLocation.eventId);
-  const previewEventId = !managementOnly && !selectedEvent && selectedTeam?.membershipKind === 'member' ? workspaceLocation?.eventId : null;
+  const profilePage = !managementOnly && !taskManagement && !teamMapsTeamId && !workspaceLocation;
+  const teamPage = !managementOnly && !taskManagement && !teamMapsTeamId && Boolean(workspaceLocation && !workspaceLocation.eventId);
+  const previewEventId = !managementOnly && !taskManagement && !teamMapsTeamId && !selectedEvent && selectedTeam?.membershipKind === 'member'
+    ? workspaceLocation?.eventId : null;
   const workspaceBusy = submitting || creating || eventCreating || membersBusy || teamBusy || directoryBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy || calendarBusy || profileBusy;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
   const accessTeamId = selectedTeam?.id;
@@ -636,6 +693,95 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   const dayScope = scopeRead?.key === scopeKey ? scopeRead?.value : undefined;
   const refreshDayScope = useCallback(() => setScopeRetry(value => value + 1), []);
   const refreshWorkspace = useCallback(() => setReload(value => value + 1), []);
+
+  // Workspace Shell navigation & multi-day synchronization state
+  const [personalSection, setPersonalSection] = useState<PersonalWorkspaceSection>('home');
+  const [teamSection, setTeamSection] = useState<Exclude<TeamWorkspaceSection, 'maps'>>('events');
+  const [eventSection, setEventSection] = useState<Exclude<EventWorkspaceSection, 'tasks' | 'reconciliation'>>('maps');
+  const [daySelectionByEvent, setDaySelectionByEvent] = useState<Record<string, string>>({});
+  const [calendarSync, setCalendarSync] = useState<{ eventId: string; summary: ActivityCalendarSummary } | null>(null);
+  const [taskManagementDays, setTaskManagementDays] = useState<{ eventId: string; days: readonly string[] } | null>(null);
+  const [shellMaps, setShellMaps] = useState<{ key: string; status: 'loading' | 'ready' | 'error'; rows: EventMapRow[] } | null>(null);
+
+  useEffect(() => {
+    setPersonalSection('home');
+  }, [accessUserId]);
+
+  useEffect(() => {
+    setTeamSection('events');
+  }, [accessTeamId]);
+
+  useEffect(() => {
+    setEventSection('maps');
+    demandDraftOpen.current = false;
+    setDemandDraft(false);
+  }, [accessEventId]);
+
+  useEffect(() => {
+    if (pendingEvent && selectedTeam && pendingEvent.input.teamId === selectedTeam.id) {
+      setTeamSection('events');
+    }
+  }, [pendingEvent, selectedTeam]);
+
+  // Keep lightweight event map list loaded for the sidebar "进入现场" primary CTA
+  const shellMapsKey = client && accessUserId && accessTeamId && accessEventId && !managementOnly
+    ? `${accessUserId}:${accessTeamId}:${accessEventId}`
+    : undefined;
+  const appliedRevision = lastApplied?.eventId === accessEventId ? lastApplied?.revision : undefined;
+  useEffect(() => {
+    if (!client || !shellMapsKey || !accessTeamId || !accessEventId || loading || readError) return;
+    const controller = new AbortController();
+    setShellMaps(previous =>
+      previous?.key === shellMapsKey && previous.status === 'ready'
+        ? previous
+        : { key: shellMapsKey, status: 'loading', rows: [] },
+    );
+    void loadEventMaps(client, accessTeamId, accessEventId, controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted) {
+          setShellMaps({ key: shellMapsKey, status: 'ready', rows });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setShellMaps({ key: shellMapsKey, status: 'error', rows: [] });
+        }
+      });
+    return () => controller.abort();
+  }, [client, shellMapsKey, accessTeamId, accessEventId, loading, readError, reload, appliedRevision]);
+
+  const handleCalendarSync = useCallback(
+    (summary: ActivityCalendarSummary | null) => {
+      if (!accessEventId || !summary) {
+        setCalendarSync(null);
+        return;
+      }
+      setCalendarSync({ eventId: accessEventId, summary });
+    },
+    [accessEventId],
+  );
+
+  const handleSelectEventDay = useCallback(
+    (date: string) => {
+      if (!accessEventId) return;
+      setDaySelectionByEvent(previous =>
+        previous[accessEventId] === date ? previous : { ...previous, [accessEventId]: date },
+      );
+    },
+    [accessEventId],
+  );
+
+  const handleTaskDaysLoaded = useCallback(
+    (days: readonly string[]) => {
+      if (!accessEventId) return;
+      setTaskManagementDays(previous =>
+        previous?.eventId === accessEventId && previous.days.join(',') === days.join(',')
+          ? previous
+          : { eventId: accessEventId, days },
+      );
+    },
+    [accessEventId],
+  );
 
   useEffect(() => {
     const destination = joinedTeamDestination.current;
@@ -906,20 +1052,601 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo} />;
   }
 
+  const userFormalTeams = formalTeams(teams);
+  const activeScope: WorkspaceScope = resolveWorkspaceScope({
+    hasTaskManagement: Boolean(taskManagement),
+    hasEvent: Boolean(selectedEvent),
+    hasPreviewEvent: Boolean(previewEventId),
+    hasTeam: teamPage && Boolean(selectedTeam),
+    hasTeamMaps: Boolean(teamMapsTeamId),
+    managementOnly,
+  });
+
+  const activeCalendarSummary = accessEventId && calendarSync?.eventId === accessEventId ? calendarSync.summary : null;
+  const activeTaskDays = accessEventId && taskManagementDays?.eventId === accessEventId ? taskManagementDays.days : null;
+  const numberedEventDays: readonly { date: string; number: number }[] = taskManagement
+    ? (activeTaskDays ?? activeCalendarSummary?.numberedDays.map(item => item.date) ?? []).map((date, index) => ({
+      date,
+      number: index + 1,
+    }))
+    : activeCalendarSummary?.numberedDays ?? [];
+
+  const storedDayChoice = accessEventId ? daySelectionByEvent[accessEventId] : undefined;
+  const {
+    preferredCalendarDay: preferredEventDay,
+    activeEventDay,
+    taskDayFilter: activeTaskDayFilter,
+    fieldDay: effectiveFieldDay,
+  } = resolveSharedEventDayState({
+    storedChoice: storedDayChoice,
+    numberedDays: numberedEventDays,
+    taskManagement: Boolean(taskManagement),
+    calendarActiveDay: activeCalendarSummary?.activeDay,
+    hasCalendarSummary: Boolean(activeCalendarSummary),
+  });
+  const effectiveFieldDayNumber = effectiveFieldDay
+    ? numberedEventDays.find(option => option.date === effectiveFieldDay)?.number ?? activeCalendarSummary?.activeNumber
+    : activeCalendarSummary?.activeNumber;
+
+  const activeShellMaps = shellMapsKey && shellMaps?.key === shellMapsKey ? shellMaps : null;
+  const preferredMapId =
+    lastApplied?.eventId === selectedEvent?.id
+      ? lastApplied?.mapId
+      : lastFieldMap?.teamId === selectedTeam?.id && lastFieldMap?.eventId === selectedEvent?.id
+        ? lastFieldMap?.mapId
+        : undefined;
+  const fieldEntry = resolveEventFieldEntry(activeShellMaps?.rows ?? [], effectiveFieldDay, preferredMapId);
+
+  const canSwitchSection = !(busy || accessDraft);
+
+  function switchScope(next: WorkspaceScope) {
+    if (!canSwitchSection) return;
+    if (next === 'personal') {
+      setPersonalSection('home');
+      onProfile();
+      return;
+    }
+    if (next === 'team') {
+      const targetTeamId = resolveTargetTeamId(teams, selectedTeam?.id, selection);
+      if (!targetTeamId) return;
+      setTeamSection('events');
+      onOpenWorkspace({ teamId: targetTeamId, eventId: null });
+      return;
+    }
+    const targetEvent = resolveTargetEventSelection(events, selectedTeam?.id, selectedEvent?.id, selection);
+    if (!targetEvent) return;
+    onOpenWorkspace(targetEvent);
+  }
+
+  function openEventSection(section: Exclude<EventWorkspaceSection, 'tasks' | 'reconciliation'>) {
+    if (!canSwitchSection || !selectedTeam || !selectedEvent) return;
+    setEventSection(section);
+    if (taskManagement) {
+      chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+      onOpenWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+    }
+  }
+
+  function openTeamSection(section: TeamWorkspaceSection) {
+    if (!canSwitchSection || !selectedTeam) return;
+    if (section === 'maps') {
+      onOpenTeamMaps(selectedTeam.id);
+      return;
+    }
+    setTeamSection(section);
+    if (teamMapsTeamId || selectedEvent || taskManagement) {
+      onOpenWorkspace({ teamId: selectedTeam.id, eventId: null });
+    }
+  }
+
+  const userDisplayName = user ? accountDisplayName(user) || user.email || '我的账号' : '正在确认…';
+  const userInitial = [...userDisplayName][0] ?? 'ソ';
+  const userSubtitle = selectedEvent?.role
+    ? `活动${eventRoleLabels[selectedEvent.role]}`
+    : selectedTeam
+      ? workspaceTeamLabel(selectedTeam)
+      : '个人账号';
+
+  // Context entity picker options (Base UI Menu in left sidebar)
+  const contextGroups: WorkspaceShellContextGroup[] = [];
+  if (activeScope === 'event') {
+    contextGroups.push({
+      label: '已加入的活动',
+      options: events.map(activity => {
+        const hostTeam = teams.find(team => team.id === activity.team_id);
+        return {
+          id: `event:${activity.id}`,
+          label: activity.name,
+          meta: hostTeam?.name,
+          badge: eventLabels[activity.status] ?? activity.status,
+          badgeTone: activity.status === 'active' ? 'ok' : 'info',
+          selected: activity.id === selectedEvent?.id,
+          onSelect: () => onOpenWorkspace({ teamId: activity.team_id, eventId: activity.id }),
+        };
+      }),
+    });
+    if (userFormalTeams.length > 0) {
+      contextGroups.push({
+        label: '切换团队',
+        options: userFormalTeams.map(team => ({
+          id: `team:${team.id}`,
+          label: team.name,
+          badge: teamRoleLabels[team.role],
+          badgeTone: 'neutral',
+          selected: false,
+          onSelect: () => onOpenWorkspace({ teamId: team.id, eventId: null }),
+        })),
+      });
+    }
+  } else if (activeScope === 'team') {
+    contextGroups.push({
+      label: '我的团队',
+      options: userFormalTeams.map(team => ({
+        id: `team:${team.id}`,
+        label: team.name,
+        badge: teamRoleLabels[team.role],
+        badgeTone: 'neutral',
+        selected: team.id === selectedTeam?.id,
+        onSelect: () => onOpenWorkspace({ teamId: team.id, eventId: null }),
+      })),
+    });
+    if (selectedEvents.length > 0) {
+      contextGroups.push({
+        label: '当前团队活动',
+        options: selectedEvents.map(activity => ({
+          id: `event:${activity.id}`,
+          label: activity.name,
+          badge: eventLabels[activity.status] ?? activity.status,
+          badgeTone: activity.status === 'active' ? 'ok' : 'info',
+          selected: false,
+          onSelect: () => onOpenWorkspace({ teamId: activity.team_id, eventId: activity.id }),
+        })),
+      });
+    }
+  } else {
+    if (userFormalTeams.length > 0) {
+      contextGroups.push({
+        label: '我的团队',
+        options: userFormalTeams.map(team => ({
+          id: `team:${team.id}`,
+          label: team.name,
+          badge: teamRoleLabels[team.role],
+          badgeTone: 'neutral',
+          onSelect: () => onOpenWorkspace({ teamId: team.id, eventId: null }),
+        })),
+      });
+    }
+    if (events.length > 0) {
+      contextGroups.push({
+        label: '已加入的活动',
+        options: events.map(activity => ({
+          id: `event:${activity.id}`,
+          label: activity.name,
+          meta: teams.find(team => team.id === activity.team_id)?.name,
+          badge: eventLabels[activity.status] ?? activity.status,
+          badgeTone: activity.status === 'active' ? 'ok' : 'info',
+          onSelect: () => onOpenWorkspace({ teamId: activity.team_id, eventId: activity.id }),
+        })),
+      });
+    }
+  }
+
+  const contextEyebrow = managementOnly
+    ? '跨活动地图工具'
+    : activeScope === 'event'
+      ? selectedTeam && selectedEvent
+        ? `${selectedTeam.name} · ${eventLabels[selectedEvent.status] ?? selectedEvent.status}`
+        : selectedTeam
+          ? `${selectedTeam.name} · 活动预览`
+          : '活动工作区'
+      : activeScope === 'team'
+        ? selectedTeam
+          ? `团队工作区 · ${workspaceTeamLabel(selectedTeam)}`
+          : '团队工作区'
+        : '个人工作台 · 跨团队视角';
+
+  const contextTitle = managementOnly
+    ? selectedEvent?.name ?? selectedTeam?.name ?? '地图与模板'
+    : activeScope === 'event'
+      ? selectedEvent?.name ?? '活动预览'
+      : activeScope === 'team'
+        ? selectedTeam?.name ?? '选择团队'
+        : userDisplayName;
+
+  // Prominent Sidebar Primary CTA: "进入现场" in Event scope
+  let primaryCta: WorkspaceShellPrimaryCta | undefined;
+  if (!managementOnly && selectedTeam && selectedEvent && activeScope === 'event') {
+    const mapsLoading = !activeShellMaps || activeShellMaps.status === 'loading';
+    if (mapsLoading) {
+      primaryCta = {
+        title: '进入现场',
+        subtitle: '正在读取当天地图…',
+        icon: Zap,
+        live: false,
+        disabled: true,
+        onClick: () => {},
+      };
+    } else if (fieldEntry.map) {
+      const targetMap = fieldEntry.map;
+      const dayPrefix = effectiveFieldDayNumber ? `第 ${effectiveFieldDayNumber} 天 · ` : '';
+      const hallLabel = targetMap.hall?.name || targetMap.name;
+      primaryCta = {
+        title: '进入现场',
+        subtitle: `${dayPrefix}${hallLabel}`,
+        icon: Zap,
+        live: true,
+        disabled: busy,
+        onClick: () => onEventField({ teamId: selectedTeam.id, eventId: selectedEvent.id, mapId: targetMap.id }),
+      };
+    } else {
+      primaryCta = {
+        title: '进入现场',
+        subtitle: effectiveFieldDayNumber ? `第 ${effectiveFieldDayNumber} 天未套用地图` : '前往活动地图套用模板',
+        icon: Zap,
+        live: false,
+        disabled: busy,
+        onClick: () => openEventSection('maps'),
+      };
+    }
+  }
+
+  // Primary navigation list per scope (aligned with Draft PR #7 parallel 1-level nav)
+  let navSectionLabel = '个人区';
+  let navItems: WorkspaceShellNavItem[] = [];
+  let secondaryNavLabel: string | undefined;
+  let secondaryNavItems: WorkspaceShellNavItem[] | undefined;
+
+  if (managementOnly) {
+    navSectionLabel = '地图工具';
+    navItems = [
+      {
+        id: 'legacy-maps',
+        label: '地图与模板',
+        icon: MapPin,
+        active: true,
+        onSelect: () => {},
+      },
+      {
+        id: 'back-profile',
+        label: '返回个人档案',
+        icon: UserRound,
+        active: false,
+        disabled: !canSwitchSection,
+        onSelect: onProfile,
+      },
+    ];
+  } else if (activeScope === 'event' && selectedTeam && selectedEvent) {
+    navSectionLabel = '活动导航';
+    const hasMembersView = Boolean(
+      canManageEvent ||
+      dayScope?.full ||
+      (dayScope && dayScope.visibleDays.length > 0) ||
+      (selectedTeam.membershipKind === 'member' && dayScope && !dayScope.full),
+    );
+    const activeTaskTab = taskManagement?.tab ?? 'tasks';
+    navItems = [
+      ...(canManageEvent
+        ? [
+          {
+            id: 'event-tasks',
+            label: '任务管理',
+            icon: ListTodo,
+            active: Boolean(taskManagement) && (activeTaskTab === 'tasks' || activeTaskTab === 'log'),
+            disabled: !canSwitchSection,
+            onSelect: () => {
+              chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+              onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' });
+            },
+          },
+          {
+            id: 'event-reconciliation',
+            label: '对照结算',
+            icon: ReceiptText,
+            active: Boolean(taskManagement) && activeTaskTab === 'reconciliation',
+            disabled: !canSwitchSection,
+            onSelect: () => {
+              chooseWorkspace({ teamId: selectedTeam.id, eventId: selectedEvent.id });
+              onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' });
+            },
+          },
+        ]
+        : []),
+      {
+        id: 'event-maps',
+        label: '活动地图',
+        icon: MapPin,
+        badge: activeShellMaps?.status === 'ready' && fieldEntry.dayMapCount > 0 ? `${fieldEntry.dayMapCount}张` : undefined,
+        active: !taskManagement && eventSection === 'maps',
+        disabled: !canSwitchSection,
+        onSelect: () => openEventSection('maps'),
+      },
+      {
+        id: 'event-import',
+        label: canManageEvent ? '需求导入' : '当天待办',
+        icon: FileInput,
+        badge: demandDraft ? '草稿' : undefined,
+        badgeTone: demandDraft ? 'warn' : undefined,
+        active: !taskManagement && eventSection === 'import',
+        disabled: !canSwitchSection,
+        onSelect: () => openEventSection('import'),
+      },
+      ...(hasMembersView
+        ? [
+          {
+            id: 'event-members',
+            label: dayScope && !dayScope.full && !canManageEvent ? '名册与提醒' : '成员权限',
+            icon: Users,
+            active: !taskManagement && eventSection === 'members',
+            disabled: !canSwitchSection,
+            onSelect: () => openEventSection('members'),
+          },
+        ]
+        : []),
+      {
+        id: 'event-schedule',
+        label: '日程设定',
+        icon: CalendarDays,
+        badge: numberedEventDays.length > 0 ? `${numberedEventDays.length}日` : undefined,
+        active: !taskManagement && eventSection === 'schedule',
+        disabled: !canSwitchSection,
+        onSelect: () => openEventSection('schedule'),
+      },
+    ];
+  } else if (activeScope === 'event') {
+    navSectionLabel = '活动预览';
+    navItems = [
+      {
+        id: 'event-preview',
+        label: '活动信息预览',
+        icon: CalendarDays,
+        active: true,
+        onSelect: () => {},
+      },
+      ...(selectedTeam && selectedTeam.membershipKind === 'member'
+        ? [
+          {
+            id: 'back-team',
+            label: '返回团队目录',
+            icon: Users,
+            active: false,
+            disabled: !canSwitchSection,
+            onSelect: () => onOpenWorkspace({ teamId: selectedTeam.id, eventId: null }),
+          },
+        ]
+        : []),
+    ];
+  } else if (activeScope === 'team' && selectedTeam) {
+    navSectionLabel = '团队管理';
+    navItems = [
+      {
+        id: 'team-events',
+        label: '团队活动目录',
+        icon: CalendarDays,
+        badge: selectedEvents.length > 0 ? String(selectedEvents.length) : undefined,
+        active: !teamMapsTeamId && teamSection === 'events',
+        disabled: !canSwitchSection,
+        onSelect: () => openTeamSection('events'),
+      },
+      {
+        id: 'team-maps',
+        label: '可复用地图模板库',
+        icon: MapPin,
+        active: Boolean(teamMapsTeamId),
+        disabled: !canSwitchSection,
+        onSelect: () => openTeamSection('maps'),
+      },
+      {
+        id: 'team-members',
+        label: '正式成员与合言葉',
+        icon: Users,
+        active: !teamMapsTeamId && teamSection === 'members',
+        disabled: !canSwitchSection,
+        onSelect: () => openTeamSection('members'),
+      },
+    ];
+  } else {
+    navSectionLabel = '个人区';
+    navItems = [
+      {
+        id: 'personal-home',
+        label: '个人档案与目录',
+        icon: UserRound,
+        badge: events.length > 0 ? `${events.length}场` : undefined,
+        active: personalSection === 'home',
+        disabled: !canSwitchSection,
+        onSelect: () => setPersonalSection('home'),
+      },
+      {
+        id: 'personal-appearance',
+        label: '外观与本机偏好',
+        icon: Palette,
+        badge: APPEARANCE_THEME_META[appearance.theme].label,
+        badgeTone: 'accent',
+        active: personalSection === 'appearance',
+        disabled: !canSwitchSection,
+        onSelect: () => setPersonalSection('appearance'),
+      },
+    ];
+    secondaryNavLabel = '演练与说明';
+    secondaryNavItems = [
+      {
+        id: 'quick-demo',
+        label: '手机现场演练',
+        icon: Smartphone,
+        active: false,
+        disabled: !canSwitchSection,
+        onSelect: onDemo,
+      },
+      {
+        id: 'quick-overview',
+        label: '系统说明与工具',
+        icon: LayoutDashboard,
+        active: false,
+        disabled: !canSwitchSection,
+        onSelect: onNavigateOverview,
+      },
+    ];
+  }
+
+  // Topbar breadcrumbs
+  const activeNavLabel = navItems.find(item => item.active)?.label ?? '工作区';
+  const breadcrumbs: WorkspaceShellBreadcrumbItem[] = [];
+  if (managementOnly) {
+    breadcrumbs.push({ label: 'ソクバイ', onClick: onProfile });
+    breadcrumbs.push({ label: '地图与模板' });
+  } else if (activeScope === 'event') {
+    if (selectedTeam) {
+      breadcrumbs.push({
+        label: selectedTeam.name,
+        onClick:
+          selectedTeam.membershipKind === 'member'
+            ? () => onOpenWorkspace({ teamId: selectedTeam.id, eventId: null })
+            : undefined,
+      });
+    }
+    if (selectedEvent) {
+      breadcrumbs.push({
+        label: selectedEvent.name,
+        onClick: taskManagement ? () => openEventSection('maps') : undefined,
+      });
+    }
+    breadcrumbs.push({ label: activeNavLabel });
+  } else if (activeScope === 'team') {
+    breadcrumbs.push({ label: '个人档案', onClick: onProfile });
+    if (selectedTeam) breadcrumbs.push({ label: selectedTeam.name });
+    breadcrumbs.push({ label: activeNavLabel });
+  } else {
+    breadcrumbs.push({ label: 'ソクバイ' });
+    breadcrumbs.push({ label: activeNavLabel });
+  }
+
+  // Global Multi-Day Linked Switcher in Topbar (Event Scope)
+  let topbarDays:
+    | { label?: string; options: readonly WorkspaceShellDayOption[]; undatedLabel?: string }
+    | undefined;
+  if (!managementOnly && selectedEvent && activeScope === 'event') {
+    if (taskManagement && numberedEventDays.length > 0) {
+      topbarDays = {
+        label: '全域活动日程切换',
+        options: [
+          {
+            id: 'all',
+            label: '全部',
+            active: !activeTaskDayFilter,
+            disabled: busy,
+            onSelect: () => handleSelectEventDay('all'),
+          },
+          ...numberedEventDays.map(option => ({
+            id: option.date,
+            label: `第 ${option.number} 天`,
+            dateLabel: formatShellDayShortDate(option.date),
+            active: activeTaskDayFilter === option.date,
+            disabled: busy,
+            onSelect: () => handleSelectEventDay(option.date),
+          })),
+        ],
+      };
+    } else if (!taskManagement && numberedEventDays.length > 0) {
+      topbarDays = {
+        label: '全域活动日程切换',
+        options: numberedEventDays.map(option => ({
+          id: option.date,
+          label: `第 ${option.number} 天`,
+          dateLabel: formatShellDayShortDate(option.date),
+          active: activeEventDay === option.date,
+          disabled: busy || Boolean(activeCalendarSummary?.disabled),
+          onSelect: () => handleSelectEventDay(option.date),
+        })),
+      };
+    } else if (activeCalendarSummary?.undated) {
+      topbarDays = {
+        options: [],
+        undatedLabel: '第 1 天 · 日期待定',
+      };
+    }
+  }
+
+  function renderInShell(content: ReactNode, options?: { wide?: boolean }) {
+    return (
+      <WorkspaceShell
+        brandHref="#environment"
+        brandAriaLabel="ソクバイ个人档案"
+        onBrandClick={() => {
+          setPersonalSection('home');
+          onProfile();
+        }}
+        navigationLocked={busy || accessDraft}
+        scope={
+          managementOnly
+            ? undefined
+            : {
+              value: activeScope,
+              canTeam: userFormalTeams.length > 0,
+              canEvent: events.length > 0,
+              onChange: switchScope,
+            }
+        }
+        context={{
+          eyebrow: contextEyebrow,
+          title: contextTitle,
+          groups: contextGroups,
+          emptyLabel: '加入或创建团队与活动后可在此快速切换',
+        }}
+        primaryCta={primaryCta}
+        navSectionLabel={navSectionLabel}
+        navItems={navItems}
+        secondaryNavLabel={secondaryNavLabel}
+        secondaryNavItems={secondaryNavItems}
+        user={{
+          name: userDisplayName,
+          subtitle: userSubtitle,
+          initial: userInitial,
+          onClick: () => {
+            setPersonalSection('home');
+            onProfile();
+          },
+        }}
+        versionLabel={`v${appVersion}`}
+        breadcrumbs={breadcrumbs}
+        days={topbarDays}
+        wide={options?.wide}
+        alertMessage={navigationError || undefined}
+      >
+        {content}
+      </WorkspaceShell>
+    );
+  }
+
   if (taskManagement) {
     const team = teams.find(candidate => candidate.id === taskManagement.teamId);
     const activity = events.find(candidate => candidate.id === taskManagement.eventId && candidate.team_id === taskManagement.teamId);
     const allowed = team && activity && isEventManager(activity.role);
     if (client && user && !loading && !readError && allowed) {
-      return <Suspense fallback={<p className="main-content" role="status">正在打开任务管理…</p>}>
-        <TaskManagementPage key={`${user.id}:${team.id}:${activity.id}`} client={client} userId={user.id}
-          teamId={team.id} eventId={activity.id} eventName={activity.name} onBack={() => {
-            chooseWorkspace({ teamId: team.id, eventId: activity.id });
-            onCloseTaskManagement();
-          }} />
-      </Suspense>;
+      return renderInShell(
+        <Suspense fallback={<p className="environment-loading" role="status">正在打开任务管理…</p>}>
+          <TaskManagementPage
+            key={`${user.id}:${team.id}:${activity.id}`}
+            client={client}
+            userId={user.id}
+            teamId={team.id}
+            eventId={activity.id}
+            eventName={activity.name}
+            embedded
+            controlledPage={taskManagement.tab ?? 'tasks'}
+            onPageChange={tab => onTaskManagement({ teamId: team.id, eventId: activity.id, tab })}
+            externalDay={activeTaskDayFilter}
+            onDayChange={nextDay => handleSelectEventDay(nextDay || 'all')}
+            onDaysLoaded={handleTaskDaysLoaded}
+            onBack={() => {
+              chooseWorkspace({ teamId: team.id, eventId: activity.id });
+              onCloseTaskManagement();
+            }}
+          />
+        </Suspense>,
+        { wide: true },
+      );
     }
-    return renderWorkspace(<section className="panel">
+    return renderInShell(<section className="panel">
       <h1>任务管理</h1>
       {loading ? <p role="status">正在确认活动权限…</p>
         : <p role="alert">{readError || '当前账号无法管理这场活动。'}</p>}
@@ -929,14 +1656,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
   }
 
   if (teamMapsTeamId) {
-    return renderWorkspace(<div className="environment-page">
-      <nav className="environment-home-links environment-team-map-links" aria-label="团队地图管理导航">
-        <button type="button" className="text-button" disabled={busy}
-          onClick={() => onOpenWorkspace({ teamId: teamMapsTeamId, eventId: null })}>
-          <ArrowLeft size={16} aria-hidden />返回团队主页
-        </button>
-        {selectedTeam && <span>{selectedTeam.name}</span>}
-      </nav>
+    return renderInShell(<div className="environment-page">
       {loading ? <p className="environment-loading" role="status">正在确认团队权限…</p>
         : readError ? <section className="panel">
           <p className="environment-error" role="alert">{readError}</p>
@@ -947,7 +1667,7 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     </div>);
   }
 
-  return renderWorkspace(<div className={`environment-page${managementOnly ? ' environment-page--management' : ''}`}>
+  return renderInShell(<div className={`environment-page${managementOnly ? ' environment-page--management' : ''}`}>
     {mapWorkspace && !loading && !selectedTeam && <p className="environment-message" role="status">
       请选择一个团队后进入地图编辑器。 <button type="button" className="text-button" onClick={() => onMapWorkspaceChange(false)}>返回地图与模板</button>
     </p>}
@@ -979,11 +1699,6 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
     </>}
     {!managementOnly && <>
       {invitation}
-      {!profilePage && <nav className="environment-home-links" aria-label="返回导航">
-        <button type="button" className="text-button" disabled={busy} onClick={onProfile}><ArrowLeft size={16} />个人档案</button>
-        {(selectedEvent || previewEventId) && selectedTeam?.membershipKind === 'member' && <button type="button" className="text-button"
-          disabled={busy} onClick={() => onOpenWorkspace({ teamId: selectedTeam.id, eventId: null })}>{selectedTeam.name}</button>}
-      </nav>}
       {error && <p className="environment-error" role="alert">{error}</p>}
       {message && <p className="environment-message" role="status">{message}</p>}
       {selectionMessage && <p className="environment-message" role="status">{selectionMessage}</p>}
@@ -991,116 +1706,176 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
       {loading || !user ? <p className="environment-loading" role="status">正在确认账号与活动权限…</p>
         : readError && !profilePage ? <section className="panel"><p className="environment-error" role="alert">{readError}</p>
           <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button></section>
-        : profilePage && client ? <>
-          <div className="environment-profile-top">
-            <PersonalProfile key={user.id} client={client} user={user} onUpdated={updated => {
-              if (updated.id === verifiedUserId.current) setUser(updated);
-            }} onBusyChange={onProfileBusy} onEditChange={onProfileFormOpen} />
-            <div className="environment-profile-actions">
-              <button type="button" className="text-button" disabled={busy || accessDraft} onClick={refreshWorkspace}><RefreshCw size={15} />刷新</button>
-              <button type="button" className="secondary" disabled={busy} onClick={signOut}><LogOut size={15} />退出登录</button>
+        : profilePage && client ? (
+          personalSection === 'appearance' ? (
+            <div className="ws-appearance-page">
+              <AppearanceSwitcher variant="panel" scene="crisp" />
+              <section
+                data-ui-root=""
+                data-ui-scene="crisp"
+                className="ui-card flex flex-col gap-3.5 p-5 text-ink"
+                aria-label="双场景视觉预设与设备选项"
+              >
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight text-ink">双场景预设</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                    同一套 OKLCH 动态主题与浅／深色彩模式会自动适配不同操作场景。
+                  </p>
+                </div>
+                <div className="grid gap-2.5">
+                  <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-semibold text-ink">桌面／管理工作区</strong>
+                      <span className="rounded-ui-pill bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-fg">
+                        风格 {APPEARANCE_SCENE_META.crisp.code} · {APPEARANCE_SCENE_META.crisp.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-ink-muted">
+                      1px 精密细框、毛玻璃导航栏与清晰的多日全局对照视野。
+                    </p>
+                  </div>
+                  <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-semibold text-ink">手机现场端（#field）</strong>
+                      <span className="rounded-ui-pill bg-surface-high px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+                        风格 {APPEARANCE_SCENE_META.expressive.code} · {APPEARANCE_SCENE_META.expressive.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-ink-muted">
+                      大圆角色块与高容错单手触控，保留原有手势与三档详情抽屉骨架。
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-3">
+                  <a className="text-xs font-medium text-accent hover:underline" href="#fixture">订单图片演练</a>
+                  <a className="text-xs font-medium text-accent hover:underline" href="#import">需求导入演练</a>
+                </div>
+              </section>
+              <section className="panel col-span-full" aria-label="安装应用到设备">
+                <InstallApp />
+              </section>
             </div>
-          </div>
-          {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory teams={teams} events={events} disabled={busy}
-            onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
-            onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
-          {pendingEvent && <p className="environment-message" role="status">「{pendingEvent.input.eventName}」的创建结果待核对。
-            <button type="button" className="text-button" disabled={busy}
-              onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>返回原团队</button>
-          </p>}
-          <section className="panel environment-setup">
-            <button type="button" className="environment-setup-toggle" disabled={busy} aria-expanded={setupOpen}
-              aria-controls="workspace-setup-form" onClick={() => {
-                setSetupOpen(value => !value);
-                if (setupOpen) setSetupPassphrase('');
-                setSetupInput(current => current.displayName ? current : { ...current, displayName: accountDisplayName(user) });
-                setSetupError('');
-              }}><Plus size={17} /><span>创建团队与首场活动</span><ChevronDown size={15} /></button>
-            {setupOpen && <form id="workspace-setup-form" className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createWorkspace(pendingAttempt ?? undefined); }}>
-              <label>团队名称<input required maxLength={120} value={setupInput.teamName} onChange={event => editSetup('teamName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，同一跑摊组" /></label>
-              <label>首场活动名称<input required maxLength={200} value={setupInput.eventName} onChange={event => editSetup('eventName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，冬季即売会" /></label>
-              {(!pendingAttempt || pendingAttempt.input.configurePassphrase) && <ActivityCreationPassphraseField
-                value={setupPassphrase} pending={Boolean(pendingAttempt)} disabled={busy} onChange={value => {
-                  if (!pendingAttempt) setupAttempt.current = null;
-                  setSetupPassphrase(value);
+          ) : <>
+            <div className="ws-profile-grid">
+              <div className="ws-profile-main">
+                <PersonalProfile key={user.id} client={client} user={user} onUpdated={updated => {
+                  if (updated.id === verifiedUserId.current) setUser(updated);
+                }} onBusyChange={onProfileBusy} onEditChange={onProfileFormOpen} />
+                <div className="ws-profile-actions-bar">
+                  <button type="button" className="text-button" disabled={busy || accessDraft} onClick={refreshWorkspace}><RefreshCw size={15} />刷新</button>
+                  <button type="button" className="secondary" disabled={busy} onClick={signOut}><LogOut size={15} />退出登录</button>
+                </div>
+              </div>
+              <AppearanceSwitcher variant="panel" scene="crisp" />
+            </div>
+            {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory teams={teams} events={events} disabled={busy}
+              onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
+              onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
+            {pendingEvent && <p className="environment-message" role="status">「{pendingEvent.input.eventName}」的创建结果待核对。
+              <button type="button" className="text-button" disabled={busy}
+                onClick={() => onOpenWorkspace({ teamId: pendingEvent.input.teamId, eventId: null })}>返回原团队</button>
+            </p>}
+            <section className="panel environment-setup">
+              <button type="button" className="environment-setup-toggle" disabled={busy} aria-expanded={setupOpen}
+                aria-controls="workspace-setup-form" onClick={() => {
+                  setSetupOpen(value => !value);
+                  if (setupOpen) setSetupPassphrase('');
+                  setSetupInput(current => current.displayName ? current : { ...current, displayName: accountDisplayName(user) });
                   setSetupError('');
-                }} />}
-              {(!pendingAttempt || pendingAttempt.input.eventDays) && <ActivityDateFields dates={pendingAttempt?.input.eventDays ?? setupInput.eventDays ?? ['']}
-                hours={pendingAttempt ? pendingAttempt.input.eventHours?.map(hours => hours ?? blankDayHours) : setupHours}
-                onHoursChange={hours => { setupAttempt.current = null; setSetupHours(hours); setSetupError(''); setSetupMessage(''); }}
-                disabled={busy || Boolean(pendingAttempt)} onChange={dates => {
-                  setupAttempt.current = null;
-                  setSetupLocations(value => carryActivityHallSelections(value, setupInput.eventDays ?? [], dates));
-                  setSetupInput(current => ({ ...current, eventDays: dates })); setSetupError(''); setSetupMessage('');
-                }} />}
-              {!pendingAttempt && <ActivityLocationFields dates={setupInput.eventDays ?? []} value={setupLocations} disabled={busy}
-                onChange={value => { setupAttempt.current = null; setSetupLocations(value); setSetupError(''); }} />}
-              <label>团队内显示名<input required maxLength={80} value={setupInput.displayName} onChange={event => editSetup('displayName', event.target.value)}
-                disabled={busy || Boolean(pendingAttempt)} autoComplete="nickname" /></label>
-              {pendingAttempt && <p className="environment-setup-uncertain">重试会核对上次提交，保留原团队和活动资料。</p>}
-              <button className="primary" disabled={busy}>{creating ? '正在创建…' : pendingAttempt ? '核对上次创建' : '建立团队与活动'}</button>
-            </form>}
-            {setupError && <p className="environment-error" role="alert">{setupError}</p>}
-            {setupMessage && <p className="environment-message" role="status">{setupMessage}</p>}
-          </section>
-        </> : teamPage && client && selectedTeam ? <>
-          <TeamDirectory key={`${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam}
-            events={selectedEvents} disabled={busy && !directoryBusy} onRenamed={refreshWorkspace}
-            onEvent={(teamId, eventId, withoutAccess) => {
-              if (withoutAccess) setEvents(current => current.filter(activity => activity.team_id !== teamId || activity.id !== eventId));
-              onOpenWorkspace({ teamId, eventId });
-            }} onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
-            onBusyChange={onDirectoryBusy} />
-          {canCreateEvent && <section className="panel environment-new-activity">
-            <button type="button" className="secondary" disabled={busy || Boolean(pendingEvent && pendingEvent.input.teamId !== selectedTeam.id)}
-              aria-expanded={eventOpen || pendingEvent?.input.teamId === selectedTeam.id} onClick={() => {
-                if (pendingEvent) return;
-                if (eventOpen) setEventPassphrase('');
-                setEventOpen(value => !value);
-              }}>
-              <Plus size={16} />新建活动</button>
-            {(eventOpen || pendingEvent?.input.teamId === selectedTeam.id) && (!pendingEvent || pendingEvent.input.teamId === selectedTeam.id) &&
-              <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createEvent(pendingEvent ?? undefined); }}>
-                <label>活动名称<input required maxLength={200} value={pendingEvent?.input.eventName ?? eventName}
-                  disabled={busy || Boolean(pendingEvent)} onChange={event => setEventName(event.currentTarget.value)} /></label>
-                {(!pendingEvent || pendingEvent.input.configurePassphrase) && <ActivityCreationPassphraseField
-                  value={eventPassphrase} pending={Boolean(pendingEvent)} disabled={busy}
-                  onChange={value => { setEventPassphrase(value); setEventError(''); }} />}
-                {(!pendingEvent || pendingEvent.input.eventDays) && <ActivityDateFields dates={pendingEvent?.input.eventDays ?? eventDates}
-                  hours={pendingEvent ? pendingEvent.input.eventHours?.map(hours => hours ?? blankDayHours) : eventHours}
-                  onHoursChange={setEventHours} disabled={busy || Boolean(pendingEvent)} onChange={dates => {
-                    setEventLocations(value => carryActivityHallSelections(value, eventDates, dates));
-                    setEventDates(dates); setEventError('');
+                }}><Plus size={17} /><span>创建团队与首场活动</span><ChevronDown size={15} /></button>
+              {setupOpen && <form id="workspace-setup-form" className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createWorkspace(pendingAttempt ?? undefined); }}>
+                <label>团队名称<input required maxLength={120} value={setupInput.teamName} onChange={event => editSetup('teamName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，同一跑摊组" /></label>
+                <label>首场活动名称<input required maxLength={200} value={setupInput.eventName} onChange={event => editSetup('eventName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，冬季即売会" /></label>
+                {(!pendingAttempt || pendingAttempt.input.configurePassphrase) && <ActivityCreationPassphraseField
+                  value={setupPassphrase} pending={Boolean(pendingAttempt)} disabled={busy} onChange={value => {
+                    if (!pendingAttempt) setupAttempt.current = null;
+                    setSetupPassphrase(value);
+                    setSetupError('');
                   }} />}
-                {!pendingEvent && <ActivityLocationFields client={client} userId={user.id} teamId={selectedTeam.id}
-                  dates={eventDates} value={eventLocations} disabled={busy} onChange={value => { setEventLocations(value); setEventError(''); }} />}
-                {pendingEvent ? <p className="environment-setup-uncertain">重试会使用上次提交的举办日、展厅和成员选择。</p>
-                  : <fieldset className="environment-member-selection" disabled={busy}>
-                    <legend>选择参加活动的团队成员</legend>
-                    <p>你会自动加入，初始身份为活动{eventRoleLabels[initialEventRole(selectedTeam.role)]}。所选成员也会沿用各自的团队角色。</p>
-                    {roster?.error ? <><p className="environment-error" role="alert">{roster.error}</p>
-                      <button type="button" className="text-button" onClick={() => setRosterReload(value => value + 1)}>重新读取名单</button></>
-                      : !roster?.members ? <p role="status">正在读取团队成员…</p>
-                        : roster.members.length === 0 ? <p>团队目前只有你。</p>
-                          : <div className="environment-member-options">{roster.members.map(member => <label key={member.userId}>
-                            <input type="checkbox" checked={eventMemberIds.includes(member.userId)} onChange={event => {
-                              const checked = event.currentTarget.checked;
-                              setEventMemberIds(ids => checked ? [...ids, member.userId] : ids.filter(id => id !== member.userId));
-                            }} />
-                            <span>{member.displayName}</span>
-                            <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
-                          </label>)}</div>}
-                  </fieldset>}
-                {eventError && <p className="environment-error" role="alert">{eventError}</p>}
-                <div className="environment-form-actions"><button type="submit" className="primary"
-                  disabled={busy || (!pendingEvent && !roster?.members)}>{eventCreating ? '正在创建…' : pendingEvent ? '核对上次创建' : '建立活动'}</button>
-                  {!pendingEvent && <button type="button" className="text-button" disabled={busy} onClick={() => {
-                    setEventOpen(false);
-                    setEventPassphrase('');
-                  }}>取消</button>}</div>
+                {(!pendingAttempt || pendingAttempt.input.eventDays) && <ActivityDateFields dates={pendingAttempt?.input.eventDays ?? setupInput.eventDays ?? ['']}
+                  hours={pendingAttempt ? pendingAttempt.input.eventHours?.map(hours => hours ?? blankDayHours) : setupHours}
+                  onHoursChange={hours => { setupAttempt.current = null; setSetupHours(hours); setSetupError(''); setSetupMessage(''); }}
+                  disabled={busy || Boolean(pendingAttempt)} onChange={dates => {
+                    setupAttempt.current = null;
+                    setSetupLocations(value => carryActivityHallSelections(value, setupInput.eventDays ?? [], dates));
+                    setSetupInput(current => ({ ...current, eventDays: dates })); setSetupError(''); setSetupMessage('');
+                  }} />}
+                {!pendingAttempt && <ActivityLocationFields dates={setupInput.eventDays ?? []} value={setupLocations} disabled={busy}
+                  onChange={value => { setupAttempt.current = null; setSetupLocations(value); setSetupError(''); }} />}
+                <label>团队内显示名<input required maxLength={80} value={setupInput.displayName} onChange={event => editSetup('displayName', event.target.value)}
+                  disabled={busy || Boolean(pendingAttempt)} autoComplete="nickname" /></label>
+                {pendingAttempt && <p className="environment-setup-uncertain">重试会核对上次提交，保留原团队和活动资料。</p>}
+                <button className="primary" disabled={busy}>{creating ? '正在创建…' : pendingAttempt ? '核对上次创建' : '建立团队与活动'}</button>
               </form>}
-          </section>}
-        </> : selectedEvent && selectedTeam ? <header className="environment-activity-heading panel">
+              {setupError && <p className="environment-error" role="alert">{setupError}</p>}
+              {setupMessage && <p className="environment-message" role="status">{setupMessage}</p>}
+            </section>
+          </>
+        ) : teamPage && client && selectedTeam ? (
+          teamSection === 'events' ? <>
+            <TeamDirectory key={`${user.id}:${selectedTeam.id}`} client={client} userId={user.id} team={selectedTeam}
+              events={selectedEvents} disabled={busy && !directoryBusy} onRenamed={refreshWorkspace}
+              onEvent={(teamId, eventId, withoutAccess) => {
+                if (withoutAccess) setEvents(current => current.filter(activity => activity.team_id !== teamId || activity.id !== eventId));
+                onOpenWorkspace({ teamId, eventId });
+              }} onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
+              onBusyChange={onDirectoryBusy} />
+            {canCreateEvent && <section className="panel environment-new-activity">
+              <button type="button" className="secondary" disabled={busy || Boolean(pendingEvent && pendingEvent.input.teamId !== selectedTeam.id)}
+                aria-expanded={eventOpen || pendingEvent?.input.teamId === selectedTeam.id} onClick={() => {
+                  if (pendingEvent) return;
+                  if (eventOpen) setEventPassphrase('');
+                  setEventOpen(value => !value);
+                }}>
+                <Plus size={16} />新建活动</button>
+              {(eventOpen || pendingEvent?.input.teamId === selectedTeam.id) && (!pendingEvent || pendingEvent.input.teamId === selectedTeam.id) &&
+                <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createEvent(pendingEvent ?? undefined); }}>
+                  <label>活动名称<input required maxLength={200} value={pendingEvent?.input.eventName ?? eventName}
+                    disabled={busy || Boolean(pendingEvent)} onChange={event => setEventName(event.currentTarget.value)} /></label>
+                  {(!pendingEvent || pendingEvent.input.configurePassphrase) && <ActivityCreationPassphraseField
+                    value={eventPassphrase} pending={Boolean(pendingEvent)} disabled={busy}
+                    onChange={value => { setEventPassphrase(value); setEventError(''); }} />}
+                  {(!pendingEvent || pendingEvent.input.eventDays) && <ActivityDateFields dates={pendingEvent?.input.eventDays ?? eventDates}
+                    hours={pendingEvent ? pendingEvent.input.eventHours?.map(hours => hours ?? blankDayHours) : eventHours}
+                    onHoursChange={setEventHours} disabled={busy || Boolean(pendingEvent)} onChange={dates => {
+                      setEventLocations(value => carryActivityHallSelections(value, eventDates, dates));
+                      setEventDates(dates); setEventError('');
+                    }} />}
+                  {!pendingEvent && <ActivityLocationFields client={client} userId={user.id} teamId={selectedTeam.id}
+                    dates={eventDates} value={eventLocations} disabled={busy} onChange={value => { setEventLocations(value); setEventError(''); }} />}
+                  {pendingEvent ? <p className="environment-setup-uncertain">重试会使用上次提交的举办日、展厅和成员选择。</p>
+                    : <fieldset className="environment-member-selection" disabled={busy}>
+                      <legend>选择参加活动的团队成员</legend>
+                      <p>你会自动加入，初始身份为活动{eventRoleLabels[initialEventRole(selectedTeam.role)]}。所选成员也会沿用各自的团队角色。</p>
+                      {roster?.error ? <><p className="environment-error" role="alert">{roster.error}</p>
+                        <button type="button" className="text-button" onClick={() => setRosterReload(value => value + 1)}>重新读取名单</button></>
+                        : !roster?.members ? <p role="status">正在读取团队成员…</p>
+                          : roster.members.length === 0 ? <p>团队目前只有你。</p>
+                            : <div className="environment-member-options">{roster.members.map(member => <label key={member.userId}>
+                              <input type="checkbox" checked={eventMemberIds.includes(member.userId)} onChange={event => {
+                                const checked = event.currentTarget.checked;
+                                setEventMemberIds(ids => checked ? [...ids, member.userId] : ids.filter(id => id !== member.userId));
+                              }} />
+                              <span>{member.displayName}</span>
+                              <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
+                            </label>)}</div>}
+                    </fieldset>}
+                  {eventError && <p className="environment-error" role="alert">{eventError}</p>}
+                  <div className="environment-form-actions"><button type="submit" className="primary"
+                    disabled={busy || (!pendingEvent && !roster?.members)}>{eventCreating ? '正在创建…' : pendingEvent ? '核对上次创建' : '建立活动'}</button>
+                    {!pendingEvent && <button type="button" className="text-button" disabled={busy} onClick={() => {
+                      setEventOpen(false);
+                      setEventPassphrase('');
+                    }}>取消</button>}</div>
+                </form>}
+            </section>}
+          </> : <header className="environment-activity-heading panel">
+            <div>
+              <p>{workspaceTeamLabel(selectedTeam)}</p>
+              <h1>{selectedTeam.name} · 正式成员与合言葉</h1>
+            </div>
+          </header>
+        ) : selectedEvent && selectedTeam ? <header className="environment-activity-heading panel">
           <div><p>{selectedTeam.name}</p><h1>{selectedEvent.name}</h1>
             <span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span>
             {selectedEvent.role && <span className="pill">{eventRoleLabels[selectedEvent.role]}</span>}</div>
@@ -1116,29 +1891,37 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
         teamId={selectedTeam.id} eventId={selectedEvent.id} hasDayAccess disabled={busy && !directoryBusy}
         onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />}
     {!loading && !readError && user && client && selectedTeam && (managementOnly || teamPage || selectedEvent) && cloudConfig.status === 'configured' && <>
-      {teamPage && <TeamMembers key={`${user.id}:${selectedTeam.id}`}
+      {teamPage && teamSection === 'members' && <TeamMembers key={`${user.id}:${selectedTeam.id}`}
         client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id}
         disabled={busy && !teamBusy} onAccessChange={refreshWorkspace} onBusyChange={onTeamBusy} />}
-      {!managementOnly && selectedEvent && canManageEvent && <ActivityPassphraseSettings key={`event-access:${user.id}:${selectedEvent.id}`}
+      {!managementOnly && selectedEvent && canManageEvent && eventSection === 'members' && <ActivityPassphraseSettings key={`event-access:${user.id}:${selectedEvent.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name}
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
       {selectedEvent && dayScope ? <ActivityCalendar key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} userId={user.id}
         teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name} canEdit={canManageEvent}
         allowedDays={dayScope.full ? undefined : dayScope.days} onCalendarChange={refreshDayScope}
         compactDayNavigation={!managementOnly && dayScope.full && (selectedTeam.membershipKind !== 'event_guest' || canManageEvent)}
+        selectedDay={preferredEventDay}
+        onDaySelect={handleSelectEventDay}
+        onCalendarSync={handleCalendarSync}
+        showHeader={managementOnly || eventSection === 'schedule'}
         disabled={busy} onBusyChange={onCalendarBusy}>{day => <>
-          {teamMaps(day)}
-          {(!managementOnly || selectedTeam.membershipKind === 'event_guest') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}
+          {(managementOnly || eventSection === 'maps' || mapWorkspace) && teamMaps(day)}
+          {(managementOnly ? selectedTeam.membershipKind === 'event_guest' : eventSection === 'maps') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}
             client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} day={day.date} dayNumber={day.number}
             canManage={canManageEvent}
             preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
             appliedMapId={lastApplied?.eventId === selectedEvent.id ? lastApplied.mapId : undefined}
             applicationRevision={lastApplied?.eventId === selectedEvent.id ? lastApplied.revision : undefined} disabled={busy} onEventField={onEventField} />}
-          {!managementOnly && <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
-            teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
-            canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
-            onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />}
-          {!managementOnly && dayScope.visibleDays.length > 0 && <>
+          {!managementOnly && (eventSection === 'import' || demandDraft) && (
+            <div hidden={eventSection !== 'import'} inert={eventSection !== 'import'}>
+              <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
+                teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
+                canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
+                onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />
+            </div>
+          )}
+          {!managementOnly && eventSection === 'members' && dayScope.visibleDays.length > 0 && <>
             <EventDayRoster client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
               days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
             <EventDayReminders client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
@@ -1149,25 +1932,25 @@ export default function EnvironmentPage({ client: providedClient, renderWorkspac
             <button type="button" className="text-button" onClick={() => { setScopeRead(undefined); refreshDayScope(); }}>重新读取</button></>
             : <p role="status">正在读取活动日权限…</p>}
         </div> : managementOnly && teamMaps()}
-      {!managementOnly && selectedEvent && dayScope?.full && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
-      {!managementOnly && selectedEvent && dayScope?.full && dayScope.days.length > 0 && canManageEvent &&
+      {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
+      {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && dayScope.days.length > 0 && canManageEvent &&
         <EventDayAccessManager key={`day-access:${user.id}:${selectedEvent.id}`} client={client} userId={user.id} teamId={selectedTeam.id}
           eventId={selectedEvent.id} days={dayScope.days} onAccessChange={refreshDayScope} />}
-      {teamPage && canCreateEvent && <details className="panel environment-practice"><summary>云端演练工具</summary>
+      {teamPage && teamSection === 'events' && canCreateEvent && <details className="panel environment-practice"><summary>云端演练工具</summary>
         <CloudFixtureSetup key={`fixture:${user.id}:${selectedTeam.id}`} client={client} projectRef={cloudConfig.projectRef}
           userId={user.id} teamId={selectedTeam.id} teamName={selectedTeam.name} disabled={workspaceBusy || demandBusy}
           onReady={openCloudFixture} onBusyChange={onFixtureBusy} />
       </details>}
     </>}
-    {profilePage && client && user && !loading && <JoinEventDay client={client} userId={user.id} onJoined={joinedByPassphrase} />}
-    {!managementOnly && client && user && !loading && (profilePage || (teamPage && canCreateEvent)) &&
+    {profilePage && personalSection === 'home' && client && user && !loading && <JoinEventDay client={client} userId={user.id} onJoined={joinedByPassphrase} />}
+    {!managementOnly && client && user && !loading && ((profilePage && personalSection === 'home') || (teamPage && teamSection === 'members' && canCreateEvent)) &&
       <TeamEventAccessPanel key={`access:${user.id}:${workspaceLocation?.eventId ?? workspaceLocation?.teamId ?? 'profile'}`}
         client={client} userId={user.id} mode={profilePage ? 'join' : 'settings'}
         settingsDraftCache={accessSettingsDraftCache.current}
         teamId={teamPage ? selectedTeam?.id : undefined}
         refreshKey={reload} disabled={busy && !accessBusy} onJoined={joinedByPassphrase}
         onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
-    {profilePage && user && !loading && <details className="panel environment-practice">
+    {profilePage && personalSection === 'home' && user && !loading && <details className="panel environment-practice">
       <summary>本机演练</summary>
       <p>在这台设备上练习订单导入和购买记录。</p>
       <div className="environment-home-links">

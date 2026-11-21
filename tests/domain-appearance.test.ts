@@ -3,18 +3,22 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
+  APPEARANCE_CANVAS_THEME_COLORS,
   APPEARANCE_MODES,
   APPEARANCE_SCENES,
   APPEARANCE_STORAGE_KEY,
   APPEARANCE_THEMES,
   applyAppearanceAttributes,
+  applyThemeColorMeta,
   buildAppearanceSnapshot,
   DEFAULT_APPEARANCE_PREFERENCES,
   initAppearance,
+  LEGACY_FIELD_THEME_COLOR,
   parseAppearancePreferences,
   readStoredAppearance,
   resolveColorMode,
   resolveSceneForHash,
+  resolveThemeColor,
   serializeAppearancePreferences,
   writeStoredAppearance,
 } from '../src/lib/appearance.ts';
@@ -67,6 +71,45 @@ function runIndexPrepaintScript({
     document: sandboxDocument,
   });
   return dataset;
+}
+
+function runIndexPrepaintScriptWithMeta({
+  stored,
+  prefersDark = false,
+  hash = '',
+}: {
+  stored?: string | null;
+  prefersDark?: boolean;
+  hash?: string;
+}) {
+  const html = readRepoFile('index.html');
+  const scriptMatch = html.match(/<head>[\s\S]*?<script>([\s\S]*?)<\/script>[\s\S]*?<\/head>/);
+  assert.ok(scriptMatch, 'index.html should contain an inline pre-paint script in <head>');
+
+  const dataset: Record<string, string | undefined> = {};
+  let themeColor: string | null = null;
+  const sandboxWindow = {
+    matchMedia: () => ({ matches: prefersDark }),
+    location: { hash },
+    localStorage: { getItem: () => stored ?? null },
+  };
+  const sandboxDocument = {
+    documentElement: { dataset },
+    querySelector(selector: string) {
+      if (selector !== 'meta[name="theme-color"]') return null;
+      return {
+        setAttribute(name: string, value: string) {
+          assert.equal(name, 'content');
+          themeColor = value;
+        },
+      };
+    },
+  };
+  vm.runInNewContext(scriptMatch[1], {
+    window: sandboxWindow,
+    document: sandboxDocument,
+  });
+  return { dataset, themeColor };
 }
 
 test('appearance storage key is isolated from legacy stallrun keys', () => {
@@ -212,6 +255,56 @@ test('applyAppearanceAttributes writes all four data-ui-* attributes', () => {
     uiResolvedMode: 'dark',
     uiScene: 'expressive',
   });
+});
+
+test('resolveThemeColor and applyThemeColorMeta sync crisp canvas colors and preserve field theme-color', () => {
+  for (const theme of APPEARANCE_THEMES) {
+    for (const resolvedMode of ['light', 'dark'] as const) {
+      const crispSnapshot = buildAppearanceSnapshot({ theme, mode: resolvedMode }, false, '#environment');
+      assert.equal(resolveThemeColor(crispSnapshot), APPEARANCE_CANVAS_THEME_COLORS[theme][resolvedMode]);
+
+      let written = '';
+      applyThemeColorMeta(
+        {
+          querySelector(selector: string) {
+            assert.equal(selector, 'meta[name="theme-color"]');
+            return {
+              setAttribute(name: string, value: string) {
+                assert.equal(name, 'content');
+                written = value;
+              },
+            };
+          },
+        },
+        crispSnapshot,
+      );
+      assert.equal(written, APPEARANCE_CANVAS_THEME_COLORS[theme][resolvedMode]);
+
+      const expressiveSnapshot = buildAppearanceSnapshot({ theme, mode: resolvedMode }, false, '#field');
+      assert.equal(resolveThemeColor(expressiveSnapshot), LEGACY_FIELD_THEME_COLOR);
+    }
+  }
+
+  assert.doesNotThrow(() => applyThemeColorMeta(null, buildAppearanceSnapshot({ theme: 'pine', mode: 'light' }, false, '')));
+  assert.doesNotThrow(() => applyThemeColorMeta({}, buildAppearanceSnapshot({ theme: 'pine', mode: 'light' }, false, '')));
+});
+
+test('index.html pre-paint script syncs meta[name="theme-color"] identically to resolveThemeColor', () => {
+  for (const theme of APPEARANCE_THEMES) {
+    for (const mode of APPEARANCE_MODES) {
+      for (const prefersDark of [false, true]) {
+        for (const hash of ['', '#environment', '#field']) {
+          const { themeColor } = runIndexPrepaintScriptWithMeta({
+            stored: JSON.stringify({ theme, mode }),
+            prefersDark,
+            hash,
+          });
+          const expected = resolveThemeColor(buildAppearanceSnapshot({ theme, mode }, prefersDark, hash));
+          assert.equal(themeColor, expected);
+        }
+      }
+    }
+  }
 });
 
 test('index.html pre-paint script matches buildAppearanceSnapshot across scenarios', () => {

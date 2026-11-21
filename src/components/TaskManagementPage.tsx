@@ -35,7 +35,17 @@ import './task-management.css';
 
 const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 
-type Props = TaskManagementScope & { eventName: string; onBack?: () => void };
+type TaskManagementSubPage = 'tasks' | 'reconciliation' | 'log';
+type Props = TaskManagementScope & {
+  eventName: string;
+  onBack?: () => void;
+  controlledPage?: TaskManagementSubPage;
+  onPageChange?: (page: TaskManagementSubPage) => void;
+  externalDay?: string;
+  onDayChange?: (day: string) => void;
+  onDaysLoaded?: (days: readonly string[]) => void;
+  embedded?: boolean;
+};
 type DetailTab = 'edit' | 'comments' | 'history';
 type ReviewFilter = 'all' | 'pending' | 'confirmed';
 type Editor = 'task' | 'batch' | 'add' | 'booth';
@@ -178,7 +188,10 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
   </header>;
 }
 
-function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBack }: Props) {
+function ManagementWorkspace({
+  client, teamId, eventId, userId, eventName, onBack,
+  controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, embedded = false,
+}: Props) {
   const scope = { client, teamId, eventId, userId };
   const [data, setData] = useState<ManagedTasks>();
   const [loading, setLoading] = useState(true);
@@ -190,10 +203,11 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [calendarError, setCalendarError] = useState(false);
   const [catalog, setCatalog] = useState<TaskEntryCatalog>();
   const [catalogError, setCatalogError] = useState('');
-  const [page, setPage] = useState<'tasks' | 'reconciliation' | 'log'>('tasks');
-  const [reconciliationOpened, setReconciliationOpened] = useState(false);
+  const [internalPage, setInternalPage] = useState<TaskManagementSubPage>(controlledPage ?? 'tasks');
+  const page = controlledPage ?? internalPage;
+  const [reconciliationOpened, setReconciliationOpened] = useState(() => (controlledPage ?? 'tasks') === 'reconciliation');
   const [query, setQuery] = useState('');
-  const [day, setDay] = useState('');
+  const [day, setDayState] = useState(externalDay ?? '');
   const [hall, setHall] = useState('');
   const [status, setStatus] = useState<PurchaseFilter>('all');
   const [member, setMember] = useState('');
@@ -208,6 +222,30 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
   const [itemEditorKey, setItemEditorKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
+  const callbacks = useRef({ onPageChange, onDayChange, onDaysLoaded });
+  callbacks.current = { onPageChange, onDayChange, onDaysLoaded };
+
+  function setPage(next: TaskManagementSubPage) {
+    if (next === 'reconciliation') setReconciliationOpened(true);
+    setInternalPage(next);
+    callbacks.current.onPageChange?.(next);
+  }
+
+  function setDay(next: string) {
+    setDayState(next);
+    callbacks.current.onDayChange?.(next);
+  }
+
+  useEffect(() => {
+    if (controlledPage) {
+      if (controlledPage === 'reconciliation') setReconciliationOpened(true);
+      setInternalPage(controlledPage);
+    }
+  }, [controlledPage]);
+
+  useEffect(() => {
+    if (externalDay !== undefined) setDayState(externalDay);
+  }, [externalDay]);
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
   const [review, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
   const detailRef = useRef<HTMLElement>(null);
@@ -305,6 +343,10 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
     [editingBooth, tasks]);
   const taskDays = useMemo(() => [...new Set(tasks.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort(), [tasks]);
   const days = calendar ?? catalog?.days.filter((value): value is string => value !== null) ?? taskDays;
+  const daysSignature = days.join(',');
+  useEffect(() => {
+    callbacks.current.onDaysLoaded?.(days);
+  }, [daysSignature]);
   const rosterKey = JSON.stringify([...taskDays, ...(tasks.some(({ row }) => !row.eventDay) ? [null] : [])]);
   const rosters = useTaskManagementRosters(scope, rosterKey, metadataAttempt);
   const memberNames = useMemo(() => new Map([...rosters.values()].flatMap(members =>
@@ -602,7 +644,7 @@ function ManagementWorkspace({ client, teamId, eventId, userId, eventName, onBac
 
   return <section className="task-management" aria-label="任务管理工作区">
     <div className="task-management-top">
-      {onBack && <button type="button" className="text-button" onClick={onBack}><ArrowLeft size={17} />返回活动</button>}
+      {!embedded && onBack && <button type="button" className="text-button" onClick={onBack}><ArrowLeft size={17} />返回活动</button>}
       <nav aria-label="任务管理导航">
         <button type="button" aria-pressed={page === 'tasks'} onClick={() => setPage('tasks')}>任务管理</button>
         {authorized && <button type="button" aria-pressed={page === 'reconciliation'} onClick={() => openReconciliation()}>对照</button>}
