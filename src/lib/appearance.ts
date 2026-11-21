@@ -147,12 +147,22 @@ export function applyAppearanceAttributes(
   target.dataset.uiScene = snapshot.scene;
 }
 
-export function readStoredAppearance(
-  storage: Pick<Storage, 'getItem'> | null | undefined = typeof window !== 'undefined' ? window.localStorage : null,
-): AppearancePreferences {
-  if (!storage) return DEFAULT_APPEARANCE_PREFERENCES;
+function getBrowserStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = storage.getItem(APPEARANCE_STORAGE_KEY);
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readStoredAppearance(
+  storage?: Pick<Storage, 'getItem'> | null,
+): AppearancePreferences {
+  try {
+    const resolvedStorage = storage === undefined ? getBrowserStorage() : storage;
+    if (!resolvedStorage) return DEFAULT_APPEARANCE_PREFERENCES;
+    const raw = resolvedStorage.getItem(APPEARANCE_STORAGE_KEY);
     if (!raw) return DEFAULT_APPEARANCE_PREFERENCES;
     return parseAppearancePreferences(JSON.parse(raw));
   } catch {
@@ -162,13 +172,14 @@ export function readStoredAppearance(
 
 export function writeStoredAppearance(
   preferences: AppearancePreferences,
-  storage: Pick<Storage, 'setItem'> | null | undefined = typeof window !== 'undefined' ? window.localStorage : null,
+  storage?: Pick<Storage, 'setItem'> | null,
 ): void {
-  if (!storage) return;
   try {
-    storage.setItem(APPEARANCE_STORAGE_KEY, serializeAppearancePreferences(preferences));
+    const resolvedStorage = storage === undefined ? getBrowserStorage() : storage;
+    if (!resolvedStorage) return;
+    resolvedStorage.setItem(APPEARANCE_STORAGE_KEY, serializeAppearancePreferences(preferences));
   } catch {
-    // Ignore storage quota or private-mode restriction errors; keep in-memory state working.
+    // Ignore storage getter, quota, or private-mode restriction errors; keep in-memory state working.
   }
 }
 

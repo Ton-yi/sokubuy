@@ -10,6 +10,7 @@ import {
   applyAppearanceAttributes,
   buildAppearanceSnapshot,
   DEFAULT_APPEARANCE_PREFERENCES,
+  initAppearance,
   parseAppearancePreferences,
   readStoredAppearance,
   resolveColorMode,
@@ -26,11 +27,13 @@ function readRepoFile(relativePath: string): string {
 function runIndexPrepaintScript({
   stored,
   throwOnRead = false,
+  throwOnGetter = false,
   prefersDark = false,
   hash = '',
 }: {
   stored?: string | null;
   throwOnRead?: boolean;
+  throwOnGetter?: boolean;
   prefersDark?: boolean;
   hash?: string;
 }) {
@@ -39,20 +42,25 @@ function runIndexPrepaintScript({
   assert.ok(scriptMatch, 'index.html should contain an inline pre-paint script in <head>');
 
   const dataset: Record<string, string | undefined> = {};
-  const sandboxWindow = {
-    localStorage: {
-      getItem(key: string) {
-        assert.equal(key, APPEARANCE_STORAGE_KEY);
-        if (throwOnRead) throw new Error('SecurityError');
-        return stored ?? null;
-      },
-    },
+  const sandboxWindow: Record<string, unknown> = {
     matchMedia(query: string) {
       assert.equal(query, '(prefers-color-scheme: dark)');
       return { matches: prefersDark };
     },
     location: { hash },
   };
+  Object.defineProperty(sandboxWindow, 'localStorage', {
+    get() {
+      if (throwOnGetter) throw new Error('SecurityError');
+      return {
+        getItem(key: string) {
+          assert.equal(key, APPEARANCE_STORAGE_KEY);
+          if (throwOnRead) throw new Error('SecurityError');
+          return stored ?? null;
+        },
+      };
+    },
+  });
   const sandboxDocument = { documentElement: { dataset } };
   vm.runInNewContext(scriptMatch[1], {
     window: sandboxWindow,
@@ -150,6 +158,50 @@ test('storage helpers round-trip preferences and tolerate storage errors', () =>
   assert.doesNotThrow(() => writeStoredAppearance({ theme: 'sky', mode: 'light' }, throwingStorage));
 });
 
+test('initAppearance and storage helpers survive a throwing window.localStorage getter', () => {
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const dataset: Record<string, string | undefined> = {};
+  const fakeWindow: Record<string, unknown> = {
+    location: { hash: '#field' },
+    matchMedia: () => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  Object.defineProperty(fakeWindow, 'localStorage', {
+    get() {
+      throw new Error('SecurityError: localStorage disabled');
+    },
+  });
+
+  (globalThis as Record<string, unknown>).window = fakeWindow;
+  (globalThis as Record<string, unknown>).document = { documentElement: { dataset } };
+  let cleanup: (() => void) | undefined;
+  try {
+    assert.deepEqual(readStoredAppearance(), DEFAULT_APPEARANCE_PREFERENCES);
+    assert.doesNotThrow(() => writeStoredAppearance({ theme: 'sky', mode: 'dark' }));
+    assert.doesNotThrow(() => {
+      cleanup = initAppearance();
+    });
+    assert.deepEqual(dataset, {
+      uiTheme: 'pine',
+      uiMode: 'system',
+      uiResolvedMode: 'dark',
+      uiScene: 'expressive',
+    });
+  } finally {
+    cleanup?.();
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+  }
+});
+
 test('applyAppearanceAttributes writes all four data-ui-* attributes', () => {
   const target = { dataset: {} as Record<string, string | undefined> };
   const snapshot = buildAppearanceSnapshot({ theme: 'indigo', mode: 'system' }, true, '#field');
@@ -176,12 +228,13 @@ test('index.html pre-paint script matches buildAppearanceSnapshot across scenari
     { stored: '{corrupted', prefersDark: false, hash: '#field' },
     { stored: JSON.stringify({ theme: 'invalid', mode: 'invalid' }), prefersDark: true, hash: '' },
     { throwOnRead: true, prefersDark: true, hash: '#field' },
+    { throwOnGetter: true, prefersDark: true, hash: '#field' },
   ];
 
   for (const scenario of cases) {
     const dataset = runIndexPrepaintScript(scenario);
     let prefs = DEFAULT_APPEARANCE_PREFERENCES;
-    if (!scenario.throwOnRead && scenario.stored) {
+    if (!scenario.throwOnRead && !scenario.throwOnGetter && scenario.stored) {
       try {
         prefs = parseAppearancePreferences(JSON.parse(scenario.stored));
       } catch {
