@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { Camera, Check, Copy, Pencil, UserRound, X } from 'lucide-react';
+import { Camera, Check, ChevronDown, Copy, KeyRound, Pencil, UserRound, X } from 'lucide-react';
 import { accountAvatarPath, accountAvatarTypes, accountDisplayName, checkAccountAvatar, loadAccountAvatar,
   saveAccountProfile, uploadAccountAvatar } from '../lib/account-profile.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
+import { Button } from '../ui/index.ts';
 import './personal-profile.css';
 
 export type PersonalProfileProps = {
@@ -133,26 +134,43 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
     <div className="personal-profile-identity">
       <div className="personal-profile-avatar">
         {displayedAvatar ? <img src={displayedAvatar} alt="我的头像" onError={() => { setAvatarError('图片暂时无法显示，请选择其他图片。'); }} />
-          : name ? <span aria-hidden="true">{[...name][0]}</span> : <UserRound size={30} aria-hidden="true" />}
+          : name ? <span aria-hidden="true">{[...name][0]}</span> : <UserRound size={28} aria-hidden="true" />}
         {editing && <button type="button" className="personal-profile-avatar-edit" aria-label="更换头像" disabled={busy}
-          onClick={() => pickFile.current?.click()}><Camera size={16} aria-hidden="true" /></button>}
+          onClick={() => pickFile.current?.click()}><Camera size={15} aria-hidden="true" /></button>}
       </div>
-      <div className="personal-profile-heading"><span>个人档案</span><h2>{name || '设置你的名称'}</h2>{user.email && <p>{user.email}</p>}</div>
-      {!editing && <button type="button" className="personal-profile-edit" onClick={() => { changeEditing(true); setNotice(''); }}>
-        <Pencil size={15} aria-hidden="true" />编辑资料</button>}
+      <div className="personal-profile-heading">
+        <span className="personal-profile-eyebrow">个人档案</span>
+        <h2>{name || '设置你的名称'}</h2>
+        {user.email && <p>{user.email}</p>}
+      </div>
+      {!editing && <Button variant="secondary" size="sm" scene="crisp" className="personal-profile-edit"
+        onClick={() => { changeEditing(true); setNotice(''); }}>
+        <Pencil size={14} aria-hidden="true" />编辑资料
+      </Button>}
     </div>
     <details className="personal-profile-account-id">
-      <summary>账号 ID</summary>
-      <div><code>{user.id}</code><button type="button" className="text-button" aria-label="复制账号 ID" onClick={() => void copyAccountId()}>
-        <Copy size={14} aria-hidden="true" />复制</button></div>
-      <p className="personal-profile-notice" role="status">{copyNotice}</p>
+      <summary>
+        <KeyRound size={13} aria-hidden="true" />
+        <span>账号 ID</span>
+        <ChevronDown size={13} className="personal-profile-chevron" aria-hidden="true" />
+      </summary>
+      <div className="personal-profile-account-id-body">
+        <code className="ui-mono">{user.id}</code>
+        <Button variant="ghost" size="sm" scene="crisp" aria-label="复制账号 ID" onClick={() => void copyAccountId()}>
+          <Copy size={13} aria-hidden="true" />复制
+        </Button>
+      </div>
+      <p className="personal-profile-copy-notice" role="status">{copyNotice}</p>
     </details>
     {editing && <form className="personal-profile-form" onSubmit={event => void save(event)}>
       <label>显示名称<input autoComplete="nickname" value={draftName} required maxLength={160} disabled={busy}
         onChange={event => setDraftName(event.currentTarget.value)} placeholder="填写你的名称" /></label>
-      <div className="personal-profile-photo-row"><button type="button" className="text-button" disabled={busy}
-        onClick={() => pickFile.current?.click()}><Camera size={16} aria-hidden="true" />{file ? '重新选择头像' : '选择头像'}</button>
-        <span>{file ? '新头像将在保存后生效' : 'JPG、PNG 或 WebP，最大 5 MB'}</span></div>
+      <div className="personal-profile-photo-row">
+        <Button variant="tonal" size="sm" scene="crisp" disabled={busy} onClick={() => pickFile.current?.click()}>
+          <Camera size={14} aria-hidden="true" />{file ? '重新选择头像' : '选择头像'}
+        </Button>
+        <span>{file ? '新头像将在保存后生效' : 'JPG、PNG 或 WebP，最大 5 MB'}</span>
+      </div>
       <input ref={pickFile} type="file" accept={accountAvatarTypes.join(',')} hidden disabled={busy} onChange={event => {
         const chosen = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
@@ -160,13 +178,20 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
         try { checkAccountAvatar(chosen); setFile(chosen); setError(''); setAvatarError(''); attempt.current = undefined; }
         catch (cause) { setError(cause instanceof Error ? cause.message : '无法选择这张图片。'); }
       }} />
-      <div className="personal-profile-actions"><button type="submit" className="primary" disabled={busy || !draftName.trim()}>
-        <Check size={16} aria-hidden="true" />{busy ? '正在保存…' : '保存资料'}</button>
-        <button type="button" className="text-button" disabled={busy} onClick={cancel}><X size={16} aria-hidden="true" />取消</button></div>
+      <div className="personal-profile-actions">
+        <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy} disabled={busy || !draftName.trim()}>
+          {!busy && <Check size={14} aria-hidden="true" />}{busy ? '正在保存…' : '保存资料'}
+        </Button>
+        <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={cancel}>
+          <X size={14} aria-hidden="true" />取消
+        </Button>
+      </div>
     </form>}
     {error && <p className="personal-profile-error" role="alert">{error}</p>}
-    {avatarError && <p className="personal-profile-image-error" role="status">{avatarError}
-      {!file && <button type="button" className="text-button" disabled={busy} onClick={() => setAvatarRetry(value => value + 1)}>重试</button>}</p>}
-    {notice && <p className="personal-profile-notice" role="status">{notice}</p>}
+    {avatarError && <div className="personal-profile-image-error" role="status">
+      <span>{avatarError}</span>
+      {!file && <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setAvatarRetry(value => value + 1)}>重试</Button>}
+    </div>}
+    {notice && <p className="personal-profile-notice" role="status"><Check size={14} aria-hidden="true" />{notice}</p>}
   </section>;
 }

@@ -176,11 +176,11 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
           <tr className="task-management-group task-management-group-hall"><td colSpan={colSpan}>
             <div className="task-management-group-content">
               <div className="task-management-group-label"><strong>{hallLabel}</strong>
-                {prefixes && <span className="task-management-group-prefixes">摊位前缀 {prefixes}</span>}
-                <span className="task-management-group-meta">{hall.count ? `${hall.count} 项商品` : emptyHallStatus}</span>
+                {prefixes && <span className="task-management-group-prefixes ui-mono">摊位前缀 {prefixes}</span>}
+                <span className="task-management-group-meta ui-num">{hall.count ? `${hall.count} 项商品` : emptyHallStatus}</span>
               </div>
               {canAddAtHall && appliedHall.booths.length > 0 && onAddHall && <button type="button" className="task-management-group-add"
-                aria-label={`在${hallLabel}添加任务`} onClick={() => onAddHall(appliedHall)}><Plus size={14} />添加任务</button>}
+                aria-label={`在${hallLabel}添加任务`} onClick={() => onAddHall(appliedHall)}><Plus size={13} aria-hidden="true" />添加任务</button>}
             </div>
           </td></tr>
           {[...hall.booths.values()].sort((a, b) => {
@@ -197,23 +197,23 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
                 <div className="task-management-group-content">
                   <button type="button" className="task-management-group-toggle" aria-expanded={boothExpanded}
                     onClick={() => toggle(booth.id)}>
-                    <ChevronRight size={15} /><span className="task-management-booth-heading">
-                      <strong>{booth.code || '未匹配摊位'}</strong>
+                    <ChevronRight size={14} aria-hidden="true" /><span className="task-management-booth-heading">
+                      <strong className="task-management-group-code ui-mono">{booth.code || '未匹配摊位'}</strong>
                       {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
                       {booth.joined && <span className="task-management-joined-tag">合摊</span>}
                     </span>
-                    {booth.unmatched && booth.code && <span className="task-management-group-meta">未匹配地图</span>}
-                    <span className="task-management-group-meta">{booth.customers.size} 笔需求 · {booth.count} 项商品</span>
-                    {booth.recorded > 0 && <span className="task-management-group-meta">已记录 {booth.recorded}/{booth.count}</span>}
+                    {booth.unmatched && booth.code && <span className="task-management-group-warn">未匹配地图</span>}
+                    <span className="task-management-group-meta ui-num">{booth.customers.size} 笔需求 · {booth.count} 项商品</span>
+                    {booth.recorded > 0 && <span className="task-management-group-recorded ui-num">已记录 {booth.recorded}/{booth.count}</span>}
                   </button>
                   <div className="task-management-group-actions">
                     {representative && <button type="button" className="task-management-group-add"
                       aria-label={`编辑摊位 ${booth.code || '未匹配摊位'}`} aria-pressed={editingBoothId === taskBoothGroup(representative.row)}
-                      onClick={() => onEditBooth(representative)}><Pencil size={14} />编辑摊位</button>}
+                      onClick={() => onEditBooth(representative)}><Pencil size={13} aria-hidden="true" />编辑摊位</button>}
                     {canAddAtHall && appliedBooth && onAddBooth && <button type="button" className="task-management-group-add"
                       aria-label={`为 ${booth.code} 添加客户需求`}
                       onClick={() => onAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
-                      <Plus size={14} />添加客户需求
+                      <Plus size={13} aria-hidden="true" />添加客户需求
                     </button>}
                   </div>
                 </div>
@@ -225,10 +225,10 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
                   <tr className="task-management-group task-management-group-customer"><td colSpan={colSpan}>
                     <button type="button" className="task-management-group-toggle" aria-expanded={customerExpanded}
                       onClick={() => toggle(customer.id)}>
-                      <ChevronRight size={14} /><strong>{customer.name || '未指定客户'}</strong>
+                      <ChevronRight size={13} aria-hidden="true" /><strong>{customer.name || '未指定客户'}</strong>
                       {priority === 'high' && <span className="task-management-group-priority">高优先级</span>}
                       {priority === 'low' && <span className="task-management-group-meta">低优先级</span>}
-                      <span className="task-management-group-meta">{customer.tasks.length} 项商品</span>
+                      <span className="task-management-group-meta ui-num">{customer.tasks.length} 项商品</span>
                     </button>
                   </td></tr>
                   {customerExpanded && customer.tasks.map(task => <Fragment key={task.row.taskId}>{renderTask(task)}</Fragment>)}

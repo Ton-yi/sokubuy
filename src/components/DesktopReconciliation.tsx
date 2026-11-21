@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarCheck, ChevronDown, ListTodo, Search, X } from 'lucide-react';
+import { CalendarCheck, ChevronDown, ListTodo, LockKeyhole, Search, X } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel, signedFormalMoney } from '../lib/field-formal-settlement.ts';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../lib/desktop-reconciliation.ts';
 import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import { Button } from '../ui/index.ts';
 import { DesktopLedgerDayActions, DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
 import FieldFormalSettlement from './FieldFormalSettlement.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
@@ -127,6 +128,21 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
     lines: lines.filter(line => line.eventDay === selectedDay),
   } : undefined;
 
+  const selectedDayInfo = selectedDay !== undefined ? settleScope?.days.find(item => item.day === selectedDay) : undefined;
+  const settledDayCount = report ? report.days.filter(item => Boolean(item.latestVersion)).length : 0;
+  const settlementBadge = report
+    ? selectedDay !== undefined
+      ? selectedDayInfo?.latestVersion
+        ? `V${selectedDayInfo.latestVersion.version} 已冻结`
+        : report.legacyFinalized ? '已整场结算' : '草稿中'
+      : report.legacyFinalized
+        ? '已整场结算'
+        : report.days.length > 0 ? `${settledDayCount}/${report.days.length} 日已结` : undefined
+    : undefined;
+  const settlementBadgeFrozen = Boolean(
+    selectedDayInfo?.latestVersion || report?.legacyFinalized || (report && report.days.length > 0 && settledDayCount === report.days.length),
+  );
+
   useEffect(() => {
     if (active && !priorActive.current) pendingJump.current = selectedTaskId;
     priorActive.current = active;
@@ -152,7 +168,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
     selectedIndex.current = index;
     setOrphanRequest(line.taskId ? undefined : line.requestId);
     onSelectTask(line.taskId);
-    if (window.matchMedia('(max-width: 900px)').matches) {
+    if (window.matchMedia('(max-width: 960px)').matches) {
       window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }));
     }
   }
@@ -167,7 +183,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const settlementFeedback = settlementOpen && selectedDay !== undefined && settleScope && !feedback?.taskId ? feedback : undefined;
 
   return <section className="desktop-ledger" aria-label="桌面对照">
-    <header className="desktop-ledger-heading">
+    <header className="desktop-ledger-heading desktop-ledger-surface">
       <div className="desktop-ledger-context">
         <label><span>活动日</span><select value={selectedDay === undefined ? all : selectedDay ?? undated} onChange={event => {
           const value = event.target.value;
@@ -186,16 +202,34 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
           {visibleHalls.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
         </select></label>
       </div>
-      <button type="button" className="secondary desktop-ledger-settlement-button" aria-expanded={settlementOpen} aria-controls={settlementId}
-        onClick={() => setSettlementOpen(value => !value)}>
-        <CalendarCheck size={16} aria-hidden />按日结算<ChevronDown size={14} aria-hidden />
-      </button>
+      <div className="desktop-ledger-settlement-trigger">
+        {settlementBadge && <span className="desktop-ledger-settlement-pill ui-num" data-frozen={settlementBadgeFrozen || undefined}>
+          {settlementBadgeFrozen && <LockKeyhole size={12} aria-hidden="true" />}
+          {settlementBadge}
+        </span>}
+        <Button
+          variant={settlementOpen ? 'tonal' : 'secondary'}
+          size="sm"
+          scene="crisp"
+          className="desktop-ledger-settlement-button"
+          aria-expanded={settlementOpen}
+          aria-controls={settlementId}
+          onClick={() => setSettlementOpen(value => !value)}
+        >
+          <CalendarCheck size={15} aria-hidden="true" />
+          <span>按日结算</span>
+          <ChevronDown size={14} className="desktop-ledger-settlement-chevron" aria-hidden="true" />
+        </Button>
+      </div>
     </header>
 
-    {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">{error}
-      <button type="button" className="text-button" onClick={() => void reload()}>重试</button></div>}
+    {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">
+      <span>{error}</span>
+      <Button variant="ghost" size="sm" scene="crisp" onClick={() => void reload()}>重试</Button>
+    </div>}
     {feedback && !rowFeedback && !settlementFeedback && <p className={feedback.error ? 'task-management-inline-error' : 'task-management-success'}
       role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+
     {settlementOpen && <div id={settlementId} className="desktop-ledger-settlement desktop-ledger-surface">
       {loading && !settleScope ? <p className="desktop-ledger-empty" role="status">正在读取结算…</p> : null}
       {selectedDay === undefined && report && <FieldFormalSettlement report={report} day={null} selectedVersion={null}
@@ -207,64 +241,93 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
         onSelectVersion={id => setVersionSelection({ day: selectedDay, id })} onSubmit={submitFormal} />}
     </div>}
 
+    <dl className="desktop-ledger-metrics" aria-label="对照状态概览">
+      <div className="desktop-ledger-kpi">
+        <dt><span>计划金额</span><span>原需求</span></dt>
+        <dd className="ui-mono">{report ? ledgerMoney(metrics.planned) : '—'}</dd>
+        <small>{report && metrics.plannedUnknown > 0 ? unknownLabel(metrics.plannedUnknown) : '按参考单价与需求数计算'}</small>
+      </div>
+      <div className="desktop-ledger-kpi">
+        <dt><span>已记录实付</span><span>现场收据</span></dt>
+        <dd className="ui-mono">{report ? ledgerMoney(metrics.actual) : '—'}</dd>
+        <small>{report && metrics.actualUnknown > 0 ? unknownLabel(metrics.actualUnknown) : '含分摊单价与摊位费用'}</small>
+      </div>
+      <div className="desktop-ledger-kpi">
+        <dt><span>已知实际与计划差额</span><span>vs 计划</span></dt>
+        <dd
+          className="ui-mono"
+          data-negative={metrics.delta !== null && metrics.delta < 0n || undefined}
+          data-positive={metrics.delta !== null && metrics.delta > 0n || undefined}
+          data-zero={report && metrics.delta === 0n || undefined}
+        >
+          {report && metrics.delta !== null ? signedFormalMoney(metrics.delta.toString()) : '—'}
+        </dd>
+        <small>{report && metrics.deltaUnknown > 0 ? unknownLabel(metrics.deltaUnknown) : '不含尚未记录或价格待定项目'}</small>
+      </div>
+      <div className="desktop-ledger-kpi">
+        <dt><span>待核对与缺项</span><span>结算前置</span></dt>
+        <dd className="ui-num" data-clear={report && metrics.pending === 0 || undefined} data-pending={report && metrics.pending > 0 || undefined}>
+          {report ? <>{metrics.pending} <span>项</span></> : '—'}
+        </dd>
+        <small>{!report ? '读取中…' : metrics.pending === 0 ? '当前范围已核对完毕' : '可从左侧待办队列逐项处理'}</small>
+      </div>
+    </dl>
+
     {active && !versionId && <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId}
       day={selectedDay} revision={JSON.stringify([revision, refreshKey])} taskIds={allocationTaskIds} onSaved={() => {
         reload();
         return onRevision?.();
       }} />}
+
     <div className="desktop-ledger-grid">
       <aside className="desktop-ledger-surface desktop-ledger-queue" aria-label="待办队列">
-        <h2><ListTodo size={16} aria-hidden />待办队列</h2>
+        <h2><ListTodo size={15} aria-hidden="true" />待办队列</h2>
         <div className="desktop-ledger-queue-list">
           {desktopQueueKinds.map(([key, label]) => <button key={key} type="button" data-kind={key} aria-pressed={key === kind}
             onClick={() => chooseQueue(key)}>
-            <span>{label}</span><strong>{report ? queueRows.get(key)?.length ?? 0 : '—'}</strong>
+            <span>{label}</span>
+            <strong className="ui-num">{report ? queueRows.get(key)?.length ?? 0 : '—'}</strong>
           </button>)}
         </div>
       </aside>
 
       <div className="desktop-ledger-list">
-        <dl className="desktop-ledger-metrics" aria-label="对照状态概览">
-          <div><dt>计划金额</dt><dd>{report ? ledgerMoney(metrics.planned) : '—'}
-            {report && metrics.plannedUnknown > 0 && <small>{unknownLabel(metrics.plannedUnknown)}</small>}</dd></div>
-          <div><dt>已记录实付</dt><dd>{report ? ledgerMoney(metrics.actual) : '—'}
-            {report && metrics.actualUnknown > 0 && <small>{unknownLabel(metrics.actualUnknown)}</small>}</dd></div>
-          <div><dt>已知实际与计划差额</dt><dd data-negative={metrics.delta !== null && metrics.delta < 0n || undefined}>
-            {report && metrics.delta !== null ? signedFormalMoney(metrics.delta.toString()) : '—'}
-            {report && metrics.deltaUnknown > 0 && <small>{unknownLabel(metrics.deltaUnknown)}</small>}</dd></div>
-          <div><dt>待核对与缺项</dt><dd>{report ? <>{metrics.pending} <span>项</span></> : '—'}</dd></div>
-        </dl>
-
         <div className="desktop-ledger-search">
-          <Search size={18} aria-hidden />
+          <Search size={16} aria-hidden="true" />
           <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、社团、商品或评论"
             value={query} maxLength={180} onChange={event => {
               selectedIndex.current = 0;
               setQuery(event.target.value);
             }} />
-          {query && <button type="button" className="text-button" aria-label="清除搜索" onClick={() => {
+          {query && <button type="button" className="desktop-ledger-search-clear" aria-label="清除搜索" onClick={() => {
             setQuery('');
             searchRef.current?.focus();
-          }}><X size={16} aria-hidden /></button>}
+          }}><X size={14} aria-hidden="true" /></button>}
         </div>
-        {commentSearch.error && <p className="desktop-ledger-search-feedback" role="status">评论搜索暂不可用。
-          <button className="text-button" type="button" onClick={commentSearch.retry}>重试</button></p>}
+        {commentSearch.error && <p className="desktop-ledger-search-feedback" role="status">
+          <span>评论搜索暂不可用。</span>
+          <Button variant="ghost" size="sm" scene="crisp" onClick={commentSearch.retry}>重试</Button>
+        </p>}
         <section className="desktop-ledger-surface desktop-ledger-table-panel" aria-label="对照清单">
-          <header><h2>{categoryLabel}</h2>
-            <span role="status">{loading && !report ? '读取中' : commentSearch.loading ? `${rows.length} 项 · 正在搜索评论` : `${rows.length} 项`}</span></header>
+          <header>
+            <h2>{categoryLabel}</h2>
+            <span className="desktop-ledger-count-pill ui-num" role="status">
+              {loading && !report ? '读取中' : commentSearch.loading ? `${rows.length} 项 · 正在搜索评论` : `${rows.length} 项`}
+            </span>
+          </header>
           {rows.length > 0 && <div className="desktop-ledger-table-scroll"><table aria-label={categoryLabel}>
-            <thead><tr><th scope="col">摊位</th><th scope="col">商品</th><th scope="col">实付</th><th scope="col">对照</th></tr></thead>
+            <thead><tr><th scope="col">摊位</th><th scope="col">商品</th><th scope="col" className="desktop-ledger-money-col">实付</th><th scope="col">对照</th></tr></thead>
             <tbody>{rows.map((line, index) => {
               const selected = current === line;
               const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
               return <tr key={line.requestId} data-selected={selected || undefined}>
-                <td><button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
+                <td><button type="button" className="desktop-ledger-row-button ui-mono" aria-current={selected || undefined}
                   aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`} onClick={() => chooseLine(line, index)}>
                   {line.boothCode || '未定位摊位'}</button>
                   {line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}
-                  <small>{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
+                  <small className="ui-num">{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
                 <td><strong>{line.itemName}</strong><small>{[line.buyerName, !line.boothExpenseId && line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
-                <td className="desktop-ledger-money">{ledgerMoney(line.actualMinor)}</td>
+                <td className="desktop-ledger-money ui-mono">{ledgerMoney(line.actualMinor)}</td>
                 <td><span className="desktop-ledger-status" data-status={status}>{status}</span></td>
               </tr>;
             })}</tbody>
@@ -285,7 +348,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
           feedback={rowFeedback} onSave={saveDraft} onRecord={savePurchase} onSubmit={submitFormal} quickPrice={kind === 'price'}
           onOpenTask={currentTask ? () => onOpenTask(currentTask.row.taskId) : undefined}
           onNext={currentIndex >= 0 && currentIndex + 1 < rows.length ? () => chooseLine(rows[currentIndex + 1], currentIndex + 1) : undefined} />
-          : <><h2>账目明细</h2><p className="desktop-ledger-empty">选择一项账目查看明细。</p></>}
+          : <div className="desktop-ledger-detail-empty"><h2>账目明细</h2><p className="desktop-ledger-empty">选择一项账目查看明细。</p></div>}
       </aside>
     </div>
   </section>;

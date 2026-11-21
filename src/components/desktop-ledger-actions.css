@@ -1,3 +1,7 @@
+/* ==========================================================================
+   DesktopLedgerActions — Style A (Crisp Glass) OKLCH Tokens
+   Styles the right inspector & day settlement export controls cleanly in crisp.
+   ========================================================================== */
 .desktop-ledger-actions {
   display: grid;
   min-width: 0;
@@ -8,65 +12,158 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 9px;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
   overflow-wrap: anywhere;
+}
+
+.desktop-ledger-detail-title {
+  min-width: 0;
+  flex: 1;
+}
+
+.desktop-ledger-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.desktop-ledger-booth-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .desktop-ledger-detail-header h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.38;
+  color: var(--ui-ink);
 }
 
 .desktop-ledger-detail-header p {
-  margin: 4px 0 0;
-  color: var(--field-muted);
-  font-size: 12px;
+  margin: 3px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
-.desktop-ledger-detail-header > span {
-  flex: none;
-  padding: 4px 7px;
-  border-radius: 6px;
-  background: #edf3ea;
-  color: #315c44;
-  font-size: 11px;
-}
-
+/* Desktop-scoped styling for embedded LedgerTask */
 .desktop-ledger-actions .field-ledger-task {
-  gap: 11px;
-  padding-bottom: 0;
+  gap: 12px;
+  padding: 0;
+  border-top: 0;
 }
 
 .desktop-ledger-actions .field-ledger-details {
-  row-gap: 11px;
+  gap: 8px;
 }
 
-.desktop-ledger-actions .field-ledger-details > div:nth-child(-n + 2) {
-  padding: 8px;
-  border-radius: 8px;
-  background: #f4f7f2;
+.desktop-ledger-actions .field-ledger-details > div {
+  padding: 8px 10px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
+}
+
+.desktop-ledger-actions .field-ledger-details dt {
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
 }
 
 .desktop-ledger-actions .field-ledger-details dd {
   margin-top: 3px;
+  color: var(--ui-ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-ledger-actions .field-ledger-proposal {
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-info-bg);
+  border: 1px solid var(--ui-info-border);
+  color: var(--ui-ink);
+  font-size: 0.78rem;
+}
+
+.desktop-ledger-actions .field-ledger-proposal strong {
+  color: var(--ui-info-fg);
+}
+
+.desktop-ledger-actions .field-ledger-caption {
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+}
+
+.desktop-ledger-actions .field-ledger-note {
+  padding: 8px 10px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-secondary);
+  font-size: 0.78rem;
+  line-height: 1.5;
 }
 
 .desktop-ledger-actions .field-primary {
   justify-self: start;
   width: auto;
-  min-height: 39px;
-  padding: 9px 13px;
-  font-size: 13px;
+  min-height: 34px;
+  padding: 6px 13px;
+  border-radius: var(--ui-r-cta);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  box-shadow: var(--ui-cta-shadow);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.desktop-ledger-actions .field-primary:hover:not(:disabled) {
+  background-color: var(--ui-accent-hover);
+}
+
+.desktop-ledger-timestamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
 }
 
 .desktop-ledger-price,
 .desktop-ledger-record {
   display: grid;
-  gap: 8px;
-  padding: 11px;
-  border: 1px solid var(--field-line);
-  border-radius: 10px;
-  background: #f7faf5;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+
+.desktop-ledger-price {
+  border-color: var(--ui-warn-border);
+  background-color: color-mix(in oklch, var(--ui-warn-bg) 42%, var(--ui-surface-lowest));
+}
+
+.desktop-ledger-price button[type='submit'],
+.desktop-ledger-record > button {
+  justify-self: start;
 }
 
 .desktop-ledger-actions .field-detail fieldset {
@@ -74,9 +171,13 @@
 }
 
 .desktop-ledger-detail-links {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding-top: 10px;
-  border-top: 1px solid var(--field-line);
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border-hairline);
 }
 
 .desktop-ledger-export {
@@ -84,24 +185,39 @@
 }
 
 .desktop-ledger-evidence {
-  border: 1px solid var(--field-line);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  padding: 8px 11px;
 }
 
 .desktop-ledger-evidence summary {
-  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
   cursor: pointer;
+  list-style: none;
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.desktop-ledger-evidence summary::-webkit-details-marker {
+  display: none;
 }
 
 .desktop-ledger-evidence p {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.75rem;
 }
 
 .desktop-ledger-evidence .live-field-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
   gap: 6px;
+  margin-top: 8px;
 }
 
 .desktop-ledger-evidence .live-field-gallery img {
@@ -109,5 +225,6 @@
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
-  border-radius: 5px;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid var(--ui-border-hairline);
 }

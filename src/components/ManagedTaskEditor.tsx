@@ -6,6 +6,7 @@ import {
 import { operationId } from '../lib/id.ts';
 import type { TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import { Button } from '../ui/index.ts';
 import ManagedProductFields, { managedProductChanges, managedProductLocked, managedProductValues } from './ManagedProductFields.tsx';
 import { TaskBoothInput, useTaskBoothInput } from './TaskBoothInput.tsx';
 
@@ -187,13 +188,14 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
       onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
     {stale && <div className="task-management-inline-error" role="status">
       <p>任务资料有更新。当前输入已保留。</p>
-      <button type="button" className="text-button" disabled={busy} onClick={rebase}>载入最新资料</button>
+      <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={rebase}>载入最新资料</Button>
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     <footer className="booth-edit-actions">
-      <button type="submit" className="primary" disabled={disabled || locked || busy || (!attempt.current && (stale || !changed || !!locationError || !!booth.nameChangeUnconfirmed || targetLocked))}>
+      <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy}
+        disabled={disabled || locked || busy || (!attempt.current && (stale || !changed || !!locationError || !!booth.nameChangeUnconfirmed || targetLocked))}>
         {busy ? '正在保存…' : '保存商品修改'}
-      </button>
+      </Button>
     </footer>
   </form>;
 }

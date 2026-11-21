@@ -715,6 +715,45 @@ html[data-ui-scene='crisp'] body {
   gap: 8px;
 }
 
+.ws-appearance-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ws-section-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.ws-section-header h1 {
+  margin: 0;
+  font-size: clamp(1.28rem, 2vw, 1.58rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--ui-ink);
+}
+
+.ws-section-header p {
+  margin: 4px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.ws-activity-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .ws-appearance-page {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
@@ -885,21 +924,16 @@ html[data-ui-scene='crisp'] body {
 }
 
 .ws-body-content .panel,
-.ws-body-content .personal-profile,
-.ws-body-content .workspace-directory-card,
-.ws-body-content .workspace-directory-team-list button,
 .ws-body-content .module-card,
 .ws-body-content .stage,
-.ws-body-content .task-card,
-.ws-body-content .task-management-surface {
+.ws-body-content .task-card {
   background-color: var(--ui-card-bg);
   border-color: var(--ui-card-border-color);
   color: var(--ui-ink);
   box-shadow: var(--ui-card-shadow);
 }
 
-.ws-body-content .panel,
-.ws-body-content .personal-profile {
+.ws-body-content .panel {
   border-radius: var(--ui-r-lg);
 }
 
@@ -932,26 +966,19 @@ html[data-ui-scene='crisp'] body {
   color: var(--ui-accent-hover);
 }
 
-.ws-body-content :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea):not([data-ui-root] *) {
+.ws-body-content :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea):where(:not([data-ui-root] *)) {
   background-color: var(--ui-surface-lowest);
   border-color: var(--ui-border-subtle);
   color: var(--ui-ink);
 }
 
-.ws-body-content :where(label):not([data-ui-root] *) {
+.ws-body-content :where(label):where(:not([data-ui-root] *)) {
   color: var(--ui-ink-secondary);
 }
 
 .ws-body-content .eyebrow,
 .ws-body-content .environment-loading,
 .ws-body-content .environment-local-note,
-.ws-body-content .workspace-directory-heading > span,
-.ws-body-content .workspace-directory-context,
-.ws-body-content .workspace-directory-meta,
-.ws-body-content .workspace-directory-team-list small,
-.ws-body-content .personal-profile-heading > span,
-.ws-body-content .personal-profile-heading p,
-.ws-body-content .personal-profile-account-id,
 .ws-body-content .members-subtle,
 .ws-body-content .members-list p,
 .ws-body-content .members-invitation-list p {
@@ -959,22 +986,13 @@ html[data-ui-scene='crisp'] body {
 }
 
 .ws-body-content .pill,
-.ws-body-content .workspace-directory-status,
-.ws-body-content .workspace-directory-icon,
 .ws-body-content .member-avatar,
-.ws-body-content .personal-profile-avatar,
 .ws-body-content .booth-label {
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
 }
 
-.ws-body-content .workspace-directory-status[data-status='active'] {
-  background-color: var(--ui-ok-bg);
-  color: var(--ui-ok-fg);
-}
-
 .ws-body-content .environment-error,
-.ws-body-content .workspace-directory-error,
 .ws-body-content .feedback.error {
   background-color: var(--ui-warn-bg);
   color: var(--ui-warn-fg);
@@ -982,7 +1000,6 @@ html[data-ui-scene='crisp'] body {
 }
 
 .ws-body-content .environment-message,
-.ws-body-content .workspace-directory-notice,
 .ws-body-content .feedback.success,
 .ws-body-content .cloud-demand .cloud-demand-success {
   background-color: var(--ui-ok-bg);
@@ -990,7 +1007,6 @@ html[data-ui-scene='crisp'] body {
   border: 1px solid var(--ui-ok-border);
 }
 
-.ws-body-content .workspace-directory,
 .ws-body-content .cloud-demand,
 .ws-body-content .environment-activity-calendar h2,
 .ws-body-content .hero h1,
@@ -998,8 +1014,7 @@ html[data-ui-scene='crisp'] body {
 .ws-body-content .module-card h3,
 .ws-body-content .foundation-strip strong,
 .ws-body-content .stack-row > strong,
-.ws-body-content .model-detail h2,
-.ws-body-content .personal-profile-account-id code {
+.ws-body-content .model-detail h2 {
   color: var(--ui-ink);
 }
 
@@ -1109,27 +1124,10 @@ html[data-ui-scene='crisp'] body {
   color: var(--ui-warn-fg);
 }
 
-.ws-body-content .workspace-directory-tabs {
-  background-color: var(--ui-seg-bg);
-  border: var(--ui-seg-border);
-}
-
-.ws-body-content .workspace-directory-tabs button {
-  color: var(--ui-ink-secondary);
-}
-
-.ws-body-content .workspace-directory-tabs button[aria-pressed='true'] {
-  background-color: var(--ui-seg-active-bg);
-  color: var(--ui-seg-active-fg);
-  box-shadow: var(--ui-seg-active-shadow);
-}
-
-.ws-body-content .workspace-directory-empty,
 .ws-body-content .environment-empty,
 .ws-body-content .environment-event-form,
 .ws-body-content .environment-management-workspace,
 .ws-body-content .member-edit,
-.ws-body-content .workspace-directory-rename,
 .ws-body-content .doc-panel,
 .ws-body-content .scope-note,
 .ws-body-content .boundary-panel,
@@ -1183,20 +1181,12 @@ html[data-ui-scene='crisp'] body {
 .ws-body-content .members-list > li,
 .ws-body-content .members-invitation-list > li,
 .ws-body-content .environment-event-list li,
-.ws-body-content .workspace-directory-card-action,
 .ws-body-content .stack-row,
 .ws-body-content .purchase-total,
 .ws-body-content footer {
   border-color: var(--ui-border-hairline);
 }
 
-.ws-body-content .personal-profile-edit {
-  background-color: var(--ui-surface-base);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .workspace-directory-card-action,
-.ws-body-content .workspace-directory-meta > span,
 .ws-body-content .environment-setup-toggle,
 .ws-body-content .environment-section-title,
 .ws-body-content .module-top,
@@ -1207,12 +1197,6 @@ html[data-ui-scene='crisp'] body {
 .ws-body-content .settlement-count,
 .ws-body-content .settlement-summary strong {
   color: var(--ui-accent);
-}
-
-.ws-body-content button.workspace-directory-card:hover:not(:disabled),
-.ws-body-content .workspace-directory-team-list button:hover:not(:disabled) {
-  background-color: var(--ui-surface-low);
-  border-color: var(--ui-accent-soft-border);
 }
 
 .ws-body-content .map-illustration {
@@ -1259,263 +1243,10 @@ html[data-ui-scene='crisp'] body {
   color: var(--ui-ink);
 }
 
-/* Harmonize embedded TaskManagementPage & DesktopReconciliation inside WorkspaceShell */
+/* Embedded TaskManagementPage sits flush inside WorkspaceShell */
 .ws-body-content .task-management {
-  --field-ink: var(--ui-ink);
-  --field-muted: var(--ui-ink-muted);
-  --field-line: var(--ui-border-hairline);
-  --management-line: var(--ui-border-subtle);
-  --management-paper: var(--ui-surface-lowest);
-  --management-mint: var(--ui-surface-low);
-  --management-accent: var(--ui-accent);
   padding: 0;
   max-width: none;
-}
-
-.ws-body-content .task-management-top nav button[aria-pressed='true'],
-.ws-body-content .task-management-detail-tabs button[aria-pressed='true'] {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
-
-.ws-body-content .task-management-review {
-  background-color: var(--ui-accent-soft);
-  border-color: var(--ui-accent-soft-border);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .task-management-review small {
-  color: var(--ui-ink-muted);
-}
-
-.ws-body-content .task-management-filters input,
-.ws-body-content .task-management-filters select,
-.ws-body-content .desktop-ledger-context select {
-  background-color: var(--ui-surface-lowest);
-  border-color: var(--ui-border-subtle);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .task-management-success {
-  background-color: var(--ui-ok-bg);
-  color: var(--ui-ok-fg);
-}
-
-.ws-body-content .task-management-inline-error {
-  background-color: var(--ui-warn-bg);
-  color: var(--ui-warn-fg);
-}
-
-.ws-body-content .task-management-table th {
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-muted);
-}
-
-.ws-body-content .task-management-table td,
-.ws-body-content .task-management-table th {
-  border-bottom-color: var(--ui-border-hairline);
-}
-
-.ws-body-content .task-management-table tbody tr[data-current='true'] {
-  background-color: var(--ui-accent-soft);
-}
-
-.ws-body-content .task-management-table tbody tr:hover:not([data-current='true']) {
-  background-color: var(--ui-surface-low);
-}
-
-.ws-body-content .task-management-row-edit:hover,
-.ws-body-content .task-management-table .task-management-booth:hover,
-.ws-body-content .task-management-group-toggle:hover,
-.ws-body-content .task-management-group-add:hover,
-.ws-body-content .task-management-group-add[aria-pressed='true'] {
-  background-color: var(--ui-accent-soft);
-}
-
-.ws-body-content .task-management-group-day td {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
-
-.ws-body-content .task-management-group-hall td {
-  background-color: var(--ui-surface-base);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .task-management-group-booth td {
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .task-management-table .task-management-group-customer td:first-child {
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink-secondary);
-}
-
-.ws-body-content .task-management-group-priority {
-  color: var(--ui-warn-fg);
-}
-
-.ws-body-content .task-management-confirm input:checked + span {
-  color: var(--ui-accent);
-}
-
-.ws-body-content .desktop-ledger {
-  --ledger-accent: var(--ui-accent);
-  --ledger-muted: var(--ui-ink-muted);
-  --ledger-border: var(--ui-border-subtle);
-  --ledger-pale: var(--ui-accent-soft);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .desktop-ledger-surface,
-.ws-body-content .desktop-ledger-metrics div,
-.ws-body-content .desktop-ledger-search,
-.ws-body-content .field-ledger-metrics button,
-.ws-body-content .field-ledger-booth,
-.ws-body-content .field-formal-days button,
-.ws-body-content .field-formal-proposals article {
-  background-color: var(--ui-card-bg);
-  border-color: var(--ui-border-subtle);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .desktop-ledger-queue-list button {
-  background-color: transparent;
-  color: var(--ui-ink-secondary);
-}
-
-.ws-body-content .desktop-ledger-queue-list button:hover,
-.ws-body-content .desktop-ledger-queue-list button[aria-pressed='true'] {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
-
-.ws-body-content .desktop-ledger-queue-list button[aria-pressed='true'] {
-  border-color: var(--ui-accent-soft-border);
-}
-
-.ws-body-content .desktop-ledger-queue-list strong,
-.ws-body-content .desktop-ledger-status {
-  background-color: var(--ui-surface-high);
-  color: var(--ui-ink-secondary);
-}
-
-.ws-body-content .desktop-ledger-queue-list [data-kind='price'] strong,
-.ws-body-content .desktop-ledger-status[data-status='待补价'] {
-  background-color: var(--ui-warn-bg);
-  color: var(--ui-warn-fg);
-}
-
-.ws-body-content .desktop-ledger-queue-list [data-kind='missing'] strong,
-.ws-body-content .desktop-ledger-status[data-status='待记录'] {
-  background-color: var(--ui-danger-bg);
-  color: var(--ui-danger-fg);
-}
-
-.ws-body-content .desktop-ledger-queue-list [data-kind='changes'] strong,
-.ws-body-content .desktop-ledger-status[data-status='待确认补正'] {
-  background-color: var(--ui-info-bg);
-  color: var(--ui-info-fg);
-}
-
-.ws-body-content .desktop-ledger-status:is([data-status='已核对'], [data-status='已结算']) {
-  background-color: var(--ui-ok-bg);
-  color: var(--ui-ok-fg);
-}
-
-.ws-body-content .desktop-ledger-metrics dd[data-negative] {
-  color: var(--ui-danger-fg);
-}
-
-.ws-body-content .desktop-ledger-table-scroll th {
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-muted);
-}
-
-.ws-body-content .desktop-ledger-table-scroll th,
-.ws-body-content .desktop-ledger-table-scroll td {
-  border-bottom-color: var(--ui-border-hairline);
-}
-
-.ws-body-content .desktop-ledger-table-scroll tr[data-selected] td {
-  background-color: var(--ui-accent-soft);
-}
-
-.ws-body-content .desktop-ledger-table-scroll tr[data-selected] td:first-child {
-  box-shadow: inset 3px 0 var(--ui-accent);
-}
-
-.ws-body-content .desktop-ledger-detail-header > span {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
-
-.ws-body-content .desktop-ledger-actions .field-ledger-details > div:nth-child(-n + 2),
-.ws-body-content .desktop-ledger-price,
-.ws-body-content .desktop-ledger-record,
-.ws-body-content .field-ledger-proposal,
-.ws-body-content .field-formal {
-  background-color: var(--ui-surface-low);
-  border-color: var(--ui-border-subtle);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .field-ledger-metrics button[aria-pressed='true'],
-.ws-body-content .field-ledger-task[data-focused] {
-  background-color: var(--ui-accent-soft);
-  border-color: var(--ui-accent-soft-border);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .field-formal-checks span {
-  background-color: var(--ui-warn-bg);
-  border-color: var(--ui-warn-border);
-  color: var(--ui-warn-fg);
-}
-
-.ws-body-content .field-formal-checks span[data-ready='true'] {
-  background-color: var(--ui-ok-bg);
-  border-color: var(--ui-ok-border);
-  color: var(--ui-ok-fg);
-}
-
-.ws-body-content .task-management-booth-note,
-.ws-body-content .task-management-members label {
-  background-color: var(--ui-surface-low);
-  border-color: var(--ui-border-subtle);
-  color: var(--ui-ink);
-}
-
-.ws-body-content .task-management-members label:has(input:checked) {
-  background-color: var(--ui-accent-soft);
-  border-color: var(--ui-accent-soft-border);
-}
-
-.ws-body-content .task-management-status {
-  background-color: var(--ui-surface-high);
-  color: var(--ui-ink-secondary);
-}
-
-.ws-body-content .task-management-status[data-status='purchased'] {
-  background-color: var(--ui-ok-bg);
-  color: var(--ui-ok-fg);
-}
-
-.ws-body-content .task-management-status[data-status='partial'] {
-  background-color: var(--ui-warn-bg);
-  color: var(--ui-warn-fg);
-}
-
-.ws-body-content .task-management-status[data-status='unavailable'],
-.ws-body-content .task-management-status[data-status='cancelled'] {
-  background-color: var(--ui-danger-bg);
-  color: var(--ui-danger-fg);
-}
-
-.ws-body-content .task-management-assignees span {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
 }
 
 /* Dark-mode specific refinement for unmigrated secondary panels */

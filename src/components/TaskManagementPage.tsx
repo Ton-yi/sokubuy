@@ -1,8 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck, Plus, RotateCw, Search } from 'lucide-react';
+import {
+  ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
+  FilterX, Plus, ReceiptText, RotateCw, Search, UserRound, X,
+} from 'lucide-react';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
+import { ledgerMoney } from '../lib/field-reconciliation.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
@@ -13,13 +17,16 @@ import type { EventMember } from '../lib/member-operations.ts';
 import { createTaskEntryWriter, loadTaskEntryCatalog, TaskEntryConflictError,
   type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall } from '../lib/task-entry.ts';
 import {
-  loadManagedTasks, managedTaskStatus, sortManagedTasks, taskBoothGroup, taskHallFilter,
+  loadManagedTasks, managedTaskStatus, sortManagedTasks, summarizeManagedTasks, taskBoothGroup, taskHallFilter,
   type ManagedTask, type ManagedTasks, type TaskManagementScope,
 } from '../lib/task-management.ts';
 import {
   isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation, startTaskManagementReview,
   taskManagementReviewKey, writeTaskManagementReview, type TaskManagementReview,
 } from '../lib/task-management-review.ts';
+import {
+  Button, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
+} from '../ui/index.ts';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
@@ -135,22 +142,25 @@ function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }
   return <form className="task-management-assignment" onSubmit={submit}>
     <fieldset disabled={busy || !writable}>
       <legend>指派成员</legend>
-      {members === undefined && <p role="status">正在读取成员…</p>}
+      {members === undefined && <p className="task-management-muted" role="status">正在读取成员…</p>}
       {members === null && <div className="task-management-inline-error" role="alert">
-        成员名单暂时无法读取。 <button type="button" className="text-button" onClick={onRefresh}>重试</button>
+        <span>成员名单暂时无法读取。</span>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={onRefresh}>重试</Button>
       </div>}
-      {members?.length === 0 && <p>当天没有可指派成员。</p>}
+      {members?.length === 0 && <p className="task-management-muted">当天没有可指派成员。</p>}
       {members && members.length > 0 && <div className="task-management-members">
         {members.map(member => <label key={member.userId}>
           <input type="checkbox" checked={chosen.has(member.userId)}
-            onChange={event => toggle(member.userId, event.currentTarget.checked)} />{member.displayName}
+            onChange={event => toggle(member.userId, event.currentTarget.checked)} />
+          <span>{member.displayName}</span>
         </label>)}
       </div>}
     </fieldset>
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
-    <button type="submit" className="secondary" disabled={!changed || !writable || busy || !members}>
+    <Button type="submit" variant="secondary" size="sm" scene="crisp" loading={busy}
+      disabled={!changed || !writable || busy || !members}>
       {busy ? '正在保存…' : '保存指派'}
-    </button>
+    </Button>
   </form>;
 }
 
@@ -173,18 +183,23 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
   onConfirm: (tasks: ManagedTask[], checked: boolean) => void;
 }) {
   const { row } = task;
+  const taskStatus = managedTaskStatus(task);
   const allConfirmed = boothTasks.every(item => isTaskManagementConfirmed(review, item.state));
   return <header className="task-management-detail-heading">
-    <div>
-      <h2>{row.boothCode || '未匹配摊位'} · {row.itemName}</h2>
+    <div className="task-management-detail-lead">
+      <div className="task-management-detail-badges">
+        <span className="task-management-booth-pill ui-mono">{row.boothCode || '未匹配摊位'}</span>
+        <span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span>
+      </div>
+      <h2>{row.itemName}</h2>
       {row.boothName && <p className="task-management-circle-name">{row.boothName}</p>}
-      <p>{dayLabel(row.eventDay, days)} · {row.venueName} · {row.hallName}</p>
+      <p className="task-management-detail-location ui-num">{dayLabel(row.eventDay, days)} · {row.venueName} · {row.hallName}</p>
     </div>
-    {review && boothTasks.length > 1 && <button type="button" className="secondary"
+    {review && boothTasks.length > 1 && <Button variant={allConfirmed ? 'tonal' : 'secondary'} size="sm" scene="crisp"
       onClick={() => onConfirm(boothTasks, !allConfirmed)}>
-      {allConfirmed ? <CheckCheck size={16} /> : <ClipboardCheck size={16} />}
-      {allConfirmed ? '取消整摊确认' : '确认该摊位'} · {boothTasks.length} 项
-    </button>}
+      {allConfirmed ? <CheckCheck size={14} aria-hidden="true" /> : <ClipboardCheck size={14} aria-hidden="true" />}
+      <span>{allConfirmed ? '取消整摊确认' : '确认该摊位'} · <span className="ui-num">{boothTasks.length}</span> 项</span>
+    </Button>}
   </header>;
 }
 
@@ -370,6 +385,7 @@ function ManagementWorkspace({
     if (review && reviewFilter !== 'all' && (reviewFilter === 'confirmed') !== isTaskManagementConfirmed(review, state)) return false;
     return matchesFieldTask(row, state, terms, status, commentSearch.matches.get(row.taskId));
   });
+  const summary = useMemo(() => summarizeManagedTasks(displayed), [displayed]);
   const current = tasks.find(task => task.row.taskId === activeId) ?? displayed[0];
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
@@ -380,10 +396,13 @@ function ManagementWorkspace({
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
   const visibleHalls = visibleTaskEntryHalls(catalog, day, hall);
   const showEmptyHalls = !terms.length && !member && !customer && status === 'all' && (!review || reviewFilter === 'all');
+  const hasActiveFilters = Boolean(query.trim() || day || hall || status !== 'all' || member || customer || (review && reviewFilter !== 'all'));
   const anySelectedLocked = selectedTasks.some(({ state }) => state.settlementFrozen || state.settlementLocationLocked);
   const canMoveSelection = canWrite && selectedTasks.length <= 100 && !anySelectedLocked
     && days.some(date => !lockedDates?.includes(date) && selectedTasks.some(({ row }) => row.eventDay !== date));
   const boothTasks = current ? tasks.filter(({ row }) => taskBoothGroup(row) === taskBoothGroup(current.row)) : [];
+  const progressPercent = summary.total ? Math.round((summary.recorded / summary.total) * 100) : 0;
+  const reviewPercent = tasks.length ? Math.round((confirmed / tasks.length) * 100) : 0;
 
   function saveReview(next: TaskManagementReview) {
     setReview(next);
@@ -543,35 +562,40 @@ function ManagementWorkspace({
     setReviewFilter('all');
   }
 
-  const filterControls = <div className="task-management-filters">
-    <label>搜索
-      <span className="task-management-search">
-        <Search size={17} aria-hidden="true" />
-        <input type="search" value={query} placeholder="摊位号、社团名、商品名或评论" onChange={event => setQuery(event.target.value)} />
-      </span>
-    </label>
-    <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
-      <option value="">全部日期</option>
-      {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
-      {(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay)) && <option value={noDay}>未指定日期</option>}
-    </select></label>
-    <label>展厅<select value={hall} onChange={event => setHall(event.target.value)}>
-      <option value="">全部展厅</option>
-      {hallOptions.map(([value, label]) => <option key={value} value={value}>{label || '未指定展厅'}</option>)}
-    </select></label>
-    <label>购买状态<select value={status} onChange={event => setStatus(event.target.value as PurchaseFilter)}>
-      {purchaseFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
-    <label>指派成员<select value={member} onChange={event => setMember(event.target.value)}>
-      <option value="">全部成员</option>
-      <option value={noAssignee}>未指派</option>
-      {memberOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-    </select></label>
-    <label>客户<select value={customer} onChange={event => setCustomer(event.target.value)}>
-      <option value="">全部客户</option>
-      {customer && !customerOptions.includes(customer) && <option value={customer}>{customer}</option>}
-      {customerOptions.map(name => <option key={name} value={name}>{name}</option>)}
-    </select></label>
+  const filterControls = <div className="task-management-filters-panel">
+    <div className="task-management-filters">
+      <label className="task-management-filter-search">搜索
+        <span className="task-management-search">
+          <Search size={15} aria-hidden="true" />
+          <input type="search" value={query} placeholder="摊位号、社团名、商品名或评论" onChange={event => setQuery(event.target.value)} />
+          {query && <button type="button" className="task-management-search-clear" aria-label="清除搜索关键词" onClick={() => setQuery('')}>
+            <X size={13} aria-hidden="true" />
+          </button>}
+        </span>
+      </label>
+      <label>活动日<select value={day} onChange={event => setDay(event.target.value)}>
+        <option value="">全部日期</option>
+        {days.map(item => <option key={item} value={item}>{dayLabel(item, days)}</option>)}
+        {(catalog?.days.includes(null) || tasks.some(({ row }) => !row.eventDay)) && <option value={noDay}>未指定日期</option>}
+      </select></label>
+      <label>展厅<select value={hall} onChange={event => setHall(event.target.value)}>
+        <option value="">全部展厅</option>
+        {hallOptions.map(([value, label]) => <option key={value} value={value}>{label || '未指定展厅'}</option>)}
+      </select></label>
+      <label>购买状态<select value={status} onChange={event => setStatus(event.target.value as PurchaseFilter)}>
+        {purchaseFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      <label>指派成员<select value={member} onChange={event => setMember(event.target.value)}>
+        <option value="">全部成员</option>
+        <option value={noAssignee}>未指派</option>
+        {memberOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select></label>
+      <label>客户<select value={customer} onChange={event => setCustomer(event.target.value)}>
+        <option value="">全部客户</option>
+        {customer && !customerOptions.includes(customer) && <option value={customer}>{customer}</option>}
+        {customerOptions.map(name => <option key={name} value={name}>{name}</option>)}
+      </select></label>
+    </div>
   </div>;
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
@@ -594,33 +618,68 @@ function ManagementWorkspace({
       : <p className="task-management-empty">此摊位没有可编辑的任务。</p>;
   } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
-    detail = <><h2>批量改日</h2>
+    detail = <div className="task-management-batch-panel">
+      <header className="task-management-batch-header">
+        <div>
+          <h2>批量改日</h2>
+          <p className="task-management-muted ui-num">已选择 {selectedTasks.length} 项任务</p>
+        </div>
+        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭批量改日" onClick={() => setEditor('task')}>
+          <X size={15} aria-hidden="true" />
+        </Button>
+      </header>
       <FieldTaskLocationEditor {...scope} key={selectedTasks.map(({ row }) => row.taskId).join(',')}
         items={selectedTasks.map(({ state }) => state)} dates={days} lockedDates={lockedDates} saveDisabled={!writable}
         sourceDay={sourceDays.size === 1 ? [...sourceDays][0] : null}
         onSaved={changedBatch} onCancel={() => setEditor('task')} />
-    </>;
+    </div>;
   } else if (current) {
-    const { row, state } = current;
+    const { row } = current;
     const catalogImages = taskCatalogImages(row);
     const boothPhoto = taskBoothPhoto(row);
     detail = <>
       <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks} />
-      <button type="button" className="text-button task-management-reconciliation-link"
-        onClick={() => openReconciliation(row.taskId)}>在对照中查看<ChevronRight size={15} /></button>
-      <nav className="task-management-detail-tabs" aria-label="任务详情">
-        {([['edit', '编辑'], ['comments', '评论'], ['history', '变更记录']] as const).map(([value, label]) =>
-          <button type="button" key={value} aria-pressed={detailTab === value} onClick={() => setDetailTab(value)}>{label}</button>)}
-      </nav>
-      {detailTab === 'edit' && <>
-        <strong>{row.customerName}</strong>
+      <div className="task-management-detail-subbar">
+        <span className="task-management-customer-chip">
+          <UserRound size={12} aria-hidden="true" />
+          <span>{row.customerName || '未指定客户'}</span>
+        </span>
+        <Button variant="ghost" size="sm" scene="crisp" className="task-management-reconciliation-link"
+          onClick={() => openReconciliation(row.taskId)}>
+          <ReceiptText size={13} aria-hidden="true" />
+          <span>在对照中查看</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </Button>
+      </div>
+      <Tabs
+        scene="crisp"
+        value={detailTab}
+        onValueChange={next => setDetailTab(next as DetailTab)}
+        className="task-management-detail-tabs-root"
+      >
+        <TabsList variant="underline" aria-label="任务详情" className="w-full">
+          <TabsTrigger value="edit">编辑</TabsTrigger>
+          <TabsTrigger value="comments">评论</TabsTrigger>
+          <TabsTrigger value="history">变更记录</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {detailTab === 'edit' && <div className="task-management-detail-body">
         <ManagedTaskEditor key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
           lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
           onSaved={savedItem} onRefresh={refreshTaskEditor} />
-        {row.note && <p className="task-management-task-note">{row.note}</p>}
-        {row.boothCustomerNote && <p className="task-management-task-note">{row.boothCustomerNote}</p>}
-        {Boolean(row.orderNoteImages?.length || row.importedOrderNote?.images.length) && <FieldDemandGallery {...scope}
-          images={[...(row.orderNoteImages ?? []), ...(row.importedOrderNote?.images ?? [])]} label="订单备注图" />}
+        {row.note && <div className="task-management-booth-note">
+          <h3>订单备注</h3>
+          <p className="task-management-task-note">{row.note}</p>
+        </div>}
+        {row.boothCustomerNote && <div className="task-management-booth-note">
+          <h3>同摊客户备注</h3>
+          <p className="task-management-task-note">{row.boothCustomerNote}</p>
+        </div>}
+        {Boolean(row.orderNoteImages?.length || row.importedOrderNote?.images.length) && <section className="task-management-booth-note" aria-label="订单备注图">
+          <h3>订单备注图</h3>
+          <FieldDemandGallery {...scope}
+            images={[...(row.orderNoteImages ?? []), ...(row.importedOrderNote?.images ?? [])]} label="订单备注图" />
+        </section>}
         {row.boothTaskNote?.text && <section className="task-management-booth-note" aria-label="摊位备注">
           <h3>摊位备注</h3>
           <p className="task-management-task-note">{row.boothTaskNote.text}</p>
@@ -636,33 +695,63 @@ function ManagementWorkspace({
         <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}
           onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} />
-      </>}
+      </div>}
       {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages} />}
       {detailTab === 'history' && <FieldTaskActivityLog {...scope} taskId={row.taskId} />}
     </>;
   }
 
   return <section className="task-management" aria-label="任务管理工作区">
-    <div className="task-management-top">
-      {!embedded && onBack && <button type="button" className="text-button" onClick={onBack}><ArrowLeft size={17} />返回活动</button>}
-      <nav aria-label="任务管理导航">
-        <button type="button" aria-pressed={page === 'tasks'} onClick={() => setPage('tasks')}>任务管理</button>
-        {authorized && <button type="button" aria-pressed={page === 'reconciliation'} onClick={() => openReconciliation()}>对照</button>}
-        <button type="button" aria-pressed={page === 'log'} onClick={() => setPage('log')}>操作日志</button>
-      </nav>
-      <button type="button" className="secondary task-management-refresh" onClick={refreshAll}><RotateCw size={15} />刷新</button>
-    </div>
-    <header className="task-management-heading">
-      <div><p>{eventName}</p><h1>{page === 'tasks' ? '任务管理' : page === 'reconciliation' ? '对照' : '操作日志'}</h1></div>
-      {page === 'tasks' && authorized && <div className="task-management-heading-actions">
-        <button type="button" className="secondary" disabled={!tasks.length} onClick={startReview}><ClipboardCheck size={18} />
-          {review ? '重新开始核对' : '开始逐项核对'}</button>
-        <button type="button" className="primary" disabled={!canAdd || editor === 'add'} onClick={() => openEntry()}>
-          <Plus size={17} />添加任务</button>
-      </div>}
+    <header className="task-management-header">
+      <div className="task-management-header-lead">
+        {!embedded && onBack && <Button variant="ghost" size="sm" scene="crisp" className="task-management-back" onClick={onBack}>
+          <ArrowLeft size={15} aria-hidden="true" />返回活动
+        </Button>}
+        <p className="task-management-eyebrow">{eventName}</p>
+        <h1>{page === 'tasks' ? '任务管理' : page === 'reconciliation' ? '对照与结算' : '操作日志'}</h1>
+        <p className="task-management-subtitle">
+          {page === 'tasks'
+            ? '按活动日、展厅与摊位统一维护商品需求、指派分工与个人逐项核对。'
+            : page === 'reconciliation'
+              ? '原始需求、现场购买收据与正式结算版本三层分离，金额采用等宽数字对齐。'
+              : '查看本活动全部任务编辑、指派与现场购买变更轨迹。'}
+        </p>
+      </div>
+      <div className="task-management-header-controls">
+        <div className="task-management-nav-row">
+          <SegmentedControl<TaskManagementSubPage>
+            aria-label="任务管理导航"
+            value={page}
+            onValueChange={next => {
+              if (next === 'reconciliation') openReconciliation();
+              else setPage(next);
+            }}
+            size="sm"
+            scene="crisp"
+          >
+            <SegmentedControlItem value="tasks">任务管理</SegmentedControlItem>
+            {authorized && <SegmentedControlItem value="reconciliation">对照</SegmentedControlItem>}
+            <SegmentedControlItem value="log">操作日志</SegmentedControlItem>
+          </SegmentedControl>
+          <Button variant="secondary" size="sm" scene="crisp" className="task-management-refresh" onClick={refreshAll}>
+            <RotateCw size={14} aria-hidden="true" />刷新
+          </Button>
+        </div>
+        {page === 'tasks' && authorized && <div className="task-management-heading-actions">
+          <Button variant="secondary" size="sm" scene="crisp" disabled={!tasks.length} onClick={startReview}>
+            <ClipboardCheck size={15} aria-hidden="true" />
+            {review ? '重新开始核对' : '开始逐项核对'}
+          </Button>
+          <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => openEntry()}>
+            <Plus size={15} aria-hidden="true" />添加任务
+          </Button>
+        </div>}
+      </div>
     </header>
-    {error && <p className="task-management-inline-error" role="alert">{error} {!denied &&
-      <button type="button" className="text-button" onClick={refreshAll}>重试</button>}</p>}
+    {error && <div className="task-management-inline-error" role="alert">
+      <span>{error}</span>
+      {!denied && <Button variant="ghost" size="sm" scene="crisp" onClick={refreshAll}>重试</Button>}
+    </div>}
     {!authorized && loading && <p className="task-management-empty" role="status">正在读取任务…</p>}
     {authorized && reconciliationOpened && <div hidden={page !== 'reconciliation'} inert={page !== 'reconciliation'}>
       <Suspense fallback={<p className="task-management-empty" role="status">正在打开对照…</p>}>
@@ -678,38 +767,100 @@ function ManagementWorkspace({
       <FieldTaskActivityLog {...scope} onTask={id => openTask(id, true)} />
     </div>}
     {authorized && page === 'tasks' && <>
+      <dl className="task-management-kpi-grid" aria-label="任务范围概览">
+        <div className="task-management-kpi-card">
+          <dt><span>购买进度</span><span className="ui-num">{progressPercent}%</span></dt>
+          <dd className="ui-num"><strong>{summary.recorded}</strong><span>/ {summary.total} 项</span></dd>
+          <div className="task-management-kpi-bar" aria-hidden="true">
+            <span style={{ width: `${progressPercent}%` }} />
+          </div>
+          <small className="ui-num">已买到 {summary.purchased} · 少货 {summary.partial} · 待执行 {summary.pending}</small>
+        </div>
+        <div className="task-management-kpi-card">
+          <dt><span>涵盖摊位</span><span>{hasActiveFilters ? '当前筛选' : '全部范围'}</span></dt>
+          <dd className="ui-num"><strong>{summary.boothCount}</strong><span>摊</span></dd>
+          <small className="ui-num">{summary.hallCount} 展厅 · {summary.customerCount} 位客户</small>
+        </div>
+        <div className="task-management-kpi-card">
+          <dt><span>计划预算</span><span>参考单价</span></dt>
+          <dd className="ui-mono"><strong>{ledgerMoney(summary.plannedMinor)}</strong></dd>
+          <small className="ui-num">{summary.plannedUnknown > 0 ? `${summary.plannedUnknown} 项参考价待定` : '当前范围已填参考价'}</small>
+        </div>
+        <div className="task-management-kpi-card">
+          <dt><span>{review ? '个人核对' : '指派状态'}</span><span>{review ? '本机进度' : '分工概览'}</span></dt>
+          {review ? <>
+            <dd className="ui-num"><strong>{confirmed}</strong><span>/ {tasks.length} 项</span></dd>
+            <div className="task-management-kpi-bar" aria-hidden="true">
+              <span style={{ width: `${reviewPercent}%` }} />
+            </div>
+            <small>{confirmed === tasks.length && tasks.length ? '本活动已全部核对' : `剩余 ${Math.max(0, tasks.length - confirmed)} 项未确认`}</small>
+          </> : <>
+            <dd className="ui-num" data-warn={summary.unassigned > 0 || undefined}>
+              <strong>{summary.unassigned}</strong><span>项未指派</span>
+            </dd>
+            <small>{summary.unassigned > 0 ? '可在右侧详情为任务分配跑手' : '当前筛选任务均已分配'}</small>
+          </>}
+        </div>
+      </dl>
+
       {review && <div className="task-management-review">
-        <div><strong>个人核对 · {confirmed} / {tasks.length}</strong>
+        <div className="task-management-review-lead">
+          <strong className="ui-num">个人核对 · {confirmed} / {tasks.length}</strong>
           <small>{confirmed === tasks.length && tasks.length ? '已核对本活动全部任务' : '当前浏览器 · 仅在管理页显示'}</small>
         </div>
         <progress value={confirmed} max={tasks.length || 1} aria-label="本活动核对进度" />
-        <label>确认状态<select value={reviewFilter} onChange={event => setReviewFilter(event.target.value as ReviewFilter)}>
-          <option value="all">全部确认状态</option>
-          <option value="pending">未确认</option>
-          <option value="confirmed">已确认</option>
-        </select></label>
+        <div className="task-management-review-filter">
+          <span className="task-management-review-filter-label">确认状态</span>
+          <SegmentedControl<ReviewFilter>
+            aria-label="确认状态"
+            value={reviewFilter}
+            onValueChange={setReviewFilter}
+            size="sm"
+            scene="crisp"
+          >
+            <SegmentedControlItem value="all">全部</SegmentedControlItem>
+            <SegmentedControlItem value="pending">未确认</SegmentedControlItem>
+            <SegmentedControlItem value="confirmed">已确认</SegmentedControlItem>
+          </SegmentedControl>
+        </div>
       </div>}
       {persistenceError && <p className="task-management-inline-error" role="status">当前浏览器无法保存核对进度。此页仍可继续核对。</p>}
       {filterControls}
-      {calendarError && <p className="task-management-inline-error" role="status">活动日暂时无法完整读取。<button className="text-button" type="button" onClick={refreshAll}>重试</button></p>}
-      {catalogError && <p className="task-management-inline-error" role="status">{catalogError}
-        <button className="text-button" type="button" onClick={() => { void catalogReader.refresh(); }}>重试</button></p>}
-      {commentSearch.error && <p className="task-management-inline-error" role="status">评论搜索暂时不可用。
-        <button type="button" className="text-button" onClick={commentSearch.retry}>重试</button></p>}
+      {calendarError && <div className="task-management-inline-error" role="status">
+        <span>活动日暂时无法完整读取。</span>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={refreshAll}>重试</Button>
+      </div>}
+      {catalogError && <div className="task-management-inline-error" role="status">
+        <span>{catalogError}</span>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={() => { void catalogReader.refresh(); }}>重试</Button>
+      </div>}
+      {commentSearch.error && <div className="task-management-inline-error" role="status">
+        <span>评论搜索暂时不可用。</span>
+        <Button variant="ghost" size="sm" scene="crisp" onClick={commentSearch.retry}>重试</Button>
+      </div>}
       <div className="task-management-meta">
-        <div aria-live="polite"><strong>{displayed.length} 项任务</strong><span>本活动共 {tasks.length} 项</span>
-          {commentSearch.loading && <span>正在搜索评论…</span>}
+        <div className="task-management-meta-count" aria-live="polite">
+          <strong className="ui-num">{displayed.length} 项任务</strong>
+          <span className="ui-num">本活动共 {tasks.length} 项</span>
+          {commentSearch.loading && <span className="task-management-searching-pill">正在搜索评论…</span>}
+          {hasActiveFilters && <Button variant="ghost" size="sm" scene="crisp" onClick={clearFilters}>
+            <FilterX size={13} aria-hidden="true" />重置筛选
+          </Button>}
         </div>
-        <div>
-          {!!selectedTasks.length && <><span>已选 {selectedTasks.length} 项</span>
-            <button type="button" className="secondary" disabled={!writable || !canMoveSelection}
+        <div className="task-management-meta-actions">
+          {!!selectedTasks.length && <div className="task-management-selection-bar">
+            <span className="ui-num">已选 <strong>{selectedTasks.length}</strong> 项</span>
+            <Button variant="tonal" size="sm" scene="crisp" disabled={!writable || !canMoveSelection}
               title={anySelectedLocked ? '已选择受结算保护的任务，请到「对照」调整。'
                 : selectedTasks.length > 100 ? '每次最多调整 100 项任务。' : writable && !canMoveSelection ? '没有可移动到的活动日。' : undefined}
-              onClick={() => { setEditor('batch'); setNotice(''); }}><CalendarDays size={16} />批量改日</button>
-            <button type="button" className="text-button" onClick={() => { setSelected(new Set()); setEditor('task'); }}>清除选择</button></>}
+              onClick={() => { setEditor('batch'); setNotice(''); }}>
+              <CalendarDays size={14} aria-hidden="true" />批量改日
+            </Button>
+            <Button variant="ghost" size="sm" scene="crisp" onClick={() => { setSelected(new Set()); setEditor('task'); }}>清除选择</Button>
+          </div>}
         </div>
       </div>
-      {notice && <p className="task-management-success" role="status"><Check size={16} />{notice}</p>}
+      {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
         <div className="task-management-surface task-management-table-wrap">
           {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
@@ -733,11 +884,11 @@ function ManagementWorkspace({
               return <tr key={row.taskId} data-current={isCurrent || undefined}>
                 <td><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + row.itemName}
                   checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
-                <td><button type="button" className="task-management-booth" aria-current={isCurrent || undefined}
+                <td><button type="button" className="task-management-booth ui-mono" aria-current={isCurrent || undefined}
                   onClick={() => openTask(row.taskId)}>{row.boothCode || '未匹配'}</button>
                 </td>
                 <td><strong className="task-management-item">{row.itemName}</strong>
-                  <small>{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small></td>
+                  <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small></td>
                 <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
                 <td>{assignees.length ? <div className="task-management-assignees">
                   {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
@@ -749,12 +900,12 @@ function ManagementWorkspace({
                   <span>{isTaskManagementConfirmed(review, state) ? '已确认' : '未确认'}</span>
                 </label></td>}
                 <td><button type="button" className="task-management-row-edit" aria-label={'编辑 ' + row.itemName}
-                  onClick={() => openTask(row.taskId)}><ChevronRight size={17} /></button></td>
+                  onClick={() => openTask(row.taskId)}><ChevronRight size={16} aria-hidden="true" /></button></td>
               </tr>;
             }} />
           </table> : <div className="task-management-empty">
             <p>{tasks.length ? (commentSearch.loading ? '正在搜索…' : '没有匹配的任务。') : '本活动还没有任务。'}</p>
-            {tasks.length > 0 && !commentSearch.loading && <button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}
+            {tasks.length > 0 && !commentSearch.loading && <Button variant="tonal" size="sm" scene="crisp" onClick={clearFilters}>清除筛选</Button>}
           </div>}
         </div>
         <aside ref={detailRef} className="task-management-surface task-management-detail" aria-label="当前任务详情">{detail}</aside>

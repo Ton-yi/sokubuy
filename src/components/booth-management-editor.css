@@ -1,3 +1,6 @@
+/* ==========================================================================
+   BoothManagementEditor — Style A (Crisp Glass) OKLCH Tokens
+   ========================================================================== */
 .booth-edit,
 .booth-edit-info,
 .booth-edit-customer,
@@ -22,11 +25,19 @@
 
 .booth-edit-header {
   align-items: flex-start;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ui-border-hairline);
 }
 
 .booth-edit-header h2,
 .booth-edit-demand-header h3 {
   margin: 0;
+  color: var(--ui-ink);
+}
+
+.booth-edit-demand-header h3 {
+  font-size: 0.86rem;
+  font-weight: 700;
 }
 
 .booth-edit-location-title {
@@ -34,7 +45,8 @@
   flex-wrap: wrap;
   margin: 4px 0;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: 0.86rem;
+  color: var(--ui-ink);
 }
 
 .booth-edit-location-title .task-entry-joined-tag {
@@ -43,24 +55,33 @@
 
 .booth-edit-hint {
   margin: 0;
-  color: var(--field-muted);
-  font-size: 12px;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
   line-height: 1.5;
 }
 
 .booth-edit-info,
 .booth-edit-customer {
-  padding: 10px;
-  border: 1px solid var(--management-line);
-  border-radius: 9px;
+  padding: 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
 }
 
 .booth-edit-info {
-  background: var(--management-mint);
+  background-color: var(--ui-surface-low);
+}
+
+.booth-edit-info a {
+  color: var(--ui-accent);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .booth-edit-customer {
   margin: 0;
+  background-color: var(--ui-surface-lowest);
 }
 
 .booth-edit-customer-fields {
@@ -72,14 +93,15 @@
 
 .booth-edit-item {
   margin: 0;
-  padding: 9px 0 0;
+  padding: 10px 0 0;
   border: 0;
-  border-top: 1px solid var(--management-line);
+  border-top: 1px solid var(--ui-border-hairline);
 }
 
 .booth-edit-item-header {
-  align-items: start;
-  font-size: 13px;
+  align-items: center;
+  font-size: 0.82rem;
+  color: var(--ui-ink);
 }
 
 .booth-edit-item-header strong {
@@ -91,19 +113,48 @@
 }
 
 .booth-edit label {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
 }
 
 .booth-edit :is(input, select, textarea) {
   min-width: 0;
-  font-size: 13px;
+  font-size: 0.8rem;
+  font-weight: 400;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-edit :is(input, select) {
+  height: 36px;
+  padding: 0 10px;
+}
+
+.booth-edit textarea {
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+
+.booth-edit :is(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
 .booth-edit-item-extra summary {
-  color: var(--management-accent);
+  color: var(--ui-accent);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 0.74rem;
+  font-weight: 600;
 }
 
 .booth-edit-item-extra[open] > :not(summary) {
@@ -111,7 +162,23 @@
 }
 
 .booth-edit-pictures .field-task-location-file {
-  font-size: 12px;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  min-height: 32px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-btn-secondary-bg);
+  border: 1px solid var(--ui-btn-secondary-border);
+  color: var(--ui-ink);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.booth-edit-pictures .field-task-location-file:hover {
+  background-color: var(--ui-btn-secondary-hover-bg);
 }
 
 .booth-edit .task-management-inline-error p {
@@ -122,9 +189,9 @@
 .booth-edit-actions {
   position: sticky;
   bottom: 0;
-  z-index: 1;
+  z-index: 2;
   justify-content: flex-end;
-  padding: 9px 0 2px;
-  border-top: 1px solid var(--management-line);
-  background: var(--management-paper);
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-card-bg);
 }
