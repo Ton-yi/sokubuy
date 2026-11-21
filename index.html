@@ -10,6 +10,41 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="ソクバイ" />
     <title>即売会オーダーメイド（ソクバイ）</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;650;700&family=Noto+Sans+SC:wght@400;500;600;650;700&display=swap"
+    />
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const themes = ['pine', 'sky', 'terracotta', 'indigo'];
+        const modes = ['light', 'dark', 'system'];
+        let theme = 'pine';
+        let mode = 'system';
+        try {
+          const raw = window.localStorage.getItem('sokubuy.appearance.v1');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              if (themes.includes(parsed.theme)) theme = parsed.theme;
+              if (modes.includes(parsed.mode)) mode = parsed.mode;
+            }
+          }
+        } catch {}
+        const prefersDark =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const resolved = mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode;
+        const hash = (window.location.hash || '').trim();
+        const scene = /^#(?:field|fixture)(?:$|[/?#])/i.test(hash) ? 'expressive' : 'crisp';
+        root.dataset.uiTheme = theme;
+        root.dataset.uiMode = mode;
+        root.dataset.uiResolvedMode = resolved;
+        root.dataset.uiScene = scene;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

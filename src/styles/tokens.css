@@ -1,0 +1,398 @@
+/* ==========================================================================
+   ソクバイ（即売会オーダーメイド）Formal OKLCH Semantic Token System
+   Architecture:
+     Layer 1: Dynamic Theme Palette (pine | sky | terracotta | indigo)
+     Layer 2: Resolved Color Mode (light | dark) -> M3E Tonal Surface Hierarchy
+     Layer 3: Dual-Scene Preset
+       - crisp      (Style A · 清透精密 Crisp Glass — Desktop / Management Workspace)
+       - expressive (Style C · 表現柔塑 Expressive Soft — Mobile Field #field)
+
+   All custom properties use the `--ui-` namespace so they never collide with
+   legacy `src/styles.css` or existing `src/components/*.css` variables.
+   Numerical benchmarks match Draft PR #7 (`public/style-lab/tokens.css`).
+   ========================================================================== */
+
+:root {
+  /* Typography: Crisp CJK + Japanese mixed legibility + tabular numerals */
+  --ui-font-sans: 'Inter', 'Noto Sans JP', 'Noto Sans TC', 'Noto Sans SC', -apple-system,
+    BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', 'Microsoft JhengHei', sans-serif;
+  --ui-font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* Semantic Motion Curves & Durations */
+  --ui-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui-ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ui-dur-fast: 140ms;
+  --ui-dur-base: 210ms;
+  --ui-dur-slow: 300ms;
+
+  /* Layout Defaults (Prepared for Stage 2 Workspace Shell) */
+  --ui-sidebar-width: 260px;
+  --ui-sidebar-collapsed-width: 74px;
+  --ui-topbar-height: 60px;
+}
+
+/* --------------------------------------------------------------------------
+   1. Dynamic Theme Hue Profiles (4 Palettes; default: pine)
+   -------------------------------------------------------------------------- */
+:root,
+[data-ui-theme='pine'] {
+  /* 松绿 · 默认（呼应 icon.svg #1f463d & #d0ed92） */
+  --ui-hue-accent: 168;
+  --ui-hue-neutral: 150;
+  --ui-hue-spark: 124;
+
+  --ui-accent-l-light: 0.368;
+  --ui-accent-c-light: 0.064;
+  --ui-accent-hover-l-light: 0.312;
+  --ui-accent-soft-l-light: 0.938;
+  --ui-accent-soft-c-light: 0.028;
+
+  --ui-accent-l-dark: 0.785;
+  --ui-accent-c-dark: 0.088;
+  --ui-accent-hover-l-dark: 0.84;
+  --ui-accent-soft-l-dark: 0.265;
+  --ui-accent-soft-c-dark: 0.036;
+}
+
+[data-ui-theme='sky'] {
+  /* 晴空蓝 · 现代日系清爽交通标志蓝 */
+  --ui-hue-accent: 244;
+  --ui-hue-neutral: 236;
+  --ui-hue-spark: 204;
+
+  --ui-accent-l-light: 0.485;
+  --ui-accent-c-light: 0.145;
+  --ui-accent-hover-l-light: 0.425;
+  --ui-accent-soft-l-light: 0.942;
+  --ui-accent-soft-c-light: 0.032;
+
+  --ui-accent-l-dark: 0.755;
+  --ui-accent-c-dark: 0.125;
+  --ui-accent-hover-l-dark: 0.815;
+  --ui-accent-soft-l-dark: 0.265;
+  --ui-accent-soft-c-dark: 0.048;
+}
+
+[data-ui-theme='terracotta'] {
+  /* 暖陶 · 备前烧与和纸温润陶土橘 */
+  --ui-hue-accent: 38;
+  --ui-hue-neutral: 58;
+  --ui-hue-spark: 72;
+
+  --ui-accent-l-light: 0.505;
+  --ui-accent-c-light: 0.132;
+  --ui-accent-hover-l-light: 0.445;
+  --ui-accent-soft-l-light: 0.942;
+  --ui-accent-soft-c-light: 0.034;
+
+  --ui-accent-l-dark: 0.745;
+  --ui-accent-c-dark: 0.122;
+  --ui-accent-hover-l-dark: 0.805;
+  --ui-accent-soft-l-dark: 0.27;
+  --ui-accent-soft-c-dark: 0.046;
+}
+
+[data-ui-theme='indigo'] {
+  /* 靛蓝 · 蓝染沉稳职人靛 */
+  --ui-hue-accent: 268;
+  --ui-hue-neutral: 262;
+  --ui-hue-spark: 294;
+
+  --ui-accent-l-light: 0.445;
+  --ui-accent-c-light: 0.138;
+  --ui-accent-hover-l-light: 0.388;
+  --ui-accent-soft-l-light: 0.942;
+  --ui-accent-soft-c-light: 0.032;
+
+  --ui-accent-l-dark: 0.76;
+  --ui-accent-c-dark: 0.118;
+  --ui-accent-hover-l-dark: 0.82;
+  --ui-accent-soft-l-dark: 0.265;
+  --ui-accent-soft-c-dark: 0.048;
+}
+
+/* --------------------------------------------------------------------------
+   2. Resolved Color Mode: Light (Warm Porcelain & Washi Neutral Hierarchy)
+   -------------------------------------------------------------------------- */
+:root,
+[data-ui-resolved-mode='light'] {
+  /* M3E Tonal Surface Ladder */
+  --ui-canvas: oklch(0.966 0.007 var(--ui-hue-neutral));
+  --ui-surface-lowest: oklch(0.998 0.002 var(--ui-hue-neutral));
+  --ui-surface-low: oklch(0.982 0.006 var(--ui-hue-neutral));
+  --ui-surface-base: oklch(0.956 0.010 var(--ui-hue-neutral));
+  --ui-surface-high: oklch(0.932 0.013 var(--ui-hue-neutral));
+  --ui-surface-highest: oklch(0.904 0.016 var(--ui-hue-neutral));
+  --ui-surface-glass: oklch(0.995 0.004 var(--ui-hue-neutral) / 0.80);
+  --ui-surface-glass-strong: oklch(0.996 0.004 var(--ui-hue-neutral) / 0.92);
+  --ui-scrim: oklch(0.18 0.015 var(--ui-hue-neutral) / 0.34);
+
+  /* Ink Hierarchy */
+  --ui-ink: oklch(0.22 0.018 var(--ui-hue-neutral));
+  --ui-ink-secondary: oklch(0.38 0.016 var(--ui-hue-neutral));
+  --ui-ink-muted: oklch(0.51 0.014 var(--ui-hue-neutral));
+  --ui-ink-subtle: oklch(0.62 0.012 var(--ui-hue-neutral));
+
+  /* Hairlines & Structural Dividers */
+  --ui-border-hairline: oklch(0.885 0.012 var(--ui-hue-neutral) / 0.72);
+  --ui-border-subtle: oklch(0.855 0.014 var(--ui-hue-neutral));
+  --ui-border-strong: oklch(0.76 0.018 var(--ui-hue-neutral));
+
+  /* Dynamic Accent Tokens */
+  --ui-accent: oklch(var(--ui-accent-l-light) var(--ui-accent-c-light) var(--ui-hue-accent));
+  --ui-accent-hover: oklch(var(--ui-accent-hover-l-light) var(--ui-accent-c-light) var(--ui-hue-accent));
+  --ui-accent-fg: oklch(0.99 0.004 var(--ui-hue-accent));
+  --ui-accent-soft: oklch(var(--ui-accent-soft-l-light) var(--ui-accent-soft-c-light) var(--ui-hue-accent));
+  --ui-accent-soft-hover: oklch(
+    calc(var(--ui-accent-soft-l-light) - 0.032)
+    calc(var(--ui-accent-soft-c-light) + 0.01)
+    var(--ui-hue-accent)
+  );
+  --ui-accent-soft-fg: oklch(0.30 calc(var(--ui-accent-c-light) * 0.95) var(--ui-hue-accent));
+  --ui-accent-soft-border: oklch(0.83 calc(var(--ui-accent-soft-c-light) * 1.45) var(--ui-hue-accent));
+  --ui-accent-ring: oklch(var(--ui-accent-l-light) var(--ui-accent-c-light) var(--ui-hue-accent) / 0.28);
+
+  /* Expressive Secondary Spark */
+  --ui-spark-bg: oklch(0.91 0.105 var(--ui-hue-spark));
+  --ui-spark-fg: oklch(0.28 0.055 var(--ui-hue-accent));
+
+  /* Semantic Statuses (Harmonized OKLCH, AA+ Contrast) */
+  --ui-ok-bg: oklch(0.942 0.044 152);
+  --ui-ok-fg: oklch(0.36 0.092 152);
+  --ui-ok-border: oklch(0.84 0.068 152);
+
+  --ui-warn-bg: oklch(0.952 0.054 82);
+  --ui-warn-fg: oklch(0.42 0.11 66);
+  --ui-warn-border: oklch(0.85 0.088 78);
+
+  --ui-danger-bg: oklch(0.948 0.042 24);
+  --ui-danger-fg: oklch(0.45 0.145 24);
+  --ui-danger-border: oklch(0.85 0.075 24);
+
+  --ui-info-bg: oklch(0.945 0.036 244);
+  --ui-info-fg: oklch(0.41 0.12 244);
+  --ui-info-border: oklch(0.85 0.062 244);
+
+  /* Palette Swatch Dots (for AppearanceSwitcher) */
+  --ui-swatch-pine: oklch(0.38 0.068 168);
+  --ui-swatch-sky: oklch(0.51 0.145 244);
+  --ui-swatch-terracotta: oklch(0.53 0.135 38);
+  --ui-swatch-indigo: oklch(0.47 0.138 268);
+
+  /* Elevation Shadows */
+  --ui-shadow-color: oklch(0.24 0.02 var(--ui-hue-neutral) / 0.07);
+  --ui-shadow-color-deep: oklch(0.20 0.025 var(--ui-hue-neutral) / 0.13);
+  --ui-specular-top: inset 0 1px 0 oklch(1 0 0 / 0.85);
+}
+
+/* --------------------------------------------------------------------------
+   3. Resolved Color Mode: Dark (Deep Tinted Ink-Charcoal Surface Hierarchy)
+   -------------------------------------------------------------------------- */
+[data-ui-resolved-mode='dark'] {
+  /* M3E Dark Tonal Surface Ladder */
+  --ui-canvas: oklch(0.148 0.011 var(--ui-hue-neutral));
+  --ui-surface-lowest: oklch(0.178 0.013 var(--ui-hue-neutral));
+  --ui-surface-low: oklch(0.205 0.015 var(--ui-hue-neutral));
+  --ui-surface-base: oklch(0.236 0.017 var(--ui-hue-neutral));
+  --ui-surface-high: oklch(0.272 0.019 var(--ui-hue-neutral));
+  --ui-surface-highest: oklch(0.315 0.021 var(--ui-hue-neutral));
+  --ui-surface-glass: oklch(0.195 0.014 var(--ui-hue-neutral) / 0.78);
+  --ui-surface-glass-strong: oklch(0.185 0.014 var(--ui-hue-neutral) / 0.92);
+  --ui-scrim: oklch(0.06 0.01 var(--ui-hue-neutral) / 0.62);
+
+  /* Ink Hierarchy */
+  --ui-ink: oklch(0.945 0.008 var(--ui-hue-neutral));
+  --ui-ink-secondary: oklch(0.805 0.011 var(--ui-hue-neutral));
+  --ui-ink-muted: oklch(0.67 0.013 var(--ui-hue-neutral));
+  --ui-ink-subtle: oklch(0.54 0.012 var(--ui-hue-neutral));
+
+  /* Hairlines & Structural Dividers */
+  --ui-border-hairline: oklch(0.34 0.018 var(--ui-hue-neutral) / 0.55);
+  --ui-border-subtle: oklch(0.36 0.018 var(--ui-hue-neutral) / 0.80);
+  --ui-border-strong: oklch(0.46 0.022 var(--ui-hue-neutral));
+
+  /* Dynamic Accent Tokens */
+  --ui-accent: oklch(var(--ui-accent-l-dark) var(--ui-accent-c-dark) var(--ui-hue-accent));
+  --ui-accent-hover: oklch(var(--ui-accent-hover-l-dark) var(--ui-accent-c-dark) var(--ui-hue-accent));
+  --ui-accent-fg: oklch(0.16 0.024 var(--ui-hue-accent));
+  --ui-accent-soft: oklch(var(--ui-accent-soft-l-dark) var(--ui-accent-soft-c-dark) var(--ui-hue-accent));
+  --ui-accent-soft-hover: oklch(
+    calc(var(--ui-accent-soft-l-dark) + 0.045)
+    calc(var(--ui-accent-soft-c-dark) + 0.01)
+    var(--ui-hue-accent)
+  );
+  --ui-accent-soft-fg: oklch(0.86 calc(var(--ui-accent-c-dark) * 0.95) var(--ui-hue-accent));
+  --ui-accent-soft-border: oklch(0.44 calc(var(--ui-accent-soft-c-dark) * 1.45) var(--ui-hue-accent));
+  --ui-accent-ring: oklch(var(--ui-accent-l-dark) var(--ui-accent-c-dark) var(--ui-hue-accent) / 0.34);
+
+  /* Expressive Secondary Spark */
+  --ui-spark-bg: oklch(0.33 0.065 var(--ui-hue-spark));
+  --ui-spark-fg: oklch(0.90 0.11 var(--ui-hue-spark));
+
+  /* Semantic Statuses (Dark Mode Luminance-Balanced) */
+  --ui-ok-bg: oklch(0.255 0.052 154);
+  --ui-ok-fg: oklch(0.82 0.115 154);
+  --ui-ok-border: oklch(0.40 0.075 154);
+
+  --ui-warn-bg: oklch(0.275 0.054 74);
+  --ui-warn-fg: oklch(0.85 0.125 82);
+  --ui-warn-border: oklch(0.44 0.08 76);
+
+  --ui-danger-bg: oklch(0.265 0.062 24);
+  --ui-danger-fg: oklch(0.82 0.13 24);
+  --ui-danger-border: oklch(0.43 0.09 24);
+
+  --ui-info-bg: oklch(0.26 0.052 244);
+  --ui-info-fg: oklch(0.83 0.11 242);
+  --ui-info-border: oklch(0.42 0.075 244);
+
+  /* Palette Swatch Dots (Dark-Balanced) */
+  --ui-swatch-pine: oklch(0.76 0.09 164);
+  --ui-swatch-sky: oklch(0.75 0.125 242);
+  --ui-swatch-terracotta: oklch(0.74 0.125 40);
+  --ui-swatch-indigo: oklch(0.76 0.12 268);
+
+  /* Elevation Shadows */
+  --ui-shadow-color: oklch(0.05 0.01 var(--ui-hue-neutral) / 0.36);
+  --ui-shadow-color-deep: oklch(0.03 0.01 var(--ui-hue-neutral) / 0.54);
+  --ui-specular-top: inset 0 1px 0 oklch(1 0 0 / 0.07);
+}
+
+/* Scope native color-scheme strictly to new UI roots so unmigrated light-mode
+   legacy pages do not receive mismatched dark scrollbars or native selects. */
+[data-ui-resolved-mode='light'] [data-ui-root],
+[data-ui-root][data-ui-resolved-mode='light'] {
+  color-scheme: light;
+}
+
+[data-ui-resolved-mode='dark'] [data-ui-root],
+[data-ui-root][data-ui-resolved-mode='dark'] {
+  color-scheme: dark;
+}
+
+/* --------------------------------------------------------------------------
+   4. Dual-Scene Presets (crisp [Style A] / expressive [Style C])
+      Can live on `:root` (route-synced) or be overridden on any nested container.
+   -------------------------------------------------------------------------- */
+
+/* Scene A: 清透精密 Crisp Glass (Desktop / Management Workspace Default)
+   Crisp 1px hairlines, translucent blurred chrome, tight refined radii, layered shadows */
+:root,
+[data-ui-scene='crisp'] {
+  --ui-r-xs: 6px;
+  --ui-r-sm: 8px;
+  --ui-r-md: 11px;
+  --ui-r-lg: 14px;
+  --ui-r-xl: 18px;
+  --ui-r-pill: 10px;
+  --ui-r-cta: 11px;
+  --ui-r-sheet: 20px;
+
+  --ui-card-bg: var(--ui-surface-lowest);
+  --ui-card-border-width: 1px;
+  --ui-card-border-color: var(--ui-border-subtle);
+  --ui-card-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color),
+    0 6px 18px -6px var(--ui-shadow-color);
+  --ui-card-shadow-hover: var(--ui-specular-top), 0 4px 12px var(--ui-shadow-color),
+    0 14px 28px -10px var(--ui-shadow-color-deep);
+
+  --ui-rail-bg: var(--ui-surface-glass);
+  --ui-rail-blur: blur(16px);
+  --ui-rail-border: 1px solid var(--ui-border-subtle);
+
+  --ui-topbar-bg: var(--ui-surface-glass);
+  --ui-topbar-blur: blur(16px);
+
+  --ui-nav-active-bg: var(--ui-surface-lowest);
+  --ui-nav-active-fg: var(--ui-accent);
+  --ui-nav-active-border: 1px solid var(--ui-accent-soft-border);
+  --ui-nav-active-shadow: 0 1px 3px var(--ui-shadow-color);
+
+  --ui-seg-bg: var(--ui-surface-base);
+  --ui-seg-border: 1px solid var(--ui-border-hairline);
+  --ui-seg-item-radius: calc(var(--ui-r-pill) - 3px);
+  --ui-seg-active-bg: var(--ui-surface-lowest);
+  --ui-seg-active-fg: var(--ui-ink);
+  --ui-seg-active-shadow: 0 1px 3px var(--ui-shadow-color), 0 0 0 1px var(--ui-border-hairline);
+
+  --ui-kpi-bg: var(--ui-surface-lowest);
+  --ui-kpi-border: 1px solid var(--ui-border-subtle);
+
+  --ui-btn-secondary-bg: var(--ui-surface-lowest);
+  --ui-btn-secondary-hover-bg: var(--ui-surface-low);
+  --ui-btn-secondary-border: var(--ui-border-subtle);
+  --ui-btn-secondary-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color);
+  --ui-btn-tonal-border: var(--ui-accent-soft-border);
+
+  --ui-popup-border-width: 1px;
+  --ui-popup-border-color: var(--ui-border-subtle);
+  --ui-popup-shadow: var(--ui-specular-top), 0 8px 28px -6px var(--ui-shadow-color-deep),
+    0 2px 6px var(--ui-shadow-color);
+
+  --ui-badge-border-width: 1px;
+  --ui-press-scale: 0.982;
+  --ui-density-pad-y: 11px;
+  --ui-density-pad-x: 14px;
+  --ui-drawer-bg: var(--ui-surface-glass-strong);
+  --ui-drawer-blur: blur(22px);
+  --ui-cta-shadow: 0 2px 6px var(--ui-shadow-color), 0 8px 20px -6px var(--ui-accent-ring);
+}
+
+/* Scene C: 表现柔塑 Expressive Soft (Mobile Field #field Default)
+   Generous organic radii, borderless tonal color-containers, expressive pill CTA & chunky tactile controls */
+[data-ui-scene='expressive'] {
+  --ui-r-xs: 10px;
+  --ui-r-sm: 14px;
+  --ui-r-md: 18px;
+  --ui-r-lg: 24px;
+  --ui-r-xl: 28px;
+  --ui-r-pill: 999px;
+  --ui-r-cta: 999px;
+  --ui-r-sheet: 30px;
+
+  --ui-card-bg: var(--ui-surface-low);
+  --ui-card-border-width: 0px;
+  --ui-card-border-color: transparent;
+  --ui-card-shadow: none;
+  --ui-card-shadow-hover: 0 8px 24px -10px var(--ui-shadow-color-deep);
+
+  --ui-rail-bg: var(--ui-surface-base);
+  --ui-rail-blur: none;
+  --ui-rail-border: 0 solid transparent;
+
+  --ui-topbar-bg: var(--ui-canvas);
+  --ui-topbar-blur: none;
+
+  --ui-nav-active-bg: var(--ui-accent);
+  --ui-nav-active-fg: var(--ui-accent-fg);
+  --ui-nav-active-border: 1px solid transparent;
+  --ui-nav-active-shadow: 0 4px 12px -4px var(--ui-accent-ring);
+
+  --ui-seg-bg: var(--ui-surface-high);
+  --ui-seg-border: 0 solid transparent;
+  --ui-seg-item-radius: 999px;
+  --ui-seg-active-bg: var(--ui-accent-soft);
+  --ui-seg-active-fg: var(--ui-accent-soft-fg);
+  --ui-seg-active-shadow: none;
+
+  --ui-kpi-bg: var(--ui-surface-base);
+  --ui-kpi-border: 0 solid transparent;
+
+  --ui-btn-secondary-bg: var(--ui-surface-base);
+  --ui-btn-secondary-hover-bg: var(--ui-surface-high);
+  --ui-btn-secondary-border: transparent;
+  --ui-btn-secondary-shadow: none;
+  --ui-btn-tonal-border: transparent;
+
+  --ui-popup-border-width: 0px;
+  --ui-popup-border-color: transparent;
+  --ui-popup-shadow: 0 12px 32px -8px var(--ui-shadow-color-deep);
+
+  --ui-badge-border-width: 0px;
+  --ui-press-scale: 0.972;
+  --ui-density-pad-y: 15px;
+  --ui-density-pad-x: 18px;
+  --ui-drawer-bg: var(--ui-surface-low);
+  --ui-drawer-blur: none;
+  --ui-cta-shadow: 0 8px 22px -6px var(--ui-accent-ring);
+}

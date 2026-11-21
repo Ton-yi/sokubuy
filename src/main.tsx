@@ -5,7 +5,10 @@ import { getSupabaseClient } from './lib/supabase.ts';
 import { discardOtherFieldMediaActors } from './lib/field-media-cache.ts';
 import { syncFieldImageByteActor } from './lib/field-image-bytes.ts';
 import { syncFieldPushActor } from './lib/field-notifications.ts';
-import './styles.css';
+import { initAppearance } from './lib/appearance.ts';
+import './styles/ui-foundation.css';
+
+initAppearance();
 
 const gestureListener: AddEventListenerOptions = { capture: true, passive: false };
 const preventPageZoom = (event: Event) => event.preventDefault();
