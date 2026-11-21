@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowRight, LogIn, RefreshCw } from 'lucide-react';
 import { readGoogleProviderStatus } from '../lib/supabase.ts';
+import { AppearanceSwitcher } from '../ui/index.ts';
 import InstallApp from './InstallApp.tsx';
 import './login-page.css';
 
@@ -122,6 +123,9 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
   }
 
   return <main className="login-screen">
+    <div className="login-appearance-corner" data-ui-root="" data-ui-scene="crisp">
+      <AppearanceSwitcher variant="popover" scene="crisp" side="bottom" align="end" />
+    </div>
     <div className="login-layout">
       <header className="login-intro">
         <div className="login-brand"><img src="/icon.svg" alt="" width="52" height="52" /><div><strong>即売会オーダーメイド</strong><span>ソクバイ · 跑摊协作</span></div></div>

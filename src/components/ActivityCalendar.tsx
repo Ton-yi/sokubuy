@@ -21,9 +21,22 @@ export type ActivityDayContext = {
 type ScheduleDraft = { dates: string[]; hourEdits: Map<string, DayHours> };
 const hoursKey = (date: string, index: number) => date || `:${index}`;
 
-export default function ActivityCalendar({ client, teamId, eventId, userId, name, canEdit, allowedDays, disabled, compactDayNavigation, onBusyChange, onCalendarChange, children }: {
+export type ActivityCalendarSummary = {
+  numberedDays: readonly { date: string; number: number }[];
+  activeDay: string | null;
+  activeNumber: number;
+  undated: boolean;
+  disabled: boolean;
+};
+
+export default function ActivityCalendar({ client, teamId, eventId, userId, name, canEdit, allowedDays, disabled, compactDayNavigation,
+  selectedDay, onDaySelect, onCalendarSync, showHeader = true, onBusyChange, onCalendarChange, children }: {
   client: SupabaseClient; teamId: string; eventId: string; userId: string; name: string; canEdit: boolean;
-  allowedDays?: readonly string[]; compactDayNavigation?: boolean; onCalendarChange?: () => void;
+  allowedDays?: readonly string[]; compactDayNavigation?: boolean;
+  selectedDay?: string; onDaySelect?: (date: string) => void;
+  onCalendarSync?: (summary: ActivityCalendarSummary | null) => void;
+  showHeader?: boolean;
+  onCalendarChange?: () => void;
   disabled: boolean; onBusyChange: (busy: boolean) => void; children: (day: ActivityDayContext) => ReactNode;
 }) {
   const [calendar, setCalendar] = useState<EventDays>();
@@ -34,6 +47,8 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const request = useRef<AbortController>(undefined);
+  const syncCallback = useRef(onCalendarSync);
+  syncCallback.current = onCalendarSync;
   const localScope = `${userId}:${teamId}:${eventId}`;
   const now = Date.now();
   const today = fieldTokyoDateTime(now).day;
@@ -45,7 +60,9 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     const times = eventDayTimes(schedule);
     return times?.startsAt && times.endsAt && now >= Date.parse(times.startsAt) && now <= Date.parse(times.endsAt);
   });
-  const day = selected && visibleDays.includes(selected) ? selected : activeHours?.date ?? visibleDays.find(date => date >= today) ?? visibleDays.at(-1) ?? null;
+  const preferredSelected = selectedDay && visibleDays.includes(selectedDay) ? selectedDay
+    : selected && visibleDays.includes(selected) ? selected : undefined;
+  const day = preferredSelected ?? activeHours?.date ?? visibleDays.find(date => date >= today) ?? visibleDays.at(-1) ?? null;
   const dayNumber = numberedDays.find(option => option.date === day)?.number ?? 1;
   const schedule = calendar?.schedules?.find(value => value.date === day);
   const timeLabel = displayDayHours(schedule);
@@ -56,6 +73,24 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
     savedHours.set(value.date, { openTime: value.openTime ?? '', closeTime: value.closeTime ?? '' });
   }
   const draftHours = scheduleDraft?.dates.map((date, index) => scheduleDraft.hourEdits.get(hoursKey(date, index)) ?? savedHours.get(date));
+
+  const numberedDaysKey = numberedDays.map(item => `${item.number}:${item.date}`).join(',');
+  const undated = Boolean(calendar && !calendar.days.length && !allowedDays);
+  useEffect(() => {
+    if (!calendar) {
+      syncCallback.current?.(null);
+      return;
+    }
+    syncCallback.current?.({
+      numberedDays,
+      activeDay: day,
+      activeNumber: dayNumber,
+      undated,
+      disabled: dayChangeDisabled,
+    });
+  }, [calendar, numberedDaysKey, day, dayNumber, undated, dayChangeDisabled]);
+
+  useEffect(() => () => { syncCallback.current?.(null); }, []);
 
   useEffect(() => {
     const pending = new AbortController();
@@ -76,6 +111,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   function onDayChange(date: string) {
     if (dayChangeDisabled || request.current || !visibleDays.includes(date)) return;
     setSelected(date);
+    onDaySelect?.(date);
     if (date !== day) setChatDay(undefined);
   }
 
@@ -165,7 +201,7 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
   </div>;
 
   return <section className="environment-activity-day" aria-label={`${name}举办日`}>
-    <header className="panel environment-activity-calendar">
+    {showHeader ? <header className="panel environment-activity-calendar">
       <div className="environment-section-title"><h2><CalendarDays size={20} aria-hidden="true" />举办日</h2>
         {calendar && editable && !scheduleDraft && !hours && <button type="button" className="text-button" disabled={disabled} onClick={() => {
           setScheduleDraft({ dates: calendar.days.length ? [...calendar.days] : [''], hourEdits: new Map() }); setError('');
@@ -207,7 +243,16 @@ export default function ActivityCalendar({ client, teamId, eventId, userId, name
       {error && <button type="button" className="text-button" disabled={disabled} onClick={() => {
         setScheduleDraft(undefined); setHours(undefined); setReload(value => value + 1);
       }}><RefreshCw size={14} />重新读取举办日</button>}
-    </header>
+    </header> : <>
+      {!calendar && !error && <p className="environment-loading" role="status">正在读取活动举办日…</p>}
+      {calendar && !visibleDays.length && allowedDays && <p className="environment-loading" role="status">当前账号没有可打开的举办日。</p>}
+      {error && <div className="panel">
+        <p className="environment-error" role="alert">{error}</p>
+        <button type="button" className="text-button" disabled={disabled} onClick={() => {
+          setScheduleDraft(undefined); setHours(undefined); setReload(value => value + 1);
+        }}><RefreshCw size={14} />重新读取举办日</button>
+      </div>}
+    </>}
     {calendar && (day || allowedDays === undefined) && children({ date: day, number: dayNumber, count: Math.max(1, calendar.days.length),
       revision: calendar.revision, days: visibleDays, calendarDays: calendar.days, numberedDays, onDayChange, dayChangeDisabled })}
   </section>;

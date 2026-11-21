@@ -1,0 +1,1692 @@
+/* ==========================================================================
+   ソクバイ Stage 2 — Desktop / Responsive Workspace Shell (Style A: Crisp Glass)
+   Uses formal OKLCH `--ui-*` semantic tokens from `src/styles/tokens.css`.
+   Never touches `#field` (`data-ui-scene="expressive"`) or `.map-ws` (z-index 60).
+   ========================================================================== */
+
+/* Synchronize outer HTML/body canvas strictly on crisp workspace routes */
+html[data-ui-scene='crisp'],
+html[data-ui-scene='crisp'] body {
+  background-color: var(--ui-canvas);
+  color: var(--ui-ink);
+}
+
+/* Scope native scrollbars & form controls inside the workspace shell */
+[data-ui-resolved-mode='light'] .ws-shell,
+[data-ui-resolved-mode='light'] .login-screen {
+  color-scheme: light;
+}
+
+[data-ui-resolved-mode='dark'] .ws-shell,
+[data-ui-resolved-mode='dark'] .login-screen {
+  color-scheme: dark;
+}
+
+/* --------------------------------------------------------------------------
+   1. Two-Column Responsive Workspace Grid
+   -------------------------------------------------------------------------- */
+.ws-shell {
+  --green: var(--ui-accent);
+  --green-dark: var(--ui-accent-hover);
+  --muted: var(--ui-ink-muted);
+  --line: var(--ui-border-subtle);
+  --paper: var(--ui-surface-lowest);
+  --lime: var(--ui-accent-soft);
+  --environment-muted: var(--ui-ink-muted);
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--ui-sidebar-width) minmax(0, 1fr);
+  min-height: 100dvh;
+  background-color: var(--ui-canvas);
+  color: var(--ui-ink);
+  transition: grid-template-columns var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.ws-shell[data-sidebar-collapsed='true'] {
+  grid-template-columns: var(--ui-sidebar-collapsed-width) minmax(0, 1fr);
+}
+
+/* --------------------------------------------------------------------------
+   2. Left Context Sidebar (Crisp Glass Rail)
+   -------------------------------------------------------------------------- */
+.ws-sidebar-backdrop {
+  display: none;
+}
+
+.ws-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 12px;
+  background-color: var(--ui-rail-bg);
+  backdrop-filter: var(--ui-rail-blur);
+  -webkit-backdrop-filter: var(--ui-rail-blur);
+  border-right: var(--ui-rail-border);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  transition: padding var(--ui-dur-base) var(--ui-ease-spring),
+    background-color var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-sidebar {
+  padding: 14px 10px;
+  align-items: center;
+}
+
+.ws-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ws-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink);
+  text-decoration: none;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-brand-link:hover {
+  opacity: 0.88;
+}
+
+.ws-brand-link img {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.ws-brand-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.18;
+}
+
+.ws-brand-name strong {
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-brand-name small {
+  font-size: 0.66rem;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-mobile-close-btn {
+  display: none;
+}
+
+/* Active Context Entity Trigger */
+.ws-context-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-hairline);
+  box-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-context-trigger:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-low);
+}
+
+.ws-context-trigger:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.ws-context-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-context-eyebrow {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-context-name {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Prominent Primary CTA: 进入现场 */
+.ws-enter-field {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-cta);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.22), var(--ui-cta-shadow);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-enter-field:hover:not(:disabled) {
+  background-color: var(--ui-accent-hover);
+  transform: translateY(-1px);
+}
+
+.ws-enter-field:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.ws-enter-field__lead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ws-enter-field__icon {
+  width: 30px;
+  height: 30px;
+  border-radius: calc(var(--ui-r-cta) - 4px);
+  background-color: oklch(1 0 0 / 0.16);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+[data-ui-resolved-mode='dark'] .ws-enter-field__icon {
+  background-color: oklch(0 0 0 / 0.18);
+}
+
+.ws-enter-field__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.24;
+}
+
+.ws-enter-field__text strong {
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ws-enter-field__text small {
+  font-size: 0.68rem;
+  opacity: 0.88;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--ui-spark-bg);
+  box-shadow: 0 0 0 3px oklch(1 0 0 / 0.2);
+  flex-shrink: 0;
+}
+
+/* Navigation Sections */
+.ws-nav-section-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ui-ink-subtle);
+  padding: 4px 10px 0;
+  width: 100%;
+}
+
+.ws-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+}
+
+.ws-nav-item {
+  width: 100%;
+  height: 39px;
+  padding: 0 11px;
+  border-radius: var(--ui-r-md);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.83rem;
+  font-weight: 500;
+  color: var(--ui-ink-secondary);
+  border: 1px solid transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-nav-item:hover:not(:disabled) {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+
+.ws-nav-item:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.ws-nav-item[aria-current='page'] {
+  background-color: var(--ui-nav-active-bg);
+  color: var(--ui-nav-active-fg);
+  border: var(--ui-nav-active-border);
+  box-shadow: var(--ui-nav-active-shadow);
+  font-weight: 600;
+}
+
+.ws-nav-item__label {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-nav-item__badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  flex-shrink: 0;
+}
+
+.ws-nav-item[aria-current='page'] .ws-nav-item__badge {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-nav-item__badge[data-tone='warn'] {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.ws-nav-item__badge[data-tone='accent'] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* Sidebar Footer */
+.ws-sidebar-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.ws-user-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 4px;
+  border-radius: var(--ui-r-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-user-chip:hover:not(:disabled) {
+  background-color: var(--ui-surface-base);
+}
+
+.ws-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  border: 1px solid var(--ui-accent-soft-border);
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ws-user-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.ws-user-meta strong {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-user-meta small {
+  font-size: 0.66rem;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-sidebar-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ws-version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Collapsed Desktop Rail */
+.ws-shell[data-sidebar-collapsed='true'] .ws-brand-name,
+.ws-shell[data-sidebar-collapsed='true'] .ws-scope-wrap,
+.ws-shell[data-sidebar-collapsed='true'] .ws-context-wrap,
+.ws-shell[data-sidebar-collapsed='true'] .ws-enter-field__text,
+.ws-shell[data-sidebar-collapsed='true'] .ws-enter-field .ws-live-dot,
+.ws-shell[data-sidebar-collapsed='true'] .ws-nav-section-label,
+.ws-shell[data-sidebar-collapsed='true'] .ws-nav-item__label,
+.ws-shell[data-sidebar-collapsed='true'] .ws-nav-item__badge,
+.ws-shell[data-sidebar-collapsed='true'] .ws-user-meta,
+.ws-shell[data-sidebar-collapsed='true'] .ws-version-pill {
+  display: none;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-brand-row {
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-enter-field {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-enter-field__lead {
+  justify-content: center;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-enter-field__icon {
+  background-color: transparent;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-nav-item {
+  width: 44px;
+  height: 42px;
+  padding: 0;
+  justify-content: center;
+  margin: 0 auto;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-sidebar-foot {
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ws-shell[data-sidebar-collapsed='true'] .ws-user-chip {
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   3. Right Main Column & Sticky Topbar
+   -------------------------------------------------------------------------- */
+.ws-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100dvh;
+  background-color: var(--ui-canvas);
+}
+
+.ws-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  min-height: var(--ui-topbar-height);
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  background-color: var(--ui-topbar-bg);
+  backdrop-filter: var(--ui-topbar-blur);
+  -webkit-backdrop-filter: var(--ui-topbar-blur);
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.ws-topbar__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ws-menu-btn {
+  display: none;
+}
+
+.ws-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  color: var(--ui-ink-muted);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ws-breadcrumb-sep {
+  color: var(--ui-ink-subtle);
+  flex-shrink: 0;
+}
+
+.ws-breadcrumb-item {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-breadcrumb-btn {
+  color: var(--ui-ink-muted);
+  font-size: inherit;
+  cursor: pointer;
+  border-radius: var(--ui-r-xs);
+  padding: 2px 4px;
+  margin: -2px -4px;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-breadcrumb-btn:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-base);
+}
+
+.ws-breadcrumb-current {
+  color: var(--ui-ink);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Global Multi-Day Linked Switcher */
+.ws-day-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-seg-bg);
+  border: var(--ui-seg-border);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ws-day-switcher::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-day-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--ui-seg-item-radius);
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.ws-day-btn:hover:not(:disabled) {
+  color: var(--ui-ink);
+}
+
+.ws-day-btn[aria-pressed='true'] {
+  background-color: var(--ui-seg-active-bg);
+  color: var(--ui-seg-active-fg);
+  box-shadow: var(--ui-seg-active-shadow);
+}
+
+.ws-day-date {
+  font-size: 0.7rem;
+  opacity: 0.76;
+  font-weight: 500;
+}
+
+.ws-day-undated {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ws-topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ws-topbar-field-cta {
+  display: none;
+}
+
+/* Workspace Body */
+.ws-body {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: clamp(16px, 2.4vw, 28px) clamp(14px, 2.6vw, 28px) 44px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ws-body[data-wide='true'] {
+  max-width: 1580px;
+}
+
+.ws-shell-alert {
+  margin-bottom: 16px;
+  padding: 11px 14px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+/* Embedded Personal Profile + Appearance Layout */
+.ws-profile-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 22px;
+}
+
+.ws-profile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ws-profile-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ws-appearance-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* --------------------------------------------------------------------------
+   4. Responsive Breakpoints (<= 1060px Slide-Over Drawer, <= 640px Mobile)
+   -------------------------------------------------------------------------- */
+@media (max-width: 1060px) {
+  .ws-shell,
+  .ws-shell[data-sidebar-collapsed='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ws-menu-btn {
+    display: inline-flex;
+  }
+
+  .ws-collapse-btn {
+    display: none;
+  }
+
+  .ws-mobile-close-btn {
+    display: inline-flex;
+  }
+
+  .ws-topbar-field-cta {
+    display: inline-flex;
+  }
+
+  .ws-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    width: min(292px, 86vw);
+    height: 100dvh;
+    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
+    transform: translateX(-106%);
+    box-shadow: 16px 0 40px -8px var(--ui-shadow-color-deep);
+    transition: transform 240ms var(--ui-ease-spring);
+  }
+
+  .ws-shell[data-mobile-nav='open'] .ws-sidebar {
+    transform: translateX(0);
+  }
+
+  .ws-shell[data-mobile-nav='open'] .ws-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background-color: var(--ui-scrim);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+
+  /* Inside slide-over mobile drawer, always show expanded sidebar controls */
+  .ws-shell[data-sidebar-collapsed='true'] .ws-sidebar {
+    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
+    align-items: stretch;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-brand-name,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-scope-wrap,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-context-wrap,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-enter-field__text,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-section-label,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-item__label,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-item__badge,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-user-meta {
+    display: flex;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-enter-field .ws-live-dot,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-version-pill {
+    display: inline-flex;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-section-label,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-item__label {
+    display: block;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-brand-row {
+    flex-direction: row;
+    padding: 2px 4px;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-enter-field {
+    width: 100%;
+    height: auto;
+    padding: 10px 12px;
+    justify-content: space-between;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-enter-field__lead {
+    justify-content: flex-start;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-enter-field__icon {
+    background-color: oklch(1 0 0 / 0.16);
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-item {
+    width: 100%;
+    height: 39px;
+    padding: 0 11px;
+    justify-content: flex-start;
+    margin: 0;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-sidebar-foot {
+    flex-direction: row;
+    justify-content: space-between;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-user-chip {
+    flex: 1;
+    justify-content: flex-start;
+    padding: 4px;
+  }
+}
+
+@media (max-width: 900px) {
+  .ws-profile-grid,
+  .ws-appearance-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .ws-topbar {
+    padding: 8px 12px;
+    gap: 8px 10px;
+  }
+
+  .ws-day-date {
+    display: none;
+  }
+
+  .ws-day-switcher {
+    order: 3;
+    width: 100%;
+  }
+
+  .ws-day-btn {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+
+  .ws-body {
+    padding: 14px 12px 36px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Harmonize Existing Workspace Content Panels with OKLCH Themes & Dark Mode
+      Keeps all legacy element geometry/padding intact while making cards,
+      inputs, buttons, and text crisp & AA-legible across all 4 themes x 2 modes.
+   -------------------------------------------------------------------------- */
+.ws-body-content {
+  min-width: 0;
+  color: var(--ui-ink);
+}
+
+.ws-body-content .panel,
+.ws-body-content .personal-profile,
+.ws-body-content .workspace-directory-card,
+.ws-body-content .workspace-directory-team-list button,
+.ws-body-content .module-card,
+.ws-body-content .stage,
+.ws-body-content .task-card,
+.ws-body-content .task-management-surface {
+  background-color: var(--ui-card-bg);
+  border-color: var(--ui-card-border-color);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.ws-body-content .panel,
+.ws-body-content .personal-profile {
+  border-radius: var(--ui-r-lg);
+}
+
+.ws-body-content button.primary,
+.ws-body-content .primary {
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.ws-body-content button.primary:hover:not(:disabled),
+.ws-body-content .primary:hover {
+  background-color: var(--ui-accent-hover);
+}
+
+.ws-body-content .secondary {
+  background-color: var(--ui-btn-secondary-bg);
+  border-color: var(--ui-btn-secondary-border);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .secondary:hover:not(:disabled) {
+  background-color: var(--ui-btn-secondary-hover-bg);
+}
+
+.ws-body-content .text-button {
+  color: var(--ui-accent);
+}
+
+.ws-body-content .text-button:hover:not(:disabled) {
+  color: var(--ui-accent-hover);
+}
+
+.ws-body-content :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea):not([data-ui-root] *) {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content :where(label):not([data-ui-root] *) {
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .eyebrow,
+.ws-body-content .environment-loading,
+.ws-body-content .environment-local-note,
+.ws-body-content .workspace-directory-heading > span,
+.ws-body-content .workspace-directory-context,
+.ws-body-content .workspace-directory-meta,
+.ws-body-content .workspace-directory-team-list small,
+.ws-body-content .personal-profile-heading > span,
+.ws-body-content .personal-profile-heading p,
+.ws-body-content .personal-profile-account-id,
+.ws-body-content .members-subtle,
+.ws-body-content .members-list p,
+.ws-body-content .members-invitation-list p {
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .pill,
+.ws-body-content .workspace-directory-status,
+.ws-body-content .workspace-directory-icon,
+.ws-body-content .member-avatar,
+.ws-body-content .personal-profile-avatar,
+.ws-body-content .booth-label {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .workspace-directory-status[data-status='active'] {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .environment-error,
+.ws-body-content .workspace-directory-error,
+.ws-body-content .feedback.error {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  border: 1px solid var(--ui-warn-border);
+}
+
+.ws-body-content .environment-message,
+.ws-body-content .workspace-directory-notice,
+.ws-body-content .feedback.success,
+.ws-body-content .cloud-demand .cloud-demand-success {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  border: 1px solid var(--ui-ok-border);
+}
+
+.ws-body-content .workspace-directory,
+.ws-body-content .cloud-demand,
+.ws-body-content .environment-activity-calendar h2,
+.ws-body-content .hero h1,
+.ws-body-content .page-heading h1,
+.ws-body-content .module-card h3,
+.ws-body-content .foundation-strip strong,
+.ws-body-content .stack-row > strong,
+.ws-body-content .model-detail h2,
+.ws-body-content .personal-profile-account-id code {
+  color: var(--ui-ink);
+}
+
+.ws-body-content .cloud-demand {
+  --demand-text: var(--ui-ink);
+  --demand-muted: var(--ui-ink-muted);
+}
+
+.ws-body-content .import-workbench {
+  --import-ink: var(--ui-ink);
+  --import-muted: var(--ui-ink-muted);
+}
+
+.ws-body-content .fixture-import,
+.ws-body-content .import-scope,
+.ws-body-content .import-empty {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .import-map-icon,
+.ws-body-content .import-empty-icon {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .import-kicker,
+.ws-body-content .import-step,
+.ws-body-content .import-guide summary {
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .import-json {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .import-result p {
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .import-complete {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .import-alert,
+.ws-body-content .import-badge {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .import-badge.ready {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .import-badge.unchanged {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .fact-request,
+.ws-body-content .fact-outcome {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .fact-zero-actions button {
+  background-color: var(--ui-btn-secondary-bg);
+  border-color: var(--ui-btn-secondary-border);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .fact-zero-actions button[aria-pressed='true'] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .fact-row {
+  border-color: var(--ui-border-subtle);
+}
+
+.ws-body-content .fact-heading > span,
+.ws-body-content .fact-match {
+  color: var(--ui-accent);
+}
+
+.ws-body-content .fact-heading small {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .fact-ref,
+.ws-body-content .fact-reason,
+.ws-body-content .fact-settlement-help,
+.ws-body-content .fact-metrics dt,
+.ws-body-content .fact-metrics dd span {
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .fact-flag {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .workspace-directory-tabs {
+  background-color: var(--ui-seg-bg);
+  border: var(--ui-seg-border);
+}
+
+.ws-body-content .workspace-directory-tabs button {
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .workspace-directory-tabs button[aria-pressed='true'] {
+  background-color: var(--ui-seg-active-bg);
+  color: var(--ui-seg-active-fg);
+  box-shadow: var(--ui-seg-active-shadow);
+}
+
+.ws-body-content .workspace-directory-empty,
+.ws-body-content .environment-empty,
+.ws-body-content .environment-event-form,
+.ws-body-content .environment-management-workspace,
+.ws-body-content .member-edit,
+.ws-body-content .workspace-directory-rename,
+.ws-body-content .doc-panel,
+.ws-body-content .scope-note,
+.ws-body-content .boundary-panel,
+.ws-body-content .entity-stack > div,
+.ws-body-content .code-preview,
+.ws-body-content .settlement-summary,
+.ws-body-content .cloud-demand-picker {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .environment-day-nav > * {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .environment-day-nav button[aria-pressed='true'] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .environment-day-nav span,
+.ws-body-content .hero-copy > p,
+.ws-body-content .page-heading p,
+.ws-body-content .section-head p,
+.ws-body-content .module-card p,
+.ws-body-content .foundation-strip span,
+.ws-body-content .stack-row > span,
+.ws-body-content .doc-panel p,
+.ws-body-content .scope-note p,
+.ws-body-content .large-copy,
+.ws-body-content .rule-callout p,
+.ws-body-content .record-layers p,
+.ws-body-content .record-layers small,
+.ws-body-content .boundary-panel p,
+.ws-body-content .stage-content > p,
+.ws-body-content .stage li,
+.ws-body-content .numbering-panel p,
+.ws-body-content .form-note,
+.ws-body-content .task-card p,
+.ws-body-content .task-card small,
+.ws-body-content .lab-tools p {
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .environment-setup,
+.ws-body-content .event-members,
+.ws-body-content .members-list > li,
+.ws-body-content .members-invitation-list > li,
+.ws-body-content .environment-event-list li,
+.ws-body-content .workspace-directory-card-action,
+.ws-body-content .stack-row,
+.ws-body-content .purchase-total,
+.ws-body-content footer {
+  border-color: var(--ui-border-hairline);
+}
+
+.ws-body-content .personal-profile-edit {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .workspace-directory-card-action,
+.ws-body-content .workspace-directory-meta > span,
+.ws-body-content .environment-setup-toggle,
+.ws-body-content .environment-section-title,
+.ws-body-content .module-top,
+.ws-body-content .stack-row em,
+.ws-body-content .doc-icon,
+.ws-body-content .code-preview strong,
+.ws-body-content .purchase-total strong,
+.ws-body-content .settlement-count,
+.ws-body-content .settlement-summary strong {
+  color: var(--ui-accent);
+}
+
+.ws-body-content button.workspace-directory-card:hover:not(:disabled),
+.ws-body-content .workspace-directory-team-list button:hover:not(:disabled) {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.ws-body-content .map-illustration {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+}
+
+.ws-body-content .venue-diagram {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+}
+
+.ws-body-content .booth-row > span {
+  background-color: var(--ui-surface-base);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .booth-row > span.active-booth {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .walkway > span {
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.ws-body-content .stage.current,
+.ws-body-content .task-card.selected,
+.ws-body-content .model-rail button.selected {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .model-rail button {
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .model-rail button:hover {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+
+/* Harmonize embedded TaskManagementPage & DesktopReconciliation inside WorkspaceShell */
+.ws-body-content .task-management {
+  --field-ink: var(--ui-ink);
+  --field-muted: var(--ui-ink-muted);
+  --field-line: var(--ui-border-hairline);
+  --management-line: var(--ui-border-subtle);
+  --management-paper: var(--ui-surface-lowest);
+  --management-mint: var(--ui-surface-low);
+  --management-accent: var(--ui-accent);
+  padding: 0;
+  max-width: none;
+}
+
+.ws-body-content .task-management-top nav button[aria-pressed='true'],
+.ws-body-content .task-management-detail-tabs button[aria-pressed='true'] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .task-management-review {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .task-management-review small {
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .task-management-filters input,
+.ws-body-content .task-management-filters select,
+.ws-body-content .desktop-ledger-context select {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .task-management-success {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .task-management-inline-error {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .task-management-table th {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .task-management-table td,
+.ws-body-content .task-management-table th {
+  border-bottom-color: var(--ui-border-hairline);
+}
+
+.ws-body-content .task-management-table tbody tr[data-current='true'] {
+  background-color: var(--ui-accent-soft);
+}
+
+.ws-body-content .task-management-table tbody tr:hover:not([data-current='true']) {
+  background-color: var(--ui-surface-low);
+}
+
+.ws-body-content .task-management-row-edit:hover,
+.ws-body-content .task-management-table .task-management-booth:hover,
+.ws-body-content .task-management-group-toggle:hover,
+.ws-body-content .task-management-group-add:hover,
+.ws-body-content .task-management-group-add[aria-pressed='true'] {
+  background-color: var(--ui-accent-soft);
+}
+
+.ws-body-content .task-management-group-day td {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .task-management-group-hall td {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .task-management-group-booth td {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .task-management-table .task-management-group-customer td:first-child {
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .task-management-group-priority {
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .task-management-confirm input:checked + span {
+  color: var(--ui-accent);
+}
+
+.ws-body-content .desktop-ledger {
+  --ledger-accent: var(--ui-accent);
+  --ledger-muted: var(--ui-ink-muted);
+  --ledger-border: var(--ui-border-subtle);
+  --ledger-pale: var(--ui-accent-soft);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .desktop-ledger-surface,
+.ws-body-content .desktop-ledger-metrics div,
+.ws-body-content .desktop-ledger-search,
+.ws-body-content .field-ledger-metrics button,
+.ws-body-content .field-ledger-booth,
+.ws-body-content .field-formal-days button,
+.ws-body-content .field-formal-proposals article {
+  background-color: var(--ui-card-bg);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .desktop-ledger-queue-list button {
+  background-color: transparent;
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .desktop-ledger-queue-list button:hover,
+.ws-body-content .desktop-ledger-queue-list button[aria-pressed='true'] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .desktop-ledger-queue-list button[aria-pressed='true'] {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.ws-body-content .desktop-ledger-queue-list strong,
+.ws-body-content .desktop-ledger-status {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .desktop-ledger-queue-list [data-kind='price'] strong,
+.ws-body-content .desktop-ledger-status[data-status='待补价'] {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .desktop-ledger-queue-list [data-kind='missing'] strong,
+.ws-body-content .desktop-ledger-status[data-status='待记录'] {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.ws-body-content .desktop-ledger-queue-list [data-kind='changes'] strong,
+.ws-body-content .desktop-ledger-status[data-status='待确认补正'] {
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+.ws-body-content .desktop-ledger-status:is([data-status='已核对'], [data-status='已结算']) {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .desktop-ledger-metrics dd[data-negative] {
+  color: var(--ui-danger-fg);
+}
+
+.ws-body-content .desktop-ledger-table-scroll th {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+}
+
+.ws-body-content .desktop-ledger-table-scroll th,
+.ws-body-content .desktop-ledger-table-scroll td {
+  border-bottom-color: var(--ui-border-hairline);
+}
+
+.ws-body-content .desktop-ledger-table-scroll tr[data-selected] td {
+  background-color: var(--ui-accent-soft);
+}
+
+.ws-body-content .desktop-ledger-table-scroll tr[data-selected] td:first-child {
+  box-shadow: inset 3px 0 var(--ui-accent);
+}
+
+.ws-body-content .desktop-ledger-detail-header > span {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.ws-body-content .desktop-ledger-actions .field-ledger-details > div:nth-child(-n + 2),
+.ws-body-content .desktop-ledger-price,
+.ws-body-content .desktop-ledger-record,
+.ws-body-content .field-ledger-proposal,
+.ws-body-content .field-formal {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .field-ledger-metrics button[aria-pressed='true'],
+.ws-body-content .field-ledger-task[data-focused] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .field-formal-checks span {
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .field-formal-checks span[data-ready='true'] {
+  background-color: var(--ui-ok-bg);
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .task-management-booth-note,
+.ws-body-content .task-management-members label {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.ws-body-content .task-management-members label:has(input:checked) {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.ws-body-content .task-management-status {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.ws-body-content .task-management-status[data-status='purchased'] {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.ws-body-content .task-management-status[data-status='partial'] {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.ws-body-content .task-management-status[data-status='unavailable'],
+.ws-body-content .task-management-status[data-status='cancelled'] {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.ws-body-content .task-management-assignees span {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* Dark-mode specific refinement for unmigrated secondary panels */
+[data-ui-resolved-mode='dark'] .ws-body-content .event-map-preview {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .event-map-preview rect,
+[data-ui-resolved-mode='dark'] .ws-body-content .event-map-preview polygon {
+  fill: var(--ui-accent-soft);
+  stroke: var(--ui-accent);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .event-map-preview text {
+  fill: var(--ui-ink);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .members-share,
+[data-ui-resolved-mode='dark'] .ws-body-content .invitation-join,
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-current-workspace {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-subtle);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .members-pending,
+[data-ui-resolved-mode='dark'] .ws-body-content .members-warning,
+[data-ui-resolved-mode='dark'] .ws-body-content .members-end-recovery,
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-setup-uncertain {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .cloud-demand-row-head small {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .cloud-demand-row-head small:is([data-status='ambiguous'], [data-status='unmatched'], [data-status='conflict']) {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .cloud-demand-details a,
+[data-ui-resolved-mode='dark'] .ws-body-content .cloud-demand-image-links .text-button {
+  color: var(--ui-accent);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-date-fields,
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-date-grid-hours > div,
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-member-selection,
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-member-options label {
+  border-color: var(--ui-border-subtle);
+}
+
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-date-fields legend,
+[data-ui-resolved-mode='dark'] .ws-body-content .environment-day-hours span {
+  color: var(--ui-ink-secondary);
+}
+
+/* Harmonize Login Screen with crisp OKLCH canvas & dark mode */
+.login-screen {
+  position: relative;
+  background: radial-gradient(
+      ellipse at top left,
+      color-mix(in oklch, var(--ui-accent-soft) 72%, transparent),
+      transparent 58%
+    ),
+    var(--ui-canvas);
+  color: var(--ui-ink);
+}
+
+.login-appearance-corner {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 20;
+}
+
+.login-screen .login-brand span,
+.login-screen .login-intro p,
+.login-screen .login-provider-note,
+.login-screen .login-divider {
+  color: var(--ui-ink-muted);
+}
+
+.login-screen .login-divider::before,
+.login-screen .login-divider::after {
+  background-color: var(--ui-border-hairline);
+}
+
+.login-screen .login-card {
+  background-color: var(--ui-card-bg);
+  border-color: var(--ui-card-border-color);
+  box-shadow: var(--ui-card-shadow);
+  color: var(--ui-ink);
+}
+
+.login-screen .environment-auth-tabs {
+  border-bottom-color: var(--ui-border-hairline);
+}
+
+.login-screen .environment-auth-tabs button {
+  color: var(--ui-ink-muted);
+}
+
+.login-screen .environment-auth-tabs button.selected {
+  border-bottom-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.login-screen input {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.login-screen label {
+  color: var(--ui-ink-secondary);
+}
+
+.login-screen button.primary {
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.login-screen button.primary:hover:not(:disabled) {
+  background-color: var(--ui-accent-hover);
+}
+
+.login-screen .secondary {
+  background-color: var(--ui-btn-secondary-bg);
+  border-color: var(--ui-btn-secondary-border);
+  color: var(--ui-ink);
+}
+
+.login-screen .secondary:hover:not(:disabled) {
+  background-color: var(--ui-btn-secondary-hover-bg);
+}
+
+.login-screen .text-button {
+  color: var(--ui-accent);
+}
+
+.login-screen .install-instructions {
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
+}
+
+.login-screen .install-instructions strong {
+  color: var(--ui-ink);
+}
+
+.login-screen .environment-error {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.login-screen .environment-message {
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-shell,
+  .ws-sidebar,
+  .ws-context-trigger,
+  .ws-enter-field,
+  .ws-nav-item,
+  .ws-day-btn {
+    transition: none;
+  }
+}
