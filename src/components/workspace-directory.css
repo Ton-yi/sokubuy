@@ -1,56 +1,619 @@
-.workspace-directory { min-width: 0; color: #3c5337; }
-.workspace-directory-section + .workspace-directory-section { margin-top: 30px; }
-.workspace-directory-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 14px; }
-.workspace-directory-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; font-weight: 550; }
-.workspace-directory-heading > span { font-size: 12px; color: #70806a; }
-.workspace-directory-tabs { display: flex; gap: 5px; width: fit-content; padding: 4px; margin-bottom: 16px; background: #edf2e8; border-radius: 11px; }
-.workspace-directory-tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 15px; border-radius: 8px; background: transparent; color: #6b7d60; font-size: 13px; }
-.workspace-directory-tabs button[aria-pressed="true"] { background: #fff; color: #35572d; box-shadow: 0 1px 4px #273b1b0d; }
-.workspace-directory-tabs button > span { font-size: 11px; opacity: .7; }
-.workspace-directory-team-list, .workspace-directory-grid { list-style: none; margin: 0; padding: 0; }
-.workspace-directory-team-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
-.workspace-directory-team-list button { width: 100%; display: flex; align-items: center; gap: 13px; padding: 16px; border: 1px solid #dfe7d7; border-radius: 11px; background: #fcfdf9; color: inherit; text-align: left; }
-.workspace-directory-team-list button > span:nth-child(2) { flex: 1; min-width: 0; }
-.workspace-directory-team-list strong { display: block; overflow-wrap: anywhere; font-size: 15px; font-weight: 550; }
-.workspace-directory-team-list small { display: block; color: #728069; font-size: 12px; margin-top: 5px; }
-.workspace-directory-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 35px; height: 35px; border-radius: 9px; background: #edf3e7; color: #65864f; }
-.workspace-directory-team-list button > svg { flex: none; color: #7a9367; }
-.workspace-directory-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: 13px; }
-.workspace-directory-grid > li { min-width: 0; display: flex; }
-.workspace-directory-card { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 11px; padding: 17px; border: 1px solid #dfe7d7; border-radius: 12px; background: #fcfdf9; color: inherit; text-align: left; }
-button.workspace-directory-card:hover:not(:disabled), .workspace-directory-team-list button:hover:not(:disabled) { background: #f3f7ed; border-color: #b7cba7; }
-.workspace-directory-card-top, .workspace-directory-meta, .workspace-directory-card-action { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.workspace-directory-card > strong { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; font-weight: 550; }
-.workspace-directory-status { font-size: 11px; color: #718268; padding: 4px 7px; background: #f0f4ea; border-radius: 6px; }
-.workspace-directory-status[data-status="active"] { color: #3b6a35; background: #e6f0df; }
-.workspace-directory-context { color: #78856f; font-size: 12px; overflow-wrap: anywhere; }
-.workspace-directory-meta { flex-wrap: wrap; color: #77836f; font-size: 12px; line-height: 1.6; }
-.workspace-directory-meta > span { color: #617e50; }
-.workspace-directory-card-action { margin-top: auto; padding-top: 11px; border-top: 1px solid #e9eee3; color: #64824f; font-size: 12px; }
-.workspace-directory-empty { margin: 0; padding: 24px 18px; border: 1px dashed #dce5d4; border-radius: 11px; background: #fafcf7; color: #78876d; font-size: 13px; line-height: 1.7; }
-.workspace-directory-team-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 26px; }
-.workspace-directory-team-heading > div { min-width: 0; }
-.workspace-directory-team-heading h1 { margin: 8px 0 0; font-size: 26px; line-height: 1.5; font-weight: 550; overflow-wrap: anywhere; }
-.workspace-directory-team-actions { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 12px; }
-.workspace-directory-rename { display: grid; gap: 12px; margin: -8px 0 22px; padding: 16px; border: 1px solid #dfe7d7; border-radius: 10px; background: #f5f8f0; }
-.workspace-directory-rename label { display: grid; gap: 8px; color: #627458; font-size: 12px; }
-.workspace-directory-rename input { width: 100%; min-width: 0; min-height: 44px; border: 1px solid #cedcc3; border-radius: 8px; padding: 9px 11px; background: #fff; color: inherit; font: inherit; font-size: 15px; }
-.workspace-directory-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
-.workspace-directory-error, .workspace-directory-notice { margin: 12px 0 16px; padding: 11px 13px; border-radius: 8px; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.workspace-directory-error { background: #fff2e5; color: #906437; }
-.workspace-directory-notice { background: #edf5e6; color: #537b3e; }
-.workspace-directory button:focus-visible { outline: 2px solid #7d9e62; outline-offset: 3px; }
-.activity-join-heading > button { align-self: start; }
-.activity-join-details { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: start; gap: 8px 16px; margin: 20px 0 0; }
-.activity-join-details dt { color: var(--environment-muted); }
-.activity-join-details dd { margin: 0; overflow-wrap: anywhere; }
-.activity-join-details ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+/* ==========================================================================
+   WorkspaceDirectory — Style A (Crisp Glass) OKLCH Tokens
+   Covers ProfileDirectory, TeamDirectory, and ActivityJoinPreview.
+   ========================================================================== */
+.workspace-directory {
+  min-width: 0;
+  color: var(--ui-ink);
+}
+
+.workspace-directory-section + .workspace-directory-section {
+  margin-top: 28px;
+}
+
+.workspace-directory-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin: 0 0 12px;
+}
+
+.workspace-directory-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+}
+
+.workspace-directory-heading-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  flex-shrink: 0;
+}
+
+.workspace-directory-heading-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-directory-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+}
+
+.workspace-directory-tabs-wrap {
+  margin-bottom: 14px;
+}
+
+.workspace-directory-tab-count {
+  font-size: 0.68rem;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-muted);
+  line-height: 1.5;
+}
+
+.workspace-directory-seg [data-pressed] .workspace-directory-tab-count {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.workspace-directory-team-list,
+.workspace-directory-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Team Tile List */
+.workspace-directory-team-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+}
+
+.workspace-directory-team-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 15px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+  color: var(--ui-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-team-list button:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-low);
+  box-shadow: var(--ui-card-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.workspace-directory-team-list button:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.workspace-directory-team-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace-directory-team-info strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ui-ink);
+}
+
+.workspace-directory-team-info small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+}
+
+.workspace-directory-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.workspace-directory-chevron {
+  flex: none;
+  color: var(--ui-ink-subtle);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-team-list button:hover:not(:disabled) .workspace-directory-chevron {
+  color: var(--ui-accent);
+  transform: translateX(2px);
+}
+
+/* Activity Cards Grid */
+.workspace-directory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+.workspace-directory-grid > li {
+  min-width: 0;
+  display: flex;
+}
+
+.workspace-directory-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 16px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+  color: var(--ui-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+button.workspace-directory-card:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-low);
+  box-shadow: var(--ui-card-shadow-hover);
+  transform: translateY(-2px);
+}
+
+button.workspace-directory-card:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.workspace-directory-card-top,
+.workspace-directory-meta,
+.workspace-directory-card-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workspace-directory-card-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Semantic Status Pills */
+.workspace-directory-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  border: var(--ui-badge-border-width) solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.workspace-directory-status[data-tone='ok'],
+.workspace-directory-status[data-status='active'] {
+  background-color: var(--ui-ok-bg);
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+}
+
+.workspace-directory-status[data-tone='info'] {
+  background-color: var(--ui-info-bg);
+  border-color: var(--ui-info-border);
+  color: var(--ui-info-fg);
+}
+
+.workspace-directory-status[data-tone='warn'] {
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+}
+
+.workspace-directory-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.workspace-directory-context {
+  color: var(--ui-ink-muted);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.workspace-directory-meta {
+  flex-wrap: wrap;
+  color: var(--ui-ink-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.workspace-directory-date {
+  color: var(--ui-ink-secondary);
+}
+
+.workspace-directory-role {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.workspace-directory-card-action {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+  color: var(--ui-accent);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+button.workspace-directory-card:hover:not(:disabled) .workspace-directory-card-action svg {
+  transform: translateX(2px);
+}
+
+.workspace-directory-card-action svg {
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-empty {
+  margin: 0;
+  padding: 24px 18px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 0.82rem;
+  line-height: 1.65;
+  text-align: center;
+}
+
+/* TeamDirectory Hero Header */
+.workspace-directory-team-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  margin-bottom: 20px;
+  padding: 18px 20px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.workspace-directory-team-lead {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.workspace-directory-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.workspace-directory-team-heading h1 {
+  margin: 7px 0 0;
+  font-size: clamp(1.3rem, 2.2vw, 1.65rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.workspace-directory-team-sub {
+  margin: 6px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.workspace-directory-team-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workspace-directory-rename {
+  display: grid;
+  gap: 12px;
+  margin: -8px 0 18px;
+  padding: 16px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+
+.workspace-directory-rename label {
+  display: grid;
+  gap: 6px;
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.workspace-directory-rename input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  padding: 0 11px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 400;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.workspace-directory-rename input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.workspace-directory-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workspace-directory-error,
+.workspace-directory-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-sm);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.workspace-directory-error {
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+}
+
+.workspace-directory-notice {
+  background-color: var(--ui-ok-bg);
+  border: 1px solid var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+}
+
+.workspace-directory button:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+/* ActivityJoinPreview Card */
+.activity-join-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+  color: var(--ui-ink);
+  margin-bottom: 16px;
+}
+
+.activity-join-banner {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.activity-join-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.activity-join-banner-row p {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-join-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+}
+
+.activity-join-header-info {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.activity-join-header-info h1 {
+  margin: 4px 0 10px;
+  font-size: clamp(1.25rem, 2.2vw, 1.55rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.activity-join-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-join-details {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.activity-join-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
+}
+
+.activity-join-row dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-ink-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.activity-join-row dd {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-join-row ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: right;
+}
+
+.activity-join-loading {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.82rem;
+}
+
+.activity-join-error-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.activity-join-error-stack .workspace-directory-error {
+  width: 100%;
+  margin: 0;
+}
+
 @media (max-width: 560px) {
-  .workspace-directory-tabs { width: 100%; }
-  .workspace-directory-tabs button { flex: 1; padding-inline: 9px; }
-  .workspace-directory-grid { grid-template-columns: minmax(0, 1fr); }
-  .workspace-directory-team-heading { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
-  .workspace-directory-team-heading h1 { font-size: 23px; }
-  .workspace-directory-team-actions { flex: 0 1 auto; }
-  .workspace-directory-rename input { font-size: 16px; }
+  .workspace-directory-seg {
+    width: 100%;
+  }
+
+  .workspace-directory-seg > * {
+    flex: 1;
+  }
+
+  .workspace-directory-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-directory-team-heading {
+    padding: 16px;
+  }
+
+  .workspace-directory-rename input {
+    font-size: 16px;
+  }
+
+  .activity-join-card {
+    padding: 16px;
+  }
+
+  .activity-join-row ul {
+    text-align: left;
+  }
 }

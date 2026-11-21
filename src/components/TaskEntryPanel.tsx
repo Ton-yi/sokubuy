@@ -3,6 +3,7 @@ import { ImagePlus, Plus, X } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import { Button } from '../ui/index.ts';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import './task-entry.css';
 
@@ -334,8 +335,12 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     {saved && <p className="task-entry-hint" role="status">{saved}</p>}
     <div className="task-entry-actions">
-      <button type="submit" className="primary" disabled={saveDisabled}>{busy ? '正在添加…' : '添加任务'}</button>
-      <button type="submit" className="secondary" value="continue" disabled={saveDisabled}>添加并继续</button>
+      <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy} disabled={saveDisabled}>
+        {busy ? '正在添加…' : '添加任务'}
+      </Button>
+      <Button type="submit" variant="secondary" size="sm" scene="crisp" value="continue" disabled={saveDisabled}>
+        添加并继续
+      </Button>
     </div>
   </form>;
 }

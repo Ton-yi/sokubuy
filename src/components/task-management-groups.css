@@ -1,25 +1,33 @@
+/* ==========================================================================
+   TaskManagementGroups — Style A (Crisp Glass) OKLCH Hierarchy Rows
+   ========================================================================== */
 .task-management-table .task-management-group td:first-child {
   width: auto;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--management-line);
+  border-bottom: 1px solid var(--ui-border-hairline);
 }
 
 .task-management-group-day td {
-  background: #e8f1e6;
-  color: var(--management-accent);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.78rem;
+  letter-spacing: -0.01em;
 }
 
 .task-management-group-hall td {
-  background: #f2f6ef;
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
 }
 
 .task-management-group-booth td {
-  background: #fafcf8;
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
 }
 
 .task-management-table .task-management-group-customer td:first-child {
-  padding: 3px 12px 3px 27px;
-  background: #fcfdfb;
+  padding: 4px 12px 4px 28px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
 }
 
 .task-management-group-content,
@@ -55,18 +63,52 @@
   flex: none;
 }
 
+.task-management-group-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
 .task-management-booth-heading .task-management-circle-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
+  color: var(--ui-ink);
+  font-weight: 600;
 }
 
 .task-management-joined-tag {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--management-mint);
-  color: var(--management-accent);
-  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.task-management-group-warn {
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.task-management-group-recorded {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  font-size: 0.68rem;
   font-weight: 600;
 }
 
@@ -83,46 +125,66 @@
   overflow-wrap: anywhere;
 }
 
-.task-management-group-prefixes,
-.task-management-group-meta,
-.task-management-group-priority {
-  color: var(--field-muted);
-  font-size: 11px;
+.task-management-group-prefixes {
+  padding: 1px 7px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-secondary);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.task-management-group-meta {
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
   font-weight: 500;
 }
 
 .task-management-group-priority {
-  color: #805e22;
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  font-size: 0.68rem;
   font-weight: 600;
 }
 
 .task-management-group-toggle,
 .task-management-group-add {
   min-height: 28px;
-  padding: 3px 5px;
-  border: 0;
-  border-radius: 6px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
   background: transparent;
-  color: var(--management-accent);
+  color: var(--ui-ink-secondary);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-group-add {
+  flex: none;
+  color: var(--ui-accent);
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .task-management-group-toggle:hover,
 .task-management-group-add:hover,
 .task-management-group-add[aria-pressed='true'] {
-  background: #e6f0e3;
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
 }
 
 .task-management-group-toggle svg,
 .task-management-group-add svg {
   flex: none;
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.task-management-group-toggle[aria-expanded='true'] svg {
+.task-management-group-toggle[aria-expanded='true'] > svg:first-child {
   transform: rotate(90deg);
-}
-
-.task-management-group-add {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
 }

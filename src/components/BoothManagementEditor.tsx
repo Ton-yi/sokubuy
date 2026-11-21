@@ -5,6 +5,7 @@ import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import { Button } from '../ui/index.ts';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import ManagedProductFields, { managedProductChanges, managedProductLocked, managedProductValues, managementImageTypes,
   managementImageValue, ManagementPicturePreviews, sameManagementPictures, useManagementPictures,
@@ -246,8 +247,8 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
     </header>
     {confirmClose && <div className="task-management-inline-error" role="status">
       <p>摊位修改尚未保存。</p>
-      <button type="button" className="secondary" disabled={busy} onClick={onClose}>放弃修改并关闭</button>
-      <button type="button" className="text-button" onClick={() => setConfirmClose(false)}>继续编辑</button>
+      <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={onClose}>放弃修改并关闭</Button>
+      <Button variant="ghost" size="sm" scene="crisp" onClick={() => setConfirmClose(false)}>继续编辑</Button>
     </div>}
 
     <section className="booth-edit-info" aria-label="摊位资料">
@@ -271,9 +272,9 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
 
     <div className="booth-edit-demand-header">
       <h3>客户需求</h3>
-      {onAddDemand && <button type="button" className="text-button" disabled={navigationDisabled} onClick={onAddDemand}>
-        <Plus size={15} />添加客户需求
-      </button>}
+      {onAddDemand && <Button variant="ghost" size="sm" scene="crisp" disabled={navigationDisabled} onClick={onAddDemand}>
+        <Plus size={14} aria-hidden="true" />添加客户需求
+      </Button>}
     </div>
     {base.groups.map(group => {
       const customer = values.customers[group.id];
@@ -299,23 +300,24 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
     {!canEdit && <p className="booth-edit-hint" role="status">此摊位当前无法修改。</p>}
     {(stale || conflict) && <div className="task-management-inline-error" role="status">
       <p>{stale && attempted.current ? '摊位已更新。可重试上次保存以确认结果。' : '摊位或任务已有更新，当前输入已保留。'}</p>
-      {!stale && <button type="button" className="secondary" disabled={busy} onClick={() => {
+      {!stale && <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={() => {
         setConflict(false);
         setError('');
-      }}>按最新活动修订继续编辑</button>}
-      <button type="button" className="secondary" disabled={busy} onClick={() => {
+      }}>按最新活动修订继续编辑</Button>}
+      <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={() => {
         setEditing(undefined);
         attempted.current = undefined;
         setConflict(false);
         setError('');
-      }}>放弃当前修改并载入最新资料</button>
+      }}>放弃当前修改并载入最新资料</Button>
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
-    {saved && <p className="booth-edit-hint" role="status">已保存摊位修改。</p>}
+    {saved && <p className="task-management-success" role="status">已保存摊位修改。</p>}
     <footer className="booth-edit-actions">
-      <button type="submit" className="primary" disabled={!canEdit || busy || conflict || (!dirty && !attempted.current) || (stale && !attempted.current)}>
+      <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy}
+        disabled={!canEdit || busy || conflict || (!dirty && !attempted.current) || (stale && !attempted.current)}>
         {busy ? '正在保存…' : '保存摊位修改'}
-      </button>
+      </Button>
     </footer>
   </form>;
 }

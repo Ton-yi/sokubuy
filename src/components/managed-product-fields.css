@@ -1,14 +1,23 @@
+/* ==========================================================================
+   ManagedProductFields — Style A (Crisp Glass) OKLCH Tokens
+   ========================================================================== */
 .managed-product-fields,
 .management-picture-previews {
   display: grid;
   min-width: 0;
-  gap: 6px;
+  gap: 7px;
 }
 
 .managed-product-name-label {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+}
+
+.managed-product-name-label label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
 }
 
 .managed-product-pricing {
@@ -20,13 +29,30 @@
 
 .managed-product-pricing > span {
   align-self: end;
-  padding-bottom: 9px;
-  color: var(--field-muted);
+  padding-bottom: 8px;
+  color: var(--ui-ink-muted);
 }
 
 .managed-product-fields label,
 .managed-product-fields input {
   min-width: 0;
+}
+
+.managed-product-fields input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.managed-product-fields input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
 .management-picture-previews ul {
@@ -42,7 +68,12 @@
   align-items: center;
   gap: 7px;
   min-width: 0;
-  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
+  font-size: 0.74rem;
+  color: var(--ui-ink-secondary);
 }
 
 .management-picture-previews li span {
@@ -53,7 +84,7 @@
 .management-picture-previews li img {
   width: 32px;
   height: 32px;
-  border-radius: 4px;
+  border-radius: var(--ui-r-xs);
   object-fit: cover;
 }
 

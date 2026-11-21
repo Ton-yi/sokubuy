@@ -30,7 +30,7 @@ import { blankDayHours, resolveEventHours, sameEventDates, sameEventHours, valid
 import { activityLocationArguments, carryActivityHallSelections, emptyActivityLocations, normalizeActivityLocations } from '../lib/activity-locations.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
-import { APPEARANCE_SCENE_META, APPEARANCE_THEME_META } from '../lib/appearance.ts';
+import { APPEARANCE_MODE_META, APPEARANCE_SCENE_META, APPEARANCE_THEME_META } from '../lib/appearance.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
 import {
   formalTeams,
@@ -46,7 +46,7 @@ import {
   type TeamWorkspaceSection,
   type WorkspaceScope,
 } from '../lib/workspace-shell.ts';
-import { AppearanceSwitcher } from '../ui/index.ts';
+import { AppearanceSwitcher, Button } from '../ui/index.ts';
 import ActivityCalendar, { type ActivityCalendarSummary, type ActivityDayContext } from './ActivityCalendar.tsx';
 import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
@@ -1708,52 +1708,74 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           <button type="button" className="secondary" onClick={refreshWorkspace}>重新读取</button></section>
         : profilePage && client ? (
           personalSection === 'appearance' ? (
-            <div className="ws-appearance-page">
-              <AppearanceSwitcher variant="panel" scene="crisp" />
-              <section
-                data-ui-root=""
-                data-ui-scene="crisp"
-                className="ui-card flex flex-col gap-3.5 p-5 text-ink"
-                aria-label="双场景视觉预设与设备选项"
-              >
+            <div className="ws-appearance-view">
+              <header className="ws-section-header">
                 <div>
-                  <h2 className="text-base font-semibold tracking-tight text-ink">双场景预设</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-                    同一套 OKLCH 动态主题与浅／深色彩模式会自动适配不同操作场景。
-                  </p>
+                  <h1>外观与本机偏好</h1>
+                  <p>动态 OKLCH 主题色与浅／深色彩模式保存在当前浏览器，不会写入云端数据库或影响手机现场端。</p>
                 </div>
-                <div className="grid gap-2.5">
-                  <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <strong className="text-xs font-semibold text-ink">桌面／管理工作区</strong>
-                      <span className="rounded-ui-pill bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-fg">
-                        风格 {APPEARANCE_SCENE_META.crisp.code} · {APPEARANCE_SCENE_META.crisp.label}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-ink-muted">
-                      1px 精密细框、毛玻璃导航栏与清晰的多日全局对照视野。
+              </header>
+              <div className="ws-appearance-page">
+                <AppearanceSwitcher variant="panel" scene="crisp" />
+                <section
+                  data-ui-root=""
+                  data-ui-scene="crisp"
+                  className="ui-card flex flex-col gap-3.5 p-5 text-ink"
+                  aria-label="双场景视觉预设与设备选项"
+                >
+                  <div>
+                    <h2 className="text-base font-semibold tracking-tight text-ink">当前状态与双场景预设</h2>
+                    <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                      同一套 OKLCH 动态主题会自动适配桌面管理与手机现场两种交互密度。
                     </p>
                   </div>
-                  <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <strong className="text-xs font-semibold text-ink">手机现场端（#field）</strong>
-                      <span className="rounded-ui-pill bg-surface-high px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
-                        风格 {APPEARANCE_SCENE_META.expressive.code} · {APPEARANCE_SCENE_META.expressive.label}
-                      </span>
+                  <div className="grid gap-2">
+                    <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
+                      <span className="text-ink-muted">当前主题色</span>
+                      <strong className="font-semibold text-ink">
+                        {APPEARANCE_THEME_META[appearance.theme].label} · {APPEARANCE_THEME_META[appearance.theme].note}
+                      </strong>
                     </div>
-                    <p className="mt-1 text-[11px] text-ink-muted">
-                      大圆角色块与高容错单手触控，保留原有手势与三档详情抽屉骨架。
-                    </p>
+                    <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
+                      <span className="text-ink-muted">色彩模式</span>
+                      <strong className="font-semibold text-ink">
+                        {APPEARANCE_MODE_META[appearance.mode].label}（当前：{appearance.resolvedMode === 'dark' ? '深色' : '浅色'}）
+                      </strong>
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-3">
-                  <a className="text-xs font-medium text-accent hover:underline" href="#fixture">订单图片演练</a>
-                  <a className="text-xs font-medium text-accent hover:underline" href="#import">需求导入演练</a>
-                </div>
-              </section>
-              <section className="panel col-span-full" aria-label="安装应用到设备">
-                <InstallApp />
-              </section>
+                  <div className="grid gap-2.5">
+                    <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-xs font-semibold text-ink">桌面／管理工作区</strong>
+                        <span className="rounded-ui-pill bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-soft-fg">
+                          风格 {APPEARANCE_SCENE_META.crisp.code} · {APPEARANCE_SCENE_META.crisp.label}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-ink-muted">
+                        1px 精密细框、毛玻璃导航栏与清晰的多日全局对照视野。
+                      </p>
+                    </div>
+                    <div className="rounded-ui-md border border-subtle bg-surface-low p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-xs font-semibold text-ink">手机现场端（#field）</strong>
+                        <span className="rounded-ui-pill bg-surface-high px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+                          风格 {APPEARANCE_SCENE_META.expressive.code} · {APPEARANCE_SCENE_META.expressive.label}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-ink-muted">
+                        大圆角色块与高容错单手触控，保留原有手势与三档详情抽屉骨架。
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 border-t border-hairline pt-3">
+                    <a className="text-xs font-medium text-accent hover:underline" href="#fixture">订单图片演练</a>
+                    <a className="text-xs font-medium text-accent hover:underline" href="#import">需求导入演练</a>
+                  </div>
+                </section>
+                <section className="panel col-span-full" aria-label="安装应用到设备">
+                  <InstallApp />
+                </section>
+              </div>
             </div>
           ) : <>
             <div className="ws-profile-grid">
@@ -1762,8 +1784,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   if (updated.id === verifiedUserId.current) setUser(updated);
                 }} onBusyChange={onProfileBusy} onEditChange={onProfileFormOpen} />
                 <div className="ws-profile-actions-bar">
-                  <button type="button" className="text-button" disabled={busy || accessDraft} onClick={refreshWorkspace}><RefreshCw size={15} />刷新</button>
-                  <button type="button" className="secondary" disabled={busy} onClick={signOut}><LogOut size={15} />退出登录</button>
+                  <Button variant="ghost" size="sm" scene="crisp" disabled={busy || accessDraft} onClick={refreshWorkspace}>
+                    <RefreshCw size={14} aria-hidden="true" />刷新
+                  </Button>
+                  <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={signOut}>
+                    <LogOut size={14} aria-hidden="true" />退出登录
+                  </Button>
                 </div>
               </div>
               <AppearanceSwitcher variant="panel" scene="crisp" />
@@ -1821,13 +1847,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               }} onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
               onBusyChange={onDirectoryBusy} />
             {canCreateEvent && <section className="panel environment-new-activity">
-              <button type="button" className="secondary" disabled={busy || Boolean(pendingEvent && pendingEvent.input.teamId !== selectedTeam.id)}
+              <Button variant="secondary" size="sm" scene="crisp" disabled={busy || Boolean(pendingEvent && pendingEvent.input.teamId !== selectedTeam.id)}
                 aria-expanded={eventOpen || pendingEvent?.input.teamId === selectedTeam.id} onClick={() => {
                   if (pendingEvent) return;
                   if (eventOpen) setEventPassphrase('');
                   setEventOpen(value => !value);
                 }}>
-                <Plus size={16} />新建活动</button>
+                <Plus size={15} aria-hidden="true" />新建活动
+              </Button>
               {(eventOpen || pendingEvent?.input.teamId === selectedTeam.id) && (!pendingEvent || pendingEvent.input.teamId === selectedTeam.id) &&
                 <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createEvent(pendingEvent ?? undefined); }}>
                   <label>活动名称<input required maxLength={200} value={pendingEvent?.input.eventName ?? eventName}
@@ -1876,11 +1903,22 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             </div>
           </header>
         ) : selectedEvent && selectedTeam ? <header className="environment-activity-heading panel">
-          <div><p>{selectedTeam.name}</p><h1>{selectedEvent.name}</h1>
-            <span className="pill">{eventLabels[selectedEvent.status] ?? selectedEvent.status}</span>
-            {selectedEvent.role && <span className="pill">{eventRoleLabels[selectedEvent.role]}</span>}</div>
-          {canManageEvent && <button type="button" className="secondary" disabled={busy}
-            onClick={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}><ClipboardList size={16} />任务管理</button>}
+          <div>
+            <p>{selectedTeam.name}</p>
+            <h1>{selectedEvent.name}</h1>
+            <div className="ws-activity-badges">
+              <span className="workspace-directory-status" data-status={selectedEvent.status}
+                data-tone={selectedEvent.status === 'active' ? 'ok' : selectedEvent.status === 'prepared' ? 'info' : selectedEvent.status === 'settling' ? 'warn' : 'neutral'}>
+                {selectedEvent.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
+                {eventLabels[selectedEvent.status] ?? selectedEvent.status}
+              </span>
+              {selectedEvent.role && <span className="workspace-directory-role">{eventRoleLabels[selectedEvent.role]}</span>}
+            </div>
+          </div>
+          {canManageEvent && <Button variant="tonal" size="sm" scene="crisp" disabled={busy}
+            onClick={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}>
+            <ClipboardList size={15} aria-hidden="true" />任务管理
+          </Button>}
         </header> : previewEventId && selectedTeam && client ? <ActivityJoinPreview key={`${user.id}:${selectedTeam.id}:${previewEventId}`}
           client={client} userId={user.id} teamId={selectedTeam.id} eventId={previewEventId} disabled={busy && !directoryBusy}
           onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />

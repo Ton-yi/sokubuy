@@ -50,3 +50,70 @@ export function managedTaskStatus({ row, state }: ManagedTask): Exclude<Purchase
   const result = state.purchase?.resultStatus ?? state.provisional ?? state.resultStatus ?? row.resultStatus;
   return result === 'not_recorded' ? 'pending' : result;
 }
+
+export type ManagedTaskSummary = {
+  total: number;
+  recorded: number;
+  purchased: number;
+  partial: number;
+  unavailable: number;
+  cancelled: number;
+  pending: number;
+  unassigned: number;
+  boothCount: number;
+  hallCount: number;
+  customerCount: number;
+  plannedMinor: bigint | null;
+  plannedUnknown: number;
+};
+
+export function summarizeManagedTasks(tasks: readonly ManagedTask[]): ManagedTaskSummary {
+  let purchased = 0;
+  let partial = 0;
+  let unavailable = 0;
+  let cancelled = 0;
+  let pending = 0;
+  let unassigned = 0;
+  let planned = 0n;
+  let plannedUnknown = 0;
+  const booths = new Set<string>();
+  const halls = new Set<string>();
+  const customers = new Set<string>();
+
+  for (const task of tasks) {
+    const status = managedTaskStatus(task);
+    if (status === 'purchased') purchased += 1;
+    else if (status === 'partial') partial += 1;
+    else if (status === 'unavailable') unavailable += 1;
+    else if (status === 'cancelled') cancelled += 1;
+    else pending += 1;
+
+    if (!(task.state.assigneeIds?.length)) unassigned += 1;
+    booths.add(taskBoothGroup(task.row));
+    if (task.row.venueName || task.row.hallName) halls.add(taskHallFilter(task.row));
+    if (task.row.customerName) customers.add(task.row.customerName);
+
+    if (task.row.referenceUnitPriceMinor == null) {
+      plannedUnknown += 1;
+    } else {
+      planned += BigInt(task.row.referenceUnitPriceMinor) * BigInt(task.row.quantityRequested);
+    }
+  }
+
+  const total = tasks.length;
+  return {
+    total,
+    recorded: total - pending,
+    purchased,
+    partial,
+    unavailable,
+    cancelled,
+    pending,
+    unassigned,
+    boothCount: booths.size,
+    hallCount: halls.size,
+    customerCount: customers.size,
+    plannedMinor: plannedUnknown > 0 && plannedUnknown === total ? null : planned,
+    plannedUnknown,
+  };
+}
