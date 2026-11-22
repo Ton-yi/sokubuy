@@ -1,5 +1,6 @@
 import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { AppearanceSwitcher } from '../ui/index.ts';
 import { liveQuery } from 'dexie';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
@@ -454,9 +455,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     });
   }
 
-  return <div className="field-page field-rehearsal">
+  return <div className="field-page field-rehearsal" data-ui-root="" data-ui-scene="expressive">
     <div className="field-frame" inert={boothCode !== null}>
-      <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : sharedRequests ? '共享地图' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />演练仅本机</span></header>
+      <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : sharedRequests ? '共享地图' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />演练仅本机</span><AppearanceSwitcher variant="popover" compact scene="expressive" /></header>
       <main className="field-main" {...viewSwipe}>
         {activity && maps && maps.length > 1 && <div className="field-map-picker">
           <EventMapSelector maps={maps} selectedMapId={activity.map.id} disabled={busy} onChange={changeMap} />

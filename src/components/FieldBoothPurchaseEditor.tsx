@@ -213,6 +213,30 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   commitOnLeave.current = commitProduct;
   useLayoutEffect(() => () => { if (cell.current) commitOnLeave.current(); }, []);
 
+  function stepProductQuantity(key: string, delta: -1 | 1) {
+    if (!commitProduct()) return;
+    const product = products.find(item => item.key === key);
+    if (!product) return;
+    const currentQty = fieldInteger(productQuantityInput(latest.current, product), product.quantity) ?? product.quantity;
+    const nextQty = Math.max(0, Math.min(product.quantity, currentQty + delta));
+    if (nextQty === currentQty) return;
+    const next = editBoothProduct(latest.current, products, key, 'quantity', String(nextQty));
+    if (onProductEdit) {
+      let operation: string;
+      try {
+        const expectedRevision = latest.current.productEditRevisions?.[key]?.quantityRevision ?? edits.get(key)?.quantityRevision ?? null;
+        operation = onProductEdit(key, 'quantity', nextQty, expectedRevision, versions);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : '商品数量修改未能保存。');
+        return;
+      }
+      next.productEditRevisions = { ...next.productEditRevisions,
+        [key]: { ...next.productEditRevisions?.[key], quantityRevision: operation } };
+      latest.current = next;
+      if (current.current || restoredDraft) update(next);
+    } else update(next);
+  }
+
   function startEditing(next: InputView, trigger?: HTMLElement, productKey?: string, field?: PurchaseProductField) {
     if (waiting || view || (!canEdit && next !== 'note')) return;
     returnFocus.current = trigger ?? entry.current?.querySelector<HTMLButtonElement>(next === 'note' ? '[data-field-purchase-note]' : '[data-field-price]') ?? null;
@@ -374,7 +398,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     {(error || storageError) && <p className="field-error" role="alert">{error || storageError}</p>}
   </>;
   const productInputs = <FieldBoothPurchaseProducts products={products} input={input} scope={scope} disabled={locked}
-    focused={typing} onFocus={focusProduct} onChange={changeProduct} onBlur={commitProduct} />;
+    focused={typing} onFocus={focusProduct} onChange={changeProduct} onBlur={commitProduct}
+    onStepQuantity={locked ? undefined : stepProductQuantity} />;
   const photos = input.images.length > 0 && <DraftPhotos images={input.images} remove={locked ? undefined : id =>
     setFields({ images: input.images.filter(item => item.id !== id) })} />;
   const amountValue = boothAmountInput(input, products);

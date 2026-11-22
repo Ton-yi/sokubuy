@@ -1,148 +1,53 @@
-.field-mark-panel {
-  display: grid;
-  gap: 10px;
-}
+.field-mark-panel { display: grid; gap: 10px; }
 
-.field-mark-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-}
+.field-mark-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 
-.field-mark-row > select {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  font-size: 16px;
-}
+.field-mark-row > select { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
 
-.field-mark-action {
-  min-height: 44px;
-  white-space: nowrap;
-  touch-action: pan-y;
-}
+.field-mark-action { min-height: 44px; white-space: nowrap; touch-action: pan-y; }
 
 .field-mark-combobox {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  min-height: 44px;
-  border: 1px solid var(--field-line);
-  border-radius: 9px;
-  overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 44px;
+  border: 1.5px solid var(--ui-border-subtle); border-radius: var(--ui-r-sm); overflow: hidden;
 }
-
-.field-mark-combobox:focus-within {
-  outline: 2px solid #688e70;
-  outline-offset: 1px;
-}
-
+.field-mark-combobox:focus-within { outline: 2px solid var(--ui-accent-ring); outline-offset: 1px; }
 .field-mark-combobox input {
-  width: 100%;
-  min-width: 0;
-  padding: 0 9px;
-  font-size: 16px;
-  border: 0;
-  border-radius: 0;
-  outline: 0;
-  box-shadow: none;
+  width: 100%; min-width: 0; padding: 0 9px; font-size: 16px; border: 0; border-radius: 0;
+  outline: 0; box-shadow: none; background: var(--ui-surface-lowest); color: var(--ui-ink);
 }
-
 .field-mark-combobox button {
-  display: grid;
-  place-items: center;
-  min-width: 42px;
-  padding: 0;
-  color: var(--field-ink);
-  background: #f3f7ef;
-  border: 0;
-  border-inline-start: 1px solid var(--field-line);
-  border-radius: 0;
+  display: grid; place-items: center; min-width: 42px; padding: 0;
+  color: var(--ui-ink); background: var(--ui-surface-base); border: 0;
+  border-inline-start: 1px solid var(--ui-border-hairline); border-radius: 0;
 }
-
-.field-mark-combobox button[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
+.field-mark-combobox button[aria-expanded='true'] svg { transform: rotate(180deg); }
 
 .field-mark-booth-options {
   max-block-size: min(13rem, calc(var(--live-field-viewport, 100dvh) * .3));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  margin: 5px 0 0;
-  padding: 3px;
-  list-style: none;
-  border: 1px solid var(--field-line);
-  border-radius: 9px;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  margin: 5px 0 0; padding: 3px; list-style: none;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
 }
-
-.field-mark-booth-options:empty {
-  border: 0;
-  padding: 0;
-}
-
+.field-mark-booth-options:empty { border: 0; padding: 0; }
 .field-mark-booth-options li {
-  display: grid;
-  gap: 2px;
-  padding: 7px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  cursor: pointer;
+  display: grid; gap: 2px; padding: 7px 8px; border-radius: 6px;
+  font-size: 13px; overflow-wrap: anywhere; cursor: pointer;
 }
+.field-mark-booth-options li + li { margin-block-start: 1px; }
+.field-mark-booth-options li[aria-selected='true'] { color: var(--ui-accent-soft-fg); background: var(--ui-accent-soft); }
+.field-mark-booth-options li:is(:hover, [data-active]) { background: var(--ui-surface-high); }
+.field-mark-booth-options span, .field-mark-booth-empty, .field-mark-hint { color: var(--field-muted, var(--ui-ink-muted)); font-size: 12px; line-height: 1.5; }
+.field-mark-booth-empty { margin: 5px 2px; }
+.field-mark-hint, .field-mark-panel > .field-error { margin: 0; }
 
-.field-mark-booth-options li + li {
-  margin-block-start: 1px;
-}
-
-.field-mark-booth-options li[aria-selected='true'] {
-  color: #315c44;
-  background: #eff5e9;
-}
-
-.field-mark-booth-options li:is(:hover, [data-active]) {
-  background: #e0ebd9;
-}
-
-.field-mark-booth-options span, .field-mark-booth-empty, .field-mark-hint {
-  color: var(--field-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.field-mark-booth-empty {
-  margin: 5px 2px;
-}
-
-.field-mark-hint, .field-mark-panel > .field-error {
-  margin: 0;
-}
-
-.field-mark-commands {
-  display: grid;
-  gap: 5px;
-  color: var(--field-muted);
-  font-size: 13px;
-}
-
-.field-mark-commands > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
+.field-mark-commands { display: grid; gap: 5px; color: var(--field-muted, var(--ui-ink-muted)); font-size: 13px; }
+.field-mark-commands > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .field-mark-commands button {
-  min-height: 38px;
-  padding: 4px 10px;
-  border: 1px solid var(--field-line);
-  border-radius: 999px;
-  color: var(--field-ink);
-  background: #fff;
-  overflow-wrap: anywhere;
+  min-height: 38px; padding: 4px 10px;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill);
+  color: var(--ui-ink); background: var(--ui-surface-lowest); overflow-wrap: anywhere;
 }
-
 .field-mark-commands button[aria-pressed='true'] {
-  border-color: #688e70;
-  color: #315c44;
-  background: #e0ebd9;
+  border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); background: var(--ui-accent-soft);
 }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { type LucideIcon } from 'lucide-react';
+import { MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
@@ -60,7 +60,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
 
   return <header className="field-booth-detail-header">
     <button type="button" data-no-swipe className="field-detail-header-close" onClick={onClose} aria-label={closeLabel}>
-      <img src="/icons/field-detail-close.svg" alt="" />
+      <X size={18} />
     </button>
     {(subtitle || subtitleEnd) && <small className="field-detail-subtitle" title={subtitle}>
       <span>{subtitle}</span>{subtitleEnd}
@@ -79,7 +79,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
       }}>
       <button type="button" ref={trigger} className="field-detail-more" aria-label="更多操作"
         aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen(previous => !previous)}>
-        <img src="/icons/field-detail-menu.svg" alt="" />
+        <MoreHorizontal size={18} />
       </button>
       {open && <div id={menuId} ref={items} popover={anchorMenu ? 'manual' : undefined} className="field-detail-menu-items" role="group" aria-label="更多操作">
         {actions.map(({ label, icon: Icon, onSelect, disabled }) => <button type="button" key={label} disabled={disabled}

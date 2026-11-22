@@ -52,7 +52,7 @@
               terracotta: { light: '#f8f3ef', dark: '#0e0a07' },
               indigo: { light: '#f1f4f9', dark: '#080b0f' },
             };
-            const themeColor = scene === 'expressive' ? '#1f463d' : canvasColors[theme][resolved];
+            const themeColor = canvasColors[theme][resolved];
             meta.setAttribute('content', themeColor);
           }
         }

@@ -40,7 +40,7 @@ export function useFieldImagePreload({ client, teamId, eventId, userId }: FieldI
 
 export function FieldImagePreload({ current, start, stop }: ReturnType<typeof useFieldImagePreload>) {
   const p = current?.progress;
-  return <section className="live-field-form" aria-label="活动图片预载">
+  return <section className="field-image-preload" aria-label="活动图片预载">
     <button type="button" className="secondary" onClick={current?.running ? stop : start}>
       <Download size={17} aria-hidden="true" />{current?.running ? '停止预载' : '预载本次活动所有图片'}
     </button>

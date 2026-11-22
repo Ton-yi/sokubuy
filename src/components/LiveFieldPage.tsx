@@ -1958,7 +1958,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </header>;
 
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
-  <div className="field-page live-field-page" ref={root} data-panel={tab} data-route-editing={routeEditingTasks || undefined}
+  <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
     data-map-sheet-level={mapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
     data-sheet-navigation={sheet && !mapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
@@ -2100,7 +2100,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <section hidden={tab !== 'differences'} className="field-differences" aria-label="购买对照">
           <div className="live-field-summary">
             <strong>{dayName ? `${dayName}购买对照` : selectedDay ? '当日购买对照' : '购买对照'}</strong>
-            {displayedProgress && <span>已知金额 {fieldMoney(Number.isSafeInteger(displayedProgress.knownTotalMinor) ? displayedProgress.knownTotalMinor : null)} · 待记录 {displayedProgress.remainingCount} · 待补价 {displayedProgress.pendingPriceCount}</span>}
+            {displayedProgress && <dl className="live-field-summary-kpis">
+              <div><dt>已知金额</dt><dd>{fieldMoney(Number.isSafeInteger(displayedProgress.knownTotalMinor) ? displayedProgress.knownTotalMinor : null)}</dd></div>
+              <div><dt>待记录</dt><dd>{displayedProgress.remainingCount}</dd></div>
+              <div><dt>待补价</dt><dd>{displayedProgress.pendingPriceCount}</dd></div>
+            </dl>}
             {progress && <div className="live-field-detail-actions">
               <button type="button" className="secondary" onClick={event => openSheet({ kind: 'settle', scope: 'day' }, event.currentTarget)}>
                 {selectedDay ? '当天结算' : '结算明细'}</button>
@@ -2342,7 +2346,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
             retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
             onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
-              ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined} />,
+              ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined}
+            onStepQuantity={detailWritable && !legacyWithDraft && !detailAttempt && !busy && !batchBusy
+              ? (key, nextQuantity, expectedRevision) => {
+                  const versions = Object.fromEntries(detailGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? '']));
+                  try { productEdits.save(detailGroup, versions, key, 'quantity', nextQuantity, expectedRevision); } catch (cause) { setWriteError(cause instanceof Error ? cause.message : '商品数量修改未能保存。'); }
+                }
+              : undefined} />,
           purchase: <>
             {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}

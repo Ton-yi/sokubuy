@@ -1,89 +1,39 @@
 .field-task-comments {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  padding-top: 14px;
-  margin-top: 12px;
-  border-top: 1px solid var(--field-line);
+  display: grid; gap: 12px; min-width: 0; padding-top: 14px; margin-top: 12px;
+  border-top: 1px solid var(--ui-border-hairline);
 }
-
 .field-task-comments > h3 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  font-size: 16px;
-  color: var(--field-ink);
+  display: flex; align-items: center; gap: 7px; margin: 0; font-size: 16px; color: var(--field-ink, var(--ui-ink));
 }
-
-.field-task-comment-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
+.field-task-comment-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .field-task-comment-list:empty { display: none; }
 .field-task-comment { scroll-margin-block: 16px; }
-.field-task-comment .field-chat-message-meta {
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-}
+.field-task-comment .field-chat-message-meta { flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .field-task-comment .field-chat-message-content { max-width: 100%; }
-.field-task-comment .field-chat-bubble {
-  width: fit-content;
-  max-width: 100%;
-  padding: 6px 10px;
-}
+.field-task-comment .field-chat-bubble { width: fit-content; max-width: 100%; padding: 6px 10px; }
 .field-task-comment.own .field-chat-bubble { margin-inline-start: auto; }
 .field-task-comment .field-task-comment-edit {
-  position: relative;
-  width: 26px;
-  min-width: 26px;
-  min-height: 26px;
-  padding: 0;
-  color: var(--field-muted);
+  position: relative; width: 26px; min-width: 26px; min-height: 26px; padding: 0;
+  color: var(--ui-ink-muted);
 }
 .field-task-comment[data-comment-editing],
 .field-task-comment[data-comment-editing] .field-chat-message-content { width: 100%; max-width: 100%; }
 .field-task-comment[data-comment-editing] :is(.field-chat-avatar, .field-chat-avatar-space) { display: none; }
-.field-task-comment[data-comment-editing] .field-chat-bubble {
-  width: 100%;
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
+.field-task-comment[data-comment-editing] .field-chat-bubble { width: 100%; border: 0; padding: 0; background: transparent; }
 .field-task-comment-compose { min-width: 0; }
 .field-task-comment-compose > .field-error { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 .field-task-comment-attachments {
-  display: flex;
-  grid-column: 1 / -1;
-  min-width: 0;
-  gap: 4px;
-  overflow-x: auto;
+  display: flex; grid-column: 1 / -1; min-width: 0; gap: 4px; overflow-x: auto;
 }
 .field-task-comment-attachments .field-chat-compose-chip { max-width: min(100%, 260px); }
 .field-task-comment[data-comment-editing] .field-task-comment-compose textarea,
 .field-task-comment[data-comment-editing] .field-chat-compose-actions { grid-column: 1 / -1; }
 .field-task-comment[data-comment-editing] .field-chat-compose-actions { justify-self: end; }
-
-.field-task-comments-older {
-  justify-self: start;
-}
-
+.field-task-comments-older { justify-self: start; }
 .field-task-comments-empty, .field-task-comments-notice {
-  margin: 0;
-  color: var(--field-muted);
-  font-size: 13px;
+  margin: 0; color: var(--field-muted, var(--ui-ink-muted)); font-size: 13px;
 }
-
 .field-task-comments-notice {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px;
 }
-
-.field-task-comments-notice button {
-  min-height: 36px;
-}
+.field-task-comments-notice button { min-height: 36px; }

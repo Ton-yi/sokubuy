@@ -1,110 +1,108 @@
 .field-deferral-picker {
-  display:grid; gap:8px; padding:10px 12px; background:#f3f7ee;
-  border:1px solid var(--field-line,#dfe6da); border-radius:12px; color:var(--field-ink,#243d29);
+  display: grid; gap: 8px; padding: 10px 12px;
+  background: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+  color: var(--field-ink, var(--ui-ink));
 }
-.field-deferral-heading,.field-deferral-recipients header {
-  display:flex; align-items:center; justify-content:space-between; gap:8px;
+.field-deferral-heading, .field-deferral-recipients header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.field-deferral-heading strong,.field-deferral-recipients header strong {
-  display:inline-flex; align-items:center; gap:7px; font-size:13px;
+.field-deferral-heading strong, .field-deferral-recipients header strong {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 13px;
 }
-.field-deferral-heading .field-icon-button,.field-deferral-recipients .field-icon-button { min-width:40px;min-height:40px; }
-.field-deferral-clock-row { display:flex;align-items:center;gap:8px;min-width:0; }
-.field-deferral-wheel { border:0;padding:0;margin:0;min-width:0;flex:1; }
+.field-deferral-heading .field-icon-button, .field-deferral-recipients .field-icon-button { min-width: 40px; min-height: 40px; }
+.field-deferral-clock-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.field-deferral-wheel { border: 0; padding: 0; margin: 0; min-width: 0; flex: 1; }
 .field-deferral-confirm {
-  min-width:48px;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:2px;padding:6px;background:#315c44;color:#fff;border-radius:10px;font-size:11px;
-  touch-action:pan-y;user-select:none;-webkit-touch-callout:none;
+  min-width: 48px; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; padding: 6px; background: var(--ui-accent); color: var(--ui-accent-fg);
+  border: none; border-radius: var(--ui-r-sm); font-size: 11px;
+  touch-action: pan-y; user-select: none; -webkit-touch-callout: none;
 }
-.field-deferral-confirm:disabled { opacity:.48; }
-.field-deferral-help { color:var(--field-muted,#5b6f54);font-size:11px;line-height:1.5; }
-.field-deferral-invalid { color:#975c2b; }
-.field-deferral-outcome { color:var(--field-muted,#5b6f54);font-size:12px;line-height:1.5; }
-.field-deferral-resolution { display:flex;flex-wrap:wrap;gap:8px; }
-.field-deferral-resolution button { min-height:44px; }
-.field-deferral-note,.field-event-schedule label { font-size:12px; }
-.field-deferral-picker :is(input,textarea),.field-event-schedule input { font-size:16px;min-width:0; }
-.field-deferral-recipients { display:grid;gap:6px;padding:8px;background:#fff;border:1px solid var(--field-line,#dfe6da);border-radius:10px; }
-.field-deferral-recipient-list { display:grid;gap:4px;max-height:220px;overflow:auto;overscroll-behavior:contain; }
-.field-deferral-recipient-list button { display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 10px;text-align:left;background:#f3f6ef;border-radius:8px; }
-.field-deferral-recipient-list small { color:var(--field-muted,#5b6f54); }
-.field-deferral-visually-hidden { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+.field-deferral-confirm:disabled { opacity: .48; }
+.field-deferral-help { color: var(--field-muted, var(--ui-ink-muted)); font-size: 11px; line-height: 1.5; }
+.field-deferral-invalid { color: var(--ui-danger-fg); }
+.field-deferral-outcome { color: var(--field-muted, var(--ui-ink-muted)); font-size: 12px; line-height: 1.5; }
+.field-deferral-resolution { display: flex; flex-wrap: wrap; gap: 8px; }
+.field-deferral-resolution button { min-height: 44px; }
+.field-deferral-note, .field-event-schedule label { font-size: 12px; }
+.field-deferral-picker :is(input, textarea), .field-event-schedule input { font-size: 16px; min-width: 0; }
+.field-deferral-recipients {
+  display: grid; gap: 6px; padding: 8px;
+  background: var(--ui-surface-lowest); border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+}
+.field-deferral-recipient-list { display: grid; gap: 4px; max-height: 220px; overflow: auto; overscroll-behavior: contain; }
+.field-deferral-recipient-list button {
+  display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 10px;
+  text-align: left; background: var(--ui-surface-base); border-radius: var(--ui-r-xs); border: none; color: var(--ui-ink);
+}
+.field-deferral-recipient-list small { color: var(--field-muted, var(--ui-ink-muted)); }
+.field-deferral-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Compact swipe-rail variant — preserve all geometry */
 .field-deferral-picker[data-compact] {
-  display:flex;flex-direction:column;justify-content:center;gap:2px;
-  width:100%;min-width:0;padding:4px 7px;border:0;border-radius:0;
+  display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  width: 100%; min-width: 0; padding: 4px 7px; border: 0; border-radius: 0;
 }
-.field-deferral-picker[data-compact] .field-deferral-clock-row { gap:5px; }
-.field-deferral-picker[data-compact] .field-deferral-clock-row[hidden] { display:none; }
-.field-deferral-picker[data-compact] .field-time-wheels { gap:4px; }
-.field-deferral-picker[data-compact] .field-wheel { min-width:0;flex:1; }
+.field-deferral-picker[data-compact] .field-deferral-clock-row { gap: 5px; }
+.field-deferral-picker[data-compact] .field-deferral-clock-row[hidden] { display: none; }
+.field-deferral-picker[data-compact] .field-time-wheels { gap: 4px; }
+.field-deferral-picker[data-compact] .field-wheel { min-width: 0; flex: 1; }
 .field-deferral-picker[data-compact] .field-wheel-label {
-  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-.field-deferral-picker[data-compact] .field-wheel-options {
-  --wheel-peek:12px;
-}
-.field-deferral-picker[data-compact] .field-deferral-confirm { min-width:44px;min-height:44px; }
+.field-deferral-picker[data-compact] .field-wheel-options { --wheel-peek: 12px; }
+.field-deferral-picker[data-compact] .field-deferral-confirm { min-width: 44px; min-height: 44px; }
 .field-deferral-picker[data-compact] .field-deferral-help,
 .field-deferral-recipient-error {
-  min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2;
+  min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.2;
 }
-.field-deferral-picker[data-compact] .field-deferral-help { touch-action:pan-y; }
-.field-deferral-picker[data-compact] .field-deferral-recipients {
-  gap:3px;padding:0;border:0;background:none;min-width:0;
-}
-.field-deferral-recipient-search { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px; }
-.field-deferral-recipient-search input { width:100%;height:32px;min-height:0;padding:3px 6px; }
-.field-deferral-recipient-search button { min-height:32px;padding:3px 5px;white-space:nowrap; }
+.field-deferral-picker[data-compact] .field-deferral-help { touch-action: pan-y; }
+.field-deferral-picker[data-compact] .field-deferral-recipients { gap: 3px; padding: 0; border: 0; background: none; min-width: 0; }
+.field-deferral-recipient-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.field-deferral-recipient-search input { width: 100%; height: 32px; min-height: 0; padding: 3px 6px; }
+.field-deferral-recipient-search button { min-height: 32px; padding: 3px 5px; white-space: nowrap; }
 .field-deferral-picker[data-compact] .field-deferral-recipient-list {
-  display:flex;min-width:0;overflow:auto;scrollbar-width:none;touch-action:pan-x;
+  display: flex; min-width: 0; overflow: auto; scrollbar-width: none; touch-action: pan-x;
 }
 .field-deferral-picker[data-compact] .field-deferral-recipient-list button {
-  flex:none;min-height:36px;gap:4px;white-space:nowrap;
+  flex: none; min-height: 36px; gap: 4px; white-space: nowrap;
 }
-.field-deferral-picker[data-compact]:has(.field-deferral-recipient-error) { padding-block:1px; }
-.field-deferral-picker[data-compact]:has(.field-deferral-recipient-error) .field-deferral-recipients { gap:2px; }
-.field-deferral-picker[data-compact]:has(.field-deferral-recipient-error) .field-deferral-recipient-list button { min-height:32px; }
-.field-deferral-recipient-error { color:#975c2b; }
-.field-event-schedule { display:grid;gap:8px;padding:8px 0;font-size:12px; }
-.field-event-schedule fieldset { display:grid;gap:8px;border:0;padding:0;min-width:0; }
-.field-event-schedule legend { font-weight:600;margin-bottom:6px; }
-.field-event-schedule fieldset>div { display:flex;flex-wrap:wrap;gap:8px; }
-.field-event-schedule .text-button { justify-self:start; }
+.field-deferral-picker[data-compact]:has(.field-deferral-recipient-error) { padding-block: 1px; }
+.field-deferral-picker[data-compact]:has(.field-deferral-recipient-error) .field-deferral-recipients { gap: 2px; }
+.field-deferral-picker[data-compact]:has(.field-deferral-recipient-error) .field-deferral-recipient-list button { min-height: 32px; }
+.field-deferral-recipient-error { color: var(--ui-danger-fg); }
+.field-event-schedule { display: grid; gap: 8px; padding: 8px 0; font-size: 12px; }
+.field-event-schedule fieldset { display: grid; gap: 8px; border: 0; padding: 0; min-width: 0; }
+.field-event-schedule legend { font-weight: 600; margin-bottom: 6px; }
+.field-event-schedule fieldset > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.field-event-schedule .text-button { justify-self: start; }
 
 .field-deferral-picker:not([data-compact]) {
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
+  width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr);
 }
 .field-deferral-picker:not([data-compact]) .field-deferral-clock-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: stretch;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch;
 }
 .field-deferral-picker:not([data-compact]) .field-time-wheels {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%;
 }
 .field-deferral-picker:not([data-compact]) .field-wheel { min-width: 0; }
 .field-deferral-picker:not([data-compact]) .field-deferral-confirm { align-self: end; min-height: 48px; }
 .field-deferral-note, .field-deferral-note textarea, .field-deferral-recipients { min-width: 0; width: 100%; }
 .field-deferral-note textarea { resize: vertical; }
 .field-detail-sections .live-field-detail-defer .field-deferral-picker {
-  padding: 8px 0 0;
-  border: 0;
-  background: transparent;
+  padding: 8px 0 0; border: 0; background: transparent;
 }
-
+/* Disclosure chevron */
 .field-deferral-disclosure > button {
-  display:flex; align-items:center; gap:6px; width:100%; min-height:34px;
-  padding:0; color:inherit; background:transparent; border:0; text-align:start; font-weight:600;
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px;
+  padding: 0; color: inherit; background: transparent; border: 0; text-align: start; font-weight: 600;
 }
-.field-deferral-disclosure > button svg { transition:transform 180ms cubic-bezier(.2,.75,.3,1); }
-.field-deferral-disclosure > button[aria-expanded=true] svg { transform:rotate(90deg); }
-.field-deferral-reveal { display:grid; grid-template-rows:0fr; overflow:clip; }
-.field-deferral-reveal > div { min-height:0; }
-.field-sheet:has(.field-deferral-disclosure[data-moving]) { overflow-anchor:none; }
-@media (prefers-reduced-motion:reduce) {
-  .field-deferral-disclosure > button svg { transition:none; }
+.field-deferral-disclosure > button svg { transition: transform 180ms cubic-bezier(.2,.75,.3,1); }
+.field-deferral-disclosure > button[aria-expanded=true] svg { transform: rotate(90deg); }
+.field-deferral-reveal { display: grid; grid-template-rows: 0fr; overflow: clip; }
+.field-deferral-reveal > div { min-height: 0; }
+.field-sheet:has(.field-deferral-disclosure[data-moving]) { overflow-anchor: none; }
+@media (prefers-reduced-motion: reduce) {
+  .field-deferral-disclosure > button svg { transition: none; }
 }

@@ -251,7 +251,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
 
   const authFailure = account && 'error' in account ? account : undefined;
   const error = !client ? '活动服务暂时不可用。' : authFailure?.error;
-  return <main className="main-content">
+  return <main className="main-content" data-ui-root="" data-ui-scene="expressive">
     <section className="panel event-maps" aria-label="活动现场">
       <h1>活动现场</h1>
       {error ? <p role="alert">{error}</p> : <p role="status">正在确认登录状态…</p>}

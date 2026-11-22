@@ -13,9 +13,9 @@
   justify-content:center;
   gap:4px;
   min-height:44px;
-  color:var(--field-ink);
-  background:#fff;
-  border:1px solid var(--field-line);
+  color:var(--ui-ink);
+  background:var(--ui-surface-lowest);
+  border:1px solid var(--ui-border-subtle);
   border-radius:11px;
   padding:0 10px;
   font-size:13px;
