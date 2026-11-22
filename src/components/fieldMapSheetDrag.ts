@@ -7,7 +7,6 @@ type Point = { y: number; at: number };
 export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOptions, close: () => void) {
   const backdrop = sheet.parentElement!;
   const page = sheet.closest<HTMLElement>('.live-field-page');
-  // These siblings resolve percentages against the same container as the sheet itself.
   function measureStop(level: MapSheetLevel) {
     const probe = document.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
@@ -27,32 +26,76 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   let level = options().level;
   let displayedLevel = level;
   let visibleHeight: number | undefined;
+  let deferredPresent: MapSheetLevel | 'closed' | undefined;
+  let lockedHigh: number | null = null;
   let drag: { from: number; stops: MapSheetStops; last: Point; velocity: number; start: Point; launch: number; launchAt: number } | undefined;
+
+  function cameraControls(): HTMLElement | null {
+    return page && typeof page.querySelector === 'function'
+      ? page.querySelector<HTMLElement>('.field-map-camera-controls') : null;
+  }
 
   function present(next: MapSheetLevel) {
     if (displayedLevel === next) return;
     displayedLevel = next;
     options().onLevel(next);
   }
-  function paint(height: number, low: number) {
-    visibleHeight = height;
-    page?.style.setProperty('--live-field-map-sheet-height', `${height}px`);
-    // Below low the whole card leaves the screen with the finger; its controls keep their sizes.
-    sheet.style.setProperty('--map-sheet-motion-height', `${Math.max(low, height)}px`);
-    sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, low - height)}px`);
-    const opacity = mapSheetDismissOpacity(height, low);
-    if (opacity < 1) sheet.style.opacity = String(opacity);
-    else sheet.style.removeProperty('opacity');
+
+  function lockHeight(high: number) {
+    if (lockedHigh === null) {
+      const controls = cameraControls();
+      if (controls) {
+        controls.dataset.sheetMoving = 'true';
+        controls.style.willChange = 'transform';
+      }
+      sheet.style.willChange = 'transform';
+    }
+    // Refresh the layout-locked height whenever the high anchor changes so a
+    // viewport resize (safe-area shift, orientation change) does not freeze an
+    // out-of-date height mid-drag or mid-settle.
+    if (lockedHigh !== high) {
+      sheet.style.setProperty('--map-sheet-motion-height', `${high}px`);
+      lockedHigh = high;
+    }
   }
-  function reset() {
-    visibleHeight = undefined;
+  function unlockHeight() {
+    lockedHigh = null;
     sheet.style.removeProperty('--map-sheet-motion-height');
     sheet.style.removeProperty('--field-sheet-offset');
+    sheet.style.removeProperty('transform');
     sheet.style.removeProperty('opacity');
+    sheet.style.removeProperty('will-change');
+    const controls = cameraControls();
+    if (controls) {
+      delete controls.dataset.sheetMoving;
+      controls.style.removeProperty('transform');
+      controls.style.removeProperty('will-change');
+    }
+  }
+
+  function paint(height: number, anchors: MapSheetStops) {
+    visibleHeight = height;
+    lockHeight(anchors.high);
+    // Compositor-only motion: translate the visible top edge relative to the
+    // layout-locked box, so no layout or style recalc happens per frame.
+    const translateY = anchors.high - height;
+    sheet.style.transform = `translate3d(0, ${translateY}px, 0)`;
+    const opacity = mapSheetDismissOpacity(height, anchors.low);
+    if (opacity < 1) sheet.style.opacity = String(opacity);
+    else sheet.style.removeProperty('opacity');
+    // Move the camera controls with the sheet's visible top; CSS pins them to
+    // bottom:10px while data-sheet-moving is set.
+    const controls = cameraControls();
+    if (controls) controls.style.transform = `translate3d(0, ${-Math.max(0, height)}px, 0)`;
+  }
+
+  function reset() {
+    visibleHeight = undefined;
+    unlockHeight();
     sheet.dataset.sheetMotion = 'rest';
   }
+
   function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false) {
-    // Keep the transition's timing when a resize updates its physical destination.
     const changingLevel = !opening && next !== 'closed' && (next !== level || (destination?.target === next && destination.changingLevel));
     const anchors = stops();
     const start = opening ? 0 : visibleHeight ?? sheet.getBoundingClientRect().height;
@@ -60,28 +103,50 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     cancelAnimationFrame(frame);
     drag = undefined;
     onSettled = after;
-    if (next !== 'closed') {
-      present(next);
+
+    // Decide whether to present the new level immediately. Only transitions
+    // that need compact-level hidden sections visible (low → middle, low → high)
+    // commit the React state now. Everything else defers until finish().
+    const wantsPresent = next !== 'closed';
+    const needsEarlyPresent = wantsPresent && displayedLevel === 'low' && next !== 'low';
+    if (wantsPresent) {
+      if (needsEarlyPresent) { present(next); deferredPresent = undefined; }
+      else deferredPresent = next;
       level = next;
       if (next !== 'high') sheet.scrollTop = 0;
+    } else {
+      deferredPresent = 'closed';
     }
+
     sheet.dataset.sheetMotion = next === 'closed' ? 'closing' : 'settling';
     destination = { target: next, changingLevel };
+
     const finish = () => {
       destination = undefined;
-      page?.style.setProperty('--live-field-map-sheet-height', `${target}px`);
+      // Apply any deferred present after the animation ends.
+      if (deferredPresent && deferredPresent !== 'closed') present(deferredPresent);
+      const resting = deferredPresent === 'closed' ? 0 : anchors[level];
+      deferredPresent = undefined;
+      // Only now does the camera controls layout variable update; one single
+      // mutation at rest instead of a per-frame thrash.
+      page?.style.setProperty('--live-field-map-sheet-height', `${resting}px`);
       if (next === 'closed') close();
       reset();
       if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
     };
+
     if (immediate || Math.abs(start - target) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
     const motion = mapSheetSettle(start, target, speed, changingLevel);
-    const began = performance.now();
-    paint(start, anchors.low);
+    // Paint the starting frame so the browser renders from the right place
+    // before the first rAF tick. The clock itself starts on the first callback
+    // so the elapsed time aligns with real vsync, eliminating frame-0 skip.
+    paint(start, anchors);
+    let began: number | null = null;
     const tick = (now: number) => {
+      if (began === null) began = now;
       const elapsed = now - began;
       if (elapsed >= motion.duration) { finish(); return; }
-      paint(motion.heightAt(elapsed), anchors.low);
+      paint(motion.heightAt(elapsed), anchors);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -92,14 +157,19 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     const from = visibleHeight ?? sheet.getBoundingClientRect().height;
     const anchors = stops();
     if (destination) {
-      // A caught animation behaves like the stop nearest the finger, not its old destination.
       const levels: MapSheetLevel[] = ['low', 'middle', 'high'];
       level = levels.reduce((near, next) => Math.abs(from - anchors[next]) < Math.abs(from - anchors[near]) ? next : near);
     }
+    // A caught in-flight settle may have deferred a present; now that the finger
+    // owns the sheet, pin level to the physical layout nearest the finger.
+    if (deferredPresent && deferredPresent !== 'closed') present(deferredPresent === level ? deferredPresent : level);
+    deferredPresent = undefined;
     destination = undefined;
     onSettled = undefined;
     drag = { from, stops: anchors, last: start, velocity: 0, start, launch: 0, launchAt: start.at };
     sheet.dataset.sheetMotion = 'dragging';
+    lockHeight(anchors.high);
+    paint(from, anchors);
   }
   function move(point: Point) {
     if (!drag) return;
@@ -108,7 +178,6 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     if (point.at > drag.last.at) {
       const dt = point.at - drag.last.at;
       const delta = drag.last.y - point.y;
-      // Seed from the first deliberate stroke. Later samples smooth jitter and discard a stale launch after a pause.
       drag.velocity = drag.last === drag.start && dt < 90
         ? delta / Math.max(14, dt) : fieldListDragVelocity(drag.velocity, delta, dt);
       if (dt >= 52 || (drag.launch * delta < 0 && Math.abs(delta) >= 3)) drag.launch = 0;
@@ -118,8 +187,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       }
       drag.last = point;
     }
-    // Keep the touched layout mounted until release commits the next stop.
-    paint(height, drag.stops.low);
+    paint(height, drag.stops);
   }
   function release(point: Point) {
     if (!drag) return;
@@ -139,7 +207,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       const height = Math.min(visibleHeight ?? drag.from, next.high);
       drag.stops = next;
       drag.from = height - (drag.start.y - drag.last.y);
-      paint(height, next.low);
+      paint(height, next);
     } else if (destination) settle(destination.target, 0, false, onSettled);
   }
   const observer = new ResizeObserver(resize);

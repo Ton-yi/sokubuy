@@ -24,8 +24,10 @@ export const taskCardVelocityWindow = 100;
 export function taskCardSwipeIntent(x: number, y: number): SwipeAxis | null {
   const horizontal = Math.abs(x);
   const vertical = Math.abs(y);
-  if (horizontal >= taskCardSwipeDeadzone && horizontal >= vertical * 1.35) return 'horizontal';
-  if (vertical >= 8 && vertical >= horizontal * 1.15) return 'vertical';
+  // Slightly tolerant cone so natural curved thumb arcs commit to horizontal
+  // before the finger drifts; vertical requires a cleaner upright arc.
+  if (horizontal >= taskCardSwipeDeadzone && horizontal >= vertical * 1.2) return 'horizontal';
+  if (vertical >= 10 && vertical >= horizontal * 1.25) return 'vertical';
   return null;
 }
 
@@ -101,4 +103,47 @@ export function fieldSheetBackdropOpacity(offset: number, height: number): numbe
 export function fieldSheetReleaseDuration(remainingPx: number, velocity: number, dismiss: boolean): number {
   if (dismiss) return Math.round(Math.max(145, Math.min(245, 220 - Math.max(0, velocity) * 55 + Math.min(25, remainingPx * 0.04))));
   return Math.round(Math.max(160, Math.min(260, 175 + Math.sqrt(Math.max(0, remainingPx)) * 4.5)));
+}
+
+// A single vertical finger step routed through three contiguous zones:
+//   Zone 1: dismiss offset (> 0) grows downward and shrinks upward.
+//   Zone 2: content scroll (0..maxScroll).
+//   Zone 3: bottom overscroll (bottomPullRaw < 0) past maxScroll.
+// stepY > 0 ⇒ finger moves down: unwind bottomPull → scroll up → grow offset.
+// stepY < 0 ⇒ finger moves up:   unwind offset    → scroll down → accrue bottomPull.
+// `leftoverDown` reports any downward step beyond what the local zones could absorb
+// (positive when offsetCapacity is false and the finger still has downward travel,
+//  so callers can delegate the remainder to e.g. a map handoff).
+export type FieldSheetZoneState = { offset: number; scrollTop: number; bottomPullRaw: number };
+export type FieldSheetApplyResult = FieldSheetZoneState & { leftoverDown: number };
+
+export function fieldSheetApplyStep(state: FieldSheetZoneState, stepY: number,
+  maxScroll: number, offsetCapacity: boolean): FieldSheetApplyResult {
+  let { offset, scrollTop, bottomPullRaw } = state;
+  if (!Number.isFinite(stepY) || stepY === 0) return { offset, scrollTop, bottomPullRaw, leftoverDown: 0 };
+  const max = Math.max(0, maxScroll);
+  if (stepY > 0) {
+    let remaining = stepY;
+    if (bottomPullRaw < 0) {
+      const consume = Math.min(remaining, -bottomPullRaw);
+      bottomPullRaw += consume; remaining -= consume;
+    }
+    if (remaining > 0 && scrollTop > 0) {
+      const consume = Math.min(remaining, scrollTop);
+      scrollTop = Math.max(0, scrollTop - consume); remaining -= consume;
+    }
+    if (remaining > 0 && offsetCapacity) { offset += remaining; remaining = 0; }
+    return { offset, scrollTop, bottomPullRaw, leftoverDown: remaining };
+  }
+  let remaining = -stepY;
+  if (offset > 0) {
+    const consume = Math.min(remaining, offset);
+    offset = Math.max(0, offset - consume); remaining -= consume;
+  }
+  if (remaining > 0 && scrollTop < max) {
+    const consume = Math.min(remaining, max - scrollTop);
+    scrollTop = Math.min(max, scrollTop + consume); remaining -= consume;
+  }
+  if (remaining > 0) bottomPullRaw -= remaining;
+  return { offset, scrollTop, bottomPullRaw, leftoverDown: 0 };
 }

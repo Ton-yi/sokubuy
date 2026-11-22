@@ -102,7 +102,7 @@
   padding:0;
   list-style:none;
 }
-.live-field-map-results-scroll > .field-task-list + .live-field-map-empty-booths { margin-top:8px; }
+.live-field-map-results-scroll .field-task-list + .live-field-map-empty-booths { margin-top:8px; }
 .live-field-map-empty-booths > li { content-visibility:auto; contain-intrinsic-size:auto 54px; }
 .live-field-map-empty-booths button {
   display:flex;

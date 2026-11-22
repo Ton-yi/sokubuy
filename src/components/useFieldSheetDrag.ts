@@ -1,19 +1,31 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { createMapSheetDrag, type MapSheetOptions } from './fieldMapSheetDrag.ts';
 import type { MapSheetDestination } from '../lib/field-map-sheet-motion.ts';
-import { shouldDismissFieldSheet, fieldSheetBackdropOpacity, fieldSheetDragOffset, fieldSheetReleaseDuration } from '../lib/swipe.ts';
+import { fieldSheetApplyStep, fieldSheetDragOffset, shouldDismissFieldSheet, fieldSheetBackdropOpacity, fieldSheetReleaseDuration } from '../lib/swipe.ts';
+import { fieldListDragVelocity, fieldListGlide, fieldListPullOffset, fieldListRebound, fieldListReleaseVelocity } from '../lib/field-list-pull.ts';
 
 type Point = { x: number; y: number; at: number };
 type Drag = {
   id: number;
   touchTarget?: Element;
   start: Point;
-  samples: Point[];
+  last: Point;
   canMove: boolean;
   canExpand: boolean;
   startDistance: number;
   keyboardInput?: HTMLElement;
-  moving?: 'down' | 'up';
+  axis: 'pending' | 'vertical';
+  moving: boolean;
+  initialScrollTop: number;
+  offset: number;
+  bottomPullRaw: number;
+  mapHandoff: boolean;
+  handoffStartY?: number;
+  grip: boolean;
+  speed: number;
+  cardSwipe: boolean;
+  caughtRebound: boolean;
+  cssBlocksVertical: boolean;
 };
 
 type DragOptions = {
@@ -23,8 +35,14 @@ type DragOptions = {
   keyboardInput?: () => HTMLElement | undefined;
 };
 
-const controls = 'input, textarea, select, a, dialog, [contenteditable], [role=listbox], [data-no-swipe], [data-field-sheet-pull]';
+// Only these interactive surfaces must reclaim their own vertical gestures.
+// Everything else (buttons, inputs) now cooperates with sheet drag.
+const hardExcluded = 'select, dialog, [contenteditable], [role=listbox], input[type=range], [draggable=true], '
+  + '.field-deferral-picker, .field-wheel, .field-detail-order, .field-route-editor, .field-mark-panel, .field-chat, '
+  + '.field-event-schedule, .field-route-arrow-settings, .field-team-tools, .field-chat-mentions';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
+const pullAreas = '[data-field-sheet-pull]';
+const allowedInteractive = 'button, input, textarea';
 
 export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean,
   options?: DragOptions) {
@@ -43,6 +61,33 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     let drag: Drag | undefined;
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressClickUntil = 0;
+    let glideFrame = 0;
+    let reboundFrame = 0;
+    const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function stopGlide() { if (glideFrame) { cancelAnimationFrame(glideFrame); glideFrame = 0; } }
+    function stopRebound() { if (reboundFrame) { cancelAnimationFrame(reboundFrame); reboundFrame = 0; } }
+    function stopReleaseAnimations() { stopGlide(); stopRebound(); }
+
+    function activeScroller(): HTMLElement { return latest.current.options?.scrollArea?.current ?? sheet; }
+    function overscrollTargetEl(): HTMLElement {
+      const scroller = activeScroller();
+      return scroller.querySelector<HTMLElement>('.field-sheet-content') ?? scroller;
+    }
+
+    function setBottomPull(raw: number) {
+      const target = overscrollTargetEl();
+      if (raw >= 0 || reducedMotion()) {
+        target.style.removeProperty('transform');
+        target.style.removeProperty('will-change');
+        delete target.dataset.sheetOverscroll;
+        return;
+      }
+      const visible = fieldListPullOffset(raw);
+      target.style.transform = `translate3d(0, ${visible.toFixed(2)}px, 0)`;
+      target.style.willChange = 'transform';
+      target.dataset.sheetOverscroll = 'active';
+    }
 
     function clearDrag() {
       const target = drag?.touchTarget;
@@ -66,31 +111,89 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         bd.style.removeProperty('--field-sheet-release-ms');
         delete bd.dataset.sheetClosing;
       }
+      setBottomPull(0);
+    }
+
+    // Classify a control that an incoming press landed on. Returns false when
+    // the surface owns its own vertical gesture (picker, map canvas, etc.).
+    function allowSurface(target: Element, grip: Element | null): boolean {
+      // Grip always drives the sheet directly.
+      if (grip) return true;
+      if (target.closest(hardExcluded)) return false;
+      // A range input explicitly owns vertical input via arrow keys and horizontal drags.
+      if (target instanceof HTMLInputElement && target.type === 'range') return false;
+      return true;
+    }
+
+    function inputAllowsDrag(target: Element): boolean {
+      if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement)) return true;
+      if (target instanceof HTMLInputElement && target.type === 'range') return false;
+      // A focused textarea with internal vertical overflow yields to its own scrolling.
+      if (target instanceof HTMLTextAreaElement && document.activeElement === target) {
+        if (target.scrollHeight > target.clientHeight + 1) return false;
+      }
+      return true;
     }
 
     function start(target: EventTarget | null, id: number, point: Point, touch = false) {
       const { disabled, dragBody, options } = latest.current;
       if (drag || releaseTimer || disabled || !(target instanceof Element)) return;
-      suppressClickUntil = 0;
       const preview = Boolean(map && options?.mapSheet?.level !== 'high');
-      const control = target.closest(controls);
-      const pullArea = control?.hasAttribute('data-field-sheet-pull') === true;
       const grip = target.closest(grips);
-      // A tap still activates a purchase or product button. A vertical drag on it changes the preview height.
-      const previewButton = preview && !grip && control?.matches('button[data-no-swipe]');
-      if (control && !pullArea && !previewButton && !options?.allowDragFrom?.(control)) return;
-      if (!grip && !dragBody) return;
-      const scroller = options?.scrollArea?.current ?? sheet;
-      // Expanded map content scrolls back to its top before a body pull can collapse it.
-      const canMove = preview || Boolean(grip) || scroller.scrollTop <= 1 || (!map && pullArea);
+      const pullArea = target.closest(pullAreas);
+      const control = grip ? null : target.closest(hardExcluded) ?? (target.matches(allowedInteractive) ? target : target.closest(allowedInteractive));
+      // Validate BEFORE touching in-flight animations — pressing an excluded
+      // control must never freeze an active rebound spring.
+      if (!allowSurface(target, grip)) return;
+      if (control && !inputAllowsDrag(control)) return;
+      // allowDragFrom opt-in keeps domain-specific surfaces (card rails, etc.) working.
+      const customAllow = options?.allowDragFrom?.(target);
+      if (!grip && !dragBody && !customAllow) return;
+      suppressClickUntil = 0;
+      // Press is accepted. Stop any in-flight glide outright; a rebound is
+      // caught so continued dragging picks up where the spring left off.
+      stopGlide();
+      const overscrollTarget = overscrollTargetEl();
+      const reboundActive = reboundFrame !== 0 || overscrollTarget.dataset.sheetOverscroll === 'active';
+      let seededBottomPullRaw = 0;
+      if (reboundActive) {
+        stopRebound();
+        const match = /translate3d\(0,\s*(-?\d+(?:\.\d+)?)px/.exec(overscrollTarget.style.transform);
+        const currentVisualY = match ? parseFloat(match[1]) : 0;
+        if (currentVisualY < 0) {
+          // Inverse of fieldListPullOffset: visual = -32 * (1 - exp(-|raw|/88))
+          // => raw = 88 * ln(1 - |visual|/32), clamped so ln stays finite.
+          seededBottomPullRaw = 88 * Math.log(1 - Math.min(0.99, Math.abs(currentVisualY) / 32));
+        }
+      }
+      // Prefer a larger tap-slop when starting on an interactive control so taps
+      // always register cleanly and only an intentional vertical drag wins.
+      const startDistance = grip ? 7 : control instanceof HTMLElement ? 12 : pullArea ? 7 : 12;
+      const scroller = activeScroller();
+      // Walk from target up to sheet: if any element's CSS touch-action already
+      // disallows vertical panning (e.g. `none` or `pan-x pinch-zoom`), the
+      // browser compositor will never start native vertical scroll even if
+      // Chromium marks touchmove `cancelable: false`.
+      let cssBlocksVertical = false;
+      if (typeof window.getComputedStyle === 'function') {
+        for (let node: Element | null = target; node; node = node === sheet ? null : node.parentElement) {
+          const ta = window.getComputedStyle(node).touchAction;
+          if (ta === 'none' || (ta.includes('pan-x') && !ta.includes('pan-y'))) {
+            cssBlocksVertical = true;
+            break;
+          }
+        }
+      }
       const keyboardInput = grip ? undefined : options?.keyboardInput?.() ??
-        (canMove ? sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input, textarea):focus') ?? undefined : undefined);
-      // A nested card still recognizes short moves as taps.
-      if (canMove || keyboardInput) drag = { id, start: point, samples: [point], canMove, canExpand: preview,
-        keyboardInput, startDistance: control && !pullArea ? 13 : 7 };
-      if (touch && drag) {
-        // A touch keeps its original target even when compact content is replaced
-        // during expansion. A detached target has no path to window or the sheet.
+        sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input, textarea):focus') ?? undefined;
+      drag = { id, start: point, last: point, canMove: true, canExpand: preview,
+        keyboardInput, startDistance, axis: 'pending', moving: false,
+        initialScrollTop: Math.max(0, scroller.scrollTop),
+        offset: 0, bottomPullRaw: seededBottomPullRaw, mapHandoff: false, grip: Boolean(grip), speed: 0,
+        cardSwipe: Boolean(target.closest('.live-field-task')),
+        caughtRebound: reboundActive,
+        cssBlocksVertical };
+      if (touch) {
         drag.touchTarget = target;
         if (target !== sheet) {
           target.addEventListener('touchmove', detachedTouchMove, { passive: false });
@@ -100,55 +203,142 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       }
     }
 
-    function move(event: Event, id: number, point: Point) {
-      if (!drag || drag.id !== id) return;
-      if (latest.current.disabled) { cancel(); return; }
-      const dx = point.x - drag.start.x;
-      const dy = point.y - drag.start.y;
-      if (!drag.moving) {
-        if ((dy < -7 && !drag.canExpand) || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) { clearDrag(); return; }
-        if (Math.abs(dy) < drag.startDistance || Math.abs(dy) < Math.abs(dx) * 1.2) return;
-        if (dy > 0 && drag.keyboardInput) {
-          // End this gesture at the keyboard. The next pull can dismiss the drawer.
-          const input = drag.keyboardInput;
-          clearDrag();
-          suppressClickUntil = point.at + 400;
-          if (event.cancelable) event.preventDefault();
-          input.blur();
-          return;
-        }
-        if (!drag.canMove || !event.cancelable) { clearDrag(); return; }
-        drag.moving = dy > 0 ? 'down' : 'up';
-        if (map) map.begin(drag.start);
-        sheet.dataset.sheetMotion = 'dragging';
-        if (event instanceof PointerEvent) {
-          try { sheet.setPointerCapture(event.pointerId); }
-          catch { /* Continue under window capture after the browser releases the pointer. */ }
-        }
-      }
-      if (!event.cancelable) { cancel(); return; }
-      // Let the sheet keep native scrolling until a downward pull is recognized.
-      event.preventDefault();
-      if (map) { map.move(point); return; }
-      drag.samples = [...drag.samples.filter(sample => point.at - sample.at <= 100), point];
-      // Downward drag tracks 1:1; a slight pullback above start gives soft rubber-band feel.
-      const offset = fieldSheetDragOffset(dy);
+    function updateOffsetStyle(offset: number) {
       sheet.style.setProperty('--field-sheet-offset', `${offset}px`);
       const bd = backdropEl();
       if (bd) bd.style.setProperty('--field-backdrop-opacity', `${fieldSheetBackdropOpacity(offset, sheet.offsetHeight)}`);
     }
 
-    function settle(at: number, dismiss: boolean, velocity = 0, fromRest = false) {
+    function resumeCaughtRebound() {
+      // A press that caught an in-flight rebound but never became a drag must
+      // restart the spring so the content is never left displaced indefinitely.
+      if (reboundFrame === 0 && overscrollTargetEl().dataset.sheetOverscroll === 'active') {
+        startRebound(0);
+      }
+    }
+
+    function resolveAxis(event: Event, dx: number, dy: number): boolean {
+      if (!drag) return false;
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+        // Clearly horizontal; yield to carousels and tab strips.
+        clearDrag();
+        resumeCaughtRebound();
+        return false;
+      }
+      if (Math.abs(dy) < drag.startDistance || Math.abs(dy) < Math.abs(dx) * 1.2) return false;
+      if (dy > 0 && drag.keyboardInput) {
+        const input = drag.keyboardInput;
+        clearDrag();
+        suppressClickUntil = event.timeStamp + 400;
+        if (event.cancelable) event.preventDefault();
+        input.blur();
+        return false;
+      }
+      if (!event.cancelable && !drag.cssBlocksVertical) { clearDrag(); resumeCaughtRebound(); return false; }
+      drag.axis = 'vertical';
+      drag.moving = true;
+      sheet.dataset.sheetMotion = 'dragging';
+      if (event instanceof PointerEvent) {
+        try { sheet.setPointerCapture(event.pointerId); } catch { /* lost pointer */ }
+      }
+      // Map handoff is deferred until the finger actually reaches the drawer.
+      // Grip always owns the whole drag — including Google Maps' high top bar.
+      // Low / middle previews own the whole drag from the first frame.
+      if (map && !drag.canExpand && !drag.grip) drag.mapHandoff = false;
+      else if (map) { drag.mapHandoff = true; map.begin(drag.start); }
+      return true;
+    }
+
+    function move(event: Event, id: number, point: Point) {
+      if (!drag || drag.id !== id) return;
+      if (latest.current.disabled) { cancel(); return; }
+      const dx = point.x - drag.start.x;
+      const dy = point.y - drag.start.y;
+      const wasPending = drag.axis === 'pending';
+      if (wasPending) { if (!resolveAxis(event, dx, dy)) return; }
+
+      if (!event.cancelable && !drag.cssBlocksVertical) { cancel(event.timeStamp); return; }
+      if (event.cancelable) event.preventDefault();
+
+      // First frame after locking vertical for non-map/body scroll: anchor stepY
+      // to the current point so we don't fire the full startDistance (12px) in
+      // one shot. Map handoff owns its own travel math via map.begin(drag.start).
+      if (wasPending && !drag.mapHandoff) drag.last = point;
+
+      let stepY = point.y - drag.last.y;
+      const dt = Math.max(0, point.at - drag.last.at);
+      if (dt > 0) drag.speed = fieldListDragVelocity(drag.speed, point.y - drag.last.y, dt);
+      const prevAt = drag.last.at;
+      drag.last = point;
+
+      const scroller = activeScroller();
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+
+      // For low / middle map preview, the map owns the whole drag at once.
+      // On a high-level map sheet, a body drag that handed off to the map can
+      // reverse back up past the handoff point — give control back to the
+      // scroller so Zone 2 scrolling resumes without releasing the finger.
+      if (drag.mapHandoff && map) {
+        if (!drag.canExpand && !drag.grip && drag.handoffStartY !== undefined
+          && point.y < drag.handoffStartY && maxScroll > 0) {
+          // Compute the upward scroll step from the crossing point so Zone 2
+          // picks up from where the finger re-entered the sheet, not the last
+          // frame — eliminating any race with the map's rAF settle.
+          stepY = point.y - drag.handoffStartY;
+          map.suspend(); // Synchronously snaps drawer back to 'high' + clears rAF.
+          sheet.dataset.sheetMotion = 'dragging';
+          drag.mapHandoff = false;
+          drag.handoffStartY = undefined;
+          // Fall through to Zone 2 scrolling with the remaining upward step.
+        } else {
+          map.move(point);
+          return;
+        }
+      }
+
+      // Grip on a non-map sheet drives dismiss offset directly: downward 1:1,
+      // upward a soft rubber-band — regardless of scrollTop, so a grip pull
+      // never fights the content scroller.
+      if (drag.grip && !map) {
+        drag.offset = fieldSheetDragOffset(dy);
+        updateOffsetStyle(drag.offset);
+        setBottomPull(0);
+        return;
+      }
+
+      // High-map sheets grow the drawer when the finger moves down past scrollTop 0,
+      // so they never accept a dismiss offset — map handoff replaces Zone 1 instead.
+      const offsetCapacity = !map;
+      const result = fieldSheetApplyStep({ offset: drag.offset, scrollTop: scroller.scrollTop, bottomPullRaw: drag.bottomPullRaw },
+        stepY, maxScroll, offsetCapacity);
+      drag.offset = result.offset;
+      drag.bottomPullRaw = result.bottomPullRaw;
+      scroller.scrollTop = result.scrollTop;
+      updateOffsetStyle(drag.offset);
+      setBottomPull(drag.bottomPullRaw);
+      if (map && result.leftoverDown > 0) {
+        // The finger has crossed scrollTop 0 in a high-level map sheet; hand off to the map.
+        // Begin from the crossing point (y - leftoverDown, prevAt) so the full
+        // leftoverDown travel is preserved in the very first handoff frame
+        // instead of being discarded as travel=0.
+        const crossingY = point.y - result.leftoverDown;
+        drag.mapHandoff = true;
+        drag.handoffStartY = crossingY;
+        map.begin({ y: crossingY, at: prevAt });
+        map.move(point);
+      }
+    }
+
+    function settleDismiss(at: number, dismiss: boolean, velocity: number, fromRest: boolean) {
       suppressClickUntil = at + 400;
-      // Guard against re-entrant closing while already closing.
       if (dismiss && releaseTimer !== undefined && sheet.dataset.sheetMotion === 'closing') return;
       clearTimeout(releaseTimer);
       releaseTimer = undefined;
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const reduced = reducedMotion();
       const currentOffset = parseFloat(sheet.style.getPropertyValue('--field-sheet-offset') || '0') || 0;
       const targetOffset = dismiss ? sheet.offsetHeight + 28 : 0;
       const remaining = Math.abs(targetOffset - currentOffset);
-      const duration = reducedMotion ? 0 : fieldSheetReleaseDuration(remaining, velocity, dismiss);
+      const duration = reduced ? 0 : fieldSheetReleaseDuration(remaining, velocity, dismiss);
       const bd = backdropEl();
 
       if (dismiss && duration === 0) {
@@ -158,12 +348,10 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         return;
       }
 
-      // For a programmatic dismiss from rest (e.g. × button or backdrop tap with no active drag),
-      // establish a 0px starting frame so the browser can interpolate smoothly from rest.
       if (dismiss && fromRest) {
         sheet.style.setProperty('--field-sheet-offset', '0px');
         sheet.dataset.sheetMotion = 'dragging';
-        void sheet.offsetHeight; // force layout to register the starting keyframe
+        void sheet.offsetHeight;
       }
 
       sheet.dataset.sheetMotion = dismiss ? 'closing' : 'settling';
@@ -185,30 +373,134 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       }, duration);
     }
 
+    function startGlide(speed: number) {
+      const scroller = activeScroller();
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (!speed || reducedMotion() || maxScroll <= 0) return;
+      stopGlide();
+      const start = scroller.scrollTop;
+      const height = Math.max(1, scroller.clientHeight);
+      let began: number | null = null;
+      const tick = (now: number) => {
+        if (began === null) began = now;
+        const elapsed = now - began;
+        const next = fieldListGlide(speed, height, elapsed);
+        const target = start - next.travel;
+        scroller.scrollTop = Math.max(0, Math.min(maxScroll, target));
+        if (target > maxScroll && Math.abs(next.speed) >= .2) { glideFrame = 0; startRebound(next.speed); return; }
+        if (target < 0) { glideFrame = 0; return; }
+        if (next.done) { glideFrame = 0; return; }
+        glideFrame = requestAnimationFrame(tick);
+      };
+      glideFrame = requestAnimationFrame(tick);
+    }
+
+    function startRebound(speed: number) {
+      // Signed convention matches fieldListRebound: negative = finger still moving
+      // up into bottom overscroll, positive = finger reversing back toward rest.
+      if (reducedMotion()) { setBottomPull(0); return; }
+      stopRebound();
+      const target = overscrollTargetEl();
+      const transform = target.style.transform;
+      const match = /translate3d\(0,\s*(-?\d+(?:\.\d+)?)px/.exec(transform);
+      const initial = match ? parseFloat(match[1]) : 0;
+      if (!initial && !speed) { setBottomPull(0); return; }
+      let began: number | null = null;
+      const tick = (now: number) => {
+        if (began === null) began = now;
+        const elapsed = now - began;
+        const next = fieldListRebound(initial, speed, elapsed);
+        if (Math.abs(next) < .15 && elapsed > 16) {
+          reboundFrame = 0;
+          setBottomPull(0);
+          return;
+        }
+        target.style.transform = `translate3d(0, ${next.toFixed(2)}px, 0)`;
+        target.style.willChange = 'transform';
+        target.dataset.sheetOverscroll = 'active';
+        reboundFrame = requestAnimationFrame(tick);
+      };
+      reboundFrame = requestAnimationFrame(tick);
+    }
+
     function finish(id: number, point: Point) {
       if (!drag || drag.id !== id) return;
       if (latest.current.disabled) { cancel(point.at); return; }
       const ended = drag;
       clearDrag();
-      if (!ended.moving) return;
-      if (map) {
-        suppressClickUntil = point.at + 400;
+      if (!ended.moving) { resumeCaughtRebound(); return; }
+      // Any intentional drag release must suppress the synthetic click so taps
+      // that began on +/- or booth-note buttons never activate on release.
+      suppressClickUntil = point.at + 400;
+      if (map && ended.mapHandoff) {
         map.release(point);
+        // Clear any zone-2 overscroll residue from before handoff, which should
+        // not persist after a map-driven release animation.
+        setBottomPull(0);
         return;
       }
-      const distance = point.y - ended.start.y;
-      const recent = ended.samples.find(sample => point.at - sample.at <= 100);
-      const velocity = recent ? (point.y - recent.y) / Math.max(16, point.at - recent.at) : 0;
-      const willDismiss = !latest.current.disabled && shouldDismissFieldSheet(distance, velocity, sheet.offsetHeight);
-      settle(point.at, willDismiss, velocity, false);
+      const velocity = fieldListReleaseVelocity(ended.speed, Math.max(0, point.at - ended.last.at));
+      // Downward velocity (finger moving down) is positive — matches dismiss math.
+      if (ended.offset !== 0) {
+        setBottomPull(0);
+        const willDismiss = ended.offset > 0 && !latest.current.disabled && !map
+          && shouldDismissFieldSheet(ended.offset, velocity, sheet.offsetHeight);
+        settleDismiss(point.at, willDismiss, velocity, false);
+        return;
+      }
+      if (ended.bottomPullRaw < 0) {
+        // Signed velocity is preserved so an overshoot continues naturally.
+        startRebound(velocity);
+        // Zone 3 release has no CSS transform to animate; clear any dragging state.
+        sheet.dataset.sheetMotion = 'rest';
+        sheet.style.removeProperty('--field-sheet-offset');
+        sheet.style.removeProperty('--field-sheet-release-ms');
+        const bd = backdropEl();
+        if (bd) {
+          bd.style.removeProperty('--field-backdrop-opacity');
+          bd.style.removeProperty('--field-sheet-release-ms');
+        }
+        return;
+      }
+      // Zone 2: inertial momentum glide. Velocity sign already matches
+      // fieldListGlide (negative = finger moved up, so content glides down).
+      sheet.dataset.sheetMotion = 'rest';
+      sheet.style.removeProperty('--field-sheet-offset');
+      sheet.style.removeProperty('--field-sheet-release-ms');
+      const bd = backdropEl();
+      if (bd) {
+        bd.style.removeProperty('--field-backdrop-opacity');
+        bd.style.removeProperty('--field-sheet-release-ms');
+      }
+      if (Math.abs(velocity) >= .18) startGlide(velocity);
     }
 
     function cancel(at = performance.now()) {
-      if (map && drag?.moving) {
+      if (map && drag?.mapHandoff) {
         suppressClickUntil = at + 400;
         map.cancel();
       } else if (drag?.moving) {
-        settle(at, false);
+        const bottomPulled = drag.bottomPullRaw < 0;
+        // Settle any non-zero offset: positive dismiss offsets settle back to 0,
+        // negative upward-grip rubber-band offsets also need to settle cleanly.
+        if (drag.offset !== 0) settleDismiss(at, false, 0, false);
+        else {
+          sheet.dataset.sheetMotion = 'rest';
+          // Clean offset + backdrop styles but keep the inline transform in place
+          // so startRebound can animate from the live bottom overscroll position.
+          sheet.style.removeProperty('--field-sheet-offset');
+          sheet.style.removeProperty('--field-sheet-release-ms');
+          const bd = backdropEl();
+          if (bd) {
+            bd.style.removeProperty('--field-backdrop-opacity');
+            bd.style.removeProperty('--field-sheet-release-ms');
+            delete bd.dataset.sheetClosing;
+          }
+          if (bottomPulled) startRebound(0);
+          else setBottomPull(0);
+        }
+      } else if (drag && !drag.moving) {
+        resumeCaughtRebound();
       }
       clearDrag();
     }
@@ -227,7 +519,6 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (event.pointerType !== 'touch' && !drag?.touchTarget && drag?.id === event.pointerId) cancel(event.timeStamp);
     }
     function touchStart(event: TouchEvent) {
-      // A new one-finger sequence also recovers an earlier release lost to the OS.
       if (drag?.touchTarget) cancel(event.timeStamp);
       if (event.touches.length !== 1) return;
       const touch = event.touches[0];
@@ -257,7 +548,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     function touchCancel(event: Event) { if (drag?.touchTarget) cancel(event.timeStamp); }
     function blur() { cancel(); }
     function suspend() {
-      if (map) { clearDrag(); map.suspend(); }
+      if (map) { clearDrag(); stopReleaseAnimations(); setBottomPull(0); map.suspend(); }
       else cancel();
     }
     function visibilityChange() { if (document.hidden) suspend(); }
@@ -269,10 +560,15 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
 
     controller.current = map ? {
-      sync: map.sync,
+      sync(next) {
+        stopReleaseAnimations();
+        setBottomPull(0);
+        map.sync(next);
+      },
       settle(next, after) {
-        // A booth switch or explicit snap takes ownership from the previous touch target.
         clearDrag();
+        stopReleaseAnimations();
+        setBottomPull(0);
         map.settle(next, after);
       },
     } : {
@@ -281,12 +577,13 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         if (next === 'closed') {
           const fromRest = !drag?.moving && (!sheet.dataset.sheetMotion || sheet.dataset.sheetMotion === 'rest');
           clearDrag();
-          settle(performance.now(), true, 0, fromRest);
+          stopReleaseAnimations();
+          setBottomPull(0);
+          settleDismiss(performance.now(), true, 0, fromRest);
         }
       },
     };
     sheet.addEventListener('pointerdown', pointerDown);
-    // Task cards may stop bubbling pointer events while classifying their own horizontal gesture.
     window.addEventListener('pointermove', pointerMove, true);
     window.addEventListener('pointerup', pointerUp, true);
     window.addEventListener('pointercancel', pointerCancel, true);
@@ -304,7 +601,9 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       map?.destroy();
       clearTimeout(releaseTimer);
       releaseTimer = undefined;
-      if (!map) cleanupNonMapStyles();
+      stopReleaseAnimations();
+      if (map) setBottomPull(0);
+      else cleanupNonMapStyles();
       sheet.removeEventListener('pointerdown', pointerDown);
       window.removeEventListener('pointermove', pointerMove, true);
       window.removeEventListener('pointerup', pointerUp, true);

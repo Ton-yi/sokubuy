@@ -17,7 +17,6 @@ import { SharedDemandTasks } from './CloudDemandImport.tsx';
 import EventMapSelector from './EventMapSelector.tsx';
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
-import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldSheetDrag } from './useFieldSheetDrag.ts';
 import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import { fieldEditorScrollDelta } from '../lib/field-viewport.ts';
@@ -83,7 +82,9 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   }
   const requestCloseRef = useRef<() => void>(() => {});
   const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());
-  useFieldListPull(panel, settingsList ? 'settings' : undefined);
+  // settingsList is still accepted for backwards-compatible callers; its scroll
+  // + inertia + bottom overscroll now flow through the unified useFieldSheetDrag.
+  void settingsList;
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
   const snap = useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, {
@@ -233,7 +234,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
             <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={'关闭' + label}><X size={21} /></button>
           </header>}
         </div>
-        {children}
+        <div className="field-sheet-content">{children}</div>
       </section>
     </div>
     <div ref={host} className="field-sheet-subpanel-host" />

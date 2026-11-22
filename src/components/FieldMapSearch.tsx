@@ -72,6 +72,7 @@ export function FieldMapSearchResults({ groups, emptyBooths = noEmptyBooths, que
       <span className="live-field-map-results-grip" aria-hidden="true" />
     </div>
     <div ref={scroller} className="live-field-map-results-scroll">
+      <div className="field-sheet-content">
       {children}
       {visible.groups.length > 0 && <FieldTodoRows groups={visible.groups} renderCard={renderCard} />}
       {visible.emptyBooths.length > 0 && <ul className="live-field-map-empty-booths">{visible.emptyBooths.map(booth =>
@@ -82,6 +83,7 @@ export function FieldMapSearchResults({ groups, emptyBooths = noEmptyBooths, que
       {!visible.groups.length && !visible.emptyBooths.length && <p className="field-empty" role="status">
         {query.trim() ? '没有符合条件的摊位' : '暂无可浏览的摊位'}
       </p>}
+      </div>
     </div>
   </section>;
 }

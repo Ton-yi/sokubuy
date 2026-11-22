@@ -72,6 +72,11 @@
 .field-map-camera[data-detail-open] .field-map-camera-controls {
   bottom:calc(var(--live-field-map-sheet-height,40%) + 10px);
 }
+/* fieldMapSheetDrag translates the controls by -height while dragging, so the
+   layout anchor must switch to 10px to keep the visual bottom unchanged. */
+.field-map-camera[data-detail-open] .field-map-camera-controls[data-sheet-moving='true'] {
+  bottom:10px;
+}
 .field-map-camera-controls > button {
   display:grid;
   width:44px;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe, classifyTaskCardSwipe, fieldSheetBackdropOpacity, fieldSheetDragOffset, fieldSheetReleaseDuration, shouldDismissFieldSheet, taskCardSwipeArmed, taskCardSwipeDeadzone, taskCardSwipeIntent, taskCardSwipePosition, taskCardSwipeSettleMs, taskCardSwipeVelocity } from '../src/lib/swipe.ts';
+import { classifySwipe, classifyTaskCardSwipe, fieldSheetApplyStep, fieldSheetBackdropOpacity, fieldSheetDragOffset, fieldSheetReleaseDuration, shouldDismissFieldSheet, taskCardSwipeArmed, taskCardSwipeDeadzone, taskCardSwipeIntent, taskCardSwipePosition, taskCardSwipeSettleMs, taskCardSwipeVelocity } from '../src/lib/swipe.ts';
 
 test('swipes follow the selected axis and sign', () => {
   assert.equal(classifySwipe({ x: -100, y: 10, durationMs: 240 }, 'horizontal'), 'left');
@@ -45,20 +45,50 @@ test('task actions follow physical swipe direction and accept short horizontal f
 });
 
 test('task card waits for intent then keeps its axis when the finger drifts', () => {
-  // horizontal lock requires >= 10px and 1.35:1 cone
+  // horizontal lock requires >= 10px and 1.2:1 cone
   assert.equal(taskCardSwipeIntent(9, 0), null);
   assert.equal(taskCardSwipeIntent(10, 0), 'horizontal');
-  assert.equal(taskCardSwipeIntent(10, 7), 'horizontal'); // 10 >= 7*1.35=9.45 ✓
-  assert.equal(taskCardSwipeIntent(10, 8), null);         // 10 < 8*1.35=10.8
-  // vertical lock requires >= 8px and 1.15:1
-  assert.equal(taskCardSwipeIntent(0, 7), null);
-  assert.equal(taskCardSwipeIntent(0, 8), 'vertical');
-  assert.equal(taskCardSwipeIntent(6, 8), 'vertical');    // 8 >= 6*1.15=6.9 ✓
-  // diagonal 14x12 stays null with new 1.35 cone
-  assert.equal(taskCardSwipeIntent(14, 12), null);        // 14 < 12*1.35=16.2
+  assert.equal(taskCardSwipeIntent(12, 9), 'horizontal'); // 12 >= 9*1.2=10.8 ✓
+  assert.equal(taskCardSwipeIntent(10, 9), null);         // 10 < 9*1.2=10.8 and vertical<10
+  // vertical lock requires >= 10px and 1.25:1
+  assert.equal(taskCardSwipeIntent(0, 9), null);
+  assert.equal(taskCardSwipeIntent(0, 10), 'vertical');
+  assert.equal(taskCardSwipeIntent(8, 10), 'vertical');   // 10 >= 8*1.25=10 ✓
+  // diagonal 14x12 stays null with the 1.2/1.25 cones
+  assert.equal(taskCardSwipeIntent(14, 12), null);        // 14 < 12*1.2=14.4, vertical 12 < 14*1.25=17.5
   assert.equal(taskCardSwipeIntent(taskCardSwipeDeadzone, 0), 'horizontal');
   assert.equal(classifyTaskCardSwipe({ x: -45, y: 65, durationMs: 450 }, true), 'left');
   assert.equal(classifyTaskCardSwipe({ x: -45, y: 65, durationMs: 450 }, false), null);
+});
+
+test('extreme vertical drift after a horizontal lock never fails the swipe', () => {
+  // Once locked, classifyTaskCardSwipe ignores the vertical component entirely.
+  assert.equal(classifyTaskCardSwipe({ x: -75, y: 180, durationMs: 220, velocityX: -0.4 }, true), 'left');
+  assert.equal(classifyTaskCardSwipe({ x: 75, y: -160, durationMs: 220, velocityX: 0.4 }, true), 'right');
+});
+
+test('fieldSheetApplyStep seamlessly routes a single step through all three zones', () => {
+  // (a) Bidirectional: scroll down, then reverse up until scrollTop reaches 0
+  //     and immediately spills into the dismiss offset — all in one step.
+  const resumeDismiss = fieldSheetApplyStep({ offset: 0, scrollTop: 100, bottomPullRaw: 0 }, 200, 200, true);
+  assert.deepEqual(resumeDismiss, { offset: 100, scrollTop: 0, bottomPullRaw: 0, leftoverDown: 0 });
+
+  // (b1) Dismiss offset > 0 reversed up unwinds offset and carries into scrollTop.
+  const unwindIntoScroll = fieldSheetApplyStep({ offset: 100, scrollTop: 0, bottomPullRaw: 0 }, -200, 200, true);
+  assert.deepEqual(unwindIntoScroll, { offset: 0, scrollTop: 100, bottomPullRaw: 0, leftoverDown: 0 });
+
+  // (b2) When maxScroll === 0 the remainder from unwound offset becomes bottomPullRaw.
+  const unwindIntoBottom = fieldSheetApplyStep({ offset: 100, scrollTop: 0, bottomPullRaw: 0 }, -200, 0, true);
+  assert.deepEqual(unwindIntoBottom, { offset: 0, scrollTop: 0, bottomPullRaw: -100, leftoverDown: 0 });
+
+  // (c) Short list bottomPullRaw < 0 reversed down unwinds to 0 and feeds dismiss offset.
+  const bottomToDismiss = fieldSheetApplyStep({ offset: 0, scrollTop: 0, bottomPullRaw: -50 }, 100, 0, true);
+  assert.deepEqual(bottomToDismiss, { offset: 50, scrollTop: 0, bottomPullRaw: 0, leftoverDown: 0 });
+
+  // (d) offsetCapacity=false (high map sheet): hitting scrollTop===0 with downward
+  //     step returns the remaining positive leftoverDown for map handoff.
+  const mapHandoff = fieldSheetApplyStep({ offset: 0, scrollTop: 30, bottomPullRaw: 0 }, 100, 200, false);
+  assert.deepEqual(mapHandoff, { offset: 0, scrollTop: 0, bottomPullRaw: 0, leftoverDown: 70 });
 });
 
 test('task card reveal scales by the action rail and return takes a shorter drag', () => {

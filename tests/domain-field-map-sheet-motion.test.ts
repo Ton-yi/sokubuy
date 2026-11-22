@@ -134,10 +134,20 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   let closed = false;
   const controller = createMapSheetDrag(sheet as unknown as HTMLElement, () => ({ level, onLevel: next => { level = next; } }), () => { closed = true; });
   function finishFrame(elapsed = 400) {
-    const callback = nextFrame;
+    // The animation's own clock starts on the first rAF callback (so elapsed
+    // aligns with real vsync and frame 0 does not skip). Fire the stored tick
+    // once to seed `began`, then again `elapsed` ms later so the animation
+    // actually advances by that much.
+    const seedCallback = nextFrame;
     nextFrame = undefined;
-    assert.ok(callback);
-    callback(performance.now() + elapsed);
+    assert.ok(seedCallback);
+    const start = performance.now();
+    seedCallback(start);
+    const followup = nextFrame as FrameRequestCallback | undefined;
+    if (followup) {
+      nextFrame = undefined;
+      followup(start + elapsed);
+    }
   }
   function assertRest(expected: MapSheetLevel) {
     assert.equal(level, expected);
@@ -151,7 +161,9 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   controller.begin({ y: 500, at: 0 });
   controller.move({ y: 462, at: 160 });
   assert.equal(level, 'low'); // The compact target must stay mounted until the finger lifts.
-  assert.equal(style.get('--map-sheet-motion-height'), '154px');
+  // Compositor-only motion: layout is locked to the high anchor and transform
+  // handles the visible top edge every frame, so no layout recalc per frame.
+  assert.equal(style.get('--map-sheet-motion-height'), '638px');
   controller.release({ y: 462, at: 235 });
   assert.equal(level, 'middle');
   finishFrame();
@@ -187,6 +199,75 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   assert.equal(closed, false);
   finishFrame();
   assert.equal(closed, true);
+  controller.destroy();
+});
+
+test('locked height refreshes when the high anchor changes during a drag or settle', t => {
+  const heights = { low: 120, middle: 260, high: 640 };
+  let level: MapSheetLevel = 'middle';
+  let nextFrame: FrameRequestCallback | undefined;
+  let resize!: () => void;
+  const style = new Map<string, string>();
+  const pageStyle = new Map<string, string>();
+  const properties = (values: Map<string, string>) => ({
+    setProperty: (key: string, value: string) => values.set(key, value),
+    removeProperty: (key: string) => values.delete(key),
+  });
+  const sheet = {
+    dataset: {} as { sheetMotion?: string },
+    scrollTop: 0,
+    style: properties(style),
+    parentElement: { append() {} },
+    closest: () => ({ style: properties(pageStyle) }),
+    getBoundingClientRect: () => ({ height: heights[level] }),
+  };
+  const globals = {
+    document: { createElement: () => ({
+      style: { cssText: '' }, setAttribute() {}, remove() {},
+      getBoundingClientRect() {
+        const stop = /--map-sheet-(low|middle|high)-height/.exec(this.style.cssText)![1] as MapSheetLevel;
+        return { height: heights[stop] };
+      },
+    }) },
+    requestAnimationFrame: (callback: FrameRequestCallback) => { nextFrame = callback; return 1; },
+    cancelAnimationFrame: () => { nextFrame = undefined; },
+    matchMedia: () => ({ matches: false }),
+    ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+  }
+  function fireFrame(elapsed = 400) {
+    const seed = nextFrame; nextFrame = undefined;
+    assert.ok(seed);
+    const start = performance.now();
+    seed(start);
+    const followup = nextFrame as FrameRequestCallback | undefined;
+    if (followup) { nextFrame = undefined; followup(start + elapsed); }
+  }
+  const controller = createMapSheetDrag(sheet as unknown as HTMLElement, () => ({ level, onLevel: next => { level = next; } }), () => {});
+  // Opening settle — paint locks the initial high.
+  fireFrame();
+  // Begin a drag; motion height is locked to the current high anchor.
+  controller.begin({ y: 500, at: 0 });
+  assert.equal(style.get('--map-sheet-motion-height'), '640px');
+  // The high anchor changes mid-drag (e.g., orientation/safe-area shift).
+  heights.high = 712;
+  resize();
+  assert.equal(style.get('--map-sheet-motion-height'), '712px'); // must refresh mid-drag
+  controller.suspend(); // Cleanly exit drag without scheduling an animation.
+  assert.equal(style.size, 0); // unlockHeight clears the motion-height.
+  // Begin a real settle (middle -> low) so the rAF is actually in flight.
+  controller.settle('low');
+  assert.equal(style.get('--map-sheet-motion-height'), '712px'); // locks at current high
+  heights.high = 688;
+  resize();
+  assert.equal(style.get('--map-sheet-motion-height'), '688px'); // must refresh mid-settle
+  fireFrame();
+  // After rest, the locked height is released and future locks re-read high.
+  assert.equal(style.size, 0);
   controller.destroy();
 });
 

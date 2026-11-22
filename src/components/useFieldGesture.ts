@@ -172,6 +172,35 @@ export function useFieldGesture(options: Options): Handlers {
       }, holdDelay);
       const doc = target.ownerDocument;
       const listenerOptions = { capture: true, signal: active.observer.signal };
+      // Mobile browsers can steal a horizontal swipe into native vertical pan once
+      // the finger drifts down. A non-passive touchmove lets us prevent default
+      // the moment horizontal intent locks, so the browser never fires
+      // pointercancel for the remainder of the gesture.
+      if (event.pointerType === 'touch' && onSwipe) {
+        doc.addEventListener('touchmove', (touchEvent: TouchEvent) => {
+          if (press.current !== active) return;
+          if (active.phase === 'cancelled' || active.phase === 'held') return;
+          // Multi-touch (pinch/zoom) must never promote this press into a swipe.
+          if (touchEvent.touches.length > 1) return;
+          const touch = touchEvent.touches[0] ?? touchEvent.changedTouches[0];
+          if (!touch) return;
+          const x = touch.clientX - active.x;
+          const y = touch.clientY - active.y;
+          if (active.phase === 'tap' && taskCardSwipeIntent(x, y) === 'horizontal') {
+            // Lock horizontal immediately — the pointermove that would normally
+            // decide this may arrive slightly later or not at all.
+            active.phase = 'swipe';
+            clearTap();
+            clearHold(active);
+            if (latest.current.retainNativeClick) {
+              claimedPointerEvents.add(touchEvent as unknown as PointerEvent);
+              capturePointer(target, active.id);
+            }
+            suppressReleaseClick(target, active.id, active.pointerType, 'drag');
+          }
+          if (active.phase === 'swipe' && touchEvent.cancelable) touchEvent.preventDefault();
+        }, { capture: true, passive: false, signal: active.observer.signal });
+      }
       const interrupt = () => {
         resetPress(active);
         if (active.phase === 'swipe') latest.current.onOffset?.(0);
@@ -240,7 +269,12 @@ export function useFieldGesture(options: Options): Handlers {
           }
         }
       }
-      if (active.phase === 'swipe') onOffset?.(x);
+      if (active.phase === 'swipe') {
+        // Keep claiming each subsequent pointermove so nested tap/hold handlers
+        // (which watch claimedPointerEvents) cancel cleanly even after lock.
+        if (retainNativeClick) claimedPointerEvents.add(event.nativeEvent);
+        onOffset?.(x);
+      }
     },
     onPointerUp(event) {
       const active = finish(event);
