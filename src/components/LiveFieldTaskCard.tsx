@@ -294,7 +294,8 @@ export default function LiveFieldTaskCard({
     if (swipeFrame.current) {
       swipeFrame.current.style.setProperty('--task-swipe-live-pos', `${pos}px`);
       swipeFrame.current.style.setProperty('--task-swipe-progress', String(progress));
-      swipeFrame.current.toggleAttribute('data-swipe-armed', armed);
+      if (armed) swipeFrame.current.setAttribute('data-swipe-armed', 'true');
+      else swipeFrame.current.removeAttribute('data-swipe-armed');
     }
     if (armed && !armedRef.current) {
       try {
