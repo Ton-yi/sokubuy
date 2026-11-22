@@ -9,6 +9,7 @@ type Options = {
   onHold?: (target: HTMLElement) => void;
   onSwipe?: (direction: FieldSide, target: HTMLElement) => void;
   onOffset?: (x: number) => void;
+  onSwipeRelease?: (info: { x: number; velocityX: number }) => void;
   swipeClosingDirection?: FieldSide;
   swipeWidth?: number | ((direction: FieldSide) => number | undefined);
   retainNativeClick?: boolean;
@@ -245,7 +246,7 @@ export function useFieldGesture(options: Options): Handlers {
       const active = finish(event);
       if (!active || claimedPointerEvents.has(event.nativeEvent) || active.phase === 'held' || active.phase === 'cancelled' || latest.current.disabled
         || active.scope !== latest.current.scope || unavailable(event.currentTarget)) return;
-      const { onSingle, onDouble, onSwipe, retainNativeClick, swipeClosingDirection, swipeWidth } = latest.current;
+      const { onSingle, onDouble, onSwipe, onSwipeRelease, retainNativeClick, swipeClosingDirection, swipeWidth } = latest.current;
       const target = event.currentTarget;
       const x = event.clientX - active.x;
       const y = event.clientY - active.y;
@@ -256,9 +257,11 @@ export function useFieldGesture(options: Options): Handlers {
         if (retainNativeClick && !locked) suppressReleaseClick(target, active.id, active.pointerType, 'released');
         if (!onSwipe || !active.samples) return;
         addSwipeSample(active.samples, x, event.timeStamp);
+        const velocityX = taskCardSwipeVelocity(active.samples);
+        onSwipeRelease?.({ x, velocityX });
         const releaseDirection = x < 0 ? 'left' : 'right';
         const railWidth = typeof swipeWidth === 'function' ? swipeWidth(releaseDirection) : swipeWidth;
-        const direction = classifyTaskCardSwipe({ x, y, durationMs, velocityX: taskCardSwipeVelocity(active.samples) }, locked,
+        const direction = classifyTaskCardSwipe({ x, y, durationMs, velocityX }, locked,
           { closingDirection: swipeClosingDirection, railWidth });
         if (direction) {
           if (!locked && retainNativeClick) claimedPointerEvents.add(event.nativeEvent);

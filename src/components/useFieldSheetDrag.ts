@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { createMapSheetDrag, type MapSheetOptions } from './fieldMapSheetDrag.ts';
 import type { MapSheetDestination } from '../lib/field-map-sheet-motion.ts';
-import { shouldDismissFieldSheet } from '../lib/swipe.ts';
+import { shouldDismissFieldSheet, fieldSheetBackdropOpacity, fieldSheetDragOffset, fieldSheetReleaseDuration } from '../lib/swipe.ts';
 
 type Point = { x: number; y: number; at: number };
 type Drag = {
@@ -23,7 +23,6 @@ type DragOptions = {
   keyboardInput?: () => HTMLElement | undefined;
 };
 
-const releaseMs = 170;
 const controls = 'input, textarea, select, a, dialog, [contenteditable], [role=listbox], [data-no-swipe], [data-field-sheet-pull]';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 
@@ -51,6 +50,22 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       target?.removeEventListener('touchend', touchEnd);
       target?.removeEventListener('touchcancel', touchCancel);
       drag = undefined;
+    }
+
+    function backdropEl(): HTMLElement | null {
+      const bd = sheet.parentElement;
+      return bd?.classList.contains('field-backdrop') ? bd as HTMLElement : null;
+    }
+
+    function cleanupNonMapStyles() {
+      sheet.style.removeProperty('--field-sheet-offset');
+      sheet.style.removeProperty('--field-sheet-release-ms');
+      const bd = backdropEl();
+      if (bd) {
+        bd.style.removeProperty('--field-backdrop-opacity');
+        bd.style.removeProperty('--field-sheet-release-ms');
+        delete bd.dataset.sheetClosing;
+      }
     }
 
     function start(target: EventTarget | null, id: number, point: Point, touch = false) {
@@ -116,20 +131,58 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       event.preventDefault();
       if (map) { map.move(point); return; }
       drag.samples = [...drag.samples.filter(sample => point.at - sample.at <= 100), point];
-      sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, dy)}px`);
+      // Downward drag tracks 1:1; a slight pullback above start gives soft rubber-band feel.
+      const offset = fieldSheetDragOffset(dy);
+      sheet.style.setProperty('--field-sheet-offset', `${offset}px`);
+      const bd = backdropEl();
+      if (bd) bd.style.setProperty('--field-backdrop-opacity', `${fieldSheetBackdropOpacity(offset, sheet.offsetHeight)}`);
     }
 
-    function settle(at: number, dismiss: boolean) {
+    function settle(at: number, dismiss: boolean, velocity = 0, fromRest = false) {
       suppressClickUntil = at + 400;
-      sheet.dataset.sheetMotion = dismiss ? 'closing' : 'settling';
+      // Guard against re-entrant closing while already closing.
+      if (dismiss && releaseTimer !== undefined && sheet.dataset.sheetMotion === 'closing') return;
+      clearTimeout(releaseTimer);
+      releaseTimer = undefined;
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      sheet.style.setProperty('--field-sheet-offset', dismiss ? `${sheet.offsetHeight + 24}px` : '0px');
+      const currentOffset = parseFloat(sheet.style.getPropertyValue('--field-sheet-offset') || '0') || 0;
+      const targetOffset = dismiss ? sheet.offsetHeight + 28 : 0;
+      const remaining = Math.abs(targetOffset - currentOffset);
+      const duration = reducedMotion ? 0 : fieldSheetReleaseDuration(remaining, velocity, dismiss);
+      const bd = backdropEl();
+
+      if (dismiss && duration === 0) {
+        sheet.dataset.sheetMotion = 'rest';
+        cleanupNonMapStyles();
+        if (!latest.current.disabled) latest.current.close();
+        return;
+      }
+
+      // For a programmatic dismiss from rest (e.g. × button or backdrop tap with no active drag),
+      // establish a 0px starting frame so the browser can interpolate smoothly from rest.
+      if (dismiss && fromRest) {
+        sheet.style.setProperty('--field-sheet-offset', '0px');
+        sheet.dataset.sheetMotion = 'dragging';
+        void sheet.offsetHeight; // force layout to register the starting keyframe
+      }
+
+      sheet.dataset.sheetMotion = dismiss ? 'closing' : 'settling';
+      sheet.style.setProperty('--field-sheet-release-ms', `${duration}ms`);
+      sheet.style.setProperty('--field-sheet-offset', `${targetOffset}px`);
+
+      if (bd) {
+        bd.style.setProperty('--field-backdrop-opacity', dismiss ? '0' : '1');
+        bd.style.setProperty('--field-sheet-release-ms', `${duration}ms`);
+        if (dismiss) bd.dataset.sheetClosing = 'true';
+        else delete bd.dataset.sheetClosing;
+      }
+
       releaseTimer = setTimeout(() => {
         releaseTimer = undefined;
-        if (dismiss && !latest.current.disabled) latest.current.close();
         sheet.dataset.sheetMotion = 'rest';
-        sheet.style.removeProperty('--field-sheet-offset');
-      }, reducedMotion ? 0 : releaseMs);
+        cleanupNonMapStyles();
+        if (dismiss && !latest.current.disabled) latest.current.close();
+      }, duration);
     }
 
     function finish(id: number, point: Point) {
@@ -146,7 +199,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const distance = point.y - ended.start.y;
       const recent = ended.samples.find(sample => point.at - sample.at <= 100);
       const velocity = recent ? (point.y - recent.y) / Math.max(16, point.at - recent.at) : 0;
-      settle(point.at, !latest.current.disabled && shouldDismissFieldSheet(distance, velocity, sheet.offsetHeight));
+      const willDismiss = !latest.current.disabled && shouldDismissFieldSheet(distance, velocity, sheet.offsetHeight);
+      settle(point.at, willDismiss, velocity, false);
     }
 
     function cancel(at = performance.now()) {
@@ -221,7 +275,16 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         clearDrag();
         map.settle(next, after);
       },
-    } : null;
+    } : {
+      sync: () => {},
+      settle(next: MapSheetDestination) {
+        if (next === 'closed') {
+          const fromRest = !drag?.moving && (!sheet.dataset.sheetMotion || sheet.dataset.sheetMotion === 'rest');
+          clearDrag();
+          settle(performance.now(), true, 0, fromRest);
+        }
+      },
+    };
     sheet.addEventListener('pointerdown', pointerDown);
     // Task cards may stop bubbling pointer events while classifying their own horizontal gesture.
     window.addEventListener('pointermove', pointerMove, true);
@@ -240,6 +303,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       controller.current = null;
       map?.destroy();
       clearTimeout(releaseTimer);
+      releaseTimer = undefined;
+      if (!map) cleanupNonMapStyles();
       sheet.removeEventListener('pointerdown', pointerDown);
       window.removeEventListener('pointermove', pointerMove, true);
       window.removeEventListener('pointerup', pointerUp, true);

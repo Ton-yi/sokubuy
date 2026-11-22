@@ -1,6 +1,8 @@
 export type SwipeAxis = 'horizontal' | 'vertical';
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
+export const taskCardSwipeDeadzone = 10;
+
 export function classifySwipe(
   delta: { x: number; y: number; durationMs: number },
   axis: SwipeAxis,
@@ -22,8 +24,8 @@ export const taskCardVelocityWindow = 100;
 export function taskCardSwipeIntent(x: number, y: number): SwipeAxis | null {
   const horizontal = Math.abs(x);
   const vertical = Math.abs(y);
-  if (horizontal >= 9 && horizontal >= vertical * 1.15) return 'horizontal';
-  if (vertical >= 9 && vertical >= horizontal * 1.15) return 'vertical';
+  if (horizontal >= taskCardSwipeDeadzone && horizontal >= vertical * 1.35) return 'horizontal';
+  if (vertical >= 8 && vertical >= horizontal * 1.15) return 'vertical';
   return null;
 }
 
@@ -45,14 +47,58 @@ export function classifyTaskCardSwipe(
   const direction = x < 0 ? 'left' : 'right';
   const closing = direction === closingDirection;
   const width = railWidth && Number.isFinite(railWidth) && railWidth > 0 ? railWidth : 100;
-  const threshold = closing ? Math.max(18, Math.min(32, width * .28)) : Math.max(32, Math.min(44, width * .4));
+  const threshold = closing ? Math.max(16, Math.min(30, width * 0.24)) : Math.max(30, Math.min(44, width * 0.36));
   const velocity = velocityX * Math.sign(x);
-  if (distance >= threshold && velocity >= -.2) return direction;
-  if (distance >= (closing ? 12 : 18) && velocity >= (closing ? .32 : .42)) return direction;
+  if (distance >= threshold && velocity >= -0.18) return direction;
+  if (distance >= (closing ? 12 : 18) && velocity >= (closing ? 0.26 : 0.36)) return direction;
   return null;
+}
+
+export function taskCardSwipePosition(rest: number, drag: number, min: number, max: number, deadzone = taskCardSwipeDeadzone): number {
+  const effectiveDrag = rest === 0
+    ? (Math.abs(drag) <= deadzone ? 0 : drag - Math.sign(drag) * deadzone)
+    : drag;
+  const raw = rest + effectiveDrag;
+  if (raw >= min && raw <= max) return raw;
+  if (raw > max) {
+    const over = raw - max;
+    // tighter rubber-band when dragging back past 0 while closing (max === 0 means right-open closing)
+    if (max === 0) return max + Math.min(10, (over * 0.22) / (1 + over / 40));
+    return max + Math.min(26, (over * 0.38) / (1 + over / 68));
+  }
+  // raw < min
+  const under = min - raw;
+  // tighter rubber-band when dragging back past 0 while closing (min === 0 means left-open closing)
+  if (min === 0) return min - Math.min(10, (under * 0.22) / (1 + under / 40));
+  return min - Math.min(26, (under * 0.38) / (1 + under / 68));
+}
+
+export function taskCardSwipeArmed(drag: number, width: number, closing: boolean): boolean {
+  const safeWidth = width && Number.isFinite(width) && width > 0 ? width : 100;
+  const threshold = closing ? Math.max(16, Math.min(30, safeWidth * 0.24)) : Math.max(30, Math.min(44, safeWidth * 0.36));
+  return Math.abs(drag) >= threshold;
+}
+
+export function taskCardSwipeSettleMs(remainingPx: number, velocityX: number): number {
+  return Math.round(Math.max(165, Math.min(265, 225 - Math.min(60, Math.abs(velocityX) * 40) + Math.min(35, Math.sqrt(Math.max(0, remainingPx)) * 2.5))));
 }
 
 export function shouldDismissFieldSheet(distance: number, velocity: number, height: number) {
   const threshold = Math.max(64, Math.min(112, height * .3));
   return (distance >= threshold && velocity >= -.15) || (distance >= 24 && velocity >= .62);
+}
+
+export function fieldSheetDragOffset(dy: number): number {
+  if (dy >= 0) return dy;
+  return -Math.min(14, Math.abs(dy) * 0.22 / (1 + Math.abs(dy) / 80));
+}
+
+export function fieldSheetBackdropOpacity(offset: number, height: number): number {
+  if (offset <= 0 || height <= 0) return 1;
+  return Math.max(0.15, 1 - Math.min(1, offset / Math.max(160, height * 0.85)) * 0.85);
+}
+
+export function fieldSheetReleaseDuration(remainingPx: number, velocity: number, dismiss: boolean): number {
+  if (dismiss) return Math.round(Math.max(145, Math.min(245, 220 - Math.max(0, velocity) * 55 + Math.min(25, remainingPx * 0.04))));
+  return Math.round(Math.max(160, Math.min(260, 175 + Math.sqrt(Math.max(0, remainingPx)) * 4.5)));
 }

@@ -2,14 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMapSheetDrag } from '../src/components/fieldMapSheetDrag.ts';
 import type { MapSheetLevel } from '../src/lib/field-map-sheet-motion.ts';
-import { mapSheetDestination, mapSheetLaunchSpeed, mapSheetSettle } from '../src/lib/field-map-sheet-motion.ts';
+import { mapSheetDestination, mapSheetDismissOpacity, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle } from '../src/lib/field-map-sheet-motion.ts';
 
 const sizes = { low: 170, middle: 280, high: 680 };
 
 test('a small directional pull leaves the middle stop, while a tap or tremor stays there', () => {
+  // tremor and tiny slow bumps stay at middle (Google Maps calibration)
   assert.equal(mapSheetDestination('middle', sizes, 284, 4, .05), 'middle');
-  assert.equal(mapSheetDestination('middle', sizes, 295, 15, .12), 'high');
-  assert.equal(mapSheetDestination('middle', sizes, 267, -13, -.13), 'low');
+  assert.equal(mapSheetDestination('middle', sizes, 294, 14, .08), 'middle');
+  assert.equal(mapSheetDestination('middle', sizes, 266, -14, -.08), 'middle');
+  // crisp flick steps immediately regardless of small travel
+  assert.equal(mapSheetDestination('middle', sizes, 294, 14, .38), 'high');
+  assert.equal(mapSheetDestination('middle', sizes, 266, -14, -.38), 'low');
+  // slow deliberate pull past proportional threshold steps to next stop
+  assert.equal(mapSheetDestination('middle', sizes, 340, 60, .10), 'high');
+  assert.equal(mapSheetDestination('middle', sizes, 252, -28, -.10), 'low');
 });
 
 test('outer stops must travel past middle or launch decisively to skip a stop', () => {
@@ -22,6 +29,19 @@ test('outer stops must travel past middle or launch decisively to skip a stop', 
   const shortLandscape = { low: 135, middle: 144, high: 350 };
   assert.equal(mapSheetDestination('high', shortLandscape, 135, -215, 0), 'low');
   assert.equal(mapSheetDestination('low', shortLandscape, 144, 9, 0), 'middle');
+});
+
+test('short-landscape middle -> low uses a proportional leaveThreshold so a slow drag registers', () => {
+  // shortLandscape: middle=144, low=135, gap=9
+  // leaveThreshold = min(56, max(min(22, 9*0.55=4.95), 9*0.22=1.98)) = 4.95
+  // Without the fix: max(22, 9*0.22=1.98) = 22, which is too big for a 9px gap — slow drag would stay at middle.
+  // With the fix: 4.95, so projected displacement of ~16px crosses it → low.
+  const shortLandscape = { low: 135, middle: 144, high: 350 };
+  // abs(travel)=12 bypasses global tremor guard; speed slow → slow drag path
+  // projected = 132 - 4.4 = 127.6; |127.6-144| = 16.4 >= 4.95 → low
+  assert.equal(mapSheetDestination('middle', shortLandscape, 132, -12, -0.10), 'low');
+  // tiny tremor (abs(travel)<8 and abs(speed)<0.35) stays at middle
+  assert.equal(mapSheetDestination('middle', shortLandscape, 143, -1, -0.05), 'middle');
 });
 
 test('low protects against incidental dismissal and closes after a deliberate pull', () => {
@@ -140,8 +160,8 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   controller.settle('high');
   finishFrame(20); // Catch the upward animation while it is still nearest middle.
   controller.begin({ y: 400, at: 250 });
-  controller.move({ y: 424, at: 390 });
-  controller.release({ y: 424, at: 480 });
+  controller.move({ y: 448, at: 390 }); // 48px crisp downward flick so speed exceeds the new middle step threshold.
+  controller.release({ y: 448, at: 400 });
   heights.low = 133; // A booth or safe-area change during the return animation.
   resize();
   finishFrame();
@@ -168,4 +188,39 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   finishFrame();
   assert.equal(closed, true);
   controller.destroy();
+});
+
+test('critically-damped spring settles faster early than ease-in-out and handles all speed ranges', () => {
+  const rest = mapSheetSettle(440, 680, 0);
+  // reaches > 70% of the way by the halfway mark (ease-in-out is exactly 50%)
+  assert.ok((rest.heightAt(rest.duration * 0.5) - 440) / (680 - 440) > 0.7);
+  // exact boundary conditions and strict monotonicity across a wide range of speeds
+  for (const [from, to, speed] of [[440, 680, 0], [440, 680, 2.5], [440, 680, -0.8],
+    [680, 440, 0], [680, 440, 1.2], [680, 440, -1.2], [170, 680, 2.5], [680, 170, -2.5]]) {
+    const motion = mapSheetSettle(from, to, speed);
+    assert.equal(motion.heightAt(0), from);
+    assert.equal(motion.heightAt(motion.duration), to);
+    for (let ms = 1; ms < motion.duration; ms++) assert.ok((motion.heightAt(ms) - motion.heightAt(ms - 1)) * (to - from) >= 0);
+  }
+});
+
+test('mapSheetRubberBandHeight tracks 1:1 below high and damps above it', () => {
+  assert.equal(mapSheetRubberBandHeight(0, 680), 0);
+  assert.equal(mapSheetRubberBandHeight(400, 680), 400);
+  assert.equal(mapSheetRubberBandHeight(680, 680), 680);
+  const above = mapSheetRubberBandHeight(698, 680);
+  assert.ok(above > 680 && above < 698);
+  const far = mapSheetRubberBandHeight(800, 680);
+  assert.ok(far <= 680 + 18);
+  assert.equal(mapSheetRubberBandHeight(-10, 680), 0);
+});
+
+test('mapSheetDismissOpacity is 1 at or above low and fades below it', () => {
+  assert.equal(mapSheetDismissOpacity(170, 170), 1);
+  assert.equal(mapSheetDismissOpacity(200, 170), 1);
+  assert.equal(mapSheetDismissOpacity(0, 170), 0.68);
+  const mid = mapSheetDismissOpacity(85, 170);
+  assert.ok(mid > 0.68 && mid < 1);
+  assert.ok(mapSheetDismissOpacity(100, 170) > mapSheetDismissOpacity(50, 170));
+  assert.equal(mapSheetDismissOpacity(100, 0), 1);
 });

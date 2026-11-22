@@ -81,7 +81,8 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   function closeFromSurface() {
     if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) closeRef.current();
   }
-  const backdropHandlers = useFieldBackdropDismiss(closeFromSurface);
+  const requestCloseRef = useRef<() => void>(() => {});
+  const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());
   useFieldListPull(panel, settingsList ? 'settings' : undefined);
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
@@ -124,8 +125,9 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   const requestClose = () => {
     if (dismissDisabled) return;
     if (mapSheet) snap('closed');
-    else closeFromSurface();
+    else if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) snap('closed');
   };
+  requestCloseRef.current = requestClose;
   const keyState = useRef({ requestClose, level: mapSheet?.level });
   keyState.current = { requestClose, level: mapSheet?.level };
   const tabbing = useRef(false);

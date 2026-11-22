@@ -1,5 +1,5 @@
 import { fieldListDragVelocity, fieldListReleaseVelocity } from '../lib/field-list-pull.ts';
-import { mapSheetDestination, mapSheetLaunchSpeed, mapSheetSettle, type MapSheetDestination, type MapSheetLevel, type MapSheetStops } from '../lib/field-map-sheet-motion.ts';
+import { mapSheetDestination, mapSheetDismissOpacity, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle, type MapSheetDestination, type MapSheetLevel, type MapSheetStops } from '../lib/field-map-sheet-motion.ts';
 
 export type MapSheetOptions = { level: MapSheetLevel; onLevel: (level: MapSheetLevel) => void };
 type Point = { y: number; at: number };
@@ -40,11 +40,15 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     // Below low the whole card leaves the screen with the finger; its controls keep their sizes.
     sheet.style.setProperty('--map-sheet-motion-height', `${Math.max(low, height)}px`);
     sheet.style.setProperty('--field-sheet-offset', `${Math.max(0, low - height)}px`);
+    const opacity = mapSheetDismissOpacity(height, low);
+    if (opacity < 1) sheet.style.opacity = String(opacity);
+    else sheet.style.removeProperty('opacity');
   }
   function reset() {
     visibleHeight = undefined;
     sheet.style.removeProperty('--map-sheet-motion-height');
     sheet.style.removeProperty('--field-sheet-offset');
+    sheet.style.removeProperty('opacity');
     sheet.dataset.sheetMotion = 'rest';
   }
   function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false) {
@@ -100,7 +104,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   function move(point: Point) {
     if (!drag) return;
     const travel = drag.start.y - point.y;
-    const height = Math.min(drag.stops.high, Math.max(0, drag.from + travel));
+    const height = mapSheetRubberBandHeight(drag.from + travel, drag.stops.high);
     if (point.at > drag.last.at) {
       const dt = point.at - drag.last.at;
       const delta = drag.last.y - point.y;

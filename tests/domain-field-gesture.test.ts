@@ -57,6 +57,39 @@ for (const retainNativeClick of [false, true]) {
   });
 }
 
+test('onSwipeRelease reports velocity on horizontal swipe release', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const releases: { x: number; velocityX: number }[] = [];
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
+  const target = { ownerDocument: doc, closest: () => null, isConnected: true };
+  let handlers: ReturnType<typeof useFieldGesture>;
+  function Button() {
+    handlers = useFieldGesture({
+      onSwipe: () => {}, onOffset: () => {},
+      onSwipeRelease: info => releases.push(info),
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Button));
+  function point(type: 'pointerdown' | 'pointermove' | 'pointerup', x = 0) {
+    const nativeEvent = Object.assign(new Event(type), { pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 });
+    nativeEvent.composedPath = () => [target as unknown as HTMLElement, doc];
+    doc.dispatchEvent(nativeEvent);
+    const event = { ...nativeEvent, nativeEvent, currentTarget: target, target, stopPropagation() {},
+      timeStamp: Date.now(), clientX: x, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>;
+    const handler = { pointerdown: handlers.onPointerDown, pointermove: handlers.onPointerMove, pointerup: handlers.onPointerUp }[type];
+    handler?.(event);
+  }
+  point('pointerdown', 0);
+  t.mock.timers.tick(50);
+  point('pointermove', 50); // triggers horizontal swipe phase
+  t.mock.timers.tick(30);
+  point('pointerup', 50);
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0].x, 50);
+  assert.ok(typeof releases[0].velocityX === 'number');
+});
+
 test('system focus loss, a hidden document and a second finger cancel pending holds', t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { point, doc, actions } = surface();

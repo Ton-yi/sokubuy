@@ -10,6 +10,16 @@ export function mapSheetLaunchSpeed(launch: number, age: number, idle: number, r
   return Math.abs(launch) * Math.min(1, Math.max(0, (150 - age) / 80));
 }
 
+export function mapSheetRubberBandHeight(rawHeight: number, high: number): number {
+  if (rawHeight <= high) return Math.max(0, rawHeight);
+  return high + Math.min(18, (rawHeight - high) * 0.24 / (1 + (rawHeight - high) / 72));
+}
+
+export function mapSheetDismissOpacity(height: number, low: number): number {
+  if (height >= low || low <= 0) return 1;
+  return 0.68 + 0.32 * Math.max(0, height / low);
+}
+
 export function mapSheetDestination(level: MapSheetLevel, stops: MapSheetStops,
   height: number, travel: number, speed: number, launchSpeed = 0): MapSheetDestination {
   const { low, middle, high } = stops;
@@ -20,7 +30,16 @@ export function mapSheetDestination(level: MapSheetLevel, stops: MapSheetStops,
   const rising = Math.abs(speed) >= .38 ? speed > 0 : travel > 0;
   const momentum = Math.min(76, Math.abs(speed) * 44);
   const projected = height + (rising ? momentum : -momentum);
-  if (level === 'middle') return rising ? 'high' : 'low';
+  if (level === 'middle') {
+    // Tremor / tiny drag stays at middle (Google Maps calibration).
+    if (Math.abs(travel) < 12 && Math.abs(speed) < 0.32) return 'middle';
+    // Deliberate directional flick steps immediately.
+    if (Math.abs(speed) >= 0.32 && Math.abs(travel) >= 10) return rising ? 'high' : 'low';
+    // Slow drag: require crossing a proportional threshold toward the next stop.
+    const nextGap = rising ? high - middle : middle - low;
+    const leaveThreshold = Math.min(56, Math.max(Math.min(22, nextGap * 0.55), nextGap * 0.22));
+    return Math.abs(projected - middle) >= leaveThreshold ? (rising ? 'high' : 'low') : 'middle';
+  }
   if (level === 'low' && !rising) {
     return projected < low - Math.min(64, low * .32) || (travel < -16 && speed < -.65) ? 'closed' : 'low';
   }
@@ -29,22 +48,31 @@ export function mapSheetDestination(level: MapSheetLevel, stops: MapSheetStops,
   // Leave a band just beyond middle so grabbing the middle stop feels intentional.
   const pastMiddle = Math.min(innerGap * .7, 56, Math.max(16, innerGap * .22));
   const crossesMiddle = rising ? projected > middle + pastMiddle : projected < middle - pastMiddle;
-  const fling = (Math.abs(speed) >= 1.65 || launchSpeed >= 1.95) && Math.abs(travel) >= 26;
+  const fling = (Math.abs(speed) >= 1.55 || launchSpeed >= 1.85) && Math.abs(travel) >= 24;
   if (fling || crossesMiddle) return rising ? 'high' : 'low';
-  const middleThreshold = Math.min(18, Math.abs(stops[level] - middle) * .7);
-  return Math.abs(travel) >= middleThreshold || Math.abs(speed) >= .35 ? 'middle' : level;
+  const middleThreshold = Math.min(22, Math.abs(stops[level] - middle) * .45);
+  return Math.abs(travel) >= middleThreshold || Math.abs(speed) >= .32 ? 'middle' : level;
 }
 
-// A cubic Hermite curve starts at the measured release velocity and ends at rest.
-// Constraining its slope keeps extremely fast releases monotonic and within the detents.
+// Critically-damped spring with exact boundary corrections: f(0)=0, f'(0)=slope, f(1)=1, f'(1)=0.
+// Strictly monotonic for slope in [0, k=6.2], giving fast responsive acceleration with a silky tail.
 export function mapSheetSettle(from: number, to: number, velocity: number, changingLevel = false) {
   const distance = Math.abs(to - from);
   const speed = Math.max(0, Math.sign(to - from) * velocity);
-  const baseDuration = Math.max(135, Math.min(340, 135 + 6.8 * Math.sqrt(distance) - Math.min(55, speed * 28)));
+  const baseDuration = Math.max(180, Math.min(360, 175 + 7.2 * Math.sqrt(distance) - Math.min(70, speed * 32)));
   const duration = changingLevel ? baseDuration / 1.25 : baseDuration;
-  const slope = distance ? Math.min(2.8, speed * duration / distance) : 0;
+  const k = 6.2;
+  const slope = distance ? Math.min(3.8, (speed * duration) / distance) : 0;
+  // Base critically-damped response: g(u) = 1 - (1 + (k-slope)*u) * exp(-k*u)
+  // g(0)=0, g'(0)=slope, g'(u) >= 0 for slope in [0, k] (strictly monotonic).
+  const g1 = 1 - (1 + (k - slope)) * Math.exp(-k);
+  const gp1 = (slope + k * (k - slope)) * Math.exp(-k);
+  // Cubic correction c(u) = a*u^2 + b*u^3 so f(1)=1 and f'(1)=0 exactly.
+  const a = 3 * (1 - g1) + gp1;
+  const b = -2 * (1 - g1) - gp1;
   return { duration, heightAt(elapsed: number) {
-    const t = Math.min(1, Math.max(0, elapsed / duration));
-    return from + (to - from) * (t * t * (3 - 2 * t) + slope * t * (1 - t) ** 2);
+    const u = Math.min(1, Math.max(0, elapsed / duration));
+    const g = 1 - (1 + (k - slope) * u) * Math.exp(-k * u);
+    return from + (to - from) * (g + a * u * u + b * u * u * u);
   } };
 }
