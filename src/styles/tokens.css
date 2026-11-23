@@ -115,7 +115,8 @@
    2. Resolved Color Mode: Light (Warm Porcelain & Washi Neutral Hierarchy)
    -------------------------------------------------------------------------- */
 :root,
-[data-ui-resolved-mode='light'] {
+[data-ui-resolved-mode='light'],
+[data-ui-resolved-mode='dark'] :is(.map-ws, .map-editor-page-root, .group-editor-confirm) {
   /* M3E Tonal Surface Ladder */
   --ui-canvas: oklch(0.966 0.007 var(--ui-hue-neutral));
   --ui-surface-lowest: oklch(0.998 0.002 var(--ui-hue-neutral));
@@ -278,7 +279,8 @@
 /* Scene A: 清透精密 Crisp Glass (Desktop / Management Workspace Default)
    Crisp 1px hairlines, translucent blurred chrome, tight refined radii, layered shadows */
 :root,
-[data-ui-scene='crisp'] {
+[data-ui-scene='crisp'],
+[data-ui-resolved-mode='dark'] :is(.map-ws, .map-editor-page-root, .group-editor-confirm) {
   --ui-r-xs: 6px;
   --ui-r-sm: 8px;
   --ui-r-md: 11px;

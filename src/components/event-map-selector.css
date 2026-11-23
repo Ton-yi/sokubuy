@@ -4,33 +4,55 @@
   gap: 10px 14px;
   align-items: start;
 }
+
 .event-map-selector > :is(label, div) {
   display: grid;
   gap: 6px;
   min-width: 0;
   font-size: 12px;
-  color: var(--environment-muted, var(--field-muted, #657765));
+  color: var(--ui-ink-muted);
 }
+
 .event-map-selector :is(select, strong) {
   min-width: 0;
-  color: var(--environment-text, var(--field-ink, #2b4638));
+  color: var(--ui-ink);
   font-size: 14px;
 }
+
 .event-map-selector select {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
   overflow: hidden;
   text-overflow: ellipsis;
-  background: #fafcf7;
-  border: 1px solid var(--field-line, #dce6d5);
-  border-radius: 8px;
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
+
+.event-map-selector select:hover {
+  border-color: var(--ui-border-strong);
+}
+
+.event-map-selector select:focus,
+.event-map-selector select:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
 .event-map-selector strong {
   display: block;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-@media(max-width: 640px) {
-  .event-map-selector select { font-size: 16px; }
+
+@media (max-width: 640px) {
+  .event-map-selector select {
+    font-size: 16px;
+  }
 }

@@ -53,7 +53,7 @@
   flex-wrap: wrap;
   gap: 10px;
   padding-block: 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--ui-border-hairline);
 }
 
 .day-access-list > li > div:first-child {
@@ -65,6 +65,8 @@
 .day-access-code {
   overflow-wrap: anywhere;
   user-select: all;
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .day-access-check {
@@ -78,5 +80,5 @@
 }
 
 .day-access-error {
-  color: var(--danger, #a1282e);
+  color: var(--ui-danger-fg);
 }

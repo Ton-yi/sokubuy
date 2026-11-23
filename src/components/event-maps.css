@@ -1,64 +1,81 @@
 .event-maps {
   margin-top: 24px;
 }
+
 .event-maps h2 {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
   font-size: 18px;
+  color: var(--ui-ink);
 }
+
 .event-maps .text-button {
   min-height: 44px;
   white-space: nowrap;
 }
+
 .event-maps-empty {
   min-height: 130px;
   margin-top: 16px;
 }
+
 .event-maps .event-map-selector {
   margin: 16px 0;
 }
+
 .event-map-meta {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
   gap: 12px;
   margin: 0 0 16px;
 }
-.event-map-meta dt, .event-map-note {
-  color: var(--environment-muted);
+
+.event-map-meta dt,
+.event-map-note {
+  color: var(--ui-ink-muted);
   font-size: 12px;
 }
+
 .event-map-meta dd {
   margin: 4px 0 0;
   font-size: 14px;
   overflow-wrap: anywhere;
+  color: var(--ui-ink);
 }
+
 .event-map-preview {
   display: block;
   width: min(100%, 400px);
   height: auto;
   margin: 0 auto;
-  background: #f4f8ef;
-  border: 1px solid #dce6d5;
-  border-radius: 10px;
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
 }
-.event-map-preview rect, .event-map-preview polygon {
-  fill: #dcead1;
-  stroke: #71915e;
+
+.event-map-preview rect,
+.event-map-preview polygon {
+  fill: var(--ui-accent-soft);
+  stroke: var(--ui-accent);
   stroke-width: 1px;
 }
+
 .event-map-preview text {
-  fill: #395a35;
+  fill: var(--ui-ink);
 }
+
 .event-map-booths {
   margin-top: 12px;
   font-size: 13px;
 }
+
 .event-map-booths summary {
   padding: 12px 0;
   cursor: pointer;
 }
+
 .event-map-booths ul {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));

@@ -1,50 +1,254 @@
 .cloud-demand {
-  --demand-text: #294639;
-  --demand-muted: #52695b;
+  --demand-text: var(--ui-ink);
+  --demand-muted: var(--ui-ink-muted);
   color: var(--demand-text);
   min-width: 0;
 }
-.cloud-demand h2 { font-size: 19px; margin: 7px 0 4px; }
-.cloud-demand h3 { font-size: 15px; margin: 0 0 4px; }
-.cloud-demand p { font-size: 12px; line-height: 1.65; color: var(--demand-muted); overflow-wrap: anywhere; }
-.cloud-demand-heading, .cloud-demand-import { padding-bottom: 15px; border-bottom: 1px solid var(--line); }
-.cloud-demand-import, .cloud-demand-tasks { padding-top: 15px; }
-.cloud-demand-actions, .cloud-demand-tasks-heading, .cloud-demand-candidates {
+
+.cloud-demand h2 {
+  font-size: 19px;
+  margin: 7px 0 4px;
+  color: var(--ui-ink);
+}
+
+.cloud-demand h3 {
+  font-size: 15px;
+  margin: 0 0 4px;
+  color: var(--ui-ink);
+}
+
+.cloud-demand p {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--demand-muted);
+  overflow-wrap: anywhere;
+}
+
+.cloud-demand-heading,
+.cloud-demand-import {
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.cloud-demand-import,
+.cloud-demand-tasks {
+  padding-top: 15px;
+}
+
+.cloud-demand-actions,
+.cloud-demand-tasks-heading,
+.cloud-demand-candidates {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.cloud-demand-actions { margin: 10px 0 0; }
-.cloud-demand-source, .cloud-demand-feedback, .cloud-demand .cloud-demand-success { margin-top: 12px; }
-.cloud-demand .cloud-demand-success { padding: 9px 10px; border-radius: 7px; color: #395d32; background: #ebf4e6; }
-.cloud-demand .cloud-demand-error { margin-top: 8px; color: #874b27; }
-.cloud-demand-review { margin-top: 15px; }
-.cloud-demand-rows { list-style: none; margin: 8px 0 12px; padding: 0; }
-.cloud-demand-row { padding: 11px 0; border-top: 1px solid var(--line); min-width: 0; }
-.cloud-demand-row > strong { display: block; margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
-.cloud-demand-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 7px; color: var(--demand-muted); font-size: 11px; }
-.cloud-demand-row-head > span { min-width: 0; overflow-wrap: anywhere; }
-.cloud-demand-row-head code { font-size: 10px; }
-.cloud-demand-row-head small { border-radius: 4px; padding: 3px 5px; color: #405b4a; background: #edf3e9; white-space: nowrap; }
-.cloud-demand-row-head small:is([data-status="ambiguous"], [data-status="unmatched"], [data-status="conflict"]) { color: #764a27; background: #fff1df; }
-.cloud-demand-candidates { margin-top: 8px; }
-.cloud-demand-picker { display: grid; gap: 9px; margin-top: 7px; padding: 10px; border-radius: 7px; background: #f1f6ed; }
-.cloud-demand-picker > button { justify-self: start; }
-.cloud-demand-picker label, .cloud-demand-hall-filter { display: grid; gap: 4px; font-size: 12px; }
-.cloud-demand-picker :is(select, input), .cloud-demand-hall-filter select { width: 100%; min-height: 35px; font: inherit; color: inherit; }
-.cloud-demand-hall-filter { margin-top: 8px; max-width: 310px; }
-.cloud-demand-tasks-heading { justify-content: space-between; margin-bottom: 8px; }
-.cloud-demand-tasks-heading h3, .cloud-demand-hall h4 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; }
-.cloud-demand-tasks-heading small, .cloud-demand-hall h4 small { color: var(--demand-muted); font-size: 11px; font-weight: 500; }
-.cloud-demand-hall { margin-top: 13px; }
-.cloud-demand-hall h4 { font-size: 13px; }
-.cloud-demand-details { margin-top: 5px; color: var(--demand-muted); font-size: 11px; }
-.cloud-demand-details summary { cursor: pointer; padding: 5px 0; }
-.cloud-demand-image-group { margin: 5px 0 10px; }
-.cloud-demand-image-group .live-field-gallery { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.cloud-demand-image-group .live-field-gallery img { display: block; width: 96px; height: 72px; object-fit: contain; border-radius: 5px; }
-.cloud-demand-image-links, .cloud-demand-image-link-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
-.cloud-demand-image-links { margin: 4px 0; }
-.cloud-demand-image-links .text-button { min-height: 0; padding: 0; color: #315f48; text-decoration: underline; }
-.cloud-demand-details a { color: #315f48; text-decoration: underline; overflow-wrap: anywhere; }
+
+.cloud-demand-actions {
+  margin: 10px 0 0;
+}
+
+.cloud-demand-source,
+.cloud-demand-feedback,
+.cloud-demand .cloud-demand-success {
+  margin-top: 12px;
+}
+
+.cloud-demand .cloud-demand-success {
+  padding: 9px 10px;
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  border: 1px solid var(--ui-ok-border);
+}
+
+.cloud-demand .cloud-demand-error {
+  margin-top: 8px;
+  color: var(--ui-danger-fg);
+}
+
+.cloud-demand-review {
+  margin-top: 15px;
+}
+
+.cloud-demand-rows {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+}
+
+.cloud-demand-row {
+  padding: 11px 0;
+  border-top: 1px solid var(--ui-border-hairline);
+  min-width: 0;
+}
+
+.cloud-demand-row > strong {
+  display: block;
+  margin: 4px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--ui-ink);
+}
+
+.cloud-demand-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 7px;
+  color: var(--demand-muted);
+  font-size: 11px;
+}
+
+.cloud-demand-row-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-demand-row-head code {
+  font-size: 10px;
+}
+
+.cloud-demand-row-head small {
+  border-radius: var(--ui-r-xs);
+  padding: 3px 5px;
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  border: 1px solid var(--ui-ok-border);
+  white-space: nowrap;
+}
+
+.cloud-demand-row-head small[data-status='ambiguous'],
+.cloud-demand-row-head small[data-status='unmatched'],
+.cloud-demand-row-head small[data-status='conflict'] {
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+}
+
+.cloud-demand-row-head small:is([data-status='ambiguous'], [data-status='unmatched'], [data-status='conflict']) {
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+}
+
+.cloud-demand-candidates {
+  margin-top: 8px;
+}
+
+.cloud-demand-picker {
+  display: grid;
+  gap: 9px;
+  margin-top: 7px;
+  padding: 10px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-subtle);
+}
+
+.cloud-demand-picker > button {
+  justify-self: start;
+}
+
+.cloud-demand-picker label,
+.cloud-demand-hall-filter {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.cloud-demand-picker :is(select, input),
+.cloud-demand-hall-filter select {
+  width: 100%;
+  min-height: 35px;
+  font: inherit;
+  color: inherit;
+}
+
+.cloud-demand-hall-filter {
+  margin-top: 8px;
+  max-width: 310px;
+}
+
+.cloud-demand-tasks-heading {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.cloud-demand-tasks-heading h3,
+.cloud-demand-hall h4 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+
+.cloud-demand-tasks-heading small,
+.cloud-demand-hall h4 small {
+  color: var(--demand-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cloud-demand-hall {
+  margin-top: 13px;
+}
+
+.cloud-demand-hall h4 {
+  font-size: 13px;
+}
+
+.cloud-demand-details {
+  margin-top: 5px;
+  color: var(--demand-muted);
+  font-size: 11px;
+}
+
+.cloud-demand-details summary {
+  cursor: pointer;
+  padding: 5px 0;
+}
+
+.cloud-demand-image-group {
+  margin: 5px 0 10px;
+}
+
+.cloud-demand-image-group .live-field-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cloud-demand-image-group .live-field-gallery img {
+  display: block;
+  width: 96px;
+  height: 72px;
+  object-fit: contain;
+  border-radius: var(--ui-r-xs);
+}
+
+.cloud-demand-image-links,
+.cloud-demand-image-link-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cloud-demand-image-links {
+  margin: 4px 0;
+}
+
+.cloud-demand-image-links .text-button {
+  min-height: 0;
+  padding: 0;
+  color: var(--ui-accent);
+  text-decoration: underline;
+}
+
+.cloud-demand-details a {
+  color: var(--ui-accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
