@@ -114,7 +114,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     onSave({ type: 'record', taskId: task.taskId, version: usableVersion, quantity: count, unitPriceMinor: unitPrice, note, resultStatus }, draft.current);
   }
 
-  return <form className="field-detail live-field-editor" onSubmit={submit} data-purchase-input-unsaved={storageFailed || undefined}>
+  return <form className="field-detail live-field-editor" onSubmit={submit} data-field-sheet-keyboard-first data-purchase-input-unsaved={storageFailed || undefined}>
     <fieldset disabled={!canEdit || pending || (busy && !preparingMark)}>
       <div className="field-entry-grid">
         <label>实际数量<input inputMode="numeric" data-field-quantity value={quantity}

@@ -18,18 +18,18 @@ function surface(retainNativeClick = false) {
     return null;
   }
   renderToStaticMarkup(createElement(Button));
-  function point(type: 'pointerdown' | 'pointermove' | 'pointerup', id: number, x = 0, primary = true, pointerType = 'touch') {
+  function point(type: 'pointerdown' | 'pointermove' | 'pointerup', id: number, x = 0, primary = true, pointerType = 'touch', y = 0) {
     const nativeEvent = Object.assign(new Event(type), { pointerId: id, pointerType, isPrimary: primary, button: 0 });
     // Document capture runs before React's button handler. Native-click observers
     // must also see the button in the native event's path when it receives an up.
     nativeEvent.composedPath = () => [target as unknown as HTMLElement, doc];
     doc.dispatchEvent(nativeEvent);
     const event = { ...nativeEvent, nativeEvent, currentTarget: target, target, stopPropagation() {},
-      timeStamp: Date.now(), clientX: x, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>;
+      timeStamp: Date.now(), clientX: x, clientY: y } as unknown as ReactPointerEvent<HTMLElement>;
     const handler = { pointerdown: handlers.onPointerDown, pointermove: handlers.onPointerMove, pointerup: handlers.onPointerUp }[type];
     handler?.(event);
   }
-  return { actions, offsets, doc, point };
+  return { actions, offsets, doc, target, point };
 }
 
 for (const retainNativeClick of [false, true]) {
@@ -57,6 +57,39 @@ for (const retainNativeClick of [false, true]) {
   });
 }
 
+test('onSwipeRelease reports velocity on horizontal swipe release', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const releases: { x: number; velocityX: number }[] = [];
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
+  const target = { ownerDocument: doc, closest: () => null, isConnected: true };
+  let handlers: ReturnType<typeof useFieldGesture>;
+  function Button() {
+    handlers = useFieldGesture({
+      onSwipe: () => {}, onOffset: () => {},
+      onSwipeRelease: info => releases.push(info),
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Button));
+  function point(type: 'pointerdown' | 'pointermove' | 'pointerup', x = 0) {
+    const nativeEvent = Object.assign(new Event(type), { pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0 });
+    nativeEvent.composedPath = () => [target as unknown as HTMLElement, doc];
+    doc.dispatchEvent(nativeEvent);
+    const event = { ...nativeEvent, nativeEvent, currentTarget: target, target, stopPropagation() {},
+      timeStamp: Date.now(), clientX: x, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>;
+    const handler = { pointerdown: handlers.onPointerDown, pointermove: handlers.onPointerMove, pointerup: handlers.onPointerUp }[type];
+    handler?.(event);
+  }
+  point('pointerdown', 0);
+  t.mock.timers.tick(50);
+  point('pointermove', 50); // triggers horizontal swipe phase
+  t.mock.timers.tick(30);
+  point('pointerup', 50);
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0].x, 50);
+  assert.ok(typeof releases[0].velocityX === 'number');
+});
+
 test('system focus loss, a hidden document and a second finger cancel pending holds', t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { point, doc, actions } = surface();
@@ -83,4 +116,33 @@ test('system focus loss, a hidden document and a second finger cancel pending ho
   point('pointerup', 6, -80);
   t.mock.timers.tick(550);
   assert.deepEqual(actions, ['hold', 'left']);
+});
+
+test('heavy vertical drift after horizontal lock keeps reporting x and dispatches right on release', () => {
+  const { point, actions, offsets } = surface();
+  point('pointerdown', 1, 0, true, 'touch', 0);
+  // (25, 4): horizontal lock (25 >= 4 * 1.2)
+  point('pointermove', 1, 25, true, 'touch', 4);
+  // (50, 70): vertical drift — but we are already locked to 'swipe'
+  point('pointermove', 1, 50, true, 'touch', 70);
+  // (72, 140): even further vertical drift stays reporting x
+  point('pointermove', 1, 72, true, 'touch', 140);
+  point('pointerup', 1, 72, true, 'touch', 140);
+  // onOffset sees 25, 50, 72 from the swipe phase and 0 on release.
+  assert.ok(offsets.length >= 4);
+  assert.deepEqual([offsets[0], offsets[1], offsets[2], offsets.at(-1)], [25, 50, 72, 0]);
+  assert.deepEqual(actions, ['right']);
+});
+
+test('once horizontal swipe locks on touch, a cancelable touchmove receives preventDefault', () => {
+  const { point, doc } = surface();
+  point('pointerdown', 1, 0, true, 'touch', 0);
+  // Dispatch a horizontal touchmove directly on the document — this is the same
+  // non-passive listener the implementation registers during pointerdown.
+  const touchMoveEvent = Object.assign(new Event('touchmove', { cancelable: true }), {
+    touches: [{ clientX: 25, clientY: 4 }],
+    changedTouches: [{ clientX: 25, clientY: 4 }],
+  });
+  doc.dispatchEvent(touchMoveEvent);
+  assert.equal(touchMoveEvent.defaultPrevented, true);
 });

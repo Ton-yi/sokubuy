@@ -9,6 +9,7 @@ import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { signDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { FIELD_ACTION_LABELS, type FieldAction, type FieldSide, type FieldTaskPreferences } from '../lib/field-preferences.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
+import { taskCardSwipeArmed, taskCardSwipePosition, taskCardSwipeSettleMs } from '../lib/swipe.ts';
 import './live-field-task-card.css';
 
 type ImageKind = 'map' | 'catalog' | 'booth';
@@ -121,6 +122,9 @@ export default function LiveFieldTaskCard({
   const swipeFrame = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const dragDirectionRef = useRef<Direction>(undefined);
+  const armedRef = useRef(false);
+  const lastPosRef = useRef(0);
+  const currentWidthRef = useRef(0);
   const focusRail = useRef(false);
   const showCheckbox = preferences.controls === 'checkbox' || preferences.controls === 'both';
   const showThumbnail = preferences.controls === 'image' || preferences.controls === 'both';
@@ -180,13 +184,19 @@ export default function LiveFieldTaskCard({
     (control ?? rail.current)?.focus({ preventScroll: true });
   }, [activeDirection]);
 
+  useLayoutEffect(() => {
+    if (dragDirection) return;
+    swipeFrame.current?.style.removeProperty('--task-swipe-live-pos');
+    swipeFrame.current?.style.removeProperty('--task-swipe-progress');
+  }, [dragDirection]);
+
   useEffect(() => {
     if (swipeDirection && !activeDirection) onSwipeDirectionChange(null);
   }, [swipeDirection, activeDirection, onSwipeDirectionChange]);
 
   useEffect(() => {
     if (!lastRailDirection || activeDirection || dragDirection) return;
-    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280;
     const timer = window.setTimeout(() => setLastRailDirection(undefined), delay);
     return () => window.clearTimeout(timer);
   }, [lastRailDirection, activeDirection, dragDirection]);
@@ -248,16 +258,52 @@ export default function LiveFieldTaskCard({
 
   function slide(offset: number) {
     const direction = activeDirection ?? (offset < 0 ? 'left' : 'right');
-    if (offset === 0 || !canOpen(direction)) {
+    if (offset === 0) {
+      armedRef.current = false;
+      swipeFrame.current?.removeAttribute('data-swipe-armed');
       if (dragDirectionRef.current) {
         dragDirectionRef.current = undefined;
         setDragDirection(undefined);
       }
       return;
     }
-    // Update the position directly as the finger moves. React only needs to
-    // change which rail is rendered when the direction changes.
-    swipeFrame.current?.style.setProperty('--task-swipe-offset', `${offset}px`);
+    if (!canOpen(direction)) {
+      armedRef.current = false;
+      lastPosRef.current = 0;
+      if (swipeFrame.current) {
+        swipeFrame.current.removeAttribute('data-swipe-armed');
+        swipeFrame.current.style.setProperty('--task-swipe-live-pos', '0px');
+        swipeFrame.current.style.setProperty('--task-swipe-progress', '0');
+      }
+      if (dragDirectionRef.current) {
+        dragDirectionRef.current = undefined;
+        setDragDirection(undefined);
+      }
+      return;
+    }
+    const width = swipeWidth(direction) ?? 100;
+    currentWidthRef.current = width;
+    const min = direction === 'left' ? -width : 0;
+    const max = direction === 'right' ? width : 0;
+    const rest = activeDirection === 'left' ? -width : activeDirection === 'right' ? width : 0;
+    const pos = taskCardSwipePosition(rest, offset, min, max);
+    const progress = width > 0 ? Math.min(1, Math.max(0, Math.abs(pos) / width)) : 0;
+    const closing = Boolean(activeDirection && ((activeDirection === 'left' && offset > 0) || (activeDirection === 'right' && offset < 0)));
+    const actionable = !activeDirection || closing;
+    const armed = actionable && taskCardSwipeArmed(offset, width, closing);
+    if (swipeFrame.current) {
+      swipeFrame.current.style.setProperty('--task-swipe-live-pos', `${pos}px`);
+      swipeFrame.current.style.setProperty('--task-swipe-progress', String(progress));
+      if (armed) swipeFrame.current.setAttribute('data-swipe-armed', 'true');
+      else swipeFrame.current.removeAttribute('data-swipe-armed');
+    }
+    if (armed && !armedRef.current) {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(8);
+      } catch { /* vibration not available */ }
+    }
+    armedRef.current = armed;
+    lastPosRef.current = pos;
     if (dragDirectionRef.current !== direction) {
       if (!activeDirection && !dragDirectionRef.current) {
         setMenuOpen(false);
@@ -279,8 +325,18 @@ export default function LiveFieldTaskCard({
     }
   }
 
+  function handleSwipeRelease({ x, velocityX }: { x: number; velocityX: number }) {
+    if (!swipeFrame.current) return;
+    const closing = Boolean(activeDirection && ((activeDirection === 'left' && x > 0) || (activeDirection === 'right' && x < 0)));
+    const remaining = closing
+      ? Math.abs(lastPosRef.current)
+      : Math.max(0, currentWidthRef.current - Math.abs(lastPosRef.current));
+    swipeFrame.current.style.setProperty('--task-swipe-settle-ms', `${taskCardSwipeSettleMs(remaining, velocityX)}ms`);
+  }
+
   const swipeGesture = selecting ? {} : {
-    onSwipe: swipe, onOffset: slide, swipeWidth, swipeClosingDirection: activeDirection === undefined ? undefined
+    onSwipe: swipe, onOffset: slide, onSwipeRelease: handleSwipeRelease,
+    swipeWidth, swipeClosingDirection: activeDirection === undefined ? undefined
       : activeDirection === 'left' ? 'right' as const : 'left' as const,
   };
   const faceGesture = useFieldGesture({ ...swipeGesture, scope: gestureScope, onSingle: activeDirection ? () => collapse() : undefined });

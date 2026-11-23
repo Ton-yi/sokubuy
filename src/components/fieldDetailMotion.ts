@@ -1,4 +1,4 @@
-export const boothDetailMotion = { duration: 180, easing: 'cubic-bezier(.2,.75,.3,1)' };
+export const boothDetailMotion = { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' };
 
 export type DeferralScroll = { beforeOpen: number | null; lastFollowed: number | null };
 

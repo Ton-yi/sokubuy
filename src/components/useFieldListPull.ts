@@ -10,6 +10,7 @@ type Drag = {
   id: number; kind: 'touch' | 'pointer'; x: number; y: number; top: number; max: number;
   lastY: number; lastAt: number; speed: number; caughtOffset: number;
   axis: 'pending' | 'vertical' | 'horizontal'; moved: boolean; manual: boolean; leftCheck: boolean;
+  cardSwipe: boolean;
 };
 
 export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?: List, focusComposer?: () => void) {
@@ -107,12 +108,13 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
       layer = next;
       if (!layer || !(target instanceof Element)) return;
       const leftCheck = kind === 'touch' && x <= 48 && list === 'tasks' && Boolean(target.closest('.live-field-task[data-check-side="left"] .live-field-task__check'));
+      const cardSwipe = kind === 'touch' && list === 'tasks' && Boolean(target.closest('.live-field-task'));
       // A translated layer can temporarily extend CSS scrollable overflow.
       // Regrabbing the rebound uses the last measured resting extent.
       if (!offset) restingMax = maxScroll();
       const max = restingMax;
       drag = { kind, id, x, y, max, top: Math.min(max, Math.max(0, viewport.scrollTop)), axis: 'pending', moved: false,
-        manual: kind === 'pointer', leftCheck, lastY: y, lastAt: at, speed: 0, caughtOffset: offset };
+        manual: kind === 'pointer', leftCheck, cardSwipe, lastY: y, lastAt: at, speed: 0, caughtOffset: offset };
     }
     function sample(active: Drag, y: number, at: number) {
       if (y === active.lastY || at <= active.lastAt) return;
@@ -138,7 +140,9 @@ export function useFieldListPull(scroller: RefObject<HTMLElement | null>, list?:
         drag.axis = axis;
       }
       if (drag.axis === 'horizontal') {
-        if (drag.leftCheck && dx > 2 && event.cancelable) event.preventDefault();
+        // Any horizontal drag on a swipeable task card locks the list viewport
+        // so mobile browsers never promote the gesture into a vertical scroll.
+        if (event.cancelable && (drag.cardSwipe || (drag.leftCheck && dx > 2))) event.preventDefault();
         return;
       }
       if (event.defaultPrevented || (layer?.classList.contains('field-route-editor__list') && layer.querySelector('[data-picked="true"]'))) { cancel(); return; }
