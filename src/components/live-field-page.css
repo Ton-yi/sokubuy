@@ -244,7 +244,7 @@ body.field-document-lock {
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); touch-action:none;
 }
-.live-field-page .field-sheet:has(.field-preferences) > .field-sheet-grip {
+.live-field-page .field-sheet:has(.field-preferences, .field-settings-root) > .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); padding-top:1px; touch-action:none;
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header > div { flex:1; min-width:0; }

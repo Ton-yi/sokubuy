@@ -40,11 +40,10 @@ import { FieldMapSearchBar, FieldMapSearchResults } from './FieldMapSearch.tsx';
 import FieldEventMenu from './FieldEventMenu.tsx';
 import FieldTodoRows from './FieldTodoRows.tsx';
 import { FieldSheet, type FieldActivity } from './FieldPage.tsx';
-import { FieldImagePreload, useFieldImagePreload } from './FieldImagePreload.tsx';
-import FieldPreferences from './FieldPreferences.tsx';
-import FieldMarkCommandSettings from './FieldMarkCommandSettings.tsx';
+import { useFieldImagePreload } from './FieldImagePreload.tsx';
+import FieldSettingsPanel, { type SettingsExitGuard, type SettingsExitKind } from './FieldSettingsPanel.tsx';
+import { FIELD_SETTINGS_SUBPAGE_TITLES, type FieldSettingsSubpage } from '../lib/field-settings-presets.ts';
 import { useFieldMarkCommands } from './useFieldMarkCommands.ts';
-import FieldPushSettings from './FieldPushSettings.tsx';
 import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, suggestedPurchasePrice,
   type PurchaseEditorRecovery, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
@@ -202,6 +201,20 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const navigationRevision = useRef(0);
   const originNavigationRevision = navigationRevision.current;
   const markCommands = useFieldMarkCommands(client, { teamId, eventId, userId }, !accessLost, sheet?.kind === 'settings' || sheet?.kind === 'mark');
+  const [settingsSubpage, setSettingsSubpage] = useState<FieldSettingsSubpage | null>(null);
+  const settingsExitGuardRef = useRef<SettingsExitGuard | null>(null);
+  useEffect(() => {
+    if (sheet?.kind !== 'settings') setSettingsSubpage(null);
+  }, [sheet?.kind]);
+  const guardSettingsExit = useCallback((continueExit: () => void, kind: SettingsExitKind): boolean => {
+    const guard = settingsExitGuardRef.current;
+    if (guard && !guard(continueExit, kind)) return false;
+    continueExit();
+    return true;
+  }, []);
+  const handleSettingsBack = useCallback(() => {
+    guardSettingsExit(() => setSettingsSubpage(null), 'back');
+  }, [guardSettingsExit]);
   const [query, setQuery] = useState('');
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
   const [assignedToMe, setAssignedToMe] = useState(false);
@@ -1908,16 +1921,23 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const coveredNavigation = Boolean(viewportBounds?.navigationCovered);
   const hideNavigation = chatKeyboardVisible || mapKeyboardVisible || coveredNavigation || routeEditingTasks || imageViewerOpen;
   function selectFromNavigation(item: FieldTab) {
-    navigationRevision.current++;
-    if (!sheet) { chooseTab(item); return; }
-    // Selecting even the current tab returns to its panel. Do not return focus to the old drawer opener.
-    flushSync(() => {
-      setSheet(undefined);
-      setWriteError('');
-      if (item !== tab) chooseTab(item);
-      else { setChromeHidden(false); setMapChromeHidden(false); }
-    });
-    navigation.current?.querySelector<HTMLButtonElement>('button[aria-current="page"]')?.focus({ preventScroll: true });
+    const commit = () => {
+      navigationRevision.current++;
+      if (!sheet) { chooseTab(item); return; }
+      // Selecting even the current tab returns to its panel. Do not return focus to the old drawer opener.
+      flushSync(() => {
+        setSheet(undefined);
+        setWriteError('');
+        if (item !== tab) chooseTab(item);
+        else { setChromeHidden(false); setMapChromeHidden(false); }
+      });
+      navigation.current?.querySelector<HTMLButtonElement>('button[aria-current="page"]')?.focus({ preventScroll: true });
+    };
+    if (sheet?.kind === 'settings') {
+      guardSettingsExit(commit, 'navigate');
+      return;
+    }
+    commit();
   }
   const listPanel = tab === 'tasks' || tab === 'differences';
   function clearListFocus() {
@@ -2228,23 +2248,35 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel(markNotice)}
       title={`${markNotice.actorName} 标记了${markNotice.boothId ? '摊位' : '展厅'}`}
       persistent dismissLabel="关闭标记通知" more={fieldMarks.queue.length + taskNotifications.queue.length + mentions.length - 1}
-      onOpen={() => openMarkNotice(markNotice)} onDismiss={() => fieldMarks.dismiss(markNotice)} />
+      onOpen={() => {
+        const proceed = () => openMarkNotice(markNotice);
+        if (sheet?.kind === 'settings') guardSettingsExit(proceed, 'navigate');
+        else proceed();
+      }} onDismiss={() => fieldMarks.dismiss(markNotice)} />
       : taskNotification ? <FieldMentionToast key={taskNotification.id} manualDismiss={taskNotification.kind === 'mention'} persistent={taskNotification.kind === 'mention'} body={taskNotification.body} sender={taskNotification.actorName}
       title={taskNotification.kind === 'assignment' ? '收到任务指派' : taskNotification.kind === 'progress' ? '指派任务有新进展' : undefined}
       more={taskNotifications.queue.length + mentions.length - 1}
       onOpen={() => {
-        if (write.current) return;
-        if (!rows.some(row => row.taskId === taskNotification.taskId)) {
-          void refresh().then(() => setNotice({ body: '请稍候，正在读取任务。' }));
-          return;
-        }
-        openTask(taskNotification.taskId, taskNotification.commentId ?? undefined);
-        taskNotifications.dismiss(taskNotification);
+        const proceed = () => {
+          if (write.current) return;
+          if (!rows.some(row => row.taskId === taskNotification.taskId)) {
+            void refresh().then(() => setNotice({ body: '请稍候，正在读取任务。' }));
+            return;
+          }
+          openTask(taskNotification.taskId, taskNotification.commentId ?? undefined);
+          taskNotifications.dismiss(taskNotification);
+        };
+        if (sheet?.kind === 'settings') guardSettingsExit(proceed, 'navigate');
+        else proceed();
       }} onDismiss={() => taskNotifications.dismiss(taskNotification)} />
       : mention && <FieldMentionToast key={mention.id} manualDismiss persistent body={mention.body} sender={mention.sender} more={mentions.length - 1}
         onOpen={() => {
-          if (write.current) return;
-          closeSheet(); setReminderRoom(mention.roomId); chooseTab('chat'); dismissReminder(mention.id);
+          const proceed = () => {
+            if (write.current) return;
+            closeSheet(); setReminderRoom(mention.roomId); chooseTab('chat'); dismissReminder(mention.id);
+          };
+          if (sheet?.kind === 'settings') guardSettingsExit(proceed, 'navigate');
+          else proceed();
         }}
         onDismiss={() => dismissReminder(mention.id)} />}
     {!sheet && !markNotice && !taskNotification && !mention && imageFailureId && imageFailureId !== dismissedImageFailure &&
@@ -2267,11 +2299,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         : sheet.kind === 'mark' ? '标记'
         : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? '编辑摊位与商品图' : sheet.view === 'product-images' ? '编辑商品图' : sheet.view === 'assign' ? '指派摊位' : '取消摊位任务'
         : sheet.kind === 'legacy-purchase' ? '核对旧购买记录'
-        : sheet.kind === 'settings' ? '现场设置'
+        : sheet.kind === 'settings' ? (settingsSubpage ? FIELD_SETTINGS_SUBPAGE_TITLES[settingsSubpage] : '现场设置')
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
+      beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeSheet(); }, 'close') ?? true : undefined}
       close={() => (!fieldMarks.busy && !mapMarks.busy ? closeSheet() : false)} restoreTo={opener.current} label="现场操作"
+      back={sheet.kind === 'settings' && settingsSubpage ? { label: '返回现场设置', onBack: handleSettingsBack } : undefined}
       mapSheet={mapDetailOpen ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
         productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
@@ -2321,10 +2355,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">暂无待同步记录。</p>}
         {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>立即同步</button>}
       </section>}
-      {sheet.kind === 'settings' && <div className="live-field-form field-list-motion" data-list-content="settings"><FieldPushSettings client={client} userId={userId} />
-        <FieldMarkCommandSettings key={JSON.stringify([userId, teamId, eventId])} controller={markCommands} />
-        <FieldPreferences value={preferences} onChange={setPreferences} />
-        <FieldImagePreload {...imagePreload} /></div>}
+      {sheet.kind === 'settings' && <FieldSettingsPanel
+        key={JSON.stringify([userId, teamId, eventId])}
+        markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
+        preferences={preferences} onChange={setPreferences}
+        client={client} userId={userId}
+        markCommands={markCommands} imagePreload={imagePreload}
+        subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
+        markExitGuardRef={settingsExitGuardRef} />}
       {sheet.kind === 'mark' && <div className="live-field-mark-sheet">
         <FieldMarkPanel halls={markHallOptions} booths={markBoothOptions} commands={markCommands.commands}
           initialHallId={focusedMarkBooth?.hallId ?? activeMap?.hall?.id}

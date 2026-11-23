@@ -33,12 +33,14 @@ type DragOptions = {
   scrollArea?: RefObject<HTMLElement | null>;
   allowDragFrom?: (control: Element) => boolean;
   keyboardInput?: () => HTMLElement | undefined;
+  beforeClose?: () => boolean;
 };
 
 // Only these interactive surfaces must reclaim their own vertical gestures.
 // Everything else (buttons, inputs) now cooperates with sheet drag.
 const hardExcluded = 'select, dialog, [contenteditable], [role=listbox], input[type=range], [draggable=true], '
-  + '.field-deferral-picker, .field-wheel, .field-detail-order, .field-route-editor, .field-mark-panel, .field-chat, '
+  + '.field-deferral-picker, .field-wheel, [data-field-reorder-grip], .field-detail-order-grip, '
+  + '.field-route-editor, .field-mark-panel, .field-chat, '
   + '.field-event-schedule, .field-route-arrow-settings, .field-team-tools, .field-chat-mentions';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 const pullAreas = '[data-field-sheet-pull]';
@@ -329,6 +331,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
 
     function settleDismiss(at: number, dismiss: boolean, velocity: number, fromRest: boolean) {
+      if (dismiss && latest.current.options?.beforeClose?.() === false) dismiss = false;
       suppressClickUntil = at + 400;
       if (dismiss && releaseTimer !== undefined && sheet.dataset.sheetMotion === 'closing') return;
       clearTimeout(releaseTimer);

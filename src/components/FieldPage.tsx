@@ -65,10 +65,11 @@ type MapSheet = {
   onSubpanelChange: (open: boolean) => void;
 };
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation }: {
-  title: string; close: () => boolean | void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
+export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation, back }: {
+  title: string; close: () => boolean | void; beforeClose?: () => boolean; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
   detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
+  back?: { label?: string; onBack: () => void };
 }) {
   const panel = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -88,7 +89,10 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   void settingsList;
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
+  const beforeCloseRef = useRef(beforeClose);
+  beforeCloseRef.current = beforeClose;
   const snap = useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, {
+    beforeClose: () => beforeCloseRef.current?.() !== false,
     mapSheet: mapSheet && { level: mapSheet.level, onLevel(level) {
       if (level !== 'high') returnAfterDeferral.current = null;
       mapSheet.onLevel(level);
@@ -125,11 +129,14 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
     if (drawer.dataset.sheetMotion && drawer.dataset.sheetMotion !== 'rest') snap(next.level);
   }, [mapSheet?.identity, snap]);
   const requestClose = () => {
+    if (beforeCloseRef.current?.() === false) return;
     if (dismissDisabled) return;
     if (mapSheet) snap('closed');
     else if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) snap('closed');
   };
   requestCloseRef.current = requestClose;
+  const backRef = useRef(back);
+  backRef.current = back;
   const keyState = useRef({ requestClose, level: mapSheet?.level });
   keyState.current = { requestClose, level: mapSheet?.level };
   const tabbing = useRef(false);
@@ -188,6 +195,14 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
         }
         return;
       }
+      // When a back handler is provided and we're inside a focused subpage (no
+      // subpanel or open dialog), Escape pops up a level instead of closing.
+      if (event.key === 'Escape' && backRef.current && !event.defaultPrevented &&
+        !document.querySelector('dialog[open]:not([data-field-navigation-dialog])')) {
+        event.preventDefault();
+        backRef.current.onBack();
+        return;
+      }
       handleFieldPanelKey(event, panel.current, requestClose, navigation?.current);
     }
     document.addEventListener('keydown', keydown);
@@ -231,9 +246,12 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
             }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}
           {detailHeader ? <FieldDetailHeader {...detailHeader} anchorMenu={mapSheet?.level === 'low' || mapSheet?.level === 'middle'}
             title={title} titleId={titleId} onClose={requestClose} closeLabel={'关闭' + label} />
-            : <header><div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
-            <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={'关闭' + label}><X size={21} /></button>
-          </header>}
+            : <header data-has-back={back ? '' : undefined}>
+              {back && <button type="button" data-no-swipe className="field-icon-button field-sheet-back"
+                aria-label={back.label ?? '返回上一级'} onClick={back.onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
+              <div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
+              <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={'关闭' + label}><X size={21} /></button>
+            </header>}
         </div>
         <div className="field-sheet-content">{children}</div>
       </section>
