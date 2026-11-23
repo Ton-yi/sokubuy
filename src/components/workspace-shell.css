@@ -20,12 +20,6 @@ html[data-ui-scene='crisp'] body {
   color-scheme: dark;
 }
 
-/* Keep native controls/scrollbars inside `.map-ws` light-themed even when the
-   workspace shell is in Dark Mode (the editor core is not Dark Mode aware). */
-[data-ui-resolved-mode='dark'] :is(.map-ws, .map-editor-page-root, .group-editor-confirm) {
-  color-scheme: light;
-}
-
 /* --------------------------------------------------------------------------
    1. Two-Column Responsive Workspace Grid
    -------------------------------------------------------------------------- */

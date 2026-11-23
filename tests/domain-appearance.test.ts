@@ -395,3 +395,58 @@ test('cn and mergeBaseClassName deduplicate custom ui radius and shadow utilitie
     assert.equal(mergedDynamic({ pressed: false }), 'px-2 bg-surface-base');
   }
 });
+
+test('map background paperboards remain neutral white across all themes and color modes', () => {
+  const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const matchingBlocks = (css: string, selectorPattern: RegExp) => {
+    const blocks: { selector: string; body: string }[] = [];
+    for (const match of stripComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = match[1].trim();
+      if (selectorPattern.test(selector)) blocks.push({ selector, body: match[2] });
+    }
+    return blocks;
+  };
+
+  const fieldViewport = readRepoFile('src/components/field-map-viewport.css');
+  const fieldPage = readRepoFile('src/components/field-page.css');
+  const templateEditor = readRepoFile('src/components/map-template-editor.css');
+  const bgLibrary = readRepoFile('src/components/hall-map-background-library.css');
+  const tokens = stripComments(readRepoFile('src/styles/tokens.css'));
+
+  for (const [name, css] of [
+    ['field-map-viewport.css', fieldViewport],
+    ['field-page.css', fieldPage],
+  ] as const) {
+    const blocks = matchingBlocks(css, /\.field-published-canvas\b/);
+    assert.ok(blocks.length > 0, `${name} must style .field-published-canvas`);
+    for (const block of blocks) {
+      assert.match(block.body, /fill:\s*#fff(?:fff)?\b/i, `${name} ${block.selector} must fill neutral white`);
+      assert.doesNotMatch(block.body, /fill:\s*var\(--ui-/i, `${name} ${block.selector} must not tint artboard with UI tokens`);
+    }
+  }
+  assert.match(fieldViewport, /\.field-map-managed\s*\{[^}]*box-shadow:[^}]*var\(--ui-border-subtle\)/i);
+
+  const artboardBlocks = matchingBlocks(templateEditor, /\.map-editor-artboard\b/);
+  assert.ok(artboardBlocks.length > 0, 'map-template-editor.css must style .map-editor-artboard');
+  for (const block of artboardBlocks) {
+    assert.match(block.body, /fill:\s*#fff(?:fff)?\b/i, 'map editor artboard must remain neutral white');
+    assert.doesNotMatch(block.body, /fill:\s*var\(--ui-/i, 'map editor artboard must not tint with UI tokens');
+  }
+
+  const thumbBlocks = matchingBlocks(bgLibrary, /\.hall-map-background-library-image(?::has\(img\)|\s+img)\b/);
+  assert.ok(thumbBlocks.length > 0, 'hall-map-background-library.css must style image thumbnails');
+  let sawWhiteThumbBg = false;
+  for (const block of thumbBlocks) {
+    for (const decl of block.body.matchAll(/background(?:-color)?\s*:\s*([^;]+)/gi)) {
+      assert.match(decl[1].trim(), /^#fff(?:fff)?$/i, `thumbnail ${block.selector} background must stay pure white`);
+      sawWhiteThumbBg = true;
+    }
+  }
+  assert.ok(sawWhiteThumbBg, 'uploaded background thumbnails must explicitly set neutral white background');
+
+  assert.equal(
+    matchingBlocks(tokens, /\.map-ws\b|\.map-editor-page-root\b|\.group-editor-confirm\b/).length,
+    0,
+    'tokens.css must not lock map editor containers to light mode',
+  );
+});
