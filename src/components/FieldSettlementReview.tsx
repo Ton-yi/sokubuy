@@ -162,6 +162,7 @@ type ReviewProps = {
   onEditTask?: (id: string) => void;
   onEditBooth?: (ids: string[]) => void;
   onRevision?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 };
 
 export default function FieldSettlementReview(props: ReviewProps) {
@@ -179,7 +180,7 @@ function LedgerScope(props: ReviewProps) {
 }
 
 function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId, onEditTask, onEditBooth,
-  eventDays, summarizing, onOpenDay, onBackToSummary, onRevision }: ReviewProps & {
+  eventDays, summarizing, onOpenDay, onBackToSummary, onRevision, onBusyChange }: ReviewProps & {
   eventDay: string | null;
   summarizing: boolean;
   onOpenDay: (day: string | null) => void;
@@ -213,6 +214,10 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
     : frozen ? undefined : report;
   const busy = saving || (!frozen && Boolean(expectedWrite && (!report || BigInt(report.revision) < BigInt(expectedWrite)))) ||
     (!formalError && Boolean(expectedFormalWrite && (!formal || BigInt(formal.revision) < BigInt(expectedFormalWrite))));
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const draftWritable = !frozen && Boolean(activeDay) && !formal?.legacyFinalized && !formalError;
   const latest = frozenVersion && frozenVersion.id === activeDay?.latestVersion?.id;
   const transferDays = (eventDays ?? formal?.days.flatMap(day => day.day ?? []) ?? []).filter(day => day !== eventDay);
@@ -343,7 +348,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
     }
   }
 
-  return <div className="live-field-form field-ledger">
+  return <div className="live-field-form field-ledger" data-field-sheet-keyboard-first>
     {formal && !formal.legacyFinalized && !frozen && !versionId && <FieldBoothAllocationPanel client={client} teamId={teamId}
       eventId={eventId} userId={userId} day={summarizing ? undefined : eventDay} revision={revision} settlement
       onPendingChange={setAllocationsPending} onSaved={() => {

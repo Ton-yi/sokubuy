@@ -187,6 +187,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [photoRevision, setPhotoRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [settleBusy, setSettleBusy] = useState(false);
   const [preparingMark, setPreparingMark] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [tab, setTab] = useState<FieldTab>(() => location.view === 'chat' ? 'chat'
@@ -263,6 +264,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [mapDetailOpen]);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
+  const previousSheetKind = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | SVGElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const purchaseEditor = useRef<BoothPurchaseEditorHandle>(null);
@@ -281,6 +283,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chromeScroll.current = { top: main?.scrollTop ?? 0, distance: 0 };
     setChromeHidden(false);
   }, [tab, deferred, editingRoute]);
+  useLayoutEffect(() => {
+    const previous = previousSheetKind.current;
+    previousSheetKind.current = sheet?.kind;
+    // Closing a task-tab sheet must leave the topbar and bottom nav awake so
+    // the next tap lands on a visible target instead of the hidden pre-open state.
+    if (previous && !sheet && tab === 'tasks') {
+      chromeScroll.current = { top: mainViewport.current?.scrollTop ?? 0, distance: 0 };
+      setChromeHidden(false);
+    }
+  }, [sheet?.kind, tab]);
+  useEffect(() => { if (sheet?.kind !== 'settle') setSettleBusy(false); }, [sheet?.kind]);
   useLayoutEffect(() => {
     setMapChromeHidden(false);
     setEventMenuOpen(false);
@@ -702,9 +715,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function closeSheet() {
-    if (write.current || batchWriting.current || visibleSheet.current !== sheet) return;
+    if (write.current || batchWriting.current || visibleSheet.current !== sheet) return false;
     setSheet(undefined);
     setWriteError('');
+    return true;
   }
 
   function trackTaskMark(taskId: string) {
@@ -2257,10 +2271,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
-      close={() => { if (!fieldMarks.busy && !mapMarks.busy) closeSheet(); }} restoreTo={opener.current} label="现场操作"
+      close={() => (!fieldMarks.busy && !mapMarks.busy ? closeSheet() : false)} restoreTo={opener.current} label="现场操作"
       mapSheet={mapDetailOpen ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
-        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'} dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add'}
-      dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy}>
+        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
+      dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
+      dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
       {errors}{capture}
       {routeOwnsSheet && !compactMapDetail && <div className="live-field-route-sheet-actions">{routeNavigation}
         {routeVisit?.mode === 'live' && !!markHallOptions.length && <button type="button" className="secondary"
@@ -2437,7 +2452,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         busy={busy} onSave={command => save(command, true)} />}
       {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
         revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
-        scope={sheet.scope} eventDays={eventDays} onRevision={refresh}
+        scope={sheet.scope} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
         onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id], back: sheet }) : undefined}
         onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids, back: sheet }) : undefined} />}
     </FieldSheet>}

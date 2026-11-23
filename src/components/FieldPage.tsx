@@ -66,7 +66,7 @@ type MapSheet = {
 };
 
 export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation }: {
-  title: string; close: () => void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
+  title: string; close: () => boolean | void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
   detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
 }) {
@@ -77,8 +77,9 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   const titleId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
-  function closeFromSurface() {
-    if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) closeRef.current();
+  function closeFromSurface(): boolean {
+    if (host.current?.firstElementChild || document.querySelector('dialog[open]')) return false;
+    return closeRef.current() !== false;
   }
   const requestCloseRef = useRef<() => void>(() => {});
   const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());

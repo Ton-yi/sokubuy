@@ -4,7 +4,7 @@ import { mapSheetDestination, mapSheetDismissOpacity, mapSheetLaunchSpeed, mapSh
 export type MapSheetOptions = { level: MapSheetLevel; onLevel: (level: MapSheetLevel) => void };
 type Point = { y: number; at: number };
 
-export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOptions, close: () => void) {
+export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOptions, close: () => boolean | void) {
   const backdrop = sheet.parentElement!;
   const page = sheet.closest<HTMLElement>('.live-field-page');
   function measureStop(level: MapSheetLevel) {
@@ -27,6 +27,8 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   let displayedLevel = level;
   let visibleHeight: number | undefined;
   let deferredPresent: MapSheetLevel | 'closed' | undefined;
+  let pendingUnlockLevel: MapSheetLevel | undefined;
+  let pendingUnlockAfter: (() => void) | undefined;
   let lockedHigh: number | null = null;
   let drag: { from: number; stops: MapSheetStops; last: Point; velocity: number; start: Point; launch: number; launchAt: number } | undefined;
 
@@ -65,6 +67,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     sheet.style.removeProperty('transform');
     sheet.style.removeProperty('opacity');
     sheet.style.removeProperty('will-change');
+    sheet.style.removeProperty('pointer-events');
     const controls = cameraControls();
     if (controls) {
       delete controls.dataset.sheetMoving;
@@ -123,16 +126,60 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
 
     const finish = () => {
       destination = undefined;
-      // Apply any deferred present after the animation ends.
-      if (deferredPresent && deferredPresent !== 'closed') present(deferredPresent);
-      const resting = deferredPresent === 'closed' ? 0 : anchors[level];
+      if (next === 'closed') {
+        deferredPresent = undefined;
+        // Ask whether the dismissal is accepted BEFORE committing the hidden
+        // off-screen lock. A refused close must leave the sheet visible and
+        // interactive — a refused map dismissal would otherwise freeze the
+        // sheet invisible with the map stuck inert behind it.
+        const accepted = close() !== false;
+        if (!accepted) {
+          sheet.style.removeProperty('pointer-events');
+          sheet.style.removeProperty('opacity');
+          settle(level);
+          return;
+        }
+        // Keep the sheet GPU-locked at height 0 so React's unmount is the only
+        // visual change; releasing transform/opacity here would flash the sheet
+        // back to the previous resting height for one paint before unmount.
+        paint(0, anchors);
+        sheet.style.opacity = '0';
+        sheet.style.pointerEvents = 'none';
+        sheet.dataset.sheetMotion = 'closing';
+        page?.style.setProperty('--live-field-map-sheet-height', '0px');
+        // Camera controls track the sheet's bottom via dataset.sheetMoving +
+        // translate3d; clear them AFTER the page height var is 0 so the +/−
+        // buttons line up at exact subpixel through the handoff.
+        const controls = cameraControls();
+        if (controls) {
+          delete controls.dataset.sheetMoving;
+          controls.style.removeProperty('transform');
+          controls.style.removeProperty('will-change');
+        }
+        if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
+        return;
+      }
+      const applyDeferred = deferredPresent && deferredPresent !== 'closed' ? deferredPresent : undefined;
       deferredPresent = undefined;
-      // Only now does the camera controls layout variable update; one single
-      // mutation at rest instead of a per-frame thrash.
+      // Present (which calls React's onLevel setter) BEFORE touching the
+      // data attribute — a synchronous test mock may update dataset.mapLevel
+      // inside onLevel, which is exactly the hand-off we want to detect.
+      if (applyDeferred) present(applyDeferred);
+      const resting = anchors[level];
       page?.style.setProperty('--live-field-map-sheet-height', `${resting}px`);
-      if (next === 'closed') close();
-      reset();
-      if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
+      // If no deferred present is pending, or the mock/async pipeline has
+      // already committed the new level, unlock immediately. Otherwise keep
+      // the GPU frame painted at the target height and let sync() (driven by
+      // React's useLayoutEffect after commit) release the lock in a single
+      // atomic frame with zero intermediate paint.
+      if (!applyDeferred || sheet.dataset.mapLevel === level) {
+        reset();
+        if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
+      } else {
+        paint(resting, anchors);
+        pendingUnlockLevel = level;
+        pendingUnlockAfter = after;
+      }
     };
 
     if (immediate || Math.abs(start - target) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
@@ -154,6 +201,12 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
 
   function begin(start: Point) {
     cancelAnimationFrame(frame);
+    // A grab reclaims the sheet: discard any deferred unlock bookkeeping so
+    // a stale sync() can't yank the height out from under the finger.
+    pendingUnlockLevel = undefined;
+    pendingUnlockAfter = undefined;
+    // Clear any close-hidden pointer-events state so this grab lands normally.
+    sheet.style.removeProperty('pointer-events');
     const from = visibleHeight ?? sheet.getBoundingClientRect().height;
     const anchors = stops();
     if (destination) {
@@ -216,7 +269,21 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   return {
     begin, move, release,
     settle: (next: MapSheetDestination, after?: () => void) => settle(next, 0, false, after),
-    sync(next: MapSheetLevel) { if (next !== displayedLevel) settle(next); },
+    sync(next: MapSheetLevel) {
+      // React just committed the deferred level; release the GPU lock before
+      // the browser paints the new render so the handoff is a single frame.
+      if (pendingUnlockLevel === next) {
+        pendingUnlockLevel = undefined;
+        const after = pendingUnlockAfter;
+        pendingUnlockAfter = undefined;
+        const anchors = stops();
+        page?.style.setProperty('--live-field-map-sheet-height', `${anchors[next]}px`);
+        reset();
+        if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
+        return;
+      }
+      if (next !== displayedLevel) settle(next);
+    },
     cancel: () => settle(level),
     suspend() {
       if (drag || destination) settle(destination?.target ?? level, 0, false, onSettled, true);
@@ -225,6 +292,8 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       cancelAnimationFrame(frame);
       observer.disconnect();
       for (const probe of Object.values(probes)) probe.remove();
+      pendingUnlockLevel = undefined;
+      pendingUnlockAfter = undefined;
       reset();
       delete sheet.dataset.sheetMotion;
     },

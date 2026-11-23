@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { MapPin, Search, X } from 'lucide-react';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { fieldChatBoothKey, type FieldChatBooth } from '../lib/field-chat-booths.ts';
@@ -60,15 +60,33 @@ export function FieldMapSearchResults({ groups, emptyBooths = noEmptyBooths, que
     onClose();
   }
 
-  useFieldSheetDrag(panel, close, true, false, {
+  const snap = useFieldSheetDrag(panel, close, true, false, {
     scrollArea: scroller,
     allowDragFrom: control => control.matches('.live-field-task'),
     keyboardInput: focusedMapSearch,
   });
 
+  useEffect(() => {
+    function reopen(event: Event) {
+      const target = event.target;
+      if (target instanceof Element && target.matches('input[data-field-map-query]')) snap('high');
+    }
+    document.addEventListener('focusin', reopen);
+    document.addEventListener('pointerdown', reopen);
+    return () => {
+      document.removeEventListener('focusin', reopen);
+      document.removeEventListener('pointerdown', reopen);
+    };
+  }, [snap]);
+
+  function requestClose() {
+    focusedMapSearch()?.blur();
+    snap('closed');
+  }
+
   return <section ref={panel} className="live-field-map-results" aria-label="地图摊位列表">
     <div className="live-field-map-results-header" data-field-sheet-grip>
-      <button type="button" className="live-field-map-results-close" data-no-swipe aria-label="退出摊位搜索" onClick={close}><X size={16} /></button>
+      <button type="button" className="live-field-map-results-close" data-no-swipe aria-label="退出摊位搜索" onClick={requestClose}><X size={16} /></button>
       <span className="live-field-map-results-grip" aria-hidden="true" />
     </div>
     <div ref={scroller} className="live-field-map-results-scroll">

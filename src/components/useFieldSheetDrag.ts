@@ -44,7 +44,7 @@ const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 const pullAreas = '[data-field-sheet-pull]';
 const allowedInteractive = 'button, input, textarea';
 
-export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => void, dragBody: boolean, disabled: boolean,
+export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => boolean | void, dragBody: boolean, disabled: boolean,
   options?: DragOptions) {
   const latest = useRef({ close, dragBody, disabled, options });
   latest.current = { close, dragBody, disabled, options };
@@ -55,9 +55,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     const element = panel.current;
     if (!element) return;
     const sheet = element;
-    const map = mapEnabled ? createMapSheetDrag(sheet, () => latest.current.options!.mapSheet!, () => {
-      if (!latest.current.disabled) latest.current.close();
-    }) : undefined;
+    const map = mapEnabled ? createMapSheetDrag(sheet, () => latest.current.options!.mapSheet!,
+      () => latest.current.disabled ? false : latest.current.close() !== false) : undefined;
     let drag: Drag | undefined;
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressClickUntil = 0;
@@ -185,7 +184,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         }
       }
       const keyboardInput = grip ? undefined : options?.keyboardInput?.() ??
-        sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input, textarea):focus') ?? undefined;
+        sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=range]):not([type=file]), textarea):focus') ?? undefined;
       drag = { id, start: point, last: point, canMove: true, canExpand: preview,
         keyboardInput, startDistance, axis: 'pending', moving: false,
         initialScrollTop: Math.max(0, scroller.scrollTop),
@@ -342,9 +341,16 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const bd = backdropEl();
 
       if (dismiss && duration === 0) {
-        sheet.dataset.sheetMotion = 'rest';
-        cleanupNonMapStyles();
-        if (!latest.current.disabled) latest.current.close();
+        const accepted = !latest.current.disabled && latest.current.close() !== false;
+        if (accepted) {
+          // Freeze the sheet off-screen until unmount — mirrors the map path's
+          // zero-flash handoff so a reduced-motion close is seamless too.
+          sheet.style.opacity = '0';
+          sheet.style.pointerEvents = 'none';
+        } else {
+          sheet.dataset.sheetMotion = 'rest';
+          cleanupNonMapStyles();
+        }
         return;
       }
 
@@ -367,9 +373,23 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
 
       releaseTimer = setTimeout(() => {
         releaseTimer = undefined;
-        sheet.dataset.sheetMotion = 'rest';
-        cleanupNonMapStyles();
-        if (dismiss && !latest.current.disabled) latest.current.close();
+        if (dismiss) {
+          const accepted = !latest.current.disabled && latest.current.close() !== false;
+          if (accepted) {
+            // Keep the sheet hidden off-screen until React unmounts it — the
+            // CSS closing transition already parked it at the dismiss offset,
+            // so clearing those vars here would flash it back to rest.
+            sheet.style.opacity = '0';
+            sheet.style.pointerEvents = 'none';
+          } else {
+            // Refused dismissal: smoothly restore the sheet instead of leaving
+            // it stuck at the dismiss offset with opacity collapsed.
+            settleDismiss(performance.now(), false, 0, false);
+          }
+        } else {
+          sheet.dataset.sheetMotion = 'rest';
+          cleanupNonMapStyles();
+        }
       }, duration);
     }
 
@@ -580,6 +600,19 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
           stopReleaseAnimations();
           setBottomPull(0);
           settleDismiss(performance.now(), true, 0, fromRest);
+          return;
+        }
+        // Any non-close settle (typically 'high' from a focusin on the search
+        // input) cancels an in-flight close animation and smoothly returns the
+        // sheet to rest, so tapping back into the search bar mid-dismissal
+        // keeps the results visible instead of racing the release timer.
+        if (releaseTimer !== undefined || sheet.dataset.sheetMotion === 'closing') {
+          clearTimeout(releaseTimer);
+          releaseTimer = undefined;
+          clearDrag();
+          stopReleaseAnimations();
+          setBottomPull(0);
+          settleDismiss(performance.now(), false, 0, false);
         }
       },
     };
