@@ -1,12 +1,9 @@
 /* ==========================================================================
-   ソクバイ Legacy Base Stylesheet (Stage 5 — Crisp Glass Tokens Migration)
+   ソクバイ Legacy Base Stylesheet
    Imported into `@layer legacy` by `src/styles/ui-foundation.css`.
 
    All rules below consume formal OKLCH `--ui-*` semantic tokens from
-   `src/styles/tokens.css`. The 6 light-mode `:root` fallback custom properties
-   (`--green`, `--green-dark`, `--muted`, `--line`, `--paper`, `--lime`) remain
-   so untouched `.map-ws` editor-core components (`map-template-editor.css`,
-   `booth-edit-form.css`, etc.) continue resolving them in Light Mode.
+   `src/styles/tokens.css`.
    ========================================================================== */
 
 :where(*) {
@@ -28,18 +25,7 @@ input[type='number']::-webkit-outer-spin-button {
   margin: 0;
 }
 
-/* --------------------------------------------------------------------------
-   Legacy Fallback Variables (Light Mode Only)
-   Consumed by untouched `.map-ws` editor-core components so they keep working
-   cleanly without being migrated to --ui-* tokens in this stage.
-   -------------------------------------------------------------------------- */
 :root {
-  --green: #2c4a3e;
-  --green-dark: #1f372e;
-  --muted: #5a6b60;
-  --line: #dce5d8;
-  --paper: #ffffff;
-  --lime: #e7f4d0;
   --radius: 16px;
   font-family: var(--ui-font-sans);
   color: var(--ui-ink);

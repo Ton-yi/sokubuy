@@ -56,10 +56,10 @@ html[data-ui-scene='expressive'] body { background-color:var(--ui-canvas);color:
 }
 .field-task-section,.field-differences,.field-progress,.field-map-legend,.field-map-help,.field-bottom-nav { touch-action:pan-y; }
 
-.field-published-canvas { fill:#f4f6f0; }
+.field-published-canvas { fill:#ffffff; }
 .field-map-published .field-booth :is(rect,polygon) { fill-opacity:.62;stroke:#fff;stroke-width:1.4px; }
 .field-map-published .field-booth:hover :is(rect,polygon),.field-map-published .field-booth:focus :is(rect,polygon) { fill-opacity:.82;stroke:#305b43;stroke-width:2px; }
-.field-map-published .field-map-labels { stroke:#fff;stroke-width:1.5px;paint-order:stroke fill; }
+.field-map-published .field-map-labels { fill:#1a2421;stroke:#ffffff;stroke-width:1.5px;paint-order:stroke fill; }
 .field-map .field-booth-joined .field-booth-joined-outline { fill:none;stroke:#52735c;stroke-width:1.5px;pointer-events:none; }
 .field-map .field-booth-joined:is(:hover,:focus) .field-booth-joined-outline { stroke:#305b43;stroke-width:2px; }
 .field-background-note { padding:8px 15px;font-size:11px;color:var(--field-muted); }

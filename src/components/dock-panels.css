@@ -1,5 +1,29 @@
-.dock-panels { position: absolute; z-index: 4; inset: 0; pointer-events: none; --dock-width: min(350px, 36%); --dock-top: 76px; --dock-bottom: 76px; --dock-gap: 10px; --dock-left: 18px; --dock-right: 18px; color: #294338; }
-.dock-panel { position: absolute; display: flex; flex-direction: column; width: var(--dock-width); min-height: 100px; overflow: visible; pointer-events: auto; border: 1px solid #dce5dd; border-radius: 12px; background: #fff; box-shadow: 0 6px 22px #233b301b; }
+.dock-panels {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+  --dock-width: min(350px, 36%);
+  --dock-top: 76px;
+  --dock-bottom: 76px;
+  --dock-gap: 10px;
+  --dock-left: 18px;
+  --dock-right: 18px;
+  color: var(--ui-ink);
+}
+.dock-panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: var(--dock-width);
+  min-height: 100px;
+  overflow: visible;
+  pointer-events: auto;
+  border: 1px solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-popup-shadow);
+}
 .dock-panel-content { position: absolute; width: var(--dock-width); min-height: 100px; pointer-events: none; }
 .dock-panel-content[hidden] { display: none; }
 .dock-panel--left-full, .dock-panel--left-top, .dock-panel--left-bottom { left: var(--dock-left); }
@@ -7,29 +31,126 @@
 .dock-panel--left-full, .dock-panel--right-full { top: var(--dock-top); bottom: var(--dock-bottom); }
 .dock-panel--left-top, .dock-panel--right-top { top: var(--dock-top); height: calc((100% - var(--dock-top) - var(--dock-bottom) - var(--dock-gap)) / 2); }
 .dock-panel--left-bottom, .dock-panel--right-bottom { bottom: var(--dock-bottom); height: calc((100% - var(--dock-top) - var(--dock-bottom) - var(--dock-gap)) / 2); }
-.dock-panel-header { position: relative; z-index: 2; display: flex; flex: none; align-items: center; gap: 2px; height: 42px; padding: 4px 5px; border-bottom: 1px solid #e8eee9; border-radius: 12px 12px 0 0; background: #fff; }
+.dock-panel-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 42px;
+  padding: 4px 5px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-lg) var(--ui-r-lg) 0 0;
+  background-color: var(--ui-card-bg);
+}
 .dock-panel-tabs { display: flex; flex: 1; min-width: 0; gap: 3px; overflow: auto; scrollbar-width: thin; }
-.dock-panel-tab { flex: 1 0 auto; max-width: 210px; overflow: hidden; padding: 8px; border-radius: 6px; background: transparent; color: #66786c; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; touch-action: none; cursor: grab; }
-.dock-panel-tab[aria-selected="true"] { color: #214d3f; background: #edf4ee; }
-.dock-panel-icon, .dock-panel-grip { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 30px; border-radius: 6px; color: #667c6f; background: transparent; }
+.dock-panel-tab {
+  flex: 1 0 auto;
+  max-width: 210px;
+  overflow: hidden;
+  padding: 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  touch-action: none;
+  cursor: grab;
+}
+.dock-panel-tab:hover:not([aria-selected="true"]) {
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-base);
+}
+.dock-panel-tab[aria-selected="true"] {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+.dock-panel-icon, .dock-panel-grip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--ui-ink-muted);
+  background: transparent;
+}
 .dock-panel-grip { width: 18px; touch-action: none; cursor: grab; }
-.dock-panel-icon:hover, .dock-panel-grip:hover { background: #edf4ee; }
-.dock-panel-body { position: absolute; inset: 42px 0 0; min-height: 0; padding: 12px; overflow: auto; overscroll-behavior: contain; border-radius: 0 0 12px 12px; scrollbar-width: thin; pointer-events: auto; }
+.dock-panel-icon:hover, .dock-panel-grip:hover {
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-base);
+}
+.dock-panel-body { position: absolute; inset: 42px 0 0; min-height: 0; padding: 12px; overflow: auto; overscroll-behavior: contain; border-radius: 0 0 var(--ui-r-lg) var(--ui-r-lg); scrollbar-width: thin; pointer-events: auto; }
 .dock-panel-position { position: relative; flex: none; }
-.dock-panel-menu { position: absolute; z-index: 3; top: 35px; right: 0; display: grid; grid-template-columns: repeat(2, minmax(86px, 1fr)); gap: 4px; padding: 6px; border: 1px solid #dce5dd; border-radius: 8px; background: #fff; box-shadow: 0 6px 18px #233b3020; }
-.dock-panel-menu button { padding: 9px; border-radius: 5px; color: #466353; background: #f6f9f5; font-size: 12px; white-space: nowrap; }
-.dock-panel-menu button[aria-pressed="true"] { background: #dcece1; color: #234d3b; }
+.dock-panel-menu {
+  position: absolute;
+  z-index: 3;
+  top: 35px;
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(86px, 1fr));
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--ui-popup-border-color);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-popup-shadow);
+}
+.dock-panel-menu button {
+  padding: 9px;
+  border-radius: 5px;
+  color: var(--ui-ink-secondary);
+  background-color: var(--ui-surface-low);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dock-panel-menu button:hover:not([aria-pressed="true"]) {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+.dock-panel-menu button[aria-pressed="true"] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
 .dock-panel-dropzones { position: absolute; z-index: 20; inset: 0; pointer-events: none; }
-.dock-panel-dropzone { position: absolute; width: var(--dock-width); border: 2px dashed #8da997; border-radius: 10px; color: #496b58; background: #d5e9db33; }
-.dock-panel-dropzone span { position: absolute; top: 7px; left: 8px; padding: 4px 7px; border-radius: 5px; background: #f3faf4ed; font-size: 11px; }
-.dock-panel-dropzone[data-active="true"] { z-index: 2; border-color: #356c4f; background: #b7dccb80; }
+.dock-panel-dropzone {
+  position: absolute;
+  width: var(--dock-width);
+  border: 2px dashed var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+  color: var(--ui-accent-soft-fg);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 50%, transparent);
+}
+.dock-panel-dropzone span {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background-color: var(--ui-surface-glass-strong);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border-subtle);
+  font-size: 11px;
+}
+.dock-panel-dropzone[data-active="true"] {
+  z-index: 2;
+  border-color: var(--ui-accent);
+  background-color: color-mix(in oklch, var(--ui-accent) 24%, transparent);
+}
 .dock-panel-dropzone--left-full, .dock-panel-dropzone--left-top, .dock-panel-dropzone--left-bottom { left: var(--dock-left); }
 .dock-panel-dropzone--right-full, .dock-panel-dropzone--right-top, .dock-panel-dropzone--right-bottom { right: var(--dock-right); }
 .dock-panel-dropzone--left-full, .dock-panel-dropzone--right-full { top: var(--dock-top); bottom: var(--dock-bottom); }
 .dock-panel-dropzone--left-full span, .dock-panel-dropzone--right-full span { top: 48%; }
 .dock-panel-dropzone--left-top, .dock-panel-dropzone--right-top { top: var(--dock-top); height: calc((100% - var(--dock-top) - var(--dock-bottom) - var(--dock-gap)) / 2); }
 .dock-panel-dropzone--left-bottom, .dock-panel-dropzone--right-bottom { bottom: var(--dock-bottom); height: calc((100% - var(--dock-top) - var(--dock-bottom) - var(--dock-gap)) / 2); }
-.dock-panels :is(button, input, select):focus-visible { outline: 2px solid #729d7b; outline-offset: 2px; }
+.dock-panels :is(button, input, select):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
 .dock-panel-body .map-editor-inspector-header { display: none; }
 .dock-panel-body .map-editor-tools { position: static; width: auto; height: auto; max-height: none; padding: 0; border: 0; box-shadow: none; overflow: visible; }
 .map-ws:has(:is(.map-ws-side-left, .map-ws-side-corner-vertical).is-open) .dock-panels { --dock-left: 68px; }

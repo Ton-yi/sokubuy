@@ -5,7 +5,7 @@
   overflow:hidden;
 }
 .field-map-camera {
-  background:var(--ui-canvas);
+  background:var(--ui-surface-base);
   -webkit-touch-callout:none;
   -webkit-user-select:none;
   user-select:none;
@@ -27,22 +27,27 @@
 }
 .field-map-camera-surface:active { cursor:grabbing; }
 .field-map-camera-art { position:absolute; inset:0 auto auto 0; }
-.field-map-camera-art .field-map-managed { display:block; min-width:0; width:100%; height:100%; aspect-ratio:auto; }
-.field-map-camera-art .field-map-managed .field-published-canvas { fill:var(--ui-canvas); }
+.field-map-camera-art .field-map-managed {
+  display:block; min-width:0; width:100%; height:100%; aspect-ratio:auto;
+  box-shadow:0 0 0 1px var(--ui-border-subtle),0 4px 16px var(--ui-shadow-color);
+}
+.field-map-camera-art .field-map-managed .field-published-canvas {
+  fill:#ffffff;
+}
 .field-map-camera-art .field-map-managed .field-booth [data-field-shape] {
   fill-opacity:1;
-  stroke:#6f8278;
-  stroke-opacity:.7;
+  stroke:#64748b;
+  stroke-opacity:.72;
   stroke-width:.8px;
 }
 .field-map-camera-art .field-map-managed .field-booth:is(:hover,:focus-visible) [data-field-shape] {
-  stroke:#254b37;
+  stroke:#1e293b;
   stroke-opacity:1;
   stroke-width:1.5px;
 }
 .field-map-camera-art .field-map-managed .field-map-labels {
-  fill:#1e352c;
-  stroke:#fff;
+  fill:#1a2421;
+  stroke:#ffffff;
   stroke-width:1.6px;
   paint-order:stroke fill;
 }
