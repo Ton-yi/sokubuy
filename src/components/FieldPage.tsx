@@ -1,5 +1,6 @@
 import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { AppearanceSwitcher } from '../ui/index.ts';
 import { liveQuery } from 'dexie';
 import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
@@ -65,14 +66,17 @@ type MapSheet = {
   onSubpanelChange: (open: boolean) => void;
 };
 
-export function FieldSheet({ title, close, restoreTo, children, label = '摊位详情', initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation }: {
-  title: string; close: () => boolean | void; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
-  label?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
+export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation, back, stacked = false }: {
+  title: string; close: () => boolean | void; beforeClose?: () => boolean; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
+  label?: string; closeLabel?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
   detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
+  back?: { label?: string; onBack: () => void };
+  stacked?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const parentLayers = useContext(FieldSheetLayers);
   const mapPreview = Boolean(mapSheet);
   const titleId = useId();
   const closeRef = useRef(close);
@@ -83,12 +87,13 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   }
   const requestCloseRef = useRef<() => void>(() => {});
   const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());
-  // settingsList is still accepted for backwards-compatible callers; its scroll
-  // + inertia + bottom overscroll now flow through the unified useFieldSheetDrag.
-  void settingsList;
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
+  const beforeCloseRef = useRef(beforeClose);
+  beforeCloseRef.current = beforeClose;
   const snap = useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, {
+    beforeClose: () => beforeCloseRef.current?.() !== false,
+    nativeScroll: settingsList,
     mapSheet: mapSheet && { level: mapSheet.level, onLevel(level) {
       if (level !== 'high') returnAfterDeferral.current = null;
       mapSheet.onLevel(level);
@@ -125,11 +130,14 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
     if (drawer.dataset.sheetMotion && drawer.dataset.sheetMotion !== 'rest') snap(next.level);
   }, [mapSheet?.identity, snap]);
   const requestClose = () => {
+    if (beforeCloseRef.current?.() === false) return;
     if (dismissDisabled) return;
     if (mapSheet) snap('closed');
     else if (!host.current?.firstElementChild && !document.querySelector('dialog[open]')) snap('closed');
   };
   requestCloseRef.current = requestClose;
+  const backRef = useRef(back);
+  backRef.current = back;
   const keyState = useRef({ requestClose, level: mapSheet?.level });
   keyState.current = { requestClose, level: mapSheet?.level };
   const tabbing = useRef(false);
@@ -169,8 +177,10 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
   restoration.current = restoreTo;
   useEffect(() => {
     const previous = document.activeElement;
+    // Only the root FieldSheet owns the body scroll lock; stacked children rely
+    // on the root's lock so cleanup cannot race with the parent restoring overflow.
     const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (!stacked) document.body.style.overflow = 'hidden';
     if (!host.current?.firstElementChild && !panel.current?.contains(document.activeElement)) {
       (panel.current?.querySelector<HTMLElement>(initialFocus ?? 'button') ?? panel.current?.querySelector('button'))?.focus({ preventScroll: true });
     }
@@ -188,11 +198,19 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
         }
         return;
       }
+      // When a back handler is provided and we're inside a focused subpage (no
+      // subpanel or open dialog), Escape pops up a level instead of closing.
+      if (event.key === 'Escape' && backRef.current && !event.defaultPrevented &&
+        !document.querySelector('dialog[open]:not([data-field-navigation-dialog])')) {
+        event.preventDefault();
+        backRef.current.onBack();
+        return;
+      }
       handleFieldPanelKey(event, panel.current, requestClose, navigation?.current);
     }
     document.addEventListener('keydown', keydown);
     return () => {
-      document.body.style.overflow = overflow;
+      if (!stacked) document.body.style.overflow = overflow;
       document.removeEventListener('keydown', keydown);
       window.clearTimeout(tabReset);
       tabbing.current = false;
@@ -204,9 +222,21 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
         target.focus({ preventScroll: true });
       }
     };
-  }, [initialFocus, navigation, mapPreview]);
-  return <FieldSheetLayers.Provider value={layers}>
+  }, [initialFocus, navigation, mapPreview, stacked]);
+
+  // When stacked, lock the underlying parent sheet while mounted so focus, Tab,
+  // and clicks naturally yield to this child drawer.
+  useLayoutEffect(() => {
+    if (!stacked) return;
+    const parentBackdrop = parentLayers?.backdrop.current;
+    if (!parentBackdrop) return;
+    const previousInert = parentBackdrop.inert;
+    parentBackdrop.inert = true;
+    return () => { parentBackdrop.inert = previousInert; };
+  }, [stacked, parentLayers]);
+  const content = <FieldSheetLayers.Provider value={layers}>
     <div ref={backdrop} className="field-backdrop" data-map-preview={mapPreview || undefined}
+      data-stacked={stacked || undefined} data-field-sheet-stacked={stacked ? '' : undefined}
       data-map-product-rows={mapSheet ? Math.min(2, mapSheet.productRows) : undefined} {...(mapSheet ? {} : backdropHandlers)}
       onClickCapture={event => {
         // A queued activation can still name a control in the now-inert drawer.
@@ -218,6 +248,7 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
       }}>
       <section className="field-sheet" ref={panel} role="dialog" aria-modal={mapSheet ? mapSheet.level === 'high' || undefined : navigation ? undefined : true} aria-labelledby={titleId}
         data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level}
+        data-settings-sheet={settingsList ? '' : undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}
         onFocusCapture={event => revealPreviewFocus(event.target)}>
         <div className="field-sheet-grip">
@@ -230,16 +261,21 @@ export function FieldSheet({ title, close, restoreTo, children, label = '摊位�
               else snap(mapSheet.level === 'high' ? 'middle' : mapSheet.level === 'middle' ? 'low' : 'closed');
             }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}
           {detailHeader ? <FieldDetailHeader {...detailHeader} anchorMenu={mapSheet?.level === 'low' || mapSheet?.level === 'middle'}
-            title={title} titleId={titleId} onClose={requestClose} closeLabel={'关闭' + label} />
-            : <header><div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
-            <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={'关闭' + label}><X size={21} /></button>
-          </header>}
+            title={title} titleId={titleId} onClose={requestClose} closeLabel={closeLabel ?? ('关闭' + label)} />
+            : <header data-has-back={back ? '' : undefined}>
+              {back && <button type="button" data-no-swipe className="field-icon-button field-sheet-back"
+                aria-label={back.label ?? '返回上一级'} onClick={back.onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
+              <div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
+              <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={closeLabel ?? ('关闭' + label)}><X size={21} /></button>
+            </header>}
         </div>
         <div className="field-sheet-content">{children}</div>
       </section>
     </div>
     <div ref={host} className="field-sheet-subpanel-host" />
   </FieldSheetLayers.Provider>;
+  if (stacked) return createPortal(content, parentLayers?.host.current ?? document.body);
+  return content;
 }
 
 export default function FieldPage(props: Props) {

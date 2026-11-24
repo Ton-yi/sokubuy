@@ -422,6 +422,9 @@ export default function LiveFieldTaskCard({
       collapse(true);
     }}>
     <div className="live-field-task__card">
+      {!showMore && !selecting && <button type="button" className="live-field-task__sr-select" onClick={onStartSelect}>
+        进入多选 · {heading}
+      </button>}
       <div ref={swipeFrame} className="live-field-task__slide" data-swipe-direction={railDirection} data-swipe-open={Boolean(activeDirection)}
         data-swiping={Boolean(dragDirection)}
         style={{ '--task-rail-width': railWidth, '--task-face-peek': `${facePeekWidth}px` } as CSSProperties}

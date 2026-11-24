@@ -1,19 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { FieldMarkCommand, FieldMarkCommandScope, FieldMarkCommandSet } from '../lib/field-mark-commands.ts';
 import { operationId } from '../lib/id.ts';
 import type { FieldMarkCommandController } from './useFieldMarkCommands.ts';
 import './field-mark-command-settings.css';
 
-function CommandSetEditor({ controller, scope, saved }: {
+const retainedDrafts = new Map<string, FieldMarkCommandSet>();
+
+export function clearRetainedMarkCommandDrafts(draftScopeKey: string) {
+  retainedDrafts.delete(`${draftScopeKey}:personal`);
+  retainedDrafts.delete(`${draftScopeKey}:shared`);
+}
+
+function CommandSetEditor({ controller, scope, saved, draftScopeKey, onDirtyChange, onSavingChange }: {
   controller: FieldMarkCommandController; scope: FieldMarkCommandScope; saved: FieldMarkCommandSet;
+  draftScopeKey?: string;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
-  const [draft, setDraft] = useState<FieldMarkCommandSet>();
+  const cacheKey = draftScopeKey ? `${draftScopeKey}:${scope}` : undefined;
+  const [draft, setDraft] = useState<FieldMarkCommandSet | undefined>(() =>
+    cacheKey ? retainedDrafts.get(cacheKey) : undefined);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const current = draft ?? saved;
   const stale = !!draft && draft.revision !== saved.revision;
+  useEffect(() => {
+    if (!cacheKey) return;
+    if (draft) retainedDrafts.set(cacheKey, draft);
+    else retainedDrafts.delete(cacheKey);
+  }, [cacheKey, draft]);
   useEffect(() => {
     // A response may be lost after the server committed. A later read can still confirm the exact requested contents.
     if (!draft || draft.revision === saved.revision || draft.items.length !== saved.items.length) return;
@@ -23,6 +40,14 @@ function CommandSetEditor({ controller, scope, saved }: {
       setDone(true);
     }
   }, [draft, saved]);
+  const hasChanges = Boolean(draft) && (
+    draft!.items.length !== saved.items.length
+    || draft!.items.some((item, i) =>
+      item.id !== saved.items[i].id || item.label !== saved.items[i].label || item.template !== saved.items[i].template)
+  );
+  useEffect(() => { onDirtyChange?.(hasChanges); }, [hasChanges, onDirtyChange]);
+  useEffect(() => { onSavingChange?.(saving); }, [saving, onSavingChange]);
+  useEffect(() => () => { onDirtyChange?.(false); onSavingChange?.(false); }, [onDirtyChange, onSavingChange]);
   const shared = scope === 'shared';
   const name = shared ? '本活动共用' : '我的指令';
   function change(items: FieldMarkCommand[]) {
@@ -64,13 +89,50 @@ function CommandSetEditor({ controller, scope, saved }: {
   </section>;
 }
 
-export default function FieldMarkCommandSettings({ controller }: { controller: FieldMarkCommandController }) {
+export default function FieldMarkCommandSettings({ controller, embedded = false, draftScopeKey, onDirtyChange, onSavingChange }: {
+  controller: FieldMarkCommandController;
+  embedded?: boolean;
+  draftScopeKey?: string;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
+}) {
   const { snapshot, error, refresh } = controller;
+  const dirty = useRef({ personal: false, shared: false });
+  const saving = useRef({ personal: false, shared: false });
+  const onDirtyRef = useRef(onDirtyChange);
+  onDirtyRef.current = onDirtyChange;
+  const onSavingRef = useRef(onSavingChange);
+  onSavingRef.current = onSavingChange;
+  const handlePersonalDirty = useRef((value: boolean) => {
+    dirty.current = { ...dirty.current, personal: value };
+    onDirtyRef.current?.(dirty.current.personal || dirty.current.shared);
+  }).current;
+  const handleSharedDirty = useRef((value: boolean) => {
+    dirty.current = { ...dirty.current, shared: value };
+    onDirtyRef.current?.(dirty.current.personal || dirty.current.shared);
+  }).current;
+  const handlePersonalSaving = useRef((value: boolean) => {
+    saving.current = { ...saving.current, personal: value };
+    onSavingRef.current?.(saving.current.personal || saving.current.shared);
+  }).current;
+  const handleSharedSaving = useRef((value: boolean) => {
+    saving.current = { ...saving.current, shared: value };
+    onSavingRef.current?.(saving.current.personal || saving.current.shared);
+  }).current;
+
+  const body: ReactNode = <>
+    <p className="field-preference-hint">在具体字段插入 {'{q}'}，选择指令后会在该处继续输入。</p>
+    {error && <p role="status" className="field-error">{error} <button type="button" className="text-button" onClick={() => void refresh()}>重新读取</button></p>}
+    {!error && !snapshot && <p role="status">正在读取…</p>}
+    {snapshot && <CommandSetEditor controller={controller} scope="personal" saved={snapshot.personal}
+      draftScopeKey={draftScopeKey} onDirtyChange={handlePersonalDirty} onSavingChange={handlePersonalSaving} />}
+    {snapshot?.canManage && <CommandSetEditor controller={controller} scope="shared" saved={snapshot.shared}
+      draftScopeKey={draftScopeKey} onDirtyChange={handleSharedDirty} onSavingChange={handleSharedSaving} />}
+  </>;
+
+  if (embedded) return <div className="field-mark-command-settings field-mark-command-settings-embedded">{body}</div>;
+
   return <details className="field-preference-group field-mark-command-settings" onToggle={event => { if (event.currentTarget.open) void refresh(); }}>
-    <summary>标记快捷指令</summary><div><p className="field-preference-hint">在具体字段插入 {'{q}'}，选择指令后会在该处继续输入。</p>
-      {error && <p role="status" className="field-error">{error} <button type="button" className="text-button" onClick={() => void refresh()}>重新读取</button></p>}
-      {!error && !snapshot && <p role="status">正在读取…</p>}
-      {snapshot && <CommandSetEditor controller={controller} scope="personal" saved={snapshot.personal} />}
-      {snapshot?.canManage && <CommandSetEditor controller={controller} scope="shared" saved={snapshot.shared} />}
-    </div></details>;
+    <summary>标记快捷指令</summary><div>{body}</div>
+  </details>;
 }

@@ -247,6 +247,22 @@ body.field-document-lock {
 .live-field-page .field-sheet:has(.field-preferences) > .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); padding-top:1px; touch-action:none;
 }
+/* Settings sheets scroll natively (120fps); the header stays in flow so the
+   title, handle, and close button slide off the top with the content instead
+   of pinning. The data-settings-sheet selector overrides the generic
+   .field-sheet[data-drag-body] { touch-action: pan-x pinch-zoom; } rule via
+   stronger specificity. */
+.field-sheet[data-settings-sheet],
+.field-sheet[data-drag-body][data-settings-sheet] {
+  touch-action: pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+.field-sheet[data-settings-sheet] > .field-sheet-grip,
+.field-sheet[data-drag-body][data-settings-sheet] > .field-sheet-grip {
+  position: static;
+  touch-action: pan-y pinch-zoom;
+}
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header > div { flex:1; min-width:0; }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header h2 { overflow-wrap:anywhere; }
 @media(max-width:390px) {
@@ -373,6 +389,17 @@ body.field-document-lock {
   pointer-events:auto; background:var(--ui-scrim); overscroll-behavior:contain;
 }
 body > .field-sheet-subpanel-layer { position:fixed; z-index:51; }
+/* Stacked bottom-sheet drawer: a child FieldSheet portaled over its parent.
+   Deeper top offset (38px vs parent's 26px) lets the parent's top edge peek
+   behind the scrim so the hierarchy reads immediately. */
+.field-sheet-subpanel-host > .field-backdrop[data-stacked] {
+  position:absolute; inset:0; z-index:1; pointer-events:auto;
+  padding-top:max(38px,calc(env(safe-area-inset-top,0px) + 20px));
+}
+body > .field-backdrop[data-stacked] {
+  position:fixed; z-index:51;
+  padding-top:max(38px,calc(env(safe-area-inset-top,0px) + 20px));
+}
 .live-field-page[data-sheet-navigation] > :is(.field-backdrop,.field-sheet-subpanel-host) {
   bottom:max(0px,calc(var(--live-field-nav-height) - var(--live-field-nav-offset,0px)));
 }
@@ -395,7 +422,7 @@ body > .field-sheet-subpanel-layer { position:fixed; z-index:51; }
 .live-field-page[data-compact-viewport] .field-main[data-panel="chat"] { padding-top:calc(var(--live-field-top-height) + 6px); padding-bottom:calc(var(--live-field-nav-height) + 6px); }
 .live-field-page[data-compact-viewport] .field-chat { gap:4px; }
 .live-field-page[data-compact-viewport] .field-chat-transcript { padding-block:0; }
-.live-field-page[data-compact-viewport] .field-chat-room-controls select { min-height:36px; height:36px; padding-block:4px; }
+.live-field-page[data-compact-viewport] .field-chat-room-controls .field-chat-room-trigger { min-height:36px; padding-block:4px; }
 .live-field-page[data-compact-viewport] .field-chat-room-controls > .field-icon-button { min-height:36px; height:36px; }
 .live-field-page[data-compact-viewport] .field-chat-compose { padding:4px; }
 

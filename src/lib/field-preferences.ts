@@ -93,7 +93,7 @@ export function requiredFieldTab(tab: FieldTab) {
 
 function defaultTaskPreferences(): FieldTaskPreferences {
   return {
-    controls: 'both', showMoreActions: true, thumbnail: 'map', imageSide: 'left', checkSide: 'left',
+    controls: 'both', showMoreActions: false, thumbnail: 'map', imageSide: 'right', checkSide: 'left',
     image: { single: 'view', double: 'switch', hold: 'select' },
     checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
     body: { single: 'detail', double: 'locate', hold: 'share' },

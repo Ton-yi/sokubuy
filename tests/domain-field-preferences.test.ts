@@ -127,12 +127,28 @@ test('task multi-select gestures survive reloading saved preferences', () => {
 test('existing task controls retain their saved behavior and defaults', () => {
   const defaults = defaultFieldPreferences();
   assert.deepEqual(parseFieldPreferences(null), defaults);
+  // Global defaults ship with the image on the right and the "⋯" button hidden.
+  assert.equal(defaults.normal.imageSide, 'right');
+  assert.equal(defaults.normal.showMoreActions, false);
+  assert.equal(defaults.deferred.imageSide, 'right');
+  assert.equal(defaults.deferred.showMoreActions, false);
   const value = parseFieldPreferences({
     normal: { checkbox: { single: 'complete-cancelled' }, image: { single: 'switch', double: 'view' } },
   });
   assert.deepEqual(value.normal.image, { single: 'switch', double: 'view', hold: 'select' });
   assert.equal(value.normal.checkbox.single, 'complete-cancelled');
   assert.equal(value.normal.checkbox.hold, defaults.normal.checkbox.hold);
+  // Explicit overrides survive the default change — a user who flipped these
+  // before the update keeps their customization through reload.
+  const customized = parseFieldPreferences({
+    normal: { imageSide: 'left', showMoreActions: true },
+    deferred: { imageSide: 'left', showMoreActions: true },
+  });
+  assert.equal(customized.normal.imageSide, 'left');
+  assert.equal(customized.normal.showMoreActions, true);
+  assert.equal(customized.deferred.imageSide, 'left');
+  assert.equal(customized.deferred.showMoreActions, true);
+  assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(customized))), customized);
 });
 
 test('purchase sync intervals retain supported settings and default older or invalid settings to 30 seconds', () => {
@@ -181,7 +197,7 @@ test('v2 hidden thumbnails and old body defaults migrate without changing stored
     deferred: { thumbnail: 'booth', body: { double: 'booth-photo', hold: 'select' } },
   }, 2);
   assert.equal(value.normal.controls, 'checkbox');
-  assert.equal(value.normal.showMoreActions, true);
+  assert.equal(value.normal.showMoreActions, false);
   assert.equal(value.normal.checkbox.double, 'complete-cancelled');
   assert.deepEqual(value.normal.body, { single: 'detail', double: 'locate', hold: 'share' });
   assert.equal(value.deferred.controls, 'both');
@@ -205,7 +221,7 @@ test('hidden controls, more actions and grouped gesture choices survive a reload
   assert.deepEqual(value.normal.image, { single: 'complete-full', double: 'complete-unavailable', hold: 'complete-cancelled' });
   assert.deepEqual(value.normal.body, { single: 'detail', double: 'none', hold: 'edit-partial' });
   assert.equal(value.deferred.controls, 'checkbox');
-  assert.equal(value.deferred.showMoreActions, true);
+  assert.equal(value.deferred.showMoreActions, false);
   assert.equal(value.deferred.thumbnail, 'catalog');
   assert.equal(value.deferred.image.hold, 'complete-partial');
   assert.deepEqual(value.deferred.body, { single: 'detail', double: 'share', hold: 'locate' });
