@@ -244,7 +244,7 @@ body.field-document-lock {
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); touch-action:none;
 }
-.live-field-page .field-sheet:has(.field-preferences, .field-settings-root) > .field-sheet-grip {
+.live-field-page .field-sheet:has(.field-preferences, .field-settings-root, .field-settings-subpage) > .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); padding-top:1px; touch-action:none;
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header > div { flex:1; min-width:0; }
@@ -373,6 +373,17 @@ body.field-document-lock {
   pointer-events:auto; background:var(--ui-scrim); overscroll-behavior:contain;
 }
 body > .field-sheet-subpanel-layer { position:fixed; z-index:51; }
+/* Stacked bottom-sheet drawer: a child FieldSheet portaled over its parent.
+   Deeper top offset (38px vs parent's 26px) lets the parent's top edge peek
+   behind the scrim so the hierarchy reads immediately. */
+.field-sheet-subpanel-host > .field-backdrop[data-stacked] {
+  position:absolute; inset:0; z-index:1; pointer-events:auto;
+  padding-top:max(38px,calc(env(safe-area-inset-top,0px) + 20px));
+}
+body > .field-backdrop[data-stacked] {
+  position:fixed; z-index:51;
+  padding-top:max(38px,calc(env(safe-area-inset-top,0px) + 20px));
+}
 .live-field-page[data-sheet-navigation] > :is(.field-backdrop,.field-sheet-subpanel-host) {
   bottom:max(0px,calc(var(--live-field-nav-height) - var(--live-field-nav-offset,0px)));
 }

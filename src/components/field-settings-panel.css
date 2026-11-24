@@ -32,6 +32,7 @@
   border-radius: var(--ui-r-md);
   background: var(--ui-surface-lowest);
   overflow: hidden;
+  contain: layout style;
 }
 .field-settings-card-title {
   padding: 12px 16px 4px;
@@ -65,7 +66,7 @@
   transition: background var(--ui-dur-fast);
 }
 .field-settings-drill:first-child { border-top: 0; }
-.field-settings-drill:hover { background: var(--ui-surface-base); }
+@media (hover: hover) { .field-settings-drill:hover { background: var(--ui-surface-base); } }
 .field-settings-drill-title {
   grid-column: 1;
   grid-row: 1;
@@ -150,7 +151,7 @@
   cursor: pointer;
   transition: background var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
 }
-.field-settings-chip:hover:not(:disabled) { background: var(--ui-surface-base); color: var(--ui-ink); }
+@media (hover: hover) { .field-settings-chip:hover:not(:disabled) { background: var(--ui-surface-base); color: var(--ui-ink); } }
 .field-settings-chip:focus-visible {
   outline: 2px solid var(--ui-accent-ring); outline-offset: 2px;
 }
@@ -208,7 +209,7 @@
   font-size: 12px; cursor: pointer;
   transition: background var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
 }
-.field-settings-theme:hover { background: var(--ui-surface-base); color: var(--ui-ink); }
+@media (hover: hover) { .field-settings-theme:hover { background: var(--ui-surface-base); color: var(--ui-ink); } }
 .field-settings-theme[data-checked] {
   background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
   border-color: var(--ui-accent); font-weight: 650;
@@ -236,7 +237,7 @@
   text-align: center; cursor: pointer;
   transition: background var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
 }
-.field-settings-preset:hover { background: var(--ui-surface-base); color: var(--ui-ink); }
+@media (hover: hover) { .field-settings-preset:hover { background: var(--ui-surface-base); color: var(--ui-ink); } }
 .field-settings-preset[aria-pressed="true"] {
   background: var(--ui-accent-soft); border-color: var(--ui-accent);
   color: var(--ui-accent-soft-fg);
@@ -367,7 +368,7 @@
   font-size: 12px; font-weight: 500; cursor: pointer;
   transition: background var(--ui-dur-fast);
 }
-.field-settings-variable:hover:not(:disabled) { background: var(--ui-accent-soft-hover); }
+@media (hover: hover) { .field-settings-variable:hover:not(:disabled) { background: var(--ui-accent-soft-hover); } }
 .field-settings-variable:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Wheel card (deferral) ──────────────────────────────────────────────── */
@@ -416,7 +417,7 @@
 .field-reorder-list { list-style: none; padding: 0; margin: 0; display: grid; }
 .field-reorder-list > li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px 44px 44px;
+  grid-template-columns: 40px minmax(0, 1fr) 44px 44px 44px;
   align-items: center;
   border-bottom: 1px solid var(--ui-border-hairline);
 }
@@ -427,16 +428,20 @@
   border-bottom-color: transparent;
 }
 .field-reorder-grip {
-  display: flex; align-items: center; gap: 9px; width: 100%;
-  min-height: 44px; padding: 0 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; min-width: 40px; min-height: 44px; padding: 0;
   color: inherit; background: none;
   touch-action: none; user-select: none; cursor: grab;
-  text-align: start;
   border: 0;
+  -webkit-tap-highlight-color: transparent;
 }
 .field-reorder-grip:active { cursor: grabbing; }
 .field-reorder-grip > svg { color: var(--ui-ink-muted); flex: none; }
-.field-reorder-label { font-size: 13px; font-weight: 500; color: var(--ui-ink); }
+.field-reorder-label {
+  min-width: 0; padding: 0 4px 0 2px;
+  font-size: 13px; font-weight: 500; color: var(--ui-ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .field-reorder-visibility { min-height: 44px; display: grid; place-items: center; }
 .field-reorder-visibility input[type="checkbox"] {
   appearance: none; display: block; position: relative;
@@ -469,10 +474,8 @@
 
 /* ── Map highlight list specialization ──────────────────────────────────── */
 .field-reorder-list.field-settings-highlights-list > li {
-  grid-template-columns: 36px minmax(0, 1fr) 36px 36px;
+  grid-template-columns: 40px minmax(0, 1fr) 36px 36px;
 }
-.field-reorder-grip-compact { padding: 0; min-width: 36px; width: 36px; }
-.field-reorder-grip-compact > svg { margin: 0 auto; }
 
 .field-settings-highlight-main {
   display: grid;
@@ -600,4 +603,22 @@
   .field-settings-preset-strip { grid-template-columns: 1fr; }
   .field-settings-preview-row { flex-wrap: wrap; }
   .field-settings-wheel-card { grid-template-columns: 1fr; }
+}
+
+/* ── Touch-scroll performance: suppress native tap feedback on touch surfaces */
+.field-settings-drill,
+.field-settings-theme,
+.field-settings-preset,
+.field-settings-chip,
+.field-settings-toggle { -webkit-tap-highlight-color: transparent; }
+
+/* ── During an active sheet drag, suspend interaction + transitions inside the
+      settings so no button runs :active/:hover/focus paint while scrolling. The
+      touch gesture itself is tracked on the sheet surface and window, so cutting
+      pointer-events on the inner content never interrupts the active drag. ── */
+.field-sheet[data-sheet-motion="dragging"] :is(.field-settings-root, .field-settings-subpage) {
+  pointer-events: none;
+}
+.field-sheet[data-sheet-motion="dragging"] :is(.field-settings-root, .field-settings-subpage) * {
+  transition: none !important;
 }

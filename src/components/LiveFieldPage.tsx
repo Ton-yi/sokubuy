@@ -212,9 +212,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     continueExit();
     return true;
   }, []);
-  const handleSettingsBack = useCallback(() => {
-    guardSettingsExit(() => setSettingsSubpage(null), 'back');
-  }, [guardSettingsExit]);
   const [query, setQuery] = useState('');
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
   const [assignedToMe, setAssignedToMe] = useState(false);
@@ -1257,7 +1254,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (accessLost || !routeVisit || tab !== 'map' || eventMenuOpen || (sheet && !routeOwnsSheet)) return;
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        document.visibilityState === 'hidden' || document.querySelector('dialog[open], [data-field-sheet-subpanel]')) return;
+        document.visibilityState === 'hidden' || document.querySelector('dialog[open], [data-field-sheet-subpanel], [data-field-sheet-stacked]')) return;
       const key = [event.key, event.code];
       if (key.some(value => value === 'AudioVolumeDown' || value === 'VolumeDown')) {
         event.preventDefault();
@@ -2299,13 +2296,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         : sheet.kind === 'mark' ? '标记'
         : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? '编辑摊位与商品图' : sheet.view === 'product-images' ? '编辑商品图' : sheet.view === 'assign' ? '指派摊位' : '取消摊位任务'
         : sheet.kind === 'legacy-purchase' ? '核对旧购买记录'
-        : sheet.kind === 'settings' ? (settingsSubpage ? FIELD_SETTINGS_SUBPAGE_TITLES[settingsSubpage] : '现场设置')
+        : sheet.kind === 'settings' ? '现场设置'
         : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
           : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
           : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
       beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeSheet(); }, 'close') ?? true : undefined}
       close={() => (!fieldMarks.busy && !mapMarks.busy ? closeSheet() : false)} restoreTo={opener.current} label="现场操作"
-      back={sheet.kind === 'settings' && settingsSubpage ? { label: '返回现场设置', onBack: handleSettingsBack } : undefined}
       mapSheet={mapDetailOpen ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
         productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
@@ -2362,6 +2358,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         client={client} userId={userId}
         markCommands={markCommands} imagePreload={imagePreload}
         subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
+        navigation={navigation}
         markExitGuardRef={settingsExitGuardRef} />}
       {sheet.kind === 'mark' && <div className="live-field-mark-sheet">
         <FieldMarkPanel halls={markHallOptions} booths={markBoothOptions} commands={markCommands.commands}

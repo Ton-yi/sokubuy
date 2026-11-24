@@ -56,7 +56,7 @@ export default function FieldSheetSubpanel({ children, onDismiss, returnFocus, s
       layers?.onSubpanelChange?.(false);
       const target = opener.current;
       queueMicrotask(() => {
-        if (target?.isConnected && !target.closest('[inert]') && !document.querySelector('[data-field-sheet-subpanel],dialog[open]') &&
+        if (target?.isConnected && !target.closest('[inert]') && !document.querySelector('dialog[open], [data-field-sheet-subpanel], [data-field-sheet-stacked]') &&
           (!document.activeElement || document.activeElement === document.body)) target.focus({ preventScroll: true });
       });
     };

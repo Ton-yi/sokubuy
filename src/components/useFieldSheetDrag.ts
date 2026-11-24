@@ -8,6 +8,7 @@ type Point = { x: number; y: number; at: number };
 type Drag = {
   id: number;
   touchTarget?: Element;
+  startLabel: HTMLLabelElement | null;
   start: Point;
   last: Point;
   canMove: boolean;
@@ -62,8 +63,16 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     let drag: Drag | undefined;
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
     let suppressClickUntil = 0;
+    // Narrow the detail===0 suppression window to the label the finished drag
+    // actually touched — so assistive-technology activations elsewhere are never
+    // swallowed, while the browser's compat forwarded click from the touched
+    // label still gets stopped.
+    let suppressedLabel: HTMLLabelElement | null = null;
     let glideFrame = 0;
     let reboundFrame = 0;
+    // Cache per-drag so move() never forces reflow by reading offsetHeight each frame.
+    let sheetHeight = 0;
+    let lastOffset: number | null = null;
     const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     function stopGlide() { if (glideFrame) { cancelAnimationFrame(glideFrame); glideFrame = 0; } }
@@ -113,6 +122,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         delete bd.dataset.sheetClosing;
       }
       setBottomPull(0);
+      lastOffset = null;
     }
 
     // Classify a control that an incoming press landed on. Returns false when
@@ -151,6 +161,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const customAllow = options?.allowDragFrom?.(target);
       if (!grip && !dragBody && !customAllow) return;
       suppressClickUntil = 0;
+      suppressedLabel = null;
       // Press is accepted. Stop any in-flight glide outright; a rebound is
       // caught so continued dragging picks up where the spring left off.
       stopGlide();
@@ -168,15 +179,38 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         }
       }
       // Prefer a larger tap-slop when starting on an interactive control so taps
-      // always register cleanly and only an intentional vertical drag wins.
-      const startDistance = grip ? 7 : control instanceof HTMLElement ? 12 : pullArea ? 7 : 12;
+      // always register cleanly and only an intentional vertical drag wins. In
+      // settings sheets, drop the tap-slop to 8px for crisp scroll engagement
+      // without blocking clean taps on toggles and rows.
+      const inSettings = Boolean(control instanceof HTMLElement
+        && control.closest('.field-settings-root, .field-settings-subpage'));
+      const rangeInput = control instanceof HTMLInputElement && control.type === 'range';
+      const startDistance = grip ? 7
+        : control instanceof HTMLElement
+          ? (inSettings && !rangeInput && !target.closest('.live-field-task') ? 8 : 12)
+          : pullArea ? 7 : 12;
       const scroller = activeScroller();
-      // Walk from target up to sheet: if any element's CSS touch-action already
-      // disallows vertical panning (e.g. `none` or `pan-x pinch-zoom`), the
-      // browser compositor will never start native vertical scroll even if
-      // Chromium marks touchmove `cancelable: false`.
+      // Fast-path: a drag-body sheet without any wheel/picker/focused textarea
+      // already has `touch-action: pan-x pinch-zoom` applied by field-page.css,
+      // so the browser compositor will never start native vertical scroll even
+      // when touchmove is `cancelable: false`. This skips the per-touchstart
+      // computed style walk on every settings row and interactive control.
       let cssBlocksVertical = false;
-      if (typeof window.getComputedStyle === 'function') {
+      const active = document.activeElement;
+      const sheetHasFocusedTextarea = active instanceof HTMLTextAreaElement && sheet.contains(active);
+      const fastBlock = sheet.dataset.dragBody !== undefined
+        && !target.closest('.field-wheel, .field-deferral-picker')
+        && !sheetHasFocusedTextarea
+        && !sheet.querySelector('.field-wheel, .field-deferral-picker');
+      if (fastBlock && typeof window.getComputedStyle === 'function') {
+        // Verify the shortcut with a single getComputedStyle on `sheet` — on
+        // browsers lacking `:has()` (e.g., Firefox for Android 120) the
+        // field-page.css rule did not apply, and the ancestor walk is still
+        // needed to detect any touch-action gate between target and sheet.
+        const ta = window.getComputedStyle(sheet).touchAction;
+        if (ta === 'none' || (ta.includes('pan-x') && !ta.includes('pan-y'))) cssBlocksVertical = true;
+      }
+      if (!cssBlocksVertical && typeof window.getComputedStyle === 'function') {
         for (let node: Element | null = target; node; node = node === sheet ? null : node.parentElement) {
           const ta = window.getComputedStyle(node).touchAction;
           if (ta === 'none' || (ta.includes('pan-x') && !ta.includes('pan-y'))) {
@@ -185,6 +219,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
           }
         }
       }
+      sheetHeight = sheet.offsetHeight;
+      lastOffset = 0;
       const keyboardInput = grip ? undefined : options?.keyboardInput?.() ??
         sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=range]):not([type=file]), textarea):focus') ?? undefined;
       drag = { id, start: point, last: point, canMove: true, canExpand: preview,
@@ -193,7 +229,8 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         offset: 0, bottomPullRaw: seededBottomPullRaw, mapHandoff: false, grip: Boolean(grip), speed: 0,
         cardSwipe: Boolean(target.closest('.live-field-task')),
         caughtRebound: reboundActive,
-        cssBlocksVertical };
+        cssBlocksVertical,
+        startLabel: target.closest<HTMLLabelElement>('label') };
       if (touch) {
         drag.touchTarget = target;
         if (target !== sheet) {
@@ -205,9 +242,14 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
 
     function updateOffsetStyle(offset: number) {
+      // Normal vertical scrolling fires move() with offset === 0 on every frame.
+      // Skipping the no-op style write prevents --field-sheet-offset invalidation
+      // and the backdrop-filter recomposite that would otherwise cost a frame.
+      if (offset === lastOffset) return;
+      lastOffset = offset;
       sheet.style.setProperty('--field-sheet-offset', `${offset}px`);
       const bd = backdropEl();
-      if (bd) bd.style.setProperty('--field-backdrop-opacity', `${fieldSheetBackdropOpacity(offset, sheet.offsetHeight)}`);
+      if (bd) bd.style.setProperty('--field-backdrop-opacity', `${fieldSheetBackdropOpacity(offset, sheetHeight || sheet.offsetHeight)}`);
     }
 
     function resumeCaughtRebound() {
@@ -336,9 +378,16 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       if (dismiss && releaseTimer !== undefined && sheet.dataset.sheetMotion === 'closing') return;
       clearTimeout(releaseTimer);
       releaseTimer = undefined;
+      // settle moves the sheet to an absolute offset — invalidate the cached
+      // skip so the next drag writes the new baseline.
+      lastOffset = null;
       const reduced = reducedMotion();
       const currentOffset = parseFloat(sheet.style.getPropertyValue('--field-sheet-offset') || '0') || 0;
-      const targetOffset = dismiss ? sheet.offsetHeight + 28 : 0;
+      // Prefer the live height so Escape or backdrop close after dynamically
+      // expanded content always slides the whole sheet offscreen; fall back to
+      // the cached per-drag height only when the sheet has been detached.
+      const liveHeight = sheet.offsetHeight || sheetHeight;
+      const targetOffset = dismiss ? liveHeight + 28 : 0;
       const remaining = Math.abs(targetOffset - currentOffset);
       const duration = reduced ? 0 : fieldSheetReleaseDuration(remaining, velocity, dismiss);
       const bd = backdropEl();
@@ -455,6 +504,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       // Any intentional drag release must suppress the synthetic click so taps
       // that began on +/- or booth-note buttons never activate on release.
       suppressClickUntil = point.at + 400;
+      suppressedLabel = ended.startLabel;
       if (map && ended.mapHandoff) {
         map.release(point);
         // Clear any zone-2 overscroll residue from before handoff, which should
@@ -576,10 +626,28 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
     function visibilityChange() { if (document.hidden) suspend(); }
     function click(event: MouseEvent) {
-      if (!event.detail || event.timeStamp > suppressClickUntil) return;
+      if (event.timeStamp > suppressClickUntil) return;
+      // Pointer compat click after a touch/mouse drag release always carries
+      // detail > 0 — suppress unconditionally. A detail === 0 click only comes
+      // from the browser forwarding a tap on a <label> to its control (or from
+      // assistive tech). Only suppress when it's clearly the former: the drag
+      // started on a label and the click lands on that label's content.
+      const label = suppressedLabel;
+      const target = event.target instanceof Node ? event.target : null;
+      const shouldSuppress = event.detail > 0
+        || (event.detail === 0 && label !== null && target !== null
+          && (label.contains(target) || label.control === target));
+      if (!shouldSuppress) return;
       suppressClickUntil = 0;
+      suppressedLabel = null;
       event.preventDefault();
       event.stopPropagation();
+    }
+    function keyboardReset() {
+      // Keyboard activation (Enter / Space on buttons, labels) must never be
+      // blocked — clear any lingering post-drag click suppression on keydown.
+      suppressClickUntil = 0;
+      suppressedLabel = null;
     }
 
     controller.current = map ? {
@@ -631,6 +699,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     window.addEventListener('touchend', touchEnd, { capture: true, passive: false });
     window.addEventListener('touchcancel', touchCancel, true);
     sheet.addEventListener('click', click, true);
+    sheet.addEventListener('keydown', keyboardReset, true);
     return () => {
       clearDrag();
       controller.current = null;
@@ -652,6 +721,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       window.removeEventListener('touchend', touchEnd, true);
       window.removeEventListener('touchcancel', touchCancel, true);
       sheet.removeEventListener('click', click, true);
+      sheet.removeEventListener('keydown', keyboardReset, true);
     };
   }, [panel, mapEnabled]);
 

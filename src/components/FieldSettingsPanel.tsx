@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   ArrowDown, ArrowUp, Check, ChevronRight, GripVertical, Image as ImageIcon, MapPin, MoreHorizontal,
@@ -70,6 +70,7 @@ import { FieldImagePreload, type useFieldImagePreload } from './FieldImagePreloa
 import { FieldTimeWheel, Wheel } from './FieldPreferences.tsx';
 import { DetailOrderSetting } from './FieldDetailSections.tsx';
 import { FieldReorderList } from './FieldReorderList.tsx';
+import { FieldSheet } from './FieldPage.tsx';
 import type { FieldMarkCommandController } from './useFieldMarkCommands.ts';
 import './field-settings-panel.css';
 
@@ -100,50 +101,41 @@ type Props = {
   onMarkDirtyChange?: (dirty: boolean) => void;
   onMarkSavingChange?: (saving: boolean) => void;
   markExitGuardRef: MutableRefObject<SettingsExitGuard | null>;
+  navigation?: RefObject<HTMLElement | null>;
 };
 
 export default function FieldSettingsPanel(props: Props) {
-  const { subpage, onSubpageChange } = props;
+  const { subpage, onSubpageChange, markExitGuardRef } = props;
   const pushController = useFieldPushSettings(props.client, props.userId);
   const root = useRef<HTMLDivElement>(null);
-  const storedScroll = useRef(0);
-  const lastDrill = useRef<FieldSettingsSubpage | null>(null);
-  const prevSubpage = useRef<FieldSettingsSubpage | null>(subpage);
-  const [direction, setDirection] = useState<'forward' | 'back'>('forward');
+  const openerRef = useRef<HTMLButtonElement | null>(null);
 
-  function openSubpage(next: FieldSettingsSubpage) {
-    // Capture overview scroll offset & originating row BEFORE React swaps to a potentially shorter subpage.
-    const scroller = root.current?.closest<HTMLElement>('.field-sheet') ?? null;
-    if (subpage === null && scroller) storedScroll.current = scroller.scrollTop;
-    lastDrill.current = next;
-    setDirection('forward');
+  function openSubpage(next: FieldSettingsSubpage, opener: HTMLButtonElement | null) {
+    openerRef.current = opener;
     onSubpageChange(next);
   }
 
-  // Reset scroll + move focus when entering L2; restore saved L1 scroll + originating drill focus on return.
-  useLayoutEffect(() => {
-    const scroller = root.current?.closest<HTMLElement>('.field-sheet') ?? null;
-    if (prevSubpage.current === null && subpage !== null) {
-      if (scroller) scroller.scrollTop = 0;
-      setDirection('forward');
-      scroller?.querySelector<HTMLButtonElement>('.field-sheet-back')?.focus({ preventScroll: true });
-    } else if (prevSubpage.current !== null && subpage === null) {
-      setDirection('back');
-      if (scroller) scroller.scrollTop = storedScroll.current;
-      const drill = lastDrill.current;
-      if (drill) {
-        root.current?.querySelector<HTMLButtonElement>(`[data-settings-drill="${drill}"]`)?.focus({ preventScroll: true });
-      }
-    } else if (prevSubpage.current !== subpage) {
-      if (scroller) scroller.scrollTop = 0;
-    }
-    prevSubpage.current = subpage;
-  }, [subpage]);
+  function closeSubpage() {
+    onSubpageChange(null);
+    return true;
+  }
+
+  const stackedBeforeClose = subpage === 'mark-commands'
+    ? () => markExitGuardRef.current?.(() => onSubpageChange(null), 'close') ?? true
+    : undefined;
 
   return (
     <div ref={root} className="field-settings-root" data-settings-subpage={subpage ?? 'overview'}>
-      <div className="field-settings-stage" data-direction={direction} key={subpage ?? 'overview'}>
-        {subpage === null && <OverviewPanel {...props} pushController={pushController} onOpenSubpage={openSubpage} />}
+      <OverviewPanel {...props} pushController={pushController} onOpenSubpage={openSubpage} />
+      {subpage !== null && <FieldSheet stacked
+        title={FIELD_SETTINGS_SUBPAGE_TITLES[subpage]}
+        label="现场设置"
+        closeLabel={`关闭${FIELD_SETTINGS_SUBPAGE_TITLES[subpage]}，返回现场设置`}
+        restoreTo={openerRef.current}
+        navigation={props.navigation}
+        dragBody
+        beforeClose={stackedBeforeClose}
+        close={closeSubpage}>
         {subpage === 'nav-device' && <NavDeviceSubpage {...props} />}
         {subpage === 'task-card' && <TaskCardSubpage {...props} />}
         {subpage === 'detail-order' && <DetailOrderSubpage {...props} />}
@@ -151,7 +143,7 @@ export default function FieldSettingsPanel(props: Props) {
         {subpage === 'map-display' && <MapDisplaySubpage {...props} />}
         {subpage === 'map-highlights' && <MapHighlightsSubpage {...props} />}
         {subpage === 'mark-commands' && <MarkCommandsSubpage {...props} />}
-      </div>
+      </FieldSheet>}
     </div>
   );
 }
@@ -166,9 +158,11 @@ function SectionCard({ title, children }: { title: string; children: ReactNode }
 }
 
 function DrillRow({ id, title, summary, extra, onClick }: {
-  id: FieldSettingsSubpage; title: string; summary: string; extra?: ReactNode; onClick: () => void;
+  id: FieldSettingsSubpage; title: string; summary: string; extra?: ReactNode;
+  onClick: (opener: HTMLButtonElement) => void;
 }) {
-  return <button type="button" className="field-settings-drill" data-settings-drill={id} onClick={onClick}>
+  return <button type="button" className="field-settings-drill" data-settings-drill={id}
+    onClick={event => onClick(event.currentTarget)}>
     <span className="field-settings-drill-title">{title}</span>
     <span className="field-settings-drill-summary">{extra}{summary}</span>
     <ChevronRight size={18} aria-hidden="true" />
@@ -237,7 +231,7 @@ function ResetFooter({ label = '恢复默认', disabled, onClick }: {
 
 function OverviewPanel({ preferences, onChange, client, userId, markCommands, imagePreload, pushController, onOpenSubpage }: Props & {
   pushController: FieldPushController;
-  onOpenSubpage: (next: FieldSettingsSubpage) => void;
+  onOpenSubpage: (next: FieldSettingsSubpage, opener: HTMLButtonElement) => void;
 }) {
   const navSummary = summarizeNavDevice(preferences);
   const taskSummary = summarizeTaskCard(preferences.normal, preferences.deferral.enabled);
@@ -252,24 +246,24 @@ function OverviewPanel({ preferences, onChange, client, userId, markCommands, im
   return <div className="field-settings-overview">
     <SectionCard title="外观与导航">
       <AppearanceQuickStrip />
-      <DrillRow id="nav-device" title="底部菜单与设备操作" summary={navSummary} onClick={() => onOpenSubpage('nav-device')} />
+      <DrillRow id="nav-device" title="底部菜单与设备操作" summary={navSummary} onClick={opener => onOpenSubpage('nav-device', opener)} />
     </SectionCard>
     <SectionCard title="任务与列表">
       <PillToggle label="启用滞后" checked={preferences.deferral.enabled}
         onChange={enabled => onChange(v => ({ ...v, deferral: { ...v.deferral, enabled } }))} />
-      <DrillRow id="task-card" title="任务卡片与手势" summary={taskSummary} onClick={() => onOpenSubpage('task-card')} />
-      <DrillRow id="detail-order" title="详情区块顺序" summary={detailSummary} onClick={() => onOpenSubpage('detail-order')} />
-      <DrillRow id="deferral" title="滞后提醒设置" summary={deferralSummary} onClick={() => onOpenSubpage('deferral')} />
+      <DrillRow id="task-card" title="任务卡片与手势" summary={taskSummary} onClick={opener => onOpenSubpage('task-card', opener)} />
+      <DrillRow id="detail-order" title="详情区块顺序" summary={detailSummary} onClick={opener => onOpenSubpage('detail-order', opener)} />
+      <DrillRow id="deferral" title="滞后提醒设置" summary={deferralSummary} onClick={opener => onOpenSubpage('deferral', opener)} />
     </SectionCard>
     <SectionCard title="地图与标记">
       <PillToggle label="显示地图缩放按钮（＋／－）" checked={preferences.map.showZoomButtons}
         onChange={showZoomButtons => onChange(v => ({ ...v, map: { ...v.map, showZoomButtons } }))} />
-      <DrillRow id="map-display" title="地图显示与手势" summary={mapDisplaySummary} onClick={() => onOpenSubpage('map-display')} />
+      <DrillRow id="map-display" title="地图显示与手势" summary={mapDisplaySummary} onClick={opener => onOpenSubpage('map-display', opener)} />
       <DrillRow id="map-highlights" title="高亮颜色与优先级" summary={`${mapHighlightsSummary.count} 项启用`}
         extra={<span className="field-settings-swatch-row" aria-hidden="true">{mapHighlightsSummary.swatches.map((s, idx) =>
           <i key={idx} style={{ backgroundColor: s.color }} title={s.label} />)}</span>}
-        onClick={() => onOpenSubpage('map-highlights')} />
-      <DrillRow id="mark-commands" title="标记快捷指令" summary={markSummary} onClick={() => onOpenSubpage('mark-commands')} />
+        onClick={opener => onOpenSubpage('map-highlights', opener)} />
+      <DrillRow id="mark-commands" title="标记快捷指令" summary={markSummary} onClick={opener => onOpenSubpage('mark-commands', opener)} />
     </SectionCard>
     <SectionCard title="通知与数据">
       <div className="field-settings-embedded"><FieldPushSettings client={client} userId={userId} controller={pushController} /></div>
@@ -346,8 +340,8 @@ function NavDeviceSubpage({ preferences, onChange }: Props) {
         renderRow={(item, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => <>
           <button {...gripProps} className="field-reorder-grip">
             <GripVertical size={16} aria-hidden="true" />
-            <span className="field-reorder-label">{FIELD_TAB_LABELS[item.tab]}</span>
           </button>
+          <span className="field-reorder-label">{FIELD_TAB_LABELS[item.tab]}</span>
           <label className="field-reorder-visibility">
             <input type="checkbox" role="switch" aria-label={'显示' + FIELD_TAB_LABELS[item.tab]}
               checked={item.visible} disabled={requiredFieldTab(item.tab)}
@@ -826,7 +820,7 @@ function MapHighlightsSubpage({ preferences, onChange }: Props) {
         onDragStart={() => setOpenRule(null)}
         onReorder={updateHighlights}
         renderRow={(item, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => <>
-          <button {...gripProps} className="field-reorder-grip field-reorder-grip-compact">
+          <button {...gripProps} className="field-reorder-grip">
             <GripVertical size={16} aria-hidden="true" />
           </button>
           <button type="button" className="field-settings-highlight-main"
@@ -985,11 +979,13 @@ function MarkCommandsSubpage({ markCommands, markDraftScopeKey, onMarkDirtyChang
       <span>正在保存快捷指令，请稍候完成后再离开…</span>
     </div>}
     {!saving && pendingExit && <div ref={warningRef} tabIndex={-1} className="field-settings-warning" role="alert">
-      <span>{pendingExit.kind === 'back' ? '有未保存的指令修改，确定放弃并返回？' : '有未保存的指令修改，确定放弃并离开？'}</span>
+      <span>{pendingExit.kind === 'back' ? '有未保存的指令修改，确定放弃并返回？'
+        : pendingExit.kind === 'close' ? '有未保存的指令修改，确定放弃并关闭？'
+        : '有未保存的指令修改，确定放弃并离开？'}</span>
       <div>
         <button ref={continueButtonRef} type="button" className="secondary" onClick={continueEditing}>继续编辑</button>
         <button type="button" className="field-settings-warning-discard" onClick={confirmDiscard}>
-          {pendingExit.kind === 'back' ? '放弃并返回' : '放弃并离开'}
+          {pendingExit.kind === 'back' ? '放弃并返回' : pendingExit.kind === 'close' ? '放弃并关闭' : '放弃并离开'}
         </button>
       </div>
     </div>}

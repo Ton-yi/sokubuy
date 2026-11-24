@@ -23,8 +23,8 @@ export function DetailOrderSetting({ value, hidden, onChange, onVisibilityChange
     renderRow={(id, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => <>
       <button {...gripProps} className="field-reorder-grip">
         <GripVertical size={16} aria-hidden="true" />
-        <span className="field-reorder-label">{FIELD_DETAIL_SECTION_LABELS[id]}</span>
       </button>
+      <span className="field-reorder-label">{FIELD_DETAIL_SECTION_LABELS[id]}</span>
       <label className="field-reorder-visibility">
         <input type="checkbox" role="switch" aria-label={'显示' + FIELD_DETAIL_SECTION_LABELS[id]}
           checked={!hidden.includes(id)} onChange={event => onVisibilityChange(id, event.currentTarget.checked)} />
