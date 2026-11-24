@@ -122,5 +122,9 @@ test('swapping to minimal preset turns off more-actions and changes controls', (
   assert.equal(minimal.showMoreActions, false);
   const standard = FIELD_TASK_PRESETS.find(p => p.id === 'standard')!.task;
   assert.equal(standard.controls, 'both');
-  assert.equal(standard.showMoreActions, true);
+  // The standard preset now ships with the image aligned right and the
+  // "more actions" ⋯ affordance hidden; only one-hand keeps the ⋯ chevron.
+  assert.equal(standard.showMoreActions, false);
+  assert.equal(standard.imageSide, 'right');
+  assert.equal(standard.checkSide, 'left');
 });

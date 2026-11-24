@@ -7,7 +7,7 @@ import { fieldListDragVelocity, fieldListGlide, fieldListPullOffset, fieldListRe
 type Point = { x: number; y: number; at: number };
 type Drag = {
   id: number;
-  touchTarget?: Element;
+  touchTarget?: EventTarget;
   startLabel: HTMLLabelElement | null;
   start: Point;
   last: Point;
@@ -35,6 +35,7 @@ type DragOptions = {
   allowDragFrom?: (control: Element) => boolean;
   keyboardInput?: () => HTMLElement | undefined;
   beforeClose?: () => boolean;
+  nativeScroll?: boolean;
 };
 
 // Only these interactive surfaces must reclaim their own vertical gestures.
@@ -101,9 +102,11 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
 
     function clearDrag() {
       const target = drag?.touchTarget;
-      target?.removeEventListener('touchmove', detachedTouchMove);
-      target?.removeEventListener('touchend', touchEnd);
-      target?.removeEventListener('touchcancel', touchCancel);
+      if (target && target !== sheet) {
+        target.removeEventListener('touchmove', detachedTouchMove);
+        target.removeEventListener('touchend', touchEnd);
+        target.removeEventListener('touchcancel', touchCancel);
+      }
       drag = undefined;
     }
 
@@ -146,9 +149,14 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       return true;
     }
 
-    function start(target: EventTarget | null, id: number, point: Point, touch = false) {
+    function start(rawTarget: EventTarget | null, id: number, point: Point, touch = false) {
       const { disabled, dragBody, options } = latest.current;
-      if (drag || releaseTimer || disabled || !(target instanceof Element)) return;
+      // iOS Safari dispatches touchstart/pointerdown with a Text-node target when
+      // the finger lands on a bare text run (section titles, hints, spans). Walk
+      // up to the owning Element so the gesture pipeline isn't silently aborted.
+      const target: Element | null = rawTarget instanceof Element ? rawTarget
+        : rawTarget instanceof Node ? rawTarget.parentElement : null;
+      if (drag || releaseTimer || disabled || !target) return;
       const preview = Boolean(map && options?.mapSheet?.level !== 'high');
       const grip = target.closest(grips);
       const pullArea = target.closest(pullAreas);
@@ -298,6 +306,46 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const dx = point.x - drag.start.x;
       const dy = point.y - drag.start.y;
       const wasPending = drag.axis === 'pending';
+      // Settings sheets own vertical scrolling natively; only intercept a clean
+      // downward pull-to-dismiss at the top of the sheet. Everything else
+      // (upward, horizontal, mid-list) yields to the browser compositor.
+      // Desktop mouse drags have no compositor scroll to yield to, so they
+      // stay on the manual scrollTop + glide path below.
+      if (Boolean(latest.current.options?.nativeScroll && drag.touchTarget)) {
+        const scroller = activeScroller();
+        if (wasPending) {
+          if (scroller.scrollTop > 1) { clearDrag(); resumeCaughtRebound(); return; }
+          // Wait for meaningful movement before deciding direction — finger
+          // jitter in the 1–2px range must not abandon a potential pull.
+          if (Math.abs(dy) < drag.startDistance && Math.abs(dx) < 10) return;
+          if (!(dy > 0 && Math.abs(dy) >= Math.abs(dx) * 1.2 && event.cancelable)) {
+            clearDrag(); resumeCaughtRebound(); return;
+          }
+          event.preventDefault();
+          drag.axis = 'vertical';
+          drag.moving = true;
+          sheet.dataset.sheetMotion = 'dragging';
+          drag.last = point;
+          return;
+        }
+        if (event.cancelable) event.preventDefault();
+        const stepY = point.y - drag.last.y;
+        const dt = Math.max(0, point.at - drag.last.at);
+        if (dt > 0) drag.speed = fieldListDragVelocity(drag.speed, point.y - drag.last.y, dt);
+        drag.last = point;
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        // Same Zone 1 ↔ Zone 2 math as the manual path so an upward reversal
+        // past the start point hands travel back to the scroller instead of
+        // stalling at offset 0 and suddenly gliding on release.
+        const result = fieldSheetApplyStep({ offset: drag.offset, scrollTop: scroller.scrollTop, bottomPullRaw: drag.bottomPullRaw },
+          stepY, maxScroll, true);
+        drag.offset = result.offset;
+        drag.bottomPullRaw = result.bottomPullRaw;
+        scroller.scrollTop = result.scrollTop;
+        updateOffsetStyle(drag.offset);
+        setBottomPull(drag.bottomPullRaw);
+        return;
+      }
       if (wasPending) { if (!resolveAxis(event, dx, dy)) return; }
 
       if (!event.cancelable && !drag.cssBlocksVertical) { cancel(event.timeStamp); return; }

@@ -32,7 +32,6 @@
   border-radius: var(--ui-r-md);
   background: var(--ui-surface-lowest);
   overflow: hidden;
-  contain: layout style;
 }
 .field-settings-card-title {
   padding: 12px 16px 4px;
@@ -612,13 +611,3 @@
 .field-settings-chip,
 .field-settings-toggle { -webkit-tap-highlight-color: transparent; }
 
-/* ── During an active sheet drag, suspend interaction + transitions inside the
-      settings so no button runs :active/:hover/focus paint while scrolling. The
-      touch gesture itself is tracked on the sheet surface and window, so cutting
-      pointer-events on the inner content never interrupts the active drag. ── */
-.field-sheet[data-sheet-motion="dragging"] :is(.field-settings-root, .field-settings-subpage) {
-  pointer-events: none;
-}
-.field-sheet[data-sheet-motion="dragging"] :is(.field-settings-root, .field-settings-subpage) * {
-  transition: none !important;
-}

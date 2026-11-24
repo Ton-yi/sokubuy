@@ -128,12 +128,28 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-mentions p { margin: 8px; color: var(--field-muted, var(--ui-ink-muted)); }
 /* Room controls */
 .field-chat-room-controls { display: flex; flex: 1; gap: 4px; min-width: 0; align-items: center; }
-.field-chat-room-controls select {
-  flex: 1; width: 0; min-height: 38px; min-width: 0; max-width: 100%;
-  padding-inline: 6px; font-size: 12px; text-overflow: ellipsis;
-  background: var(--ui-surface-base); color: var(--ui-ink); border: 1px solid var(--ui-border-subtle);
+.field-chat-room-trigger {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+  flex: 1; min-width: 0; max-width: 100%; min-height: 38px; padding: 0 10px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-base); color: var(--ui-ink);
+  border: 1px solid var(--ui-border-subtle);
+  font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.field-chat-room-trigger > span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+}
+.field-chat-room-trigger > svg { flex: none; color: var(--ui-ink-muted); }
+.field-chat-room-trigger:disabled { opacity: 0.55; cursor: default; }
+.field-chat-room-trigger:focus-visible {
+  outline: 2px solid var(--ui-accent-ring); outline-offset: 2px;
 }
 .field-chat-room-controls > .field-icon-button { flex: none; width: 32px; min-width: 32px; min-height: 40px; }
+.field-chat-room-menu {
+  max-height: min(60dvh, var(--available-height, 60dvh));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .field-chat-room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .field-chat-room-actions button { min-height: 36px; }
 .field-chat-main-grants {

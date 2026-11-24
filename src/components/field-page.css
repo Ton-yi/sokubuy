@@ -37,7 +37,7 @@ html[data-ui-scene='expressive'] body { background-color:var(--ui-canvas);color:
 .field-sheet-grip { cursor:grab; }
 .field-sheet[data-drag-body] { scrollbar-width:none;overscroll-behavior:none; }
 .field-sheet[data-drag-body] > .field-sheet-grip { touch-action:none; }
-.field-sheet[data-drag-body]:not(:has(.field-wheel, .field-deferral-picker, textarea:focus)) { touch-action:pan-x pinch-zoom; }
+.field-sheet[data-drag-body]:not([data-settings-sheet]):not(:has(.field-wheel, .field-deferral-picker, textarea:focus)) { touch-action:pan-x pinch-zoom; }
 .field-sheet[data-drag-body] :is(.booth-detail-products, .booth-purchase, .booth-detail-notes, .booth-detail-images, .field-detail, .field-detail-sections > :not(.live-field-detail-defer, .field-task-comments)) { touch-action:pan-x pinch-zoom; }
 .field-sheet[data-drag-body]::-webkit-scrollbar { display:none; }
 .field-sheet[data-sheet-motion] { animation:none; }

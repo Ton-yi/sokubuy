@@ -8,7 +8,38 @@
 }
 
 .live-field-task__card {
+  position: relative;
   min-width: 0;
+}
+
+.live-field-task__sr-select {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: transparent;
+}
+
+.live-field-task__sr-select:focus-visible {
+  top: 6px;
+  right: 8px;
+  z-index: 3;
+  width: auto;
+  height: auto;
+  padding: 6px 10px;
+  overflow: visible;
+  clip-path: none;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .live-field-task__face {

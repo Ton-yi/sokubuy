@@ -86,8 +86,14 @@ export function FieldReorderList<T>({ items, getKey, getLabel, ariaLabel, onReor
       }
       if (current.moved) {
         const rect = scroller.getBoundingClientRect();
-        const headerBottom = scroller.querySelector<HTMLElement>('.field-sheet-grip')?.getBoundingClientRect().bottom ?? rect.top;
-        const topZone = headerBottom + EDGE_ZONE_PX;
+        // Only offset by the grip when it's actually pinned at the top. On
+        // settings sheets the grip scrolls out of view with the content, so
+        // once it's off-screen the top auto-scroll zone must anchor to the
+        // sheet edge instead of the stale grip bounds.
+        const grip = scroller.querySelector<HTMLElement>('.field-sheet-grip');
+        const gripAnchor = grip && getComputedStyle(grip).position === 'sticky'
+          ? grip.getBoundingClientRect().bottom : rect.top;
+        const topZone = gripAnchor + EDGE_ZONE_PX;
         const bottomZone = rect.bottom - EDGE_ZONE_PX;
         let delta = 0;
         if (pointerY < topZone && scroller.scrollTop > 0) {

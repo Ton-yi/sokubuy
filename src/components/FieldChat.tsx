@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AtSign, ImagePlus, Link2, MapPin, Send, Settings, TriangleAlert, X } from 'lucide-react';
+import { AtSign, ChevronDown, ImagePlus, Link2, MapPin, Send, TriangleAlert, X } from 'lucide-react';
+import {
+  Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
+} from '../ui/Menu.tsx';
 import { useFieldChatImageOutbox, type ChatImageOutbox } from './useFieldChatImageOutbox.ts';
 import type { ChatImageJob } from '../lib/field-chat-image-outbox.ts';
 import { cloudConfig } from '../lib/supabase.ts';
@@ -158,6 +161,7 @@ function RoomSelection(props: ChatDayProps) {
   const [busy, setBusy] = useState(false);
   const [managerPanel, setManagerPanel] = useState<'venue' | 'main' | 'edit'>();
   const [managerOpen, setManagerOpen] = useState(false);
+  const roomTriggerRef = useRef<HTMLButtonElement>(null);
   const [editorBusy, setEditorBusy] = useState(false);
   const [grants, setGrants] = useState<FieldChatMainGrant[]>();
   const controller = useRef<AbortController>(null);
@@ -332,10 +336,12 @@ function RoomSelection(props: ChatDayProps) {
     }
   }
 
-  function openPanel(panel: 'venue' | 'main' | 'edit') {
+  function openManagement(panel: 'venue' | 'main' | 'edit') {
     setManagementError('');
-    setManagerPanel(current => current === panel ? undefined : panel);
-    if (panel === 'main' && managerPanel !== 'main') {
+    setManagementNotice('');
+    setManagerPanel(panel);
+    setManagerOpen(true);
+    if (panel === 'main') {
       void manage(async signal => { setGrants(await loadFieldChatMainGrants(client, scope, signal)); });
     }
   }
@@ -345,27 +351,56 @@ function RoomSelection(props: ChatDayProps) {
     setCatalog(previous => previous && { ...previous, rooms: previous.rooms.map(item => item.id === next.id ? next : item) });
   }
 
+  const dialogTitle = managerPanel === 'edit' ? (editRoom?.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室')
+    : managerPanel === 'venue' ? '新增场馆聊天室'
+    : managerPanel === 'main' ? '主聊天室权限'
+    : '聊天室管理';
   const roomControls = <div className="field-chat-room-controls">
-    <select aria-label="聊天室" value={room?.id ?? ''} disabled={sending || managementBlocked} onChange={event => {
-      if (requestedMessage) props.onRequestedMessageConsumed?.();
-      setRoomId(event.target.value);
-      setManagerPanel(undefined);
-      setManagerOpen(false);
-    }}>
-      {catalog?.rooms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-    </select>
-    {catalog?.canManage && <button type="button" className="field-icon-button" aria-label="聊天室管理" aria-haspopup="dialog"
-      onClick={() => setManagerOpen(true)}><Settings size={18} /></button>}
-    <ChatDialog open={active && Boolean(catalog?.canManage) && managerOpen} title="聊天室管理" blocked={managementBlocked}
-      onClose={() => { setManagerOpen(false); setManagerPanel(undefined); }}>
-    {catalog?.canManage && <div className="field-chat-room-actions">
-      {editRoom && <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'edit'}
-        onClick={() => openPanel('edit')}>{editRoom.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室'}</button>}
-      {newVenues.length > 0 && <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'venue'}
-        onClick={() => openPanel('venue')}>新增场馆聊天室</button>}
-      <button className="text-button" type="button" disabled={managementBlocked} aria-expanded={managerPanel === 'main'}
-        onClick={() => openPanel('main')}>主聊天室权限</button>
-    </div>}
+    <Menu>
+      <MenuTrigger
+        render={<button ref={roomTriggerRef} type="button" className="field-chat-room-trigger"
+          aria-label={room ? `聊天室：${room.label}` : '聊天室'}
+          disabled={sending || managementBlocked} />}
+      >
+        <span>{room?.label ?? '聊天室'}</span>
+        <ChevronDown size={15} aria-hidden="true" />
+      </MenuTrigger>
+      <MenuContent scene="expressive" align="start" className="field-chat-room-menu">
+        <MenuRadioGroup value={room?.id ?? ''} onValueChange={nextId => {
+          if (!nextId) return;
+          if (requestedMessage) props.onRequestedMessageConsumed?.();
+          setRoomId(nextId);
+          setManagerPanel(undefined);
+          setManagerOpen(false);
+        }}>
+          {catalog?.rooms.map(item => <MenuRadioItem key={item.id} value={item.id} closeOnClick={true}>{item.label}</MenuRadioItem>)}
+        </MenuRadioGroup>
+        {catalog?.canManage && <>
+          <MenuSeparator />
+          <MenuGroup>
+            <MenuGroupLabel>聊天室管理</MenuGroupLabel>
+            {editRoom && <MenuItem disabled={managementBlocked} onClick={() => openManagement('edit')}>
+              {editRoom.kind === 'day' ? '编辑当天聊天室' : '编辑场馆聊天室'}
+            </MenuItem>}
+            {newVenues.length > 0 && <MenuItem disabled={managementBlocked} onClick={() => openManagement('venue')}>
+              新增场馆聊天室
+            </MenuItem>}
+            <MenuItem disabled={managementBlocked} onClick={() => openManagement('main')}>
+              主聊天室权限
+            </MenuItem>
+          </MenuGroup>
+        </>}
+      </MenuContent>
+    </Menu>
+    <ChatDialog open={active && Boolean(catalog?.canManage) && managerOpen} title={dialogTitle} blocked={managementBlocked}
+      onClose={() => {
+        setManagerOpen(false);
+        setManagerPanel(undefined);
+        queueMicrotask(() => {
+          const el = roomTriggerRef.current;
+          if (el?.isConnected && !el.closest('[inert]')) el.focus({ preventScroll: true });
+        });
+      }}>
     {catalog?.canManage && managerPanel === 'edit' && editRoom && <FieldChatRoomEditor
       client={client} scope={scope} eventDay={eventDay} venueId={editRoom.venueId ?? undefined}
       catalog={catalog} disabled={busy || sending} onBusyChange={setEditorBusy} onChange={updateRoom} />}

@@ -81,7 +81,7 @@ function minimal(): FieldTaskPreferences {
 }
 
 export const FIELD_TASK_PRESETS: readonly FieldTaskPreset[] = [
-  { id: 'standard', label: '标准跑摊', caption: '默认均衡 · 左侧双控件', task: standard() },
+  { id: 'standard', label: '标准跑摊', caption: '默认均衡 · 左勾选右缩略图', task: standard() },
   { id: 'one-hand', label: '右手单手', caption: '勾选靠右 · 拇指快刷', task: oneHand() },
   { id: 'minimal', label: '极简清单', caption: '仅勾选框 · 高密列表', task: minimal() },
 ];

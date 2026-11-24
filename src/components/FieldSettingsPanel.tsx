@@ -127,7 +127,7 @@ export default function FieldSettingsPanel(props: Props) {
   return (
     <div ref={root} className="field-settings-root" data-settings-subpage={subpage ?? 'overview'}>
       <OverviewPanel {...props} pushController={pushController} onOpenSubpage={openSubpage} />
-      {subpage !== null && <FieldSheet stacked
+      {subpage !== null && <FieldSheet stacked settingsList
         title={FIELD_SETTINGS_SUBPAGE_TITLES[subpage]}
         label="现场设置"
         closeLabel={`关闭${FIELD_SETTINGS_SUBPAGE_TITLES[subpage]}，返回现场设置`}

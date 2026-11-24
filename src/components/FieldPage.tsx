@@ -87,15 +87,13 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   }
   const requestCloseRef = useRef<() => void>(() => {});
   const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());
-  // settingsList is still accepted for backwards-compatible callers; its scroll
-  // + inertia + bottom overscroll now flow through the unified useFieldSheetDrag.
-  void settingsList;
   useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
   const beforeCloseRef = useRef(beforeClose);
   beforeCloseRef.current = beforeClose;
   const snap = useFieldSheetDrag(panel, closeFromSurface, dragBody, dismissDisabled, {
     beforeClose: () => beforeCloseRef.current?.() !== false,
+    nativeScroll: settingsList,
     mapSheet: mapSheet && { level: mapSheet.level, onLevel(level) {
       if (level !== 'high') returnAfterDeferral.current = null;
       mapSheet.onLevel(level);
@@ -250,6 +248,7 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
       }}>
       <section className="field-sheet" ref={panel} role="dialog" aria-modal={mapSheet ? mapSheet.level === 'high' || undefined : navigation ? undefined : true} aria-labelledby={titleId}
         data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level}
+        data-settings-sheet={settingsList ? '' : undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}
         onFocusCapture={event => revealPreviewFocus(event.target)}>
         <div className="field-sheet-grip">
