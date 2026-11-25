@@ -16,21 +16,22 @@
 .field-chat-message[data-continuation] { margin-top: -7px; }
 .field-chat-message[data-chat-highlighted] .field-chat-bubble { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .field-chat-message-content { min-width: 0; }
-.field-chat-avatar-space { flex: 0 0 32px; }
-.field-chat-message-meta { display: flex; align-items: baseline; gap: 7px; padding-inline: 5px; margin-bottom: 4px; color: var(--field-muted, var(--ui-ink-muted)); font-size: 11px; overflow-wrap: anywhere; }
+.field-chat-avatar-space { flex: 0 0 32px; width: 32px; min-width: 32px; }
+.field-chat-message-meta { display: flex; align-items: baseline; gap: 7px; min-width: 0; max-width: 100%; padding-inline: 5px; margin-bottom: 4px; color: var(--field-muted, var(--ui-ink-muted)); font-size: 11px; overflow-wrap: break-word; }
 .field-chat-message.own .field-chat-message-meta { justify-content: flex-end; }
-.field-chat-message-meta strong { color: var(--field-ink, var(--ui-ink)); }
+.field-chat-message-meta strong { min-width: 0; color: var(--field-ink, var(--ui-ink)); }
 .field-chat-message-meta time { white-space: nowrap; }
 /* Incoming bubble */
 .field-chat-bubble {
+  width: fit-content; max-width: 100%;
   border: 1px solid var(--ui-border-hairline); border-radius: 14px;
   padding: 9px 12px; background: var(--ui-surface-lowest);
 }
 /* Own bubble */
-.field-chat-message.own .field-chat-bubble { background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); }
+.field-chat-message.own .field-chat-bubble { margin-inline-start: auto; background: var(--ui-accent-soft); border-color: var(--ui-accent-soft-border); }
 /* Rescue bubble */
 .field-chat-message.rescue .field-chat-bubble { background: var(--ui-warn-bg); border-color: var(--ui-warn-border); }
-.field-chat-bubble > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.field-chat-bubble > p { margin: 0; min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.5; }
 .field-chat-tags { display: flex; flex-wrap: wrap; gap: 4px 7px; margin-bottom: 5px; color: var(--ui-accent-soft-fg); font-size: 12px; overflow-wrap: anywhere; }
 .field-chat-rescue { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; color: var(--ui-warn-fg); }
 .field-chat-task {
@@ -44,6 +45,7 @@
 .field-chat-booth-link, .field-chat-hall-link {
   color: var(--ui-info-fg); font: inherit; border: 0; padding: 0; background: transparent; cursor: pointer;
   text-decoration: underline; text-underline-offset: .17em; touch-action: pan-y; user-select: none; -webkit-touch-callout: none;
+  max-width: 100%; overflow-wrap: anywhere;
 }
 span.field-chat-hall-link { cursor: text; user-select: text; }
 .field-chat-compose-hall { display: flex; align-items: center; flex: none; gap: 3px; padding-inline: 5px; }

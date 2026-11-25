@@ -208,6 +208,10 @@ body.field-document-lock {
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet {
   --map-sheet-rest-height:var(--map-sheet-middle-height);
+  /* Static baseline for the fade/collapse hook. fieldMapSheetDrag writes this
+     per-frame during drag and settle; unlockHeight() removes the inline property
+     at rest so the CSS default governs. */
+  --map-sheet-expand:1;
   position:relative;
   pointer-events:auto; box-sizing:border-box; width:min(100%,640px); max-width:none;
   height:var(--map-sheet-motion-height,var(--map-sheet-rest-height)); max-height:100%;
@@ -230,6 +234,7 @@ body.field-document-lock {
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"] {
   --map-sheet-rest-height:var(--map-sheet-low-height);
+  --map-sheet-expand:0;
   padding-bottom:var(--map-compact-bottom);
 }
 .live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="high"] { --map-sheet-rest-height:var(--map-sheet-high-height); }

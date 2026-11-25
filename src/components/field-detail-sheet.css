@@ -143,3 +143,113 @@
     grid-template-columns:minmax(0,1.12fr) minmax(0,.9fr) minmax(54px,1fr); column-gap:3px;
   }
 }
+
+/* Only the non-low layout ever renders these elements; while --map-sheet-expand
+   is between 0 and 1 (low <-> middle/high drag or settle) they fade and slide
+   together so the hidden-at-low sections disappear with the height rather than
+   popping at the boundary. Compositor-only (opacity + translate3d) — no layout
+   reflow per frame. Gated on data-map-expand="blending" (set by paint() only
+   when expand < 1) so an at-rest sheet, a high-only scroll or a middle↔high
+   settle never builds a GPU compositor layer over the dense product tables. */
+.field-sheet[data-booth-detail]:is([data-map-level="middle"],[data-map-level="high"])[data-map-expand="blending"] :is(
+  .field-detail-sections > :not(.booth-detail-products, .booth-purchase),
+  .booth-purchase-headings,
+  .booth-purchase > .booth-purchase-photos,
+  .booth-detail-products thead,
+  .booth-detail-products .booth-product-original
+),
+/* A route sheet stopping at a mapped booth with no shared tasks renders
+   .live-field-route-sheet-actions outside any [data-booth-detail] container.
+   Blend it on the same continuous expand curve so the nav strip fades with
+   the height, regardless of whether a booth-detail body is present. */
+.field-sheet:is([data-map-level="middle"],[data-map-level="high"])[data-map-expand="blending"] .live-field-route-sheet-actions {
+  opacity:var(--map-sheet-expand,1);
+  transform:translate3d(0,calc((1 - var(--map-sheet-expand,1)) * -6px),0);
+  will-change:opacity,transform;
+}
+
+/* Cross-low commits land with a short soft entry so the layout flip doesn't pop.
+   Keyframe durations stay below the morphTimer cleanup in fieldMapSheetDrag.ts.
+   A gentle starting opacity keeps the already-visible shared sections from
+   dipping to fully transparent on a level change. */
+@keyframes map-sheet-enter-low {
+  from { opacity:0.58; transform:translate3d(0,-5px,0) scaleY(0.985); }
+  to { opacity:1; transform:translate3d(0,0,0) scaleY(1); }
+}
+@keyframes map-sheet-enter-full {
+  from { opacity:0.58; transform:translate3d(0,5px,0) scaleY(0.985); }
+  to { opacity:1; transform:translate3d(0,0,0) scaleY(1); }
+}
+.field-sheet[data-booth-detail][data-map-level="low"][data-map-morph="enter-low"] :is(
+  .field-booth-detail-header,
+  .booth-detail-products,
+  .booth-purchase
+) {
+  animation:map-sheet-enter-low 150ms cubic-bezier(0.22,1,0.36,1) both;
+  transform-origin:top center;
+}
+.field-sheet[data-booth-detail]:is([data-map-level="middle"],[data-map-level="high"]):is([data-map-morph="enter-full"],[data-map-morph="enter-full-reveal"]) :is(
+  .field-booth-detail-header,
+  .booth-detail-products,
+  .booth-purchase
+) {
+  animation:map-sheet-enter-full 155ms cubic-bezier(0.22,1,0.36,1) both;
+  transform-origin:top center;
+}
+
+/* A long drag from low straight through middle releases with --map-sheet-expand
+   already pinned at 1, so the continuous blend above cannot fade in the
+   newly-visible sections. Give them their own short reveal in that case
+   (enter-full-reveal, set by markMorph only when start >= middle at release).
+   A short swipe from low with release still below middle stays on plain
+   enter-full so the continuous expand blend owns the fade — avoiding a
+   second fade-in when height crosses middle mid-settle. */
+@keyframes map-sheet-reveal-full {
+  from { opacity:0; transform:translate3d(0,5px,0); }
+  to { opacity:1; transform:translate3d(0,0,0); }
+}
+/* :not([data-map-expand="blending"]) is a CSS belt-and-braces safeguard:
+   fieldMapSheetDrag.ts clears data-map-morph the moment a reverse-pull drops
+   expand below 1, but if that frame ever races the attribute update, the
+   continuous blend still wins here so the reveal keyframe never fades the
+   extras in while the finger is collapsing them. */
+.field-sheet[data-booth-detail]:is([data-map-level="middle"],[data-map-level="high"])[data-map-morph="enter-full-reveal"]:not([data-map-expand="blending"]) :is(
+  .field-detail-sections > :not(.booth-detail-products, .booth-purchase),
+  .booth-purchase-headings,
+  .booth-purchase > .booth-purchase-photos,
+  .booth-detail-products thead,
+  .booth-detail-products .booth-product-original
+),
+.field-sheet:is([data-map-level="middle"],[data-map-level="high"])[data-map-morph="enter-full-reveal"]:not([data-map-expand="blending"]) .live-field-route-sheet-actions {
+  animation:map-sheet-reveal-full 155ms cubic-bezier(0.22,1,0.36,1) both;
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .field-sheet[data-booth-detail]:is([data-map-level="middle"],[data-map-level="high"])[data-map-expand="blending"] :is(
+    .field-detail-sections > :not(.booth-detail-products, .booth-purchase),
+    .booth-purchase-headings,
+    .booth-purchase > .booth-purchase-photos,
+    .booth-detail-products thead,
+    .booth-detail-products .booth-product-original
+  ),
+  .field-sheet:is([data-map-level="middle"],[data-map-level="high"])[data-map-expand="blending"] .live-field-route-sheet-actions {
+    opacity:1; transform:none; will-change:auto;
+  }
+  .field-sheet[data-booth-detail][data-map-morph] :is(
+    .field-booth-detail-header,
+    .booth-detail-products,
+    .booth-purchase
+  ) {
+    animation:none;
+  }
+  .field-sheet[data-booth-detail]:is([data-map-level="middle"],[data-map-level="high"])[data-map-morph="enter-full-reveal"] :is(
+    .field-detail-sections > :not(.booth-detail-products, .booth-purchase),
+    .booth-purchase-headings,
+    .booth-purchase > .booth-purchase-photos,
+    .booth-detail-products thead,
+    .booth-detail-products .booth-product-original
+  ),
+  .field-sheet:is([data-map-level="middle"],[data-map-level="high"])[data-map-morph="enter-full-reveal"] .live-field-route-sheet-actions {
+    animation:none;
+  }
+}

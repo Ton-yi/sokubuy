@@ -387,13 +387,17 @@ export default function LiveFieldTaskCard({
   const thumbnailLabel = selecting ? `${selectionLabel} · ${heading}` : `${imageLabels[imageKind]} · ${thumbnailAction}`;
   const completionPressed = preferences.checkbox.single === 'complete-full' ? status === 'recorded' : undefined;
   const check = showCheckbox && <button type="button" className="live-field-task__check" aria-pressed={selecting ? selected : completionPressed}
-    tabIndex={activeDirection ? -1 : undefined} aria-label={`${checkActionLabel} · ${heading}`} {...checkGesture}>
+    tabIndex={activeDirection ? -1 : undefined} aria-label={`${checkActionLabel} · ${heading}`}
+    onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
+    {...checkGesture}>
     <span className="live-field-task__check-mark">{status === 'partial' && !selecting
       ? <Minus size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}</span>
   </button>;
   const thumbnailButton = showThumbnail && <button ref={thumbnail} type="button" className="live-field-task__thumbnail"
     aria-label={thumbnailLabel} aria-pressed={selecting ? selected : undefined}
-    tabIndex={activeDirection ? -1 : undefined} {...imageGesture}>
+    tabIndex={activeDirection ? -1 : undefined}
+    onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
+    {...imageGesture}>
     {image && imageUrl ? <FieldCachedImage resource={{ scope, bucket: 'stallrun-demand-images', path: image.path }} src={imageUrl} alt={image.alt || imageLabels[imageKind]} loading="lazy" decoding="async" referrerPolicy="no-referrer"
       onError={() => setFailedImages(previous => new Set([...previous, image.path ?? image.url]))} />
       : imageKind === 'map' && mapPreview ? mapPreview : <ImageIcon size={23} aria-hidden="true" />}
@@ -449,7 +453,9 @@ export default function LiveFieldTaskCard({
           <div className="live-field-task__row">
             {preferences.imageSide === 'left' && thumbnailButton}
             <button ref={body} type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
-              tabIndex={activeDirection ? -1 : undefined} {...bodyGesture}>
+              tabIndex={activeDirection ? -1 : undefined}
+              onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
+              {...bodyGesture}>
               <strong className="live-field-task__title"><span className="live-field-task__heading">{task.boothCode}</span>
                 {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}</strong>
               <span className="live-field-task__products">{products}</span>

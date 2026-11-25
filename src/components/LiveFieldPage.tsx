@@ -30,6 +30,8 @@ import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../l
 import { taskProductImages } from '../lib/field-task-images.ts';
 import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media-cache.ts';
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
+import { toggleFieldSelection } from '../lib/field-selection.ts';
+import { useSelectionExitGuard } from './useSelectionExitGuard.ts';
 import { fieldTodoCandidates, matchesBoothPurchaseFilter, matchesFieldTask, matchesTaskSearch, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
@@ -216,6 +218,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
   const [assignedToMe, setAssignedToMe] = useState(false);
   const [selected, setSelected] = useState<Set<string> | null>(null);
+  // Document-capture guard. When a toggle auto-exits multi-select (previous
+  // !== null → null), the toolbar disappears and every row shifts up; a
+  // trailing tap from a double-click can land on a different card's check /
+  // thumbnail / body, a floating "+" button, or an empty map-search booth.
+  // The hook mounts a single document-level pointer/click listener that
+  // blocks anything within the guard radius, so no per-control wrapping is
+  // needed.
+  const { armSelectionExit } = useSelectionExitGuard();
   const [openTaskSwipe, setOpenTaskSwipe] = useState<{ groupId: string; direction: FieldSide; list: string }>();
   const [showCombinedDemand, setShowCombinedDemand] = useState(false);
   const [mapSearch, setMapSearch] = useState(false);
@@ -867,12 +877,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function changeSelection(ids: readonly string[]) {
     setShowCombinedDemand(false);
     setSelected(previous => {
-      const next = new Set(previous);
-      const remove = ids.every(id => next.has(id));
-      for (const id of ids) {
-        if (remove) next.delete(id);
-        else next.add(id);
-      }
+      const next = toggleFieldSelection(previous, ids);
+      // Dropping the last selected row auto-exits multi-select; the toolbar
+      // vanishes and the list jumps up. Arm the guard so the trailing tap of
+      // the double-click that just landed can't fire on the newly-positioned
+      // row's single-tap action.
+      if (previous !== null && next === null) armSelectionExit();
       return next;
     });
   }

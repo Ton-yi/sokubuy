@@ -1,11 +1,13 @@
 import FieldCachedImage from './FieldCachedImage.tsx';
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { buildFieldImageGallery, useFieldImageSource } from '../lib/field-image-gallery.ts';
 import { filterFieldMapBooths } from '../lib/field-map-search.ts';
+import { pruneRouteSelection, toggleRouteSelection, type SelectionExitOrigin } from '../lib/field-selection.ts';
+import { useSelectionExitGuard } from './useSelectionExitGuard.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
@@ -41,6 +43,12 @@ type EditorProps = {
 const imageLabels: Record<ImageKind, string> = { catalog: '品书图', booth: '摊位图' };
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 const oppositeImage = (kind: ImageKind): ImageKind => kind === 'catalog' ? 'booth' : 'catalog';
+// Held Enter/Space on a destructive action can retrigger after the UI swaps a
+// non-destructive button into the same focus slot. Swallow the auto-repeat so
+// the user must release and press again to confirm the next action.
+function suppressHeldActivation(event: ReactKeyboardEvent) {
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+}
 
 function reorderStops(stops: readonly FieldRouteStop[], ids: ReadonlySet<string>, before?: string) {
   const moved = stops.filter(stop => ids.has(stop.boothId));
@@ -83,27 +91,86 @@ function RouteThumbnail({ group, kind, scope, onToggle }: {
   </button>;
 }
 
-function RouteStopBody({ stop, selecting, selected, onSelect, onOpen, onDrag, children }: {
+// Mirrors useFieldGesture's movement tolerance: a press that travels farther
+// than this is a scroll/swipe, never a pending single tap.
+const tapTolerancePx = 12;
+// Fallback for a released body tap waiting on useFieldGesture's 290ms
+// single/double decision.
+const bodyTapPendingMs = 340;
+// Ceiling for a press that is still down. A still finger resolves into onHold
+// at 520ms; this only covers a release the body never sees (mouse leaving the
+// button, a lost pointerup) so a deferred exit can't get stuck.
+const bodyPressCeilingMs = 1000;
+
+function RouteStopBody({ stop, selecting, selected, onSelect, onOpen, onDrag, onTapPending, onTapSettled, children }: {
   stop: FieldRouteStop;
   selecting: boolean;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (origin?: SelectionExitOrigin) => void;
   onOpen: (target: HTMLElement) => void;
   onDrag: (target: HTMLElement) => void;
+  // released === false: finger is down (no short fallback); true: tap released.
+  onTapPending: (released: boolean) => void;
+  // resolveExit === false: the tap is turning into a toggle right now, so a
+  // deferred exit must not run before that toggle lands.
+  onTapSettled: (resolveExit?: boolean) => void;
   children: ReactNode;
 }) {
+  // The single tap resolves 290ms after release; by then the user may have
+  // pressed elsewhere. Keep this row's own release point (and time) so an
+  // auto-exit triggered by the delayed onSelect arms the guard correctly.
+  const lastTapOrigin = useRef<SelectionExitOrigin | null>(null);
+  const press = useRef<{ x: number; y: number; settled: boolean } | null>(null);
+  function settlePress() {
+    if (!press.current || press.current.settled) return;
+    press.current.settled = true;
+    onTapSettled();
+  }
   const gesture = useFieldGesture({
     retainNativeClick: true,
     disabled: !selecting,
     scope: `${stop.mapId}:${stop.boothId}:${selecting}`,
-    onSingle: onSelect,
-    onDouble: onOpen,
-    onHold: onDrag,
+    onSingle: () => { onTapSettled(false); onSelect(lastTapOrigin.current ?? undefined); },
+    onDouble: target => { onTapSettled(); onOpen(target); },
+    onHold: target => { if (press.current) press.current.settled = true; onTapSettled(); onDrag(target); },
   });
   return <button type="button" className="live-field-task__body" aria-pressed={selecting ? selected : undefined}
-    {...gesture} onClick={event => {
+    onKeyDown={suppressHeldActivation}
+    {...gesture}
+    onPointerDown={event => {
+      press.current = null;
+      if (selecting && event.button === 0 && event.isPrimary) {
+        press.current = { x: event.clientX, y: event.clientY, settled: false };
+        onTapPending(false);
+      }
+      gesture.onPointerDown?.(event);
+    }}
+    onPointerMove={event => {
+      const current = press.current;
+      if (current && !current.settled
+        && Math.hypot(event.clientX - current.x, event.clientY - current.y) > tapTolerancePx) settlePress();
+      gesture.onPointerMove?.(event);
+    }}
+    onPointerUp={event => {
+      const current = press.current;
+      press.current = null;
+      if (current && !current.settled) {
+        if (selecting && Math.hypot(event.clientX - current.x, event.clientY - current.y) <= tapTolerancePx) {
+          lastTapOrigin.current = { x: event.clientX, y: event.clientY, pointerType: event.pointerType, at: performance.now() };
+          // Arm the fallback before the gesture runs so a synchronous onDouble settles it.
+          onTapPending(true);
+        } else onTapSettled();
+      }
+      gesture.onPointerUp?.(event);
+    }}
+    onPointerCancel={event => {
+      settlePress();
+      press.current = null;
+      gesture.onPointerCancel?.(event);
+    }}
+    onClick={event => {
       if (!selecting) onOpen(event.currentTarget);
-      else if (event.detail === 0) onSelect();
+      else if (event.detail === 0) onSelect(undefined);
     }}>{children}</button>;
 }
 
@@ -115,12 +182,16 @@ type DragHandling = {
   selected: ReadonlySet<string>;
   selecting: boolean;
   onDrag: (drag?: RouteDrag) => void;
-  onSwipe: (id: string) => void;
+  onSwipe: (id: string, origin?: SelectionExitOrigin) => void;
   onOrder: (stops: FieldRouteStop[]) => void;
+  // Trailing contact of a multi-select auto-exit: skip it entirely (no hold
+  // timer, no swipe) without preventDefault, so native scrolling still works.
+  shouldIgnoreTouch?: (x: number, y: number) => boolean;
 };
 
 type RoutePress = {
   kind: 'touch' | 'pointer';
+  pointerType: string;
   id: number;
   boothId: string;
   row: HTMLElement;
@@ -159,14 +230,14 @@ function useRouteDrag(options: DragHandling) {
       press = undefined;
     }
 
-    function start(target: EventTarget | null, kind: RoutePress['kind'], id: number, x: number, y: number, at: number) {
+    function start(target: EventTarget | null, kind: RoutePress['kind'], pointerType: string, id: number, x: number, y: number, at: number) {
       if (!(target instanceof Element)) return;
       const row = target.closest<HTMLElement>('[data-route-stop]');
       const boothId = row?.dataset.routeStop;
       if (!row || !boothId || !root?.contains(row)) return;
       cancel();
       suppressClickUntil = 0;
-      const next: RoutePress = { kind, id, boothId, row, start: { x, y }, point: { x, y }, at, phase: 'waiting', moved: false };
+      const next: RoutePress = { kind, pointerType, id, boothId, row, start: { x, y }, point: { x, y }, at, phase: 'waiting', moved: false };
       press = next;
       // The body resolves taps and holds together while it is selecting.
       if (latest.current.selecting && target.closest('.live-field-task__body')) return;
@@ -253,7 +324,7 @@ function useRouteDrag(options: DragHandling) {
       if (current.row.closest('[hidden],[inert]')) return;
       if (current.phase === 'swipe') {
         const direction = classifyTaskCardSwipe({ x: x - current.start.x, y: y - current.start.y, durationMs: event.timeStamp - current.at }, true);
-        if (direction) latest.current.onSwipe(current.boothId);
+        if (direction) latest.current.onSwipe(current.boothId, { x, y, pointerType: current.pointerType, at: performance.now() });
       }
       if (current.visual && current.remaining && current.moved) {
         const bounds = root?.getBoundingClientRect();
@@ -264,7 +335,7 @@ function useRouteDrag(options: DragHandling) {
     }
 
     function pointerDown(event: PointerEvent) {
-      if (event.pointerType !== 'touch' && event.button === 0 && event.isPrimary) start(event.target, 'pointer', event.pointerId, event.clientX, event.clientY, event.timeStamp);
+      if (event.pointerType !== 'touch' && event.button === 0 && event.isPrimary) start(event.target, 'pointer', event.pointerType, event.pointerId, event.clientX, event.clientY, event.timeStamp);
     }
     function pointerMove(event: PointerEvent) {
       if (event.pointerType !== 'touch') move(event, 'pointer', event.pointerId, event.clientX, event.clientY);
@@ -278,7 +349,8 @@ function useRouteDrag(options: DragHandling) {
     function touchStart(event: TouchEvent) {
       if (event.touches.length !== 1) { cancel(); return; }
       const touch = event.touches[0];
-      start(event.target, 'touch', touch.identifier, touch.clientX, touch.clientY, event.timeStamp);
+      if (touch && latest.current.shouldIgnoreTouch?.(touch.clientX, touch.clientY)) return;
+      start(event.target, 'touch', 'touch', touch.identifier, touch.clientX, touch.clientY, event.timeStamp);
     }
     function touchMove(event: TouchEvent) {
       if (event.touches.length !== 1) { cancel(); return; }
@@ -339,27 +411,108 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
   const list = useRef<HTMLOListElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const startSelect = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   const [imageKind, setImageKind] = useState<ImageKind>('catalog');
   const [imageOverrides, setImageOverrides] = useState<ReadonlyMap<string, ImageKind>>(() => new Map());
   const [selection, setSelection] = useState<ReadonlySet<string>>();
   const [drag, setDrag] = useState<RouteDrag>();
+  // When a row-check press straddles a selection-mode flip (e.g. the last
+  // selected row is removed elsewhere between pointerdown and click), the
+  // `key` swap below unmounts the "选择" button but a synthetic click or
+  // boundary event could still land on the newly-mounted "移除" instance.
+  // Remember the mode at press start so the click handler can bail.
+  const checkPressedInSelecting = useRef(false);
+  // Document-capture guard — identical to LiveFieldPage. Dropping the last
+  // stop out of the multi-select auto-exits (selection === undefined); the
+  // toolbar disappears and every row shifts up, so the trailing tap of a
+  // double-click could land on a different row's remove button, body, or the
+  // newly-mounted "清空" toolbar button. The hook blocks it at document
+  // capture phase — no per-control wiring needed.
+  const { armSelectionExit, shouldBlockTouchStart } = useSelectionExitGuard();
   const stops = draft.stops;
   const ids = new Set(stops.map(stop => stop.boothId));
   const selected = new Set([...(selection ?? [])].filter(id => ids.has(id)));
+  // Latest-value refs so a delayed callback (useFieldGesture's 290ms single-tap
+  // path, a swipe end that fires after an interleaved checkbox click, etc.)
+  // reads the up-to-date selection and live id set rather than its original
+  // closure snapshot. Any intermediate selection write inside this render pass
+  // must mirror into selectionRef so the next synchronous read also sees it.
+  const idsRef = useRef(ids);
+  idsRef.current = ids;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const byBooth = useMemo(() => new Map(groups.filter(group => group.task.eventMapId === draft.mapId && group.task.boothIsMapped !== false)
     .map(group => [group.task.eventBoothId, group])), [groups, draft.mapId]);
+  // Body presses in multi-select that are still down or inside
+  // useFieldGesture's 290ms single/double window. Exiting multi-select would
+  // disable those gestures and silently drop the tap, so an exit caused by any
+  // other control is deferred (selection held as an empty set) until every
+  // pending body press settles. Entries are owned by RouteStopBody callbacks.
+  const pendingBodyTaps = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const deferredExit = useRef(false);
+  useEffect(() => {
+    const pending = pendingBodyTaps.current;
+    return () => {
+      for (const timer of pending.values()) clearTimeout(timer);
+      pending.clear();
+    };
+  }, []);
 
-  function toggleSelection(id: string) {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+  function markBodyTapPending(id: string, released: boolean) {
+    const pending = pendingBodyTaps.current;
+    clearTimeout(pending.get(id));
+    pending.set(id, setTimeout(() => clearBodyTapPending(id), released ? bodyTapPendingMs : bodyPressCeilingMs));
+  }
+
+  function clearBodyTapPending(id: string, resolveExit = true) {
+    const pending = pendingBodyTaps.current;
+    if (!pending.has(id)) return;
+    clearTimeout(pending.get(id));
+    pending.delete(id);
+    if (!resolveExit || pending.size || !deferredExit.current) return;
+    deferredExit.current = false;
+    if (selectionRef.current?.size === 0) {
+      selectionRef.current = undefined;
+      setSelection(undefined);
+    }
+  }
+
+  function toggleSelection(id: string, origin?: SelectionExitOrigin) {
+    // Read the live selection off the ref so a 290ms-delayed single-tap on
+    // row A, chasing a quick checkbox-add on row B, sees {A, B} instead of
+    // the original {A} snapshot — the delayed call correctly toggles A off
+    // and leaves {B}, rather than clobbering the intervening add.
+    const current = selectionRef.current;
+    const liveIds = idsRef.current;
+    const liveSelected = new Set([...(current ?? [])].filter(stopId => liveIds.has(stopId)));
+    let next = toggleRouteSelection(current, liveSelected, id);
+    deferredExit.current = false;
+    if (current !== undefined && next === undefined) {
+      if (pendingBodyTaps.current.size) {
+        // Another row's tap is still resolving; stay in multi-select (empty)
+        // so its gesture isn't disabled, and exit once it settles.
+        next = new Set<string>();
+        deferredExit.current = true;
+      } else {
+        // Dropping the last selection auto-exits. Arm the window-capture
+        // guard so a trailing tap on any row's remove button or body after
+        // the list shifts up can't fire remove() in !selection mode.
+        armSelectionExit(origin);
+      }
+    }
+    selectionRef.current = next;
     setSelection(next);
   }
 
   const beginBodyDrag = useRouteDrag({ list, ghost, mapId: draft.mapId, stops, selected, selecting: Boolean(selection),
-    onDrag: setDrag, onSwipe: toggleSelection, onOrder });
+    onDrag: setDrag, onSwipe: (id, origin) => {
+      // A horizontal swipe starting on the last selected row's checkbox would
+      // otherwise leave `check:${id}` pending for 340ms and defer the auto-exit.
+      clearBodyTapPending(`check:${id}`, false);
+      toggleSelection(id, origin);
+    }, onOrder, shouldIgnoreTouch: shouldBlockTouchStart });
 
   function add(stop: FieldRouteStop | undefined) {
     if (!stop || stop.mapId !== draft.mapId) {
@@ -377,6 +530,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     onMapChange(mapId);
     setQuery('');
     setNotice('');
+    selectionRef.current = undefined;
     setSelection(undefined);
     setImageOverrides(new Map());
   }
@@ -385,7 +539,31 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     if (!routeIds.length) return;
     onRemove(routeIds);
     setNotice(`已从路线移除 ${routeIds.length} 个摊位`);
-    if (selection) setSelection(new Set([...selected].filter(id => !routeIds.includes(id))));
+    const current = selectionRef.current;
+    if (current) {
+      // Removed rows can no longer resolve their pending presses.
+      for (const id of routeIds) {
+        clearBodyTapPending(id, false);
+        clearBodyTapPending(`check:${id}`, false);
+      }
+      const liveIds = idsRef.current;
+      const liveSelected = new Set([...current].filter(stopId => liveIds.has(stopId)));
+      let next = pruneRouteSelection(current, liveSelected, routeIds);
+      deferredExit.current = false;
+      if (next === undefined && pendingBodyTaps.current.size) {
+        // A surviving row's press is still resolving; keep multi-select
+        // (empty) so its gesture isn't disabled, and exit once it settles.
+        next = new Set<string>();
+        deferredExit.current = true;
+      } else if (next === undefined) {
+        // Bulk delete that drains the selection auto-exits too. Same
+        // list-shift story as toggleSelection — arm so the trailing tap
+        // can't land.
+        armSelectionExit();
+      }
+      selectionRef.current = next;
+      setSelection(next);
+    }
   }
 
   function moveBy(idsToMove: ReadonlySet<string>, direction: 'up' | 'down') {
@@ -431,19 +609,37 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
       <div className="field-route-editor__actions">
         <span role="status">{selection ? `已选 ${selected.size} 个摊位` : `${stops.length} 个摊位`}</span>
         {selection ? <>
-          <button type="button" className="text-button" aria-label="上移所选" disabled={!activeBlock.length || activeBlock[0] === stops[0]}
+          <button key="move-up" type="button" className="text-button" aria-label="上移所选" disabled={!activeBlock.length || activeBlock[0] === stops[0]}
             onClick={() => moveBy(selected, 'up')}><ArrowUp size={15} aria-hidden="true" /></button>
-          <button type="button" className="text-button" aria-label="下移所选" disabled={!activeBlock.length || activeBlock.at(-1) === stops.at(-1)}
+          <button key="move-down" type="button" className="text-button" aria-label="下移所选" disabled={!activeBlock.length || activeBlock.at(-1) === stops.at(-1)}
             onClick={() => moveBy(selected, 'down')}><ArrowDown size={15} aria-hidden="true" /></button>
-          <button type="button" className="text-button" disabled={!selected.size} onClick={() => remove([...selected])}>删除所选</button>
-          <button type="button" className="text-button" onClick={() => setSelection(undefined)}>结束多选</button>
+          <button key="delete-selected" type="button" className="text-button" disabled={!selected.size}
+            onKeyDown={suppressHeldActivation}
+            onClick={event => {
+              const focused = document.activeElement === event.currentTarget;
+              const wasSelected = selected.size;
+              const stopsAfter = stops.length - wasSelected;
+              remove([...selected]);
+              // Deleting the whole selection auto-exits multi-select. If the
+              // key/click was launched from this button and any stops remain,
+              // hand focus to the non-destructive 多选 button so a held Enter
+              // can't carry over and trigger the newly-mounted 清空.
+              if (focused && stopsAfter > 0) {
+                requestAnimationFrame(() => startSelect.current?.focus({ preventScroll: true }));
+              }
+            }}>删除所选</button>
+          <button key="end-select" type="button" className="text-button" onClick={() => { selectionRef.current = undefined; setSelection(undefined); }}>结束多选</button>
         </> : <>
-          <button type="button" className="text-button" disabled={!stops.length} onClick={() => {
+          <button key="toggle-image" type="button" className="text-button" disabled={!stops.length} onClick={() => {
             setImageKind(oppositeImage(imageKind)); setImageOverrides(new Map());
           }}><Images size={15} aria-hidden="true" />全看{imageLabels[oppositeImage(imageKind)]}</button>
-          <button type="button" className="text-button" disabled={!stops.length} onClick={() => setSelection(new Set())}>
+          <button key="start-select" ref={startSelect} type="button" className="text-button" disabled={!stops.length}
+            onKeyDown={suppressHeldActivation}
+            onClick={() => { const empty = new Set<string>(); deferredExit.current = false; selectionRef.current = empty; setSelection(empty); }}>
             <ListChecks size={15} aria-hidden="true" />多选</button>
-          <button type="button" className="text-button" disabled={!stops.length} onClick={() => remove([...ids])}>
+          <button key="clear-all" type="button" className="text-button" disabled={!stops.length}
+            onKeyDown={suppressHeldActivation}
+            onClick={() => remove([...ids])}>
             <Trash2 size={14} aria-hidden="true" />清空</button>
         </>}
       </div>
@@ -467,16 +663,61 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
             moveBy(selected.has(stop.boothId) ? selected : new Set([stop.boothId]), event.key === 'ArrowUp' ? 'up' : 'down');
           }}>
           <div className="live-field-task__face">
-            <button type="button" className="live-field-task__check" data-route-remove={!selection || undefined}
+            <button type="button" key={selection ? 'select' : 'remove'} className="live-field-task__check" data-route-remove={!selection || undefined}
               aria-label={selection ? `选择 ${stop.boothCode}` : `从路线移除 ${stop.boothCode}`}
               aria-pressed={selection ? selected.has(stop.boothId) : undefined}
-              onClick={() => selection ? toggleSelection(stop.boothId) : remove([stop.boothId])}>
+              onKeyDown={suppressHeldActivation}
+              onPointerDown={event => {
+                checkPressedInSelecting.current = Boolean(selection);
+                // A checkbox press in progress also holds off another row's
+                // auto-exit, so its key-swapped button can't vanish mid-press.
+                if (selection && event.button === 0 && event.isPrimary) markBodyTapPending(`check:${stop.boothId}`, false);
+              }}
+              onPointerUp={() => {
+                // Short fallback: settles cleanly if the click never arrives
+                // (e.g. released outside the button).
+                if (pendingBodyTaps.current.has(`check:${stop.boothId}`)) markBodyTapPending(`check:${stop.boothId}`, true);
+              }}
+              onPointerCancel={() => {
+                checkPressedInSelecting.current = false;
+                clearBodyTapPending(`check:${stop.boothId}`, true);
+              }}
+              onClick={event => {
+                // The key swap above unmounts this button when the mode
+                // flips, so the browser normally won't deliver click() to the
+                // new instance. Belt-and-braces: a synthetic / boundary pointer
+                // click whose press began in multi-select must never fire
+                // remove. Keyboard clicks (detail === 0) have no press to track.
+                if (event.detail > 0) {
+                  const startedInSelecting = checkPressedInSelecting.current;
+                  checkPressedInSelecting.current = false;
+                  if (startedInSelecting && !selection) return;
+                }
+                if (selection) {
+                  // The toggle is now resolving; release this check's own
+                  // pending entry (without resolving a deferred exit — the
+                  // toggle below decides that based on the updated map).
+                  clearBodyTapPending(`check:${stop.boothId}`, false);
+                  toggleSelection(stop.boothId);
+                  // Keyboard deselect of the last stop auto-exits and the key
+                  // swap unmounts this button; hand focus to the
+                  // non-destructive 多选 instead of dropping it to <body>.
+                  if (event.detail === 0 && selectionRef.current === undefined && stops.length > 0) {
+                    requestAnimationFrame(() => startSelect.current?.focus({ preventScroll: true }));
+                  }
+                  return;
+                }
+                if (event.detail > 1) return;
+                remove([stop.boothId]);
+              }}>
               <span className="live-field-task__check-mark">{selection ? <Check size={16} aria-hidden="true" /> : <X size={15} aria-hidden="true" />}</span>
             </button>
             <div className="live-field-task__row">
               <RouteStopBody stop={stop} selecting={Boolean(selection)} selected={selected.has(stop.boothId)}
-                onSelect={() => toggleSelection(stop.boothId)} onOpen={target => onOpenBooth(stop, target)}
-                onDrag={target => beginBodyDrag.current?.(target)}>
+                onSelect={origin => toggleSelection(stop.boothId, origin)} onOpen={target => onOpenBooth(stop, target)}
+                onDrag={target => beginBodyDrag.current?.(target)}
+                onTapPending={released => markBodyTapPending(stop.boothId, released)}
+                onTapSettled={resolveExit => clearBodyTapPending(stop.boothId, resolveExit)}>
                 <strong className="live-field-task__title"><span className="field-route-editor__order">{index + 1}</span>
                   <span className="live-field-task__heading">{stop.boothCode}</span>
                   {group?.task.boothName && <span className="live-field-task__circle">{group.task.boothName}</span>}</strong>
