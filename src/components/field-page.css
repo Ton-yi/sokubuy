@@ -91,7 +91,7 @@ html[data-ui-scene='expressive'] body { background-color:var(--ui-canvas);color:
 .field-map-legend .unknown { background:#a5b1c2; }
 
 .field-rehearsal { --rehearsal-nav-height: calc(70px + env(safe-area-inset-bottom, 0px)); }
-.field-rehearsal > .field-backdrop { bottom: var(--rehearsal-nav-height); }
+.field-rehearsal[data-sheet-navigation] > .field-backdrop { bottom: var(--rehearsal-nav-height); }
 .field-rehearsal .field-sheet { max-height: 100%; padding-bottom: 17px; }
 .field-rehearsal > .field-bottom-nav { z-index: 52; }
 .field-sheet[data-sheet-motion='dragging'] .field-sheet-handle { width:40px;background:var(--ui-border-strong); }

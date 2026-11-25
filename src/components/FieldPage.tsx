@@ -61,9 +61,9 @@ type MapSheet = {
   identity: string;
   level: MapSheetLevel;
   onLevel: (level: MapSheetLevel) => void;
-  control: RefObject<((level: MapSheetLevel, onSettled?: () => void) => void) | null>;
+  control?: RefObject<((level: MapSheetLevel, onSettled?: () => void) => void) | null>;
   productRows: number;
-  onSubpanelChange: (open: boolean) => void;
+  onSubpanelChange?: (open: boolean) => void;
 };
 
 export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation, back, stacked = false }: {
@@ -99,11 +99,15 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
       mapSheet.onLevel(level);
     } },
   });
+  function activeMapLevel(fallback: MapSheetLevel) {
+    return (panel.current?.dataset.mapTargetLevel as MapSheetLevel | undefined) ?? fallback;
+  }
   const deferralSpace = useRef<(expand: boolean) => void>(() => {});
   deferralSpace.current = expand => {
     if (!mapSheet) return;
-    if (expand && mapSheet.level !== 'high') {
-      returnAfterDeferral.current = mapSheet.level;
+    const level = activeMapLevel(mapSheet.level);
+    if (expand && level !== 'high') {
+      returnAfterDeferral.current = level;
       snap('high');
     } else if (!expand && returnAfterDeferral.current) {
       const level = returnAfterDeferral.current;
@@ -216,7 +220,7 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
       tabbing.current = false;
       const target = restoration.current ?? previous;
       const active = document.activeElement;
-      const usingMap = mapPreview && active?.closest('.live-field-workspace') && !active.closest('[inert]');
+      const usingMap = mapPreview && active?.closest('.live-field-workspace, .field-rehearsal .field-frame') && !active.closest('[inert]');
       if (!usingMap && !navigation?.current?.contains(active) && (target instanceof HTMLElement || target instanceof SVGElement) &&
         target.isConnected && target.getClientRects().length && !target.closest('[inert]')) {
         target.focus({ preventScroll: true });
@@ -246,19 +250,20 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
           event.stopPropagation();
         }
       }}>
-      <section className="field-sheet" ref={panel} role="dialog" aria-modal={mapSheet ? mapSheet.level === 'high' || undefined : navigation ? undefined : true} aria-labelledby={titleId}
+      <section className="field-sheet" ref={panel} role="dialog" aria-modal={!navigation && (!mapSheet || mapSheet.level === 'high') || undefined} aria-labelledby={titleId}
         data-drag-body={dragBody || undefined} data-map-level={mapSheet?.level}
         data-settings-sheet={settingsList ? '' : undefined}
         data-booth-detail={detailHeader ? true : undefined} onClick={event => event.stopPropagation()}
         onFocusCapture={event => revealPreviewFocus(event.target)}>
         <div className="field-sheet-grip">
           {mapSheet ? <button type="button" className="field-detail-expand" aria-label={mapSheet.level === 'high' ? '收至中档' : '向上展开一档'}
-            onClick={() => snap(mapSheet.level === 'middle' ? 'high' : 'middle')}
+            onClick={() => snap(activeMapLevel(mapSheet.level) === 'middle' ? 'high' : 'middle')}
             onKeyDown={event => {
               if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
               event.preventDefault();
-              if (event.key === 'ArrowUp') snap(mapSheet.level === 'low' ? 'middle' : 'high');
-              else snap(mapSheet.level === 'high' ? 'middle' : mapSheet.level === 'middle' ? 'low' : 'closed');
+              const activeLevel = activeMapLevel(mapSheet.level);
+              if (event.key === 'ArrowUp') snap(activeLevel === 'low' ? 'middle' : 'high');
+              else snap(activeLevel === 'high' ? 'middle' : activeLevel === 'middle' ? 'low' : 'closed');
             }}><span className="field-sheet-handle" /></button> : <div className="field-sheet-handle" />}
           {detailHeader ? <FieldDetailHeader {...detailHeader} anchorMenu={mapSheet?.level === 'low' || mapSheet?.level === 'middle'}
             title={title} titleId={titleId} onClose={requestClose} closeLabel={closeLabel ?? ('关闭' + label)} />
@@ -294,6 +299,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   const [zoom, setZoom] = useState(1);
   const maxZoom = activity ? 8 : 2.5;
   const [boothCode, setBoothCode] = useState<string | null>(null);
+  const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');
   const [requestId, setRequestId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, DraftEntry>>(() => retainedDrafts.get(scope) ?? {});
   const currentDrafts = useRef(drafts);
@@ -367,6 +373,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
   }, [sharedRequests, boothsByCode, sharedByBooth]);
   const booths = useMemo(() => state ? buildFieldBooths(state, filter, query) : [], [state, filter, query]);
   const selectedBooth = boothCode ? boothsByCode.get(boothCode) : undefined;
+  const emptyMapPreview = tab === 'map' && boothCode !== null && !selectedBooth?.requests.length &&
+    (!sharedRequests || (sharedRequests.status === 'ready' && !selectedSharedRows.length));
+  useEffect(() => { if (!emptyMapPreview) setMapSheetLevel('middle'); }, [emptyMapPreview]);
   const request = selectedBooth?.requests.find(row => row.id === requestId) ?? selectedBooth?.requests[0];
   const requestMeta = request && fixture?.hall.requestsById.get(request.id);
   const boothMeta = boothCode ? fixture?.hall.boothsByCode.get(boothCode) : undefined;
@@ -495,8 +504,8 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     });
   }
 
-  return <div className="field-page field-rehearsal" data-ui-root="" data-ui-scene="expressive">
-    <div className="field-frame" inert={boothCode !== null}>
+  return <div className="field-page field-rehearsal" data-ui-root="" data-ui-scene="expressive" data-sheet-navigation={boothCode !== null || undefined}>
+    <div className="field-frame" inert={boothCode !== null && (!emptyMapPreview || mapSheetLevel === 'high')}>
       <header className="field-topbar"><button className="field-icon-button" aria-label={fixture ? '返回需求导入' : activity ? '返回活动工作区' : '返回工作台'} onClick={back}><ArrowLeft size={21} /></button><div><h1>现场操作 <span>{fixture ? 'v2 测试清单' : sharedRequests ? '共享地图' : '本机演练'}</span></h1><p>{activity ? `${activity.eventName} · ${activity.map.name}` : state?.map.name ?? '正在打开演练…'}</p></div><span className="field-device"><CloudOff size={15} />演练仅本机</span><AppearanceSwitcher variant="popover" compact scene="expressive" /></header>
       <main className="field-main" {...viewSwipe}>
         {activity && maps && maps.length > 1 && <div className="field-map-picker">
@@ -555,7 +564,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
       <div className="field-saved-notice" role="status" aria-live="polite" aria-atomic="true">{savedMessage && <p><CheckCircle2 size={18} />{savedMessage}</p>}</div>
     </div>
     <nav ref={navigation} className="field-bottom-nav" aria-label="现场导航" {...viewSwipe}>{([['map', MapIcon, '地图'], ['tasks', ClipboardList, '待办'], ['differences', ListChecks, '对照']] as const).map(([value, Icon, label]) => <button type="button" key={value} data-tab={value} aria-current={tab === value ? 'page' : undefined} onClick={() => chooseTab(value)}><Icon size={22} /><span>{label}</span></button>)}</nav>
-    {boothCode !== null && <FieldSheet navigation={navigation} title={boothCode} close={closeSheet} restoreTo={sheetOpener.current} dragBody dismissDisabled={busy}>
+    {boothCode !== null && <FieldSheet navigation={navigation} title={boothCode} close={closeSheet}
+      mapSheet={emptyMapPreview ? { identity: boothCode, level: mapSheetLevel, onLevel: setMapSheetLevel, productRows: 0 } : undefined}
+      restoreTo={sheetOpener.current} dragBody dismissDisabled={busy}>
       {sharedRequests && <section className="field-shared-booth" aria-label="此摊位的共享购买需求">
         <h3>共享购买需求{sharedRequests.status === 'ready' ? ` · ${selectedSharedRows.length} 项` : ''}<small>只读</small></h3>
         {sharedRequests.status === 'ready' ? selectedSharedRows.length ? <SharedDemandTasks rows={selectedSharedRows} /> : <p>这个摊位暂无共享购买需求。</p>

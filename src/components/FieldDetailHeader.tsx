@@ -21,6 +21,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
     const popup = items.current;
     const button = trigger.current;
     if (!open || !anchorMenu || !popup || !button) return;
+    const sheet = button.closest<HTMLElement>('.field-sheet');
     popup.showPopover?.();
     function position() {
       if (!popup || !button) return;
@@ -36,17 +37,25 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
       popup.style.top = (upward ? Math.max(top, anchor.top - 4 - popup.offsetHeight) : anchor.bottom + 4) + 'px';
     }
     position();
-    // Keep the menu attached while a snap settles or the viewport changes.
+    // A drawer in motion translates a fixed-height box. ResizeObserver
+    // alone won't report the button's changing position during those frames.
+    const motion = new MutationObserver(position);
     const observer = new ResizeObserver(position);
-    const sheet = button.closest('.field-sheet');
-    if (sheet) observer.observe(sheet);
+    if (sheet) {
+      observer.observe(sheet);
+      motion.observe(sheet, { attributes: true, attributeFilter: ['style', 'data-map-level'] });
+    }
+    observer.observe(popup);
     window.addEventListener('resize', position);
     window.visualViewport?.addEventListener('resize', position);
     return () => {
+      motion.disconnect();
       observer.disconnect();
       window.removeEventListener('resize', position);
       window.visualViewport?.removeEventListener('resize', position);
       if (popup.isConnected && popup.hasAttribute('popover')) popup.hidePopover?.();
+      // The same element becomes an in-flow, trigger-relative menu at high.
+      for (const property of ['left', 'top', 'max-height']) popup.style.removeProperty(property);
     };
   }, [open, anchorMenu]);
   useEffect(() => {

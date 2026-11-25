@@ -4,30 +4,34 @@ import { mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, ma
 export type MapSheetOptions = { level: MapSheetLevel; onLevel: (level: MapSheetLevel) => void };
 type Point = { y: number; at: number };
 
-// CSS `cubic-bezier(0.22, 1, 0.36, 1)` — the enter-full-reveal keyframe's
-// timing function. Given a linear time ratio t ∈ [0, 1] we solve x(u) = t
-// with 4 Newton-Raphson iterations and return y(u), i.e. the actual opacity
-// the keyframe is painting right now. Letting the finger reverse-pull mid-
-// reveal use this exact value avoids a snap when we hand the fade back to
-// --map-sheet-expand.
-function easeRevealProgress(t: number): number {
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  const x1 = 0.22, y1 = 1, x2 = 0.36, y2 = 1;
-  const xOf = (u: number) => 3 * (1 - u) ** 2 * u * x1 + 3 * (1 - u) * u * u * x2 + u ** 3;
-  const dxOf = (u: number) => 3 * (1 - u) ** 2 * x1 + 6 * (1 - u) * u * (x2 - x1) + 3 * u * u * (1 - x2);
-  let u = t;
-  for (let i = 0; i < 4; i++) {
-    const dx = dxOf(u);
-    if (dx === 0) break;
-    u -= (xOf(u) - t) / dx;
-  }
-  return 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u * u * y2 + u ** 3;
-}
+// Header geometry and operation-area visibility painted for one frame.
+// headerT: 0 = compact low header, 1 = full middle/high header (CSS
+// --map-header-t). body: opacity of the whole .field-sheet-content
+// (CSS --map-body-opacity).
+type SheetVisuals = { headerT: number; body: number };
+
+// A cross-low settle spends the first 2/3 of its duration fading the mounted
+// operation area out, swaps data-map-level while it is invisible, then fades
+// the new layout in over the remaining 1/3.
+const FADE_SPLIT = 2 / 3;
+// Content that has already faded below this opacity is treated as gone, so a
+// settle never waits through a fade-out nobody can see.
+const FADED_OUT = 0.04;
+// Offset the operation area drifts by while it is transparent.
+const BODY_SHIFT_PX = 4;
+// Finger travel over which a caught mid-flight header/body value blends back
+// into the height-driven value.
+const BIAS_TRAVEL_PX = 48;
+
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+const restHeaderT = (level: MapSheetLevel | string | undefined) => level === 'low' ? 0 : 1;
 
 export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOptions, close: () => boolean | void) {
   const backdrop = sheet.parentElement!;
   const page = sheet.closest<HTMLElement>('.live-field-page');
+  const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+  const content = sheet.querySelector?.<HTMLElement>('.field-sheet-content');
+  const expandButton = sheet.querySelector?.<HTMLElement>('.field-detail-expand');
   function measureStop(level: MapSheetLevel) {
     const probe = document.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
@@ -45,68 +49,52 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   let destination: { target: MapSheetDestination; changingLevel: boolean; opening: boolean } | undefined;
   let onSettled: (() => void) | undefined;
   let level = options().level;
+  // Last layout requested from React. The DOM can lag by more than one request.
   let displayedLevel = level;
+  // React can commit an ordered subsequence of these requests, including none
+  // for a batched round trip. Only the mounted level gates visibility/unlock.
+  const pendingCommits: MapSheetLevel[] = [];
+  let hideUntilCommit = false;
+  let fadeInStartU: number | undefined;
   let visibleHeight: number | undefined;
+  // Non-cross-low settles (middle ↔ high, same-stop return, close) commit the
+  // React level only once the motion lands.
   let deferredPresent: MapSheetLevel | 'closed' | undefined;
-  let pendingUnlockLevel: MapSheetLevel | undefined;
-  let pendingUnlockAfter: (() => void) | undefined;
+  let pendingUnlock: { level: MapSheetLevel; fadeIn: boolean; after?: () => void } | undefined;
   let lockedHigh: number | null = null;
-  let expandMode: 'follow' | number = 'follow';
-  let lastExpand: number | undefined;
-  let suppressMorph = false;
-  let morphTimer: ReturnType<typeof setTimeout> | undefined;
-  let revealStartedAt: number | undefined;
-  let drag: { from: number; stops: MapSheetStops; last: Point; velocity: number; start: Point; launch: number; launchAt: number; expandBias: number; biasOriginY: number; biasMaxTravel: number } | undefined;
-  let settleExpandBias = 0;
-  // settleProgress at which settleExpandBias was most recently seeded, so the
-  // decay runs over the REMAINING settle rather than the whole 0→1 window.
-  // Zero for a settle() seed (seeded at frame 0); equal to the current
-  // settleProgress when the reveal interrupt reseeds mid-flight.
-  let settleBiasOrigin = 0;
+  // Last painted visuals; undefined at rest.
+  let lastHeaderT: number | undefined;
+  let lastBodyOpacity: number | undefined;
+  let drag: { from: number; stops: MapSheetStops; last: Point; velocity: number; start: Point; launch: number; launchAt: number;
+    headerBias: number; bodyBias: number; biasOriginY: number; biasMaxTravel: number } | undefined;
 
   function cameraControls(): HTMLElement | null {
     return page && typeof page.querySelector === 'function'
       ? page.querySelector<HTMLElement>('.field-map-camera-controls') : null;
   }
 
-  function clearMorph() {
-    if (morphTimer !== undefined) { clearTimeout(morphTimer); morphTimer = undefined; }
-    revealStartedAt = undefined;
-    delete sheet.dataset.mapMorph;
+  function reducedMotion() {
+    return motionPreference.matches;
   }
 
-  // Cross-low ↔ non-low commits get a brief CSS hook so the final snap can
-  // land with a short fade-in rather than popping. Drags suppress it because
-  // the continuous --map-sheet-expand already handles their visual blend.
-  // For low → non-low, alreadyExpanded picks between two variants: when the
-  // release already sat at or past middle (--map-sheet-expand == 1), the
-  // non-low-only sections were hidden purely by the layout flip, so
-  // enter-full-reveal plays their one-time fade. Otherwise enter-full only
-  // animates the core region and lets the continuous expand blend reveal the
-  // extras over the settle — avoiding a second fade when height crosses
-  // middle mid-flight.
-  function markMorph(previous: MapSheetLevel, next: MapSheetLevel, alreadyExpanded = false) {
-    if (suppressMorph) return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if ((previous === 'low') === (next === 'low')) return;
-    const morph = next === 'low' ? 'enter-low' : alreadyExpanded ? 'enter-full-reveal' : 'enter-full';
-    sheet.dataset.mapMorph = morph;
-    if (morphTimer !== undefined) clearTimeout(morphTimer);
-    // Record the reveal's wall-clock start so paint() can hand the current
-    // opacity back to the finger if the user reverses below middle while the
-    // one-time reveal is still fading in.
-    revealStartedAt = morph === 'enter-full-reveal' ? performance.now() : undefined;
-    // Must outlive the longer of the two keyframes (enter-full = 155ms) so the
-    // attribute survives until the animation finishes.
-    morphTimer = setTimeout(clearMorph, 200);
-  }
-
-  function present(next: MapSheetLevel, alreadyExpanded = false) {
+  function present(next: MapSheetLevel) {
     if (displayedLevel === next) return;
-    const previous = displayedLevel;
+    const previous = sheet.dataset.mapLevel;
+    pendingCommits.push(next);
     displayedLevel = next;
     options().onLevel(next);
-    markMorph(previous, next, alreadyExpanded);
+    // Also support synchronous hosts that install the new layout in onLevel.
+    if (previous === undefined || (previous !== next && committed())) pendingCommits.length = 0;
+  }
+
+  // React may commit data-map-level a frame after onLevel; until then the old
+  // layout is still on screen and the new one must stay hidden.
+  function committed() {
+    return sheet.dataset.mapLevel === undefined || sheet.dataset.mapLevel === displayedLevel;
+  }
+
+  function syncExpandLabel(current: MapSheetLevel) {
+    expandButton?.setAttribute('aria-label', current === 'high' ? '收至中档' : '向上展开一档');
   }
 
   function lockHeight(high: number) {
@@ -126,16 +114,24 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       lockedHigh = high;
     }
   }
+  function clearVisuals() {
+    sheet.style.removeProperty('--map-header-t');
+    sheet.style.removeProperty('--map-body-opacity');
+    sheet.style.removeProperty('--map-body-shift');
+    delete sheet.dataset.mapCrossLow;
+    delete sheet.dataset.mapBodyHidden;
+    if (content) content.inert = false;
+  }
   function unlockHeight() {
     lockedHigh = null;
     sheet.style.removeProperty('--map-sheet-motion-height');
-    sheet.style.removeProperty('--map-sheet-expand');
+    clearVisuals();
     sheet.style.removeProperty('--field-sheet-offset');
     sheet.style.removeProperty('transform');
     sheet.style.removeProperty('opacity');
     sheet.style.removeProperty('will-change');
     sheet.style.removeProperty('pointer-events');
-    delete sheet.dataset.mapExpand;
+    delete sheet.dataset.mapTargetLevel;
     const controls = cameraControls();
     if (controls) {
       delete controls.dataset.sheetMoving;
@@ -144,94 +140,78 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     }
   }
 
-  function paint(height: number, anchors: MapSheetStops, settleProgress = 1) {
+  function writeVisuals({ headerT, body }: SheetVisuals) {
+    lastHeaderT = headerT;
+    lastBodyOpacity = body;
+    // Values identical to what the committed data-map-level already gives via
+    // CSS need no inline override and, crucially, no compositor layer: a
+    // middle ↔ high drag or settle never marks data-map-cross-low.
+    if (reducedMotion() || (body >= 1 && headerT === restHeaderT(sheet.dataset.mapLevel ?? displayedLevel))) {
+      if (sheet.dataset.mapCrossLow) clearVisuals();
+      return;
+    }
+    sheet.dataset.mapCrossLow = 'active';
+    sheet.style.setProperty('--map-header-t', headerT.toFixed(4));
+    sheet.style.setProperty('--map-body-opacity', body.toFixed(4));
+    // The transparent layout drifts a few px in the direction of travel: a
+    // non-low layout sinks while it leaves or settles, a low layout rises.
+    const shift = (displayedLevel === 'low' ? -BODY_SHIFT_PX : BODY_SHIFT_PX) * (1 - body);
+    sheet.style.setProperty('--map-body-shift', `${shift.toFixed(2)}px`);
+    // A nearly transparent operation area must also stop capturing pointer
+    // events: opacity:0 alone still lets a tap hit an invisible purchase
+    // button underneath. The sheet itself retains pointer-events so a drag
+    // can still grab and reverse the drawer at any moment. The content
+    // subtree is also marked inert so Tab focus and keydown-forwarded Enter
+    // (which pointer-events:none alone does not stop) can't activate buried
+    // invisible controls either.
+    const hidden = body < 0.15;
+    if (hidden) sheet.dataset.mapBodyHidden = 'true';
+    else delete sheet.dataset.mapBodyHidden;
+    if (content && content.inert !== hidden) content.inert = hidden;
+  }
+
+  function paint(height: number, anchors: MapSheetStops, visuals: SheetVisuals) {
     visibleHeight = height;
     lockHeight(anchors.high);
-    // Compositor-only motion: translate the visible top edge relative to the
-    // layout-locked box, so no layout or style recalc happens per frame.
+    // The sheet itself slides without relayout. Only the shared header changes
+    // layout during a cross-low transition.
     const translateY = anchors.high - height;
     sheet.style.transform = `translate3d(0, ${translateY}px, 0)`;
     const opacity = mapSheetDismissOpacity(height, anchors.low);
     if (opacity < 1) sheet.style.opacity = String(opacity);
     else sheet.style.removeProperty('opacity');
-    // Continuous low ↔ middle/high expand progress drives inner content fade /
-    // collapse via CSS. A fixed mode pins it for opening and closing so content
-    // doesn't flicker while the sheet's whole height crosses the low anchor.
-    let expand: number;
-    if (expandMode === 'follow') {
-      const raw = mapSheetExpandProgress(height, anchors);
-      // Reverse-pulling back below middle while enter-full-reveal is still
-      // running would let the reveal's own opacity keyframe fight the live
-      // --map-sheet-expand blend on the way down. Hand the opacity back to
-      // the finger: clear the one-time reveal hook, and (if mid-drag) seed a
-      // decaying bias that starts at the reveal's current progress so expand
-      // does not jump above what the reveal already painted.
-      if (raw < 0.999 && sheet.dataset.mapMorph === 'enter-full-reveal' && revealStartedAt !== undefined) {
-        // Linear time along the 155ms keyframe, bent through cubic-bezier so
-        // revealed equals the exact opacity the compositor is painting now.
-        const linear = Math.min(1, Math.max(0, (performance.now() - revealStartedAt) / 155));
-        const revealed = easeRevealProgress(linear);
-        if (drag && revealed < raw) {
-          drag.expandBias = revealed - raw;
-          // Reseed the 48px decay band at this interruption's Y so travel in
-          // either direction (continuing down OR reversing up) is counted
-          // from here and the hand-off blends over the next 48px of motion.
-          drag.biasOriginY = drag.last.y;
-          drag.biasMaxTravel = 0;
-        } else if (!drag && revealed < raw) {
-          // A programmatic reverse (e.g. ArrowDown fires settle('low') during
-          // the 155ms reveal fade-in) has no finger. Seed settleExpandBias so
-          // the same frame's expand calculation below hands opacity back to
-          // revealed instead of snapping to raw ≈ 1 and then fading out.
-          settleExpandBias = Math.min(settleExpandBias, revealed - raw);
-          // Anchor the decay to the current settleProgress so the handoff
-          // frame itself gets decay === 1 (paints exactly `revealed`) and the
-          // remaining span of the settle melts the bias to zero.
-          settleBiasOrigin = settleProgress;
-        }
-        clearMorph();
-      }
-      // Catching a closing/opening sheet mid-flight leaves lastExpand away from
-      // the natural height-driven value. A short decay band keeps the first frame
-      // at lastExpand and blends back to raw without ever snapping. For drag the
-      // decay is driven by biasMaxTravel measured from biasOriginY, so each
-      // seeding point (begin() or a reveal interception) gets its own 48px
-      // window that counts motion in either direction. For a settle the decay
-      // follows the animation progress so the bias melts over the same curve
-      // as the height.
-      if (drag && drag.expandBias !== 0) {
-        const decay = Math.max(0, 1 - drag.biasMaxTravel / 48);
-        expand = Math.min(1, Math.max(0, raw + drag.expandBias * decay));
-      } else if (settleExpandBias !== 0) {
-        const span = Math.max(0.001, 1 - settleBiasOrigin);
-        const decay = Math.max(0, 1 - Math.max(0, settleProgress - settleBiasOrigin) / span);
-        expand = Math.min(1, Math.max(0, raw + settleExpandBias * decay));
-      } else {
-        expand = raw;
-      }
-    } else {
-      expand = expandMode;
-    }
-    sheet.style.setProperty('--map-sheet-expand', expand.toFixed(4));
-    lastExpand = expand;
-    // Only mark the sheet as "blending" when expand is actually mid-transition.
-    // At rest (low or middle/high) the detail content must not sit on a GPU
-    // compositor layer, so heavy scroll stays cheap on dense product tables.
-    if (expand < 0.999) sheet.dataset.mapExpand = 'blending';
-    else delete sheet.dataset.mapExpand;
+    writeVisuals(visuals);
     // Move the camera controls with the sheet's visible top; CSS pins them to
     // bottom:10px while data-sheet-moving is set.
     const controls = cameraControls();
     if (controls) controls.style.transform = `translate3d(0, ${-Math.max(0, height)}px, 0)`;
   }
 
+  // Finger-driven visuals. Header geometry follows the low..middle band. The
+  // mounted layout fades with the finger: a mounted low layout is gone by the
+  // time the sheet reaches middle, a mounted middle/high layout fades out
+  // toward low and stays fully opaque anywhere between middle and high. If
+  // displayedLevel has swapped across the low boundary but React hasn't
+  // committed yet, the still-mounted layout stays hidden so dragging after a
+  // 2/3 mid-swap grab never flashes the stale layout.
+  function dragVisuals(height: number, anchors: MapSheetStops): SheetVisuals {
+    const progress = mapSheetExpandProgress(height, anchors);
+    const mounted = (sheet.dataset.mapLevel as MapSheetLevel | undefined) ?? displayedLevel;
+    const rawBody = displayedLevel === 'low' ? 1 - progress : progress;
+    const hidden = !committed() && (hideUntilCommit || (mounted === 'low') !== (displayedLevel === 'low'));
+    const decay = drag ? Math.max(0, 1 - drag.biasMaxTravel / BIAS_TRAVEL_PX) : 0;
+    return { headerT: clamp01(progress + (drag?.headerBias ?? 0) * decay),
+      body: hidden ? 0 : clamp01(rawBody + (drag?.bodyBias ?? 0) * decay) };
+  }
+
   function reset() {
     visibleHeight = undefined;
-    lastExpand = undefined;
-    settleExpandBias = 0;
-    settleBiasOrigin = 0;
+    lastHeaderT = undefined;
+    lastBodyOpacity = undefined;
+    hideUntilCommit = false;
     unlockHeight();
     sheet.dataset.sheetMotion = 'rest';
+    syncExpandLabel(level);
   }
 
   function settle(next: MapSheetDestination, speed = 0, opening = false, after?: () => void, immediate = false, retargetOpening = false) {
@@ -239,67 +219,58 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     const changingLevel = !isOpening && next !== 'closed' && (next !== level || (destination?.target === next && destination.changingLevel));
     const anchors = stops();
     // An initial opening animates from 0; a retargeted opening (resize mid-open)
-    // must continue from the current visible height so expand doesn't flash back.
+    // must continue from the current visible height.
     const start = opening ? 0 : visibleHeight ?? sheet.getBoundingClientRect().height;
     const target = next === 'closed' ? 0 : anchors[next];
+    const moving = Math.abs(start - target) >= 1;
     cancelAnimationFrame(frame);
+    pendingUnlock = undefined;
+    fadeInStartU = undefined;
+    if (committed()) hideUntilCommit = false;
     drag = undefined;
     onSettled = after;
-    // Opening pins expand at the target level so content doesn't flicker
-    // through the low band on its way up. Closing freezes it at the exact value
-    // last painted, so interrupting a middle→low settle mid-fade does not pop
-    // --map-sheet-expand back to 1. All other transitions let --map-sheet-expand
-    // follow the height so the low ↔ middle/high cross-fade blends with motion.
-    expandMode = isOpening
-      ? (next === 'low' ? 0 : 1)
-      : next === 'closed'
-      ? (lastExpand ?? (displayedLevel === 'low' ? 0 : 1))
-      : 'follow';
-
-    // In 'follow' mode the paint reads --map-sheet-expand off the current
-    // height, but an interrupted motion (close mid-flight, drag release mid-
-    // drag) leaves lastExpand away from that natural value. Seed a settle bias
-    // so the first frame starts exactly at lastExpand and melts toward raw as
-    // settleProgress runs 0 → 1 across the animation.
-    if (expandMode === 'follow' && lastExpand !== undefined) {
-      const rawStart = mapSheetExpandProgress(start, anchors);
-      const diff = lastExpand - rawStart;
-      settleExpandBias = Math.abs(diff) < 0.001 ? 0 : diff;
-    } else {
-      settleExpandBias = 0;
-    }
-    // Fresh settle: seeded at frame 0, so the bias (if any) decays over the
-    // whole span. Mid-flight reveal interrupts re-anchor this on their own.
-    settleBiasOrigin = 0;
-
-    // Decide whether to present the new level immediately. Only transitions
-    // that need compact-level hidden sections visible (low → middle, low → high)
-    // commit the React state now. Everything else defers until finish().
-    const wantsPresent = next !== 'closed';
-    const needsEarlyPresent = wantsPresent && displayedLevel === 'low' && next !== 'low';
-    if (wantsPresent) {
-      if (needsEarlyPresent) {
-        // alreadyExpanded picks between enter-full (continuous expand blend
-        // reveals the extras — no second fade when height crosses middle) and
-        // enter-full-reveal (release already sat at/past middle, so the extras
-        // get a one-time fade over the layout flip).
-        const alreadyExpanded = mapSheetExpandProgress(start, anchors) >= 0.999;
-        present(next, alreadyExpanded);
-        deferredPresent = undefined;
-      }
-      else deferredPresent = next;
-      level = next;
+    // Crossing the low boundary swaps between a compact and a full layout whose
+    // sections sit at different positions, so the whole operation area fades
+    // out, swaps while invisible and fades back in. Opening and closing keep
+    // their crisp slide. Tracking the DOM-committed side and the last-asked
+    // side separately lets a reversal fade cleanly even when the mounted layout
+    // already matches the target (middle → low mid-flight → middle).
+    const renderedLevel = (sheet.dataset.mapLevel as MapSheetLevel | undefined) ?? displayedLevel;
+    const domCrossesLow = (renderedLevel === 'low') !== (next === 'low');
+    const pendingCrossesLow = (displayedLevel === 'low') !== (next === 'low');
+    const crossingLow = !isOpening && next !== 'closed' && (domCrossesLow || pendingCrossesLow);
+    const startHeaderT = lastHeaderT ?? restHeaderT(displayedLevel);
+    const startBody = lastBodyOpacity ?? 1;
+    const commitCrossing = (headerT: number) => {
+      if (next === 'closed' || displayedLevel === next) return;
+      hideUntilCommit = true;
+      writeVisuals({ headerT, body: 0 });
       if (next !== 'high') sheet.scrollTop = 0;
-    } else {
+      present(next);
+    };
+
+    if (next === 'closed') {
       deferredPresent = 'closed';
+    } else {
+      level = next;
+      syncExpandLabel(level);
+      if (crossingLow) deferredPresent = undefined;
+      else {
+        deferredPresent = next;
+        if (next !== 'high') sheet.scrollTop = 0;
+      }
     }
 
     sheet.dataset.sheetMotion = next === 'closed' ? 'closing' : 'settling';
     destination = { target: next, changingLevel, opening: isOpening };
+    // Expose the in-flight destination so focus-order consumers (handle click,
+    // ArrowUp/ArrowDown) can resolve relative moves against the active target
+    // before React commits the new level. A close clears it so nothing in the
+    // DOM suggests a landing level during dismissal.
+    if (next === 'closed') delete sheet.dataset.mapTargetLevel;
+    else sheet.dataset.mapTargetLevel = next;
 
     const finish = () => {
-      settleExpandBias = 0;
-      settleBiasOrigin = 0;
       destination = undefined;
       if (next === 'closed') {
         deferredPresent = undefined;
@@ -317,7 +288,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
         // Keep the sheet GPU-locked at height 0 so React's unmount is the only
         // visual change; releasing transform/opacity here would flash the sheet
         // back to the previous resting height for one paint before unmount.
-        paint(0, anchors);
+        paint(0, anchors, { headerT: startHeaderT, body: startBody });
         sheet.style.opacity = '0';
         sheet.style.pointerEvents = 'none';
         sheet.dataset.sheetMotion = 'closing';
@@ -334,57 +305,111 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
         if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
         return;
       }
-      const applyDeferred = deferredPresent && deferredPresent !== 'closed' ? deferredPresent : undefined;
       deferredPresent = undefined;
-      // Present (which calls React's onLevel setter) BEFORE touching the
-      // data attribute — a synchronous test mock may update dataset.mapLevel
-      // inside onLevel, which is exactly the hand-off we want to detect.
-      if (applyDeferred) present(applyDeferred);
+      // Present (which calls React's onLevel setter) BEFORE reading the data
+      // attribute — a synchronous test mock may update dataset.mapLevel inside
+      // onLevel, which is exactly the hand-off we want to detect.
+      if (crossingLow) commitCrossing(restHeaderT(next));
+      else present(next);
       const resting = anchors[level];
       page?.style.setProperty('--live-field-map-sheet-height', `${resting}px`);
-      // If no deferred present is pending, or the mock/async pipeline has
-      // already committed the new level, unlock immediately. Otherwise keep
-      // the GPU frame painted at the target height and let sync() (driven by
-      // React's useLayoutEffect after commit) release the lock in a single
-      // atomic frame with zero intermediate paint.
-      if (!applyDeferred || sheet.dataset.mapLevel === level) {
+      // Hold an uncommitted layout at its resting height. Across low the old
+      // body stays hidden until sync() can fade in the mounted replacement.
+      if (committed()) {
         reset();
         if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
       } else {
-        paint(resting, anchors);
-        pendingUnlockLevel = level;
-        pendingUnlockAfter = after;
+        if (reducedMotion()) {
+          unlockHeight();
+          sheet.dataset.mapTargetLevel = level;
+        } else {
+          paint(resting, anchors, { headerT: restHeaderT(level), body: crossingLow || hideUntilCommit ? 0 : 1 });
+        }
+        pendingUnlock = { level, fadeIn: crossingLow && !immediate && !reducedMotion(), after };
       }
     };
 
-    if (immediate || Math.abs(start - target) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      if (immediate) {
-        // suspend() paths skip the animation entirely; the morph hook exists to
-        // smooth a visible commit, so a soundless jump has nothing to animate.
-        const previousSuppress = suppressMorph;
-        suppressMorph = true;
-        try { finish(); } finally { suppressMorph = previousSuppress; }
-      } else {
-        // Distance-zero and reduced-motion paths still represent real commits.
-        // markMorph owns its own reduced-motion check, so it no-ops there.
-        finish();
-      }
+    if (immediate || reducedMotion()) {
+      finish();
       return;
     }
-    const settleMode: MapSheetSettleMode = isOpening ? 'open' : next === 'closed' ? 'close' : changingLevel ? 'level' : false;
-    const motion = mapSheetSettle(start, target, speed, settleMode);
+
+    const settleMode: MapSheetSettleMode = isOpening ? 'open' : next === 'closed' ? 'close' : changingLevel || crossingLow ? 'level' : false;
+    const motion = moving ? mapSheetSettle(start, target, speed, settleMode) : undefined;
+    const baseLevelDuration = mapSheetSettle(anchors.low, anchors.middle, 0, 'level').duration;
+    const targetHeaderT = next === 'closed' ? startHeaderT : restHeaderT(next);
+    // Non-crossing settles still owe a smooth return when a drag released
+    // part-way into the low band (or caught a cross-low fade mid-flight).
+    const residual = startBody < 0.999 || Math.abs(startHeaderT - targetHeaderT) > 0.001;
+    // Where the cross-low fade-in may begin (as a fraction of the duration).
+    let fadeFrom = FADE_SPLIT;
+    let duration: number;
+    if (motion) {
+      duration = motion.duration;
+      // A reversal (middle → low → middle) that catches the previous settle
+      // past its 2/3 swap leaves startBody at 0 but still has distance left
+      // to travel. Skip the fade-out phase so the reversed layout can start
+      // fading in the moment its React commit lands. A long cross-low drag
+      // (low → high with startBody already 0) is NOT a reversal — its DOM
+      // still mounts the old side, so keep the 2/3 wait to let the new layout
+      // slide into place behind the invisible old one before fading in.
+      if (!domCrossesLow && crossingLow && startBody <= FADED_OUT) fadeFrom = 0;
+    } else if (crossingLow) {
+      // The finger already parked the sheet on the target stop: never snap.
+      // If the old layout already faded out under the finger, only the fade-in
+      // remains; otherwise run the complete fade-out → swap → fade-in.
+      if (startBody <= FADED_OUT) { duration = baseLevelDuration / 3; fadeFrom = 0; }
+      else duration = baseLevelDuration;
+    } else if (!isOpening && next !== 'closed' && residual) duration = baseLevelDuration / 3;
+    else {
+      finish();
+      return;
+    }
+    if (crossingLow && fadeFrom === 0) commitCrossing(startHeaderT);
+
+    const visualsAt = (progress: number, height: number): SheetVisuals => {
+      if (next === 'closed') return { headerT: startHeaderT, body: hideUntilCommit && !committed() ? 0 : startBody };
+      if (isOpening) return { headerT: restHeaderT(next), body: 1 };
+      // Header size/position follows the sheet's own spring so it moves from
+      // the very first frame (high → low starts shrinking at the top).
+      const spatial = moving ? clamp01((height - start) / (target - start)) : progress;
+      const headerT = startHeaderT + (targetHeaderT - startHeaderT) * spatial;
+      if (!crossingLow) {
+        // Hold a not-yet-committed layout where it is rather than revealing it.
+        const body = committed() ? startBody + (1 - startBody) * spatial : lastBodyOpacity ?? startBody;
+        return { headerT, body };
+      }
+      if (displayedLevel !== next) {
+        if (progress < FADE_SPLIT - 1e-6) {
+          const outgoing = hideUntilCommit && !committed() ? 0 : startBody;
+          return { headerT, body: outgoing * (1 - progress / FADE_SPLIT) };
+        }
+        commitCrossing(headerT);
+      }
+      // React has not committed the swap yet: the old layout must stay hidden,
+      // and any previously latched fade-in must forget its anchor so the first
+      // committed frame restarts the fade-in from the current progress.
+      if (!committed()) {
+        fadeInStartU = undefined;
+        return { headerT, body: 0 };
+      }
+      // A commit that lands a frame late fades in over what remains.
+      if (fadeInStartU === undefined) fadeInStartU = Math.max(fadeFrom, progress);
+      const fadeIn = (progress - fadeInStartU) / Math.max(0.001, 1 - fadeInStartU);
+      return { headerT, body: clamp01(fadeIn) };
+    };
+
     // Paint the starting frame so the browser renders from the right place
     // before the first rAF tick. The clock itself starts on the first callback
     // so the elapsed time aligns with real vsync, eliminating frame-0 skip.
-    // settleProgress=0 on the seed frame so settleExpandBias is applied in
-    // full; subsequent ticks pass elapsed/duration so the bias melts smoothly.
-    paint(start, anchors, 0);
+    paint(start, anchors, visualsAt(0, start));
     let began: number | null = null;
     const tick = (now: number) => {
       if (began === null) began = now;
       const elapsed = now - began;
-      if (elapsed >= motion.duration) { finish(); return; }
-      paint(motion.heightAt(elapsed), anchors, Math.min(1, elapsed / motion.duration));
+      if (reducedMotion() || elapsed >= duration - 1e-6) { finish(); return; }
+      const height = motion ? motion.heightAt(elapsed) : target;
+      paint(height, anchors, visualsAt(elapsed / duration, height));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -394,51 +419,38 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     cancelAnimationFrame(frame);
     // A grab reclaims the sheet: discard any deferred unlock bookkeeping so
     // a stale sync() can't yank the height out from under the finger.
-    pendingUnlockLevel = undefined;
-    pendingUnlockAfter = undefined;
-    // enter-full-reveal is the one-time fade over the just-revealed non-low
-    // sections (long drag past middle). Catching the sheet again mid-fade
-    // must not pop the animation — let the existing morphTimer run it out,
-    // and rely on the next markMorph / suspend / destroy to clear the hook.
-    // enter-low / enter-full still clear here because their keyframes animate
-    // the whole sheet and a re-grab would otherwise fight the drag paint.
-    if (sheet.dataset.mapMorph !== 'enter-full-reveal') clearMorph();
+    pendingUnlock = undefined;
     // Clear any close-hidden pointer-events state so this grab lands normally.
     sheet.style.removeProperty('pointer-events');
+    delete sheet.dataset.mapTargetLevel;
     const from = visibleHeight ?? sheet.getBoundingClientRect().height;
     const anchors = stops();
     if (destination) {
       const levels: MapSheetLevel[] = ['low', 'middle', 'high'];
       level = levels.reduce((near, next) => Math.abs(from - anchors[next]) < Math.abs(from - anchors[near]) ? next : near);
     }
-    // A caught in-flight settle may have deferred a present; now that the finger
-    // owns the sheet, pin level to the physical layout nearest the finger. The
-    // finger drives the fade via --map-sheet-expand, so suppress the morph hook.
-    suppressMorph = true;
-    if (deferredPresent && deferredPresent !== 'closed') present(deferredPresent === level ? deferredPresent : level);
-    suppressMorph = false;
+    syncExpandLabel(level);
+    // A caught middle ↔ high settle may have deferred its present; pin it to
+    // the stop nearest the finger. The mounted layout never switches across
+    // the low boundary here — the finger owns that fade from now on.
+    if (deferredPresent && deferredPresent !== 'closed' && (level === 'low') === (displayedLevel === 'low')) present(level);
     deferredPresent = undefined;
     destination = undefined;
     onSettled = undefined;
-    // Any interrupted motion — pinned expand modes (opening/closing) OR a mid-
-    // flight 'follow' settle whose settleExpandBias is still carrying lastExpand
-    // away from raw — leaves lastExpand off the natural height-driven value.
-    // Seed a decaying bias so the first drag frame preserves it and the next
-    // 48px of travel blend back into 'follow' without a visible snap of
-    // --map-sheet-expand.
-    let expandBias = 0;
-    if (lastExpand !== undefined) {
-      const rawExpand = mapSheetExpandProgress(from, anchors);
-      const diff = lastExpand - rawExpand;
-      expandBias = Math.abs(diff) < 0.001 ? 0 : diff;
-    }
-    drag = { from, stops: anchors, last: start, velocity: 0, start, launch: 0, launchAt: start.at, expandBias, biasOriginY: start.y, biasMaxTravel: 0 };
-    expandMode = 'follow';
-    settleExpandBias = 0;
-    settleBiasOrigin = 0;
+    // An interrupted motion leaves the painted header/body away from the
+    // height-driven values. Seed decaying biases so the first drag frame
+    // reproduces them exactly and the next 48px of travel blend back into the
+    // finger-driven values without a visible snap.
+    drag = undefined;
+    const raw = dragVisuals(from, anchors);
+    const headerDiff = (lastHeaderT ?? restHeaderT(displayedLevel)) - raw.headerT;
+    const bodyDiff = (lastBodyOpacity ?? 1) - raw.body;
+    drag = { from, stops: anchors, last: start, velocity: 0, start, launch: 0, launchAt: start.at,
+      headerBias: Math.abs(headerDiff) < 0.001 ? 0 : headerDiff, bodyBias: Math.abs(bodyDiff) < 0.001 ? 0 : bodyDiff,
+      biasOriginY: start.y, biasMaxTravel: 0 };
     sheet.dataset.sheetMotion = 'dragging';
     lockHeight(anchors.high);
-    paint(from, anchors);
+    paint(from, anchors, dragVisuals(from, anchors));
   }
   function move(point: Point) {
     if (!drag) return;
@@ -455,12 +467,11 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
         drag.launchAt = point.at;
       }
       drag.last = point;
-      // Monotonic peak from the current bias origin — either begin()'s start
-      // or a mid-drag reveal interrupt. Covers travel in either direction so a
-      // reverse pull past the seed point still decays the bias over 48px.
+      // Monotonic peak from begin()'s start, covering travel in either
+      // direction so a reverse pull past the seed point still decays the bias.
       drag.biasMaxTravel = Math.max(drag.biasMaxTravel, Math.abs(point.y - drag.biasOriginY));
     }
-    paint(height, drag.stops);
+    paint(height, drag.stops, dragVisuals(height, drag.stops));
   }
   function release(point: Point) {
     if (!drag) return;
@@ -480,8 +491,16 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
       const height = Math.min(visibleHeight ?? drag.from, next.high);
       drag.stops = next;
       drag.from = height - (drag.start.y - drag.last.y);
-      paint(height, next);
-    } else if (destination) settle(destination.target, 0, false, onSettled, false, destination.opening);
+      paint(height, next, dragVisuals(height, next));
+    } else if (destination) {
+      settle(destination.target, 0, false, onSettled, false, destination.opening);
+    } else if (pendingUnlock) {
+      const height = next[pendingUnlock.level];
+      page?.style.setProperty('--live-field-map-sheet-height', `${height}px`);
+      if (lockedHigh !== null) paint(height, next, {
+        headerT: restHeaderT(pendingUnlock.level), body: lastBodyOpacity ?? 1,
+      });
+    }
   }
   const observer = new ResizeObserver(resize);
   for (const probe of Object.values(probes)) observer.observe(probe);
@@ -490,16 +509,53 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     begin, move, release,
     settle: (next: MapSheetDestination, after?: () => void) => settle(next, 0, false, after),
     sync(next: MapSheetLevel) {
-      // React just committed the deferred level; release the GPU lock before
-      // the browser paints the new render so the handoff is a single frame.
-      if (pendingUnlockLevel === next) {
-        pendingUnlockLevel = undefined;
-        const after = pendingUnlockAfter;
-        pendingUnlockAfter = undefined;
+      syncExpandLabel(level);
+      const index = pendingCommits.indexOf(next);
+      if (index >= 0) pendingCommits.splice(0, index + 1);
+      if (index >= 0 && next !== displayedLevel) {
+        // A superseded request has just mounted. Hide it in the layout effect,
+        // before the browser can paint or focus it, even between two rAFs.
+        hideUntilCommit = true;
+        fadeInStartU = undefined;
+        if (sheet.dataset.sheetMotion === 'rest') {
+          pendingUnlock = { level: displayedLevel, fadeIn: false };
+          sheet.dataset.sheetMotion = 'settling';
+          sheet.dataset.mapTargetLevel = displayedLevel;
+          if (!reducedMotion()) {
+            const anchors = stops();
+            paint(anchors[level], anchors, { headerT: restHeaderT(level), body: 0 });
+          }
+        } else {
+          writeVisuals({ headerT: lastHeaderT ?? restHeaderT(level), body: 0 });
+        }
+        return;
+      }
+      if (pendingUnlock?.level === next) {
+        const { after, fadeIn } = pendingUnlock;
+        pendingUnlock = undefined;
         const anchors = stops();
         page?.style.setProperty('--live-field-map-sheet-height', `${anchors[next]}px`);
-        reset();
-        if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
+        if (fadeIn && !reducedMotion()) {
+          // The height has landed. Only the short incoming fade remains.
+          visibleHeight = anchors[next];
+          settle(next, 0, false, after);
+        } else {
+          reset();
+          if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
+        }
+        return;
+      }
+      // Mid-flight: if a drag owns the sheet, re-seed its bias so the next
+      // paint carries the new rawBody from the current painted opacity. Only
+      // a truly unexpected commit (different from what we're showing) with no
+      // drag or pending unlock re-settles.
+      if (drag) {
+        const progress = mapSheetExpandProgress(visibleHeight ?? drag.from, drag.stops);
+        const rawBody = displayedLevel === 'low' ? 1 - progress : progress;
+        drag.headerBias = (lastHeaderT ?? progress) - progress;
+        drag.bodyBias = (lastBodyOpacity ?? 0) - rawBody;
+        drag.biasOriginY = drag.last.y;
+        drag.biasMaxTravel = 0;
         return;
       }
       if (next !== displayedLevel) settle(next);
@@ -507,20 +563,16 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     cancel: () => settle(level),
     suspend() {
       if (drag || destination) settle(destination?.target ?? level, 0, false, onSettled, true);
-      clearMorph();
+      else if (pendingUnlock) pendingUnlock.fadeIn = false;
     },
     destroy() {
       cancelAnimationFrame(frame);
       observer.disconnect();
       for (const probe of Object.values(probes)) probe.remove();
-      pendingUnlockLevel = undefined;
-      pendingUnlockAfter = undefined;
-      settleExpandBias = 0;
-      settleBiasOrigin = 0;
-      clearMorph();
+      pendingUnlock = undefined;
+      pendingCommits.length = 0;
       reset();
       delete sheet.dataset.sheetMotion;
-      delete sheet.dataset.mapExpand;
     },
   };
 }
