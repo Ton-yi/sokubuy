@@ -182,68 +182,6 @@ body.field-document-lock {
 @media (min-width:641px) {
   .live-field-page[data-map-sheet-level] .live-field-nav { visibility:hidden; }
 }
-.live-field-page .field-backdrop[data-map-preview] { overflow:hidden; }
-.live-field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop) {
-  /* Drawer and gesture measurements share this full-height containing block. */
-  --map-sheet-high-height:calc(100% - var(--live-field-safe-top) - 8px);
-  --map-sheet-stop-gap:8px;
-  --map-compact-product-row:1.25rem;
-  --map-compact-handle:10px;
-  --map-compact-header:38px;
-  --map-compact-action:36px;
-  --map-compact-gap:4px;
-  --map-compact-product-padding:2px;
-  --map-compact-bottom:calc(4px + var(--live-field-safe-bottom));
-  --map-sheet-product-space:calc(2.5 * var(--map-compact-product-row));
-  --map-sheet-product-height:calc(var(--map-sheet-product-space) + 2 * var(--map-compact-product-padding));
-  --map-sheet-content-height:calc(var(--map-sheet-product-height) + var(--map-compact-gap) + var(--map-compact-action));
-  --map-sheet-low-height:min(calc(var(--map-sheet-high-height) - 2 * var(--map-sheet-stop-gap)),
-    calc(var(--map-compact-handle) + var(--map-compact-header) + var(--map-sheet-content-height) + var(--map-compact-bottom)));
-  --map-sheet-middle-height:clamp(calc(var(--map-sheet-low-height) + var(--map-sheet-stop-gap)),
-    var(--live-field-map-middle-height),calc(var(--map-sheet-high-height) - var(--map-sheet-stop-gap)));
-  pointer-events:none; background:transparent; backdrop-filter:none; padding:0; box-sizing:border-box;
-}
-.live-field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop):is([data-map-product-rows="0"],[data-map-product-rows="1"]) {
-  --map-sheet-product-space:var(--map-compact-product-row);
-}
-.live-field-page .field-backdrop[data-map-preview] .field-sheet {
-  --map-sheet-rest-height:var(--map-sheet-middle-height);
-  position:relative;
-  pointer-events:auto; box-sizing:border-box; width:min(100%,640px); max-width:none;
-  height:var(--map-sheet-motion-height,var(--map-sheet-rest-height)); max-height:100%;
-  animation:none; transition:none;
-  padding-bottom:calc(12px + var(--live-field-safe-bottom));
-  /* Upward rubber-band past the high stop would otherwise reveal the page
-     underneath; a solid 28px box-shadow skirt keeps the sheet surface visually
-     continuous. box-shadow is never clipped by the sheet's own overflow, does
-     not add to scrollHeight, is cleanly clipped by the backdrop's overflow,
-     and moves with the sheet's GPU transform during rubber-band. */
-  box-shadow:0 -10px 45px var(--ui-shadow-color-deep),0 28px 0 0 var(--ui-surface-lowest);
-}
-@media (orientation:landscape) and (min-width:480px) and (max-height:480px) {
-  .live-field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop) {
-    --map-compact-product-row:1.15rem;
-    --map-compact-handle:9px;
-    --map-compact-header:36px;
-    --map-sheet-content-height:max(var(--map-compact-action),var(--map-sheet-product-height));
-  }
-}
-.live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"] {
-  --map-sheet-rest-height:var(--map-sheet-low-height);
-  padding-bottom:var(--map-compact-bottom);
-}
-.live-field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="high"] { --map-sheet-rest-height:var(--map-sheet-high-height); }
-.live-field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]) {
-  overflow:clip;
-  touch-action:pan-x pinch-zoom;
-}
-/* A horizontal gallery is itself a scroll container, so it needs the same gesture directions. */
-.field-sheet:is([data-map-level="low"],[data-map-level="middle"]) :is([data-field-sheet-pull], .booth-order-note-tabs) {
-  touch-action:pan-x pinch-zoom;
-}
-.live-field-page .field-backdrop[data-map-preview] .field-sheet-grip {
-  position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); touch-action:none;
-}
 .live-field-page .field-sheet:has(.field-preferences) > .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); padding-top:1px; touch-action:none;
 }
@@ -263,8 +201,6 @@ body.field-document-lock {
   position: static;
   touch-action: pan-y pinch-zoom;
 }
-.live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header > div { flex:1; min-width:0; }
-.live-field-page .field-backdrop[data-map-preview] .field-sheet-grip header h2 { overflow-wrap:anywhere; }
 @media(max-width:390px) {
   .live-field-map-header { gap:5px; }
 }

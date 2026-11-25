@@ -54,13 +54,31 @@ export function mapSheetDestination(level: MapSheetLevel, stops: MapSheetStops,
   return Math.abs(travel) >= middleThreshold || Math.abs(speed) >= .32 ? 'middle' : level;
 }
 
+export const MAP_SHEET_OPEN_DURATION_MS = 180;
+export const MAP_SHEET_CLOSE_DURATION_MS = 160;
+
+export type MapSheetSettleMode = boolean | 'level' | 'open' | 'close';
+
+// `height` relative to `anchors` as a continuous progress 0 = low, 1 = middle/high.
+// Degenerate layouts (middle <= low) step at the middle anchor.
+export function mapSheetExpandProgress(height: number, anchors: MapSheetStops): number {
+  if (anchors.middle <= anchors.low) return height >= anchors.middle ? 1 : 0;
+  const t = (height - anchors.low) / (anchors.middle - anchors.low);
+  return Math.min(1, Math.max(0, t));
+}
+
 // Critically-damped spring with exact boundary corrections: f(0)=0, f'(0)=slope, f(1)=1, f'(1)=0.
 // Strictly monotonic for slope in [0, k=6.2], giving fast responsive acceleration with a silky tail.
-export function mapSheetSettle(from: number, to: number, velocity: number, changingLevel = false) {
+export function mapSheetSettle(from: number, to: number, velocity: number, mode: MapSheetSettleMode = false) {
   const distance = Math.abs(to - from);
   const speed = Math.max(0, Math.sign(to - from) * velocity);
-  const baseDuration = Math.max(180, Math.min(360, 175 + 7.2 * Math.sqrt(distance) - Math.min(70, speed * 32)));
-  const duration = changingLevel ? baseDuration / 1.25 : baseDuration;
+  let duration: number;
+  if (mode === 'open') duration = MAP_SHEET_OPEN_DURATION_MS;
+  else if (mode === 'close') duration = Math.max(110, MAP_SHEET_CLOSE_DURATION_MS - Math.min(50, speed * 25));
+  else {
+    const baseDuration = Math.max(180, Math.min(360, 175 + 7.2 * Math.sqrt(distance) - Math.min(70, speed * 32)));
+    duration = mode === true || mode === 'level' ? baseDuration / 1.25 : baseDuration;
+  }
   const k = 6.2;
   const slope = distance ? Math.min(3.8, (speed * duration) / distance) : 0;
   // Base critically-damped response: g(u) = 1 - (1 + (k-slope)*u) * exp(-k*u)

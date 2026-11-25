@@ -12,7 +12,6 @@ type Drag = {
   start: Point;
   last: Point;
   canMove: boolean;
-  canExpand: boolean;
   startDistance: number;
   keyboardInput?: HTMLElement;
   axis: 'pending' | 'vertical';
@@ -157,7 +156,6 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const target: Element | null = rawTarget instanceof Element ? rawTarget
         : rawTarget instanceof Node ? rawTarget.parentElement : null;
       if (drag || releaseTimer || disabled || !target) return;
-      const preview = Boolean(map && options?.mapSheet?.level !== 'high');
       const grip = target.closest(grips);
       const pullArea = target.closest(pullAreas);
       const control = grip ? null : target.closest(hardExcluded) ?? (target.matches(allowedInteractive) ? target : target.closest(allowedInteractive));
@@ -231,7 +229,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       lastOffset = 0;
       const keyboardInput = grip ? undefined : options?.keyboardInput?.() ??
         sheet.querySelector<HTMLElement>('[data-field-sheet-keyboard-first] :is(input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=range]):not([type=file]), textarea):focus') ?? undefined;
-      drag = { id, start: point, last: point, canMove: true, canExpand: preview,
+      drag = { id, start: point, last: point, canMove: true,
         keyboardInput, startDistance, axis: 'pending', moving: false,
         initialScrollTop: Math.max(0, scroller.scrollTop),
         offset: 0, bottomPullRaw: seededBottomPullRaw, mapHandoff: false, grip: Boolean(grip), speed: 0,
@@ -286,6 +284,9 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         return false;
       }
       if (!event.cancelable && !drag.cssBlocksVertical) { clearDrag(); resumeCaughtRebound(); return false; }
+      // A moving sheet can still render the high layout while its body is
+      // fading. Catch the drawer itself before assigning a high-body scroll.
+      const catchMap = sheet.dataset.sheetMotion === 'settling' || sheet.dataset.sheetMotion === 'closing';
       drag.axis = 'vertical';
       drag.moving = true;
       sheet.dataset.sheetMotion = 'dragging';
@@ -295,8 +296,10 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       // Map handoff is deferred until the finger actually reaches the drawer.
       // Grip always owns the whole drag — including Google Maps' high top bar.
       // Low / middle previews own the whole drag from the first frame.
-      if (map && !drag.canExpand && !drag.grip) drag.mapHandoff = false;
-      else if (map) { drag.mapHandoff = true; map.begin(drag.start); }
+      if (map && (drag.grip || catchMap || sheet.dataset.mapLevel !== 'high')) {
+        drag.mapHandoff = true;
+        map.begin(drag.start);
+      }
       return true;
     }
 
@@ -362,29 +365,25 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       const prevAt = drag.last.at;
       drag.last = point;
 
-      const scroller = activeScroller();
-      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-
       // For low / middle map preview, the map owns the whole drag at once.
       // On a high-level map sheet, a body drag that handed off to the map can
       // reverse back up past the handoff point — give control back to the
       // scroller so Zone 2 scrolling resumes without releasing the finger.
+      const scroller = activeScroller();
       if (drag.mapHandoff && map) {
-        if (!drag.canExpand && !drag.grip && drag.handoffStartY !== undefined
-          && point.y < drag.handoffStartY && maxScroll > 0) {
-          // Compute the upward scroll step from the crossing point so Zone 2
-          // picks up from where the finger re-entered the sheet, not the last
-          // frame — eliminating any race with the map's rAF settle.
-          stepY = point.y - drag.handoffStartY;
-          map.suspend(); // Synchronously snaps drawer back to 'high' + clears rAF.
-          sheet.dataset.sheetMotion = 'dragging';
-          drag.mapHandoff = false;
-          drag.handoffStartY = undefined;
-          // Fall through to Zone 2 scrolling with the remaining upward step.
-        } else {
+        const handoffY = drag.handoffStartY;
+        // Only a high-body handoff has a crossing point. Check it before
+        // reading layout so ordinary map moves never force a header reflow.
+        if (handoffY === undefined || point.y >= handoffY || scroller.scrollHeight <= scroller.clientHeight) {
           map.move(point);
           return;
         }
+        stepY = point.y - handoffY;
+        map.suspend(); // Synchronously snaps drawer back to 'high' + clears rAF.
+        sheet.dataset.sheetMotion = 'dragging';
+        drag.mapHandoff = false;
+        drag.handoffStartY = undefined;
+        // Fall through to Zone 2 scrolling with the remaining upward step.
       }
 
       // Grip on a non-map sheet drives dismiss offset directly: downward 1:1,
@@ -400,6 +399,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       // High-map sheets grow the drawer when the finger moves down past scrollTop 0,
       // so they never accept a dismiss offset — map handoff replaces Zone 1 instead.
       const offsetCapacity = !map;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const result = fieldSheetApplyStep({ offset: drag.offset, scrollTop: scroller.scrollTop, bottomPullRaw: drag.bottomPullRaw },
         stepY, maxScroll, offsetCapacity);
       drag.offset = result.offset;
@@ -674,6 +674,16 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
     }
     function visibilityChange() { if (document.hidden) suspend(); }
     function click(event: MouseEvent) {
+      // A nearly transparent operation area must also swallow synthetic and
+      // keyboard-forwarded clicks — CSS pointer-events:none handles pointer
+      // taps, but Enter/Space on a focused invisible button still dispatches
+      // a click without a pointer path.
+      if (sheet.dataset.mapBodyHidden === 'true' && event.target instanceof Element
+        && event.target.closest('.field-sheet-content, .field-detail-estimate')) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.timeStamp > suppressClickUntil) return;
       // Pointer compat click after a touch/mouse drag release always carries
       // detail > 0 — suppress unconditionally. A detail === 0 click only comes

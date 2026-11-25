@@ -1,8 +1,8 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMapSheetDrag } from '../src/components/fieldMapSheetDrag.ts';
 import type { MapSheetLevel } from '../src/lib/field-map-sheet-motion.ts';
-import { mapSheetDestination, mapSheetDismissOpacity, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle } from '../src/lib/field-map-sheet-motion.ts';
+import { MAP_SHEET_CLOSE_DURATION_MS, MAP_SHEET_OPEN_DURATION_MS, mapSheetDestination, mapSheetDismissOpacity, mapSheetExpandProgress, mapSheetLaunchSpeed, mapSheetRubberBandHeight, mapSheetSettle } from '../src/lib/field-map-sheet-motion.ts';
 
 const sizes = { low: 170, middle: 280, high: 680 };
 
@@ -74,6 +74,61 @@ test('level changes run at 1.25× while keeping the actual release velocity and 
     assert.ok(Math.abs((transition.heightAt(.1) - from) / .1 - speed) < .02);
     assert.ok(Math.abs(transition.heightAt(transition.duration - .1) - to) < .01);
   }
+});
+
+test("opening always runs at MAP_SHEET_OPEN_DURATION_MS and preserves endpoints", () => {
+  for (const [from, to, speed] of [[0, 170, 0], [0, 680, 1.4], [40, 280, -.3]] as const) {
+    const motion = mapSheetSettle(from, to, speed, 'open');
+    assert.equal(motion.duration, MAP_SHEET_OPEN_DURATION_MS);
+    assert.equal(motion.heightAt(0), from);
+    assert.equal(motion.heightAt(motion.duration), to);
+    for (let ms = 1; ms < motion.duration; ms++) {
+      assert.ok((motion.heightAt(ms) - motion.heightAt(ms - 1)) * (to - from) >= 0);
+    }
+  }
+});
+
+test("closing stays at MAP_SHEET_CLOSE_DURATION_MS when still, shortens with downward speed but never under 110ms", () => {
+  const rest = mapSheetSettle(280, 0, 0, 'close');
+  assert.equal(rest.duration, MAP_SHEET_CLOSE_DURATION_MS);
+  assert.equal(rest.heightAt(0), 280);
+  assert.equal(rest.heightAt(rest.duration), 0);
+  for (let ms = 1; ms < rest.duration; ms++) assert.ok(rest.heightAt(ms) <= rest.heightAt(ms - 1));
+  // Downward release speed (velocity < 0 when height decreases) shortens the duration.
+  const quick = mapSheetSettle(280, 0, -1.2, 'close');
+  assert.ok(quick.duration < MAP_SHEET_CLOSE_DURATION_MS);
+  assert.ok(quick.duration >= 110);
+  assert.equal(quick.heightAt(0), 280);
+  assert.equal(quick.heightAt(quick.duration), 0);
+  // Extreme speed is clamped to the 110ms floor.
+  const fling = mapSheetSettle(280, 0, -8, 'close');
+  assert.equal(fling.duration, 110);
+  // Opening direction (velocity > 0) does not shorten a closing settle.
+  const opposing = mapSheetSettle(280, 0, 1.5, 'close');
+  assert.equal(opposing.duration, MAP_SHEET_CLOSE_DURATION_MS);
+  // Strict monotonic descent across the whole closing animation at the floor.
+  for (let ms = 1; ms < fling.duration; ms++) {
+    assert.ok(fling.heightAt(ms) - fling.heightAt(ms - 1) <= 0);
+  }
+});
+
+test("mapSheetExpandProgress maps the low..middle band to 0..1 and degenerate stops snap at middle", () => {
+  const anchors = { low: 120, middle: 260, high: 640 };
+  assert.equal(mapSheetExpandProgress(120, anchors), 0);
+  assert.equal(mapSheetExpandProgress(260, anchors), 1);
+  assert.equal(mapSheetExpandProgress(640, anchors), 1); // high clamps to 1
+  assert.equal(mapSheetExpandProgress(80, anchors), 0); // below low clamps to 0
+  // Interior values interpolate linearly.
+  const mid = mapSheetExpandProgress(190, anchors);
+  assert.ok(Math.abs(mid - 0.5) < .01);
+  // Degenerate layout: middle <= low — step function at middle.
+  const flush = { low: 160, middle: 160, high: 400 };
+  assert.equal(mapSheetExpandProgress(159, flush), 0);
+  assert.equal(mapSheetExpandProgress(160, flush), 1);
+  assert.equal(mapSheetExpandProgress(200, flush), 1);
+  const inverted = { low: 180, middle: 140, high: 420 };
+  assert.equal(mapSheetExpandProgress(139, inverted), 0);
+  assert.equal(mapSheetExpandProgress(140, inverted), 1);
 });
 
 test('a brief deceleration retains a forceful launch but a pause, reversal or long drag cancels it', () => {
@@ -159,8 +214,8 @@ test('changing compact layout, interrupting an animation and resizing all resolv
     assert.equal(style.size, 0);
     assert.equal(pageStyle.get('--live-field-map-sheet-height'), `${heights[expected]}px`);
   }
-  finishFrame(mapSheetSettle(0, heights.low, 0).duration * .9);
-  assert.equal(sheet.dataset.sheetMotion, 'settling'); // Opening retains its original duration.
+  finishFrame(MAP_SHEET_OPEN_DURATION_MS * .9);
+  assert.equal(sheet.dataset.sheetMotion, 'settling'); // Opening runs for MAP_SHEET_OPEN_DURATION_MS ms.
   finishFrame();
   controller.begin({ y: 500, at: 0 });
   controller.move({ y: 462, at: 160 });
@@ -169,7 +224,9 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   // handles the visible top edge every frame, so no layout recalc per frame.
   assert.equal(style.get('--map-sheet-motion-height'), '638px');
   controller.release({ y: 462, at: 235 });
-  assert.equal(level, 'middle');
+  // low → middle crosses the low boundary: the compact layout stays mounted
+  // while it fades out and only swaps at 2/3 of the settle.
+  assert.equal(level, 'low');
   finishFrame();
   assertRest('middle');
 
@@ -199,7 +256,7 @@ test('changing compact layout, interrupting an animation and resizing all resolv
   assertRest('middle');
   assert.equal(sheet.scrollTop, 0);
   controller.settle('closed');
-  finishFrame(mapSheetSettle(heights.middle, 0, 0).duration * .9);
+  finishFrame(MAP_SHEET_CLOSE_DURATION_MS * .9);
   assert.equal(closed, false);
   finishFrame();
   assert.equal(closed, true);
@@ -397,81 +454,41 @@ test('closing keeps the sheet GPU-locked off-screen so React unmount is the only
   assert.equal(sheet.dataset.sheetMotion, undefined);
 });
 
-test('an async onLevel keeps the sheet GPU-pinned at the target height until sync() reports the React commit', t => {
-  const heights = { low: 120, middle: 260, high: 640 };
-  let level: MapSheetLevel = 'middle';
-  // Async React: onLevel does NOT touch sheet.dataset.mapLevel. finish() must
-  // therefore keep transform+lock in place so the sheet stays pinned at the
-  // target height until the surrounding code calls sync() after commit.
-  let nextFrame: FrameRequestCallback | undefined;
-  const style = new Map<string, string>();
-  const pageStyle = new Map<string, string>();
-  const direct: Record<string, string | undefined> = {};
-  const properties = (values: Map<string, string>, directStore?: Record<string, string | undefined>) => new Proxy({
-    setProperty: (key: string, value: string) => values.set(key, value),
-    removeProperty: (key: string) => { values.delete(key); if (directStore) directStore[key] = undefined; },
-  }, {
-    set(_, key: string, value) { if (directStore) directStore[key] = value; return true; },
-  });
-  const sheet = {
-    dataset: { mapLevel: level } as { sheetMotion?: string; mapLevel?: string },
-    scrollTop: 0,
-    style: properties(style, direct),
-    parentElement: { append() {} },
-    closest: () => ({ style: properties(pageStyle) }),
-    getBoundingClientRect: () => ({ height: heights[level] }),
-  };
-  const globals = {
-    document: { createElement: () => ({
-      style: { cssText: '' }, setAttribute() {}, remove() {},
-      getBoundingClientRect() {
-        const stop = /--map-sheet-(low|middle|high)-height/.exec(this.style.cssText)![1] as MapSheetLevel;
-        return { height: heights[stop] };
-      },
-    }) },
-    requestAnimationFrame: (callback: FrameRequestCallback) => { nextFrame = callback; return 1; },
-    cancelAnimationFrame: () => { nextFrame = undefined; },
-    matchMedia: () => ({ matches: false }),
-    ResizeObserver: class { observe() {} disconnect() {} },
-  };
-  for (const [key, value] of Object.entries(globals)) {
-    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
-    Object.defineProperty(globalThis, key, { value, configurable: true });
-    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+test('an async onLevel keeps the sheet GPU-pinned through the incoming fade after a late cross-low commit', async t => {
+  for (const [from, to] of [['middle', 'low'], ['low', 'high']] as const) {
+    await t.test(`${from} → ${to}`, t => {
+      const { heights, state, env, controller, commit } = asyncSheet(t, from);
+      let completions = 0;
+      controller.settle(to, () => {
+        assertCleanRest(state, to);
+        completions++;
+      });
+      env.fire();
+      const pinned = `translate3d(0, ${heights.high - heights[to]}px, 0)`;
+      assert.equal(state.level, to);
+      assert.equal(state.dataset.mapLevel, from);
+      assert.equal(state.style.get('transform'), pinned);
+      assert.equal(state.style.get('--map-sheet-motion-height'), `${heights.high}px`);
+      assert.equal(state.pageStyle.get('--live-field-map-sheet-height'), `${heights[to]}px`);
+      assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+
+      commit(to);
+      assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+      assert.equal(state.content.inert, true);
+      const duration = mapSheetSettle(heights.low, heights.middle, 0, 'level').duration / 3;
+      const at = env.clock();
+      at(duration / 2);
+      assert.equal(state.style.get('transform'), pinned);
+      assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'incoming layout fades at the resting height');
+      assert.equal(state.content.inert, false);
+      assert.equal(completions, 0);
+      at(duration);
+      assertCleanRest(state, to);
+      if (!completions) at(duration + 16);
+      assert.equal(completions, 1);
+      controller.destroy();
+    });
   }
-  function fireFrame(elapsed = 500) {
-    const seed = nextFrame; nextFrame = undefined;
-    assert.ok(seed);
-    const start = performance.now();
-    seed(start);
-    const followup = nextFrame as FrameRequestCallback | undefined;
-    if (followup) { nextFrame = undefined; followup(start + elapsed); }
-  }
-  const controller = createMapSheetDrag(sheet as unknown as HTMLElement,
-    () => ({ level, onLevel: next => { level = next; } }), // async: no dataset.mapLevel write
-    () => {});
-  fireFrame();
-  // middle -> low is deferred-present; finish() can't reset until sync() lands.
-  controller.settle('low');
-  fireFrame();
-  // React state progressed via onLevel, but the async mock has NOT committed
-  // the DOM attribute yet — data-map-level still reflects the pre-settle stop.
-  assert.equal(level, 'low');
-  assert.equal(sheet.dataset.mapLevel, 'middle');
-  // The sheet is still GPU-pinned at the new target height — transform matches
-  // anchors.high - heights.low, so there's zero flash to the previous rest.
-  const transform = direct.transform;
-  assert.ok(transform && transform.includes(`${heights.high - heights.low}px`),
-    `expected sheet pinned at target height ${heights.high - heights.low}px, got ${transform}`);
-  assert.equal(style.get('--map-sheet-motion-height'), `${heights.high}px`);
-  // Page-wide height already updated to the new resting layout.
-  assert.equal(pageStyle.get('--live-field-map-sheet-height'), `${heights.low}px`);
-  // Now React commits; useLayoutEffect calls sync(next), which releases the lock.
-  sheet.dataset.mapLevel = 'low';
-  controller.sync('low');
-  assert.equal(style.size, 0);
-  assert.equal(sheet.dataset.sheetMotion, 'rest');
-  controller.destroy();
 });
 
 test('a synchronous onLevel mock that mutates data-map-level unlocks immediately with no pending handoff', t => {
@@ -611,5 +628,945 @@ test('a refused dismissal restores the sheet visibly instead of leaving it invis
   assert.equal(sheet.dataset.sheetMotion, 'rest');
   assert.equal(pageStyle.get('--live-field-map-sheet-height'), `${heights.middle}px`);
   assert.equal(style.size, 0);
+  controller.destroy();
+});
+
+function installDragGlobals(t: TestContext, heights: Record<MapSheetLevel, number>,
+  reducedMotion = false) {
+  let nextFrame: FrameRequestCallback | undefined;
+  let resize: (() => void) | undefined;
+  const globals = {
+    document: { createElement: () => ({
+      style: { cssText: '' }, setAttribute() {}, remove() {},
+      getBoundingClientRect() {
+        const stop = /--map-sheet-(low|middle|high)-height/.exec(this.style.cssText)![1] as MapSheetLevel;
+        return { height: heights[stop] };
+      },
+    }) },
+    requestAnimationFrame: (callback: FrameRequestCallback) => { nextFrame = callback; return 1; },
+    cancelAnimationFrame: () => { nextFrame = undefined; },
+    matchMedia: () => ({ matches: reducedMotion }),
+    ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+  }
+  return {
+    fire(elapsed = 500) {
+      const seed = nextFrame; nextFrame = undefined;
+      assert.ok(seed);
+      const start = 0;
+      seed(start);
+      const followup = nextFrame as FrameRequestCallback | undefined;
+      if (followup) { nextFrame = undefined; followup(start + elapsed); }
+    },
+    frameAt(elapsed: number) {
+      const seed = nextFrame; nextFrame = undefined;
+      assert.ok(seed);
+      const start = 0;
+      seed(start);
+      const mid = nextFrame as FrameRequestCallback | undefined;
+      if (mid) { nextFrame = undefined; mid(start + elapsed); }
+    },
+    resize: () => resize?.(),
+    // Seed the animation clock, then return a stepper that fires the next
+    // scheduled frame at `elapsed` ms after the seed, so a test can assert
+    // between consecutive frames of one settle.
+    clock() {
+      const seed = nextFrame; nextFrame = undefined;
+      assert.ok(seed);
+      const start = 0;
+      seed(start);
+      return (elapsed: number) => {
+        const callback = nextFrame as FrameRequestCallback | undefined; nextFrame = undefined;
+        assert.ok(callback, `expected a scheduled frame at +${elapsed}ms`);
+        callback(start + elapsed);
+      };
+    },
+  };
+}
+
+function installDragSheet(initialLevel: MapSheetLevel, heights: Record<MapSheetLevel, number>) {
+  let level = initialLevel;
+  const style = new Map<string, string>();
+  const pageStyle = new Map<string, string>();
+  const dataset: { sheetMotion?: string; mapLevel?: string; mapCrossLow?: string; mapTargetLevel?: string; mapBodyHidden?: string } = { mapLevel: level };
+  // Production code mixes setProperty (for CSS custom props) with direct
+  // property assignment (style.transform, style.opacity, style.willChange,
+  // style.pointerEvents). A Proxy folds both into the same map so
+  // state.style.size === 0 genuinely catches residual inline styles — not just
+  // leftover CSS vars. removeProperty uses kebab-case; direct assignment uses
+  // camelCase, so we normalize on write.
+  const camelToKebab = (key: string) => key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+  const properties = (values: Map<string, string>) => new Proxy({
+    setProperty: (key: string, value: string) => values.set(key, value),
+    removeProperty: (key: string) => values.delete(key),
+  }, {
+    set(target, key: string | symbol, value) {
+      if (typeof key === 'string' && key !== 'setProperty' && key !== 'removeProperty') {
+        values.set(camelToKebab(key), String(value));
+      }
+      return Reflect.set(target, key, value);
+    },
+  });
+  // Mirror the .field-sheet-content node so Fix #3's inert write has a real
+  // target: pointer-events:none alone can't stop Tab focus or keydown-forwarded
+  // Enter, and writeVisuals/clearVisuals must toggle inert on the subtree too.
+  const content = { inert: false };
+  const sheet = {
+    dataset,
+    scrollTop: 0,
+    style: properties(style),
+    parentElement: { append() {} },
+    closest: () => ({ style: properties(pageStyle) }),
+    getBoundingClientRect: () => ({ height: heights[level] }),
+    querySelector: (selector: string) => selector === '.field-sheet-content' ? content : null,
+  };
+  return { sheet, style, pageStyle, dataset, content, get level() { return level; },
+    set level(next: MapSheetLevel) { level = next; } };
+}
+
+const motionHeights = () => ({ low: 120, middle: 260, high: 640 });
+const cssNumber = (style: Map<string, string>, key: string, fallback = 1) => parseFloat(style.get(key) ?? String(fallback));
+const assertNear = (actual: number, expected: number, message: string, tolerance = 0.02) =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: expected ≈${expected}, saw ${actual}`);
+
+function syncSheet(t: TestContext, initial: MapSheetLevel, reducedMotion = false) {
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights, reducedMotion);
+  const state = installDragSheet(initial, heights);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; state.dataset.mapLevel = next; } }),
+    () => {});
+  return { heights, env, state, controller };
+}
+
+function asyncSheet(t: TestContext, initial: MapSheetLevel = 'middle') {
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet(initial, heights);
+  const requested: MapSheetLevel[] = [];
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement, () => ({
+    level: state.level,
+    onLevel(next) { requested.push(next); state.level = next; },
+  }), () => {});
+  env.fire();
+  function commit(level: MapSheetLevel) {
+    state.dataset.mapLevel = level;
+    controller.sync(level);
+  }
+  function requestLow() {
+    const motion = mapSheetSettle(heights[initial], heights.low, 0, 'level');
+    controller.settle('low');
+    env.clock()(motion.duration * 2 / 3);
+    assert.equal(state.level, 'low');
+    assert.equal(state.dataset.mapLevel, initial);
+    return motion.heightAt(motion.duration * 2 / 3);
+  }
+  return { heights, env, state, requested, controller, commit, requestLow };
+}
+
+function assertCleanRest(state: ReturnType<typeof installDragSheet>, expected: MapSheetLevel) {
+  assert.equal(state.level, expected);
+  assert.equal(state.dataset.mapLevel, expected);
+  assert.equal(state.dataset.sheetMotion, 'rest');
+  assert.equal(state.dataset.mapTargetLevel, undefined);
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.dataset.mapBodyHidden, undefined);
+  assert.equal(state.content.inert, false, 'operation area must not be inert at rest');
+  assert.equal(state.style.size, 0, `expected no inline styles at rest, saw ${[...state.style.keys()].join(', ')}`);
+}
+
+// Drives one programmatic cross-low settle frame by frame and checks the V2
+// contract: the old layout stays mounted and fades out over the first 2/3, the
+// level swaps at 2/3 while the operation area is fully transparent, the new
+// layout fades in over the last 1/3, and the header morphs the whole way.
+function runCrossLow(t: TestContext, from: MapSheetLevel, to: MapSheetLevel) {
+  const { heights, env, state, controller } = syncSheet(t, from);
+  env.fire(); // finish opening
+  assertCleanRest(state, from);
+  state.sheet.scrollTop = 175;
+  const duration = mapSheetSettle(heights[from], heights[to], 0, 'level').duration;
+  const headerStart = from === 'low' ? 0 : 1;
+  const headerEnd = to === 'low' ? 0 : 1;
+  controller.settle(to);
+  assert.equal(state.level, from, 'the level must not switch at u = 0');
+  const at = env.clock();
+  at(1000 / 120);
+  assert.notEqual(cssNumber(state.style, '--map-header-t', headerStart), headerStart, 'header moves on the first interval');
+  at(duration / 3);
+  assert.equal(state.level, from, 'the old layout stays mounted while it fades out');
+  assert.equal(state.dataset.mapCrossLow, 'active');
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'u = 1/3 operation-area opacity');
+  const headerThird = cssNumber(state.style, '--map-header-t');
+  assert.ok(headerThird > 0 && headerThird < 1, `header must already be morphing at u = 1/3, saw ${headerThird}`);
+  assert.ok(Math.abs(headerThird - headerStart) > 0.2, `header must follow the spring from the first frames, saw ${headerThird}`);
+  assert.equal(state.sheet.scrollTop, 175, 'scroll position must not jump while the old layout is still visible');
+
+  at(duration * 2 / 3);
+  assert.equal(state.level, to, 'the level swaps at 2/3');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  assert.equal(state.dataset.mapBodyHidden, 'true', 'invisible body must not catch activation at the swap');
+  assert.equal(state.content.inert, true, 'invisible body must also be inert so Tab / Enter cannot reach it');
+  const headerTwoThirds = cssNumber(state.style, '--map-header-t');
+  assert.ok((headerTwoThirds - headerThird) * (headerEnd - headerStart) >= 0, 'header keeps moving toward its target');
+  assert.equal(state.sheet.scrollTop, to === 'high' ? 175 : 0, 'scroll resets only while the content is invisible');
+
+  at(duration * 5 / 6);
+  assert.equal(state.level, to);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'u = 5/6 operation-area opacity');
+  assert.equal(state.dataset.mapBodyHidden, undefined, 'activation restored once the body fades back in');
+  assert.equal(state.content.inert, false, 'inert cleared once the body fades back in');
+
+  at(duration);
+  assertCleanRest(state, to);
+  controller.destroy();
+}
+
+test('middle → low fades out over 2/3, swaps at 2/3, fades in over 1/3 and rests clean', t => runCrossLow(t, 'middle', 'low'));
+test('high → low morphs the header from the first frame and resets scroll only while invisible', t => runCrossLow(t, 'high', 'low'));
+test('low → middle keeps the compact layout mounted while it fades out, then fades the full layout in', t => runCrossLow(t, 'low', 'middle'));
+test('low → high runs the same 2/3 fade-out / 1/3 fade-in timeline', t => runCrossLow(t, 'low', 'high'));
+
+test('dragging middle all the way to low fades the content under the finger and release plays a 1/3 fade-in instead of snapping', t => {
+  const { heights, env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 600, at: 100 }); // height 160
+  assert.equal(state.dataset.mapCrossLow, 'active');
+  const expected = (160 - heights.low) / (heights.middle - heights.low);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), expected, 'body follows the finger', 0.001);
+  assertNear(cssNumber(state.style, '--map-header-t'), expected, 'header follows the finger', 0.001);
+  controller.move({ y: 640, at: 200 }); // height 120 = low
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  assert.equal(state.style.get('--map-header-t'), '0.0000');
+  assert.equal(state.level, 'middle', 'the middle layout stays mounted during the drag');
+  controller.release({ y: 640, at: 400 });
+  assert.equal(state.level, 'low', 'the already invisible layout swaps right away');
+  assert.equal(state.dataset.sheetMotion, 'settling', 'release must not snap straight to rest');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  const fadeIn = mapSheetSettle(heights.low, heights.middle, 0, 'level').duration / 3;
+  const at = env.clock();
+  at(fadeIn / 2);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'half-way through the short fade-in');
+  at(fadeIn);
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('parking a cross-low drag at the other stops leaves exactly a third-duration fade', async t => {
+  for (const [from, to] of [['low', 'high'], ['high', 'low'], ['low', 'middle']] as const) {
+    await t.test(`${from} → ${to}`, t => {
+      const { heights, state, controller, env } = syncSheet(t, from);
+      env.fire();
+      const y = 500 + heights[from] - heights[to];
+      controller.begin({ y: 500, at: 0 });
+      controller.move({ y, at: 100 });
+      assert.equal(state.level, from);
+      assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+      controller.release({ y, at: 300 });
+      assert.equal(state.level, to);
+      const duration = mapSheetSettle(heights.low, heights.middle, 0, 'level').duration / 3;
+      const at = env.clock();
+      at(duration / 2);
+      assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'fade at the target stop');
+      at(duration);
+      assertCleanRest(state, to);
+      controller.destroy();
+    });
+  }
+});
+
+test('dragging low past middle keeps low mounted until the split and reveals high in the last third', t => {
+  const { heights, env, state, controller } = syncSheet(t, 'low');
+  env.fire();
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 300, at: 100 }); // height 320, past middle
+  assert.equal(state.level, 'low');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000', 'the low layout is gone once the finger reaches middle');
+  assert.equal(state.style.get('--map-header-t'), '1.0000');
+  assert.equal(state.dataset.mapBodyHidden, 'true', 'invisible body blocks activation during the drag');
+  controller.release({ y: 300, at: 250 });
+  assert.equal(state.dataset.mapTargetLevel, 'high');
+  const duration = mapSheetSettle(320, heights.high, 0, 'level').duration;
+  const at = env.clock();
+  at(duration / 2);
+  assert.equal(state.level, 'low');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  at(duration * 2 / 3);
+  assert.equal(state.level, 'high');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  at(duration * 5 / 6);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'incoming high layout');
+  at(duration);
+  assertCleanRest(state, 'high');
+  controller.destroy();
+});
+
+test('an async React commit keeps the operation area hidden after the 2/3 swap until data-map-level lands', t => {
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet('middle', heights);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; } }), // async: no dataset write
+    () => {});
+  env.fire();
+  const duration = mapSheetSettle(heights.middle, heights.low, 0, 'level').duration;
+  controller.settle('low');
+  const at = env.clock();
+  at(duration / 3);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'fading out');
+  at(duration * 2 / 3);
+  assert.equal(state.level, 'low');
+  assert.equal(state.dataset.mapLevel, 'middle');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  at(duration * 0.75);
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000', 'the old layout must not light up before the commit');
+  // React commits; its layout effect reports the level mid-flight (a no-op).
+  state.dataset.mapLevel = 'low';
+  controller.sync('low');
+  assert.equal(state.dataset.sheetMotion, 'settling');
+  at(duration * 5 / 6);
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000', 'the fade-in starts from the commit frame');
+  at(duration * 11 / 12);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'late commit fades in over the remaining time');
+  at(duration);
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('reversing middle → low after 2/3 keeps the stale low commit hidden and fades middle cleanly back in', t => {
+  // Repro of the review bug: once onLevel('low') fires at the 2/3 swap the
+  // React state is 'low' but dataset.mapLevel is still 'middle'. A reversal
+  // via controller.settle('middle') must enqueue the pending 'low' commit so
+  // that when it lands mid-flight the 'low' layout does NOT flash up at full
+  // opacity before 'middle' commits.
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet('middle', heights);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; } }), // async: no dataset write
+    () => {});
+  env.fire();
+  const duration = mapSheetSettle(heights.middle, heights.low, 0, 'level').duration;
+  controller.settle('low');
+  const at = env.clock();
+  at(duration * 2 / 3);
+  // The 2/3 swap: React state progressed, DOM has not yet committed the swap.
+  assert.equal(state.level, 'low');
+  assert.equal(state.dataset.mapLevel, 'middle');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+
+  // Reverse back to middle while the stale 'low' render is still in flight.
+  // commitCrossing fires synchronously (startBody is already 0), queueing
+  // 'middle' behind the still-pending 'low' commit.
+  controller.settle('middle');
+  assert.equal(state.level, 'middle', 'onLevel fires synchronously on reversal');
+  assert.equal(state.dataset.mapLevel, 'middle', 'stale low commit has not landed yet');
+  const back = env.clock();
+  back(24);
+  assert.ok(cssNumber(state.style, '--map-body-opacity') > 0, 'the still-mounted middle layout has begun to recover');
+
+  // Flush the stale 'low' commit mid-flight. The in-flight queue still has
+  // 'middle' behind it, so the body must stay hidden — a pop here would
+  // flash the stale compact layout at full opacity.
+  state.dataset.mapLevel = 'low';
+  controller.sync('low');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 0, 'the layout effect hides stale low before the next rAF');
+  assert.equal(state.content.inert, true);
+  back(30);
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000',
+    'stale low must not pop up at full opacity between the two commits');
+  assert.equal(state.level, 'middle');
+
+  // The real 'middle' commit lands; the next frame latches fadeInStartU from
+  // the current progress, and subsequent frames fade the body in.
+  state.dataset.mapLevel = 'middle';
+  controller.sync('middle');
+  back(60); // latching frame — fadeInStartU is captured at this progress
+  back(120); // following frame — the fade-in must have begun
+  const faded = cssNumber(state.style, '--map-body-opacity');
+  assert.ok(faded > 0 && faded < 1, `middle layout fades in cleanly, saw ${faded}`);
+  back(1000); // run out the remainder → finish() → reset
+  assertCleanRest(state, 'middle');
+  controller.destroy();
+});
+
+test('a reversal batched by React into a net no-op still rests cleanly without any sync() call', t => {
+  // React 18/19 can batch ['low', 'middle'] setState calls that land in the
+  // same microtask into a net 'middle' no-op — committing nothing and never
+  // firing useLayoutEffect([level]) that calls sync(). The controller must
+  // still land at a clean rest with the operation area interactive, not stay
+  // GPU-locked and inert forever.
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet('middle', heights);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; } }), // async: no dataset write
+    () => {});
+  env.fire();
+  const duration = mapSheetSettle(heights.middle, heights.low, 0, 'level').duration;
+  controller.settle('low');
+  const at = env.clock();
+  at(duration * 2 / 3);
+  // onLevel('low') fired at the 2/3 swap; dataset.mapLevel is still 'middle'.
+  assert.equal(state.level, 'low');
+  assert.equal(state.dataset.mapLevel, 'middle');
+  // Reverse back to middle. commitCrossing fires synchronously because
+  // startBody is already 0, so onLevel('middle') lands immediately. React
+  // batches ['low', 'middle'] into a net 'middle' no-op, so neither sync()
+  // nor any further DOM commit happens.
+  controller.settle('middle');
+  assert.equal(state.level, 'middle', 'reversal fires onLevel synchronously');
+  assert.equal(state.dataset.mapLevel, 'middle', 'batched no-op leaves dataset untouched');
+  // Drive the reversal settle all the way through — no sync() call is made.
+  const back = env.clock();
+  back(1000);
+  assertCleanRest(state, 'middle');
+  controller.destroy();
+});
+
+test('repeated low requests survive both sequential and partially batched React commits', async t => {
+  for (const commits of [['low', 'middle', 'low'], ['low']] as const) {
+    await t.test(commits.join(' → '), t => {
+      const { heights, state, env, requested, controller, commit, requestLow } = asyncSheet(t);
+      const from = requestLow();
+      controller.settle('middle');
+      controller.settle('low');
+      const at = env.clock();
+      const duration = mapSheetSettle(from, heights.low, 0, 'level').duration;
+      at(duration * 2 / 3);
+      assert.deepEqual(requested, ['low', 'middle', 'low']);
+      for (const level of commits) {
+        commit(level);
+        assert.equal(state.dataset.mapTargetLevel, 'low');
+        if (level === 'middle') {
+          assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+          assert.equal(state.content.inert, true);
+        }
+      }
+      at(duration);
+      assert.deepEqual(requested, ['low', 'middle', 'low']);
+      assertCleanRest(state, 'low');
+      controller.destroy();
+    });
+  }
+});
+
+test('late abandoned commits after a clean rest stay hidden until the intended middle layout returns', t => {
+  const { state, env, requested, controller, commit, requestLow } = asyncSheet(t);
+  requestLow();
+  controller.settle('middle');
+  env.fire();
+  assertCleanRest(state, 'middle');
+  commit('low');
+  assert.equal(state.dataset.mapTargetLevel, 'middle');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+  assert.equal(state.content.inert, true);
+  commit('middle');
+  assert.deepEqual(requested, ['low', 'middle']);
+  assertCleanRest(state, 'middle');
+  controller.destroy();
+});
+
+test('redirecting an uncommitted low to high waits for high even when middle still occupies the DOM', t => {
+  const { state, env, requested, controller, commit, requestLow } = asyncSheet(t);
+  requestLow();
+  controller.settle('high');
+  env.fire();
+  assert.deepEqual(requested, ['low', 'high']);
+  assert.equal(state.dataset.mapLevel, 'middle');
+  assert.equal(state.dataset.mapTargetLevel, 'high');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+  assert.equal(state.content.inert, true);
+  commit('low');
+  assert.equal(state.dataset.mapTargetLevel, 'high');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+  commit('high');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+  env.fire();
+  assertCleanRest(state, 'high');
+  controller.destroy();
+});
+
+test('redirecting a committed middle to high keeps the shared layout visible while high is pending', t => {
+  const { heights, state, env, controller, commit } = asyncSheet(t, 'low');
+  const duration = mapSheetSettle(heights.low, heights.middle, 0, 'level').duration;
+  controller.settle('middle');
+  const up = env.clock();
+  up(duration * 2 / 3);
+  commit('middle');
+  up(duration * 0.7);
+  up(duration * 0.95);
+  const fadingIn = cssNumber(state.style, '--map-body-opacity');
+  assert.ok(fadingIn > 0 && fadingIn < 1);
+
+  controller.settle('high');
+  env.fire();
+  assert.equal(state.dataset.mapLevel, 'middle');
+  assert.equal(state.dataset.mapTargetLevel, 'high');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 1);
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.content.inert, false);
+  commit('high');
+  assertCleanRest(state, 'high');
+  controller.destroy();
+});
+
+test('resizing after landing updates the locked stop while a late React commit is still pending', t => {
+  const { heights, state, env, controller, commit } = asyncSheet(t);
+  controller.settle('low');
+  env.fire();
+  assert.equal(state.dataset.sheetMotion, 'settling');
+  heights.low = 132;
+  heights.high = 580;
+  env.resize();
+  assert.equal(state.style.get('--map-sheet-motion-height'), '580px');
+  assert.equal(state.style.get('transform'), 'translate3d(0, 448px, 0)');
+  assert.equal(state.pageStyle.get('--live-field-map-sheet-height'), '132px');
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 0);
+  assert.equal(state.content.inert, true);
+  commit('low');
+  assert.equal(state.style.get('transform'), 'translate3d(0, 448px, 0)');
+  env.fire();
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('a replaced settle cancels its pending unlock and completion callback', t => {
+  const { heights, state, env, controller, commit } = asyncSheet(t);
+  const completed: MapSheetLevel[] = [];
+  controller.settle('high', () => completed.push('high'));
+  env.fire();
+  assert.equal(state.dataset.mapTargetLevel, 'high');
+  assert.equal(state.dataset.mapLevel, 'middle');
+
+  controller.settle('low', () => completed.push('low'));
+  const at = env.clock();
+  const duration = mapSheetSettle(heights.high, heights.low, 0, 'level').duration;
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 1);
+  at(duration / 3);
+  assertNear(cssNumber(state.style, '--map-body-opacity'), 0.5, 'mounted full layout fades before the low swap');
+  commit('high');
+  assert.equal(state.dataset.mapTargetLevel, 'low', 'the late high commit cannot release the new settle');
+  at(duration * 2 / 3);
+  commit('low');
+  at(duration);
+  env.fire();
+  assert.deepEqual(completed, ['low']);
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('committing low during a caught high → low settle preserves both visual values at a stationary finger', t => {
+  const { state, controller, commit, requestLow } = asyncSheet(t, 'high');
+  requestLow();
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 440, at: 100 }); // exhaust the original 48px header bias
+  const header = cssNumber(state.style, '--map-header-t');
+  const body = cssNumber(state.style, '--map-body-opacity');
+  assert.ok(header > 0 && header < 1);
+  assert.equal(body, 0);
+  commit('low');
+  controller.move({ y: 440, at: 140 });
+  assert.equal(cssNumber(state.style, '--map-header-t'), header);
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), body);
+  assert.equal(state.content.inert, true);
+  controller.destroy();
+});
+
+test('grabbing a cross-low settle after the 2/3 swap keeps the uncommitted layout hidden and inert until React commits', t => {
+  // Between the 2/3 mark and the React commit, displayedLevel has already
+  // flipped across the low boundary but dataset.mapLevel hasn't. A grab here
+  // used to let a 60px drag decay the body-bias and reveal the stale mounted
+  // layout at full opacity with inert=false — only to swap in the committed
+  // layout visibly a frame later. The fix keeps the body at 0 and inert=true
+  // whenever the mounted side disagrees with displayedLevel across low.
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet('middle', heights);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; } }), // async: no dataset write
+    () => {});
+  env.fire();
+  const duration = mapSheetSettle(heights.middle, heights.low, 0, 'level').duration;
+  controller.settle('low');
+  const at = env.clock();
+  at(duration * 2 / 3);
+  assert.equal(state.level, 'low');
+  assert.equal(state.dataset.mapLevel, 'middle');
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+
+  // Grab mid-swap, drag 60px — well past the 48px bias-decay window.
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 440, at: 100 });
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000',
+    'uncommitted cross-low layout must stay hidden even after the bias decays');
+  assert.equal(state.content.inert, true,
+    'invisible body must also be inert so Tab / Enter cannot reach stale controls');
+
+  // React commits mid-drag; sync() re-seeds the drag bias around the newly
+  // matched layout. Return to the start so the release stays at 'low'.
+  state.dataset.mapLevel = 'low';
+  controller.sync('low');
+  controller.move({ y: 500, at: 300 });
+  controller.release({ y: 500, at: 320 });
+  env.fire();
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('data-map-target-level reflects the in-flight destination and is undefined at rest, during drag, and when closing', t => {
+  const { heights, env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  assert.equal(state.dataset.mapTargetLevel, undefined, 'clear at rest');
+
+  // Cross-low settle: target exposed through the fade, cleared at rest.
+  controller.settle('low');
+  assert.equal(state.dataset.mapTargetLevel, 'low');
+  const at = env.clock();
+  at(mapSheetSettle(heights.middle, heights.low, 0, 'level').duration / 3);
+  assert.equal(state.dataset.mapTargetLevel, 'low', 'held mid-fade');
+  at(1000);
+  assert.equal(state.dataset.mapTargetLevel, undefined, 'cleared at rest');
+
+  // middle ↔ high settle also exposes the target.
+  controller.settle('middle');
+  env.fire();
+  controller.settle('high');
+  assert.equal(state.dataset.mapTargetLevel, 'high');
+  env.fire();
+  assert.equal(state.dataset.mapTargetLevel, undefined, 'cleared at rest');
+
+  // A grab clears the target — the finger owns it now.
+  controller.settle('middle');
+  assert.equal(state.dataset.mapTargetLevel, 'middle');
+  controller.begin({ y: 400, at: 0 });
+  assert.equal(state.dataset.mapTargetLevel, undefined, 'drag clears target');
+  controller.move({ y: 420, at: 40 });
+  assert.equal(state.dataset.mapTargetLevel, undefined);
+  controller.release({ y: 420, at: 60 });
+  env.fire();
+
+  // Closing clears the target so nothing suggests a landing level.
+  controller.settle('closed');
+  assert.equal(state.dataset.mapTargetLevel, undefined, 'close clears target');
+  env.fire();
+  assert.equal(state.dataset.mapTargetLevel, undefined, 'still clear after close');
+  controller.destroy();
+});
+
+test('middle ↔ high settles and drags never mark data-map-cross-low', t => {
+  const { heights, env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('high');
+  let at = env.clock();
+  at(mapSheetSettle(heights.middle, heights.high, 0, 'level').duration / 2);
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.style.has('--map-body-opacity'), false);
+  assert.equal(state.style.has('--map-header-t'), false);
+  at(1000);
+  assertCleanRest(state, 'high');
+  controller.begin({ y: 400, at: 0 });
+  controller.move({ y: 380, at: 60 });
+  // -14px travel: height 626, inside the tremor/return band so release() stays
+  // at 'high' instead of stepping down to 'middle'. A larger travel would cross
+  // mapSheetDestination's step-down leaveThreshold and turn this into a cross-low
+  // settle that breaks the assertCleanRest(state, 'high') check below.
+  controller.move({ y: 414, at: 120 });
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.style.has('--map-body-opacity'), false);
+  controller.release({ y: 414, at: 400 });
+  env.fire();
+  assertCleanRest(state, 'high');
+  controller.settle('middle');
+  at = env.clock();
+  at(40);
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  at(1000);
+  assertCleanRest(state, 'middle');
+  controller.destroy();
+});
+
+test('opening slides in crisply at its destination level without cross-low visuals', t => {
+  for (const level of ['low', 'middle'] as const) {
+    const { env, state, controller } = syncSheet(t, level);
+    env.frameAt(60);
+    assert.equal(state.dataset.sheetMotion, 'settling');
+    assert.equal(state.dataset.mapCrossLow, undefined);
+    assert.equal(state.style.has('--map-header-t'), false);
+    assert.equal(state.style.has('--map-body-opacity'), false);
+    env.fire();
+    assertCleanRest(state, level);
+    controller.destroy();
+  }
+});
+
+test('resizing during opening preserves the visible height and the opening duration', t => {
+  const { env, heights, state, controller } = syncSheet(t, 'middle');
+  const at = env.clock();
+  at(30);
+  const transform = state.style.get('transform');
+  heights.high += 40;
+  env.resize();
+  const offset = () => Number(/translate3d\(0, ([-.\d]+)px/.exec(state.style.get('transform') ?? '')?.[1]);
+  const previousOffset = Number(/translate3d\(0, ([-.\d]+)px/.exec(transform ?? '')?.[1]);
+  assertNear(offset() - previousOffset, 40, 'visible top across resize');
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  const resized = env.clock();
+  resized(MAP_SHEET_OPEN_DURATION_MS - 1);
+  assert.equal(state.dataset.sheetMotion, 'settling');
+  resized(MAP_SHEET_OPEN_DURATION_MS);
+  assertCleanRest(state, 'middle');
+  controller.destroy();
+});
+
+test('closing from rest keeps the content untouched while it translates away', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('closed');
+  env.frameAt(60);
+  assert.equal(state.dataset.sheetMotion, 'closing');
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.style.has('--map-body-opacity'), false);
+  controller.destroy();
+});
+
+test('closing in the middle of a cross-low fade freezes header and opacity instead of flashing back', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('low');
+  env.frameAt(60);
+  const body = state.style.get('--map-body-opacity');
+  const header = state.style.get('--map-header-t');
+  assert.ok(body && parseFloat(body) > 0 && parseFloat(body) < 1, `expected a mid-fade opacity, saw ${body}`);
+  controller.settle('closed');
+  assert.equal(state.style.get('--map-body-opacity'), body);
+  assert.equal(state.style.get('--map-header-t'), header);
+  const at = env.clock();
+  at(40);
+  assert.equal(state.style.get('--map-body-opacity'), body);
+  assert.equal(state.style.get('--map-header-t'), header);
+  controller.destroy();
+  assert.equal(state.style.size, 0);
+});
+
+test('grabbing a cross-low settle mid-fade continues from the painted values, then follows the finger', t => {
+  const { heights, env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('low');
+  const at = env.clock();
+  at(mapSheetSettle(heights.middle, heights.low, 0, 'level').duration / 3);
+  const body = state.style.get('--map-body-opacity');
+  const header = state.style.get('--map-header-t');
+  controller.begin({ y: 500, at: 0 });
+  assert.equal(state.dataset.sheetMotion, 'dragging');
+  assert.equal(state.style.get('--map-body-opacity'), body, 'no opacity jump on grab');
+  assert.equal(state.style.get('--map-header-t'), header, 'no header jump on grab');
+  assert.equal(state.level, 'middle', 'the mounted layout is kept for the finger');
+  controller.move({ y: 470, at: 80 }); // 30px — still blending back
+  controller.move({ y: 440, at: 160 }); // 60px ≥ 48px — bias gone
+  // A mounted middle layout fades exactly with the height progress, like the header.
+  assert.equal(state.style.get('--map-body-opacity'), state.style.get('--map-header-t'));
+  controller.release({ y: 440, at: 400 });
+  env.fire();
+  assertCleanRest(state, state.level);
+  controller.destroy();
+});
+
+test('catching a closing middle sheet in the low band preserves full opacity, then blends back to the finger within 48px', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('closed');
+  env.frameAt(30);
+  assert.equal(state.dataset.mapCrossLow, undefined, 'closing from rest keeps the content untouched');
+  controller.begin({ y: 500, at: 300 });
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), 1, 'grabbing must not dim the content');
+  controller.move({ y: 492, at: 320 });
+  const near = cssNumber(state.style, '--map-body-opacity');
+  assert.ok(near > 0.85, `within 8px the content must still be nearly opaque, saw ${near}`);
+  controller.move({ y: 440, at: 400 }); // 60px ≥ 48px
+  const natural = cssNumber(state.style, '--map-body-opacity');
+  controller.move({ y: 440, at: 400 });
+  assert.equal(cssNumber(state.style, '--map-body-opacity'), natural, 'a decayed bias never revives');
+  controller.move({ y: 500, at: 460 });
+  const folded = cssNumber(state.style, '--map-body-opacity');
+  assert.ok(folded < 0.5, `returning to the start height follows the raw progress, saw ${folded}`);
+  controller.release({ y: 500, at: 470 });
+  env.fire();
+  controller.destroy();
+});
+
+test('releasing after a tiny drag starts the settle at the last painted opacity and converges by rest', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('closed');
+  env.frameAt(30);
+  controller.begin({ y: 500, at: 300 });
+  controller.move({ y: 488, at: 320 });
+  const preRelease = state.style.get('--map-body-opacity');
+  assert.ok(preRelease && parseFloat(preRelease) < 1, `expected a partially decayed opacity, saw ${preRelease}`);
+  const preHeader = state.style.get('--map-header-t');
+  controller.release({ y: 488, at: 330 });
+  assert.equal(state.style.get('--map-body-opacity'), preRelease);
+  assert.equal(state.style.get('--map-header-t'), preHeader);
+  env.fire();
+  assert.equal(state.style.size, 0);
+  controller.destroy();
+});
+
+test('catching a drawer that is still settling preserves the painted opacity across the second grab', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('closed');
+  env.frameAt(30);
+  controller.begin({ y: 500, at: 300 });
+  controller.move({ y: 512, at: 320 });
+  controller.release({ y: 512, at: 330 });
+  env.frameAt(30);
+  const midSettle = state.style.get('--map-body-opacity');
+  assert.ok(midSettle !== undefined && parseFloat(midSettle) > 0 && parseFloat(midSettle) < 1,
+    `mid-settle opacity must sit between 0 and 1, saw ${midSettle}`);
+  const midHeader = state.style.get('--map-header-t');
+  controller.begin({ y: 490, at: 500 });
+  assert.equal(state.style.get('--map-body-opacity'), midSettle);
+  assert.equal(state.style.get('--map-header-t'), midHeader);
+  controller.destroy();
+});
+
+test('a resize retargeting after onLevel fires keeps the sheet hidden until React commits', t => {
+  const heights = motionHeights();
+  const env = installDragGlobals(t, heights);
+  const state = installDragSheet('middle', heights);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; } }), // async: no dataset.mapLevel write
+    () => {});
+  env.fire();
+  const duration = mapSheetSettle(heights.middle, heights.low, 0, 'level').duration;
+  controller.settle('low');
+  const at = env.clock();
+  at(duration * 2 / 3);
+  // onLevel('low') fired at the 2/3 swap; dataset.mapLevel is still 'middle'.
+  assert.equal(state.level, 'low');
+  assert.equal(state.dataset.mapLevel, 'middle');
+  // A viewport change mid-settle retargets the animation to the (updated) stop.
+  heights.low = 132;
+  env.resize();
+  const at2 = env.clock();
+  at2(1000); // drive the retargeted settle to finish
+  // finish() must keep the sheet pinned: the uncommitted layout underneath is
+  // still 'middle' in the DOM, so unlocking here would flash it.
+  assert.equal(state.style.get('--map-body-opacity'), '0.0000');
+  assert.equal(state.style.get('--map-sheet-motion-height'), `${heights.high}px`);
+  // The incoming layout fades at the resized stop before releasing the lock.
+  state.dataset.mapLevel = 'low';
+  controller.sync('low');
+  assert.equal(state.style.get('transform'), `translate3d(0, ${heights.high - heights.low}px, 0)`);
+  env.fire();
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('resize() mid cross-low retargets the settle without jumping the fade', t => {
+  const { heights, env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('low');
+  let at = env.clock();
+  at(mapSheetSettle(heights.middle, heights.low, 0, 'level').duration / 3);
+  const body = state.style.get('--map-body-opacity');
+  heights.low = 132;
+  env.resize();
+  assert.equal(state.style.get('--map-body-opacity'), body, 'the retargeted settle starts at the painted opacity');
+  assert.equal(state.level, 'middle');
+  at = env.clock();
+  at(1000);
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('prefers-reduced-motion: reduce swaps cross-low levels immediately with no transition state', t => {
+  const { state, controller } = syncSheet(t, 'middle', true);
+  controller.settle('low');
+  assertCleanRest(state, 'low');
+  controller.settle('middle');
+  assertCleanRest(state, 'middle');
+  controller.destroy();
+});
+
+test('suspending a cross-low settle skips the incoming fade on a late commit', async t => {
+  for (const landed of [false, true]) {
+    await t.test(landed ? 'after landing' : 'during travel', t => {
+      const { state, controller, env, commit, requestLow } = asyncSheet(t);
+      requestLow();
+      if (landed) env.fire();
+      controller.suspend();
+      assert.equal(state.dataset.mapLevel, 'middle');
+      commit('low');
+      assertCleanRest(state, 'low');
+      controller.destroy();
+    });
+  }
+});
+
+test('reduced motion leaves the body interactive during drag and waits for React without a transform', t => {
+  const heights = motionHeights();
+  const state = installDragSheet('middle', heights);
+  installDragGlobals(t, heights, true);
+  const controller = createMapSheetDrag(state.sheet as unknown as HTMLElement,
+    () => ({ level: state.level, onLevel: next => { state.level = next; } }), () => {});
+  controller.begin({ y: 300, at: 0 });
+  controller.move({ y: 440, at: 100 });
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  assert.equal(state.content.inert, false);
+  controller.release({ y: 440, at: 250 });
+  assert.equal(state.level, 'low');
+  assert.equal(state.dataset.mapLevel, 'middle');
+  assert.equal(state.style.size, 0);
+  assert.equal(state.content.inert, false);
+  state.dataset.mapLevel = 'low';
+  controller.sync('low');
+  assertCleanRest(state, 'low');
+  controller.destroy();
+});
+
+test('begin, suspend and destroy each leave the sheet at rest with no leftover inline styles or cross-low attribute', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.begin({ y: 500, at: 0 });
+  controller.move({ y: 580, at: 90 }); // into the low band
+  assert.equal(state.dataset.mapCrossLow, 'active');
+  controller.suspend();
+  assert.equal(state.style.size, 0);
+  assert.equal(state.dataset.sheetMotion, 'rest');
+  assert.equal(state.dataset.mapCrossLow, undefined);
+  controller.settle('low');
+  env.frameAt(60);
+  assert.equal(state.dataset.mapCrossLow, 'active');
+  controller.suspend();
+  assertCleanRest(state, 'low');
+  controller.settle('middle');
+  env.frameAt(40);
+  assert.equal(state.dataset.mapCrossLow, 'active');
+  controller.destroy();
+  assert.equal(state.style.size, 0);
+  assert.equal(state.dataset.sheetMotion, undefined);
+  assert.equal(state.dataset.mapCrossLow, undefined);
+});
+
+test('a high → low drag marks data-map-cross-low only inside the low band and rests clean after release', t => {
+  const { env, state, controller } = syncSheet(t, 'middle');
+  env.fire();
+  controller.settle('high');
+  env.fire();
+  controller.begin({ y: 400, at: 100 });
+  controller.move({ y: 820, at: 200 }); // height 220, below middle
+  assert.equal(state.dataset.mapCrossLow, 'active');
+  assert.ok(cssNumber(state.style, '--map-body-opacity') < 0.999);
+  assert.equal(state.level, 'high');
+  controller.release({ y: 820, at: 240 });
+  env.fire();
+  assertCleanRest(state, 'low');
   controller.destroy();
 });

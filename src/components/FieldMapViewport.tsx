@@ -59,7 +59,7 @@ type Press = {
 type Tap = { camera: FieldMapCamera; at: number; point: FieldMapPoint; booth?: BoothTarget; pointerType: string; timer?: ReturnType<typeof setTimeout> };
 type Pinch = { center: FieldMapPoint; distance: number; camera: FieldMapCamera };
 
-const doubleDelay = 290;
+const doubleDelay = 220;
 const holdDelay = 520;
 const movementTolerance = 8;
 const doubleTolerance = 26;
