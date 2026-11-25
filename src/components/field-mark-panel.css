@@ -51,3 +51,9 @@
 .field-mark-commands button[aria-pressed='true'] {
   border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); background: var(--ui-accent-soft);
 }
+.field-mark-command-preview {
+  display: grid; gap: 3px; padding: 8px 10px; background: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+}
+.field-mark-command-preview small { color: var(--ui-ink-muted); font-size: 11px; }
+.field-mark-command-preview p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ui-ink); white-space: pre-wrap; overflow-wrap: anywhere; }

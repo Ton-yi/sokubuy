@@ -47,6 +47,8 @@
   border:0; border-radius:var(--ui-r-pill); background:var(--ui-accent); color:var(--ui-accent-fg); font-size:.92rem; font-weight:650; white-space:nowrap;
 }
 .booth-purchase-confirm:not(:disabled):hover { background:var(--ui-accent-hover); }
+.booth-purchase-confirm:disabled { opacity:.45; cursor:not-allowed; }
+.booth-purchase-route-confirm { min-height:44px; padding-inline:16px; }
 
 /* 全/少/无 semantic status pill — MUST preserve semantic color distinction */
 .booth-purchase-status {

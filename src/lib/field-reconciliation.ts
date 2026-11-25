@@ -26,6 +26,7 @@ export type LedgerBoothPricing = {
 export type ReconciliationLine = {
   boothPricing?: LedgerBoothPricing;
   boothExpenseId?: string;
+  unallocatedItemId?: string;
   originalReceiptAmountMinor?: number | null;
   requestId: string;
   taskId: string | null;

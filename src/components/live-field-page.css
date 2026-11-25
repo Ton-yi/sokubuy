@@ -175,7 +175,8 @@ body.field-document-lock {
 .live-field-route-navigation button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:44px; }
 .live-field-map-context .live-field-route-navigation button { background:var(--ui-surface-lowest); box-shadow:0 2px 9px var(--ui-shadow-color); }
 .live-field-route-sheet-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
-.live-field-route-sheet-actions > button { display:inline-flex; align-items:center; gap:5px; }
+.live-field-route-confirm-slot { display:flex; margin-inline-start:auto; }
+.live-field-route-confirm-slot:empty { display:none; }
 .live-field-mark-sheet { display:grid; gap:12px; padding-block:2px 8px; }
 .live-field-map-loading { display:grid; position:absolute; inset:0; place-items:center; padding:90px 18px; text-align:center; color:var(--ui-ink-muted); }
 .live-field-page[data-map-sheet-level] .live-field-nav { z-index:8; pointer-events:none; }

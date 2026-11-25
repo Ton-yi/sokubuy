@@ -151,8 +151,10 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   const entries = new Map(draft.products.map(item => [item.key, item]));
   const grouping = fieldBoothProductGroups(working);
   const products = grouping.map(group => {
-    const quantity = draft.outcome === 'unavailable' ? 0 : draft.outcome === 'purchased' ? group.quantity : entries.get(group.key)?.quantity;
-    if (quantity === undefined || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > group.quantity) {
+    const entryQty = entries.get(group.key)?.quantity;
+    const quantity = draft.outcome === 'unavailable' ? 0
+      : draft.outcome === 'purchased' && (entryQty === undefined || entryQty < group.quantity) ? group.quantity : entryQty;
+    if (quantity === undefined || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 1_000_000) {
       throw new FieldWriteRejectedError('请按商品核对实际购买数。');
     }
     const actual = entries.get(group.key)?.actualUnitPriceMinor;
@@ -232,7 +234,7 @@ export async function loadBoothPurchaseAllocations(client: SupabaseClient, scope
       && typeof item.boothCode === 'string' && typeof item.note === 'string' && validMoney(item.amountMinor)
       && (item.eventDay === null || typeof item.eventDay === 'string') && Array.isArray(item.products)
       && item.products.every(product => product && typeof product.key === 'string' && typeof product.name === 'string'
-        && typeof product.unitLabel === 'string' && Number.isSafeInteger(product.quantity) && product.quantity > 0
+        && typeof product.unitLabel === 'string' && Number.isSafeInteger(product.quantity) && product.quantity > 0 && product.quantity <= 1_000_000
         && (product.actualUnitPriceMinor === undefined || validMoney(product.actualUnitPriceMinor))
         && (product.referenceUnitPriceMinor === undefined || validMoney(product.referenceUnitPriceMinor))
         && validMoney(product.amountMinor) && Array.isArray(product.requests)
@@ -246,10 +248,11 @@ export async function loadBoothPurchaseAllocations(client: SupabaseClient, scope
 }
 
 export async function allocateBoothPurchase(client: SupabaseClient, scope: Scope, operationId: string, allocation: BoothPurchaseAllocation,
-  quantities: Readonly<Record<string, number>>, signal: AbortSignal) {
+  quantities: Readonly<Record<string, number>>, signal: AbortSignal, unallocated?: Readonly<Record<string, number>>) {
   const data = await request(client, scope, 'allocate_field_booth_purchase', {
     p_operation_id: operationId, p_receipt_id: allocation.id,
     p_expected_revision: allocation.revision, p_quantities: quantities,
+    ...(unallocated && Object.values(unallocated).some(quantity => quantity > 0) && { p_unallocated: unallocated }),
   }, signal);
   if (typeof data?.revision !== 'string') throw new Error('未取得分配回执，请重试。');
   return data as { revision: string };

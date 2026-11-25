@@ -116,7 +116,7 @@ function LedgerLine({
       <Clock3 size={13} aria-hidden="true" />
       <span>购买时间 {purchaseTime}（日本时间）</span>
     </p>}
-    {scope && line.taskId && !line.boothExpenseId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
+    {scope && line.taskId && !line.boothExpenseId && !line.unallocatedItemId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
       <summary><Camera size={13} aria-hidden="true" /><span>查看现场实拍</span></summary>
       {showPhotos && <FieldPhotoGallery {...scope} taskId={line.taskId} />}
     </details>}

@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { normalizeFieldChatBoothCode } from '../lib/field-chat-booths.ts';
-import type { FieldMarkCommand } from '../lib/field-mark-commands.ts';
+import { expandFieldMarkCommand, type FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './field-mark-panel.css';
 
-export type FieldMarkHallOption = { id: string; name: string };
+export type FieldMarkHallOption = { id: string; name: string; venueName?: string };
 export type FieldMarkBoothOption = {
   id: string;
   code: string;
@@ -83,6 +83,10 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
   const initialBooth = boothChoice ? undefined : hallBooths.find(booth => booth.id === initialBoothId);
   const query = boothChoice?.query ?? initialBooth?.code ?? '';
   const selectedBooth = initialBooth ?? hallBooths.find(booth => booth.id === boothChoice?.id) ?? resolveBooth(hallBooths, query);
+  const hall = halls.find(option => option.id === hallId);
+  const hallLabel = hall?.venueName && halls.some(other => other.id !== hall.id && other.name === hall.name)
+    ? `${hall.name}（${hall.venueName}）` : hall?.name;
+  const previewPrefix = selectedBooth ? `@@${selectedBooth.code} ` : hallLabel ? `@${hallLabel} ` : '';
   const matches = useMemo(() => {
     const code = menu === 'filtered' ? searchCode(query) : '';
     const name = menu === 'filtered' ? searchText(query) : '';
@@ -184,6 +188,10 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
       <span>快捷指令</span>
       <div>{commands.map(item => <button key={item.id} type="button" aria-pressed={command?.id === item.id}
         disabled={busy} onClick={() => setCommandId(previous => previous === item.id ? undefined : item.id)}>{item.label}</button>)}</div>
+    </div>}
+    {command && <div className="field-mark-command-preview" role="status" aria-live="polite" aria-label="快捷指令预览">
+      <small>发送草稿预览</small>
+      <p>{previewPrefix + expandFieldMarkCommand(command.template).text}</p>
     </div>}
     {error && <p className="field-error" role="alert">{error}</p>}
   </div>;

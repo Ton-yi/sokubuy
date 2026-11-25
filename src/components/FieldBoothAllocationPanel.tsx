@@ -20,7 +20,7 @@ type Props = Scope & {
 };
 
 function progressLabel(invalid: boolean, remaining: number, unit: string) {
-  if (invalid) return '数量须在各自需求范围内';
+  if (invalid) return '请填写有效的非负整数数量';
   if (!remaining) return '已分配齐';
   return (remaining < 0 ? '多分 ' : '待分 ') + Math.abs(remaining) + ' ' + unit;
 }
@@ -38,12 +38,18 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
   const retry = useRef<{ id: string; payload: string } | null>(null);
   useEffect(() => () => write.current?.abort(), []);
 
-  const { quantities, products, complete } = checkBoothAllocation(allocation, values);
+  const { quantities, unallocated, products, complete } = checkBoothAllocation(allocation, values);
+
+  function edit(kind: keyof typeof values, key: string, value: string) {
+    onEdit();
+    setValues(previous => ({ ...previous, [kind]: { ...previous[kind], [key]: value } }));
+    setError('');
+  }
 
   async function submit() {
     if (write.current || blocked || !complete) return;
     const controller = new AbortController();
-    const payload = JSON.stringify(quantities);
+    const payload = JSON.stringify([quantities, unallocated]);
     const id = retry.current?.payload === payload ? retry.current.id : operationId();
     retry.current = { payload, id };
     write.current = controller;
@@ -51,7 +57,7 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
     setError('');
     try {
       await withFieldRequestDeadline(controller.signal, signal =>
-        allocateBoothPurchase(scope.client, scope, id, allocation, quantities, signal));
+        allocateBoothPurchase(scope.client, scope, id, allocation, quantities, signal, unallocated));
       if (!controller.signal.aborted) onConfirmed(allocation);
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -74,15 +80,15 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
     <header><strong>{allocation.boothCode || '未定位摊位'}</strong><small>{formalDayLabel(allocation.eventDay)}</small></header>
     <p>{paidLabel(allocation.amountSource)} {ledgerMoney(allocation.amountMinor)}</p>
     {allocation.note && <p className="field-booth-allocation-note">{allocation.note}</p>}
-    {products.map(({ product, invalidTasks, remaining }) => <fieldset key={product.key} disabled={saving || blocked}>
+    {products.map(({ product, invalidTasks, invalidUnallocated, remaining }) => <fieldset key={product.key} disabled={saving || blocked}>
       <legend>{product.name}</legend>
       <dl className="field-ledger-details">
         <FieldProductPriceFacts {...product} requestedQuantity={product.requests.reduce((sum, request) => sum + request.requested, 0)} />
       </dl>
       <div className="field-booth-allocation-amount">
         <span>实购 {product.quantity} {product.unitLabel}{product.amountMinor !== null && ' · 分摊金额 ' + ledgerMoney(product.amountMinor)}</span>
-        <span data-invalid={Boolean(invalidTasks.size) || remaining < 0 || undefined} aria-live="polite">
-          {progressLabel(Boolean(invalidTasks.size), remaining, product.unitLabel)}
+        <span data-invalid={Boolean(invalidTasks.size) || invalidUnallocated || remaining < 0 || undefined} aria-live="polite">
+          {progressLabel(Boolean(invalidTasks.size) || invalidUnallocated, remaining, product.unitLabel)}
         </span>
       </div>
       {product.requests.map(request => <label key={request.taskId}>
@@ -90,13 +96,15 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
         <small>需要 {request.requested} {product.unitLabel}</small>
         <input type="text" inputMode="numeric" autoComplete="off" aria-label={product.name + ' · ' + request.customerName + ' 的分配数量'}
           aria-invalid={invalidTasks.has(request.taskId)}
-          value={values[request.taskId] ?? ''} onFocus={event => event.currentTarget.select()} onChange={event => {
-            const value = event.currentTarget.value;
-            onEdit();
-            setValues(previous => ({ ...previous, [request.taskId]: value }));
-            setError('');
-          }} />
+          value={values.tasks[request.taskId] ?? ''} onFocus={event => event.currentTarget.select()}
+          onChange={event => edit('tasks', request.taskId, event.currentTarget.value)} />
       </label>)}
+      <label>
+        <span>未分配</span><small>记入未分配栏位</small>
+        <input type="text" inputMode="numeric" autoComplete="off" aria-label={product.name + ' · 未分配数量'}
+          aria-invalid={invalidUnallocated} value={values.unallocated[product.key] ?? ''}
+          onFocus={event => event.currentTarget.select()} onChange={event => edit('unallocated', product.key, event.currentTarget.value)} />
+      </label>
     </fieldset>)}
     {error && <p role="alert">{error}</p>}
     <button type="submit" className="primary" disabled={saving || blocked || !complete}>
@@ -166,7 +174,7 @@ function ScopedAllocationPanel({ client, teamId, eventId, userId, day, revision,
   if (!pending && !loadError && (!feedback || settlement && !feedback.error)) return null;
   return <section className="field-booth-allocation" aria-label="待分配商品">
     {(pending || loadError) && <h2>待分配商品</h2>}
-    {settlement && pending && <p>这些摊位已经记录少货。请先把实购数量分给各客户，再核对账目并结算。</p>}
+    {settlement && pending && <p>请核对每位客户和未分配栏位的数量，再核对账目并结算。</p>}
     {loadError && <p role="alert">{loadError} <button type="button" className="text-button" onClick={refresh}>重新读取</button></p>}
     {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     {visible.map(allocation => <AllocationForm key={allocation.id + ':' + allocation.revision} allocation={allocation}

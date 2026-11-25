@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { boothRecordingRows, validateBoothPurchasePhoto, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
-import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, editBoothProduct, fromBoothSubmission, initialBoothPurchaseInput, productQuantityInput, productUnitPriceInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, withBoothProductEdits, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import { MAX_FIELD_PRODUCT_QUANTITY, boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, editBoothProduct, fromBoothSubmission, initialBoothPurchaseInput, productQuantityInput, productUnitPriceInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, withBoothProductEdits, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
@@ -34,6 +34,7 @@ type Props = {
   retryProductEdits?: () => void;
   statusTarget?: HTMLElement | null;
   estimateTarget?: HTMLElement | null;
+  confirmTarget?: HTMLElement | null;
   hideSummary?: boolean;
   canEdit: boolean;
   busy?: boolean;
@@ -72,7 +73,7 @@ export default function FieldBoothPurchaseEditor(props: Props) {
   return <PurchaseEntry key={props.storageKey} {...props} />;
 }
 
-function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, edits = emptyEdits, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
+function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, confirmTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, edits = emptyEdits, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
@@ -183,7 +184,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     const product = products.find(item => item.key === active.key);
     if (!product) { setError('商品清单已变更，请重新核对。'); return false; }
     const { field, text, key } = active;
-    const limit = field === 'quantity' ? product.quantity : undefined;
+    const limit = field === 'quantity' ? MAX_FIELD_PRODUCT_QUANTITY : undefined;
     const value = fieldInteger(text, limit);
     if (value === null && (field === 'quantity' || text.trim())) {
       setError(field === 'quantity' ? product.name + '的实购数量须为 0 至 ' + limit + ' 的整数，已保留原数量。'
@@ -217,8 +218,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     if (!commitProduct()) return;
     const product = products.find(item => item.key === key);
     if (!product) return;
-    const currentQty = fieldInteger(productQuantityInput(latest.current, product), product.quantity) ?? product.quantity;
-    const nextQty = Math.max(0, Math.min(product.quantity, currentQty + delta));
+    const currentQty = fieldInteger(productQuantityInput(latest.current, product), MAX_FIELD_PRODUCT_QUANTITY) ?? product.quantity;
+    const nextQty = Math.max(0, Math.min(MAX_FIELD_PRODUCT_QUANTITY, currentQty + delta));
     if (nextQty === currentQty) return;
     const next = editBoothProduct(latest.current, products, key, 'quantity', String(nextQty));
     if (onProductEdit) {
@@ -389,8 +390,9 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   const statusButton = <button type="button" className="booth-purchase-status" data-outcome={input.outcome} disabled={locked}
     aria-label={'购买状态 ' + labels[input.outcome] + '，点击切换至' + labels[nextOutcome[input.outcome]]}
     onMouseDown={event => event.preventDefault()} onClick={() => setFields({ outcome: nextOutcome[input.outcome] })}>{symbols[input.outcome]}</button>;
-  const confirmButton = <button type="button" className="booth-purchase-confirm" disabled={locked || changed}
+  const renderConfirmButton = (className: string) => <button type="button" className={className} data-no-swipe disabled={locked || changed}
     onMouseDown={event => event.preventDefault()} onClick={() => void confirm()}>{saving ? '保存中…' : '确认' + labels[input.outcome]}</button>;
+  const confirmButton = renderConfirmButton('booth-purchase-confirm');
   const feedback = <>
     <FieldProductEditStatus status={productEditStatus} onRetry={retryProductEdits} />
     {changed && <div className="field-notice" role="status">共享购买记录已有更新。
@@ -409,6 +411,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   return <div ref={entry} className="booth-purchase" aria-label="购买情况记录" data-summary-hidden={hideSummary || undefined}
     data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
     {estimateTarget && createPortal(expectedLabel, estimateTarget)}
+    {confirmTarget && createPortal(renderConfirmButton('booth-purchase-confirm booth-purchase-route-confirm'), confirmTarget)}
     {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
     {!hideSummary && <div className="booth-purchase-summary">
       <div className="booth-purchase-headings">
