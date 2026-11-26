@@ -1,7 +1,7 @@
 import FieldCachedImage from './FieldCachedImage.tsx';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { buildFieldImageGallery, useFieldImageSource } from '../lib/field-image-gallery.ts';
@@ -9,9 +9,17 @@ import { filterFieldMapBooths } from '../lib/field-map-search.ts';
 import { pruneRouteSelection, toggleRouteSelection, type SelectionExitOrigin } from '../lib/field-selection.ts';
 import { useSelectionExitGuard } from './useSelectionExitGuard.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
-import type { FieldSavedRoute } from '../lib/field-route-library.ts';
+import {
+  defaultFieldRouteArrowStyle,
+  isFieldRouteArrowStyleEqual,
+  type FieldRouteArrowStyle,
+} from '../lib/field-route-arrow-style.ts';
+import { resolveFieldRouteIntrinsicStyle, type FieldRouteDraft } from '../lib/field-route-library.ts';
+import { summarizeRouteArrowStyle } from '../lib/field-settings-presets.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { classifyTaskCardSwipe, taskCardSwipeIntent } from '../lib/swipe.ts';
+import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
+import { FieldRouteArrowPreview, FieldRouteArrowStyleEditor } from './FieldRouteArrowSettings.tsx';
 import { FieldSearchBox } from './FieldTaskSearch.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './live-field-task-card.css';
@@ -21,7 +29,7 @@ type ImageKind = 'catalog' | 'booth';
 type Point = { x: number; y: number };
 type RouteDrag = { ids: ReadonlySet<string>; before?: string; targeted?: true; point: Point; name: string };
 type EditorProps = {
-  draft: FieldSavedRoute;
+  draft: FieldRouteDraft;
   maps: readonly EventMapRow[];
   groups: readonly FieldBoothTodo[];
   scope: FieldTaskLocationScope;
@@ -38,6 +46,17 @@ type EditorProps = {
   searchTarget: HTMLElement | null;
   footerTarget: HTMLElement | null;
   error?: string;
+  originalVisibility?: 'shared' | 'private';
+  canManageVisibility?: boolean;
+  canDelete?: boolean;
+  saving?: boolean;
+  personalDefaultStyle?: FieldRouteArrowStyle;
+  onVisibilityChange?: (visibility: 'shared' | 'private') => void;
+  onStyleChange?: (patch: Partial<FieldRouteArrowStyle>, continuous?: boolean) => void;
+  onLoadPersonalDefault?: () => void;
+  onTogglePersonalStyle?: (usePersonalStyle: boolean) => void;
+  onDuplicate?: () => void;
+  onDelete?: () => void;
 };
 
 const imageLabels: Record<ImageKind, string> = { catalog: '品书图', booth: '摊位图' };
@@ -407,17 +426,36 @@ export default function FieldRouteEditor(props: EditorProps) {
 }
 
 function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapChange, onAdd, onRemove, onOrder, onOpenBooth,
-  onSave, onCancel, onPreview, searchTarget, footerTarget, error }: EditorProps) {
+  onSave, onCancel, onPreview, searchTarget, footerTarget, error,
+  originalVisibility = 'shared', canManageVisibility = true, canDelete = true, saving = false,
+  personalDefaultStyle = defaultFieldRouteArrowStyle, onVisibilityChange, onStyleChange,
+  onLoadPersonalDefault, onTogglePersonalStyle, onDuplicate, onDelete }: EditorProps) {
   const list = useRef<HTMLOListElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const startSelect = useRef<HTMLButtonElement>(null);
+  const stylePanelId = useId();
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   const [imageKind, setImageKind] = useState<ImageKind>('catalog');
   const [imageOverrides, setImageOverrides] = useState<ReadonlyMap<string, ImageKind>>(() => new Map());
   const [selection, setSelection] = useState<ReadonlySet<string>>();
   const [drag, setDrag] = useState<RouteDrag>();
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [pendingPrivateTransfer, setPendingPrivateTransfer] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const visibility = draft.visibility ?? 'shared';
+  const draftStyle = useMemo(
+    () => resolveFieldRouteIntrinsicStyle(draft, personalDefaultStyle),
+    [draft, personalDefaultStyle],
+  );
+  const matchesPersonalDefault = isFieldRouteArrowStyleEqual(draftStyle, personalDefaultStyle);
+  const transfersTeammateRoute = Boolean(
+    !draft.isNew
+      && originalVisibility === 'shared'
+      && draft.ownerUserId
+      && draft.ownerUserId !== scope.userId,
+  );
   // When a row-check press straddles a selection-mode flip (e.g. the last
   // selected row is removed elsewhere between pointerdown and click), the
   // `key` swap below unmounts the "选择" button but a synthetic click or
@@ -515,18 +553,20 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     }, onOrder, shouldIgnoreTouch: shouldBlockTouchStart });
 
   function add(stop: FieldRouteStop | undefined) {
+    if (saving) return;
     if (!stop || stop.mapId !== draft.mapId) {
       setNotice('请输入完整摊位号，或选择有任务的摊位。');
       return;
     }
     if (ids.has(stop.boothId)) { setNotice(`${stop.boothCode} 已在路线中。`); return; }
+    if (stops.length >= 500) { setNotice('单条路线最多支持 500 个摊位。'); return; }
     onAdd(stop);
     setQuery('');
     setNotice(`已追加 ${stop.boothCode}`);
   }
 
   function changeHall(mapId: string) {
-    if (mapId === draft.mapId) return;
+    if (saving || mapId === draft.mapId) return;
     onMapChange(mapId);
     setQuery('');
     setNotice('');
@@ -535,8 +575,19 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     setImageOverrides(new Map());
   }
 
+  function selectVisibility(nextVisibility: 'shared' | 'private') {
+    if (!canManageVisibility || saving || nextVisibility === visibility) return;
+    setConfirmingDelete(false);
+    if (nextVisibility === 'private' && transfersTeammateRoute) {
+      setPendingPrivateTransfer(true);
+      return;
+    }
+    setPendingPrivateTransfer(false);
+    onVisibilityChange?.(nextVisibility);
+  }
+
   function remove(routeIds: readonly string[]) {
-    if (!routeIds.length) return;
+    if (saving || !routeIds.length) return;
     onRemove(routeIds);
     setNotice(`已从路线移除 ${routeIds.length} 个摊位`);
     const current = selectionRef.current;
@@ -567,6 +618,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
   }
 
   function moveBy(idsToMove: ReadonlySet<string>, direction: 'up' | 'down') {
+    if (saving) return;
     const active = stops.filter(stop => idsToMove.has(stop.boothId));
     if (!active.length) return;
     const edge = stops.indexOf(direction === 'up' ? active[0] : active[active.length - 1]);
@@ -578,34 +630,131 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
   }
 
   const activeBlock = stops.filter(stop => selected.has(stop.boothId));
-  const searchBox = <FieldSearchBox query={query} compact inputRef={input}
+  const searchBox = <div inert={saving || undefined}><FieldSearchBox query={query} compact inputRef={input}
     label="搜索要添加的摊位" placeholder="搜索或输入完整摊位号" maxLength={100}
-    onQuery={value => { setQuery(value); setNotice(''); }} onSubmit={() => {
-      if (query.trim()) add(resolveBooth(query));
+    onQuery={value => { if (saving) return; setQuery(value); setNotice(''); }} onSubmit={() => {
+      if (!saving && query.trim()) add(resolveBooth(query));
     }} results={() => {
       const candidates = filterFieldMapBooths([...byBooth.values()].filter(group => !ids.has(group.task.eventBoothId)), [], query).groups.slice(0, 12);
       if (!candidates.length) return null;
       return <ul className="field-route-editor__candidates" aria-label="有任务的摊位">
-        {candidates.map(({ task }) => <li key={task.eventBoothId}><button type="button" onClick={() => {
+        {candidates.map(({ task }) => <li key={task.eventBoothId}><button type="button" disabled={saving} onClick={() => {
           input.current?.focus({ preventScroll: true });
           add({ mapId: task.eventMapId, boothId: task.eventBoothId, boothCode: task.boothCode, visited: false });
         }}><Plus size={16} aria-hidden="true" /><strong>{task.boothCode}</strong>{task.boothName && <span>{task.boothName}</span>}</button></li>)}
       </ul>;
-    }} />;
+    }} /></div>;
   const footer = <div className="field-route-editor__footer">
-    <button type="button" className="primary field-route-editor__preview" onClick={onPreview}><MapIcon size={15} aria-hidden="true" />预览</button>
-    <button type="button" className="text-button" onClick={onCancel}>退出编辑</button>
-    <button type="button" className="primary" disabled={!draft.name.trim()} onClick={onSave}>保存路线</button>
+    <button type="button" className="primary field-route-editor__preview" disabled={saving} onClick={onPreview}><MapIcon size={15} aria-hidden="true" />预览</button>
+    <button type="button" className="text-button" disabled={saving} onClick={onCancel}>退出编辑</button>
+    <button type="button" className="primary" disabled={saving || !draft.name.trim()} onClick={onSave}>{saving ? '正在保存…' : '保存路线'}</button>
   </div>;
   return <section className="field-route-editor" aria-label="编排路线" data-no-swipe>
     {searchTarget && createPortal(searchBox, searchTarget)}
     <div className="field-route-editor__settings">
-      <input aria-label="路线名" placeholder="路线名" value={draft.name} maxLength={80} onChange={event => onName(event.target.value)} />
-      <select aria-label="所属展厅" value={draft.mapId} onChange={event => changeHall(event.target.value)}>
+      <input aria-label="路线名" placeholder="路线名" value={draft.name} maxLength={80} disabled={saving} onChange={event => onName(event.target.value)} />
+      <select aria-label="所属展厅" value={draft.mapId} disabled={saving} onChange={event => changeHall(event.target.value)}>
         {maps.map(map => <option key={map.id} value={map.id}>{map.hall?.name ? `${map.hall.name} · ${map.name}` : map.name}</option>)}
       </select>
     </div>
-    <div className="live-field-task-filter-bar field-route-editor__toolbar">
+    {onVisibilityChange && <div className="field-route-editor__access" data-visibility={visibility}>
+      <div className="field-route-editor__visibility-row">
+        <span className="field-route-editor__label">可见范围</span>
+        <SegmentedControl<'shared' | 'private'>
+          aria-label="路线可见范围"
+          value={visibility}
+          onValueChange={selectVisibility}
+          disabled={!canManageVisibility || saving}
+          fullWidth
+          size="sm"
+          scene="expressive"
+        >
+          <SegmentedControlItem value="shared">他人可见（共编）</SegmentedControlItem>
+          <SegmentedControlItem value="private">仅自己可见</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      {!canManageVisibility && <p className="field-route-editor__hint">{!draft.isNew && visibility === 'private'
+        ? '团队管理员已锁定路线可见性，这条私人路线将保持仅自己可见。'
+        : '团队管理员已锁定路线可见性，新建与编辑均保持团队共享。'}</p>}
+      {transfersTeammateRoute && visibility === 'private' && !pendingPrivateTransfer && <p className="field-route-editor__hint" role="status">
+        保存后，这条路线将归属到你的账号下，其他成员将无法继续看到。
+      </p>}
+      {pendingPrivateTransfer && <div className="field-route-editor__confirm" role="alert" data-tone="warn">
+        <p>这条共享路线由{draft.ownerName ? `「${draft.ownerName}」` : '其他成员'}创建。设为「仅自己可见」并保存后，路线归属将转移到你的账号下，其他成员将无法继续看到该路线。</p>
+        <div className="field-route-editor__confirm-actions">
+          <button type="button" className="secondary" disabled={saving} onClick={() => {
+            setPendingPrivateTransfer(false);
+            onVisibilityChange('private');
+          }}>确认设为仅自己可见</button>
+          <button type="button" className="text-button" disabled={saving} onClick={() => setPendingPrivateTransfer(false)}>保持他人可见</button>
+        </div>
+      </div>}
+      {!draft.isNew && (onDuplicate || (canDelete && onDelete)) && <div className="field-route-editor__manage-row">
+        {onDuplicate ? <button type="button" className="text-button" disabled={saving} onClick={onDuplicate}>
+          <Copy size={14} aria-hidden="true" />复制为新路线
+        </button> : <span />}
+        {canDelete && onDelete && <button type="button" className="text-button field-route-editor__danger"
+          disabled={saving} onClick={() => { setPendingPrivateTransfer(false); setConfirmingDelete(true); }}>
+          <Trash2 size={14} aria-hidden="true" />删除路线
+        </button>}
+      </div>}
+      {confirmingDelete && onDelete && <div className="field-route-editor__confirm" role="alert" data-tone="danger">
+        <p>确定删除路线「{draft.name.trim() || '未命名路线'}」？{originalVisibility === 'shared' ? '删除后团队所有成员都将无法继续使用这条路线。' : ''}</p>
+        <div className="field-route-editor__confirm-actions">
+          <button type="button" className="secondary field-route-editor__danger" disabled={saving} onClick={() => {
+            setConfirmingDelete(false);
+            onDelete();
+          }}>确认删除</button>
+          <button type="button" className="text-button" disabled={saving} onClick={() => setConfirmingDelete(false)}>取消</button>
+        </div>
+      </div>}
+    </div>}
+    {onStyleChange && <div className="field-route-editor__style-card" data-open={styleOpen || undefined} inert={saving || undefined}>
+      <button type="button" className="field-route-editor__style-trigger"
+        aria-expanded={styleOpen} aria-controls={stylePanelId}
+        onClick={() => setStyleOpen(open => !open)}>
+        <span className="field-route-editor__style-dots" aria-hidden="true">
+          {draftStyle.startCap !== 'none' && draftStyle.startCapColor && <i style={{ backgroundColor: draftStyle.startCapColor }} />}
+          <i style={{ backgroundColor: draftStyle.color }} />
+          {draftStyle.arrowHead !== 'none' && draftStyle.arrowHeadColor && <i style={{ backgroundColor: draftStyle.arrowHeadColor }} />}
+        </span>
+        <span className="field-route-editor__style-title">路线样式</span>
+        <span className="field-route-editor__style-summary">{summarizeRouteArrowStyle(draftStyle)}</span>
+        <span className="field-route-editor__style-badge" data-personal={draft.usePersonalStyle || undefined}>
+          {draft.usePersonalStyle ? '个人预设' : '路线样式'}
+        </span>
+        <ChevronDown size={15} className="field-route-editor__style-chevron" aria-hidden="true" />
+      </button>
+      <div id={stylePanelId} className="field-route-editor__style-collapse" data-open={styleOpen || undefined}
+        aria-hidden={!styleOpen || undefined} inert={!styleOpen}>
+        <div className="field-route-editor__style-inner">
+          <div className="field-route-editor__style-body">
+            {onTogglePersonalStyle && <label className="field-route-editor__personal-switch">
+              <span>
+                <strong>使用个人路线设置</strong>
+                <small>仅影响自己显示，默认关闭</small>
+              </span>
+              <input type="checkbox" role="switch" aria-label="使用个人路线设置"
+                checked={Boolean(draft.usePersonalStyle)} disabled={saving}
+                onChange={event => onTogglePersonalStyle(event.currentTarget.checked)} />
+            </label>}
+            {draft.usePersonalStyle && <p className="field-route-editor__style-note" role="status">
+              已开启个人路线设置，你自己的地图画面会显示你的个人默认样式；下方修改的是这条路线的固有样式（供其他成员或关闭开关后显示）。
+            </p>}
+            <div className="field-route-editor__style-subhead">
+              <strong>路线固有样式</strong>
+              {onLoadPersonalDefault && <button type="button" className="text-button"
+                disabled={saving || matchesPersonalDefault} onClick={onLoadPersonalDefault}>
+                <RotateCcw size={13} aria-hidden="true" />载入我的个人预设
+              </button>}
+            </div>
+            <FieldRouteArrowPreview style={draftStyle} />
+            <FieldRouteArrowStyleEditor value={draftStyle} onChange={onStyleChange} compact panelOpen={styleOpen} />
+          </div>
+        </div>
+      </div>
+    </div>}
+    <div className="live-field-task-filter-bar field-route-editor__toolbar" inert={saving || undefined}>
       <div className="field-route-editor__actions">
         <span role="status">{selection ? `已选 ${selected.size} 个摊位` : `${stops.length} 个摊位`}</span>
         {selection ? <>
@@ -647,6 +796,7 @@ function RouteEditor({ draft, maps, groups, scope, resolveBooth, onName, onMapCh
     {notice && <p className="field-route-editor__notice" role="status">{notice}</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <ol ref={list} className="field-task-list field-route-editor__list field-list-motion" data-list-content="tasks" aria-label="路线摊位顺序"
+      inert={saving || undefined}
       data-drop-end={drag?.targeted && !drag.before ? true : undefined}>
       {stops.map((stop, index) => {
         const group = byBooth.get(stop.boothId);

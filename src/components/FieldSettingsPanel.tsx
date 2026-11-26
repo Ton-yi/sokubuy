@@ -915,7 +915,7 @@ function RouteStyleSubpage({ routeArrowStyle, onRouteArrowStyleChange }: Props) 
       <FieldRouteArrowPreview style={routeArrowStyle} />
     </div>
     <SectionCard title="默认路线样式">
-      <p className="field-settings-hint">跟随当前账号并应用于所有路线。在地图路线模式下点击顶部路线标题，可为当前路线单独微调。</p>
+      <p className="field-settings-hint">跟随当前账号跨设备同步。新建路线时会自动复制为该路线的初始固有样式；在单条路线中开启「使用个人路线设置」时，地图将实时按此处样式显示。</p>
       <FieldRouteArrowStyleEditor
         value={routeArrowStyle}
         onChange={patch => onRouteArrowStyleChange({ ...routeArrowStyle, ...patch })}

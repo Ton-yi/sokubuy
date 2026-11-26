@@ -3,6 +3,9 @@ import type { EventMapRow } from './event-maps.ts';
 import { readFieldRouteStops, type FieldRouteScope, type FieldRouteStop } from './field-route.ts';
 import {
   FIELD_ROUTE_ARROW_STYLE_KEYS,
+  defaultFieldRouteArrowStyle,
+  resolveFieldRouteArrowStyle,
+  serializeFieldRouteArrowStyle,
   parseFieldRouteArrowStyleOverride,
   updateFieldRouteArrowStyleOverride,
   type FieldRouteArrowStyle,
@@ -21,12 +24,58 @@ export type FieldSavedRoute = {
   mapId: string;
   stops: FieldRouteStop[];
   styleOverride?: FieldRouteArrowStyleOverride;
+  style?: FieldRouteArrowStyle;
+  visibility?: 'shared' | 'private';
+  ownerUserId?: string;
+  ownerName?: string | null;
+  version?: string;
+  usePersonalStyle?: boolean;
+  createdBy?: string;
+  updatedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
 };
 export type FieldRouteDraft = FieldSavedRoute & {
+  isNew?: boolean;
   defaultName?: string;
   stylePatch?: FieldRouteStylePatch;
   styleReset?: boolean;
 };
+
+export function resolveFieldRouteIntrinsicStyle(route: FieldSavedRoute, fallbackBase = defaultFieldRouteArrowStyle): FieldRouteArrowStyle {
+  return serializeFieldRouteArrowStyle(route.style ?? resolveFieldRouteArrowStyle(fallbackBase, route.styleOverride));
+}
+
+export function duplicateFieldRouteDraft(source: FieldSavedRoute, existingNames: readonly string[],
+  personalDefaultStyle: FieldRouteArrowStyle, defaultVisibility: 'shared' | 'private' = 'shared'): FieldRouteDraft {
+  const names = new Set(existingNames);
+  const base = Array.from(source.name.trim());
+  let number = 1;
+  let name: string;
+  do {
+    const suffix = number === 1 ? ' 副本' : ` 副本 ${number}`;
+    name = base.slice(0, 80 - suffix.length).join('').trimEnd() + suffix;
+    number++;
+  } while (names.has(name));
+  return { id: operationId(), isNew: true, name, mapId: source.mapId, visibility: defaultVisibility, usePersonalStyle: false,
+    style: resolveFieldRouteIntrinsicStyle(source, personalDefaultStyle), stops: source.stops.map(stop => ({ ...stop, visited: false })) };
+}
+
+function savedRouteFields(route: Partial<FieldSavedRoute>) {
+  return {
+    ...(route.style && typeof route.style === 'object' ? { style: serializeFieldRouteArrowStyle(route.style) } : {}),
+    ...(route.visibility === 'shared' || route.visibility === 'private' ? { visibility: route.visibility } : {}),
+    ...(typeof route.usePersonalStyle === 'boolean' ? { usePersonalStyle: route.usePersonalStyle } : {}),
+    ...(typeof route.ownerUserId === 'string' ? { ownerUserId: route.ownerUserId } : {}),
+    ...(typeof route.ownerName === 'string' || route.ownerName === null ? { ownerName: route.ownerName } : {}),
+    ...(typeof route.version === 'string' ? { version: route.version } : {}),
+  };
+}
+
+function withStyleOverride(route: FieldSavedRoute, override?: FieldRouteArrowStyleOverride): FieldSavedRoute {
+  const { styleOverride: _previous, ...rest } = route;
+  return override ? { ...rest, styleOverride: override } : rest;
+}
 
 export function applyFieldRouteStylePatch(
   baseOverride: FieldRouteArrowStyleOverride | undefined,
@@ -175,9 +224,7 @@ function overlayRouteStyles(
     const stored = readStoredRouteStyle(storage, keys, route.id, route.styleOverride);
     if (!stored.found) return route;
     changed = true;
-    const next: FieldSavedRoute = { id: route.id, name: route.name, mapId: route.mapId, stops: route.stops };
-    if (stored.override) next.styleOverride = stored.override;
-    return next;
+    return withStyleOverride(route, stored.override);
   });
   return changed ? { ...library, routes } : library;
 }
@@ -202,6 +249,7 @@ function loadSavedLibrary(raw: string): RouteLibrary {
       mapId: route.mapId,
       name: route.name,
       stops: readFieldRouteStops(route.stops).filter(stop => stop.mapId === route.mapId),
+      ...savedRouteFields(route),
       ...(styleOverride ? { styleOverride } : {}),
     }];
   }) : [];
@@ -239,7 +287,8 @@ export function saveFieldRoute(library: RouteLibrary, draft: FieldRouteDraft, ma
     : (hasExplicitStyleIntent
         ? applyFieldRouteStylePatch(draft.styleOverride, draft.stylePatch, draft.styleReset === true)
         : parseFieldRouteArrowStyleOverride(draft.styleOverride));
-  const route: FieldSavedRoute = { id, name, mapId, stops, ...(styleOverride ? { styleOverride } : {}) };
+  const route: FieldSavedRoute = { id, name, mapId, stops, ...savedRouteFields(existingRoute ?? {}), ...savedRouteFields(draft),
+    ...(styleOverride ? { styleOverride } : {}) };
   const routes = existing ? library.routes.map(item => item.id === id ? route : item) : [...library.routes, route];
   return { routes, nextNumber: existing ? library.nextNumber : number + 1 };
 }
@@ -253,9 +302,7 @@ export function updateFieldRouteStyleOverride(
   const parsed = parseFieldRouteArrowStyleOverride(override);
   const routes = library.routes.map(route => {
     if (route.id !== routeId) return route;
-    const next: FieldSavedRoute = { id: route.id, name: route.name, mapId: route.mapId, stops: route.stops };
-    if (parsed) next.styleOverride = parsed;
-    return next;
+    return withStyleOverride(route, parsed);
   });
   return { ...library, routes };
 }
@@ -270,9 +317,7 @@ export function patchFieldRouteStyleOverride(
   const routes = library.routes.map(route => {
     if (route.id !== routeId) return route;
     const nextOverride = updateFieldRouteArrowStyleOverride(base, route.styleOverride, patch);
-    const next: FieldSavedRoute = { id: route.id, name: route.name, mapId: route.mapId, stops: route.stops };
-    if (nextOverride) next.styleOverride = nextOverride;
-    return next;
+    return withStyleOverride(route, nextOverride);
   });
   return { ...library, routes };
 }
@@ -382,13 +427,7 @@ export function commitSavedFieldRoute(
         ...baseCurrent,
         routes: baseCurrent.routes.map(route => route.id !== existingBaseRoute.id
           ? route
-          : {
-              id: route.id,
-              name: route.name,
-              mapId: route.mapId,
-              stops: route.stops,
-              ...(existingEffectiveStyle ? { styleOverride: existingEffectiveStyle } : {}),
-            }),
+          : withStyleOverride(route, existingEffectiveStyle)),
       }
     : baseCurrent;
   const next = saveFieldRoute(currentForSave, draft, mapIds);
@@ -444,7 +483,7 @@ export function commitSavedFieldRoute(
   const serializedLibrary: RouteLibrary = {
     nextNumber: next.nextNumber,
     routes: next.routes.map(route => {
-      const baseRoute: FieldSavedRoute = { id: route.id, name: route.name, mapId: route.mapId, stops: route.stops };
+      const baseRoute = withStyleOverride(route);
       if (route.id === draft.id) {
         if (draft.styleReset !== true) {
           const retainedInline = baseInlineById.get(route.id);
@@ -500,9 +539,7 @@ export function useFieldRouteLibrary(scope: FieldRouteScope, maps: readonly Even
     return stored.library.routes.map(route => {
       if (!singleStyleUpdates.overrides.has(route.id)) return route;
       const override = singleStyleUpdates.overrides.get(route.id);
-      const next: FieldSavedRoute = { id: route.id, name: route.name, mapId: route.mapId, stops: route.stops };
-      if (override) next.styleOverride = override;
-      return next;
+      return withStyleOverride(route, override);
     });
   }, [stored.library.routes, singleStyleUpdates, keys.saved, revision]);
 
@@ -551,6 +588,35 @@ export function useFieldRouteLibrary(scope: FieldRouteScope, maps: readonly Even
     }
   }
 
+  function changeLocalRoute(routeId: string, usePersonalStyle?: boolean) {
+    try {
+      const storage = window.localStorage;
+      const library = readFieldRouteBaseLibrary(storage, keys, mapIds);
+      if (!library.routes.some(route => route.id === routeId)) return false;
+      const routes = usePersonalStyle === undefined ? library.routes.filter(route => route.id !== routeId)
+        : library.routes.map(route => route.id === routeId ? { ...route, usePersonalStyle } : route);
+      const mutations: StorageMutation[] = [];
+      if (usePersonalStyle === undefined) {
+        mutations.push({ key: fieldRouteStyleKey(keys, routeId), value: null },
+          { key: fieldRouteStyleFieldKey(keys, routeId, 'reset'), value: null });
+        for (const field of FIELD_ROUTE_ARROW_STYLE_KEYS) {
+          mutations.push({ key: fieldRouteStyleFieldKey(keys, routeId, field), value: null });
+        }
+      }
+      mutations.push({ key: keys.saved, value: JSON.stringify({ ...library, routes }) });
+      if (!applyAtomicStorageMutations(storage, mutations)) {
+        setFailedKey(keys.saved);
+        return false;
+      }
+      setFailedKey(undefined);
+      setRevision(value => value + 1);
+      return true;
+    } catch {
+      setFailedKey(keys.saved);
+      return false;
+    }
+  }
+
   function updateStyleOverride(routeId: string, override: FieldRouteArrowStyleOverride | undefined) {
     try {
       const storage = window.localStorage;
@@ -585,6 +651,8 @@ export function useFieldRouteLibrary(scope: FieldRouteScope, maps: readonly Even
       return { id: operationId(), mapId, name, defaultName: name, stops: stops.filter(stop => stop.mapId === mapId) };
     },
     save,
+    remove: (routeId: string) => changeLocalRoute(routeId),
+    setUsePersonalStyle: (routeId: string, usePersonalStyle: boolean) => changeLocalRoute(routeId, usePersonalStyle),
     updateStyleOverride,
     patchStyleOverride,
   };

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
-import { ArrowLeft, Check, ChevronDown, History, Pencil, Plus, Route, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Copy, History, Pencil, Plus, Route, X } from 'lucide-react';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import { fieldEventDayLabel, groupFieldEventMaps } from '../lib/field-event-menu.ts';
 import type { FieldSavedRoute } from '../lib/field-route-library.ts';
@@ -17,6 +17,9 @@ type Props = {
   onRouteSelect?: (route: FieldSavedRoute) => void;
   onRouteAdd?: () => void;
   onRouteEdit?: (route: FieldSavedRoute) => void;
+  onRouteDuplicate?: (route: FieldSavedRoute) => void;
+  routeError?: string;
+  onRouteRetry?: () => void;
   maps: readonly EventMapRow[];
   selectedMapId?: string;
   selectedDay?: string | null;
@@ -33,7 +36,7 @@ type Props = {
 
 export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMapChange, onDayWithoutMap, maps, selectedMapId,
   selectedDay, eventDays, selectableDays, eventName, venueName, hallName, dayHoursLabel, disabled, children, triggerHeading,
-  routes, currentRouteId, onRouteSelect, onRouteEdit, onRouteAdd }: Props) {
+  routes, currentRouteId, onRouteSelect, onRouteEdit, onRouteDuplicate, onRouteAdd, routeError, onRouteRetry }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const closeMenu = useRef(onOpenChange);
@@ -64,14 +67,28 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
     if (!onRouteSelect || !mapRoutes?.length) return null;
     return <ul className="field-event-menu__routes" aria-label="已保存路线">{mapRoutes.map(route => {
       const applied = route.id === currentRouteId && mapId === selectedMapId;
+      const visibility = route.visibility ?? 'shared';
       return <li key={route.id}>
         <button type="button" className="field-event-menu__option" aria-current={applied ? 'true' : undefined}
           disabled={disabled || !route.stops.length} onClick={() => { close(); onRouteSelect(route); }}>
-          <Route size={16} aria-hidden="true" /><span>{route.name}</span><small>{route.stops.length} 站</small>
+          <Route size={16} aria-hidden="true" />
+          <span>{route.name}</span>
+          <small className="field-event-menu__route-vis" data-visibility={visibility}>
+            {visibility === 'private' ? '私人' : '共享'}
+          </small>
+          <small>{route.stops.length} 站</small>
           {applied && <Check size={16} aria-hidden="true" />}
         </button>
-        {onRouteEdit && <button type="button" className="field-icon-button" aria-label={`编辑路线 ${route.name}`}
-          disabled={disabled} onClick={() => { close(); onRouteEdit(route); }}><Pencil size={16} aria-hidden="true" /></button>}
+        {(onRouteDuplicate || onRouteEdit) && <div className="field-event-menu__route-actions">
+          {onRouteDuplicate && <button type="button" className="field-icon-button" aria-label={`复制路线 ${route.name}`}
+            title="复制为新路线" disabled={disabled} onClick={() => { close(); onRouteDuplicate(route); }}>
+            <Copy size={15} aria-hidden="true" />
+          </button>}
+          {onRouteEdit && <button type="button" className="field-icon-button" aria-label={`编辑路线 ${route.name}`}
+            title="编辑路线" disabled={disabled} onClick={() => { close(); onRouteEdit(route); }}>
+            <Pencil size={16} aria-hidden="true" />
+          </button>}
+        </div>}
       </li>;
     })}</ul>;
   }
@@ -124,6 +141,10 @@ export default function FieldEventMenu({ open, onOpenChange, onBack, onLog, onMa
               {onRouteAdd && <button type="button" className="field-event-menu__route-add" disabled={disabled}
                 onClick={() => { close(); onRouteAdd(); }}><Plus size={15} aria-hidden="true" />添加路线</button>}
             </div>
+            {routeError && <p className="field-event-menu__route-error" role="alert">
+              <span>{routeError}</span>
+              {onRouteRetry && <button type="button" className="text-button" disabled={disabled} onClick={onRouteRetry}>重试</button>}
+            </p>}
             {days.map(({ date, halls }) => <section className="field-event-menu__day" key={date ?? 'undated'}
               aria-label={fieldEventDayLabel(date, eventDays)}>
               <h4>{fieldEventDayLabel(date, eventDays)}</h4>

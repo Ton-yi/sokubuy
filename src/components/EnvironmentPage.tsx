@@ -52,6 +52,7 @@ import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
 import EventMembers from './EventMembers.tsx';
 import TeamMembers from './TeamMembers.tsx';
+import TeamRoutePermissions from './TeamRoutePermissions.tsx';
 import { EventDayAccessManager, EventDayReminders, EventDayRoster, JoinEventDay } from './EventDayAccess.tsx';
 import EventMaps from './EventMaps.tsx';
 import CloudDemandImport from './CloudDemandImport.tsx';
@@ -195,6 +196,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [inviteNotice, setInviteNotice] = useState('');
   const [membersBusy, setMembersBusy] = useState(false);
   const [teamBusy, setTeamBusy] = useState(false);
+  const [routePermsBusy, setRoutePermsBusy] = useState(false);
   const [joinBusy, setJoinBusy] = useState(false);
   const [venueBusy, setVenueBusy] = useState(false);
   const [demandBusy, setDemandBusy] = useState(false);
@@ -203,7 +205,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [calendarBusy, setCalendarBusy] = useState(false);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
-  const childBusy = useRef({ members: false, team: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false });
+  const childBusy = useRef({ members: false, team: false, routePerms: false, directory: false, profile: false, join: false, venue: false, demand: false, fixture: false, access: false, calendar: false });
   const venueFormOpen = useRef(false);
   const profileFormOpen = useRef(false);
   const creationFormOpen = useRef(false);
@@ -222,8 +224,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setDemandDraft(open);
   }, []);
   const updateNavigationLock = useCallback(() => {
-    const { venue, demand, fixture, access, calendar, team, directory, profile } = childBusy.current;
-    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access || calendar || team || directory || profile);
+    const { venue, demand, fixture, access, calendar, team, routePerms, directory, profile } = childBusy.current;
+    onMapDraftLockChange(mapEditorLocked.current || venue || demand || fixture || access || calendar || team || routePerms || directory || profile);
   }, [onMapDraftLockChange]);
   const onMapEditorLock = useCallback((locked: boolean) => {
     mapEditorLocked.current = locked;
@@ -234,6 +236,11 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const onTeamBusy = useCallback((value: boolean) => {
     childBusy.current.team = value;
     setTeamBusy(value);
+    updateNavigationLock();
+  }, [updateNavigationLock]);
+  const onRoutePermsBusy = useCallback((value: boolean) => {
+    childBusy.current.routePerms = value;
+    setRoutePermsBusy(value);
     updateNavigationLock();
   }, [updateNavigationLock]);
   const onDirectoryBusy = useCallback((value: boolean) => {
@@ -682,7 +689,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const teamPage = !managementOnly && !taskManagement && !teamMapsTeamId && Boolean(workspaceLocation && !workspaceLocation.eventId);
   const previewEventId = !managementOnly && !taskManagement && !teamMapsTeamId && !selectedEvent && selectedTeam?.membershipKind === 'member'
     ? workspaceLocation?.eventId : null;
-  const workspaceBusy = submitting || creating || eventCreating || membersBusy || teamBusy || directoryBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy || calendarBusy || profileBusy;
+  const workspaceBusy = submitting || creating || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy || calendarBusy || profileBusy;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
   const accessTeamId = selectedTeam?.id;
   const accessEventId = selectedEvent?.id;
@@ -1932,6 +1939,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       {teamPage && teamSection === 'members' && <TeamMembers key={`${user.id}:${selectedTeam.id}`}
         client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id}
         disabled={busy && !teamBusy} onAccessChange={refreshWorkspace} onBusyChange={onTeamBusy} />}
+      {teamPage && teamSection === 'members' && canCreateEvent && <TeamRoutePermissions key={`route-perms:${user.id}:${selectedTeam.id}`}
+        client={client} userId={user.id} teamId={selectedTeam.id}
+        disabled={busy && !routePermsBusy} onAccessChange={refreshWorkspace} onBusyChange={onRoutePermsBusy} />}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'members' && <ActivityPassphraseSettings key={`event-access:${user.id}:${selectedEvent.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name}
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}

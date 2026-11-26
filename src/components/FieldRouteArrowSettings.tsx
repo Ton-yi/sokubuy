@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Link2, Pipette, RotateCcw, Route } from 'lucide-react';
+import { ChevronDown, Link2, Pencil, Pipette, RotateCcw, Route, SlidersHorizontal } from 'lucide-react';
 import {
   FIELD_ROUTE_ARROW_COLOR_PRESETS,
   FIELD_ROUTE_ARROW_HEADS,
@@ -17,6 +17,7 @@ import {
   fieldRouteArrowMetrics,
   fieldRouteSegmentShapes,
 } from '../lib/field-route-map.ts';
+import { summarizeRouteArrowStyle } from '../lib/field-settings-presets.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
 import './field-route-arrow-settings.css';
 
@@ -329,11 +330,23 @@ export type FieldRouteArrowSettingsProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   value: FieldRouteArrowStyle;
-  hasOverride: boolean;
+  /** 'run': live/practice capsule (personal switch + jump to editor, no shared style mutation). 'draft': route editor draft map preview. */
+  mode?: 'run' | 'draft';
+  visibility?: 'shared' | 'private';
+  usePersonalStyle?: boolean;
+  toggleDisabled?: boolean;
+  onTogglePersonalStyle?: (usePersonalStyle: boolean) => void;
+  onEditRoute?: () => void;
+  onOpenPersonalSettings?: () => void;
+  draftIntrinsicStyle?: FieldRouteArrowStyle;
+  matchesPersonalDefault?: boolean;
+  onLoadPersonalDefault?: () => void;
+  /** Legacy / draft props preserved for compatibility */
+  hasOverride?: boolean;
   saveNotice?: string;
-  onPatch: (patch: Partial<FieldRouteArrowStyle>, continuous?: boolean) => void;
+  onPatch?: (patch: Partial<FieldRouteArrowStyle>, continuous?: boolean) => void;
   onCommit?: () => void;
-  onResetOverride: () => void;
+  onResetOverride?: () => void;
 };
 
 export default function FieldRouteArrowSettings({
@@ -344,7 +357,17 @@ export default function FieldRouteArrowSettings({
   open,
   onOpenChange,
   value,
-  hasOverride,
+  mode,
+  visibility = 'shared',
+  usePersonalStyle = false,
+  toggleDisabled = false,
+  onTogglePersonalStyle,
+  onEditRoute,
+  onOpenPersonalSettings,
+  draftIntrinsicStyle,
+  matchesPersonalDefault = false,
+  onLoadPersonalDefault,
+  hasOverride = false,
   saveNotice,
   onPatch,
   onCommit,
@@ -356,6 +379,9 @@ export default function FieldRouteArrowSettings({
   onOpenChangeRef.current = onOpenChange;
   const panelId = useId();
   const expanded = editable && open;
+  const isRunMode = mode === 'run';
+  const isDraftMode = mode === 'draft';
+  const ringActive = isRunMode ? usePersonalStyle : (isDraftMode ? !matchesPersonalDefault : hasOverride);
 
   useEffect(() => {
     if (!expanded) return;
@@ -380,7 +406,12 @@ export default function FieldRouteArrowSettings({
     </div>;
   }
 
-  return <div ref={container} className="field-route-arrow-settings" data-open={expanded || undefined} data-override={hasOverride || undefined} data-no-swipe
+  return <div ref={container} className="field-route-arrow-settings"
+    data-open={expanded || undefined}
+    data-mode={mode}
+    data-visibility={mode ? visibility : undefined}
+    data-override={ringActive || undefined}
+    data-no-swipe
     onKeyDown={event => {
       if (!expanded || event.key !== 'Escape') return;
       event.preventDefault();
@@ -389,15 +420,19 @@ export default function FieldRouteArrowSettings({
       trigger.current?.focus({ preventScroll: true });
     }}>
     <button ref={trigger} type="button" className="live-field-route-map-title"
-      title={`${routeName} · 点击调整当前路线样式`}
+      title={isRunMode ? `${routeName} · 点击切换个人样式或编辑路线` : `${routeName} · 点击调整当前路线样式`}
       aria-expanded={expanded} aria-controls={panelId}
       onClick={() => onOpenChange(!expanded)}>
       <Route size={17} aria-hidden="true" />
       <div>
-        <strong>{routeName}</strong>
-        {progress && <span role="status">{practice ? '演练 · ' : ''}{progress}</span>}
+        <strong>{isDraftMode ? `草稿 · ${routeName}` : routeName}</strong>
+        {progress ? <span role="status">{practice ? '演练 · ' : ''}{progress}</span>
+          : isDraftMode && <span role="status">草稿预览 · 保存路线后生效</span>}
       </div>
       <span className="live-field-route-map-title__indicator" aria-hidden="true">
+        {isRunMode && <small className="live-field-route-map-title__vis" data-visibility={visibility}>
+          {visibility === 'private' ? '私人' : '共享'}
+        </small>}
         <i className="live-field-route-map-title__swatch" style={{ backgroundColor: value.color }} />
         <ChevronDown size={15} className="live-field-route-map-title__chevron" />
       </span>
@@ -405,23 +440,90 @@ export default function FieldRouteArrowSettings({
     <div id={panelId} className="field-route-arrow-settings__collapse" data-open={expanded || undefined}
       aria-hidden={!expanded || undefined} inert={!expanded}>
       <div className="field-route-arrow-settings__collapse-inner">
-        <div className="field-route-arrow-settings__fields" role="region" aria-label="当前路线样式">
-          <div className="field-route-arrow-settings__panel-head">
-            <div className="field-route-arrow-settings__panel-title">
-              <strong>当前路线样式</strong>
-              <span className="field-route-arrow-settings__badge" data-customized={hasOverride || undefined}>
-                {hasOverride ? '已自定义' : '跟随默认'}
+        {isRunMode ? (
+          <div className="field-route-arrow-settings__fields" role="region" aria-label="当前路线显示设置">
+            <div className="field-route-arrow-settings__panel-head">
+              <div className="field-route-arrow-settings__panel-title">
+                <strong>路线显示设置</strong>
+                <span className="field-route-arrow-settings__badge" data-customized={usePersonalStyle || undefined}>
+                  {usePersonalStyle ? '个人预设' : '路线样式'}
+                </span>
+              </div>
+              <span className="field-route-arrow-settings__vis-pill" data-visibility={visibility}>
+                {visibility === 'private' ? '仅自己可见' : '团队共享'}
               </span>
             </div>
-            <button type="button" className="text-button field-route-arrow-settings__reset"
-              title="恢复跟随个人默认" aria-label="恢复跟随个人默认"
-              disabled={!hasOverride} onClick={onResetOverride}>
-              <RotateCcw size={13} aria-hidden="true" />恢复默认
-            </button>
+            {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
+            <FieldRouteArrowPreview style={value} />
+            <p className="field-route-arrow-settings__summary">{summarizeRouteArrowStyle(value)}</p>
+            <label className="field-route-arrow-settings__personal-toggle">
+              <span>
+                <strong>使用个人路线设置</strong>
+                <small>仅影响自己画面，不改动共享路线样式</small>
+              </span>
+              <input type="checkbox" role="switch" aria-label="使用个人路线设置"
+                checked={usePersonalStyle} disabled={toggleDisabled}
+                onChange={event => onTogglePersonalStyle?.(event.currentTarget.checked)} />
+            </label>
+            {(onEditRoute || onOpenPersonalSettings) && <div className="field-route-arrow-settings__actions">
+              {onEditRoute && <button type="button" className="secondary" onClick={() => {
+                onOpenChange(false);
+                onEditRoute();
+              }}><Pencil size={14} aria-hidden="true" />编辑路线</button>}
+              {onOpenPersonalSettings && <button type="button" className="text-button" onClick={() => {
+                onOpenChange(false);
+                onOpenPersonalSettings();
+              }}><SlidersHorizontal size={14} aria-hidden="true" />个人默认样式</button>}
+            </div>}
           </div>
-          {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
-          <FieldRouteArrowStyleEditor value={value} onChange={onPatch} onCommit={onCommit} compact panelOpen={expanded} />
-        </div>
+        ) : isDraftMode ? (
+          <div className="field-route-arrow-settings__fields" role="region" aria-label="草稿路线样式">
+            <div className="field-route-arrow-settings__panel-head">
+              <div className="field-route-arrow-settings__panel-title">
+                <strong>草稿路线样式</strong>
+                <span className="field-route-arrow-settings__badge">保存后生效</span>
+              </div>
+              {onLoadPersonalDefault && <button type="button" className="text-button field-route-arrow-settings__reset"
+                title="载入我的个人预设" aria-label="载入我的个人预设"
+                disabled={matchesPersonalDefault} onClick={onLoadPersonalDefault}>
+                <RotateCcw size={13} aria-hidden="true" />载入个人预设
+              </button>}
+            </div>
+            {onTogglePersonalStyle && <label className="field-route-arrow-settings__personal-toggle">
+              <span>
+                <strong>使用个人路线设置</strong>
+                <small>仅影响自己显示，默认关闭</small>
+              </span>
+              <input type="checkbox" role="switch" aria-label="使用个人路线设置"
+                checked={usePersonalStyle} disabled={toggleDisabled}
+                onChange={event => onTogglePersonalStyle(event.currentTarget.checked)} />
+            </label>}
+            {usePersonalStyle && <p className="field-route-arrow-settings__notice" role="status">
+              当前预览正显示你的个人默认样式；下方编辑的是这条路线的固有样式。
+            </p>}
+            {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
+            {onPatch && <FieldRouteArrowStyleEditor value={draftIntrinsicStyle ?? value}
+              onChange={onPatch} onCommit={onCommit} compact panelOpen={expanded} />}
+          </div>
+        ) : (
+          <div className="field-route-arrow-settings__fields" role="region" aria-label="当前路线样式">
+            <div className="field-route-arrow-settings__panel-head">
+              <div className="field-route-arrow-settings__panel-title">
+                <strong>当前路线样式</strong>
+                <span className="field-route-arrow-settings__badge" data-customized={hasOverride || undefined}>
+                  {hasOverride ? '已自定义' : '跟随默认'}
+                </span>
+              </div>
+              <button type="button" className="text-button field-route-arrow-settings__reset"
+                title="恢复跟随个人默认" aria-label="恢复跟随个人默认"
+                disabled={!hasOverride} onClick={onResetOverride}>
+                <RotateCcw size={13} aria-hidden="true" />恢复默认
+              </button>
+            </div>
+            {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
+            {onPatch && <FieldRouteArrowStyleEditor value={value} onChange={onPatch} onCommit={onCommit} compact panelOpen={expanded} />}
+          </div>
+        )}
       </div>
     </div>
   </div>;

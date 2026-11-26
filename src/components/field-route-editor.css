@@ -9,6 +9,114 @@
   border-radius: var(--ui-r-xs);
 }
 
+.field-route-editor__access {
+  display: grid; gap: 8px; margin-block: 0 8px; padding: 9px 10px;
+  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
+}
+.field-route-editor__visibility-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0;
+}
+.field-route-editor__label {
+  font-size: 12.5px; font-weight: 600; color: var(--ui-ink-secondary); white-space: nowrap;
+}
+.field-route-editor__hint {
+  margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--field-muted, var(--ui-ink-muted));
+}
+.field-route-editor__manage-row {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+  padding-top: 6px; border-top: 1px solid var(--ui-border-hairline);
+}
+.field-route-editor__manage-row > button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding-inline: 6px; font-size: 12.5px;
+}
+.field-route-editor__danger { color: var(--ui-danger-fg) !important; }
+.field-route-editor__confirm {
+  display: grid; gap: 8px; padding: 9px 10px; border-radius: var(--ui-r-xs);
+  border: 1px solid var(--ui-warn-border); background: var(--ui-warn-bg); color: var(--ui-warn-fg);
+  font-size: 12px; line-height: 1.45;
+}
+.field-route-editor__confirm[data-tone="danger"] {
+  border-color: var(--ui-danger-border); background: color-mix(in oklab, var(--ui-danger-fg) 9%, var(--ui-surface-lowest));
+  color: var(--ui-ink);
+}
+.field-route-editor__confirm > p { margin: 0; }
+.field-route-editor__confirm-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.field-route-editor__confirm-actions > button { min-height: 34px; font-size: 12px; }
+
+.field-route-editor__style-card {
+  margin-block: 0 8px; border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest); overflow: hidden;
+}
+.field-route-editor__style-card[data-open] { border-color: var(--ui-border-subtle); }
+.field-route-editor__style-trigger {
+  appearance: none; display: flex; align-items: center; gap: 7px; width: 100%; min-height: 42px;
+  padding: 6px 10px; border: 0; background: transparent; color: var(--ui-ink); font: inherit;
+  text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.field-route-editor__style-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.field-route-editor__style-dots > i {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 1px solid color-mix(in oklab, var(--ui-ink) 22%, transparent);
+}
+.field-route-editor__style-title { flex: none; font-size: 13px; font-weight: 650; }
+.field-route-editor__style-summary {
+  flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--ui-ink-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-route-editor__style-badge {
+  flex: none; padding: 2px 7px; border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-base); color: var(--ui-ink-muted); font-size: 11px; font-weight: 550; white-space: nowrap;
+}
+.field-route-editor__style-badge[data-personal] {
+  background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+}
+.field-route-editor__style-chevron {
+  flex: none; color: var(--ui-ink-muted);
+  transition: transform 200ms var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+.field-route-editor__style-card[data-open] .field-route-editor__style-chevron {
+  transform: rotate(180deg); color: var(--ui-accent);
+}
+.field-route-editor__style-collapse {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows 200ms var(--ui-ease-snappy, cubic-bezier(0.2, 0.8, 0.2, 1)), opacity 160ms ease;
+}
+.field-route-editor__style-collapse[data-open] { grid-template-rows: 1fr; opacity: 1; }
+.field-route-editor__style-inner { min-height: 0; overflow: hidden; }
+.field-route-editor__style-body {
+  display: grid; gap: 10px; padding: 8px 10px 12px; border-top: 1px solid var(--ui-border-hairline);
+}
+.field-route-editor__personal-switch {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-base); cursor: pointer;
+}
+.field-route-editor__personal-switch > span { display: grid; gap: 2px; min-width: 0; }
+.field-route-editor__personal-switch strong { font-size: 12.5px; font-weight: 600; color: var(--ui-ink); }
+.field-route-editor__personal-switch small { font-size: 11px; color: var(--ui-ink-muted); line-height: 1.35; }
+.field-route-editor__style-note {
+  margin: 0; padding: 7px 9px; border-radius: var(--ui-r-xs);
+  border: 1px solid var(--ui-warn-border); background: var(--ui-warn-bg); color: var(--ui-warn-fg);
+  font-size: 11.5px; line-height: 1.45;
+}
+.field-route-editor__style-subhead {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.field-route-editor__style-subhead strong { font-size: 12.5px; font-weight: 650; color: var(--ui-ink); }
+.field-route-editor__style-subhead button {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 30px; font-size: 12px;
+}
+
+@media (max-width: 340px) {
+  .field-route-editor__settings { grid-template-columns: 1fr; }
+  .field-route-editor__visibility-row { grid-template-columns: 1fr; gap: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-route-editor__style-collapse,
+  .field-route-editor__style-chevron { transition: none; }
+}
+
 .field-route-editor__candidates {
   position: absolute; z-index: 2; inset: calc(100% + 4px) 0 auto;
   max-height: min(42vh, 270px); margin: 0; padding: 4px;
