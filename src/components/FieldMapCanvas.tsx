@@ -1,9 +1,15 @@
-import { memo, useId, useMemo, useState, type MouseEvent } from 'react';
+import { memo, useMemo, useState, type MouseEvent } from 'react';
 import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { defaultFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
-import { fieldRouteArrowEndpoints, fieldRouteMapGeometry, type FieldMapRoute } from '../lib/field-route-map.ts';
+import {
+  fieldRouteArrowEndpoints,
+  fieldRouteArrowMetrics,
+  fieldRouteMapGeometry,
+  fieldRouteSegmentShapes,
+  type FieldMapRoute,
+} from '../lib/field-route-map.ts';
 import MapBoothLabels from './MapBoothLabels.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
 
@@ -79,7 +85,6 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
   requestLabel, joinedBooths, open, managed = false, highlight, route, backgroundOpacity, showPrefixOverride }: Props) {
   const [failedUrl, setFailedUrl] = useState<string>();
-  const routeArrowId = useId();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
   const { width, height } = canvas;
   const imageUrl = background?.url;
@@ -105,12 +110,12 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const pixelsPerUnit = labelScale ?? svgSize.width / width;
   const arrowStyle = route?.arrowStyle ?? defaultFieldRouteArrowStyle;
   const routeScale = pixelsPerUnit || 1;
-  const arrowPixels = 7 + arrowStyle.width * 2;
-  const arrowSize = arrowPixels / routeScale;
-  const dash = arrowStyle.pattern === 'dashed' ? `${arrowStyle.width * 3} ${arrowStyle.width * 2.4}` : undefined;
-  const routeLines = useMemo(() => routeGeometry?.segments.map(segment => ({ index: segment.index,
-    ...fieldRouteArrowEndpoints(segment, canvas, routeScale, arrowStyle, arrowPixels),
-  })), [routeGeometry, canvas, routeScale, arrowStyle, arrowPixels]);
+  const arrowMetrics = fieldRouteArrowMetrics(arrowStyle);
+  const routeLines = useMemo(() => routeGeometry?.segments.flatMap(segment => {
+    const endpoints = fieldRouteArrowEndpoints(segment, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels);
+    const shapes = fieldRouteSegmentShapes(endpoints, canvas, routeScale, arrowStyle);
+    return shapes ? [{ index: segment.index, ...shapes }] : [];
+  }), [routeGeometry, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels]);
 
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
@@ -128,14 +133,25 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
       <FieldBoothTargets map={map} width={width} height={height} joinedByHalf={joinedByHalf} published={published} tone={tone}
         requestCount={requestCount} requestLabel={requestLabel} open={open} managed={managed} highlight={highlight}
         routeCodes={routeGeometry?.codes} currentRouteCode={currentRouteCode} />
-      {routeLines && routeLines.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={arrowStyle.opacity / 100}>
-        <defs><marker id={routeArrowId} markerUnits="userSpaceOnUse" markerWidth={arrowSize} markerHeight={arrowSize}
-          viewBox="0 0 10 10" refX="10" refY="5" orient="auto">
-          <path d="M0 0L10 5L0 10L2.5 5Z" fill="#f00" />
-        </marker></defs>
-        {routeLines.map(({ index, from, to }) => <line key={index} data-field-route-segment={index}
-          x1={from.x * width} y1={from.y * height} x2={to.x * width} y2={to.y * height}
-          stroke="#f00" strokeWidth={arrowStyle.width} strokeDasharray={dash} vectorEffect="non-scaling-stroke" markerEnd={`url(#${routeArrowId})`} />)}
+      {routeLines && routeLines.length > 0 && <g aria-hidden="true" pointerEvents="none" opacity={arrowStyle.opacity / 100}
+        data-field-route-layer=""
+        data-field-route-color={arrowStyle.color}
+        data-field-route-head={arrowStyle.arrowHead}
+        data-field-route-start-cap={arrowStyle.startCap}
+        data-field-route-pattern={arrowStyle.pattern}>
+        {routeLines.map(({ index, x1, y1, x2, y2, strokeWidth, arrowHeadPath, startCap }) => {
+          const dash = arrowStyle.pattern === 'dashed' ? `${strokeWidth * 3} ${strokeWidth * 2.4}` : undefined;
+          return <g key={index} data-field-route-segment={index}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2}
+              stroke={arrowStyle.color} strokeWidth={strokeWidth} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
+            {startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
+              cx={startCap.cx} cy={startCap.cy} r={startCap.r} fill={arrowStyle.color} />}
+            {startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"
+              points={startCap.points} fill={arrowStyle.color} />}
+            {arrowHeadPath && <path data-field-route-head-shape={arrowStyle.arrowHead}
+              d={arrowHeadPath} fill={arrowStyle.color} />}
+          </g>;
+        })}
       </g>}
       <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}
