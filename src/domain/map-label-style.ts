@@ -1,3 +1,4 @@
+import { boothLabelPoint } from './booths.ts';
 import type { BoothHitArea, BoothUnit, NumberingRule, Rect } from './types.ts';
 
 export const mapLabelDisplayModes = ['auto', 'merged', 'split'] as const;
@@ -73,11 +74,12 @@ const labelHeightEm = .9;
 const readableLabelPixels = 10;
 const splitHysteresis = .9;
 
-// Booth prefixes and codes use Latin letters, kana, digits and a hyphen.
+const wideGlyph = /[\u3040-\u30ff\u3005\u3006\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}\uac00-\ud7a3\u3131-\u3163\u1100-\u11ff]/u;
 function estimatedWidthEm(text: string) {
   let width = 0;
   for (const letter of text) {
-    if (letter >= '\u3040' && letter <= '\u30ff') width += 1.05;
+    if (letter === '·' || letter === '・') width += .42;
+    else if (wideGlyph.test(letter)) width += 1.05;
     else if ('MWm'.includes(letter)) width += 1.08;
     else if (letter === 'w') width += .95;
     else if ('GOQ'.includes(letter)) width += .8;
@@ -88,7 +90,7 @@ function estimatedWidthEm(text: string) {
   return width;
 }
 
-function labelFor(unit: BoothUnit, area: BoothHitArea, text: string, key: string, canvas: CanvasSize, fontScale: number): MapBoothLabel {
+function labelFor(unit: BoothUnit, area: BoothHitArea, text: string, key: string, canvas: CanvasSize, fontScale: number, centerInHalf = false): MapBoothLabel {
   const { width, height } = canvas;
   const left = area.x * width, top = area.y * height;
   const boxWidth = area.width * width, boxHeight = area.height * height;
@@ -101,6 +103,12 @@ function labelFor(unit: BoothUnit, area: BoothHitArea, text: string, key: string
   if (area.diagonal) {
     const { direction, part } = area.diagonal;
     const diagonalEm = widthEm / boxWidth + labelHeightEm / boxHeight;
+    if (centerInHalf) {
+      // The centroid is one third of the way from each edge. Bound the text box by the split seam.
+      const point = boothLabelPoint(area);
+      return { key, code: unit.code, text, x: point.x * width, y: point.y * height,
+        fontSize: sizeFraction * (2 / 3 - 2 * labelPadding) / diagonalEm };
+    }
     const diagonalSpace = innerSpace - .07;
     fontSize = sizeFraction * diagonalSpace / diagonalEm;
     const spare = (diagonalSpace - fontSize * diagonalEm) / 3;
@@ -145,16 +153,19 @@ export function layoutMapBoothLabels(
     const unitText = (unit: BoothUnit) => showPrefix
       ? unit.code
       : String(unit.number).padStart(numbering.numberWidth, '0') + unit.suffix;
-    const separated = siblings.map(unit => labelFor(unit, unit.hitArea, unitText(unit), unit.id, canvas, fontScale));
+    siblings.sort((a, b) => a.number - b.number);
     const [first, second] = siblings;
-    const paired = siblings.length === 2 && first.prefix === second.prefix && first.number === second.number
+    const suffixPair = siblings.length === 2 && first.prefix === second.prefix && first.number === second.number
       && ((first.suffix === 'a' && second.suffix === 'b') || (first.suffix === 'b' && second.suffix === 'a'));
-    if (mode === 'split' || !paired) {
+    const incrementPair = siblings.length === 2 && first.prefix === second.prefix && first.suffix === '' && second.suffix === ''
+      && first.number + 1 === second.number;
+    const separated = siblings.map(unit => labelFor(unit, unit.hitArea, unitText(unit), unit.id, canvas, fontScale, incrementPair));
+    if (mode === 'split' || !(suffixPair || incrementPair)) {
       fixed.push(...separated);
       continue;
     }
 
-    const text = unitText(first).slice(0, -first.suffix.length);
+    const text = incrementPair ? `${unitText(first)}·${String(second.number).padStart(numbering.numberWidth, '0')}` : unitText(first).slice(0, -1);
     const merged = labelFor(first, unionBounds(first.hitArea, second.hitArea), text, `${cellId}:merged`, canvas, fontScale);
     if (mode === 'merged') fixed.push(merged);
     else auto.push({ cellId, merged, separated, minPixelsPerUnit: readableLabelPixels / Math.min(...separated.map(label => label.fontSize)) });

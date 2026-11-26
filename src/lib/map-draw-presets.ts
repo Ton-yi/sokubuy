@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { buildBoothCode } from '../domain/booths.ts';
+import { isValidBoothPrefix } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { normalizeMapPrefix } from '../domain/map-order.ts';
 
@@ -7,15 +7,16 @@ export type DrawPreset = { prefix: string; shape: CellShape; width: number; heig
 export type SavedDrawPreset = { id: string; name: string; value: DrawPreset; updatedAt?: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const columns = 'user_id,id,name,preset,updated_at';
+const maxPresetPrefixLength = 40;
 
 export function validDrawPreset(value: unknown): value is DrawPreset {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
     Object.keys(value).some(key => !['prefix', 'shape', 'width', 'height'].includes(key))) return false;
   const preset = value as DrawPreset;
-  if (typeof preset.prefix !== 'string' || [...preset.prefix].length > 40 || typeof preset.shape !== 'string' || !Object.hasOwn(cellShapes, preset.shape) ||
+  if (typeof preset.prefix !== 'string' || [...preset.prefix.trim()].length > maxPresetPrefixLength || typeof preset.shape !== 'string' || !Object.hasOwn(cellShapes, preset.shape) ||
     ![preset.width, preset.height].every(number => typeof number === 'number' && Number.isFinite(number) && number >= .001 && number <= 1)) return false;
-  try { buildBoothCode({ prefix: preset.prefix, number: 1 }, { format: 'hyphenated', numberWidth: 2 }); return true; }
-  catch { return false; }
+  // Legacy prefixes are bounded in their input spelling. NFKC can expand one kana symbol into several.
+  return isValidBoothPrefix(preset.prefix, Infinity);
 }
 
 function validName(name: unknown): name is string {
@@ -66,7 +67,9 @@ export async function saveMapDrawPreset(client: SupabaseClient, userId: string, 
   const id = input.id;
   const name = input.name.trim();
   if (!uuid.test(id) || !validName(name) || !validDrawPreset(input.value)) throw new Error('请填写有效的预设名称、前缀和尺寸。');
-  const snapshot = { ...input.value, prefix: normalizeMapPrefix(input.value.prefix) };
+  const normalized = normalizeMapPrefix(input.value.prefix);
+  const prefix = [...normalized].length <= maxPresetPrefixLength ? normalized : input.value.prefix.trim();
+  const snapshot = { ...input.value, prefix };
   const bearer = await profileBearer(client, userId, signal);
   const request = client.from('map_draw_presets').upsert({ user_id: userId, id, name, preset: snapshot }, { onConflict: 'user_id,id' })
     .select(columns).setHeader('Authorization', bearer);

@@ -53,7 +53,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
   }, {
     ignoreIndependentBoothId: soleBoothTask && !row.joinedBoothIds ? row.eventBoothId : undefined,
     ignoreJoinedBoothId: soleBoothTask && row.joinedBoothIds ? row.eventBoothId : undefined,
-  });
+  }, hall?.numbering);
   const [values, setValues] = useState(() => managedProductValues(row));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

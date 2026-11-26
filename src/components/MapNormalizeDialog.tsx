@@ -59,7 +59,7 @@ function NormalizePanel({ value, onChange, disabled, onClose }: Props & { onClos
       </div>
       <section className="map-normalize-type">
         <span className="map-normalize-type-label">格子分割类型</span>
-        <SplitTypePicker value={fields.shape} disabled={disabled} allowUnchanged
+        <SplitTypePicker splitNumbering={value.numbering.splitNumbering} value={fields.shape} disabled={disabled} allowUnchanged
           onChange={shape => setFields({ ...fields, shape })} />
       </section>
       {enabled && plan.result && <p className="map-normalize-preview" role="status">将调整 {plan.result.changed} 个格子{plan.result.adjusted ? `，其中 ${plan.result.adjusted} 个会向画布内移动以容纳新尺寸` : ''}。</p>}

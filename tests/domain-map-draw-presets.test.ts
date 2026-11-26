@@ -43,6 +43,18 @@ test('drawing profiles load the complete owner-only list and pin request authent
   assert.deepEqual(calls[0].steps.find(step => step.method === 'range')?.args, [0, 19]);
 });
 
+test('long Latin and kana drawing presets load together while Han and Hangul keep the 16-code-point limit', async () => {
+  const prefixes = ['A'.repeat(20), 'あカ'.repeat(20), 'Aあ'.repeat(20), '𠀀'.repeat(16), '가'.repeat(16)];
+  const rows = prefixes.map((prefix, i) => ({
+    ...row, id: `10000000-0000-4000-8000-00000000001${i}`, name: prefix, preset: { ...value, prefix },
+  }));
+  const profiles = await loadMapDrawPresets(fake({ data: rows, count: rows.length, error: null }).client, user);
+  assert.deepEqual(profiles.map(profile => profile.value.prefix), prefixes);
+  for (const prefix of ['𠀀'.repeat(17), '가'.repeat(17), 'A'.repeat(16) + '東', 'あ'.repeat(41)]) {
+    assert.equal(validDrawPreset({ ...value, prefix }), false);
+  }
+});
+
 test('drawing profiles reject partial counts, foreign owners, malformed settings and repeated identities', async () => {
   for (const response of [
     { data: [row], count: 2, error: null },
@@ -103,4 +115,19 @@ test('drawing profile deletes filter both owner and row and permit already-absen
   assert.deepEqual(calls[0].steps.filter(step => step.method === 'eq').map(step => step.args), [['user_id', user], ['id', id]]);
   await deleteMapDrawPreset(fake({ data: [], error: null }).client, user, id);
   await assert.rejects(deleteMapDrawPreset(fake({ data: [{ user_id: other, id }], error: null }).client, user, id));
+});
+
+test('legacy kana expansion retains the bounded spelling on load and save', async () => {
+  const prefix = '㌔'.repeat(21);
+  const preset = { ...value, prefix };
+  const stored = { ...row, preset };
+  assert.equal([...prefix.normalize('NFKC')].length, 42);
+  assert.equal(validDrawPreset(preset), true);
+  assert.equal(validDrawPreset({ ...value, prefix: '東'.repeat(17) }), false);
+  assert.equal(validDrawPreset({ ...value, prefix: '가'.repeat(17) }), false);
+  const [loaded] = await loadMapDrawPresets(fake({ data: [stored], error: null, count: 1 }).client, user);
+  const { client, calls } = fake({ data: stored, error: null });
+  assert.equal((await saveMapDrawPreset(client, user, loaded)).value.prefix, prefix);
+  assert.deepEqual(calls[0].steps.find(step => step.method === 'upsert')?.args[0],
+    { user_id: user, id, name: profile.name, preset });
 });

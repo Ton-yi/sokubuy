@@ -1,9 +1,11 @@
+import { cellBoothSpan, occupiedBoothNumbers } from './booths.ts';
 import { assertDomain } from './common.ts';
 import { mapGroupBounds } from './map-groups.ts';
 import { compareMapBoothCells, compareMapPrefixes, nextFreeMapPrefix, normalizeMapPrefix } from './map-order.ts';
 import type { MapTemplateGroup } from './map-template-file.ts';
-import type { BoothCell, Rect } from './types.ts';
+import type { BoothCell, NumberingRule, Rect } from './types.ts';
 
+type SplitRule = Pick<NumberingRule, 'splitNumbering'>;
 type Point = Pick<Rect, 'x' | 'y'>;
 type Size = Pick<Rect, 'width' | 'height'>;
 const boundaryTolerance = 1e-9;
@@ -40,24 +42,25 @@ function copyId(usedIds: Set<string>, makeId: () => string, existingIds?: Readon
 }
 
 /** Copy a single cell at the exact map point, with the next number for its prefix. */
-export function pasteMapBoothCell(cells: readonly BoothCell[], source: BoothCell, id: string, center: Point): BoothCell {
-  return pasteMapBoothCells(cells, [source], () => id, center)[0];
+export function pasteMapBoothCell(cells: readonly BoothCell[], source: BoothCell, id: string, center: Point, numbering?: SplitRule): BoothCell {
+  return pasteMapBoothCells(cells, [source], () => id, center, numbering)[0];
 }
 
 /** Keep the copied selection's relative layout and center its bounds at the map point. */
-export function pasteMapBoothCells(cells: readonly BoothCell[], sources: readonly BoothCell[], makeId: () => string, center: Point): BoothCell[] {
+export function pasteMapBoothCells(cells: readonly BoothCell[], sources: readonly BoothCell[], makeId: () => string, center: Point, numbering?: SplitRule): BoothCell[] {
   const highestByPrefix = new Map<string, number>();
   for (const cell of cells) {
     const prefix = normalizeMapPrefix(cell.prefix);
-    highestByPrefix.set(prefix, Math.max(highestByPrefix.get(prefix) ?? 0, cell.number));
+    highestByPrefix.set(prefix, Math.max(highestByPrefix.get(prefix) ?? 0, ...occupiedBoothNumbers(cell, numbering)));
   }
   // Check every number before generating identities, so a later overflow cannot
   // consume IDs or leave the caller with a partially planned selection.
   const planned = centerMapCells(sources, center).sort(compareMapBoothCells).map(source => {
     const prefix = normalizeMapPrefix(source.prefix);
     const number = (highestByPrefix.get(prefix) ?? 0) + 1;
-    assertDomain(Number.isSafeInteger(number), 'INVALID_INTEGER', '当前前缀已达到可用编号上限。');
-    highestByPrefix.set(prefix, number);
+    const last = number + (cellBoothSpan(source, numbering) - 1);
+    assertDomain(Number.isSafeInteger(last), 'INVALID_INTEGER', '当前前缀已达到可用编号上限。');
+    highestByPrefix.set(prefix, last);
     return { ...source, number };
   });
   const usedIds = new Set([...cells.map(cell => cell.id), ...sources.map(cell => cell.id)]);

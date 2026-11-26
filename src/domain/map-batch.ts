@@ -1,8 +1,8 @@
-import { generateBoothUnits } from './booths.ts';
+import { cellBoothSpan, generateBoothUnits } from './booths.ts';
 import { assertDomain, integer } from './common.ts';
 import { compareMapBoothCells, normalizeMapPrefix } from './map-order.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from './map-template-file.ts';
-import type { BoothCell, BoothUnit, Rect } from './types.ts';
+import type { BoothCell, BoothUnit, Rect, SplitNumbering } from './types.ts';
 
 export const cellShapes = {
   single: { label: '单格', split: 'single' },
@@ -17,6 +17,10 @@ export const cellShapes = {
 } as const;
 
 export type CellShape = keyof typeof cellShapes;
+export function cellShapeLabel(shape: CellShape, splitNumbering?: SplitNumbering): string {
+  const label = cellShapes[shape].label;
+  return splitNumbering === 'increment' ? label.replace('a', '1').replace('b', '2') : label;
+}
 export type MatrixOrder = 'rows' | 'columns' | 'snake-rows' | 'snake-columns';
 export const MAX_BOOTH_MATRIX_CELLS = 500;
 export const MAX_TEMPLATE_CELLS = 5000;
@@ -47,7 +51,8 @@ export function previewBoothMatrix(
   const count = rows * columns;
   assertDomain(count <= MAX_BOOTH_MATRIX_CELLS, 'MATRIX_SIZE', `每批最多生成 ${MAX_BOOTH_MATRIX_CELLS} 个格子。`);
   assertDomain(value.cells.length + count <= MAX_TEMPLATE_CELLS, 'MATRIX_SIZE', `每张地图最多可容纳 ${MAX_TEMPLATE_CELLS} 个格子。`);
-  integer(startNumber + (count - 1), '末尾编号');
+  const step = cellBoothSpan(cellShapes[shape], value.numbering);
+  assertDomain(Number.isSafeInteger(startNumber + (count * step - 1)), 'INVALID_INTEGER', '末尾编号超过可保存范围。');
   assertDomain([x, y, width, height, gapX, gapY].every(Number.isFinite) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
     gapX >= 0 && gapX <= 1 && gapY >= 0 && gapY <= 1, 'INVALID_MATRIX_GEOMETRY', '起点须大于等于 0，格子宽高须大于 0，间距须在 0% 到 100% 之间。');
   assertDomain(x + columns * width + (columns - 1) * gapX <= 1 + 1e-9 && y + rows * height + (rows - 1) * gapY <= 1 + 1e-9,
@@ -61,7 +66,7 @@ export function previewBoothMatrix(
     const band = Math.floor(index / bandSize), offset = index % bandSize;
     const position = snake && band % 2 === 1 ? bandSize - 1 - offset : offset;
     const column = byRows ? position : band, row = byRows ? band : position;
-    return { id: makeId(index), prefix: prefix.trim(), number: startNumber + index, ...split,
+    return { id: makeId(index), prefix: prefix.trim(), number: startNumber + index * step, ...split,
       geometry: { x: x + column * (width + gapX), y: y + row * (height + gapY), width, height } };
   });
   return { value: { ...value, cells: [...value.cells, ...previewCells] }, previewCells, previewUnits: generateBoothUnits(previewCells, value.numbering) };
@@ -81,14 +86,19 @@ export function planBoothEdits(value: MapTemplateFile, selection: readonly strin
   const selected = new Set(selection);
   const originals = value.cells.filter(cell => selected.has(cell.id));
   assertDomain(originals.length > 0 && originals.length === selected.size, 'EMPTY_CELL_EDITS', '请选取要修改的摊位格子。');
-  if (startNumber !== undefined) {
-    integer(startNumber, '起始编号');
-    integer(startNumber + (originals.length - 1), '末尾编号');
-  }
-  // Assign numbers top-to-bottom, then left-to-right without changing the template's stored order.
-  originals.sort((a, b) => a.geometry.y - b.geometry.y || a.geometry.x - b.geometry.x);
-  const previewCells = originals.map((cell, index): BoothCell => {
-    const updated = { ...cell, prefix: prefix?.trim() ?? cell.prefix, number: startNumber === undefined ? cell.number : startNumber + index };
+  let nextNumber = startNumber;
+  if (nextNumber !== undefined) integer(nextNumber, '起始编号');
+  // Legacy templates number by physical reading order. Increment mode follows existing booth order.
+  originals.sort(value.numbering.splitNumbering === 'increment' ? compareMapBoothCells
+    : (a, b) => a.geometry.y - b.geometry.y || a.geometry.x - b.geometry.x);
+  const previewCells = originals.map((cell): BoothCell => {
+    const number = nextNumber ?? cell.number;
+    if (nextNumber !== undefined) {
+      const span = cellBoothSpan(shape === undefined ? cell : cellShapes[shape], value.numbering);
+      assertDomain(Number.isSafeInteger(number + (span - 1)), 'INVALID_INTEGER', '末尾编号超过可保存范围。');
+      nextNumber += span;
+    }
+    const updated = { ...cell, prefix: prefix?.trim() ?? cell.prefix, number };
     if (shape === undefined) return updated;
     const { split: _oldSplit, splitDirection: _oldDirection, splitReversed: _oldReverse, ...rest } = updated;
     const { label: _label, ...split } = cellShapes[shape];

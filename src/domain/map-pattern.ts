@@ -1,6 +1,8 @@
+import { cellBoothSpan, occupiedBoothNumbers } from './booths.ts';
 import { normalizeMapPrefix } from './map-order.ts';
-import type { BoothCell, Rect } from './types.ts';
+import type { BoothCell, NumberingRule, Rect } from './types.ts';
 
+type SplitRule = Pick<NumberingRule, 'splitNumbering'>;
 type Point = { readonly x: number; readonly y: number };
 export type MapPatternGeometry = {
   readonly axis: 'horizontal' | 'vertical';
@@ -13,7 +15,7 @@ export type MapPatternGeometry = {
 };
 export type MapBoothPattern = MapPatternGeometry & {
   readonly last: BoothCell;
-  readonly numberStep: 1 | -1;
+  readonly numberStep: 1 | -1 | 2 | -2;
   readonly cellIds: readonly string[];
 };
 export type MapPatternIssue = 'too-few' | 'identity' | 'numbering' | 'prefix' | 'bounds' | 'size' | 'alignment' | 'spacing' | 'overlap';
@@ -35,7 +37,7 @@ function overlaps(a: Rect, b: Rect): boolean {
 
 export { inCanvas as isMapPatternRectOnCanvas, overlaps as mapPatternRectsOverlap };
 
-export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalysis {
+export function analyzeMapPattern(cells: readonly BoothCell[], numbering?: SplitRule): MapPatternAnalysis {
   const fail = (issue: MapPatternIssue): MapPatternAnalysis => ({ pattern: null, issue });
   if (cells.length < 3) return fail('too-few');
   const [first, second] = cells;
@@ -44,8 +46,10 @@ export function analyzeMapPattern(cells: readonly BoothCell[]): MapPatternAnalys
   if (cells.some(cell => !inCanvas(cell.geometry))) return fail('bounds');
   const prefix = normalizeMapPrefix(first.prefix);
   if (!prefix || cells.some(cell => normalizeMapPrefix(cell.prefix) !== prefix)) return fail('prefix');
-  const numberStep = second.number - first.number;
-  if ((numberStep !== 1 && numberStep !== -1) || !cells.every((cell, index) => Number.isSafeInteger(cell.number) && cell.number >= 0 &&
+  const span = cellBoothSpan(first, numbering);
+  const numberStep = second.number > first.number ? span : span === 2 ? -2 : -1;
+  if (!cells.every((cell, index) => cellBoothSpan(cell, numbering) === span &&
+    occupiedBoothNumbers(cell, numbering).every(n => Number.isSafeInteger(n) && n >= 0) &&
     (index === 0 || cell.number - cells[index - 1].number === numberStep))) return fail('numbering');
   const geometry = fitPatternGeometry(cells.map(cell => cell.geometry), 'booth');
   if (!geometry.pattern) return { pattern: null, issue: geometry.issue };
@@ -105,29 +109,34 @@ function fitBoothPatternStep(positions: readonly number[], tolerance: number): n
   return step;
 }
 
-export function inferMapPattern(cells: readonly BoothCell[]): MapBoothPattern | null {
-  return analyzeMapPattern(cells).pattern;
+export function inferMapPattern(cells: readonly BoothCell[], numbering?: SplitRule): MapBoothPattern | null {
+  return analyzeMapPattern(cells, numbering).pattern;
 }
 
-export function extrapolateMapPattern(pattern: MapBoothPattern, id: string, occupied: readonly BoothCell[] = []): BoothCell | null {
+export function extrapolateMapPattern(pattern: MapBoothPattern, id: string, occupied: readonly BoothCell[] = [], numbering?: SplitRule): BoothCell | null {
   const number = pattern.last.number + pattern.numberStep;
   const geometry = { ...pattern.last.geometry,
     x: pattern.axis === 'vertical' ? pattern.alignment : pattern.last.geometry.x + pattern.delta.x,
     y: pattern.axis === 'horizontal' ? pattern.alignment : pattern.last.geometry.y + pattern.delta.y };
   const prefix = normalizeMapPrefix(pattern.last.prefix);
-  if (!id || !Number.isSafeInteger(number) || number < 0 || !inCanvas(geometry) || occupied.some(cell => cell.id === id ||
-    (normalizeMapPrefix(cell.prefix) === prefix && cell.number === number) || overlaps(cell.geometry, geometry))) return null;
+  const numbers = occupiedBoothNumbers({ number, split: pattern.last.split }, numbering);
+  if (!id || number < 0 || !numbers.every(Number.isSafeInteger) || !inCanvas(geometry) || occupied.some(cell => cell.id === id ||
+    (normalizeMapPrefix(cell.prefix) === prefix && occupiedBoothNumbers(cell, numbering).some(n => numbers.includes(n))) ||
+    overlaps(cell.geometry, geometry))) return null;
   return { ...pattern.last, id, number, geometry: { ...geometry,
     x: Math.max(0, Math.min(1 - geometry.width, geometry.x)), y: Math.max(0, Math.min(1 - geometry.height, geometry.y)) } };
 }
 
-export function nextMapBoothNumber(cells: readonly BoothCell[], prefix: string, start = 1): number | null {
+export function nextMapBoothNumber(cells: readonly BoothCell[], prefix: string, start = 1, numbering?: SplitRule,
+  split: BoothCell['split'] = 'single'): number | null {
   if (!Number.isSafeInteger(start) || start < 0) return null;
   const canonical = normalizeMapPrefix(prefix);
-  const used = new Set(cells.filter(cell => normalizeMapPrefix(cell.prefix) === canonical).map(cell => cell.number));
-  let number = start;
-  while (used.has(number) && number < Number.MAX_SAFE_INTEGER) number += 1;
-  return used.has(number) ? null : number;
+  const used = new Set(cells.filter(cell => normalizeMapPrefix(cell.prefix) === canonical).flatMap(cell => occupiedBoothNumbers(cell, numbering)));
+  const lastStart = Number.MAX_SAFE_INTEGER - (cellBoothSpan({ split }, numbering) - 1);
+  for (let number = start; number <= lastStart; number += 1) {
+    if (occupiedBoothNumbers({ number, split }, numbering).every(n => !used.has(n))) return number;
+  }
+  return null;
 }
 
 /** Search obstacle-edge placements from the preferred center, prioritizing the nearest position. */
@@ -164,9 +173,9 @@ export function nearestFreeMapRect(cells: readonly BoothCell[], size: Pick<Rect,
   return null;
 }
 
-export function nearestFreePatternCell(cells: readonly BoothCell[], prototype: BoothCell, id: string, center?: Point): BoothCell | null {
+export function nearestFreePatternCell(cells: readonly BoothCell[], prototype: BoothCell, id: string, center?: Point, numbering?: SplitRule): BoothCell | null {
   if (!id || cells.some(cell => cell.id === id)) return null;
   const geometry = nearestFreeMapRect(cells, prototype.geometry, center);
-  const number = nextMapBoothNumber(cells, prototype.prefix, prototype.number);
+  const number = nextMapBoothNumber(cells, prototype.prefix, prototype.number, numbering, prototype.split);
   return geometry && number !== null ? { ...prototype, id, number, geometry } : null;
 }

@@ -1,5 +1,5 @@
 import {
-  createEventMapSnapshot, createPurchaseRequest, matchBoothLabel, publishTemplate,
+  BOOTH_PREFIX_CHAR_CLASS, createEventMapSnapshot, createPurchaseRequest, matchBoothLabel, normalizeBoothCodeInput, publishTemplate,
   type BoothCell, type WorkbenchState,
 } from '../domain/index.ts';
 import { MAP_TEMPLATE_FILE_FORMAT, type MapTemplateFile } from '../domain/map-template-file.ts';
@@ -107,13 +107,13 @@ interface FixtureBooth extends FixtureBoothDetails {
   code: string;
 }
 
-const boothCodeParts = /^([A-Za-zぁ-ゖァ-ヺー]+)-(\d+)([ab]?)$/u;
+const boothCodeParts = new RegExp(String.raw`^([${BOOTH_PREFIX_CHAR_CLASS}]+)-(\d+)([ab]?)$`, 'u');
 
 function createHallMap(booths: readonly FixtureBooth[], index: number, eventScope: string) {
   const hallId = `${eventScope}-hall-${index + 1}`;
   const cellParts = new Map<string, { prefix: string; number: number; split: BoothCell['split'] }>();
   for (const booth of booths) {
-    const parts = boothCodeParts.exec(booth.code);
+    const parts = boothCodeParts.exec(normalizeBoothCodeInput(booth.code));
     if (!parts) invalid('摊位号');
     const [, prefix, digits, suffix] = parts;
     const number = demandNumber(Number(digits), '摊位数字', 0);

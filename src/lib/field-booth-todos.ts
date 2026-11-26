@@ -1,3 +1,4 @@
+import { normalizeBoothText } from '../domain/booths.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 
 type BoothTodoIdentity = Pick<CloudDemandTask, 'taskId' | 'eventDay' | 'day' | 'eventBoothId' | 'eventMapId'
@@ -26,7 +27,7 @@ export function fieldBoothTodoKey(row: BoothTodoIdentity): string {
   // an unmapped booth in this field, as well as normal mapped booth IDs.
   if (row.eventBoothId?.trim()) return JSON.stringify([day, 'booth', row.eventBoothId]);
 
-  const code = row.boothCode?.normalize('NFKC').trim().replace(/[\u2010-\u2015\u2212]/gu, '-');
+  const code = normalizeBoothText(row.boothCode ?? '').trim().replace(/[\u2010-\u2015\u2212]/gu, '-');
   if (code && row.eventMapId?.trim()) return JSON.stringify([day, 'map', row.eventMapId, code]);
   if (code && row.venueName?.trim() && row.hallName?.trim()) {
     return JSON.stringify([day, 'hall', row.venueName.trim(), row.hallName.trim(), code]);

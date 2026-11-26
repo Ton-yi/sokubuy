@@ -1,6 +1,7 @@
+import { occupiedBoothNumbers } from './booths.ts';
 import { compareMapBoothCells, normalizeMapPrefix } from './map-order.ts';
 import { inferMapPattern, mapPatternRectsOverlap } from './map-pattern.ts';
-import type { BoothCell } from './types.ts';
+import type { BoothCell, NumberingRule } from './types.ts';
 
 export type MapPatternFillInput = {
   readonly cells: readonly BoothCell[];
@@ -9,6 +10,7 @@ export type MapPatternFillInput = {
   readonly delta: { readonly x: number; readonly y: number };
   readonly makeId: (index: number) => string;
   readonly max?: number;
+  readonly numbering?: Pick<NumberingRule, 'splitNumbering'>;
 };
 
 const tolerance = 1e-9;
@@ -25,12 +27,12 @@ export function mapPatternFillSteps(displacement: number, step: number, patternT
  * from the selected sequence. Drag direction controls placement only; an
  * unrelated booth elsewhere on the map does not change the starting number.
  */
-export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 200 }: MapPatternFillInput): readonly BoothCell[] {
+export function planMapPatternFill({ cells, selectedIds, delta, makeId, numbering, max = 200 }: MapPatternFillInput): readonly BoothCell[] {
   if (![delta.x, delta.y].every(Number.isFinite)) return [];
   const ids = new Set(selectedIds);
   const selected = cells.filter(cell => ids.has(cell.id)).sort(compareMapBoothCells);
   if (selected.length !== ids.size) return [];
-  const pattern = inferMapPattern(selected);
+  const pattern = inferMapPattern(selected, numbering);
   if (!pattern) return [];
   const axis = pattern.axis === 'horizontal' ? 'x' : 'y';
   const displacement = delta[axis];
@@ -42,22 +44,23 @@ export function planMapPatternFill({ cells, selectedIds, delta, makeId, max = 20
   const edge = selected.reduce((current, cell) => direction * cell.geometry[axis] > direction * current.geometry[axis] ? cell : current);
   const lastNumber = Math.max(...selected.map(cell => cell.number));
   const prefix = normalizeMapPrefix(edge.prefix);
-  const usedNumbers = new Set(cells.filter(cell => normalizeMapPrefix(cell.prefix) === prefix).map(cell => cell.number));
+  const usedNumbers = new Set(cells.filter(cell => normalizeMapPrefix(cell.prefix) === prefix).flatMap(cell => occupiedBoothNumbers(cell, numbering)));
   const usedIds = new Set(cells.map(cell => cell.id));
   const result: BoothCell[] = [];
   for (let index = 1; index <= count; index += 1) {
-    const number = lastNumber + index;
+    const number = lastNumber + index * Math.abs(pattern.numberStep);
+    const numbers = occupiedBoothNumbers({ number, split: pattern.last.split }, numbering);
     const coordinate = edge.geometry[axis] + direction * step * index;
     const geometry = { ...pattern.last.geometry, [axis]: coordinate,
       [axis === 'x' ? 'y' : 'x']: pattern.alignment };
-    if (!Number.isSafeInteger(number) || number < 0 || usedNumbers.has(number) ||
+    if (number < 0 || numbers.some(n => !Number.isSafeInteger(n) || usedNumbers.has(n)) ||
       geometry.x < -tolerance || geometry.y < -tolerance ||
       geometry.x + geometry.width > 1 + tolerance || geometry.y + geometry.height > 1 + tolerance ||
       [...cells, ...result].some(cell => mapPatternRectsOverlap(cell.geometry, geometry))) break;
     const id = makeId(result.length);
     if (!id.trim() || usedIds.has(id)) break;
     usedIds.add(id);
-    usedNumbers.add(number);
+    numbers.forEach(n => usedNumbers.add(n));
     result.push({ ...pattern.last, id, prefix, number, geometry: {
       ...geometry,
       x: Math.max(0, Math.min(1 - geometry.width, geometry.x)),

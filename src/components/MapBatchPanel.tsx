@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpDown, Crosshair, Grid2X2, ListChecks } from 'lucide-react';
-import { buildBoothCode, generateBoothUnits } from '../domain/booths.ts';
+import { buildBoothCode, generateBoothUnits, normalizeBoothText, occupiedBoothNumbers } from '../domain/booths.ts';
 import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, planBoothNumberReverse, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { compareMapPrefixes, normalizeMapPrefix } from '../domain/map-order.ts';
@@ -25,7 +25,7 @@ function matrixDefaults(value: MapTemplateFile, preset?: MatrixPreset): MatrixFi
   const last = value.cells.at(-1);
   const prefix = preset?.prefix ?? last?.prefix ?? 'A';
   const samePrefix = value.cells.filter(cell => normalizeMapPrefix(cell.prefix) === normalizeMapPrefix(prefix));
-  const maximum = samePrefix.length ? Math.max(...samePrefix.map(cell => cell.number)) : 0;
+  const maximum = samePrefix.length ? Math.max(...samePrefix.flatMap(cell => occupiedBoothNumbers(cell, value.numbering))) : 0;
   return {
     rows: '2', columns: '4', x: '5', y: '5', width: String(Number(((preset?.width ?? .07) * 100).toPrecision(12))), height: String(Number(((preset?.height ?? .08) * 100).toPrecision(12))), gapX: '2', gapY: '2',
     prefix, startNumber: String(maximum < Number.MAX_SAFE_INTEGER ? maximum + 1 : maximum), shape: preset?.shape ?? 'single', order: 'rows',
@@ -107,7 +107,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
     });
   }, [mode, value.cells, value.numbering]);
   const selectedIds = useMemo(() => choices.filter(cell => selection.has(cell.id)).map(cell => cell.id), [choices, selection]);
-  const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
+  const normalizedQuery = normalizeBoothText(query).trim().toLowerCase();
   const filteredChoices = useMemo(() => {
     const selected: typeof choices = [];
     const unselected: typeof choices = [];
@@ -217,7 +217,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
       setFailure('');
       setConfirming(false);
       if (mode === 'matrix') {
-        const next = number(matrix.startNumber) + result.previewCells.length;
+        const next = number(matrix.startNumber) + (value.numbering.splitNumbering === 'increment' ? result.previewUnits.length : result.previewCells.length);
         if (Number.isSafeInteger(next)) setMatrix(fields => ({ ...fields, startNumber: String(next) }));
         setMatrixPaused(true);
         setMatrixDirty(false);
@@ -289,7 +289,7 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
             <option value="snake-rows">横向蛇形 · 从左上角开始</option>
             <option value="snake-columns">纵向蛇形 · 从左上角开始</option>
           </select></label>
-          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker value={matrix.shape} disabled={disabled} onChange={shape => {
+          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker splitNumbering={value.numbering.splitNumbering} value={matrix.shape} disabled={disabled} onChange={shape => {
             if (shape) changeMatrix({ ...matrix, shape });
           }} /></div>
         </fieldset>
@@ -318,8 +318,8 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
             title="同一前缀内倒转已有的数字编号" onClick={reverseNumbers}><ArrowUpDown size={15} />倒转序号</button>
           <label>摊位编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
           <label>起始摊位编号数字<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
-          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker value={editShape} onChange={setEditShape} disabled={disabled || !selectedIds.length} allowUnchanged /></div>
-          <p className="map-batch-help map-batch-wide">填写起始摊位编号数字后，按格子位置从上到下、同一水平线上从左到右重新编号。</p>
+          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker splitNumbering={value.numbering.splitNumbering} value={editShape} onChange={setEditShape} disabled={disabled || !selectedIds.length} allowUnchanged /></div>
+          <p className="map-batch-help map-batch-wide">{value.numbering.splitNumbering === 'increment' ? '按原有前缀和编号顺序重新编号，每个双格占用两个连号。' : '填写起始摊位编号数字后，按格子位置从上到下、同一水平线上从左到右重新编号。'}</p>
         </fieldset>
       </>}
       <div className="map-batch-preview">

@@ -1,5 +1,6 @@
 /** Run the combined field schema and hosted-compatible rollback fixture locally. */
 import assert from 'node:assert/strict';
+import { loadFieldTestBaseline } from './field-test-database.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
@@ -17,39 +18,7 @@ async function verify(file, sql) {
 }
 
 try {
-  await db.exec(`
-    create role anon;
-    create role authenticated;
-    create role service_role bypassrls;
-    create schema auth;
-    create table auth.users(id uuid primary key, is_anonymous boolean not null default false, raw_user_meta_data jsonb);
-    create function auth.uid() returns uuid language sql stable as
-      $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
-    create function auth.jwt() returns jsonb language sql stable as
-      $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
-    grant usage on schema auth to anon,authenticated,service_role;
-    grant execute on function auth.uid(),auth.jwt() to anon,authenticated,service_role;
-    create schema storage;
-    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
-    create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets(id),
-      name text not null,owner_id text,metadata jsonb,archived_at timestamptz,is_delete_marker boolean,unique(bucket_id,name));
-    alter table storage.objects enable row level security;
-    grant usage on schema storage to authenticated;
-    grant select,insert,update,delete on storage.objects to authenticated;
-    create publication supabase_realtime;
-    create schema vault;
-    create table vault.secrets(id uuid default gen_random_uuid(),name text primary key,secret text);
-    create view vault.decrypted_secrets as select id,name,secret as decrypted_secret from vault.secrets;
-    create function vault.create_secret(p_secret text,p_name text) returns uuid language sql as
-      $$insert into vault.secrets(name,secret) values(p_name,p_secret) returning id$$;
-  `);
-  // The fresh baseline already includes the optional-price schema. The separate
-  // upgrade fixture exercises that historical migration against old rows.
-  for (const file of ['schema.sql', 'bootstrap.sql', 'workspace.sql', 'members.sql', 'venues.sql',
-    'event-maps.sql', 'map-drafts.sql', 'demand-import.sql']) {
-    stage = file;
-    await db.exec(await read('database/' + file));
-  }
+  await loadFieldTestBaseline(db);
   const names = await readdir(new URL('../supabase/migrations/', import.meta.url));
   for (const suffix of ['_map_groups.sql', '_map_draw_presets.sql', '_team_map_assets.sql', '_team_map_asset_indexes.sql',
     '_access_passphrases.sql', '_access_passphrase_six_bytes.sql', '_stallrun_field_operations.sql',
@@ -564,11 +533,23 @@ try {
   await verify('verify-field-booth-purchase-prices.sql');
   await verify('verify-field-flexible-quantities.sql');
 
+  stage = 'CJK and Hangul prefixes, increment numbering and joined booths';
+  const sourceBytes = await readFile(new URL('../database/cjk-hangul-increment-split.sql', import.meta.url));
+  const migrationBytes = await readFile(new URL('../supabase/migrations/20261126040000_cjk_hangul_increment_split.sql', import.meta.url));
+  assert.deepEqual(migrationBytes, sourceBytes, 'Stage 8G migration must be byte-identical to its SQL source.');
+  await db.exec(migrationBytes.toString('utf8'));
+  for (const file of ['verify-cjk-hangul-increment-split.sql', 'verify-task-joined-booths.sql',
+    'verify-map-label-styles.sql', 'verify-event-map-replacement.sql', 'verify-field-location-marks.sql',
+    'verify-field-flexible-quantities.sql']) {
+    await verify(file);
+  }
+
   for (const table of ['private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
     'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
-    'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',
+    'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.demand_joined_booth_details',
+    'private.demand_joined_booth_customer_notes', 'private.demand_joined_order_note_images', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',
     'private.field_booth_marks', 'private.field_chat_presence', 'public.field_location_marks', 'public.field_booth_deferrals', 'private.field_booth_action_receipts', 'private.field_booth_purchase_receipts', 'private.field_booth_purchase_members']) {
     const count = (await db.query('select count(*)::int as count from ' + table)).rows[0].count;
     assert.equal(count, 0, table + ' fixtures must all roll back.');

@@ -1,3 +1,5 @@
+import { BOOTH_PREFIX_CHAR_CLASS, normalizeBoothCodeInput } from '../domain/booths.ts';
+
 export type FieldChatBooth = {
   code: string;
   mapId: string | null;
@@ -23,15 +25,22 @@ type FieldChatBoothIndex = {
 };
 
 const scopedReference = String.raw`[@＠]{2}\[([^\]\s]{1,960})\]\(([^()\s]{1,2400})\)`;
-const candidateCode = String.raw`(?:[@＠]{2})?[A-Za-zＡ-Ｚａ-ｚぁ-ゖァ-ヺー\u3099-\u309A\uFF66-\uFF9F]+[-‐‑‒–—―−﹣－]?[0-9０-９]+[A-Za-zＡ-Ｚａ-ｚ]{0,2}`;
+const rawPrefixChars = BOOTH_PREFIX_CHAR_CLASS + String.raw`Ａ-Ｚａ-ｚ\u3099-\u309A\uFF66-\uFF9F\u1100-\u11FF\uFFA1-\uFFDC`;
+// Published codes have at most 80 characters. A Hangul syllable can arrive
+// as three input jamo. Bound the scan when chat contains long runs of prose.
+const candidateCode = String.raw`(?:[@＠]{2})?[${rawPrefixChars}]{1,240}[-‐‑‒–—―−﹣－]?[0-9０-９]+(?:[·・][0-9０-９]+|[A-Za-zＡ-Ｚａ-ｚ]{0,2})`;
 const candidateNumber = String.raw`(?:[@＠]{2})?[0-9０-９]+`;
 const candidateTokens = new RegExp([scopedReference, candidateCode, candidateNumber].join('|'), 'gu');
 const protectedText = /(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:)[^\s<>"，。、！？；：「」『』]+|[\p{L}\p{N}._%+-]+[@＠][\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu;
 const wordNeighbor = /[A-Za-zＡ-Ｚａ-ｚ0-9０-９_@＠]/u;
 const fractionSeparator = /[.,:：/／．，﹣－\u2010-\u2015\u2212-]/u;
 const numberAffix = /[￥¥$％%円元年月日時时分秒]/u;
-const boothCodeParts = /^([A-Za-zぁ-ゖァ-ヺー]+)-?(\d+)(ab|[a-z])?$/u;
-const leadingProseKana = /^[ぁ-ゖァ-ヺー\u3099-\u309A\uFF66-\uFF9F]+(?=[A-Za-zＡ-Ｚａ-ｚ])/u;
+const boothCodeParts = new RegExp(String.raw`^([${BOOTH_PREFIX_CHAR_CLASS}]+)-?(\d+)(?:(ab|[a-z])|[·・](\d+))?$`, 'u');
+const latinLetter = /[A-Za-zＡ-Ｚａ-ｚ]/u;
+const cjkLetter = `(?!${latinLetter.source})[${rawPrefixChars}]`;
+const startsWithCjk = new RegExp('^' + cjkLetter, 'u');
+// Group 1 is a whole Latin run, group 2 is the first CJK code point after it.
+const leadingProse = new RegExp(`^(${latinLetter.source}*)(${cjkLetter})`, 'u');
 const collator = new Intl.Collator('ja', { numeric: true });
 
 export function fieldChatProtectedRanges(text: string): [number, number][] {
@@ -39,12 +48,14 @@ export function fieldChatProtectedRanges(text: string): [number, number][] {
 }
 
 export function normalizeFieldChatBoothCode(value: string) {
-  return value.normalize('NFKC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/gu, '-').replace(/\s/gu, '');
+  return normalizeBoothCodeInput(value);
 }
 
 function compactBoothCode(normalized: string) {
   const parts = boothCodeParts.exec(normalized);
-  return parts ? [parts[1], parts[2].replace(/^0+(?=\d)/u, ''), parts[3] ?? ''].join('/') : normalized;
+  if (!parts) return normalized;
+  const suffix = parts[4] ? '·' + parts[4].replace(/^0+(?=\d)/u, '') : parts[3] ?? '';
+  return [parts[1], parts[2].replace(/^0+(?=\d)/u, ''), suffix].join('/');
 }
 
 export function fieldChatBoothKey(booth: FieldChatBooth) {
@@ -164,7 +175,9 @@ function isolatedNumber(text: string, start: number, end: number) {
   const before = text[start - 1] ?? '';
   const after = text[end] ?? '';
   const digit = /[0-9０-９]/u;
-  return !numberAffix.test(before) && !numberAffix.test(after)
+  // A rejected compound such as A-01B-02 can leave the numeric candidate 02 after B-.
+  const followsLatinPrefix = /[-‐‑‒–—―−﹣－]/u.test(before) && latinLetter.test(text[start - 2] ?? '');
+  return !followsLatinPrefix && !numberAffix.test(before) && !numberAffix.test(after)
     && !(fractionSeparator.test(before) && digit.test(text[start - 2] ?? ''))
     && !(fractionSeparator.test(after) && digit.test(text[end + 1] ?? ''));
 }
@@ -196,22 +209,26 @@ export function splitFieldChatBoothText(
       cursor = end;
       continue;
     }
-    if (protectedRange || !cleanCodeNeighbors(text, start, end)) continue;
-    let code = raw.replace(/^[@＠]{2}/u, '');
-    // Published maps have a prefix, but a manually relocated task may have a
-    // numeric label. Only link known standalone numbers, not dates or amounts.
-    if (raw === code && /^[0-9０-９]+$/u.test(code) && !isolatedNumber(text, start, end)) continue;
-    let booth = resolveFieldChatBooth(index, code, context);
+    if (protectedRange || wordNeighbor.test(text[end] ?? '')) continue;
     let codeStart = start;
-    // Japanese particles can meet a Latin booth code without a space. Try the
-    // Latin suffix only when the entire candidate is absent from the catalog.
-    const prose = !booth && !matchingCandidates(index, code).some(group => group.length)
-      ? leadingProseKana.exec(raw)?.[0] : undefined;
-    if (prose) {
-      code = raw.slice(prose.length);
-      booth = resolveFieldChatBooth(index, code, context);
+    let code = raw.replace(/^[@＠]{2}/u, '');
+    const explicit = code !== raw;
+    let booth: FieldChatBooth | undefined;
+    while (true) {
+      // A Latin-to-CJK transition can start a booth prefix, e.g. OK가01.
+      const scriptBoundary = !explicit && latinLetter.test(text[codeStart - 1] ?? '') && startsWithCjk.test(code);
+      if (cleanCodeNeighbors(text, codeStart, end) || scriptBoundary) {
+        booth = resolveFieldChatBooth(index, code, context);
+        if (booth || matchingCandidates(index, code).some(group => group.length)) break;
+      }
+      if (explicit) break;
+      const boundary = leadingProse.exec(code);
+      if (!boundary) break;
+      const prose = boundary[1] || boundary[2];
+      code = code.slice(prose.length);
       codeStart += prose.length;
     }
+    if (!explicit && /^[0-9０-９]+$/u.test(code) && !isolatedNumber(text, codeStart, end)) continue;
     if (!booth) continue;
     pushText(text.slice(cursor, codeStart));
     tokens.push({ kind: 'booth', text: code, booth });

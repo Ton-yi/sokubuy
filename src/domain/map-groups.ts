@@ -1,4 +1,4 @@
-import { buildBoothCode, generateBoothUnits } from './booths.ts';
+import { buildBoothCode, cellBoothSpan, generateBoothUnits, occupiedBoothNumbers } from './booths.ts';
 import { assertDomain } from './common.ts';
 import { compareMapBoothCells, compareMapPrefixes, nextFreeMapPrefix, normalizeMapPrefix } from './map-order.ts';
 import { nearestFreeMapRect } from './map-pattern.ts';
@@ -81,7 +81,8 @@ export function scaleMapCells(cells: readonly BoothCell[], cellIds: readonly str
 }
 
 /** Renaming one source to an unused target preserves numbers; merging sources appends after the target maximum. */
-export function mergeMapPrefixes(cells: readonly BoothCell[], cellIds: readonly string[], targetPrefix: string): readonly BoothCell[] {
+export function mergeMapPrefixes(cells: readonly BoothCell[], cellIds: readonly string[], targetPrefix: string,
+  numbering?: Pick<NumberingRule, 'splitNumbering'>): readonly BoothCell[] {
   buildBoothCode({ prefix: targetPrefix, number: 0 }, { format: 'hyphenated', numberWidth: 1 });
   const prefix = normalizeMapPrefix(targetPrefix);
   const selected = new Set(cellIds);
@@ -92,9 +93,13 @@ export function mergeMapPrefixes(cells: readonly BoothCell[], cellIds: readonly 
     const replacements = new Map(changing.map(cell => [cell.id, { ...cell, prefix }]));
     return cells.map(cell => replacements.get(cell.id) ?? cell);
   }
-  let number = existing.length ? Math.max(...existing.map(cell => cell.number)) : 0;
-  assertDomain(Number.isSafeInteger(number + changing.length), 'INVALID_INTEGER', '合并后的摊位数字超出安全整数范围。');
-  const replacements = new Map(changing.map(cell => [cell.id, { ...cell, prefix, number: ++number }]));
+  let maximum = Math.max(0, ...existing.flatMap(cell => occupiedBoothNumbers(cell, numbering)));
+  const replacements = new Map(changing.map(cell => {
+    const number = maximum + 1;
+    maximum += cellBoothSpan(cell, numbering);
+    assertDomain(Number.isSafeInteger(maximum), 'INVALID_INTEGER', '合并后的摊位数字超出安全整数范围。');
+    return [cell.id, { ...cell, prefix, number }];
+  }));
   return cells.map(cell => replacements.get(cell.id) ?? cell);
 }
 

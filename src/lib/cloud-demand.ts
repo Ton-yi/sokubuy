@@ -8,6 +8,7 @@ export type DemandPriority = 'high' | 'normal' | 'low';
 export type BoothTaskNote = { text: string; images: FieldDemandImage[]; version: string };
 export type CloudDemandMatch = {
   eventBoothId: string;
+  joinedBoothBId?: string;
   day?: number | null;
   eventDay?: string | null;
   venueName: string;
@@ -82,7 +83,7 @@ export type CloudDemandTask = CloudDemandMatch & {
 
 export async function previewCloudDemand(
   client: SupabaseClient, teamId: string, eventId: string, document: CloudDemandFile,
-  overrides: Record<string, string>, signal: AbortSignal,
+  overrides: Record<string, string | { eventBoothId: string; joinedBoothBId: string }>, signal: AbortSignal,
 ): Promise<CloudDemandPreview> {
   const { data, error } = await client.rpc('preview_demand_import', {
     p_team_id: teamId, p_event_id: eventId, p_document: document, p_overrides: overrides,
@@ -110,7 +111,7 @@ export async function commitCloudDemand(
     p_team_id: teamId, p_event_id: eventId, p_batch_id: batchId,
   }).abortSignal(signal);
   if (error?.code === '42501') throw new Error('当前账号不能确认这场活动的导入。');
-  if (error?.code === '23P01') throw new Error('清单中的半摊已有合摊任务，请核对摊位后重新导入。');
+  if (error?.code === '23P01') throw new Error('合摊任务与独立半摊任务重叠，请核对摊位后重新导入。');
   if (error && ['22023', '40001', '23505'].includes(error.code)) {
     throw new Error('预览已过期或活动资料有变化，请重新预览并核对结果。');
   }
