@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ChevronDown, Download, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowLeft, Building2, ChevronDown, Download, ExternalLink, RotateCcw, Search, User } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { normalizeBoothInfoUrl, openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, isComparisonFiltersClean,
+  type ComparisonDiffFilter, type ComparisonFilters } from '../lib/comparison-filters.ts';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import FieldFormalSettlement, { FrozenLedgerTaskActions } from './FieldFormalSettlement.tsx';
 import { FieldProductPriceFacts, paidLabel } from './FieldReceiptPrices.tsx';
@@ -14,12 +17,74 @@ import {
   loadReconciliation, ReconciliationError, saveReconciliation,
   type LedgerMetric, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
+import './booth-info-url-popover.css';
 import './field-settlement.css';
 
 const boothKey = (line: ReconciliationLine) => JSON.stringify([line.eventDay, line.venueName, line.hallName, line.boothCode]);
 const boothLocation = (line: ReconciliationLine) => [
   line.dayNumber ? '第 ' + line.dayNumber + ' 天' : null, line.eventDay, line.venueName, line.hallName,
 ].filter(Boolean).join(' · ') || '未定位活动日或场馆';
+
+/** Quick jump to a booth's information link. Same smart X-app handling as the booth detail header. */
+export function BoothInfoLink({ url, label, className }: { url?: string | null; label?: string | null; className?: string }) {
+  const href = normalizeBoothInfoUrl(url);
+  if (!href) return null;
+  let host = '';
+  try { host = new URL(href).hostname; } catch { /* The normalized URL is always parseable. */ }
+  return <button type="button" className={'booth-url-trigger booth-info-jump' + (className ? ' ' + className : '')} data-bound="true"
+    data-no-swipe data-no-long-press aria-label={'打开摊位资讯链接' + (label ? '：' + label : '')} title={host || undefined}
+    onPointerDown={event => event.stopPropagation()}
+    onClick={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openBoothInfoUrl(href);
+    }}><ExternalLink size={14} aria-hidden="true" /><span className="booth-url-dot" aria-hidden="true" /></button>;
+}
+
+type ComparisonOption = { value: string; label: string };
+
+/** Customer, hall and difference filters shared by the mobile page and the desktop workspace. */
+export function ComparisonFilterControls({ filters, options, onChange, density = 'comfortable', hallHint, hideHall, trailing }: {
+  filters: ComparisonFilters;
+  options: { customers: readonly ComparisonOption[]; halls: readonly ComparisonOption[] };
+  onChange: (next: ComparisonFilters) => void;
+  density?: 'comfortable' | 'compact';
+  hallHint?: string;
+  /** The host already offers its own hall selector. */
+  hideHall?: boolean;
+  trailing?: ReactNode;
+}) {
+  const clean = isComparisonFiltersClean(filters);
+  const diffs: ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
+  return <div className="field-comp-filter-rail" role="toolbar" aria-label="对照筛选" data-density={density}>
+    <div className="field-comp-filter-rail__row">
+      <label className="field-comp-select-chip" data-active={filters.customer !== COMPARISON_ALL || undefined}>
+        <User size={14} aria-hidden="true" />
+        <select aria-label="按客户筛选" value={filters.customer} onChange={event => onChange({ ...filters, customer: event.target.value })}>
+          <option value={COMPARISON_ALL}>全部客户</option>
+          {options.customers.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </label>
+      {!hideHall && <label className="field-comp-select-chip" data-active={filters.hall !== COMPARISON_ALL || undefined}>
+        <Building2 size={14} aria-hidden="true" />
+        <select aria-label="按展厅筛选" value={filters.hall} onChange={event => onChange({ ...filters, hall: event.target.value })}>
+          <option value={COMPARISON_ALL}>全部展厅</option>
+          {options.halls.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+        {hallHint && <small className="field-comp-select-chip__hint">{hallHint}</small>}
+      </label>}
+      <div className="field-comp-diff-seg" role="group" aria-label="与原需求的差异">
+        {diffs.map(value => <button type="button" key={value} aria-pressed={filters.diff === value}
+          data-active={filters.diff === value} data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}
+          onClick={() => onChange({ ...filters, diff: value })}>{comparisonDiffLabels[value]}</button>)}
+      </div>
+      {!clean && <button type="button" className="field-comp-filter-rail__reset"
+        onClick={() => onChange(DEFAULT_COMPARISON_FILTERS)}><RotateCcw size={13} aria-hidden="true" /> 重置</button>}
+      {trailing}
+    </div>
+    {filters.diff !== 'all' && <p className="field-comp-filter-rail__hint">尚未记录的项目不算有差异，也不算完全一致，只在「全部」中显示。</p>}
+  </div>;
+}
 
 export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, frozen, formalAction, hideTitle,
   hideDraftCorrection, requirePricedConfirmation, showBoothName }: {
@@ -163,6 +228,8 @@ type ReviewProps = {
   onEditBooth?: (ids: string[]) => void;
   onRevision?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  /** `inline` embeds the review in the page: no sheet-keyboard hooks and no extra chrome. */
+  variant?: 'sheet' | 'inline';
 };
 
 export default function FieldSettlementReview(props: ReviewProps) {
@@ -180,7 +247,7 @@ function LedgerScope(props: ReviewProps) {
 }
 
 function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId, onEditTask, onEditBooth,
-  eventDays, summarizing, onOpenDay, onBackToSummary, onRevision, onBusyChange }: ReviewProps & {
+  eventDays, summarizing, onOpenDay, onBackToSummary, onRevision, onBusyChange, variant = 'sheet' }: ReviewProps & {
   eventDay: string | null;
   summarizing: boolean;
   onOpenDay: (day: string | null) => void;
@@ -348,7 +415,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
     }
   }
 
-  return <div className="live-field-form field-ledger" data-field-sheet-keyboard-first>
+  return <div className="live-field-form field-ledger" data-variant={variant} data-field-sheet-keyboard-first={variant === 'sheet' ? '' : undefined}>
     {formal && !formal.legacyFinalized && !frozen && !versionId && <FieldBoothAllocationPanel client={client} teamId={teamId}
       eventId={eventId} userId={userId} day={summarizing ? undefined : eventDay} revision={revision} settlement
       onPendingChange={setAllocationsPending} onSaved={() => {
@@ -404,7 +471,9 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
         const opened = key === activeBooth;
         const buyers = new Map(lines.flatMap(line => line.buyerId && line.buyerName ? [[line.buyerId, line.buyerName]] : []));
         const taskIds = lines.flatMap(line => line.taskId ?? []);
+        const infoUrl = lines.map(line => resolveBoothInfoUrl(line)).find(Boolean) ?? null;
         return <section className="field-ledger-booth" key={key} aria-label={ledgerBoothLabel({ boothCode: first.boothCode, boothName })}>
+          <div className="field-ledger-booth-head" data-has-link={infoUrl ? '' : undefined}>
           <button type="button" className="field-ledger-booth-trigger" aria-expanded={opened} onClick={() => setExpanded(opened ? null : key)}>
             <span><strong>{first.boothCode}</strong>
               {boothName && <small className="field-ledger-circle-name">{boothName}</small>}
@@ -412,6 +481,8 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
             <span><strong>{ledgerMoney(group.amount)}</strong><small>{group.unknown > 0 && group.unknown + ' 项待定'}</small></span>
             <ChevronDown size={18} aria-hidden />
           </button>
+          <BoothInfoLink url={infoUrl} label={boothName ?? first.boothCode} />
+          </div>
           {opened && <div className="field-ledger-booth-body">
             {buyers.size > 1 && <p className="field-ledger-caption">购买人 · {[...buyers.values()].join('、')}</p>}
             {draftWritable && onEditBooth && taskIds.length > 0 && <button type="button" className="secondary" disabled={busy || !!readError || formalLoading}

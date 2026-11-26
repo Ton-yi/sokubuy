@@ -739,3 +739,10 @@
     font-weight: 400;
   }
 }
+
+/* ── Stage 8D: comparison filters + summary image entry ─────────────────── */
+.desktop-ledger-filters { padding: 8px 14px; }
+.desktop-ledger-filters .field-comp-filter-rail__row { gap: 8px; }
+.desktop-ledger-share-btn { margin-left: auto; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; }
+.desktop-ledger .booth-url-cell { display: inline-flex; align-items: center; gap: 4px; }
+.desktop-ledger .booth-url-trigger { --url-size: 22px; }
