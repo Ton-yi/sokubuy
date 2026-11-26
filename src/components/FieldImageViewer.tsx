@@ -98,7 +98,12 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
     setSelectedId(image.id);
   }
 
-  const { surfaceRef, surfaceHandlers, imageStyle, measured, rotateClockwise, resetZoom } = useFieldImageViewerGesture({
+  const hideChrome = viewing && chromeHidden;
+  const {
+    surfaceRef, surfaceHandlers, imageStyle, emptyStatusStyle, viewerStyle, emptyDragging,
+    measured, rotateClockwise, resetZoom,
+  } = useFieldImageViewerGesture({
+    open: true,
     imageKey: selected?.id ?? '', imageSize: dimensions?.key === selectedKey ? dimensions : undefined,
     orientationTurn: turn,
     onTap: () => setChromeHidden(hidden => !hidden), onPrevious: () => switchImage(index - 1), onNext: () => switchImage(index + 1),
@@ -114,7 +119,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   useLayoutEffect(() => {
     const stage = viewportRef.current;
     stage?.focus({ preventScroll: true });
-  }, [chromeHidden, viewing, viewportRef]);
+  }, [hideChrome, viewing, viewportRef]);
 
   useEffect(() => {
     const previous = opener.current;
@@ -144,7 +149,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
       return;
     }
     if (event.key === 'Tab') {
-      if (chromeHidden) {
+      if (hideChrome) {
         event.preventDefault();
         setChromeHidden(false);
         return;
@@ -167,6 +172,7 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
   }
 
   return createPortal(<dialog className="field-image-viewer" ref={viewportRef} tabIndex={-1} data-no-swipe
+    data-empty-dragging={emptyDragging || undefined} style={viewerStyle}
     aria-label="图片阅览器" onClick={event => event.stopPropagation()} onKeyDown={keyDown} onCancel={event => {
       event.preventDefault();
       event.stopPropagation();
@@ -180,9 +186,10 @@ function ImageViewer({ entries, initialImageId, initialCategory, onClose, restor
             if (width && height) setDimensions({ key: selectedKey, width, height });
           }} />}
         {viewing && !selectedFailed && !measured && <p className="field-image-viewer__stage-status" role="status">正在读取图片…</p>}
-        {!selected && <p className="field-image-viewer__stage-status" role="status">没有可查看的图片。</p>}
+        {!selected && <p className="field-image-viewer__stage-status field-image-viewer__stage-status--empty"
+          style={emptyStatusStyle} role="status">没有可查看的图片。</p>}
       </div>
-      <div className="field-image-viewer__chrome" data-hidden={chromeHidden || undefined} inert={chromeHidden}>
+      <div className="field-image-viewer__chrome" data-hidden={hideChrome || undefined} inert={hideChrome}>
         <header className="field-image-viewer__toolbar">
           {selected && <span className="field-image-viewer__count" aria-live="polite">{selected.label} · {index + 1} / {entries.length}</span>}
           <button type="button" className="field-image-viewer__button" aria-label="退出图片阅览器" title="退出图片阅览器" onClick={onClose}><X size={24} /></button>
