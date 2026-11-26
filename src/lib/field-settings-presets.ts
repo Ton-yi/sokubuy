@@ -14,6 +14,7 @@ import {
   FIELD_MAP_HIGHLIGHT_LABELS,
   type FieldMapPreferences,
 } from './field-map-preferences.ts';
+import type { FieldRouteArrowStyle } from './field-route-arrow-style.ts';
 
 export const FIELD_SETTINGS_SUBPAGES = [
   'nav-device',
@@ -22,6 +23,7 @@ export const FIELD_SETTINGS_SUBPAGES = [
   'deferral',
   'map-display',
   'map-highlights',
+  'route-style',
   'mark-commands',
 ] as const;
 export type FieldSettingsSubpage = typeof FIELD_SETTINGS_SUBPAGES[number];
@@ -33,6 +35,7 @@ export const FIELD_SETTINGS_SUBPAGE_TITLES: Record<FieldSettingsSubpage, string>
   deferral: '滞后提醒设置',
   'map-display': '地图显示与手势',
   'map-highlights': '高亮颜色与优先级',
+  'route-style': '默认路线样式',
   'mark-commands': '标记快捷指令',
 };
 
@@ -188,6 +191,30 @@ export function summarizeMapHighlights(map: FieldMapPreferences): MapHighlightSu
     label: FIELD_MAP_HIGHLIGHT_LABELS[entry.rule],
   }));
   return { count: active.length, swatches };
+}
+
+const routeArrowHeadSummaryLabels = {
+  standard: '标准箭头',
+  wide: '宽大箭头',
+  none: '无箭头',
+} as const;
+
+const routeStartCapSummaryLabels = {
+  none: '',
+  circle: '圆形起点',
+  square: '方形起点',
+} as const;
+
+export function summarizeRouteArrowStyle(style: FieldRouteArrowStyle): string {
+  const parts = [
+    style.pattern === 'dashed' ? '虚线' : '实线',
+    `${style.width} px`,
+    `${style.opacity}%`,
+    routeArrowHeadSummaryLabels[style.arrowHead],
+  ];
+  const startCap = routeStartCapSummaryLabels[style.startCap];
+  if (startCap) parts.push(startCap);
+  return parts.join(' · ');
 }
 
 export function summarizeMarkCommands(personal: number | null, shared: number | null, hasError = false): string {

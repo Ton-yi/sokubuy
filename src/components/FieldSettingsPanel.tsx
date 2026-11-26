@@ -61,9 +61,17 @@ import {
   summarizeMapHighlights,
   summarizeMarkCommands,
   summarizeNavDevice,
+  summarizeRouteArrowStyle,
   summarizeTaskCard,
   type FieldSettingsSubpage,
 } from '../lib/field-settings-presets.ts';
+import {
+  defaultFieldRouteArrowStyle,
+  fieldRouteArrowColorLabel,
+  isFieldRouteArrowStyleEqual,
+  type FieldRouteArrowStyle,
+} from '../lib/field-route-arrow-style.ts';
+import { FieldRouteArrowPreview, FieldRouteArrowStyleEditor } from './FieldRouteArrowSettings.tsx';
 import FieldPushSettings, { useFieldPushSettings, type FieldPushController } from './FieldPushSettings.tsx';
 import FieldMarkCommandSettings, { clearRetainedMarkCommandDrafts } from './FieldMarkCommandSettings.tsx';
 import { FieldImagePreload, type useFieldImagePreload } from './FieldImagePreload.tsx';
@@ -91,6 +99,8 @@ export type SettingsExitGuard = (continueExit: () => void, kind: SettingsExitKin
 type Props = {
   preferences: FieldPreferencesValue;
   onChange: (next: FieldPreferencesValue | ((prev: FieldPreferencesValue) => FieldPreferencesValue)) => void;
+  routeArrowStyle: FieldRouteArrowStyle;
+  onRouteArrowStyleChange: (next: FieldRouteArrowStyle) => void;
   client: SupabaseClient;
   userId: string;
   markDraftScopeKey?: string;
@@ -142,6 +152,7 @@ export default function FieldSettingsPanel(props: Props) {
         {subpage === 'deferral' && <DeferralSubpage {...props} />}
         {subpage === 'map-display' && <MapDisplaySubpage {...props} />}
         {subpage === 'map-highlights' && <MapHighlightsSubpage {...props} />}
+        {subpage === 'route-style' && <RouteStyleSubpage {...props} />}
         {subpage === 'mark-commands' && <MarkCommandsSubpage {...props} />}
       </FieldSheet>}
     </div>
@@ -229,7 +240,7 @@ function ResetFooter({ label = '恢复默认', disabled, onClick }: {
 
 // ---------- L1 Overview ----------
 
-function OverviewPanel({ preferences, onChange, client, userId, markCommands, imagePreload, pushController, onOpenSubpage }: Props & {
+function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, pushController, onOpenSubpage }: Props & {
   pushController: FieldPushController;
   onOpenSubpage: (next: FieldSettingsSubpage, opener: HTMLButtonElement) => void;
 }) {
@@ -239,6 +250,7 @@ function OverviewPanel({ preferences, onChange, client, userId, markCommands, im
   const deferralSummary = summarizeDeferral(preferences);
   const mapDisplaySummary = summarizeMapDisplay(preferences.map);
   const mapHighlightsSummary = summarizeMapHighlights(preferences.map);
+  const routeStyleSummary = summarizeRouteArrowStyle(routeArrowStyle);
   const personalCount = markCommands.snapshot ? markCommands.snapshot.personal.items.length : null;
   const sharedCount = markCommands.snapshot?.canManage ? markCommands.snapshot.shared.items.length : null;
   const markSummary = summarizeMarkCommands(personalCount, sharedCount, Boolean(markCommands.error));
@@ -263,6 +275,11 @@ function OverviewPanel({ preferences, onChange, client, userId, markCommands, im
         extra={<span className="field-settings-swatch-row" aria-hidden="true">{mapHighlightsSummary.swatches.map((s, idx) =>
           <i key={idx} style={{ backgroundColor: s.color }} title={s.label} />)}</span>}
         onClick={opener => onOpenSubpage('map-highlights', opener)} />
+      <DrillRow id="route-style" title="默认路线样式" summary={routeStyleSummary}
+        extra={<span className="field-settings-swatch-row" aria-hidden="true">
+          <i style={{ backgroundColor: routeArrowStyle.color }} title={fieldRouteArrowColorLabel(routeArrowStyle.color)} />
+        </span>}
+        onClick={opener => onOpenSubpage('route-style', opener)} />
       <DrillRow id="mark-commands" title="标记快捷指令" summary={markSummary} onClick={opener => onOpenSubpage('mark-commands', opener)} />
     </SectionCard>
     <SectionCard title="通知与数据">
@@ -878,6 +895,24 @@ function HighlightEditor({ highlight, defaultHighlight, onChange }: {
         : <button type="button" className="text-button"
           onClick={() => onChange({ opacity: defaultHighlight.opacity })}>恢复默认 ({defaultHighlight.opacity}%)</button>}
     </div>
+  </div>;
+}
+
+// ---------- Subpage: Route Style ----------
+
+function RouteStyleSubpage({ routeArrowStyle, onRouteArrowStyleChange }: Props) {
+  const isDefault = isFieldRouteArrowStyleEqual(routeArrowStyle, defaultFieldRouteArrowStyle);
+
+  return <div className="field-settings-subpage">
+    <SectionCard title="默认路线样式">
+      <p className="field-settings-hint">跟随当前账号并应用于所有路线。在地图路线模式下点击顶部路线标题，可为当前路线单独微调。</p>
+      <FieldRouteArrowPreview style={routeArrowStyle} />
+      <FieldRouteArrowStyleEditor
+        value={routeArrowStyle}
+        onChange={patch => onRouteArrowStyleChange({ ...routeArrowStyle, ...patch })}
+      />
+    </SectionCard>
+    <ResetFooter disabled={isDefault} onClick={() => onRouteArrowStyleChange({ ...defaultFieldRouteArrowStyle })} />
   </div>;
 }
 

@@ -2,7 +2,7 @@ import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2, Trash2 } from 'lucide-react';
+import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -24,8 +24,20 @@ import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
 import { fieldMarkLabel, useFieldMarks, type FieldLocationMark, type FieldMarkTarget } from '../lib/field-marks.ts';
 import { expandFieldMarkCommand, type FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
-import { useFieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
-import { useFieldRouteLibrary, type FieldRouteDraft, type FieldSavedRoute } from '../lib/field-route-library.ts';
+import {
+  hasFieldRouteArrowStyleOverride,
+  resolveFieldRouteArrowStyle,
+  updateFieldRouteArrowStyleOverride,
+  useFieldRouteArrowStyle,
+  type FieldRouteArrowStyle,
+} from '../lib/field-route-arrow-style.ts';
+import {
+  applyFieldRouteStylePatch,
+  useFieldRouteLibrary,
+  type FieldRouteDraft,
+  type FieldRouteStylePatch,
+  type FieldSavedRoute,
+} from '../lib/field-route-library.ts';
 import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
 import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media-cache.ts';
@@ -269,6 +281,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [routeSearchTarget, setRouteSearchTarget] = useState<HTMLDivElement | null>(null);
   const [routeFooterTarget, setRouteFooterTarget] = useState<HTMLDivElement | null>(null);
   const [routeArrowStyle, setRouteArrowStyle] = useFieldRouteArrowStyle(userId);
+  const [routeStyleOpen, setRouteStyleOpen] = useState(false);
+  const [routeStyleTransient, setRouteStyleTransient] = useState<{
+    routeId: string;
+    patch: Partial<FieldRouteArrowStyle>;
+    resetAll?: boolean;
+    saveFailed?: boolean;
+  }>();
+  const routeStyleTransientRef = useRef(routeStyleTransient);
+  routeStyleTransientRef.current = routeStyleTransient;
+  const routeStylePendingCommit = useRef<{
+    routeId: string;
+    timer?: ReturnType<typeof setTimeout>;
+  }>(undefined);
   const [routeError, setRouteError] = useState('');
   const editingRoute = Boolean(routeDraftState);
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
@@ -1170,7 +1195,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     clearSheets();
     chooseTab('tasks');
     selectFieldMap(id);
-    setRouteDraft(existing ?? routeLibrary.createDraft(id, routeSeed(id)));
+    setRouteDraft(existing ? { ...existing, stylePatch: {} } : routeLibrary.createDraft(id, routeSeed(id)));
   }
 
   function changeRouteHall(id: string) {
@@ -1310,7 +1335,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeKeys = useRef({ step: stepRoute, complete: completeCurrentRouteStop });
   routeKeys.current = { step: stepRoute, complete: completeCurrentRouteStop };
   useEffect(() => {
-    if (accessLost || !routeVisit || tab !== 'map' || eventMenuOpen || (sheet && !routeOwnsSheet)) return;
+    if (accessLost || !routeVisit || tab !== 'map' || eventMenuOpen || routeStyleOpen || (sheet && !routeOwnsSheet)) return;
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         document.visibilityState === 'hidden' || document.querySelector('dialog[open], [data-field-sheet-subpanel], [data-field-sheet-stacked]')) return;
@@ -1329,10 +1354,197 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     window.addEventListener('keydown', keyDown);
     return () => window.removeEventListener('keydown', keyDown);
-  }, [accessLost, routeVisit, tab, eventMenuOpen, sheet, routeOwnsSheet]);
+  }, [accessLost, routeVisit, tab, eventMenuOpen, routeStyleOpen, sheet, routeOwnsSheet]);
+
+  const canEditRouteStyle = Boolean(tab === 'map' && routeDisplayed && (routeVisit || (routeDraft && routeDraft.mapId === mapId)));
+  const isDraftDisplayedRoute = Boolean(routeDisplayed && routeDraft?.id === routeDisplayed.id);
+  const savedDisplayedRoute = routeDisplayed ? routeLibrary.routes.find(item => item.id === routeDisplayed.id) : undefined;
+  const persistedRouteStyleOverride = useMemo(() => {
+    if (!routeDisplayed) return undefined;
+    if (isDraftDisplayedRoute && routeDraft) {
+      const baseOverride = savedDisplayedRoute ? savedDisplayedRoute.styleOverride : routeDraft.styleOverride;
+      return applyFieldRouteStylePatch(baseOverride, routeDraft.stylePatch, routeDraft.styleReset === true);
+    }
+    return savedDisplayedRoute ? savedDisplayedRoute.styleOverride : routeDisplayed.styleOverride;
+  }, [routeDisplayed, isDraftDisplayedRoute, routeDraft, savedDisplayedRoute]);
+  const activeRouteTransient = routeDisplayed && !isDraftDisplayedRoute && routeStyleTransient?.routeId === routeDisplayed.id
+    ? routeStyleTransient : undefined;
+  const currentRouteStyleOverride = useMemo(() => {
+    if (!activeRouteTransient) return persistedRouteStyleOverride;
+    const baseOverride = activeRouteTransient.resetAll ? undefined : persistedRouteStyleOverride;
+    return Object.keys(activeRouteTransient.patch).length > 0
+      ? updateFieldRouteArrowStyleOverride(routeArrowStyle, baseOverride, activeRouteTransient.patch)
+      : baseOverride;
+  }, [activeRouteTransient, persistedRouteStyleOverride, routeArrowStyle]);
+  const effectiveRouteArrowStyle = useMemo(
+    () => resolveFieldRouteArrowStyle(routeArrowStyle, currentRouteStyleOverride),
+    [routeArrowStyle, currentRouteStyleOverride],
+  );
+  const hasRouteStyleOverride = hasFieldRouteArrowStyleOverride(currentRouteStyleOverride);
+  const routeStyleSaveNotice = activeRouteTransient?.saveFailed
+    ? '此设备暂时无法保存路线样式，当前调整仅在本次查看生效。'
+    : undefined;
+
+  const commitRouteStyleRef = useRef<(routeId: string) => void>(undefined);
+  commitRouteStyleRef.current = routeId => {
+    const transient = routeStyleTransientRef.current;
+    if (!transient || transient.routeId !== routeId) return;
+    const patchToCommit = transient.patch;
+    const replaceAll = Boolean(transient.resetAll);
+    if (!replaceAll && Object.keys(patchToCommit).length === 0) return;
+
+    const ok = replaceAll
+      ? routeLibrary.updateStyleOverride(routeId, updateFieldRouteArrowStyleOverride(routeArrowStyle, undefined, patchToCommit))
+      : routeLibrary.patchStyleOverride(routeId, routeArrowStyle, patchToCommit);
+
+    setRouteStyleTransient(current => {
+      if (!current || current.routeId !== routeId) return current;
+      if (!ok) {
+        const next = { ...current, saveFailed: true };
+        routeStyleTransientRef.current = next;
+        return next;
+      }
+      const remaining: Partial<FieldRouteArrowStyle> = {};
+      for (const [key, value] of Object.entries(current.patch) as [keyof FieldRouteArrowStyle, FieldRouteArrowStyle[keyof FieldRouteArrowStyle]][]) {
+        if (patchToCommit[key] !== value) (remaining as Record<string, unknown>)[key] = value;
+      }
+      const hasRemaining = Object.keys(remaining).length > 0;
+      const keepResetAll = !replaceAll && current.resetAll;
+      const next = hasRemaining || keepResetAll
+        ? { ...current, patch: remaining, resetAll: keepResetAll || undefined, saveFailed: current.saveFailed }
+        : undefined;
+      routeStyleTransientRef.current = next;
+      return next;
+    });
+  };
+
+  function flushPendingRouteStyleCommit() {
+    const pending = routeStylePendingCommit.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    routeStylePendingCommit.current = undefined;
+    commitRouteStyleRef.current?.(pending.routeId);
+  }
+
+  useEffect(() => {
+    if (!canEditRouteStyle || eventMenuOpen || mapSearch || mapControlsHidden || (sheet && !baseMapDetailOpen)) {
+      flushPendingRouteStyleCommit();
+      setRouteStyleOpen(false);
+    }
+  }, [canEditRouteStyle, eventMenuOpen, mapSearch, mapControlsHidden, sheet, baseMapDetailOpen]);
+
+  useEffect(() => {
+    flushPendingRouteStyleCommit();
+    setRouteStyleOpen(false);
+    setRouteStyleTransient(current => {
+      const next = current?.routeId === routeDisplayed?.id ? current : undefined;
+      routeStyleTransientRef.current = next;
+      return next;
+    });
+  }, [routeDisplayed?.id]);
+
+  useEffect(() => {
+    const flushOnHide = () => { flushPendingRouteStyleCommit(); };
+    const flushOnVisibility = () => {
+      if (document.visibilityState === 'hidden') flushPendingRouteStyleCommit();
+    };
+    window.addEventListener('pagehide', flushOnHide);
+    document.addEventListener('visibilitychange', flushOnVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushOnHide);
+      document.removeEventListener('visibilitychange', flushOnVisibility);
+      flushPendingRouteStyleCommit();
+    };
+  }, []);
+
+  function handleRouteStyleOpenChange(nextOpen: boolean) {
+    if (nextOpen) {
+      setEventMenuOpen(false);
+      setChromeHidden(false);
+      setMapChromeHidden(false);
+    } else {
+      flushPendingRouteStyleCommit();
+    }
+    setRouteStyleOpen(nextOpen);
+  }
+
+  function patchActiveRouteStyle(patch: Partial<FieldRouteArrowStyle>, continuous = false) {
+    if (!routeDisplayed) return;
+    const routeId = routeDisplayed.id;
+    if (isDraftDisplayedRoute) {
+      setRouteDraft(current => {
+        if (!current || current.id !== routeId) return current;
+        const nextStylePatch: FieldRouteStylePatch = { ...(current.stylePatch ?? {}) };
+        const updatedOverride = updateFieldRouteArrowStyleOverride(routeArrowStyle, undefined, patch);
+        for (const key of Object.keys(patch) as (keyof FieldRouteArrowStyle)[]) {
+          const val = updatedOverride?.[key];
+          nextStylePatch[key] = val === undefined ? null : val;
+        }
+        const nextOverride = applyFieldRouteStylePatch(
+          savedDisplayedRoute ? savedDisplayedRoute.styleOverride : current.styleOverride,
+          nextStylePatch,
+          current.styleReset === true,
+        );
+        const next: FieldRouteDraft = { ...current, stylePatch: nextStylePatch };
+        if (nextOverride) next.styleOverride = nextOverride;
+        else delete next.styleOverride;
+        return next;
+      });
+      return;
+    }
+
+    const existingPending = routeStylePendingCommit.current;
+    if (existingPending && existingPending.routeId !== routeId) {
+      flushPendingRouteStyleCommit();
+    }
+    const prev = routeStyleTransientRef.current;
+    const nextTransient = {
+      routeId,
+      patch: prev?.routeId === routeId ? { ...prev.patch, ...patch } : { ...patch },
+      resetAll: prev?.routeId === routeId ? prev.resetAll : undefined,
+      saveFailed: prev?.routeId === routeId ? prev.saveFailed : undefined,
+    };
+    routeStyleTransientRef.current = nextTransient;
+    setRouteStyleTransient(nextTransient);
+
+    clearTimeout(routeStylePendingCommit.current?.timer);
+    if (continuous) {
+      routeStylePendingCommit.current = {
+        routeId,
+        timer: setTimeout(() => { flushPendingRouteStyleCommit(); }, 180),
+      };
+    } else {
+      routeStylePendingCommit.current = undefined;
+      commitRouteStyleRef.current?.(routeId);
+    }
+  }
+
+  function resetActiveRouteStyleOverride() {
+    if (!routeDisplayed) return;
+    const routeId = routeDisplayed.id;
+    if (isDraftDisplayedRoute) {
+      setRouteDraft(current => {
+        if (!current || current.id !== routeId) return current;
+        const next: FieldRouteDraft = { ...current, stylePatch: {}, styleReset: true };
+        delete next.styleOverride;
+        return next;
+      });
+      return;
+    }
+    if (routeStylePendingCommit.current?.routeId === routeId) {
+      clearTimeout(routeStylePendingCommit.current.timer);
+      routeStylePendingCommit.current = undefined;
+    }
+    const ok = routeLibrary.updateStyleOverride(routeId, undefined);
+    const next = ok ? undefined : { routeId, patch: {}, resetAll: true, saveFailed: true };
+    routeStyleTransientRef.current = next;
+    setRouteStyleTransient(next);
+  }
 
   const routeViewport = routeDisplayed?.mapId === mapId ? {
-    stops: routeDisplayed.stops.map(stop => ({ boothCode: routeBoothCode(stop) ?? '' })), currentIndex: routeVisit?.index, arrowStyle: routeArrowStyle,
+    stops: routeDisplayed.stops.map(stop => ({ boothCode: routeBoothCode(stop) ?? '' })),
+    currentIndex: routeVisit?.index,
+    arrowStyle: effectiveRouteArrowStyle,
   } : undefined;
 
   const routeProgress = routeVisit && (routeStop
@@ -1344,7 +1556,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <button type="button" className="secondary" disabled={busy || batchBusy || routeVisit.index >= routeVisit.route.stops.length}
       onClick={() => stepRoute(1)}>下一摊<ChevronRight size={16} aria-hidden="true" /></button>
   </div>;
-  const showRouteArrowSettings = tab === 'map' && routeVisit?.mode === 'practice';
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
     (row.eventMapId === mapId || dayMapIds.has(row.eventMapId)))) : [];
   const mapEmptyBooths = mapSearch ? chatBooths.entries.filter(booth => !booth.groupId && booth.mapId &&
@@ -2180,6 +2391,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         key={JSON.stringify([userId, teamId, eventId])}
         markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
         preferences={preferences} onChange={setPreferences}
+        routeArrowStyle={routeArrowStyle} onRouteArrowStyleChange={setRouteArrowStyle}
         client={client} userId={userId}
         markCommands={markCommands} imagePreload={imagePreload}
         subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
@@ -2320,6 +2532,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
     data-map-sheet-level={baseMapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
+    data-route-style-open={routeStyleOpen || undefined}
     data-sheet-navigation={sheet && !baseMapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined} data-nav-keyboard={coveredNavigation || undefined}
@@ -2374,16 +2587,23 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   : <p role="status">正在读取地图…</p>}
             </div>}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>
-            <header className="live-field-map-header" data-route-arrow-settings={showRouteArrowSettings || undefined}>
+            <header className="live-field-map-header">
               {tab === 'map' && eventMenu}
-              {routeDisplayed ? <div className="live-field-route-map-title" title={routeDisplayed.name}><Route size={17} aria-hidden="true" />
-                <div><strong>{routeDisplayed.name}</strong>
-                  {routeProgress && <span role="status">{routeVisit?.mode === 'practice' && routeStop ? '演练 · ' : ''}{routeProgress}</span>}
-                </div>
-              </div>
+              {routeDisplayed ? <FieldRouteArrowSettings
+                routeName={routeDisplayed.name}
+                progress={routeProgress}
+                practice={Boolean(routeVisit?.mode === 'practice' && routeStop)}
+                editable={canEditRouteStyle}
+                open={routeStyleOpen}
+                onOpenChange={handleRouteStyleOpenChange}
+                value={effectiveRouteArrowStyle}
+                hasOverride={hasRouteStyleOverride}
+                saveNotice={routeStyleSaveNotice}
+                onPatch={patchActiveRouteStyle}
+                onCommit={flushPendingRouteStyleCommit}
+                onResetOverride={resetActiveRouteStyleOverride} />
                 : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (baseMapDetailOpen) clearSheets(); setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
-              {showRouteArrowSettings && <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />}
               <div className="live-field-map-header-actions">
                 {!mapSearch && !eventMenuOpen && !routeDraft && routeVisit?.mode !== 'practice' && !!markHallOptions.length &&
                   <button type="button" className="field-icon-button" aria-label="标记" title="标记"
