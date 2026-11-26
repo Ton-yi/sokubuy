@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey, comparisonFilterOptions, comparisonFromFieldRow,
@@ -163,4 +164,14 @@ test('known receipt-level shortage, price delta and ceiling breach classify as d
     { requestedQuantity: 4, quantity: 4, referenceUnitPriceMinor: 500, actualUnitPriceMinor: 500 },
   );
   assert.equal(classifyComparison(matchingUnallocated).kind, 'pending');
+});
+
+test('bottom navigation CSS disables native text selection and touch callouts during long-press', () => {
+  const liveCss = readFileSync(new URL('../src/components/live-field-page.css', import.meta.url), 'utf8');
+  const filterCss = readFileSync(new URL('../src/components/field-todo-filter.css', import.meta.url), 'utf8');
+  const fieldCss = readFileSync(new URL('../src/components/field-page.css', import.meta.url), 'utf8');
+  assert.match(liveCss, /\.live-field-page\s+\.live-field-nav\s*\{[^}]*user-select:\s*none;[^}]*-webkit-user-select:\s*none;[^}]*-webkit-touch-callout:\s*none;/);
+  assert.match(liveCss, /\.live-field-page\s+\.live-field-nav\s+\*\s*\{[^}]*user-select:\s*none;[^}]*-webkit-user-select:\s*none;[^}]*-webkit-touch-callout:\s*none;/);
+  assert.match(filterCss, /\.live-field-task-nav\s*\{[^}]*user-select:\s*none;[^}]*-webkit-user-select:\s*none;[^}]*-webkit-touch-callout:\s*none;/);
+  assert.match(fieldCss, /\.field-bottom-nav\s*\{[^}]*user-select:\s*none;[^}]*-webkit-user-select:\s*none;[^}]*-webkit-touch-callout:\s*none;/);
 });

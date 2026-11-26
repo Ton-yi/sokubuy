@@ -203,10 +203,10 @@ function comparisonReceiptProduct(row: CloudDemandTask, state?: FieldTaskState) 
 // because on touch screens the filter select overlays the button and receives the pointer itself.
 function NavLongPress({ onLongPress, children }: { onLongPress: () => void; children: ReactNode }) {
   const press = useLongPressToggle({ onLongPress, ignoreInteractive: false });
-  const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onContextMenu } = press.handlers;
+  const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture, onContextMenu } = press.handlers;
   return <div className="live-field-nav-press" data-long-pressing={press.pressing || undefined}
     onPointerDownCapture={onPointerDown} onPointerMoveCapture={onPointerMove} onPointerUpCapture={onPointerUp}
-    onPointerCancelCapture={onPointerCancel} onContextMenuCapture={onContextMenu}>{children}</div>;
+    onPointerCancelCapture={onPointerCancel} onClickCapture={onClickCapture} onContextMenuCapture={onContextMenu}>{children}</div>;
 }
 
 function landscape() {
@@ -3226,6 +3226,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       </div>
       <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={baseMapDetailOpen || mapControlsHidden}
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
+        onContextMenu={event => event.preventDefault()}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => {
           const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;

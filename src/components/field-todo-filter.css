@@ -1,4 +1,5 @@
-.live-field-task-nav { position:relative; min-width:0; }
+.live-field-task-nav { position:relative; min-width:0; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.live-field-task-nav * { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 .live-field-page .live-field-task-nav > button {
   width:100%;
   touch-action:none;
