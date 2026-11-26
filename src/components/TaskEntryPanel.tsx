@@ -134,8 +134,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const boothDraft = changedBooth || sameNoteVersion ? previousDraft : undefined;
   const noteConflict = changedBooth && !sameNoteVersion;
   const boothUrlDraft = boothNoteKey ? boothUrlDrafts[boothNoteKey] : undefined;
+  const supportsBoothInfoUrl = Boolean(booth && Object.hasOwn(booth, 'boothInfoUrl'));
   const currentBoothInfoUrl = boothUrlDraft ? boothUrlDraft.value : existingBoothInfoUrl;
-  const boothUrlChanged = Boolean(boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
+  const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
   useEffect(() => () => {
@@ -149,6 +150,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   }
 
   function selectDay(date: string | null) {
+    if (date === day) return;
     const availableHalls = catalog.halls.filter(current => current.day === date);
     setDay(date);
     changeHall(availableHalls.length === 1 ? availableHalls[0].id : '');
@@ -344,10 +346,11 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           <label htmlFor={circleId}>社团名</label>
           <BoothInfoUrlPopover
             value={currentBoothInfoUrl}
-            disabled={circleDisabled}
+            disabled={circleDisabled || !supportsBoothInfoUrl}
             pulseKey={urlPulseKey}
             announcement={urlAnnouncement}
             onChange={next => {
+              if (!supportsBoothInfoUrl) return;
               updateBoothInfoUrl(next);
               setError('');
             }}
@@ -358,14 +361,16 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           value={booth && !boothLocationError ? boothField.circleNameValue : ''}
           maxLength={200}
           disabled={circleDisabled}
-          placeholder={booth && !boothLocationError ? '输入社团名，粘贴含链接文本可自动收纳' : '请先选择摊位（也可在摊位输入「F-08 青空工房」）'}
+          placeholder={booth && !boothLocationError
+            ? (supportsBoothInfoUrl ? '输入社团名，粘贴含链接文本可自动收纳' : '输入社团名')
+            : '请先选择摊位（也可在摊位输入「F-08 青空工房」）'}
           aria-invalid={boothNameError ? true : undefined}
           onChange={event => {
             boothField.setCircleName(event.currentTarget.value);
             setError('');
           }}
           onPaste={event => {
-            if (circleDisabled) return;
+            if (circleDisabled || !supportsBoothInfoUrl) return;
             const pasted = event.clipboardData.getData('text');
             const extracted = extractBoothInfoUrlFromPaste(pasted);
             if (!extracted) return;
@@ -383,6 +388,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           }}
         />
         {boothNameError && <p className="task-entry-booth-warning" role="status">{boothNameError}</p>}
+        {booth && !boothLocationError && existingBoothName && !boothField.circleNameValue.trim() && (
+          <p className="task-entry-hint">留空将保留现有社团名「{existingBoothName}」。</p>
+        )}
         {booth && !boothLocationError && boothName && nameChangeUnconfirmed && (
           <div className="task-entry-booth-name-confirm">
             <p><span>现有社团名</span><strong>{existingBoothName}</strong></p>

@@ -49,7 +49,7 @@ const X_USERNAME = /^[A-Za-z0-9_]{1,30}$/;
 const X_STATUS_ID = /^\d+$/;
 const PASTE_URL_PATTERN = /https?:\/\/[^\s\u3000<>「」『』【】（）《》"'。、，；：！？]+/gi;
 const TRAILING_PUNCTUATION = new Set([
-  '.', ',', ';', ':', '!', '?', ')', '】', '）', '」', '』', '》', '>', '"', "'",
+  '.', ',', ';', ':', '!', '?', ')', ']', '】', '）', '」', '』', '》', '>', '"', "'",
   '。', '、', '，', '；', '：', '！', '？',
 ]);
 const ENCLOSING_PAIRS: readonly [string, string][] = [
@@ -133,13 +133,14 @@ function stripTrailingPunctuation(candidate: string): string {
   while (end > 0) {
     const last = candidate[end - 1];
     if (!TRAILING_PUNCTUATION.has(last)) break;
-    if (last === ')') {
+    if (last === ')' || last === ']') {
+      const openChar = last === ')' ? '(' : '[';
       const slice = candidate.slice(0, end);
       let openCount = 0;
       let closeCount = 0;
       for (const ch of slice) {
-        if (ch === '(') openCount++;
-        else if (ch === ')') closeCount++;
+        if (ch === openChar) openCount++;
+        else if (ch === last) closeCount++;
       }
       if (openCount >= closeCount) break;
     }
@@ -310,12 +311,22 @@ export function openBoothInfoUrl(
     window.addEventListener('blur', cancelFallback);
   }
 
+  const openFallback = options?.openExternal ?? ((target: string) => {
+    if (typeof window !== 'undefined' && window.location) {
+      if (typeof window.location.assign === 'function') {
+        window.location.assign(target);
+      } else {
+        window.location.href = target;
+      }
+    }
+  });
+
   timer = setTimeout(() => {
     if (settled) return;
     settled = true;
     cleanup();
     if (typeof document === 'undefined' || (!document.hidden && document.visibilityState !== 'hidden')) {
-      openExternal(href);
+      openFallback(href);
     }
   }, fallbackDelayMs);
 
@@ -325,7 +336,7 @@ export function openBoothInfoUrl(
     if (!settled) {
       settled = true;
       cleanup();
-      openExternal(href);
+      openFallback(href);
     }
   }
 

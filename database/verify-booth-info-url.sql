@@ -24,25 +24,37 @@ declare
   v_event uuid:=gen_random_uuid();
   v_venue uuid:=gen_random_uuid();
   v_hall uuid:=gen_random_uuid();
+  v_hall_pad uuid:=gen_random_uuid();
   v_template uuid:=gen_random_uuid();
+  v_template_pad uuid:=gen_random_uuid();
   v_day1 date:=date '2099-11-27';
   v_day2 date:=date '2099-11-28';
   v_location jsonb:=jsonb_build_object('venueId',v_venue,'venueName','Tokyo','hallId',v_hall,'hallName','East');
+  v_location_pad jsonb:=jsonb_build_object('venueId',v_venue,'venueName','Tokyo','hallId',v_hall_pad,'hallName','West');
   v_file constant jsonb:='{"format":"stallrun.map-template.v1","name":"Booth info URL fixture",
     "numbering":{"format":"hyphenated","numberWidth":2},"cells":[
       {"id":"c1","prefix":"A","number":1,"split":"single","geometry":{"x":0.05,"y":0.1,"width":0.15,"height":0.15}},
       {"id":"c2","prefix":"A","number":2,"split":"single","geometry":{"x":0.25,"y":0.1,"width":0.15,"height":0.15}},
       {"id":"c3","prefix":"A","number":3,"split":"single","geometry":{"x":0.45,"y":0.1,"width":0.15,"height":0.15}},
       {"id":"c4","prefix":"A","number":4,"split":"double","splitDirection":"vertical","geometry":{"x":0.65,"y":0.1,"width":0.15,"height":0.15}},
-      {"id":"c5","prefix":"A","number":5,"split":"double","splitDirection":"vertical","geometry":{"x":0.05,"y":0.4,"width":0.15,"height":0.15}}
+      {"id":"c5","prefix":"A","number":5,"split":"double","splitDirection":"vertical","geometry":{"x":0.05,"y":0.4,"width":0.15,"height":0.15}},
+      {"id":"c6","prefix":"A","number":6,"split":"single","geometry":{"x":0.25,"y":0.4,"width":0.15,"height":0.15}}
+    ]}';
+  v_file_pad constant jsonb:='{"format":"stallrun.map-template.v1","name":"Booth info URL padding fixture",
+    "numbering":{"format":"hyphenated","numberWidth":1},"cells":[
+      {"id":"p1","prefix":"A","number":1,"split":"single","geometry":{"x":0.05,"y":0.1,"width":0.15,"height":0.15}},
+      {"id":"p2","prefix":"A","number":2,"split":"single","geometry":{"x":0.25,"y":0.1,"width":0.15,"height":0.15}}
     ]}';
   v_map1 uuid;
   v_map2 uuid;
+  v_map_pad uuid;
   v_map1_version uuid;
+  v_map_pad_version uuid;
   v_booth1 uuid;
   v_booth2 uuid;
   v_booth3 uuid;
   v_booth_day2 uuid;
+  v_booth_pad1 uuid;
   v_a4 uuid;
   v_b4 uuid;
   v_a5 uuid;
@@ -54,6 +66,7 @@ declare
   v_task2 uuid:=gen_random_uuid();
   v_task4 uuid:=gen_random_uuid();
   v_task_day2 uuid:=gen_random_uuid();
+  v_task_pad uuid:=gen_random_uuid();
   v_imported_task uuid;
   v_imported_joined_task uuid;
   v_op uuid:=gen_random_uuid();
@@ -95,6 +108,7 @@ begin
   end if;
   if private.booth_info_url_value(to_jsonb('  https://x.com/@circle_name?a=1#top  '::text)) is distinct from 'https://x.com/@circle_name?a=1#top'
     or private.booth_info_url_value(to_jsonb('　http://example.jp:8080/menu　'::text)) is distinct from 'http://example.jp:8080/menu'
+    or private.booth_info_url_value(to_jsonb('https://[::1]:8080/menu'::text)) is distinct from 'https://[::1]:8080/menu'
     or private.booth_info_url_value(to_jsonb(v_max_url)) is distinct from v_max_url
     or private.effective_booth_info_url(null,false,'https://imported.example') is distinct from 'https://imported.example'
     or private.effective_booth_info_url('https://override.example',false,'https://imported.example') is distinct from 'https://override.example'
@@ -119,6 +133,12 @@ begin
     'https://user:pass@x.com',
     'https://user@x.com/path',
     'https://@x.com',
+    'https://example.com:bad',
+    'https://example.com:99999',
+    'https://example.com:',
+    'https://:80/path',
+    'https://[bad]/path',
+    'https://foo%20bar.com/path',
     'https://x.com/a b',
     'https://x.com/a　b',
     'https://x.com\'||'evil',
@@ -148,7 +168,7 @@ begin
     (v_team,v_other_day,'member','Day 2 guest','event_guest');
   insert into public.events(id,team_id,name) values(v_event,v_team,'Booth info URL fixture');
   insert into public.venues(id,team_id,name) values(v_venue,v_team,'Tokyo');
-  insert into public.halls(id,team_id,venue_id,name) values(v_hall,v_team,v_venue,'East');
+  insert into public.halls(id,team_id,venue_id,name) values(v_hall,v_team,v_venue,'East'),(v_hall_pad,v_team,v_venue,'West');
 
   set local role authenticated;
   perform pg_temp.info_url_actor(v_owner);
@@ -156,13 +176,19 @@ begin
   perform public.save_map_draft(v_team,null,v_template,0,v_file,v_location,null,gen_random_uuid());
   perform public.save_map_draft(v_team,null,v_template,1,
     jsonb_set(jsonb_set(v_file,'{cells,0,geometry,y}','0.2'::jsonb),'{cells,3,id}','"c4-moved"'::jsonb),v_location,null,gen_random_uuid());
+  perform public.save_map_draft(v_team,null,v_template_pad,0,v_file_pad,v_location_pad,null,gen_random_uuid());
+  perform public.save_map_draft(v_team,null,v_template_pad,1,
+    jsonb_set(v_file_pad,'{numbering,numberWidth}','2'::jsonb),v_location_pad,null,gen_random_uuid());
   v_map1:=(public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,1,0,gen_random_uuid(),v_day1)->>'published_map_id')::uuid;
   v_map2:=(public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,1,0,gen_random_uuid(),v_day2)->>'published_map_id')::uuid;
+  v_map_pad:=(public.apply_activity_map_for_day(v_team,v_event,v_hall_pad,v_template_pad,1,0,gen_random_uuid(),v_day1)->>'published_map_id')::uuid;
   select template_version_id into strict v_map1_version from public.event_maps where id=v_map1;
+  select template_version_id into strict v_map_pad_version from public.event_maps where id=v_map_pad;
   select id into strict v_booth1 from public.event_booths where event_map_id=v_map1 and normalized_booth_code='A-01';
   select id into strict v_booth2 from public.event_booths where event_map_id=v_map1 and normalized_booth_code='A-02';
   select id into strict v_booth3 from public.event_booths where event_map_id=v_map1 and normalized_booth_code='A-03';
   select id into strict v_booth_day2 from public.event_booths where event_map_id=v_map2 and normalized_booth_code='A-01';
+  select id into strict v_booth_pad1 from public.event_booths where event_map_id=v_map_pad and normalized_booth_code='A-1';
   select id into strict v_a4 from public.event_booths where event_map_id=v_map1 and normalized_booth_code='A-04a';
   select id into strict v_b4 from public.event_booths where event_map_id=v_map1 and normalized_booth_code='A-04b';
   select id into strict v_a5 from public.event_booths where event_map_id=v_map1 and normalized_booth_code='A-05a';
@@ -506,7 +532,13 @@ begin
     raise exception 'Booth expense line missing boothInfoUrl: %',v_line;
   end if;
 
-  -- 7. replace_event_map preserves single & joined info_url and info_url_cleared.
+  -- 7. replace_event_map preserves single, joined, cleared, and relocated-booth info_url across map replacement and numberWidth changes.
+  perform public.field_task_location_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+    'type','relocate','items',jsonb_build_array(jsonb_build_object('taskId',v_task2,'version','4')),
+    'boothCode','A-06'));
+  perform public.field_task_location_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+    'type','edit','items',jsonb_build_array(jsonb_build_object('taskId',v_task2,'version','5')),
+    'boothInfoUrl','https://relocated-booth.example/a6'));
   perform public.add_event_map_template(v_team,v_event,v_template,2);
   perform public.replace_event_map(v_team,v_event,v_map1,v_map1_version,v_template,2,gen_random_uuid());
   select t into strict v_task_row from public.list_demand_tasks(v_team,v_event) t where t->>'taskId'=v_task1::text;
@@ -514,14 +546,37 @@ begin
     or v_task_row->>'boothInfoUrl' is distinct from 'https://combined-wrapper.example/a1' then
     raise exception 'Map replacement lost single booth info_url: %',v_task_row;
   end if;
+  select t into strict v_task_row from public.list_demand_tasks(v_team,v_event) t where t->>'taskId'=v_task2::text;
+  if v_task_row->>'boothCode' is distinct from 'A-06'
+    or v_task_row->>'boothInfoUrl' is distinct from 'https://relocated-booth.example/a6' then
+    raise exception 'Map replacement lost relocated booth info_url: %',v_task_row;
+  end if;
   select t into strict v_task_row from public.list_demand_tasks(v_team,v_event) t where t->>'taskId'=v_task4::text;
   if v_task_row->>'boothCode' is distinct from 'A-04ab'
     or v_task_row->>'boothInfoUrl' is distinct from 'https://edited-joined.example/a4' then
     raise exception 'Map replacement lost joined booth info_url: %',v_task_row;
   end if;
   select t into strict v_task_row from public.list_demand_tasks(v_team,v_event) t where t->>'taskId'=v_imported_task::text;
-  if v_task_row->>'boothInfoUrl' is not null then
+  if v_task_row->>'boothCode' is distinct from 'A-03' or v_task_row->>'boothInfoUrl' is not null then
     raise exception 'Map replacement lost cleared booth info_url state: %',v_task_row;
+  end if;
+
+  -- Relocated booth without source_requests preserves info_url across numberWidth 1 -> 2 change (A-2 -> A-02).
+  perform public.task_entry_add(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+    'boothId',v_booth_pad1,'customerName','Alice','priority','normal',
+    'items',jsonb_build_array(pg_temp.info_url_item(v_task_pad,'Pad Book'))));
+  perform public.field_task_location_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+    'type','relocate','items',jsonb_build_array(jsonb_build_object('taskId',v_task_pad,'version','1')),
+    'boothCode','A-2'));
+  perform public.field_task_location_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+    'type','edit','items',jsonb_build_array(jsonb_build_object('taskId',v_task_pad,'version','2')),
+    'boothInfoUrl','https://relocated-pad.example/a2'));
+  perform public.add_event_map_template(v_team,v_event,v_template_pad,2);
+  perform public.replace_event_map(v_team,v_event,v_map_pad,v_map_pad_version,v_template_pad,2,gen_random_uuid());
+  select t into strict v_task_row from public.list_demand_tasks(v_team,v_event) t where t->>'taskId'=v_task_pad::text;
+  if v_task_row->>'boothCode' is distinct from 'A-02'
+    or v_task_row->>'boothInfoUrl' is distinct from 'https://relocated-pad.example/a2' then
+    raise exception 'Padding map replacement lost relocated booth info_url: %',v_task_row;
   end if;
 
   reset role;

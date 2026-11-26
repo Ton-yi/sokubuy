@@ -110,6 +110,9 @@ test('normalizeBoothInfoUrl rejects XSS protocols, credentials, control chars, b
     'https://user:pass@x.com/aozora',
     'https://user@x.com/aozora',
     'https://@x.com/aozora',
+    'https://example.com:bad',
+    'https://example.com:99999',
+    'https://:80/aozora',
     'https://x.com/aozora\nnext',
     'https://x.com/aozora\r\n',
     'https://x.com/aozora\u0000',
@@ -178,6 +181,21 @@ test('extractBoothInfoUrlFromPaste extracts URL and preserves clean circle name 
   assert.ok(balancedParens);
   assert.equal(balancedParens.url, 'https://en.wikipedia.org/wiki/Comiket_(event)');
   assert.equal(balancedParens.remainingText, '资料');
+
+  const squareBrackets = extractBoothInfoUrlFromPaste('Circle [https://x.com/artist]');
+  assert.ok(squareBrackets);
+  assert.equal(squareBrackets.url, 'https://x.com/artist');
+  assert.equal(squareBrackets.remainingText, 'Circle');
+
+  const ipv6Url = extractBoothInfoUrlFromPaste('本地预览 https://[::1]:8080/info');
+  assert.ok(ipv6Url);
+  assert.equal(ipv6Url.url, 'https://[::1]:8080/info');
+  assert.equal(ipv6Url.remainingText, '本地预览');
+
+  const balancedBrackets = extractBoothInfoUrlFromPaste('品书 https://example.com/a[1]');
+  assert.ok(balancedBrackets);
+  assert.equal(balancedBrackets.url, 'https://example.com/a[1]');
+  assert.equal(balancedBrackets.remainingText, '品书');
 
   assert.equal(extractBoothInfoUrlFromPaste('青空工房 javascript:alert(1)'), null);
   assert.equal(extractBoothInfoUrlFromPaste('青空工房 data:text/html,hi'), null);
@@ -263,7 +281,19 @@ test('openBoothInfoUrl handles desktop, mobile X deep link with fallback, fallba
       docListeners.get(type)?.delete(fn);
     },
   };
+  const winAssigned: string[] = [];
+  const winOpened: string[] = [];
   const fakeWindow = {
+    location: {
+      href: '',
+      assign(target: string) {
+        winAssigned.push(target);
+      },
+    },
+    open(target: string) {
+      winOpened.push(target);
+      return null;
+    },
     addEventListener(type: string, fn: () => void) {
       if (!winListeners.has(type)) winListeners.set(type, new Set());
       winListeners.get(type)!.add(fn);
@@ -275,6 +305,16 @@ test('openBoothInfoUrl handles desktop, mobile X deep link with fallback, fallba
   Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true, writable: true });
   Object.defineProperty(globalThis, 'window', { value: fakeWindow, configurable: true, writable: true });
   try {
+    // Default mobile fallback navigates via window.location.assign (popup-blocker independent), not window.open.
+    assert.equal(openBoothInfoUrl('https://x.com/aozora/status/555', {
+      userAgent: mobileUa,
+      fallbackDelayMs: 20,
+    }), true);
+    assert.equal(fakeWindow.location.href, 'twitter://status?id=555');
+    await new Promise(resolve => setTimeout(resolve, 55));
+    assert.deepEqual(winAssigned, ['https://x.com/aozora/status/555']);
+    assert.deepEqual(winOpened, []);
+
     const openedCancelled: string[] = [];
     const navCancelled: string[] = [];
     assert.equal(openBoothInfoUrl('https://x.com/aozora_circle', {

@@ -7,7 +7,7 @@ alter table public.event_booths
   add constraint event_booths_info_url_check check (
     info_url is null or (
       char_length(info_url) <= 2048
-      and info_url ~* '^https?://[^/?#[:space:]　[:cntrl:]\\@]+([/?#]|$)'
+      and info_url ~* '^https?://(\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*\]|[^/?#:[:space:]　[:cntrl:]\\@\[\]<>"{}|^`%]+)(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?#]|$)'
       and info_url !~ '[[:space:]　[:cntrl:]]'
       and strpos(info_url, chr(92)) = 0
     )
@@ -22,7 +22,7 @@ alter table private.task_joined_booths
   add constraint task_joined_booths_info_url_check check (
     info_url is null or (
       char_length(info_url) <= 2048
-      and info_url ~* '^https?://[^/?#[:space:]　[:cntrl:]\\@]+([/?#]|$)'
+      and info_url ~* '^https?://(\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*\]|[^/?#:[:space:]　[:cntrl:]\\@\[\]<>"{}|^`%]+)(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?#]|$)'
       and info_url !~ '[[:space:]　[:cntrl:]]'
       and strpos(info_url, chr(92)) = 0
     )
@@ -65,7 +65,7 @@ where (b.team_id,b.event_id,b.id) = (d.team_id,d.event_id,d.event_booth_id)
   and not b.info_url_cleared
   and d.booth_url is not null
   and char_length(d.booth_url) <= 2048
-  and d.booth_url ~* '^https?://[^/?#[:space:]　[:cntrl:]\\@]+([/?#]|$)'
+  and d.booth_url ~* '^https?://(\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*\]|[^/?#:[:space:]　[:cntrl:]\\@\[\]<>"{}|^`%]+)(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?#]|$)'
   and d.booth_url !~ '[[:space:]　[:cntrl:]]'
   and strpos(d.booth_url, chr(92)) = 0;
 
@@ -77,7 +77,7 @@ where (j.team_id,j.event_id,j.id) = (d.team_id,d.event_id,d.joined_booth_id)
   and not j.info_url_cleared
   and d.booth_url is not null
   and char_length(d.booth_url) <= 2048
-  and d.booth_url ~* '^https?://[^/?#[:space:]　[:cntrl:]\\@]+([/?#]|$)'
+  and d.booth_url ~* '^https?://(\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*\]|[^/?#:[:space:]　[:cntrl:]\\@\[\]<>"{}|^`%]+)(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?#]|$)'
   and d.booth_url !~ '[[:space:]　[:cntrl:]]'
   and strpos(d.booth_url, chr(92)) = 0;
 
@@ -96,7 +96,7 @@ begin
   end if;
   v_url := btrim(v_raw, ' 　');
   if v_url = '' or char_length(v_url) > 2048
-    or v_url !~* '^https?://[^/?#[:space:]　[:cntrl:]\\@]+([/?#]|$)'
+    or v_url !~* '^https?://(\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*\]|[^/?#:[:space:]　[:cntrl:]\\@\[\]<>"{}|^`%]+)(:([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?#]|$)'
     or v_url ~ '[[:space:]　[:cntrl:]]'
     or strpos(v_url, chr(92)) > 0 then
     raise exception 'Booth info URL must be an http:// or https:// URL without credentials.' using errcode='22023';
@@ -1926,6 +1926,92 @@ begin
       and (p_event_day is null or u.event_day=p_event_day) and private.can_operate_event_day(u.team_id,u.event_id,actor,u.event_day);
   return base||jsonb_build_object('lines',merchandise||expenses||unallocated_lines);
 end $$;
+
+create or replace function private.event_map_replacement_plan(p_map public.event_maps,p_units jsonb,p_rules jsonb)
+returns jsonb language sql stable security invoker set search_path='' as $$
+  with new_units as (
+    select u->>'code' code,u->>'cellId' cell_key,u->>'prefix' prefix,u->>'number' booth_number,u->>'suffix' suffix
+    from jsonb_array_elements(p_units) u
+  ), joined_pairs as (
+    select j.id,j.booth_a_id,j.booth_b_id,a.code a_code,b.code b_code
+    from private.task_joined_booths j
+    join public.event_booths old_a on (old_a.team_id,old_a.event_id,old_a.id)=(j.team_id,j.event_id,j.booth_a_id)
+    join public.event_booths old_b on (old_b.team_id,old_b.event_id,old_b.id)=(j.team_id,j.event_id,j.booth_b_id)
+    join lateral jsonb_array_elements(p_map.template_snapshot->'units') prev_a on
+      (prev_a->>'cellId',prev_a->>'suffix',prev_a->>'code')=(old_a.cell_key,old_a.unit_suffix,old_a.normalized_booth_code)
+    join lateral jsonb_array_elements(p_map.template_snapshot->'units') prev_b on
+      (prev_b->>'cellId',prev_b->>'suffix',prev_b->>'code')=(old_b.cell_key,old_b.unit_suffix,old_b.normalized_booth_code)
+    left join new_units a on (a.prefix,a.booth_number,a.suffix)=(prev_a->>'prefix',prev_a->>'number',prev_a->>'suffix')
+    left join new_units b on (b.cell_key,b.prefix,b.booth_number,b.suffix)=(a.cell_key,prev_b->>'prefix',prev_b->>'number',prev_b->>'suffix')
+    where (j.team_id,j.event_id,j.event_map_id)=(p_map.team_id,p_map.event_id,p_map.id)
+  ), joined_halves as (
+    select booth_a_id id,case when b_code is not null then a_code end code from joined_pairs
+    union all
+    select booth_b_id,b_code from joined_pairs
+  ), effective_conflicts as (
+    select distinct old_a.normalized_booth_code code
+    from joined_pairs pair
+    join public.event_booths old_a on old_a.id=pair.booth_a_id
+    join private.field_task_locations l on (l.team_id,l.event_id,l.map_id)=(p_map.team_id,p_map.event_id,p_map.id)
+      and l.joined_booth_id is null and l.archived_at is null
+    join public.booth_tasks t on (t.team_id,t.event_id,t.id)=(l.team_id,l.event_id,l.task_id)
+    where t.field_location_code is not null
+      and coalesce(private.demand_booth_code(t.field_location_code,p_rules),t.field_location_code) in (pair.a_code,pair.b_code)
+      and exists(select 1 from private.field_task_locations j where (j.team_id,j.event_id,j.joined_booth_id)
+        =(p_map.team_id,p_map.event_id,pair.id) and j.archived_at is null)
+  ), old_booths as (
+    select b.id,b.normalized_booth_code as old_code,
+      j.id is not null or count(s.id)>0 or b.info_url is not null or b.info_url_cleared
+        or exists(select 1 from private.demand_booth_details d
+          where (d.team_id,d.event_id,d.event_booth_id)=(b.team_id,b.event_id,b.id))
+        or exists(select 1 from private.demand_booth_customer_notes d
+          where (d.team_id,d.event_id,d.event_booth_id)=(b.team_id,b.event_id,b.id)) as required,
+      case
+        when j.id is not null then case when count(s.id) filter(where
+          private.demand_booth_code(s.requested_booth_code,p_map.template_snapshot->'rules') is distinct from b.normalized_booth_code
+          and c.code is distinct from j.code)=0 then j.code end
+        when count(s.id)=0 then coalesce((
+          select case when count(*)=1 then min(n.code) end
+          from jsonb_array_elements(p_map.template_snapshot->'units') prev
+          join new_units n on (n.prefix,n.booth_number,n.suffix)=(prev->>'prefix',prev->>'number',prev->>'suffix')
+          where (prev->>'cellId',prev->>'suffix',prev->>'code')=(b.cell_key,b.unit_suffix,b.normalized_booth_code)
+        ),b.normalized_booth_code)
+        when count(distinct c.code)=1 and count(c.code)=count(s.id) then min(c.code) end as proposed_code
+    from public.event_booths b
+    left join joined_halves j on j.id=b.id
+    left join public.source_requests s on (s.team_id,s.event_id,s.event_booth_id)=(b.team_id,b.event_id,b.id)
+      and s.joined_booth_id is null
+    left join new_units c on c.code=coalesce(private.demand_booth_code(s.requested_booth_code,p_rules),
+      -- A concatenated spelling may have resolved to a real single booth (A0102 -> A-0102).
+      -- Retain that physical identity when the replacement changes padding or the separator.
+      case when private.demand_booth_code(s.requested_booth_code,p_map.template_snapshot->'rules') is null
+        and private.match_map_single_code(p_map.team_id,p_map.event_id,p_map.id,p_map.template_snapshot->'rules',
+          s.requested_booth_code)=b.normalized_booth_code then (
+        select n.code from jsonb_array_elements(p_map.template_snapshot->'units') prev
+        join new_units n on (n.prefix,n.booth_number,n.suffix)=(prev->>'prefix',prev->>'number',prev->>'suffix')
+        where (prev->>'cellId',prev->>'suffix',prev->>'code')=(b.cell_key,b.unit_suffix,b.normalized_booth_code)
+      ) end)
+    where (b.team_id,b.event_id,b.event_map_id)=(p_map.team_id,p_map.event_id,p_map.id)
+    group by b.id,j.id,j.code
+  ), required as (
+    select b.*,count(*) over(partition by b.proposed_code) as proposals
+    from old_booths b where b.required
+  ), bindings as (
+    select r.id,r.proposed_code as code from required r join new_units c on c.code=r.proposed_code
+    where r.proposals=1
+    union all
+    select b.id,b.old_code from old_booths b join new_units c on c.code=b.old_code
+    where not b.required and not exists(select 1 from required r where r.proposed_code=b.old_code)
+  )
+  select jsonb_build_object(
+    'blocked',coalesce((select jsonb_agg(blocked.code order by blocked.code) from (
+      select r.old_code code from required r where not exists(select 1 from bindings b where b.id=r.id)
+      union select code from effective_conflicts
+    ) blocked),'[]'::jsonb),
+    'matched_count',(select count(*) from required r join bindings b on b.id=r.id),
+    'booth_count',jsonb_array_length(p_units),
+    'bindings',coalesce((select jsonb_object_agg(b.code,b.id) from bindings b),'{}'::jsonb));
+$$;
 
 notify pgrst,'reload schema';
 commit;

@@ -264,6 +264,8 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
   if (!first) return <p className="task-management-empty">此摊位已没有任务。</p>;
   const boothPhoto = taskBoothPhoto(first);
   const inputsDisabled = !canEdit || busy || stale || conflict;
+  const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
+  const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy || dirty;
   return <form className="booth-edit" aria-label="编辑摊位" onSubmit={submit}>
     <header className="booth-edit-header">
@@ -292,11 +294,14 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
           <label htmlFor={circleInputId}>社团名</label>
           <BoothInfoUrlPopover
             value={values.boothInfoUrl || null}
-            disabled={inputsDisabled}
-            readOnly={inputsDisabled && Boolean(values.boothInfoUrl)}
+            disabled={!urlEditable}
+            readOnly={!urlEditable && Boolean(values.boothInfoUrl)}
             pulseKey={urlPulseKey}
             announcement={urlAnnouncement}
-            onChange={next => update(previous => ({ ...previous, boothInfoUrl: next ?? '' }))}
+            onChange={next => {
+              if (!urlEditable) return;
+              update(previous => ({ ...previous, boothInfoUrl: next ?? '' }));
+            }}
           />
         </div>
         <input
@@ -304,10 +309,10 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
           value={values.boothName}
           disabled={inputsDisabled}
           maxLength={400}
-          placeholder="输入社团名，粘贴含链接文本可自动收纳"
+          placeholder={urlEditable ? '输入社团名，粘贴含链接文本可自动收纳' : '输入社团名'}
           onChange={event => update(previous => ({ ...previous, boothName: event.target.value }))}
           onPaste={event => {
-            if (inputsDisabled) return;
+            if (!urlEditable) return;
             const pasted = event.clipboardData.getData('text');
             const extracted = extractBoothInfoUrlFromPaste(pasted);
             if (!extracted) return;
