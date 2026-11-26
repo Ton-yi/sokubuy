@@ -9,6 +9,7 @@ export const MAX_FIELD_PRODUCT_QUANTITY = 1_000_000;
 
 export type BoothPurchaseInput = {
   outcome: BoothPurchaseDraft['outcome'];
+  pendingOutcome?: BoothPurchaseDraft['outcome'];
   restoredOperationId?: string;
   productEditRevisions?: BoothPurchaseDraft['productEditRevisions'];
   amount: string;
@@ -203,6 +204,26 @@ export function withBoothProductEdits(input: BoothPurchaseInput, products: reado
   return next;
 }
 
+/** Each tap gets one live projection for both its starting quantity and its compare-and-swap. */
+export function stepBoothProductQuantity(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[],
+  key: string, delta: -1 | 1, liveEdits: ReadonlyMap<string, BoothProductEdit>,
+  save?: (quantity: number, expectedRevision: string | null) => string, baseline?: BoothPurchaseInput) {
+  const product = products.find(item => item.key === key);
+  if (!product) return;
+  const current = withBoothProductEdits(input, products, liveEdits, baseline);
+  const quantity = fieldInteger(productQuantityInput(current, product), MAX_FIELD_PRODUCT_QUANTITY) ?? product.quantity;
+  const value = Math.max(0, Math.min(MAX_FIELD_PRODUCT_QUANTITY, quantity + delta));
+  if (value === quantity) return;
+
+  const next = editBoothProduct(current, products, key, 'quantity', String(value));
+  if (save) {
+    const revision = save(value, liveEdits.get(key)?.quantityRevision ?? null);
+    next.productEditRevisions = { ...next.productEditRevisions,
+      [key]: { ...next.productEditRevisions?.[key], quantityRevision: revision } };
+  }
+  return next;
+}
+
 export function boothProductSummary(rows: readonly CloudDemandTask[], workingRows: readonly CloudDemandTask[],
   states: ReadonlyMap<string, FieldTaskState>, edits: ReadonlyMap<string, BoothProductEdit>) {
   const result = new Map<string, { price: number | null; quantity: number }>();
@@ -289,7 +310,7 @@ export function readBoothPurchaseDraft(scope: string) {
       if (!photo) throw new Error('购买草稿的附图暂时无法读取。');
       return { id: photo.id, file: photo.file };
     });
-    return { id: saved.id, legacyRetry: saved.amountSource === undefined && saved.unitPrices === undefined, input: { outcome: saved.outcome, amount: saved.amount, note: saved.note,
+    return { id: saved.id, legacyRetry: saved.amountSource === undefined && saved.unitPrices === undefined, input: { outcome: saved.outcome, pendingOutcome: saved.pendingOutcome, amount: saved.amount, note: saved.note,
       counts: saved.counts, productEditRevisions: saved.productEditRevisions, amountSource: saved.amountSource, unitPrices: saved.unitPrices ?? {}, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
   });
 }

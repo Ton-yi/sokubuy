@@ -66,10 +66,10 @@ type MapSheet = {
   onSubpanelChange?: (open: boolean) => void;
 };
 
-export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, navigation, back, stacked = false }: {
+export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, revealEditor = false, navigation, back, stacked = false }: {
   title: string; close: () => boolean | void; beforeClose?: () => boolean; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; closeLabel?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
-  detailHeader?: FieldDetailHeaderOptions; navigation?: RefObject<HTMLElement | null>;
+  detailHeader?: FieldDetailHeaderOptions; revealEditor?: boolean; navigation?: RefObject<HTMLElement | null>;
   back?: { label?: string; onBack: () => void };
   stacked?: boolean;
 }) {
@@ -87,7 +87,7 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
   }
   const requestCloseRef = useRef<() => void>(() => {});
   const backdropHandlers = useFieldBackdropDismiss(() => requestCloseRef.current());
-  useFieldSheetEditorVisibility(panel, Boolean(detailHeader));
+  useFieldSheetEditorVisibility(panel, Boolean(detailHeader) || revealEditor);
   const returnAfterDeferral = useRef<MapSheetLevel | null>(null);
   const beforeCloseRef = useRef(beforeClose);
   beforeCloseRef.current = beforeClose;

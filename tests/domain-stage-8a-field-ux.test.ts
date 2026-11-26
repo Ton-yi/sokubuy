@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 import { MAX_FIELD_PRODUCT_QUANTITY, boothAmountInput, boothPurchaseSubmission, editBoothProduct, initialBoothPurchaseInput, productLineTotal } from '../src/lib/field-booth-purchase-draft.ts';
 import { fieldBoothProductGroups } from '../src/lib/field-booth-todos.ts';
 import { expandFieldMarkCommand } from '../src/lib/field-mark-commands.ts';
+import { fieldEditorScrollDelta } from '../src/lib/field-viewport.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import type { FieldTaskState } from '../src/lib/field-operations.ts';
 
@@ -111,9 +112,18 @@ test('over-purchase quantities above original demand stay enabled and count into
   }
 });
 
-test('mark panel quick command expansion strips cursor placeholder cleanly for preview', async () => {
-  assert.equal(expandFieldMarkCommand('这个{q}改一下').text, '这个改一下');
-  assert.equal(expandFieldMarkCommand('快到这里').text, '快到这里');
+test('mark sheets reveal the booth input and its suggestions above the keyboard', () => {
+  const input = { top: 182, bottom: 226 };
+  for (const sheetTop of [12, 38]) { // Standalone and stacked sheet insets.
+    assert.equal(fieldEditorScrollDelta(input, sheetTop, 280, 260), 0);
+    assert.equal(fieldEditorScrollDelta(input, sheetTop, 280, 322), 50);
+    // In a short landscape viewport, leave the input at the top with room for part of the list.
+    assert.equal(fieldEditorScrollDelta(input, sheetTop, 215, 500), input.top - sheetTop);
+  }
+});
+
+test('mark input parks the navigation and command previews preserve the cursor marker for both targets', async () => {
+  const command = { id: 'shared:default-change', label: '有变', template: '这个{q}改一下' };
 
   const server = await createServer({
     configFile: false,
@@ -122,17 +132,23 @@ test('mark panel quick command expansion strips cursor placeholder cleanly for p
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {
-    const { default: FieldMarkPanel } = await server.ssrLoadModule('/src/components/FieldMarkPanel.tsx') as typeof import('../src/components/FieldMarkPanel.tsx');
+    const { default: FieldMarkPanel, FieldMarkCommandPreview } = await server.ssrLoadModule('/src/components/FieldMarkPanel.tsx') as typeof import('../src/components/FieldMarkPanel.tsx');
     const markup = renderToStaticMarkup(createElement(FieldMarkPanel, {
       halls: [{ id: 'hall-1', name: '东1厅' }],
       booths: [{ id: 'booth-1', code: 'A-01a', hallId: 'hall-1', mapId: 'map-1', hasTasks: true }],
       initialHallId: 'hall-1',
       initialBoothId: 'booth-1',
-      commands: [{ id: 'shared:default-change', label: '有变', template: '这个{q}改一下' }],
+      commands: [command],
       onMark() {},
     }));
-    assert.match(markup, /快捷指令/);
+    assert.match(markup, /<div class="field-mark-panel"[^>]* data-field-park-nav=""/);
+    assert.match(markup, /<div class="field-mark-booth" data-field-editor-group=""><div class="field-mark-combobox"><input[^>]*aria-label="摊位格子号"/);
     assert.doesNotMatch(markup, /发送草稿预览/);
+    for (const [boothCode, prefix] of [['A-01a', '@@A-01a '], [undefined, '@东1厅 ']] as const) {
+      const selected = renderToStaticMarkup(createElement(FieldMarkCommandPreview, { command, boothCode, hallLabel: '东1厅' }));
+      assert.ok(selected.includes(`<p>${prefix}这个{q}改一下</p>`));
+    }
+    assert.deepEqual(expandFieldMarkCommand(command.template), { text: '这个改一下', caret: 2 });
   } finally {
     await server.close();
   }

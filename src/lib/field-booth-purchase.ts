@@ -64,11 +64,14 @@ const bucket = 'stallrun-booth-notes';
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 const validMoney = (v: number | null) => v === null || Number.isSafeInteger(v) && v >= 0;
 
-function rpcError(error: { code: string } | null, fallback: string) {
+function rpcError(error: { code: string; message?: string } | null, fallback: string) {
   if (!error) return;
   if (error.code === '42501') throw new FieldWriteRejectedError('当前账号无权操作这一天的摊位。');
   if (error.code === '40001') throw new FieldWriteRejectedError('摊位需求或分配状态已更新，请核对最新记录。');
   if (error.code === '23514') throw new FieldWriteRejectedError('当前账目已锁定，或该商品还需要在对照中分配。');
+  if (error.code === '22023' && error.message === 'Invalid quantity.') {
+    throw new FieldWriteRejectedError('服务器未接受这项实购数量，请核对数量限制。');
+  }
   if (['22023', '22P02', '22003', '23505', '23503'].includes(error.code)) {
     throw new FieldWriteRejectedError('请核对本摊位的商品数量、金额和已上传图片。');
   }

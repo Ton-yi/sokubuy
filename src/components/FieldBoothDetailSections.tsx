@@ -123,7 +123,7 @@ export function FieldBoothProducts({ compact = false, rows, scope, onEdit, edita
   compact?: boolean; states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
   syncStatus?: string; retrySync?: () => void;
   onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
-  onStepQuantity?: (productKey: string, nextQuantity: number, expectedRevision: string | null) => void;
+  onStepQuantity?: (productKey: string, delta: -1 | 1) => void;
 }) {
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const workingRows = useMemo(() => states ? boothRecordingRows(rows, states) : [], [rows, states]);
@@ -158,7 +158,7 @@ export function FieldBoothProducts({ compact = false, rows, scope, onEdit, edita
             {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
               disabled={workingQty <= 0}
               aria-label={'减少' + product.name + '的实购数量'}
-              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, Math.max(0, workingQty - 1), edits?.get(product.key)?.quantityRevision ?? null); }}>
+              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, -1); }}>
               <Minus size={13} /></button>}
             <button type="button" className="booth-product-value"
               onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'quantity', event.currentTarget); }}
@@ -167,7 +167,7 @@ export function FieldBoothProducts({ compact = false, rows, scope, onEdit, edita
             {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
               disabled={workingQty >= workingMax}
               aria-label={'增加' + product.name + '的实购数量'}
-              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, Math.min(workingMax, workingQty + 1), edits?.get(product.key)?.quantityRevision ?? null); }}>
+              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, 1); }}>
               <Plus size={13} /></button>}
           </> : quantity}</span>{requested}</td>
         </tr>;

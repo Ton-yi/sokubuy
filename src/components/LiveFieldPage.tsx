@@ -57,7 +57,7 @@ import FieldDetailSections from './FieldDetailSections.tsx';
 import type { FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useBoothProductEdits } from './useBoothProductEdits.ts';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
-import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
+import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, stepBoothProductQuantity, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
 import type { BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
@@ -193,6 +193,16 @@ function BoothThumbnail({ area }: { area?: Rect }) {
     <rect x="1" y="1" width="98" height="98" rx="10" fill="#eef3e9" stroke="#cfdbca" />
     <rect x={x * 94 + 3} y={y * 94 + 3} width={Math.max(width * 94, 4)} height={Math.max(height * 94, 4)} rx="2" fill="#315c44" />
   </svg>;
+}
+
+export function stepInlineBoothQuantity(group: FieldBoothTodo, states: ReadonlyMap<string, FieldTaskState>,
+  productEdits: Pick<ReturnType<typeof useBoothProductEdits>, 'forGroup' | 'save'>, key: string, delta: -1 | 1) {
+  const rows = boothRecordingRows(group.rows, states);
+  const products = fieldBoothProductGroups(rows);
+  const versions = Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? '']));
+  const baseline = initialBoothPurchaseInput(rows, products, states, versions);
+  stepBoothProductQuantity(baseline, products, key, delta, productEdits.forGroup(group, states),
+    (value, revision) => productEdits.save(group, versions, key, 'quantity', value, revision));
 }
 
 export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
@@ -1656,6 +1666,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const purchaseScope = { client, teamId, eventId, userId };
   const groupDraftKey = (group: FieldBoothTodo) => JSON.stringify([cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId, group.id]);
 
+  function stepInlineQuantity(group: FieldBoothTodo, key: string, delta: -1 | 1) {
+    try {
+      stepInlineBoothQuantity(group, states, productEdits, key, delta);
+    } catch (cause) {
+      setWriteError(cause instanceof Error ? cause.message : '商品数量修改未能保存。');
+    }
+  }
+
   async function storeBoothPurchase(group: FieldBoothTodo, draft: BoothPurchaseDraft, id: string, versions: Readonly<Record<string,string>>) {
     if (boothQueue.completions.has(group.id)) throw new Error('请先同步或核对这个摊位的完成状态，再确认购买记录。');
     if (group.rows.some(row => !canSavePurchase(states.get(row.taskId)) || purchaseQueue.tasks.has(row.taskId))) {
@@ -2008,6 +2026,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const previewDetail = Boolean(routeOwnsEntrySheet && routeVisit?.mode === 'practice' || sheet?.kind === 'booth' && sheet.routePick);
     const detailWritable = !!detailGroup && !previewDetail && detailGroup.rows.every(row => canSavePurchase(states.get(row.taskId)));
     const legacyWithDraft = detailGroup?.rows.find(row => purchaseQueue.tasks.has(row.taskId));
+    const canEditPurchase = detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected));
+    const canEditProducts = canEditPurchase && productEdits.ready;
     const hiddenDetailSections = preferences.hiddenDetailSections;
     const hidePurchaseSummary = !compactMapDetail && hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
       (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
@@ -2095,7 +2115,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
 
     return <FieldSheet stacked={index > 0}
-      navigation={baseMapDetailOpen ? undefined : navigation} detailHeader={header}
+      navigation={baseMapDetailOpen ? undefined : navigation} detailHeader={header} revealEditor={sheet.kind === 'mark'}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -2165,7 +2185,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
         navigation={navigation}
         markExitGuardRef={settingsExitGuardRef} />}
-      {sheet.kind === 'mark' && <div className="live-field-mark-sheet">
+      {sheet.kind === 'mark' && <div className="live-field-mark-sheet" data-field-park-nav="">
         <FieldMarkPanel halls={markHallOptions} booths={markBoothOptions} commands={markCommands.commands}
           initialHallId={focusedMarkBooth?.hallId ?? activeMap?.hall?.id}
           initialBoothId={focusedMarkBooth?.id} busy={fieldMarks.busy || mapMarks.busy}
@@ -2200,25 +2220,22 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
             retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
-            onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
+            onEdit={canEditProducts && !busy && !batchBusy
               ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined}
-            onStepQuantity={detailWritable && !legacyWithDraft && !detailAttempt && !busy && !batchBusy
-              ? (key, nextQuantity, expectedRevision) => {
-                  const versions = Object.fromEntries(detailGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? '']));
-                  try { productEdits.save(detailGroup, versions, key, 'quantity', nextQuantity, expectedRevision); } catch (cause) { setWriteError(cause instanceof Error ? cause.message : '商品数量修改未能保存。'); }
-                }
-              : undefined} />,
+            onStepQuantity={canEditProducts && !detailAttempt && !busy && !batchBusy
+              ? (key, delta) => stepInlineQuantity(detailGroup, key, delta) : undefined} />,
           purchase: <>
             {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
             {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
             <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
               confirmTarget={routeOwnsEntrySheet && !compactMapDetail && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
-              edits={detailProductEdits} productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
+              getProductEdits={() => productEdits.forGroup(detailGroup, states)} hasPendingEdit={productEdits.hasPendingEdit}
+              productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
               onProductEdit={(key, field, value, revision, versions) => productEdits.save(detailGroup, versions, key, field, value, revision)}
               flushProductEdits={() => productEdits.flush(detailGroup)}
               group={detailGroup} states={states} storageKey={groupDraftKey(detailGroup)} statusTarget={statusTarget}
-              canEdit={detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected))}
+              canEdit={canEditPurchase} productEditsReady={productEdits.ready}
               busy={busy || batchBusy} intent={detailSheet.intent} restoredDraft={detailAttempt?.draft} restoredOperationId={detailAttempt?.id}
               onSave={async (draft, id, versions, closeEditor) => {
                 if (batchWriting.current || write.current) return false;
