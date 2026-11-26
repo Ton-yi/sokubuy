@@ -14,6 +14,7 @@ export const FIELD_ACTION_LABELS = {
   'focus-note': '打开详情并聚焦评论',
   'catalog-images': '打开品书图',
   'booth-photo': '打开摊位图',
+  'open-booth-url': '打开摊位链接',
   camera: '拍摄实拍平铺图',
   select: '进入多选',
   'mark-partial': '标记少货',
@@ -31,13 +32,13 @@ export const FIELD_ACTION_LABELS = {
 export type FieldAction = keyof typeof FIELD_ACTION_LABELS;
 
 export const FIELD_PURCHASE_CHECKBOX_ACTIONS = ['complete-full', 'complete-partial', 'edit-partial', 'complete-unavailable', 'complete-cancelled'] as const;
-export const FIELD_CHECKBOX_ACTIONS = [...FIELD_PURCHASE_CHECKBOX_ACTIONS, 'select'] as const;
-export const FIELD_BODY_ACTIONS = ['none', 'catalog-images', 'booth-photo', 'select', 'locate', 'share', ...FIELD_PURCHASE_CHECKBOX_ACTIONS] as const;
+export const FIELD_CHECKBOX_ACTIONS = [...FIELD_PURCHASE_CHECKBOX_ACTIONS, 'select', 'open-booth-url'] as const;
+export const FIELD_BODY_ACTIONS = ['none', 'catalog-images', 'booth-photo', 'open-booth-url', 'select', 'locate', 'share', ...FIELD_PURCHASE_CHECKBOX_ACTIONS] as const;
 export type FieldBodyAction = typeof FIELD_BODY_ACTIONS[number];
-const fieldSwipeActions = ['detail', 'focus-price', 'focus-note', 'catalog-images', 'booth-photo', 'camera', 'select',
+const fieldSwipeActions = ['detail', 'focus-price', 'focus-note', 'catalog-images', 'booth-photo', 'open-booth-url', 'camera', 'select',
   'mark-partial', 'edit-partial', 'mark-unavailable', 'edit-unavailable'] as const;
 export const FIELD_SHORTCUT_ACTIONS = [...new Set<FieldAction>([...fieldSwipeActions, ...FIELD_CHECKBOX_ACTIONS])];
-export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'select', ...FIELD_PURCHASE_CHECKBOX_ACTIONS] as const;
+export const FIELD_IMAGE_ACTIONS = ['view', 'switch', 'open-booth-url', 'select', ...FIELD_PURCHASE_CHECKBOX_ACTIONS] as const;
 export type FieldImageAction = typeof FIELD_IMAGE_ACTIONS[number];
 export const FIELD_TASK_CONTROLS = ['both', 'checkbox', 'image', 'none'] as const;
 export const FIELD_THUMBNAILS = ['map', 'catalog', 'booth'] as const;

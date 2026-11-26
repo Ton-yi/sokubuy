@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ChevronRight, ImagePlus, Plus, X } from 'lucide-react';
+import {
+  extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl,
+} from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
+import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import ManagedProductFields, { managedProductChanges, managedProductLocked, managedProductValues, managementImageTypes,
   managementImageValue, ManagementPicturePreviews, sameManagementPictures, useManagementPictures,
@@ -27,6 +31,7 @@ type ItemValues = ManagedProductValues & { note: string; noteImages: ManagementP
 type CustomerValues = { customerName: string; priority: DemandPriority };
 type Values = {
   boothName: string;
+  boothInfoUrl: string;
   boothNote: string;
   catalogImages: ManagementPicture[];
   customers: Record<string, CustomerValues>;
@@ -40,6 +45,7 @@ const groupId = ({ row }: ManagedTask) => row.customerDemandId || row.taskId;
 
 function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   const first = tasks[0]?.row;
+  const boothInfoUrl = resolveBoothInfoUrl(first) ?? '';
   const catalogImages = first ? taskCatalogImages(first).map(managementImageValue) : [];
   const groups = new Map<string, CustomerGroup>();
   const customers: Values['customers'] = {};
@@ -58,12 +64,13 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
     items[row.taskId] = { ...managedProductValues(row), note: row.note ?? '', noteImages: (row.orderNoteImages ?? []).map(managementImageValue) };
   }
   return {
-    signature: JSON.stringify([first?.eventBoothId, first?.boothName, first?.boothTaskNote?.version, catalogImages,
+    signature: JSON.stringify([first?.eventBoothId, first?.boothName, boothInfoUrl, first?.boothTaskNote?.version, catalogImages,
       tasks.map(({ row, state }) => [row.taskId, state.version, managedProductLocked({ row, state }), state.settlementFrozen]).sort()]),
     tasks,
     groups: [...groups.values()],
     values: {
       boothName: first?.boothName ?? '',
+      boothInfoUrl,
       boothNote: first?.boothTaskNote?.text ?? '',
       catalogImages,
       customers,
@@ -78,6 +85,17 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
   if (values.boothName !== before.boothName) {
     if ([...values.boothName].length > 200) throw new Error('社团名最多 200 个字符。');
     draft.boothName = values.boothName.trim() ? values.boothName : null;
+  }
+  const nextUrl = values.boothInfoUrl.trim();
+  const prevUrl = before.boothInfoUrl.trim();
+  if (nextUrl !== prevUrl) {
+    if (!nextUrl) {
+      draft.boothInfoUrl = null;
+    } else {
+      const normalized = normalizeBoothInfoUrl(nextUrl);
+      if (!normalized) throw new Error('请输入有效的 http:// 或 https:// 摊位资讯链接。');
+      draft.boothInfoUrl = normalized;
+    }
   }
   if (values.boothNote !== before.boothNote) draft.boothNote = { text: values.boothNote };
   if (!sameManagementPictures(values.catalogImages, before.catalogImages)) draft.catalogImages = values.catalogImages;
@@ -100,7 +118,7 @@ function changes({ base, values }: Editing, revision: string): BoothManagementDr
   }
   if (items.length) draft.items = items;
   if (items.length > 200) throw new Error('一次最多修改 200 项需求，请分次保存。');
-  return draft.boothName !== undefined || draft.boothNote || draft.catalogImages || draft.items ? draft : undefined;
+  return draft.boothName !== undefined || draft.boothInfoUrl !== undefined || draft.boothNote || draft.catalogImages || draft.items ? draft : undefined;
 }
 
 function BoothPictures({ scope, original, value, label, disabled, countUploaded, onChange, children }: {
@@ -159,6 +177,7 @@ function ItemEditor({ scope, task, item, writable, onChange, onOpenTask, navigat
 }
 
 export default function BoothManagementEditor({ scope, tasks, revision, writable, onSave, onClose, onOpenTask, onAddDemand }: Props) {
+  const circleInputId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
   const [editing, setEditing] = useState<Editing>();
   const [busy, setBusy] = useState(false);
@@ -166,9 +185,25 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
   const [conflict, setConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [urlPulseKey, setUrlPulseKey] = useState(0);
+  const [urlAnnouncement, setUrlAnnouncement] = useState('');
   const request = useRef<AbortController>(undefined);
   const attempted = useRef<BoothManagementDraft>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
+  const urlToastTimer = useRef<number>(undefined);
+  useEffect(() => () => {
+    request.current?.abort();
+    if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
+  }, []);
+
+  function triggerUrlFeedback() {
+    setUrlPulseKey(previous => previous + 1);
+    setUrlAnnouncement('已自动识别并收纳摊位链接');
+    if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
+    urlToastTimer.current = window.setTimeout(() => {
+      setUrlAnnouncement('');
+      urlToastTimer.current = undefined;
+    }, 3200);
+  }
 
   const base = editing?.base ?? latest;
   const values = editing?.values ?? latest.values;
@@ -229,6 +264,8 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
   if (!first) return <p className="task-management-empty">此摊位已没有任务。</p>;
   const boothPhoto = taskBoothPhoto(first);
   const inputsDisabled = !canEdit || busy || stale || conflict;
+  const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
+  const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy || dirty;
   return <form className="booth-edit" aria-label="编辑摊位" onSubmit={submit}>
     <header className="booth-edit-header">
@@ -252,8 +289,52 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
     </div>}
 
     <section className="booth-edit-info" aria-label="摊位资料">
-      <label>社团名<input value={values.boothName} disabled={inputsDisabled} maxLength={400}
-        onChange={event => update(previous => ({ ...previous, boothName: event.target.value }))} /></label>
+      <div className="booth-edit-circle-field">
+        <div className="booth-edit-circle-heading">
+          <label htmlFor={circleInputId}>社团名</label>
+          <BoothInfoUrlPopover
+            value={values.boothInfoUrl || null}
+            disabled={!urlEditable}
+            readOnly={!urlEditable && Boolean(values.boothInfoUrl)}
+            pulseKey={urlPulseKey}
+            announcement={urlAnnouncement}
+            onChange={next => {
+              if (!urlEditable) return;
+              update(previous => ({ ...previous, boothInfoUrl: next ?? '' }));
+            }}
+          />
+        </div>
+        <input
+          id={circleInputId}
+          value={values.boothName}
+          disabled={inputsDisabled}
+          maxLength={400}
+          placeholder={urlEditable
+            ? '输入社团名，可直接粘贴摊位链接'
+            : !inputsDisabled && !supportsBoothInfoUrl
+              ? '输入社团名（迁移后可直接粘贴链接）'
+              : '输入社团名'}
+          onChange={event => update(previous => ({ ...previous, boothName: event.target.value }))}
+          onPaste={event => {
+            if (!urlEditable) return;
+            const pasted = event.clipboardData.getData('text');
+            const extracted = extractBoothInfoUrlFromPaste(pasted);
+            if (!extracted) return;
+            event.preventDefault();
+            const target = event.currentTarget;
+            const start = target.selectionStart ?? values.boothName.length;
+            const end = target.selectionEnd ?? values.boothName.length;
+            update(previous => ({
+              ...previous,
+              boothInfoUrl: extracted.url,
+              ...(extracted.remainingText
+                ? { boothName: previous.boothName.slice(0, start) + extracted.remainingText + previous.boothName.slice(end) }
+                : {}),
+            }));
+            triggerUrlFeedback();
+          }}
+        />
+      </div>
       <BoothPictures scope={scope} original={taskCatalogImages(first)} value={values.catalogImages} label="品书图"
         countUploaded={image => typeof image !== 'string' || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note')}
         disabled={inputsDisabled} onChange={catalogImages => update(previous => ({ ...previous, catalogImages }))}>
@@ -262,7 +343,6 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
           onChange={event => update(previous => ({ ...previous, boothNote: event.target.value }))} /></label>
         <strong>品书图</strong>
       </BoothPictures>
-      {first.boothURL && <a href={first.boothURL} target="_blank" rel="noreferrer">打开摊位链接</a>}
       <section className="booth-edit-booth-photo" aria-label="摊位图">
         <strong>摊位图</strong>
         {boothPhoto ? <FieldDemandGallery {...scope} images={[boothPhoto]} label="摊位图" />

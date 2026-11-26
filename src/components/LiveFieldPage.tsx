@@ -2,7 +2,8 @@ import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
+import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
+import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -13,7 +14,7 @@ import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chro
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldSide, type FieldTab } from '../lib/field-preferences.ts';
 import { useFieldDeferrals, fieldBoothDeferralIndex, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
-import { saveFieldPhoto } from '../lib/field-photos.ts';
+import { saveFieldPhoto, triggerCameraInput } from '../lib/field-photos.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { fieldJoinedBooths } from '../lib/field-joined-booths.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, groupFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
@@ -897,10 +898,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }
 
-  function beginPhoto(id: string) {
-    if (!canWrite) { setWriteError('当前账号或网络状态无法上传照片。'); return; }
+  function beginPhoto(id: string, options?: { directSwipe?: boolean }): boolean {
+    if (!canWrite) { setWriteError('当前账号或网络状态无法上传照片。'); return true; }
     photoTask.current = id;
-    camera.current?.click();
+    const triggered = triggerCameraInput(camera.current, {
+      directSwipe: options?.directSwipe,
+      userActivation: typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation
+        : undefined,
+    });
+    if (!triggered) photoTask.current = undefined;
+    return triggered;
   }
 
   useEffect(() => {
@@ -2154,40 +2162,46 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     } finally { if (write.current === request) write.current = undefined; if (mounted.current) setBusy(false); }
   }
 
-  function performBooth(filtered: FieldBoothTodo, action: FieldAction | 'defer', target: HTMLElement) {
-    if (batchWriting.current || action === 'none') return;
+  function performBooth(filtered: FieldBoothTodo, action: FieldAction | 'defer', target: HTMLElement, options?: { directSwipe?: boolean }): boolean {
+    if (batchWriting.current || action === 'none') return true;
     const group = boothsById.get(filtered.id) ?? filtered;
     const booth: BoothSheet = { kind: 'booth', code: group.task.boothCode, groupId: group.id };
-    if (action === 'select') { changeSelection(group.rows.map(row => row.taskId)); return; }
-    if (action === 'locate') { locateTask(group.task, target, booth); return; }
-    if (action === 'share') { share(group.task, 'booth'); return; }
-    if (action === 'camera') { beginPhoto(group.task.taskId); return; }
-    if (action === 'catalog-images' || action === 'booth-photo') { openBoothImage(group, action === 'catalog-images' ? 'catalog' : 'booth', target); return; }
+    if (action === 'select') { changeSelection(group.rows.map(row => row.taskId)); return true; }
+    if (action === 'locate') { locateTask(group.task, target, booth); return true; }
+    if (action === 'share') { share(group.task, 'booth'); return true; }
+    if (action === 'camera') return beginPhoto(group.task.taskId, options);
+    if (action === 'catalog-images' || action === 'booth-photo') { openBoothImage(group, action === 'catalog-images' ? 'catalog' : 'booth', target); return true; }
+    if (action === 'open-booth-url') {
+      const url = group.rows.map(row => resolveBoothInfoUrl(row)).find(Boolean) ?? null;
+      if (!url || !openBoothInfoUrl(url)) setNotice({ body: '此摊位暂无资讯链接' });
+      return true;
+    }
     if (action === 'mark-partial' || action === 'mark-unavailable') {
-      void groupAction(group, { type: 'mark', mark: action === 'mark-partial' ? 'partial' : 'unavailable' }); return;
+      void groupAction(group, { type: 'mark', mark: action === 'mark-partial' ? 'partial' : 'unavailable' }); return true;
     }
     if (action === 'complete-cancelled') {
       flushSync(() => openSheet(booth, target));
       openSheet({ kind: 'booth-tools', groupId: group.id, view: 'cancel' }, target);
-      return;
+      return true;
     }
     if (action === 'complete-full') {
       if (boothQueue.completions.get(group.id)?.rejected) {
         openSheet({ kind: 'purchase-sync' }, target);
-        return;
+        return true;
       }
       const completed = group.rows.some(row => (displayedStates.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done');
       void setBoothCompletion(group, completed);
-      return;
+      return true;
     }
     if (action === 'complete-unavailable') {
       if (group.rows.every(row => states.get(row.taskId)?.executionStatus === 'done')) openSheet(booth, target);
       else void quickBoothPurchase(group, 'unavailable');
-      return;
+      return true;
     }
     const intent: PurchaseIntent = action === 'focus-price' ? 'price' : action === 'focus-note' ? 'detail' :
       action === 'complete-partial' || action === 'edit-partial' ? 'partial' : action === 'edit-unavailable' ? 'unavailable' : 'detail';
     openSheet({ ...booth, intent, focusComments: action === 'focus-note', showDeferral: action === 'defer' }, target);
+    return true;
   }
 
   function card(group: FieldBoothTodo, fromMap = false) {
@@ -2219,10 +2233,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         ? { groupId: group.id, direction, list: swipeList }
         : current?.groupId === group.id ? undefined : current)}
       selected={taskIds.every(id => selected?.has(id))} selecting={selected !== null} onSelect={() => changeSelection(taskIds)}
-      onStartSelect={() => changeSelection(taskIds)} onAction={(action, target) => {
+      onStartSelect={() => changeSelection(taskIds)} onAction={(action, target, options) => {
         const booth = fromMap && action === 'detail' && chatBooths.byGroup.get(group.id);
-        if (booth) openMapBooth(booth, target);
-        else performBooth(group, action, target);
+        if (booth) { openMapBooth(booth, target); return true; }
+        return performBooth(group, action, target, options);
       }}
       mapPreview={<BoothThumbnail area={row.eventMapId === activity?.map.id
         ? joinedBooths.get(row.boothCode)?.area ?? boothUnits.get(row.eventBoothId)?.hitArea : undefined} />}
@@ -2450,9 +2464,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (detailSheet && detailGroup) {
       const { task: anchor, rows: members } = detailGroup;
       const canEdit = canWrite && !previewDetail;
+      const boothCircleName = members.find(row => row.boothName?.trim())?.boothName?.trim();
+      const boothInfoUrl = members.map(row => resolveBoothInfoUrl(row)).find(Boolean) ?? null;
       const actions: FieldDetailHeaderOptions['actions'][number][] = [
         { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
       ];
+      if (boothInfoUrl) {
+        actions.push({ label: '打开摊位链接', icon: ExternalLink, onSelect: () => {
+          if (!openBoothInfoUrl(boothInfoUrl)) setNotice({ body: '此摊位暂无资讯链接' });
+        } });
+      }
       if (compactMapDetail) {
         const reveal = (section: MapDetailSection) => expandMapSheet(() => {
           if (visibleSheet.current !== detailSheet) return;
@@ -2496,7 +2517,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       }
       header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
-        status: <span ref={setStatusTarget} />, actions };
+        status: <span ref={setStatusTarget} />,
+        titleCode: anchor.boothCode,
+        titleCircleName: boothCircleName,
+        titleHref: boothInfoUrl,
+        onOpenTitleLink: url => {
+          if (!openBoothInfoUrl(url)) setNotice({ body: '此摊位暂无资讯链接' });
+        },
+        actions };
     }
 
     return <FieldSheet stacked={index > 0}
@@ -3034,7 +3062,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           else if (chatImageFailure) openFailedChat(chatImageFailure);
           else openSheet({ kind: 'status' });
         }} />}
-    <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
+    <input ref={camera} className="live-field-camera-input" type="file" accept="image/*" capture="environment" tabIndex={-1} aria-hidden="true" onChange={choosePhoto} />
     {renderSheetAt(0)}
   </div></FieldNavDialogs.Provider>;
 }

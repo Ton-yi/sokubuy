@@ -1,6 +1,6 @@
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, ExternalLink, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldBoothTodoSummary } from '../lib/field-booth-todos.ts';
 import { matchesBoothPurchaseFilter } from '../lib/field-task-search.ts';
@@ -32,7 +32,7 @@ type Props = {
   swipeDirection: FieldSide | null;
   onSwipeDirectionChange: (direction: FieldSide | null) => void;
   onSwipeStart: () => void;
-  onAction: (action: FieldAction, target: HTMLElement) => void;
+  onAction: (action: FieldAction, target: HTMLElement, options?: { directSwipe?: boolean }) => boolean | void;
   onImage: (kind: ImageKind, target: HTMLElement) => void;
   mapPreview?: ReactNode;
   deferPanel?: ReactNode;
@@ -50,6 +50,7 @@ const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
   'catalog-images': Images,
   'booth-photo': ImageIcon,
+  'open-booth-url': ExternalLink,
   camera: Camera,
   'mark-partial': CircleMinus,
   'mark-unavailable': X,
@@ -67,6 +68,7 @@ const compactActionLabels: Partial<Record<FieldAction, string>> = {
   'focus-note': '评论',
   'catalog-images': '品书图',
   'booth-photo': '摊位图',
+  'open-booth-url': '摊位链接',
   camera: '拍照',
   'edit-partial': '记录少货',
   'edit-unavailable': '记录无货',
@@ -112,6 +114,7 @@ export default function LiveFieldTaskCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragDirection, setDragDirection] = useState<Direction>();
   const [lastRailDirection, setLastRailDirection] = useState<Direction>();
+  const [directFallbackDirection, setDirectFallbackDirection] = useState<Direction>();
   const [imageOverride, setImageOverride] = useState<{ preference: ImageKind; kind: ImageKind }>();
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
   const [signedPreview, setSignedPreview] = useState<{ path: string; url: string }>();
@@ -126,6 +129,8 @@ export default function LiveFieldTaskCard({
   const lastPosRef = useRef(0);
   const currentWidthRef = useRef(0);
   const focusRail = useRef(false);
+  const pendingDirectRetryRef = useRef<(() => void) | undefined>(undefined);
+  const prevSwipeDirectionRef = useRef(swipeDirection);
   const showCheckbox = preferences.controls === 'checkbox' || preferences.controls === 'both';
   const showThumbnail = preferences.controls === 'image' || preferences.controls === 'both';
   const showMore = preferences.showMoreActions && !selecting;
@@ -140,7 +145,10 @@ export default function LiveFieldTaskCard({
   const imagePath = image?.path;
   const imageUrl = imagePath ? (signedPreview?.path === imagePath ? signedPreview.url : undefined) : image?.url;
   const nextImage = imageKind === 'catalog' ? 'booth' : 'catalog';
-  const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection) ? swipeDirection : undefined;
+  const directFallbackOpen = Boolean(swipeDirection && directFallbackDirection === swipeDirection && isDirectSwipe(swipeDirection));
+  const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection)
+    && (!isDirectSwipe(swipeDirection) || directFallbackOpen)
+    ? swipeDirection : undefined;
   const menuVisible = menuOpen && showMore && !activeDirection;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
   const pendingAllocation = tasks.some(row => states?.get(row.taskId)?.boothPurchase?.pendingAllocation);
@@ -190,6 +198,21 @@ export default function LiveFieldTaskCard({
     swipeFrame.current?.style.removeProperty('--task-swipe-progress');
   }, [dragDirection]);
 
+  useEffect(() => () => {
+    pendingDirectRetryRef.current?.();
+    pendingDirectRetryRef.current = undefined;
+  }, []);
+
+  useEffect(() => {
+    const previous = prevSwipeDirectionRef.current;
+    prevSwipeDirectionRef.current = swipeDirection;
+    if (!directFallbackDirection) return;
+    if (selecting || !isDirectSwipe(directFallbackDirection)
+      || (previous === directFallbackDirection && swipeDirection !== directFallbackDirection)) {
+      setDirectFallbackDirection(undefined);
+    }
+  }, [directFallbackDirection, selecting, swipeDirection, preferences.swipe]);
+
   useEffect(() => {
     if (swipeDirection && !activeDirection) onSwipeDirectionChange(null);
   }, [swipeDirection, activeDirection, onSwipeDirectionChange]);
@@ -211,6 +234,10 @@ export default function LiveFieldTaskCard({
     return config.mode === 'icons' ? [...new Set(config.actions)].slice(0, 3) : [];
   }
 
+  function isDirectSwipe(direction: Direction) {
+    return preferences.swipe[direction].mode === 'icons' && railActionsFor(direction).length === 1;
+  }
+
   function actionRailWidth(actionCount: number) {
     return actionCount * 62 + 8;
   }
@@ -224,21 +251,29 @@ export default function LiveFieldTaskCard({
     return Math.min(available, desired);
   }
 
+  function clearPendingDirectRetry() {
+    pendingDirectRetryRef.current?.();
+    pendingDirectRetryRef.current = undefined;
+  }
+
   function collapse(restoreFocus = false) {
+    clearPendingDirectRetry();
     focusRail.current = false;
+    setDirectFallbackDirection(undefined);
     setMenuOpen(false);
     onSwipeDirectionChange(null);
     if (restoreFocus) requestAnimationFrame(() => (moreButton.current ?? body.current)?.focus({ preventScroll: true }));
   }
 
-  function perform(action: FieldAction, target: HTMLElement) {
-    if (action === 'none') return;
+  function perform(action: FieldAction, target: HTMLElement, options?: { directSwipe?: boolean }): boolean {
+    if (action === 'none') return true;
     if (action === 'select') {
       collapse();
       onStartSelect();
-      return;
+      return true;
     }
-    if (!busy || !writeActions.has(action)) onAction(action, target);
+    if (!busy || !writeActions.has(action)) return onAction(action, target, options) !== false;
+    return true;
   }
 
   function reveal(direction: Direction, focus = false) {
@@ -248,15 +283,80 @@ export default function LiveFieldTaskCard({
     onSwipeDirectionChange(direction);
   }
 
-  function swipe(direction: Direction) {
+  function revealDirectFallback(direction: Direction) {
+    setDirectFallbackDirection(direction);
+    reveal(direction);
+  }
+
+  function scheduleDirectRetry(direction: Direction, action: FieldAction, target: HTMLElement, pointerType?: string) {
+    clearPendingDirectRetry();
+    if (pointerType !== 'touch' || !target.isConnected) {
+      revealDirectFallback(direction);
+      return;
+    }
+    const doc = target.ownerDocument;
+    const view = doc.defaultView;
+    const controller = new AbortController();
+    let settled = false;
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      (view?.clearTimeout ?? clearTimeout)(timer);
+      controller.abort();
+      if (pendingDirectRetryRef.current === cleanup) pendingDirectRetryRef.current = undefined;
+    };
+    const timer = (view?.setTimeout ?? setTimeout)(() => {
+      cleanup();
+      if (target.isConnected && !doc.hidden) revealDirectFallback(direction);
+    }, 80);
+    pendingDirectRetryRef.current = cleanup;
+    // Some mobile browsers (notably iOS WebKit) grant file-picker activation on
+    // touchend rather than pointerup after a horizontal swipe. Retry synchronously
+    // on the same release's touchend, and if still blocked keep the 1-button rail
+    // open so a single tap launches the camera reliably.
+    doc.addEventListener('touchend', () => {
+      cleanup();
+      if (!target.isConnected || doc.hidden) return;
+      const retried = perform(action, target, { directSwipe: true });
+      if (retried === false) revealDirectFallback(direction);
+      else {
+        setDirectFallbackDirection(undefined);
+        onSwipeDirectionChange(null);
+      }
+    }, { capture: true, once: true, signal: controller.signal });
+    doc.addEventListener('pointerdown', cleanup, { capture: true, signal: controller.signal });
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.hidden) cleanup();
+    }, { capture: true, signal: controller.signal });
+  }
+
+  function swipe(direction: Direction, target: HTMLElement, meta?: { pointerType: string }) {
+    clearPendingDirectRetry();
     if (activeDirection) {
       if (direction !== activeDirection) collapse();
+    } else if (isDirectSwipe(direction)) {
+      const action = railActionsFor(direction)[0];
+      armedRef.current = false;
+      swipeFrame.current?.removeAttribute('data-swipe-armed');
+      setMenuOpen(false);
+      setLastRailDirection(direction);
+      onSwipeStart();
+      if (action) {
+        const triggered = perform(action, target, { directSwipe: true });
+        if (triggered === false) {
+          scheduleDirectRetry(direction, action, target, meta?.pointerType);
+          return;
+        }
+      }
+      setDirectFallbackDirection(undefined);
+      onSwipeDirectionChange(null);
     } else if (canOpen(direction)) {
       reveal(direction);
     }
   }
 
   function slide(offset: number) {
+    if (offset !== 0) clearPendingDirectRetry();
     const direction = activeDirection ?? (offset < 0 ? 'left' : 'right');
     if (offset === 0) {
       armedRef.current = false;
@@ -328,7 +428,8 @@ export default function LiveFieldTaskCard({
   function handleSwipeRelease({ x, velocityX }: { x: number; velocityX: number }) {
     if (!swipeFrame.current) return;
     const closing = Boolean(activeDirection && ((activeDirection === 'left' && x > 0) || (activeDirection === 'right' && x < 0)));
-    const remaining = closing
+    const direct = !activeDirection && isDirectSwipe(x < 0 ? 'left' : 'right');
+    const remaining = closing || direct
       ? Math.abs(lastPosRef.current)
       : Math.max(0, currentWidthRef.current - Math.abs(lastPosRef.current));
     swipeFrame.current.style.setProperty('--task-swipe-settle-ms', `${taskCardSwipeSettleMs(remaining, velocityX)}ms`);
@@ -412,7 +513,10 @@ export default function LiveFieldTaskCard({
     const Icon = actionIcons[action] ?? Pencil;
     const label = actionLabel(action);
     return <button key={action} type="button" className="live-field-task__action" aria-label={label}
-      disabled={busy && writeActions.has(action)} onClick={event => perform(action, event.currentTarget)}>
+      disabled={busy && writeActions.has(action)} onClick={event => {
+        perform(action, event.currentTarget);
+        if (compact && directFallbackOpen) collapse();
+      }}>
       <Icon size={17} aria-hidden="true" /><span>{compact && action !== 'complete-full' ? compactActionLabels[action] ?? label : label}</span>
     </button>;
   }
@@ -431,6 +535,7 @@ export default function LiveFieldTaskCard({
       </button>}
       <div ref={swipeFrame} className="live-field-task__slide" data-swipe-direction={railDirection} data-swipe-open={Boolean(activeDirection)}
         data-swiping={Boolean(dragDirection)}
+        data-swipe-direct={railDirection && !activeDirection && isDirectSwipe(railDirection) ? 'true' : undefined}
         style={{ '--task-rail-width': railWidth, '--task-face-peek': `${facePeekWidth}px` } as CSSProperties}
         onPointerDownCapture={event => {
           if (!activeDirection || !canDragRail(event.target)) return;
@@ -485,9 +590,22 @@ export default function LiveFieldTaskCard({
       </div>
       {menuVisible && <div id={panelId} className="live-field-task__panel" role="group" aria-label="任务动作">
         {(['left', 'right'] as const).filter(canOpen).map(direction => {
-          const Icon = direction === 'left' ? ChevronLeft : ChevronRight;
-          return <button key={direction} type="button" className="live-field-task__action" onClick={() => reveal(direction, true)}>
-            <Icon size={17} aria-hidden="true" /><span>{directionLabels[direction]}</span>
+          const directAction = isDirectSwipe(direction) ? railActionsFor(direction)[0] : undefined;
+          const Icon = directAction ? (actionIcons[directAction] ?? Pencil) : (direction === 'left' ? ChevronLeft : ChevronRight);
+          const label = directAction
+            ? `${direction === 'left' ? '左滑' : '右滑'} · ${directAction !== 'complete-full' ? compactActionLabels[directAction] ?? actionLabel(directAction) : actionLabel(directAction)}`
+            : directionLabels[direction];
+          return <button key={direction} type="button" className="live-field-task__action"
+            disabled={Boolean(directAction && busy && writeActions.has(directAction))}
+            onClick={event => {
+              if (directAction) {
+                perform(directAction, event.currentTarget);
+                setMenuOpen(false);
+              } else {
+                reveal(direction, true);
+              }
+            }}>
+            <Icon size={17} aria-hidden="true" /><span>{label}</span>
           </button>;
         })}
         {actionButton('select')}

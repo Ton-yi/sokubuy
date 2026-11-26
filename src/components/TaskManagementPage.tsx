@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
-  FilterX, Plus, ReceiptText, RotateCw, Search, UserRound, X,
+  ExternalLink, FilterX, Plus, ReceiptText, RotateCw, Search, UserRound, X,
 } from 'lucide-react';
+import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
@@ -28,6 +29,7 @@ import {
   Button, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
 } from '../ui/index.ts';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
+import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
@@ -185,6 +187,7 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
   const { row } = task;
   const taskStatus = managedTaskStatus(task);
   const allConfirmed = boothTasks.every(item => isTaskManagementConfirmed(review, item.state));
+  const boothInfoUrl = resolveBoothInfoUrl(row);
   return <header className="task-management-detail-heading">
     <div className="task-management-detail-lead">
       <div className="task-management-detail-badges">
@@ -192,7 +195,23 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
         <span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span>
       </div>
       <h2>{row.itemName}</h2>
-      {row.boothName && <p className="task-management-circle-name">{row.boothName}</p>}
+      {boothInfoUrl ? <div className="task-management-detail-circle-row">
+        <a
+          href={boothInfoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="task-management-circle-link"
+          onClick={event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            openBoothInfoUrl(boothInfoUrl);
+          }}
+        >
+          <span>{row.boothName || '摊位资讯链接'}</span>
+          <ExternalLink size={12} aria-hidden="true" />
+        </a>
+        <BoothInfoUrlPopover readOnly value={boothInfoUrl} align="start" />
+      </div> : row.boothName && <p className="task-management-circle-name">{row.boothName}</p>}
       <p className="task-management-detail-location ui-num">{dayLabel(row.eventDay, days)} · {row.venueName} · {row.hallName}</p>
     </div>
     {review && boothTasks.length > 1 && <Button variant={allConfirmed ? 'tonal' : 'secondary'} size="sm" scene="crisp"
@@ -863,50 +882,52 @@ function ManagementWorkspace({
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
         <div className="task-management-surface task-management-table-wrap">
-          {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
-            <thead><tr>
-              <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
-                indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
-                disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
-              <th scope="col">摊位</th><th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
-              {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
-            </tr></thead>
-            <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={review ? 7 : 6}
-              dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall} activeTaskId={current?.row.taskId}
-              showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
-              onEditBooth={openBoothEditor} editingBoothId={editor === 'booth' ? editingBooth : undefined}
-              onAddBooth={canAdd && editor !== 'add' ? openEntry : undefined}
-              onAddHall={canAdd && editor !== 'add' ? openEntry : undefined} renderTask={task => {
-              const { row, state } = task;
-              const assignees = state.assigneeIds ?? [];
-              const taskStatus = managedTaskStatus(task);
-              const isCurrent = current?.row.taskId === row.taskId;
-              return <tr key={row.taskId} data-current={isCurrent || undefined}>
-                <td><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + row.itemName}
-                  checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
-                <td><button type="button" className="task-management-booth ui-mono" aria-current={isCurrent || undefined}
-                  onClick={() => openTask(row.taskId)}>{row.boothCode || '未匹配'}</button>
-                </td>
-                <td><strong className="task-management-item">{row.itemName}</strong>
-                  <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small></td>
-                <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
-                <td>{assignees.length ? <div className="task-management-assignees">
-                  {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
-                </div> : <span className="task-management-muted">未指派</span>}</td>
-                {review && <td><label className="task-management-confirm">
-                  <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
-                    aria-label={'确认 ' + row.boothCode + ' · ' + row.itemName}
-                    onChange={event => confirmTasks([task], event.currentTarget.checked)} />
-                  <span>{isTaskManagementConfirmed(review, state) ? '已确认' : '未确认'}</span>
-                </label></td>}
-                <td><button type="button" className="task-management-row-edit" aria-label={'编辑 ' + row.itemName}
-                  onClick={() => openTask(row.taskId)}><ChevronRight size={16} aria-hidden="true" /></button></td>
-              </tr>;
-            }} />
-          </table> : <div className="task-management-empty">
-            <p>{tasks.length ? (commentSearch.loading ? '正在搜索…' : '没有匹配的任务。') : '本活动还没有任务。'}</p>
-            {tasks.length > 0 && !commentSearch.loading && <Button variant="tonal" size="sm" scene="crisp" onClick={clearFilters}>清除筛选</Button>}
-          </div>}
+          <div className="task-management-table-scroll">
+            {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label="购买任务" className="task-management-table">
+              <thead><tr>
+                <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
+                  indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
+                  disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
+                <th scope="col">摊位</th><th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
+                {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
+              </tr></thead>
+              <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={review ? 7 : 6}
+                dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall} activeTaskId={current?.row.taskId}
+                showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
+                onEditBooth={openBoothEditor} editingBoothId={editor === 'booth' ? editingBooth : undefined}
+                onAddBooth={canAdd && editor !== 'add' ? openEntry : undefined}
+                onAddHall={canAdd && editor !== 'add' ? openEntry : undefined} renderTask={task => {
+                const { row, state } = task;
+                const assignees = state.assigneeIds ?? [];
+                const taskStatus = managedTaskStatus(task);
+                const isCurrent = current?.row.taskId === row.taskId;
+                return <tr key={row.taskId} data-current={isCurrent || undefined}>
+                  <td><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + row.itemName}
+                    checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
+                  <td><button type="button" className="task-management-booth ui-mono" aria-current={isCurrent || undefined}
+                    onClick={() => openTask(row.taskId)}>{row.boothCode || '未匹配'}</button>
+                  </td>
+                  <td><strong className="task-management-item">{row.itemName}</strong>
+                    <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small></td>
+                  <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
+                  <td>{assignees.length ? <div className="task-management-assignees">
+                    {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
+                  </div> : <span className="task-management-muted">未指派</span>}</td>
+                  {review && <td><label className="task-management-confirm">
+                    <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
+                      aria-label={'确认 ' + row.boothCode + ' · ' + row.itemName}
+                      onChange={event => confirmTasks([task], event.currentTarget.checked)} />
+                    <span>{isTaskManagementConfirmed(review, state) ? '已确认' : '未确认'}</span>
+                  </label></td>}
+                  <td><button type="button" className="task-management-row-edit" aria-label={'编辑 ' + row.itemName}
+                    onClick={() => openTask(row.taskId)}><ChevronRight size={16} aria-hidden="true" /></button></td>
+                </tr>;
+              }} />
+            </table> : <div className="task-management-empty">
+              <p>{tasks.length ? (commentSearch.loading ? '正在搜索…' : '没有匹配的任务。') : '本活动还没有任务。'}</p>
+              {tasks.length > 0 && !commentSearch.loading && <Button variant="tonal" size="sm" scene="crisp" onClick={clearFilters}>清除筛选</Button>}
+            </div>}
+          </div>
         </div>
         <aside ref={detailRef} className="task-management-surface task-management-detail" aria-label="当前任务详情">{detail}</aside>
       </div>

@@ -23,6 +23,7 @@ export type BoothManagementDraft = {
   boothId: string;
   expectedEventRevision: string;
   boothName?: string | null;
+  boothInfoUrl?: string | null;
   boothNote?: { text: string };
   catalogImages?: (string | File)[];
   items?: BoothManagementItem[];

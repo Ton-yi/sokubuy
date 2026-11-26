@@ -1,15 +1,20 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { MoreHorizontal, X, type LucideIcon } from 'lucide-react';
+import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
+import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
   subtitle: string;
   subtitleEnd?: ReactNode;
   status?: ReactNode;
+  titleCode?: string;
+  titleCircleName?: string;
+  titleHref?: string | null;
+  onOpenTitleLink?: (url: string) => void;
   actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean }[];
 };
 
-export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, anchorMenu, status, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
+export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -67,6 +72,10 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [open]);
 
+  const circleName = titleCircleName?.trim();
+  const safeHref = normalizeBoothInfoUrl(titleHref);
+  const hasTitleLink = Boolean(circleName && safeHref);
+
   return <header className="field-booth-detail-header">
     <button type="button" data-no-swipe className="field-detail-header-close" onClick={onClose} aria-label={closeLabel}>
       <X size={18} />
@@ -75,7 +84,23 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
       <span>{subtitle}</span>{subtitleEnd}
     </small>}
     {status && <div className="field-detail-header-status" data-no-swipe>{status}</div>}
-    <h2 id={titleId} title={title}>{title}</h2>
+    <h2 id={titleId} title={title} data-has-link={hasTitleLink || undefined}>
+      {hasTitleLink && safeHref ? <>
+        {titleCode && <span className="field-detail-title-code">{titleCode} · </span>}
+        <a href={safeHref} target="_blank" rel="noopener noreferrer" data-no-swipe className="field-detail-circle-link"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            if (onOpenTitleLink) {
+              event.preventDefault();
+              onOpenTitleLink(safeHref);
+            }
+          }}>
+          <span className="field-detail-circle-link-text">{circleName}</span>
+          <ExternalLink size={14} aria-hidden="true" />
+        </a>
+      </> : title}
+    </h2>
     {actions.length > 0 && <div className="field-detail-menu" ref={menu} data-no-swipe
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
       onKeyDown={event => {

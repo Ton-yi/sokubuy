@@ -12,6 +12,15 @@
   gap: 10px;
 }
 
+.booth-edit {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.booth-edit::-webkit-scrollbar {
+  display: none;
+}
+
 .booth-edit-header,
 .booth-edit-location-title,
 .booth-edit-demand-header,
@@ -71,12 +80,28 @@
   background-color: var(--ui-surface-low);
 }
 
-.booth-edit-info a {
-  color: var(--ui-accent);
-  font-size: 0.76rem;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.booth-edit-circle-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.booth-edit-circle-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.booth-edit-circle-heading > label {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+}
+
+.booth-edit-circle-field > input {
+  width: 100%;
 }
 
 .booth-edit-customer {
@@ -189,9 +214,28 @@
 .booth-edit-actions {
   position: sticky;
   bottom: 0;
-  z-index: 2;
+  z-index: 3;
   justify-content: flex-end;
+  margin-top: auto;
   padding: 10px 0 2px;
   border-top: 1px solid var(--ui-border-hairline);
-  background-color: var(--ui-card-bg);
+  background-color: color-mix(in oklch, var(--ui-card-bg) 92%, transparent);
+  backdrop-filter: var(--ui-drawer-blur);
+  -webkit-backdrop-filter: var(--ui-drawer-blur);
+}
+
+.booth-edit:not(.task-management-item-editor) > .booth-edit-actions {
+  margin-inline: -16px;
+  margin-bottom: -16px;
+  padding: 10px 16px;
+  border-bottom-left-radius: var(--ui-r-lg);
+  border-bottom-right-radius: var(--ui-r-lg);
+}
+
+@media (max-width: 850px) {
+  .booth-edit:not(.task-management-item-editor) > .booth-edit-actions {
+    margin-inline: -12px;
+    margin-bottom: -14px;
+    padding: 10px 12px;
+  }
 }

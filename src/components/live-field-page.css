@@ -368,6 +368,16 @@ body > .field-backdrop[data-stacked] {
 
 .field-list-motion[data-list-pulled] { translate: 0 var(--field-list-pull); will-change: translate; }
 .field-comparison-rows { display: grid; min-width: 0; gap: 12px; }
+.live-field-camera-input {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
 @media (prefers-reduced-motion: reduce) {
   .field-list-motion, .field-list-motion[data-list-pulled] { translate: none; transition: none; }
 }

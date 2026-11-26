@@ -561,6 +561,19 @@ try {
   await verify('verify-activity-owner-roles.sql');
   await verify('verify-team-management.sql');
 
+  stage = 'booth info URL';
+  const boothInfoUrlSource = await readFile(new URL('../database/booth-info-url.sql', import.meta.url));
+  const boothInfoUrlMigration = await readFile(new URL('../supabase/migrations/20261127033000_booth_info_url.sql', import.meta.url));
+  assert.deepEqual(boothInfoUrlMigration, boothInfoUrlSource, 'Stage 8C booth info URL migration must be byte-identical to its SQL source.');
+  await db.exec(boothInfoUrlMigration.toString('utf8'));
+  for (const file of ['verify-booth-info-url.sql', 'verify-task-entry.sql', 'verify-task-joined-booths.sql',
+    'verify-activity-booth-circles.sql', 'verify-task-booth-edit.sql', 'verify-task-image-roles.sql',
+    'verify-task-single-edit.sql', 'verify-field-order-note-images.sql', 'verify-field-reconciliation.sql',
+    'verify-field-booth-purchase-prices.sql', 'verify-field-flexible-quantities.sql',
+    'verify-cjk-hangul-increment-split.sql', 'verify-event-map-replacement.sql']) {
+    await verify(file);
+  }
+
   for (const table of ['public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',

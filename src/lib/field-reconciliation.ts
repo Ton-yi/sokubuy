@@ -33,6 +33,7 @@ export type ReconciliationLine = {
   boothId: string | null;
   boothCode: string;
   boothName?: string | null;
+  boothInfoUrl?: string | null;
   eventDay: string | null;
   dayNumber: number | null;
   venueName: string | null;

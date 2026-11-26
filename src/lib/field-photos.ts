@@ -35,3 +35,34 @@ export async function loadFieldPhotos(client: SupabaseClient, scope: PhotoScope,
   const urls = await signFieldMediaPaths(owner, bucket, paths, signal);
   return [...urls].map(([path, url]) => ({ id: path, url, resource: { scope: owner, bucket, path } }));
 }
+
+export type CameraFileInput = Pick<HTMLInputElement, 'click'> & { showPicker?: () => void };
+
+function isNotAllowedError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'NotAllowedError';
+}
+
+export function triggerCameraInput(
+  input: CameraFileInput | null | undefined,
+  options: { directSwipe?: boolean; userActivation?: { isActive: boolean } | null } = {},
+): boolean {
+  if (!input) return false;
+  if (!options.directSwipe) {
+    input.click();
+    return true;
+  }
+  if (typeof input.showPicker === 'function') {
+    try {
+      input.showPicker();
+      return true;
+    } catch (error) {
+      if (isNotAllowedError(error)) return false;
+      if (options.userActivation && !options.userActivation.isActive) return false;
+      input.click();
+      return true;
+    }
+  }
+  if (options.userActivation && !options.userActivation.isActive) return false;
+  input.click();
+  return true;
+}

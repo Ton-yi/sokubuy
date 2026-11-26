@@ -1,3 +1,5 @@
+import { normalizeBoothInfoUrl } from './booth-info-url.ts';
+
 export const CLOUD_DEMAND_FORMAT = 'stallrun.demand-import.v2';
 export const CLOUD_DEMAND_MAX_BYTES = 512 * 1024;
 
@@ -22,6 +24,8 @@ export interface CloudDemandBooth {
   boothCode: string;
   boothImage: CloudDemandImage[];
   boothURL: string | null;
+  boothUrl?: string | null;
+  infoUrl?: string | null;
 }
 export interface CloudDemandBoothCustomerNote { boothRef: string; customerRef: string; note: string; images?: CloudDemandImage[] }
 export interface CloudDemandRequest {
@@ -102,6 +106,30 @@ function httpsURL(value: unknown, label: string): string {
   return url.href;
 }
 
+function boothInfoURL(value: unknown, label: string): string {
+  const raw = text(value, label, 2048);
+  const normalized = normalizeBoothInfoUrl(raw);
+  if (!normalized) invalid(label, '应为不含登录凭据的完整 HTTP 或 HTTPS 网址');
+  return normalized;
+}
+
+function resolveDemandBoothURL(row: Record<string, unknown>, label: string): string | null {
+  const resolved: string[] = [];
+  for (const [key, fieldLabel] of [
+    ['boothURL', `${label}链接`],
+    ['boothUrl', `${label}链接 boothUrl`],
+    ['infoUrl', `${label}链接 infoUrl`],
+  ] as const) {
+    if (key in row && row[key] !== undefined && row[key] !== null) {
+      resolved.push(boothInfoURL(row[key], fieldLabel));
+    }
+  }
+  if (new Set(resolved).size > 1) {
+    invalid(label, '摊位链接字段（boothURL / boothUrl / infoUrl）存在冲突');
+  }
+  return resolved[0] ?? null;
+}
+
 function images(value: unknown, label: string, bundled: boolean): CloudDemandImage[] {
   if (value === undefined) return [];
   return entries(value, label, 0, maxImages).map((item, index) => {
@@ -141,7 +169,7 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
   const customerRefs = ensureUnique(customers.map(row => row.customerRef), '客户编号');
   const booths = entries(data.booths, '摊位目录', 1, maxEntries).map((item, index): CloudDemandBooth => {
     const label = `摊位第 ${index + 1} 项`;
-    const row = object(item, label, ['boothRef', 'day', 'eventDay', 'venueName', 'hallName', 'boothCode', 'boothImage', 'boothURL']);
+    const row = object(item, label, ['boothRef', 'day', 'eventDay', 'venueName', 'hallName', 'boothCode', 'boothImage', 'boothURL', 'boothUrl', 'infoUrl']);
     if ('day' in row && 'eventDay' in row) invalid(label, '请只填写活动日序 day 或旧版活动日期 eventDay');
     const day = row.day === undefined ? undefined : integer(row.day, `${label}活动日序 day`, 1, 366);
     const eventDay = calendarDay(row.eventDay, `${label}活动日期`);
@@ -150,7 +178,7 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
       ...(day ? { day } : {}), ...(eventDay ? { eventDay } : {}),
       hallName: text(row.hallName, `${label}展厅名`, 120), boothCode: text(row.boothCode, `${label}摊位号`, 80),
       boothImage: images(row.boothImage, `${label}图片`, bundled),
-      boothURL: row.boothURL == null ? null : httpsURL(row.boothURL, `${label}链接`),
+      boothURL: resolveDemandBoothURL(row, label),
     };
   });
   const boothRefs = ensureUnique(booths.map(row => row.boothRef), '摊位引用');

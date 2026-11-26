@@ -649,6 +649,7 @@ function TaskSwipeRegion({ task, onChange, deferralEnabled }: {
               </button>;
             })}
           </div>
+          <p className="field-settings-hint">提示：若单侧仅保留 1 个快捷操作，滑动松手后将直接执行该操作，无需额外点击按钮。</p>
         </>}
         {swipe.mode === 'defer' && <p className="field-settings-hint">
           {deferralEnabled ? '提醒和购买勾选框可在「滞后设置」中调整。' : '启用滞后后，此滑动方向将显示时间轮。'}

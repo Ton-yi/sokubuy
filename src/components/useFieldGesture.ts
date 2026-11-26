@@ -7,7 +7,7 @@ type Options = {
   onSingle?: (target: HTMLElement) => void;
   onDouble?: (target: HTMLElement) => void;
   onHold?: (target: HTMLElement) => void;
-  onSwipe?: (direction: FieldSide, target: HTMLElement) => void;
+  onSwipe?: (direction: FieldSide, target: HTMLElement, meta?: { pointerType: string }) => void;
   onOffset?: (x: number) => void;
   onSwipeRelease?: (info: { x: number; velocityX: number }) => void;
   swipeClosingDirection?: FieldSide;
@@ -299,7 +299,7 @@ export function useFieldGesture(options: Options): Handlers {
           { closingDirection: swipeClosingDirection, railWidth });
         if (direction) {
           if (!locked && retainNativeClick) claimedPointerEvents.add(event.nativeEvent);
-          onSwipe(direction, target);
+          onSwipe(direction, target, { pointerType: active.pointerType });
         }
         return;
       }

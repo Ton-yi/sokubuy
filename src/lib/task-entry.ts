@@ -13,6 +13,7 @@ export type TaskEntryJoinedBooth = {
   boothCodes: [string, string];
   hasTasks: boolean;
   boothName?: string | null;
+  boothInfoUrl?: string | null;
   boothURL?: string | null;
   note?: BoothTaskNote;
   catalogImages?: FieldDemandImage[];
@@ -28,6 +29,7 @@ export type TaskEntryBooth = {
   hasIndependentTasks?: boolean;
   joinedBooth?: TaskEntryJoinedBooth;
   boothName?: string | null;
+  boothInfoUrl?: string | null;
   boothURL?: string | null;
   note?: BoothTaskNote;
   catalogImages?: FieldDemandImage[];
@@ -56,6 +58,7 @@ export type TaskEntryDraft = {
   joinedBoothId?: string;
   boothName?: string;
   expectedBoothName?: string | null;
+  boothInfoUrl?: string | null;
   customerName: string;
   priority: DemandPriority;
   boothNote?: { text: string; version: string | null };
