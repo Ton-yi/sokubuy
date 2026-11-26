@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement, type PointerEvent as ReactPointerEvent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { useFieldGesture } from '../src/components/useFieldGesture.ts';
+import { triggerCameraInput } from '../src/lib/field-photos.ts';
 
 function surface(retainNativeClick = false) {
   const actions: string[] = [];
@@ -145,4 +146,84 @@ test('once horizontal swipe locks on touch, a cancelable touchmove receives prev
   });
   doc.dispatchEvent(touchMoveEvent);
   assert.equal(touchMoveEvent.defaultPrevented, true);
+});
+
+test('onSwipe passes pointerType metadata on touch and mouse swipes', () => {
+  const swipes: { direction: string; pointerType?: string }[] = [];
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
+  const target = { ownerDocument: doc, closest: () => null, isConnected: true };
+  let handlers: ReturnType<typeof useFieldGesture>;
+  function Button() {
+    handlers = useFieldGesture({
+      onSwipe: (direction, _target, meta) => swipes.push({ direction, pointerType: meta?.pointerType }),
+      onOffset: () => {},
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Button));
+  function point(type: 'pointerdown' | 'pointermove' | 'pointerup', id: number, x: number, pointerType: string) {
+    const nativeEvent = Object.assign(new Event(type), { pointerId: id, pointerType, isPrimary: true, button: 0 });
+    nativeEvent.composedPath = () => [target as unknown as HTMLElement, doc];
+    doc.dispatchEvent(nativeEvent);
+    const event = { ...nativeEvent, nativeEvent, currentTarget: target, target, stopPropagation() {},
+      timeStamp: Date.now(), clientX: x, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>;
+    const handler = { pointerdown: handlers.onPointerDown, pointermove: handlers.onPointerMove, pointerup: handlers.onPointerUp }[type];
+    handler?.(event);
+  }
+  point('pointerdown', 1, 0, 'touch');
+  point('pointermove', 1, -80, 'touch');
+  point('pointerup', 1, -80, 'touch');
+  point('pointerdown', 2, 0, 'mouse');
+  point('pointermove', 2, 80, 'mouse');
+  point('pointerup', 2, 80, 'mouse');
+  assert.deepEqual(swipes, [
+    { direction: 'left', pointerType: 'touch' },
+    { direction: 'right', pointerType: 'mouse' },
+  ]);
+});
+
+test('triggerCameraInput uses showPicker for directSwipe and reports blocked activation cleanly', () => {
+  assert.equal(triggerCameraInput(null, { directSwipe: true }), false);
+
+  let clicked = 0;
+  let shown = 0;
+  assert.equal(triggerCameraInput({
+    click() { clicked += 1; },
+    showPicker() { shown += 1; },
+  }), true);
+  assert.deepEqual({ clicked, shown }, { clicked: 1, shown: 0 });
+
+  clicked = 0;
+  shown = 0;
+  assert.equal(triggerCameraInput({
+    click() { clicked += 1; },
+    showPicker() { shown += 1; },
+  }, { directSwipe: true }), true);
+  assert.deepEqual({ clicked, shown }, { clicked: 0, shown: 1 });
+
+  clicked = 0;
+  assert.equal(triggerCameraInput({
+    click() { clicked += 1; },
+    showPicker() { throw Object.assign(new Error('blocked'), { name: 'NotAllowedError' }); },
+  }, { directSwipe: true }), false);
+  assert.equal(clicked, 0);
+
+  clicked = 0;
+  assert.equal(triggerCameraInput({
+    click() { clicked += 1; },
+    showPicker() { throw Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }); },
+  }, { directSwipe: true, userActivation: { isActive: true } }), true);
+  assert.equal(clicked, 1);
+
+  clicked = 0;
+  assert.equal(triggerCameraInput({
+    click() { clicked += 1; },
+  }, { directSwipe: true, userActivation: { isActive: false } }), false);
+  assert.equal(clicked, 0);
+
+  clicked = 0;
+  assert.equal(triggerCameraInput({
+    click() { clicked += 1; },
+  }, { directSwipe: true, userActivation: { isActive: true } }), true);
+  assert.equal(clicked, 1);
 });

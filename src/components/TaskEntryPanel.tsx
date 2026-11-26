@@ -362,8 +362,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           maxLength={200}
           disabled={circleDisabled}
           placeholder={booth && !boothLocationError
-            ? (supportsBoothInfoUrl ? '输入社团名，粘贴含链接文本可自动收纳' : '输入社团名')
-            : '请先选择摊位（也可在摊位输入「F-08 青空工房」）'}
+            ? (supportsBoothInfoUrl ? '输入社团名，可直接粘贴摊位链接' : '输入社团名（迁移后可直接粘贴链接）')
+            : '选摊位后填写，可直接粘贴摊位链接'}
           aria-invalid={boothNameError ? true : undefined}
           onChange={event => {
             boothField.setCircleName(event.currentTarget.value);

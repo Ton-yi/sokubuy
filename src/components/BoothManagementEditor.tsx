@@ -309,7 +309,11 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
           value={values.boothName}
           disabled={inputsDisabled}
           maxLength={400}
-          placeholder={urlEditable ? '输入社团名，粘贴含链接文本可自动收纳' : '输入社团名'}
+          placeholder={urlEditable
+            ? '输入社团名，可直接粘贴摊位链接'
+            : !inputsDisabled && !supportsBoothInfoUrl
+              ? '输入社团名（迁移后可直接粘贴链接）'
+              : '输入社团名'}
           onChange={event => update(previous => ({ ...previous, boothName: event.target.value }))}
           onPaste={event => {
             if (!urlEditable) return;
