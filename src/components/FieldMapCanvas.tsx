@@ -117,6 +117,9 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
     return shapes ? [{ index: segment.index, ...shapes }] : [];
   }), [routeGeometry, canvas, routeScale, arrowStyle, arrowMetrics.minArrowPixels]);
 
+  const startCapFill = arrowStyle.startCapColor ?? arrowStyle.color;
+  const arrowHeadFill = arrowStyle.arrowHeadColor ?? arrowStyle.color;
+
   return <>
     {imageUrl && failedUrl === imageUrl && <p className="field-background-note" role="status">底图暂时无法显示，仍可使用摊位编辑层。</p>}
     <svg ref={svgRef} className={`field-map${published ? ' field-map-published' : ''}${managed ? ' field-map-managed' : ''}`} viewBox={`0 0 ${width} ${height}`}
@@ -137,7 +140,10 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         data-field-route-layer=""
         data-field-route-color={arrowStyle.color}
         data-field-route-head={arrowStyle.arrowHead}
+        data-field-route-head-color={arrowHeadFill}
         data-field-route-start-cap={arrowStyle.startCap}
+        data-field-route-start-cap-size={arrowStyle.startCapSize}
+        data-field-route-start-cap-color={startCapFill}
         data-field-route-pattern={arrowStyle.pattern}>
         {routeLines.map(({ index, x1, y1, x2, y2, strokeWidth, arrowHeadPath, startCap }) => {
           const dash = arrowStyle.pattern === 'dashed' ? `${strokeWidth * 3} ${strokeWidth * 2.4}` : undefined;
@@ -145,11 +151,11 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
             <line x1={x1} y1={y1} x2={x2} y2={y2}
               stroke={arrowStyle.color} strokeWidth={strokeWidth} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
             {startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
-              cx={startCap.cx} cy={startCap.cy} r={startCap.r} fill={arrowStyle.color} />}
+              cx={startCap.cx} cy={startCap.cy} r={startCap.r} fill={startCapFill} />}
             {startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"
-              points={startCap.points} fill={arrowStyle.color} />}
+              points={startCap.points} fill={startCapFill} />}
             {arrowHeadPath && <path data-field-route-head-shape={arrowStyle.arrowHead}
-              d={arrowHeadPath} fill={arrowStyle.color} />}
+              d={arrowHeadPath} fill={arrowHeadFill} />}
           </g>;
         })}
       </g>}

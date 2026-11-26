@@ -12,7 +12,7 @@ import { operationId } from './id.ts';
 
 export type FieldRouteStylePatch = Partial<Record<
   keyof FieldRouteArrowStyle,
-  FieldRouteArrowStyle[keyof FieldRouteArrowStyle] | null
+  NonNullable<FieldRouteArrowStyleOverride[keyof FieldRouteArrowStyle]> | null
 >>;
 
 export type FieldSavedRoute = {
@@ -36,10 +36,10 @@ export function applyFieldRouteStylePatch(
   const start = reset ? undefined : parseFieldRouteArrowStyleOverride(baseOverride);
   if (!patch) return start;
   const next: FieldRouteArrowStyleOverride = { ...(start ?? {}) };
-  const rawValues: Partial<FieldRouteArrowStyle> = {};
-  for (const [key, value] of Object.entries(patch) as [keyof FieldRouteArrowStyle, FieldRouteArrowStyle[keyof FieldRouteArrowStyle] | null | undefined][]) {
+  const rawValues: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch) as [keyof FieldRouteArrowStyle, FieldRouteStylePatch[keyof FieldRouteArrowStyle]][]) {
     if (value === null) delete next[key];
-    else if (value !== undefined) (rawValues as Record<string, unknown>)[key] = value;
+    else if (value !== undefined) rawValues[key] = value;
   }
   const parsedValues = parseFieldRouteArrowStyleOverride(rawValues);
   if (parsedValues) Object.assign(next, parsedValues);
@@ -283,18 +283,20 @@ function applyAtomicStorageMutations(
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
   mutations: readonly StorageMutation[],
 ): boolean {
-  const backups: { key: string; previous: string | null }[] = [];
+  const completed: { key: string; previous: string | null; written: string | null }[] = [];
   try {
     for (const { key, value } of mutations) {
-      backups.push({ key, previous: storage.getItem(key) });
+      const previous = storage.getItem(key);
       if (value === null) storage.removeItem(key);
       else storage.setItem(key, value);
+      completed.push({ key, previous, written: value });
     }
     return true;
   } catch {
-    for (let i = backups.length - 1; i >= 0; i -= 1) {
-      const { key, previous } = backups[i];
+    for (let i = completed.length - 1; i >= 0; i -= 1) {
+      const { key, previous, written } = completed[i];
       try {
+        if (storage.getItem(key) !== written) continue;
         if (previous === null) storage.removeItem(key);
         else storage.setItem(key, previous);
       } catch { /* Best-effort rollback when storage is unavailable. */ }

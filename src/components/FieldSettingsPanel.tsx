@@ -277,7 +277,14 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         onClick={opener => onOpenSubpage('map-highlights', opener)} />
       <DrillRow id="route-style" title="默认路线样式" summary={routeStyleSummary}
         extra={<span className="field-settings-swatch-row" aria-hidden="true">
-          <i style={{ backgroundColor: routeArrowStyle.color }} title={fieldRouteArrowColorLabel(routeArrowStyle.color)} />
+          {routeArrowStyle.startCap !== 'none' && routeArrowStyle.startCapColor &&
+            <i style={{ backgroundColor: routeArrowStyle.startCapColor }}
+              title={`起点颜色：${fieldRouteArrowColorLabel(routeArrowStyle.startCapColor)}`} />}
+          <i style={{ backgroundColor: routeArrowStyle.color }}
+            title={`路线颜色：${fieldRouteArrowColorLabel(routeArrowStyle.color)}`} />
+          {routeArrowStyle.arrowHead !== 'none' && routeArrowStyle.arrowHeadColor &&
+            <i style={{ backgroundColor: routeArrowStyle.arrowHeadColor }}
+              title={`终点颜色：${fieldRouteArrowColorLabel(routeArrowStyle.arrowHeadColor)}`} />}
         </span>}
         onClick={opener => onOpenSubpage('route-style', opener)} />
       <DrillRow id="mark-commands" title="标记快捷指令" summary={markSummary} onClick={opener => onOpenSubpage('mark-commands', opener)} />
@@ -903,10 +910,12 @@ function HighlightEditor({ highlight, defaultHighlight, onChange }: {
 function RouteStyleSubpage({ routeArrowStyle, onRouteArrowStyleChange }: Props) {
   const isDefault = isFieldRouteArrowStyleEqual(routeArrowStyle, defaultFieldRouteArrowStyle);
 
-  return <div className="field-settings-subpage">
+  return <div className="field-settings-subpage field-settings-route-style-subpage">
+    <div className="field-route-style-preview-sticky">
+      <FieldRouteArrowPreview style={routeArrowStyle} />
+    </div>
     <SectionCard title="默认路线样式">
       <p className="field-settings-hint">跟随当前账号并应用于所有路线。在地图路线模式下点击顶部路线标题，可为当前路线单独微调。</p>
-      <FieldRouteArrowPreview style={routeArrowStyle} />
       <FieldRouteArrowStyleEditor
         value={routeArrowStyle}
         onChange={patch => onRouteArrowStyleChange({ ...routeArrowStyle, ...patch })}

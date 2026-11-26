@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -6,10 +7,12 @@ import { createServer } from 'vite';
 import { generateBoothUnits } from '../src/domain/booths.ts';
 import type { EventMapSnapshot } from '../src/domain/types.ts';
 import {
+  FIELD_ROUTE_FOLLOW_LINE_COLOR,
   defaultFieldRouteArrowStyle,
   fieldRouteArrowColorLabel,
   hasFieldRouteArrowStyleOverride,
   isFieldRouteArrowStyleEqual,
+  legacyStartCapSizeForWidth,
   normalizeFieldRouteArrowColor,
   parseFieldRouteArrowStyle,
   parseFieldRouteArrowStyleOverride,
@@ -17,7 +20,6 @@ import {
   updateFieldRouteArrowStyleOverride,
   type FieldRouteArrowStyle,
 } from '../src/lib/field-route-arrow-style.ts';
-import { readFileSync } from 'node:fs';
 import {
   commitSavedFieldRoute,
   fieldRouteLibraryKeys,
@@ -53,6 +55,15 @@ test('FieldRouteArrowStyle parsing preserves legacy stored objects and normalize
     endOffset: 12,
   });
 
+  // Legacy stored objects with an active startCap but no startCapSize derive size from legacy width/shape.
+  const legacyCircle = parseFieldRouteArrowStyle({ width: 6, startCap: 'circle' });
+  assert.equal(legacyCircle.startCapSize, legacyStartCapSizeForWidth(6, 'circle'));
+  assert.equal('startCapColor' in legacyCircle, false);
+  assert.equal('arrowHeadColor' in legacyCircle, false);
+
+  const legacySquare = parseFieldRouteArrowStyle({ width: 4, startCap: 'square' });
+  assert.equal(legacySquare.startCapSize, legacyStartCapSizeForWidth(4, 'square'));
+
   const normalized = parseFieldRouteArrowStyle({
     color: ' #AbC ',
     opacity: 140,
@@ -60,6 +71,9 @@ test('FieldRouteArrowStyle parsing preserves legacy stored objects and normalize
     pattern: 'invalid',
     arrowHead: 'wide',
     startCap: 'square',
+    startCapSize: 28,
+    startCapColor: ' #0f0 ',
+    arrowHeadColor: '#123456',
     startOffset: -5,
     endOffset: 15.6,
   });
@@ -70,9 +84,28 @@ test('FieldRouteArrowStyle parsing preserves legacy stored objects and normalize
     pattern: 'solid',
     arrowHead: 'wide',
     startCap: 'square',
+    startCapSize: 20,
+    startCapColor: '#00ff00',
+    arrowHeadColor: '#123456',
     startOffset: 0,
     endOffset: 16,
   });
+
+  const clampedLow = parseFieldRouteArrowStyle({
+    startCap: 'circle',
+    startCapSize: 1.2,
+    startCapColor: 'not-a-color',
+    arrowHeadColor: '#12345g',
+  });
+  assert.equal(clampedLow.startCapSize, 4);
+  assert.equal('startCapColor' in clampedLow, false);
+  assert.equal('arrowHeadColor' in clampedLow, false);
+
+  const roundedCap = parseFieldRouteArrowStyle({ startCap: 'circle', startCapSize: 10.6 });
+  assert.equal(roundedCap.startCapSize, 11);
+
+  const invalidCapSize = parseFieldRouteArrowStyle({ startCap: 'none', startCapSize: Number.NaN });
+  assert.equal(invalidCapSize.startCapSize, defaultFieldRouteArrowStyle.startCapSize);
 
   assert.equal(normalizeFieldRouteArrowColor('red'), undefined);
   assert.equal(normalizeFieldRouteArrowColor('#12345g'), undefined);
@@ -112,6 +145,59 @@ test('per-route styleOverride merges cleanly over account defaults and clears ba
   assert.equal(cleared, undefined);
   assert.equal(hasFieldRouteArrowStyleOverride(cleared), false);
   assert.equal(isFieldRouteArrowStyleEqual(resolveFieldRouteArrowStyle(accountBase, cleared), accountBase), true);
+
+  // Separated endpoint settings and explicit "follow line color" override over account endpoint colors.
+  const coloredAccountBase: FieldRouteArrowStyle = {
+    ...accountBase,
+    startCap: 'circle',
+    startCapSize: 10,
+    startCapColor: '#16a34a',
+    arrowHeadColor: '#7c3aed',
+  };
+  const endpointOverride = updateFieldRouteArrowStyleOverride(coloredAccountBase, undefined, {
+    startCapSize: 15,
+    startCapColor: undefined,
+    arrowHeadColor: '#ea580c',
+  });
+  assert.deepEqual(endpointOverride, {
+    startCapSize: 15,
+    startCapColor: FIELD_ROUTE_FOLLOW_LINE_COLOR,
+    arrowHeadColor: '#ea580c',
+  });
+  const resolvedEndpoint = resolveFieldRouteArrowStyle(coloredAccountBase, endpointOverride);
+  assert.equal(resolvedEndpoint.startCapSize, 15);
+  assert.equal('startCapColor' in resolvedEndpoint, false);
+  assert.equal(resolvedEndpoint.arrowHeadColor, '#ea580c');
+
+  // Restoring per-route endpoint color to match account default prunes it from the override.
+  const prunedStartColor = updateFieldRouteArrowStyleOverride(coloredAccountBase, endpointOverride, {
+    startCapColor: '#16a34a',
+  });
+  assert.deepEqual(prunedStartColor, { startCapSize: 15, arrowHeadColor: '#ea580c' });
+
+  // When account default already follows line color, setting undefined prunes without storing 'inherit'.
+  const prunedWhenAccountFollows = updateFieldRouteArrowStyleOverride(accountBase, { startCapColor: '#16a34a' }, {
+    startCapColor: undefined,
+  });
+  assert.equal(prunedWhenAccountFollows, undefined);
+
+  // Toggling startCap/arrowHead to 'none' preserves stored startCapSize and endpoint colors.
+  const hiddenCaps = updateFieldRouteArrowStyleOverride(coloredAccountBase, endpointOverride, {
+    startCap: 'none',
+    arrowHead: 'none',
+  });
+  assert.deepEqual(hiddenCaps, {
+    startCap: 'none',
+    arrowHead: 'none',
+    startCapSize: 15,
+    startCapColor: FIELD_ROUTE_FOLLOW_LINE_COLOR,
+    arrowHeadColor: '#ea580c',
+  });
+  const restoredCaps = updateFieldRouteArrowStyleOverride(coloredAccountBase, hiddenCaps, {
+    startCap: 'circle',
+    arrowHead: 'standard',
+  });
+  assert.deepEqual(restoredCaps, endpointOverride);
 });
 
 test('saved routes persist per-route styleOverride independently and reset cleanly', () => {
@@ -127,19 +213,31 @@ test('saved routes persist per-route styleOverride independently and reset clean
     name: '东馆冲刺',
     mapId: 'east',
     stops,
-    styleOverride: { color: '#0d9488', arrowHead: 'wide', startCap: 'square' },
+    styleOverride: { color: '#0d9488', arrowHead: 'wide', startCap: 'square', startCapSize: 12, arrowHeadColor: '#7c3aed' },
   }, maps);
   assert.ok(base);
   const withSecond = saveFieldRoute(base, { id: 'r2', name: '补买路线', mapId: 'east', stops }, maps);
   assert.ok(withSecond);
 
   const reloaded = readFieldRouteLibrary({ getItem: key => key === keys.saved ? JSON.stringify(withSecond) : null }, keys, maps);
-  assert.deepEqual(reloaded.routes[0].styleOverride, { color: '#0d9488', arrowHead: 'wide', startCap: 'square' });
+  assert.deepEqual(reloaded.routes[0].styleOverride, {
+    color: '#0d9488',
+    arrowHead: 'wide',
+    startCap: 'square',
+    startCapSize: 12,
+    arrowHeadColor: '#7c3aed',
+  });
   assert.equal('styleOverride' in reloaded.routes[1], false);
 
   const updated = updateFieldRouteStyleOverride(reloaded, 'r2', { pattern: 'dashed', opacity: 85 });
   assert.ok(updated);
-  assert.deepEqual(updated.routes[0].styleOverride, { color: '#0d9488', arrowHead: 'wide', startCap: 'square' });
+  assert.deepEqual(updated.routes[0].styleOverride, {
+    color: '#0d9488',
+    arrowHead: 'wide',
+    startCap: 'square',
+    startCapSize: 12,
+    arrowHeadColor: '#7c3aed',
+  });
   assert.deepEqual(updated.routes[1].styleOverride, { pattern: 'dashed', opacity: 85 });
 
   const reset = updateFieldRouteStyleOverride(updated, 'r1', undefined);
@@ -207,6 +305,20 @@ test('saved routes persist per-route styleOverride independently and reset clean
   assert.equal(patchStoredFieldRouteStyleOverride(memStorage, keys, maps, 'r1', defaultFieldRouteArrowStyle, { width: 4.5 }), true);
   assert.ok(store.has(fieldRouteStyleFieldKey(keys, 'r1', 'color')));
   assert.ok(store.has(fieldRouteStyleFieldKey(keys, 'r1', 'width')));
+
+  // Persist new endpoint fields (including explicit 'inherit' over colored account default) via per-field keys.
+  const coloredAccount: FieldRouteArrowStyle = {
+    ...defaultFieldRouteArrowStyle,
+    startCap: 'circle',
+    startCapColor: '#16a34a',
+    arrowHeadColor: '#7c3aed',
+  };
+  assert.equal(patchStoredFieldRouteStyleOverride(memStorage, keys, maps, 'r1', coloredAccount, {
+    startCapSize: 16,
+    startCapColor: undefined,
+    arrowHeadColor: '#ea580c',
+  }), true);
+
   // Concurrent tab renames route content in keys.saved without touching per-field style keys.
   store.set(keys.saved, JSON.stringify({
     nextNumber: 2,
@@ -214,7 +326,28 @@ test('saved routes persist per-route styleOverride independently and reset clean
   }));
   const merged = readFieldRouteLibrary(memStorage, keys, maps);
   assert.equal(merged.routes[0].name, '并发改名后');
-  assert.deepEqual(merged.routes[0].styleOverride, { color: '#2563eb', width: 4.5 });
+  assert.deepEqual(merged.routes[0].styleOverride, {
+    color: '#2563eb',
+    width: 4.5,
+    startCapSize: 16,
+    startCapColor: FIELD_ROUTE_FOLLOW_LINE_COLOR,
+    arrowHeadColor: '#ea580c',
+  });
+
+  // Draft commit supports clearing an endpoint color override with null while updating startCapSize.
+  assert.equal(commitSavedFieldRoute(memStorage, keys, maps, {
+    id: 'r1',
+    name: '并发改名后',
+    mapId: 'east',
+    stops,
+    stylePatch: { startCapSize: 12, arrowHeadColor: null },
+  }), true);
+  assert.deepEqual(readFieldRouteLibrary(memStorage, keys, maps).routes[0].styleOverride, {
+    color: '#2563eb',
+    width: 4.5,
+    startCapSize: 12,
+    startCapColor: FIELD_ROUTE_FOLLOW_LINE_COLOR,
+  });
 
   // Atomic draft commit rolls back style mutations if writing keys.saved throws (e.g. quota exceeded).
   const snapshotBeforeQuota = new Map(store);
@@ -306,11 +439,13 @@ test('short segments scale arrowheads and start caps proportionally so tips land
     pattern: 'dashed',
     arrowHead: 'wide',
     startCap: 'square',
+    startCapSize: 12,
     startOffset: 30,
     endOffset: 30,
   };
   const metrics = fieldRouteArrowMetrics(boldStyle);
   assert.ok(metrics.arrowWidthPixels > metrics.baseArrowPixels);
+  assert.equal(metrics.capPixels, 12);
   assert.ok(metrics.capPixels > boldStyle.width);
 
   // Adjacent split halves stay oriented in the original direction.
@@ -323,12 +458,12 @@ test('short segments scale arrowheads and start caps proportionally so tips land
   const shaftDy = tightShaft.y2 - tightShaft.y1;
   assert.ok(shaftDx * originalDx + shaftDy * originalDy > 0, 'trimmed shaft must stay oriented along the segment');
 
-  // Extreme short 4px horizontal segment with width 6: arrowhead tip MUST land strictly at x = 104 (never overshoot)
-  // and every arrowhead / start-cap vertex MUST remain within [100, 104].
+  // Extreme short 4px horizontal segment with width 6 and large 20px startCap:
+  // arrowhead tip MUST land strictly at x = 104 and every vertex/cap MUST stay within [100, 104].
   const shortEndpoints = { from: { x: 0.1, y: 0.5 }, to: { x: 0.104, y: 0.5 } };
   for (const arrowHead of ['standard', 'wide'] as const) {
     for (const startCap of ['none', 'circle', 'square'] as const) {
-      const shapes = fieldRouteSegmentShapes(shortEndpoints, canvas, 1, { width: 6, arrowHead, startCap });
+      const shapes = fieldRouteSegmentShapes(shortEndpoints, canvas, 1, { width: 6, arrowHead, startCap, startCapSize: 20 });
       assert.ok(shapes);
       assert.ok(shapes.fit < 1, '4px segment must scale markers down');
       assert.ok(Math.abs(shapes.tip.x - 104) < 1e-6);
@@ -350,6 +485,51 @@ test('short segments scale arrowheads and start caps proportionally so tips land
       assert.ok(shapes.x1 >= 100 - 1e-3 && shapes.x2 <= 104 + 1e-3 && shapes.x1 <= shapes.x2 + 1e-3);
     }
   }
+
+  // Roomy horizontal segment renders exact circle diameter and square side matching startCapSize,
+  // with shaft starting outside the cap so dashed lines paint cleanly outside the marker.
+  const longEndpoints = { from: { x: 0.1, y: 0.5 }, to: { x: 0.3, y: 0.5 } };
+  for (const size of [4, 20] as const) {
+    const circleShapes = fieldRouteSegmentShapes(longEndpoints, canvas, 1, { width: 2, arrowHead: 'standard', startCap: 'circle', startCapSize: size });
+    assert.ok(circleShapes?.startCap?.kind === 'circle');
+    assert.equal(circleShapes.fit, 1);
+    assert.ok(Math.abs(circleShapes.startCap.r * 2 - size) < 1e-6);
+    assert.ok(Math.abs(circleShapes.startCap.cx - (100 + size / 2)) < 1e-6);
+    const expectedInset = size / 2 + Math.sqrt((size / 2) ** 2 - 1);
+    assert.ok(Math.abs(circleShapes.x1 - (100 + expectedInset)) < 1e-6);
+  }
+  const squareShapes = fieldRouteSegmentShapes(longEndpoints, canvas, 1, { width: 2, arrowHead: 'standard', startCap: 'square', startCapSize: 16 });
+  assert.ok(squareShapes?.startCap?.kind === 'square');
+  assert.equal(squareShapes.fit, 1);
+  const sqCoords = squareShapes.startCap.points.split(' ').map(pair => {
+    const [x, y] = pair.split(',').map(Number);
+    return { x, y };
+  });
+  assert.ok(Math.abs(Math.max(...sqCoords.map(p => p.x)) - Math.min(...sqCoords.map(p => p.x)) - 16) < 1e-3);
+  assert.ok(Math.abs(Math.max(...sqCoords.map(p => p.y)) - Math.min(...sqCoords.map(p => p.y)) - 16) < 1e-3);
+  assert.ok(Math.abs(squareShapes.x1 - 116) < 1e-6);
+
+  // Cap-only style (arrowHead: 'none') reserves enough room on a 24px gap for a 20px square plus a visible shaft without booth overlap.
+  const capOnlyBooths = generateBoothUnits([
+    { id: 'd1', prefix: 'D', number: 1, split: 'single', geometry: { x: 0.1, y: 0.2, width: 0.1, height: 0.2 } },
+    { id: 'd2', prefix: 'D', number: 2, split: 'single', geometry: { x: 0.224, y: 0.2, width: 0.1, height: 0.2 } },
+  ], { format: 'hyphenated', numberWidth: 2 });
+  const [capOnlySegment] = fieldRouteMapGeometry(capOnlyBooths, undefined, [{ boothCode: 'D-01' }, { boothCode: 'D-02' }]).segments;
+  const capOnlyStyle: FieldRouteArrowStyle = {
+    ...defaultFieldRouteArrowStyle,
+    width: 2,
+    arrowHead: 'none',
+    startCap: 'square',
+    startCapSize: 20,
+    startOffset: 6,
+    endOffset: 6,
+  };
+  const capOnlyEndpoints = fieldRouteArrowEndpoints(capOnlySegment, canvas, 1, capOnlyStyle, fieldRouteArrowMetrics(capOnlyStyle).minArrowPixels);
+  const capOnlyShapes = fieldRouteSegmentShapes(capOnlyEndpoints, canvas, 1, capOnlyStyle);
+  assert.ok(capOnlyShapes);
+  assert.equal(capOnlyShapes.fit, 1);
+  assert.ok(capOnlyEndpoints.from.x >= 0.2 - 1e-6 && capOnlyEndpoints.to.x <= 0.224 + 1e-6);
+  assert.ok(capOnlyShapes.x2 - capOnlyShapes.x1 >= 4 - 1e-3);
 
   // With no arrowhead and no start cap, shaft matches endpoints directly and honors tight booth gaps.
   const plainStyle: FieldRouteArrowStyle = { ...defaultFieldRouteArrowStyle, width: 6, arrowHead: 'none', startCap: 'none', startOffset: 2, endOffset: 2 };
@@ -382,6 +562,20 @@ test('route style settings subpage metadata and summary reflect all properties',
     arrowHead: 'wide',
     startCap: 'circle',
   }), '虚线 · 3.5 px · 80% · 宽大箭头 · 圆形起点');
+  assert.equal(summarizeRouteArrowStyle({
+    ...defaultFieldRouteArrowStyle,
+    pattern: 'dashed',
+    width: 3.5,
+    opacity: 80,
+    arrowHead: 'wide',
+    startCap: 'circle',
+    startCapSize: 14,
+  }), '虚线 · 3.5 px · 80% · 宽大箭头 · 圆形起点 14 px');
+  assert.equal(summarizeRouteArrowStyle({
+    ...defaultFieldRouteArrowStyle,
+    startCap: 'none',
+    startCapSize: 14,
+  }), '实线 · 2 px · 40% · 标准箭头');
 });
 
 test('FieldMapCanvas and FieldRouteArrowSettings render custom route styles and expandable title capsule', async () => {
@@ -409,7 +603,7 @@ test('FieldMapCanvas and FieldRouteArrowSettings render custom route styles and 
   });
   try {
     const { default: FieldMapCanvas } = await server.ssrLoadModule('/src/components/FieldMapCanvas.tsx') as typeof import('../src/components/FieldMapCanvas.tsx');
-    const { default: FieldRouteArrowSettings, FieldRouteArrowPreview } = await server.ssrLoadModule('/src/components/FieldRouteArrowSettings.tsx') as typeof import('../src/components/FieldRouteArrowSettings.tsx');
+    const { default: FieldRouteArrowSettings, FieldRouteArrowPreview, FieldRouteArrowStyleEditor } = await server.ssrLoadModule('/src/components/FieldRouteArrowSettings.tsx') as typeof import('../src/components/FieldRouteArrowSettings.tsx');
 
     const customStyle: FieldRouteArrowStyle = {
       color: '#2563eb',
@@ -418,6 +612,7 @@ test('FieldMapCanvas and FieldRouteArrowSettings render custom route styles and 
       pattern: 'dashed',
       arrowHead: 'wide',
       startCap: 'circle',
+      startCapSize: 7,
       startOffset: 6,
       endOffset: 10,
     };
@@ -438,11 +633,42 @@ test('FieldMapCanvas and FieldRouteArrowSettings render custom route styles and 
     }));
     assert.match(canvasMarkup, /data-field-route-color="#2563eb"/);
     assert.match(canvasMarkup, /data-field-route-head="wide"/);
+    assert.match(canvasMarkup, /data-field-route-head-color="#2563eb"/);
     assert.match(canvasMarkup, /data-field-route-start-cap="circle"/);
+    assert.match(canvasMarkup, /data-field-route-start-cap-size="7"/);
+    assert.match(canvasMarkup, /data-field-route-start-cap-color="#2563eb"/);
     assert.match(canvasMarkup, /stroke="#2563eb"/);
     assert.match(canvasMarkup, /stroke-dasharray="/);
     assert.match(canvasMarkup, /<circle data-field-route-start-cap="circle"[^>]*fill="#2563eb"/);
     assert.match(canvasMarkup, /<path data-field-route-head-shape="wide"[^>]*fill="#2563eb"/);
+
+    // Independent startCapSize, startCapColor, and arrowHeadColor render with separate fills and data attributes.
+    const splitColorStyle: FieldRouteArrowStyle = {
+      ...customStyle,
+      startCapSize: 14,
+      startCapColor: '#16a34a',
+      arrowHeadColor: '#7c3aed',
+    };
+    const splitCanvasMarkup = renderToStaticMarkup(createElement(FieldMapCanvas, {
+      map,
+      zoom: 1,
+      labelScale: 1,
+      published: true,
+      tone: () => 'empty',
+      requestCount: () => 0,
+      open() {},
+      route: {
+        stops: [{ boothCode: 'A-01' }, { boothCode: 'A-02' }],
+        arrowStyle: splitColorStyle,
+      },
+    }));
+    assert.match(splitCanvasMarkup, /data-field-route-color="#2563eb"/);
+    assert.match(splitCanvasMarkup, /data-field-route-head-color="#7c3aed"/);
+    assert.match(splitCanvasMarkup, /data-field-route-start-cap-size="14"/);
+    assert.match(splitCanvasMarkup, /data-field-route-start-cap-color="#16a34a"/);
+    assert.match(splitCanvasMarkup, /<line[^>]*stroke="#2563eb"/);
+    assert.match(splitCanvasMarkup, /<circle data-field-route-start-cap="circle"[^>]*fill="#16a34a"/);
+    assert.match(splitCanvasMarkup, /<path data-field-route-head-shape="wide"[^>]*fill="#7c3aed"/);
 
     const noHeadSquareMarkup = renderToStaticMarkup(createElement(FieldMapCanvas, {
       map,
@@ -499,10 +725,47 @@ test('FieldMapCanvas and FieldRouteArrowSettings render custom route styles and 
     assert.match(expandedCapsule, /此设备暂时无法保存路线样式，当前调整仅在本次查看生效。/);
     assert.doesNotMatch(expandedCapsule, /aria-label="恢复跟随个人默认"[^>]*disabled=""/);
 
-    const previewMarkup = renderToStaticMarkup(createElement(FieldRouteArrowPreview, { style: customStyle }));
+    // Conditional collapse hides endpoint controls with inert when arrowHead or startCap is 'none'.
+    const collapsedEditor = renderToStaticMarkup(createElement(FieldRouteArrowStyleEditor, {
+      value: { ...defaultFieldRouteArrowStyle, arrowHead: 'none', startCap: 'none' },
+      onChange() {},
+    }));
+    assert.match(collapsedEditor, /data-group="arrow-head"[\s\S]*?>关闭<[\s\S]*?class="field-route-style-conditional"[^>]*data-collapsed="true"[^>]*aria-hidden="true"[^>]*inert=""/);
+    assert.match(collapsedEditor, /data-group="start-cap"[\s\S]*?>关闭<[\s\S]*?class="field-route-style-conditional"[^>]*data-collapsed="true"[^>]*aria-hidden="true"[^>]*inert=""/);
+
+    // Active groups expose startCapSize slider, inline "跟随线色" only for independent colors,
+    // and "固定当前线色" when following a custom non-preset main color.
+    const activeEditor = renderToStaticMarkup(createElement(FieldRouteArrowStyleEditor, {
+      value: {
+        ...defaultFieldRouteArrowStyle,
+        color: '#12ab34',
+        arrowHead: 'wide',
+        startCap: 'circle',
+        startCapSize: 12,
+        startCapColor: '#16a34a',
+      },
+      onChange() {},
+    }));
+    assert.doesNotMatch(activeEditor, /data-collapsed="true"/);
+    const capSizeInput = activeEditor.match(/<input[^>]*aria-label="起点大小"[^>]*>/)?.[0] ?? '';
+    assert.match(capSizeInput, /type="range"/);
+    assert.match(capSizeInput, /min="4"/);
+    assert.match(capSizeInput, /max="20"/);
+    assert.match(capSizeInput, /step="1"/);
+    assert.match(capSizeInput, /aria-valuetext="12 px"/);
+    assert.match(capSizeInput, /value="12"/);
+    assert.match(activeEditor, /aria-label="起点颜色恢复跟随线色"/);
+    assert.doesNotMatch(activeEditor, /aria-label="终点颜色恢复跟随线色"/);
+    assert.match(activeEditor, /aria-label="终点颜色固定当前线色"/);
+
+    const previewMarkup = renderToStaticMarkup(createElement(FieldRouteArrowPreview, { style: splitColorStyle }));
     assert.match(previewMarkup, /data-field-route-preview-layer=""/);
     assert.match(previewMarkup, /data-field-route-color="#2563eb"/);
-    assert.match(previewMarkup, /<circle data-field-route-start-cap="circle"[^>]*fill="#2563eb"/);
+    assert.match(previewMarkup, /data-field-route-head-color="#7c3aed"/);
+    assert.match(previewMarkup, /data-field-route-start-cap-size="14"/);
+    assert.match(previewMarkup, /data-field-route-start-cap-color="#16a34a"/);
+    assert.match(previewMarkup, /<circle data-field-route-start-cap="circle"[^>]*fill="#16a34a"/);
+    assert.match(previewMarkup, /<path data-field-route-head-shape="wide"[^>]*fill="#7c3aed"/);
 
     // Ensure route title text truncation rules stay scoped to the text wrapper so the indicator dot stays visible.
     const liveCss = readFileSync(new URL('../src/components/live-field-page.css', import.meta.url), 'utf8');
