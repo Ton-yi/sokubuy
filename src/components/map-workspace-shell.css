@@ -123,6 +123,33 @@
 .map-ws-member-count { color: var(--ws-muted); font-size: 11px; }
 .map-ws-save-group { align-items: center; gap: 3px; padding: 4px; }
 .map-ws-saved-label { max-width: 110px; overflow: hidden; padding: 0 5px 0 8px; color: var(--ws-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.map-ws-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 230px;
+  min-height: 26px;
+  margin-left: 2px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--ws-line);
+  border-radius: 999px;
+  color: var(--ws-muted);
+  background-color: var(--ui-surface-low);
+  font-size: 11px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-ws-live-status > i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+.map-ws-live-status[data-tone="current"] { border-color: var(--ui-ok-border); color: var(--ui-ok-fg); background-color: var(--ui-ok-bg); }
+.map-ws-live-status[data-tone="stale"] { border-color: var(--ui-warn-border); color: var(--ui-warn-fg); background-color: var(--ui-warn-bg); }
 .map-ws-save, .map-ws-apply {
   display: inline-flex;
   align-items: center;
@@ -480,8 +507,14 @@
 .map-ws-overlays { position: absolute; z-index: 24; inset: 0; pointer-events: none; }
 .map-ws-overlays > * { pointer-events: auto; }
 
+@media (max-width: 1100px) {
+  .map-ws-live-status { max-width: 150px; }
+}
+
 @media (max-width: 860px) {
   .map-ws-saved-label { display: none; }
+  /* Keep the live-map tone visible as a dot; the full label stays in the title and in the apply dialog. */
+  .map-ws-live-status { gap: 0; max-width: 26px; padding: 0 9px; font-size: 0; }
 }
 
 @media (max-width: 700px) {

@@ -33,6 +33,8 @@ type Props = {
   onImport?: (withImage: boolean) => void;
   onExport?: (withImage: boolean) => void;
   applyAction?: { label: string; enabled: boolean; hint?: string; onClick: () => void };
+  /** Live event-day map status, kept visually separate from the team template revision in `subtitle`. */
+  liveStatus?: { label: string; tone: 'current' | 'stale' | 'none'; hint?: string };
   onDiscard?: () => void;
   onShowVersions?: () => void;
   onOpenPreferences?: () => void;
@@ -135,7 +137,7 @@ function ZoomRuleChoices({ value, onChange }: { value: MapEditorZoomRule; onChan
 
 export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
-  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, onDiscard, onShowVersions,
+  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, liveStatus, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
   hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
   membersScopeLabel = '此浏览器', zoom, onViewportResize, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
@@ -420,6 +422,8 @@ export default function MapWorkspaceShell({
           </div>}
         </div>
         <div className="map-ws-surface map-ws-save-group">
+          {liveStatus && <span className="map-ws-live-status" data-tone={liveStatus.tone} title={liveStatus.hint ?? liveStatus.label}>
+            <i aria-hidden="true" />{liveStatus.label}</span>}
           {savedLabel && <span className="map-ws-saved-label">{savedLabel}</span>}
           <button type="button" className="map-ws-save" disabled={!onToggleAutoSave && (busy || !canSave)} data-can-save={canSave && !busy}
             onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label="保存草稿" title={saveTitle}>
