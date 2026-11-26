@@ -35,6 +35,49 @@
   min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 20px; line-height: 1.45; font-weight: 700;
 }
+.field-sheet[data-booth-detail] .field-sheet-grip .field-booth-detail-header h2[data-has-link] {
+  display: flex;
+  align-items: center;
+  overflow-x: clip;
+  overflow-y: visible;
+}
+.field-detail-title-code {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+.field-detail-circle-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-accent);
+  text-decoration: none;
+  border-radius: var(--ui-r-xs);
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-detail-circle-link-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklch, var(--ui-accent) 45%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  transition: text-decoration-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-detail-circle-link svg {
+  flex: none;
+  opacity: 0.85;
+}
+.field-detail-circle-link:is(:hover, :focus-visible) .field-detail-circle-link-text {
+  text-decoration-color: var(--ui-accent);
+}
+.field-detail-circle-link:focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: 2px;
+}
 .field-detail-menu {
   position: relative;
   grid-area: 1 / 4 / 3 / 5;

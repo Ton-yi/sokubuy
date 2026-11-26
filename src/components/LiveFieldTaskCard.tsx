@@ -1,6 +1,6 @@
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, ExternalLink, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldBoothTodoSummary } from '../lib/field-booth-todos.ts';
 import { matchesBoothPurchaseFilter } from '../lib/field-task-search.ts';
@@ -50,6 +50,7 @@ const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
   'catalog-images': Images,
   'booth-photo': ImageIcon,
+  'open-booth-url': ExternalLink,
   camera: Camera,
   'mark-partial': CircleMinus,
   'mark-unavailable': X,
@@ -67,6 +68,7 @@ const compactActionLabels: Partial<Record<FieldAction, string>> = {
   'focus-note': '评论',
   'catalog-images': '品书图',
   'booth-photo': '摊位图',
+  'open-booth-url': '摊位链接',
   camera: '拍照',
   'edit-partial': '记录少货',
   'edit-unavailable': '记录无货',
@@ -140,7 +142,7 @@ export default function LiveFieldTaskCard({
   const imagePath = image?.path;
   const imageUrl = imagePath ? (signedPreview?.path === imagePath ? signedPreview.url : undefined) : image?.url;
   const nextImage = imageKind === 'catalog' ? 'booth' : 'catalog';
-  const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection) ? swipeDirection : undefined;
+  const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection) && !isDirectSwipe(swipeDirection) ? swipeDirection : undefined;
   const menuVisible = menuOpen && showMore && !activeDirection;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
   const pendingAllocation = tasks.some(row => states?.get(row.taskId)?.boothPurchase?.pendingAllocation);
@@ -211,6 +213,10 @@ export default function LiveFieldTaskCard({
     return config.mode === 'icons' ? [...new Set(config.actions)].slice(0, 3) : [];
   }
 
+  function isDirectSwipe(direction: Direction) {
+    return preferences.swipe[direction].mode === 'icons' && railActionsFor(direction).length === 1;
+  }
+
   function actionRailWidth(actionCount: number) {
     return actionCount * 62 + 8;
   }
@@ -248,9 +254,18 @@ export default function LiveFieldTaskCard({
     onSwipeDirectionChange(direction);
   }
 
-  function swipe(direction: Direction) {
+  function swipe(direction: Direction, target: HTMLElement) {
     if (activeDirection) {
       if (direction !== activeDirection) collapse();
+    } else if (isDirectSwipe(direction)) {
+      const action = railActionsFor(direction)[0];
+      armedRef.current = false;
+      swipeFrame.current?.removeAttribute('data-swipe-armed');
+      setMenuOpen(false);
+      setLastRailDirection(direction);
+      onSwipeStart();
+      onSwipeDirectionChange(null);
+      if (action) perform(action, target);
     } else if (canOpen(direction)) {
       reveal(direction);
     }
@@ -328,7 +343,8 @@ export default function LiveFieldTaskCard({
   function handleSwipeRelease({ x, velocityX }: { x: number; velocityX: number }) {
     if (!swipeFrame.current) return;
     const closing = Boolean(activeDirection && ((activeDirection === 'left' && x > 0) || (activeDirection === 'right' && x < 0)));
-    const remaining = closing
+    const direct = !activeDirection && isDirectSwipe(x < 0 ? 'left' : 'right');
+    const remaining = closing || direct
       ? Math.abs(lastPosRef.current)
       : Math.max(0, currentWidthRef.current - Math.abs(lastPosRef.current));
     swipeFrame.current.style.setProperty('--task-swipe-settle-ms', `${taskCardSwipeSettleMs(remaining, velocityX)}ms`);
@@ -431,6 +447,7 @@ export default function LiveFieldTaskCard({
       </button>}
       <div ref={swipeFrame} className="live-field-task__slide" data-swipe-direction={railDirection} data-swipe-open={Boolean(activeDirection)}
         data-swiping={Boolean(dragDirection)}
+        data-swipe-direct={railDirection && !activeDirection && isDirectSwipe(railDirection) ? 'true' : undefined}
         style={{ '--task-rail-width': railWidth, '--task-face-peek': `${facePeekWidth}px` } as CSSProperties}
         onPointerDownCapture={event => {
           if (!activeDirection || !canDragRail(event.target)) return;
@@ -485,9 +502,22 @@ export default function LiveFieldTaskCard({
       </div>
       {menuVisible && <div id={panelId} className="live-field-task__panel" role="group" aria-label="任务动作">
         {(['left', 'right'] as const).filter(canOpen).map(direction => {
-          const Icon = direction === 'left' ? ChevronLeft : ChevronRight;
-          return <button key={direction} type="button" className="live-field-task__action" onClick={() => reveal(direction, true)}>
-            <Icon size={17} aria-hidden="true" /><span>{directionLabels[direction]}</span>
+          const directAction = isDirectSwipe(direction) ? railActionsFor(direction)[0] : undefined;
+          const Icon = directAction ? (actionIcons[directAction] ?? Pencil) : (direction === 'left' ? ChevronLeft : ChevronRight);
+          const label = directAction
+            ? `${direction === 'left' ? '左滑' : '右滑'} · ${directAction !== 'complete-full' ? compactActionLabels[directAction] ?? actionLabel(directAction) : actionLabel(directAction)}`
+            : directionLabels[direction];
+          return <button key={direction} type="button" className="live-field-task__action"
+            disabled={Boolean(directAction && busy && writeActions.has(directAction))}
+            onClick={event => {
+              if (directAction) {
+                perform(directAction, event.currentTarget);
+                setMenuOpen(false);
+              } else {
+                reveal(direction, true);
+              }
+            }}>
+            <Icon size={17} aria-hidden="true" /><span>{label}</span>
           </button>;
         })}
         {actionButton('select')}

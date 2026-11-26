@@ -2,7 +2,8 @@ import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
+import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
+import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -2163,6 +2164,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (action === 'share') { share(group.task, 'booth'); return; }
     if (action === 'camera') { beginPhoto(group.task.taskId); return; }
     if (action === 'catalog-images' || action === 'booth-photo') { openBoothImage(group, action === 'catalog-images' ? 'catalog' : 'booth', target); return; }
+    if (action === 'open-booth-url') {
+      const url = group.rows.map(row => resolveBoothInfoUrl(row)).find(Boolean) ?? null;
+      if (!url || !openBoothInfoUrl(url)) setNotice({ body: '此摊位暂无资讯链接' });
+      return;
+    }
     if (action === 'mark-partial' || action === 'mark-unavailable') {
       void groupAction(group, { type: 'mark', mark: action === 'mark-partial' ? 'partial' : 'unavailable' }); return;
     }
@@ -2450,9 +2456,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (detailSheet && detailGroup) {
       const { task: anchor, rows: members } = detailGroup;
       const canEdit = canWrite && !previewDetail;
+      const boothCircleName = members.find(row => row.boothName?.trim())?.boothName?.trim();
+      const boothInfoUrl = members.map(row => resolveBoothInfoUrl(row)).find(Boolean) ?? null;
       const actions: FieldDetailHeaderOptions['actions'][number][] = [
         { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
       ];
+      if (boothInfoUrl) {
+        actions.push({ label: '打开摊位链接', icon: ExternalLink, onSelect: () => {
+          if (!openBoothInfoUrl(boothInfoUrl)) setNotice({ body: '此摊位暂无资讯链接' });
+        } });
+      }
       if (compactMapDetail) {
         const reveal = (section: MapDetailSection) => expandMapSheet(() => {
           if (visibleSheet.current !== detailSheet) return;
@@ -2496,7 +2509,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       }
       header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
-        status: <span ref={setStatusTarget} />, actions };
+        status: <span ref={setStatusTarget} />,
+        titleCode: anchor.boothCode,
+        titleCircleName: boothCircleName,
+        titleHref: boothInfoUrl,
+        onOpenTitleLink: url => {
+          if (!openBoothInfoUrl(url)) setNotice({ body: '此摊位暂无资讯链接' });
+        },
+        actions };
     }
 
     return <FieldSheet stacked={index > 0}
