@@ -21,6 +21,9 @@ export const FIELD_ROUTE_ARROW_COLOR_PRESETS = [
   { hex: '#1f2937', label: '墨黑' },
 ] as const;
 
+export const FIELD_ROUTE_FOLLOW_LINE_COLOR = 'inherit' as const;
+export type FieldRouteOptionalColorOverride = string | typeof FIELD_ROUTE_FOLLOW_LINE_COLOR;
+
 export type FieldRouteArrowStyle = {
   color: string;
   opacity: number;
@@ -28,19 +31,28 @@ export type FieldRouteArrowStyle = {
   pattern: FieldRouteArrowPattern;
   arrowHead: FieldRouteArrowHead;
   startCap: FieldRouteStartCap;
+  startCapSize: number;
+  startCapColor?: string;
+  arrowHeadColor?: string;
   startOffset: number;
   endOffset: number;
 };
 
-export type FieldRouteArrowStyleOverride = Partial<FieldRouteArrowStyle>;
+export type FieldRouteArrowStyleOverride = Omit<Partial<FieldRouteArrowStyle>, 'startCapColor' | 'arrowHeadColor'> & {
+  startCapColor?: FieldRouteOptionalColorOverride;
+  arrowHeadColor?: FieldRouteOptionalColorOverride;
+};
 
 export const FIELD_ROUTE_ARROW_STYLE_KEYS = [
-  'color', 'opacity', 'width', 'pattern', 'arrowHead', 'startCap', 'startOffset', 'endOffset',
+  'color', 'opacity', 'width', 'pattern', 'arrowHead', 'startCap',
+  'startCapSize', 'startCapColor', 'arrowHeadColor',
+  'startOffset', 'endOffset',
 ] as const satisfies readonly (keyof FieldRouteArrowStyle)[];
 
 export const fieldRouteArrowBounds = {
   opacity: { min: 0, max: 100, step: 1 },
   width: { min: 1, max: 6, step: .5 },
+  startCapSize: { min: 4, max: 20, step: 1 },
   startOffset: { min: 0, max: 30, step: 1 },
   endOffset: { min: 0, max: 30, step: 1 },
 } as const;
@@ -52,6 +64,7 @@ export const defaultFieldRouteArrowStyle: Readonly<FieldRouteArrowStyle> = {
   pattern: 'solid',
   arrowHead: 'standard',
   startCap: 'none',
+  startCapSize: 7,
   startOffset: 4,
   endOffset: 9,
 };
@@ -86,15 +99,38 @@ function readChoice<T extends string>(value: unknown, allowed: readonly T[]): T 
   return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? value as T : undefined;
 }
 
+export function legacyStartCapSizeForWidth(
+  width: number,
+  startCap: Exclude<FieldRouteStartCap, 'none'> = 'circle',
+): number {
+  const { min, max } = fieldRouteArrowBounds.startCapSize;
+  const shapeFactor = startCap === 'square' ? 0.84 : 0.9;
+  return Math.min(max, Math.max(min, Math.round((3 + width * 1.8) * shapeFactor)));
+}
+
+function normalizeOptionalColorOverride(value: unknown): FieldRouteOptionalColorOverride | undefined {
+  if (value === FIELD_ROUTE_FOLLOW_LINE_COLOR) return FIELD_ROUTE_FOLLOW_LINE_COLOR;
+  return normalizeFieldRouteArrowColor(value);
+}
+
 export function parseFieldRouteArrowStyle(source: unknown): FieldRouteArrowStyle {
   if (!isObject(source)) return { ...defaultFieldRouteArrowStyle };
+  const width = readBoundedNumber(source.width, 'width') ?? defaultFieldRouteArrowStyle.width;
+  const startCap = readChoice(source.startCap, FIELD_ROUTE_START_CAPS) ?? defaultFieldRouteArrowStyle.startCap;
+  const startCapSize = readBoundedNumber(source.startCapSize, 'startCapSize')
+    ?? (startCap !== 'none' ? legacyStartCapSizeForWidth(width, startCap) : defaultFieldRouteArrowStyle.startCapSize);
+  const startCapColor = normalizeFieldRouteArrowColor(source.startCapColor);
+  const arrowHeadColor = normalizeFieldRouteArrowColor(source.arrowHeadColor);
   return {
     color: normalizeFieldRouteArrowColor(source.color) ?? defaultFieldRouteArrowStyle.color,
     opacity: readBoundedNumber(source.opacity, 'opacity') ?? defaultFieldRouteArrowStyle.opacity,
-    width: readBoundedNumber(source.width, 'width') ?? defaultFieldRouteArrowStyle.width,
+    width,
     pattern: readChoice(source.pattern, FIELD_ROUTE_ARROW_PATTERNS) ?? defaultFieldRouteArrowStyle.pattern,
     arrowHead: readChoice(source.arrowHead, FIELD_ROUTE_ARROW_HEADS) ?? defaultFieldRouteArrowStyle.arrowHead,
-    startCap: readChoice(source.startCap, FIELD_ROUTE_START_CAPS) ?? defaultFieldRouteArrowStyle.startCap,
+    startCap,
+    startCapSize,
+    ...(startCapColor !== undefined ? { startCapColor } : {}),
+    ...(arrowHeadColor !== undefined ? { arrowHeadColor } : {}),
     startOffset: readBoundedNumber(source.startOffset, 'startOffset') ?? defaultFieldRouteArrowStyle.startOffset,
     endOffset: readBoundedNumber(source.endOffset, 'endOffset') ?? defaultFieldRouteArrowStyle.endOffset,
   };
@@ -115,6 +151,12 @@ export function parseFieldRouteArrowStyleOverride(source: unknown): FieldRouteAr
   if (arrowHead !== undefined) result.arrowHead = arrowHead;
   const startCap = readChoice(source.startCap, FIELD_ROUTE_START_CAPS);
   if (startCap !== undefined) result.startCap = startCap;
+  const startCapSize = readBoundedNumber(source.startCapSize, 'startCapSize');
+  if (startCapSize !== undefined) result.startCapSize = startCapSize;
+  const startCapColor = normalizeOptionalColorOverride(source.startCapColor);
+  if (startCapColor !== undefined) result.startCapColor = startCapColor;
+  const arrowHeadColor = normalizeOptionalColorOverride(source.arrowHeadColor);
+  if (arrowHeadColor !== undefined) result.arrowHeadColor = arrowHeadColor;
   const startOffset = readBoundedNumber(source.startOffset, 'startOffset');
   if (startOffset !== undefined) result.startOffset = startOffset;
   const endOffset = readBoundedNumber(source.endOffset, 'endOffset');
@@ -127,7 +169,22 @@ export function resolveFieldRouteArrowStyle(
   override?: FieldRouteArrowStyleOverride,
 ): FieldRouteArrowStyle {
   const parsed = parseFieldRouteArrowStyleOverride(override);
-  return parsed ? { ...base, ...parsed } : base;
+  if (!parsed) return base;
+  const resolved: FieldRouteArrowStyle = { ...base };
+  if (parsed.color !== undefined) resolved.color = parsed.color;
+  if (parsed.opacity !== undefined) resolved.opacity = parsed.opacity;
+  if (parsed.width !== undefined) resolved.width = parsed.width;
+  if (parsed.pattern !== undefined) resolved.pattern = parsed.pattern;
+  if (parsed.arrowHead !== undefined) resolved.arrowHead = parsed.arrowHead;
+  if (parsed.startCap !== undefined) resolved.startCap = parsed.startCap;
+  if (parsed.startCapSize !== undefined) resolved.startCapSize = parsed.startCapSize;
+  if (parsed.startCapColor === FIELD_ROUTE_FOLLOW_LINE_COLOR) delete resolved.startCapColor;
+  else if (parsed.startCapColor !== undefined) resolved.startCapColor = parsed.startCapColor;
+  if (parsed.arrowHeadColor === FIELD_ROUTE_FOLLOW_LINE_COLOR) delete resolved.arrowHeadColor;
+  else if (parsed.arrowHeadColor !== undefined) resolved.arrowHeadColor = parsed.arrowHeadColor;
+  if (parsed.startOffset !== undefined) resolved.startOffset = parsed.startOffset;
+  if (parsed.endOffset !== undefined) resolved.endOffset = parsed.endOffset;
+  return resolved;
 }
 
 export function hasFieldRouteArrowStyleOverride(override?: FieldRouteArrowStyleOverride): boolean {
@@ -147,6 +204,26 @@ export function updateFieldRouteArrowStyleOverride(
   const parsedPatch = parseFieldRouteArrowStyleOverride(patch);
   for (const key of FIELD_ROUTE_ARROW_STYLE_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+    if (key === 'startCapColor' || key === 'arrowHeadColor') {
+      const raw = patch[key];
+      if (raw === undefined) {
+        if (base[key] === undefined) delete next[key];
+        else next[key] = FIELD_ROUTE_FOLLOW_LINE_COLOR;
+      } else {
+        const value = parsedPatch?.[key];
+        if (value === undefined) {
+          delete next[key];
+        } else if (value === FIELD_ROUTE_FOLLOW_LINE_COLOR) {
+          if (base[key] === undefined) delete next[key];
+          else next[key] = FIELD_ROUTE_FOLLOW_LINE_COLOR;
+        } else if (value === base[key]) {
+          delete next[key];
+        } else {
+          next[key] = value;
+        }
+      }
+      continue;
+    }
     const value = parsedPatch?.[key];
     if (value === undefined || value === base[key]) {
       delete next[key];

@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
-import { ChevronDown, Pipette, RotateCcw, Route } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Link2, Pipette, RotateCcw, Route } from 'lucide-react';
 import {
   FIELD_ROUTE_ARROW_COLOR_PRESETS,
   FIELD_ROUTE_ARROW_HEADS,
@@ -60,6 +60,8 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
     return fieldRouteSegmentShapes(endpoints, previewCanvas, 1, style);
   }, [style, metrics.minArrowPixels]);
   const dash = shapes && style.pattern === 'dashed' ? `${shapes.strokeWidth * 3} ${shapes.strokeWidth * 2.4}` : undefined;
+  const startCapFill = style.startCapColor ?? style.color;
+  const arrowHeadFill = style.arrowHeadColor ?? style.color;
 
   return <div className="field-route-style-preview" aria-hidden="true">
     <svg viewBox={`0 0 ${previewCanvas.width} ${previewCanvas.height}`} width={previewCanvas.width} height={previewCanvas.height}>
@@ -68,16 +70,21 @@ export function FieldRouteArrowPreview({ style }: { style: FieldRouteArrowStyle 
       <rect x="188" y="14" width="56" height="44" rx="4" fill="#d66b4152" stroke="#c8cfc6" strokeWidth="1.2" />
       <text x="216" y="40" textAnchor="middle" className="field-route-style-preview__label">A-02a</text>
       {shapes && <g opacity={style.opacity / 100} data-field-route-preview-layer=""
-        data-field-route-color={style.color} data-field-route-head={style.arrowHead}
-        data-field-route-start-cap={style.startCap} data-field-route-pattern={style.pattern}>
+        data-field-route-color={style.color}
+        data-field-route-head={style.arrowHead}
+        data-field-route-head-color={arrowHeadFill}
+        data-field-route-start-cap={style.startCap}
+        data-field-route-start-cap-size={style.startCapSize}
+        data-field-route-start-cap-color={startCapFill}
+        data-field-route-pattern={style.pattern}>
         <line x1={shapes.x1} y1={shapes.y1} x2={shapes.x2} y2={shapes.y2}
           stroke={style.color} strokeWidth={shapes.strokeWidth} strokeDasharray={dash} />
         {shapes.startCap?.kind === 'circle' && <circle data-field-route-start-cap="circle"
-          cx={shapes.startCap.cx} cy={shapes.startCap.cy} r={shapes.startCap.r} fill={style.color} />}
+          cx={shapes.startCap.cx} cy={shapes.startCap.cy} r={shapes.startCap.r} fill={startCapFill} />}
         {shapes.startCap?.kind === 'square' && <polygon data-field-route-start-cap="square"
-          points={shapes.startCap.points} fill={style.color} />}
+          points={shapes.startCap.points} fill={startCapFill} />}
         {shapes.arrowHeadPath && <path data-field-route-head-shape={style.arrowHead}
-          d={shapes.arrowHeadPath} fill={style.color} />}
+          d={shapes.arrowHeadPath} fill={arrowHeadFill} />}
       </g>}
     </svg>
   </div>;
@@ -92,15 +99,104 @@ function isLightHexColor(hex: string): boolean {
   return (r * 299 + g * 587 + b * 114) / 1000 >= 170;
 }
 
-export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact = false }: {
+function EndpointColorRow({
+  label,
+  value,
+  mainColor,
+  collapsed,
+  panelOpen = true,
+  onChange,
+  onCommit,
+}: {
+  label: string;
+  value?: string;
+  mainColor: string;
+  collapsed: boolean;
+  panelOpen?: boolean;
+  onChange: (color: string | undefined, continuous?: boolean) => void;
+  onCommit?: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const groupName = useId();
+  const stripId = useId();
+  const isCustom = value !== undefined && !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === value);
+  const isMainColorCustom = !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === mainColor);
+  const customInk = isCustom && value ? (isLightHexColor(value) ? '#1a2421' : '#ffffff') : undefined;
+
+  useEffect(() => {
+    if (collapsed || !panelOpen) setExpanded(false);
+  }, [collapsed, panelOpen]);
+
+  return <div className="field-route-style-color-row" data-expanded={expanded || undefined} data-independent={value !== undefined || undefined}>
+    <div className="field-route-style-color-row__bar">
+      <button type="button" className="field-route-style-color-row__chip"
+        aria-expanded={expanded} aria-controls={stripId}
+        onClick={() => setExpanded(open => !open)}>
+        <i className="field-route-style-color-row__dot"
+          data-mirror={value === undefined || undefined}
+          style={{ backgroundColor: value ?? mainColor }} aria-hidden="true" />
+        <span className="field-route-style-color-row__text">
+          {label}：{value ? fieldRouteArrowColorLabel(value) : '跟随线色'}
+        </span>
+        <ChevronDown size={13} className="field-route-style-color-row__chevron" aria-hidden="true" />
+      </button>
+      {value !== undefined && <button type="button" className="text-button field-route-style-color-row__inherit"
+        aria-label={`${label}恢复跟随线色`}
+        onClick={() => onChange(undefined, false)}>跟随线色</button>}
+    </div>
+    <div id={stripId} className="field-route-style-color-row__strip"
+      data-expanded={expanded || undefined}
+      aria-hidden={!expanded || undefined}
+      inert={!expanded}>
+      <div className="field-route-style-color-row__strip-inner">
+        <div className="field-route-style-color-row__swatches" role="radiogroup" aria-label={label}>
+          <label className="field-route-style-swatch field-route-style-swatch--inherit"
+            title="跟随线色" data-active={value === undefined || undefined}>
+            <input type="radio" name={groupName} aria-label={`${label}：跟随线色`}
+              checked={value === undefined}
+              onChange={() => onChange(undefined, false)} />
+            <i aria-hidden="true"><Link2 size={11} /></i>
+          </label>
+          {FIELD_ROUTE_ARROW_COLOR_PRESETS.map(preset => <label key={preset.hex} title={preset.label} className="field-route-style-swatch">
+            <input type="radio" name={groupName} aria-label={`${label}：${preset.label}`}
+              checked={value === preset.hex}
+              onChange={() => onChange(preset.hex, false)} />
+            <i style={{ backgroundColor: preset.hex }} aria-hidden="true" />
+          </label>)}
+          <label className="field-route-style-swatch field-route-style-custom-color" title="自定义颜色" data-active={isCustom || undefined}>
+            <input type="color" aria-label={`自定义${label}`} value={value ?? mainColor}
+              onChange={event => onChange(event.currentTarget.value.toLowerCase(), true)}
+              onBlur={onCommit} />
+            <span style={{ backgroundColor: isCustom ? value : undefined, color: customInk }} aria-hidden="true">
+              <Pipette size={12} />
+            </span>
+          </label>
+        </div>
+        {value === undefined && isMainColorCustom && <button type="button" className="text-button field-route-style-color-row__pin"
+          aria-label={`${label}固定当前线色`}
+          onClick={() => onChange(mainColor, false)}>
+          <i className="field-route-style-color-row__pin-dot" style={{ backgroundColor: mainColor }} aria-hidden="true" />
+          固定当前线色（{fieldRouteArrowColorLabel(mainColor)}）
+        </button>}
+      </div>
+    </div>
+  </div>;
+}
+
+export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact = false, panelOpen = true }: {
   value: FieldRouteArrowStyle;
   onChange: (patch: Partial<FieldRouteArrowStyle>, continuous?: boolean) => void;
   onCommit?: () => void;
   compact?: boolean;
+  panelOpen?: boolean;
 }) {
   const colorGroup = useId();
+  const arrowHeadTitleId = useId();
+  const startCapTitleId = useId();
   const isCustomColor = !FIELD_ROUTE_ARROW_COLOR_PRESETS.some(preset => preset.hex === value.color);
   const customInk = isCustomColor ? (isLightHexColor(value.color) ? '#1a2421' : '#ffffff') : undefined;
+  const arrowHeadCollapsed = value.arrowHead === 'none';
+  const startCapCollapsed = value.startCap === 'none';
 
   return <div className={`field-route-style-editor${compact ? ' is-compact' : ''}`}>
     <fieldset className="field-route-style-colors">
@@ -133,22 +229,84 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
         </SegmentedControl>
       </div>
 
-      <div className="field-route-style-segment">
-        <span className="field-route-style-label">箭头顶点</span>
-        <SegmentedControl<FieldRouteArrowHead> aria-label="箭头顶点" value={value.arrowHead}
-          onValueChange={arrowHead => onChange({ arrowHead }, false)} fullWidth size="sm" scene="expressive">
-          {FIELD_ROUTE_ARROW_HEADS.map(option =>
-            <SegmentedControlItem key={option} value={option}>{arrowHeadLabels[option]}</SegmentedControlItem>)}
-        </SegmentedControl>
+      <div className="field-route-style-group" data-group="arrow-head" role="group" aria-labelledby={arrowHeadTitleId}>
+        <div className="field-route-style-group__head">
+          <span id={arrowHeadTitleId} className="field-route-style-label">箭头顶点</span>
+          <span className="field-route-style-group__status"
+            data-independent={(!arrowHeadCollapsed && Boolean(value.arrowHeadColor)) ? 'true' : undefined}>
+            {arrowHeadCollapsed ? '关闭'
+              : `${arrowHeadLabels[value.arrowHead]} · ${value.arrowHeadColor ? fieldRouteArrowColorLabel(value.arrowHeadColor) : '跟随线色'}`}
+          </span>
+        </div>
+        <div className="field-route-style-group__body">
+          <SegmentedControl<FieldRouteArrowHead> aria-label="箭头顶点" value={value.arrowHead}
+            onValueChange={arrowHead => onChange({ arrowHead }, false)} fullWidth size="sm" scene="expressive">
+            {FIELD_ROUTE_ARROW_HEADS.map(option =>
+              <SegmentedControlItem key={option} value={option}>{arrowHeadLabels[option]}</SegmentedControlItem>)}
+          </SegmentedControl>
+          <div className="field-route-style-conditional"
+            data-collapsed={arrowHeadCollapsed || undefined}
+            aria-hidden={arrowHeadCollapsed || undefined}
+            inert={arrowHeadCollapsed}>
+            <div className="field-route-style-conditional__inner">
+              <div className="field-route-style-conditional__body">
+                <EndpointColorRow
+                  label="终点颜色"
+                  value={value.arrowHeadColor}
+                  mainColor={value.color}
+                  collapsed={arrowHeadCollapsed}
+                  panelOpen={panelOpen}
+                  onChange={(arrowHeadColor, continuous) => onChange({ arrowHeadColor }, continuous)}
+                  onCommit={onCommit}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div className="field-route-style-segment">
-        <span className="field-route-style-label">起点样式</span>
-        <SegmentedControl<FieldRouteStartCap> aria-label="起点样式" value={value.startCap}
-          onValueChange={startCap => onChange({ startCap }, false)} fullWidth size="sm" scene="expressive">
-          {FIELD_ROUTE_START_CAPS.map(option =>
-            <SegmentedControlItem key={option} value={option}>{startCapLabels[option]}</SegmentedControlItem>)}
-        </SegmentedControl>
+      <div className="field-route-style-group" data-group="start-cap" role="group" aria-labelledby={startCapTitleId}>
+        <div className="field-route-style-group__head">
+          <span id={startCapTitleId} className="field-route-style-label">起点样式</span>
+          <span className="field-route-style-group__status"
+            data-independent={(!startCapCollapsed && Boolean(value.startCapColor)) ? 'true' : undefined}>
+            {startCapCollapsed ? '关闭'
+              : `${startCapLabels[value.startCap]} · ${value.startCapSize} px${value.startCapColor ? ` · ${fieldRouteArrowColorLabel(value.startCapColor)}` : ''}`}
+          </span>
+        </div>
+        <div className="field-route-style-group__body">
+          <SegmentedControl<FieldRouteStartCap> aria-label="起点样式" value={value.startCap}
+            onValueChange={startCap => onChange({ startCap }, false)} fullWidth size="sm" scene="expressive">
+            {FIELD_ROUTE_START_CAPS.map(option =>
+              <SegmentedControlItem key={option} value={option}>{startCapLabels[option]}</SegmentedControlItem>)}
+          </SegmentedControl>
+          <div className="field-route-style-conditional"
+            data-collapsed={startCapCollapsed || undefined}
+            aria-hidden={startCapCollapsed || undefined}
+            inert={startCapCollapsed}>
+            <div className="field-route-style-conditional__inner">
+              <div className="field-route-style-conditional__body">
+                <label className="field-route-style-slider-row">
+                  <span>起点大小</span>
+                  <output aria-hidden="true">{value.startCapSize} px</output>
+                  <input type="range" {...fieldRouteArrowBounds.startCapSize} value={value.startCapSize}
+                    aria-label="起点大小" aria-valuetext={`${value.startCapSize} px`}
+                    onChange={event => onChange({ startCapSize: event.currentTarget.valueAsNumber }, true)}
+                    onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+                </label>
+                <EndpointColorRow
+                  label="起点颜色"
+                  value={value.startCapColor}
+                  mainColor={value.color}
+                  collapsed={startCapCollapsed}
+                  panelOpen={panelOpen}
+                  onChange={(startCapColor, continuous) => onChange({ startCapColor }, continuous)}
+                  onCommit={onCommit}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -157,7 +315,7 @@ export function FieldRouteArrowStyleEditor({ value, onChange, onCommit, compact 
         <span>{label}</span><output aria-hidden="true">{value[key]}{unit}</output>
         <input type="range" {...fieldRouteArrowBounds[key]} value={value[key]} aria-label={label} aria-valuetext={`${value[key]}${unit}`}
           onChange={event => onChange({ [key]: event.currentTarget.valueAsNumber }, true)}
-          onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+          onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
       </label>)}
     </div>
   </div>;
@@ -262,7 +420,7 @@ export default function FieldRouteArrowSettings({
             </button>
           </div>
           {saveNotice && <p className="field-route-arrow-settings__notice" role="status">{saveNotice}</p>}
-          <FieldRouteArrowStyleEditor value={value} onChange={onPatch} onCommit={onCommit} compact />
+          <FieldRouteArrowStyleEditor value={value} onChange={onPatch} onCommit={onCommit} compact panelOpen={expanded} />
         </div>
       </div>
     </div>

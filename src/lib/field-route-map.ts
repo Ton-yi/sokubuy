@@ -2,7 +2,11 @@ import { boothHitPolygon, boothLabelPoint } from '../domain/booths.ts';
 import type { BoothHitArea, BoothUnit } from '../domain/types.ts';
 import type { FieldJoinedBooth } from './field-joined-booths.ts';
 import type { FieldMapPoint as Point } from './field-map-camera.ts';
-import type { FieldRouteArrowStyle } from './field-route-arrow-style.ts';
+import {
+  fieldRouteArrowBounds,
+  legacyStartCapSizeForWidth,
+  type FieldRouteArrowStyle,
+} from './field-route-arrow-style.ts';
 
 export type FieldMapRoute = {
   stops: readonly { boothCode: string }[];
@@ -58,7 +62,11 @@ export function fieldRouteMapGeometry(units: readonly BoothUnit[], joinedBooths:
   return { positions, codes, segments };
 }
 
-export function fieldRouteArrowMetrics(style: Pick<FieldRouteArrowStyle, 'width' | 'arrowHead' | 'startCap'>) {
+type RouteArrowMetricStyle = Pick<FieldRouteArrowStyle, 'width' | 'arrowHead' | 'startCap'> & {
+  startCapSize?: number;
+};
+
+export function fieldRouteArrowMetrics(style: RouteArrowMetricStyle) {
   const baseArrowPixels = 7 + style.width * 2;
   const arrowWidthPixels = style.arrowHead === 'none'
     ? 0
@@ -66,15 +74,25 @@ export function fieldRouteArrowMetrics(style: Pick<FieldRouteArrowStyle, 'width'
   const arrowHeightPixels = style.arrowHead === 'none'
     ? 0
     : style.arrowHead === 'wide' ? baseArrowPixels * 1.55 : baseArrowPixels;
-  const capPixels = style.startCap === 'none' ? 0 : 3 + style.width * 1.8;
-  // Base the minimum visible segment length only on the markers actually drawn so a plain
-  // line (no arrowhead, no start cap) honors start/end booth offsets whenever room exists.
+  const capSize = style.startCap === 'none'
+    ? 0
+    : typeof style.startCapSize === 'number' && Number.isFinite(style.startCapSize)
+      ? Math.min(fieldRouteArrowBounds.startCapSize.max, Math.max(fieldRouteArrowBounds.startCapSize.min, style.startCapSize))
+      : legacyStartCapSizeForWidth(style.width, style.startCap);
+  const capPixels = capSize;
+  // Reserve at least the full cap-plus-head span plus a visible connecting shaft before
+  // allocating space to booth offsets (fieldRouteArrowEndpoints multiplies minArrowPixels by 1.3),
+  // while plain lines honor booth offsets directly.
+  const minShaftPixels = capPixels > 0
+    ? (arrowWidthPixels > 0 ? Math.max(1, style.width) : Math.max(4, style.width * 2))
+    : 0;
+  const requiredSpanPixels = arrowWidthPixels + capPixels + minShaftPixels;
   const minArrowPixels = arrowWidthPixels > 0
-    ? Math.max(baseArrowPixels, arrowWidthPixels + capPixels * 0.45)
+    ? Math.max(baseArrowPixels, arrowWidthPixels, requiredSpanPixels / 1.3)
     : capPixels > 0
-      ? Math.max(capPixels, style.width * 2)
+      ? requiredSpanPixels / 1.3
       : Math.max(4, style.width);
-  return { baseArrowPixels, arrowWidthPixels, arrowHeightPixels, capPixels, minArrowPixels };
+  return { baseArrowPixels, arrowWidthPixels, arrowHeightPixels, capPixels, minShaftPixels, minArrowPixels };
 }
 
 export function fieldRouteArrowEndpoints(segment: RouteSegment, canvas: { width: number; height: number },
@@ -124,9 +142,9 @@ export function fieldRouteSegmentShapes(
   endpoints: { from: Point; to: Point },
   canvas: { width: number; height: number },
   scale: number,
-  style: Pick<FieldRouteArrowStyle, 'width' | 'arrowHead' | 'startCap'>,
+  style: RouteArrowMetricStyle,
 ): FieldRouteSegmentShapes | null {
-  const { arrowWidthPixels, arrowHeightPixels, capPixels } = fieldRouteArrowMetrics(style);
+  const { arrowWidthPixels, arrowHeightPixels, capPixels, minShaftPixels } = fieldRouteArrowMetrics(style);
   const startX = endpoints.from.x * canvas.width;
   const startY = endpoints.from.y * canvas.height;
   const endX = endpoints.to.x * canvas.width;
@@ -145,9 +163,11 @@ export function fieldRouteSegmentShapes(
   const rawArrowW = arrowWidthPixels / safeScale;
   const rawArrowH = arrowHeightPixels / safeScale;
   const rawCap = capPixels / safeScale;
-  // Scale markers proportionally whenever the available segment is shorter than the cap + head
-  // so the arrowhead tip stays pinned to `to` and the start cap never protrudes past `from`.
-  const requiredSpan = rawArrowW + rawCap * 0.9;
+  const rawMinShaft = minShaftPixels / safeScale;
+  // Scale markers proportionally whenever the available segment is shorter than the cap + shaft + head
+  // so the arrowhead tip stays pinned to `to`, the start cap never protrudes past `from`, and a
+  // connecting shaft remains visible.
+  const requiredSpan = rawArrowW + rawCap + rawMinShaft;
   const fit = requiredSpan > 0 ? Math.min(1, length / requiredSpan) : 1;
   const arrowW = rawArrowW * fit;
   const arrowH = rawArrowH * fit;
@@ -162,20 +182,26 @@ export function fieldRouteSegmentShapes(
   let startCap: FieldRouteStartCapShape | undefined;
   let startInset = 0;
   if (style.startCap === 'circle' && cap > 0) {
-    const r = cap * 0.45;
+    const r = cap * 0.5;
     const center = pointAt(r, 0);
     startCap = { kind: 'circle', cx: center.x, cy: center.y, r };
-    startInset = r;
+    // Start the shaft where the stroke edges meet the circle's outer boundary so dashed lines
+    // begin painting visibly outside the cap without leaving a corner gap on thick strokes.
+    const rPx = r * safeScale;
+    const halfStrokePx = strokeWidth * 0.5;
+    const chordDxPx = halfStrokePx < rPx ? Math.sqrt(rPx * rPx - halfStrokePx * halfStrokePx) : 0;
+    startInset = (rPx + chordDxPx) / safeScale;
   } else if (style.startCap === 'square' && cap > 0) {
-    const half = cap * 0.42;
+    const half = cap * 0.5;
     const corners = [
       pointAt(0, -half),
-      pointAt(half * 2, -half),
-      pointAt(half * 2, half),
+      pointAt(cap, -half),
+      pointAt(cap, half),
       pointAt(0, half),
     ];
     startCap = { kind: 'square', points: corners.map(c => `${fmt(c.x)},${fmt(c.y)}`).join(' ') };
-    startInset = half;
+    // Start the shaft flush at the square's outer edge so dashed lines start visibly outside it.
+    startInset = cap;
   }
 
   let arrowHeadPath: string | undefined;
@@ -214,7 +240,7 @@ export function fieldRouteSegmentShaft(
   endpoints: { from: Point; to: Point },
   canvas: { width: number; height: number },
   scale: number,
-  style: Pick<FieldRouteArrowStyle, 'width' | 'arrowHead' | 'startCap'>,
+  style: RouteArrowMetricStyle,
 ) {
   const shapes = fieldRouteSegmentShapes(endpoints, canvas, scale, style);
   if (shapes) return { x1: shapes.x1, y1: shapes.y1, x2: shapes.x2, y2: shapes.y2 };

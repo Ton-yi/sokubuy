@@ -14,7 +14,7 @@ import {
   FIELD_MAP_HIGHLIGHT_LABELS,
   type FieldMapPreferences,
 } from './field-map-preferences.ts';
-import type { FieldRouteArrowStyle } from './field-route-arrow-style.ts';
+import { defaultFieldRouteArrowStyle, type FieldRouteArrowStyle } from './field-route-arrow-style.ts';
 
 export const FIELD_SETTINGS_SUBPAGES = [
   'nav-device',
@@ -213,7 +213,11 @@ export function summarizeRouteArrowStyle(style: FieldRouteArrowStyle): string {
     routeArrowHeadSummaryLabels[style.arrowHead],
   ];
   const startCap = routeStartCapSummaryLabels[style.startCap];
-  if (startCap) parts.push(startCap);
+  if (startCap) {
+    parts.push(style.startCapSize !== defaultFieldRouteArrowStyle.startCapSize
+      ? `${startCap} ${style.startCapSize} px`
+      : startCap);
+  }
   return parts.join(' · ');
 }
 
