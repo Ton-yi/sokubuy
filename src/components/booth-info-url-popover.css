@@ -1,0 +1,251 @@
+/* ==========================================================================
+   BoothInfoUrlPopover — Style A (Crisp Glass) OKLCH Tokens
+   ========================================================================== */
+.booth-url-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.booth-url-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.booth-url-toast {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.booth-url-trigger {
+  --url-size: 24px;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: var(--url-size);
+  height: var(--url-size);
+  padding: 0;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-ink-muted);
+  background-color: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-url-trigger:hover:not(:disabled),
+.booth-url-trigger:focus-visible {
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-high);
+}
+
+.booth-url-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.booth-url-trigger[data-bound] {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.booth-url-trigger[data-bound]:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft-hover);
+  color: var(--ui-accent-soft-fg);
+}
+
+.booth-url-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.booth-url-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--ui-accent);
+  box-shadow: 0 0 0 1.5px var(--ui-card-bg);
+}
+
+@keyframes booth-url-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 var(--ui-accent-ring);
+  }
+  40% {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 6px color-mix(in oklch, var(--ui-accent) 0%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.booth-url-trigger[data-pulse] {
+  animation: booth-url-pulse 760ms var(--ui-ease-spring) 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .booth-url-trigger[data-pulse] {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--ui-accent-ring);
+  }
+}
+
+/* Popover Panel */
+.booth-url-popover {
+  min-width: 280px;
+  max-width: min(340px, calc(100vw - 24px));
+}
+
+.booth-url-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.booth-url-popover-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.booth-url-source-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  padding: 1px 7px;
+  border-radius: var(--ui-r-pill);
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-color: var(--ui-surface-base);
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
+}
+
+.booth-url-source-badge[data-source='x'] {
+  background-color: var(--ui-ink);
+  color: var(--ui-surface-lowest);
+  border-color: transparent;
+}
+
+.booth-url-close {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-ink-muted);
+  background-color: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-url-close:hover {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.booth-url-input {
+  display: block;
+}
+
+.booth-url-input input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-url-input input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.booth-url-input input[aria-invalid='true'] {
+  border-color: var(--ui-danger-border);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-danger-fg) 18%, transparent);
+}
+
+.booth-url-readonly-link {
+  display: block;
+  padding: 7px 9px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-accent);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.booth-url-readonly-link:hover {
+  background-color: var(--ui-accent-soft);
+}
+
+.booth-url-error {
+  margin: 6px 0 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--ui-danger-fg);
+}
+
+.booth-url-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-hairline);
+}

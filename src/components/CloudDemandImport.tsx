@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, Cloud, FileJson, FileUp, MapPin, RefreshCw, ScanLine } from 'lucide-react';
 import { normalizeBoothText } from '../domain/booths.ts';
+import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { loadBuiltInCloudDemandFile, readCloudDemandFile, type CloudDemandFile } from '../lib/cloud-demand-file.ts';
 import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type FieldDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandPreviewRow, type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
@@ -158,11 +159,11 @@ function SharedImageGroup({ images, label, scope }: { images: readonly FieldDema
 
 function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: FieldTaskLocationScope }) {
   const [open, setOpen] = useState(false);
-  const boothURL = httpsLink(row.boothURL);
+  const boothUrl = resolveBoothInfoUrl(row);
   const boothPhoto = taskBoothPhoto(row);
   const catalogImages = taskCatalogImages(row);
   const productImages = taskProductImages(row);
-  if (!(row.note || row.boothCustomerNote || row.importedOrderNote?.images.length || row.orderNoteImages?.length || catalogImages.length || productImages.length || boothPhoto || boothURL)) return null;
+  if (!(row.note || row.boothCustomerNote || row.importedOrderNote?.images.length || row.orderNoteImages?.length || catalogImages.length || productImages.length || boothPhoto || boothUrl)) return null;
   return <details className="cloud-demand-details" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>备注与参考资料</summary>
     {row.note && <p>需求备注 · {row.note}</p>}
@@ -173,7 +174,16 @@ function SharedDemandDetails({ row, scope }: { row: CloudDemandTask; scope?: Fie
       <SharedImageGroup images={productImages} label="商品图" scope={scope} />
       {boothPhoto && <SharedImageGroup images={[boothPhoto]} label="摊位图" scope={scope} />}
     </>}
-    {boothURL && <a href={boothURL} target="_blank" rel="noreferrer">打开摊位链接 ↗</a>}
+    {boothUrl && <a
+      href={boothUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openBoothInfoUrl(boothUrl);
+      }}
+    >打开摊位链接 ↗</a>}
   </details>;
 }
 

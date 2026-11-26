@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ImagePlus, Plus, X } from 'lucide-react';
+import { extractBoothInfoUrlFromPaste, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
 import { Button } from '../ui/index.ts';
+import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import './task-entry.css';
 
@@ -22,11 +24,17 @@ type Props = {
 type DraftImage = { id: number; file: File };
 type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[] };
 type BoothDraft = { text: string; original: string; catalogImages: DraftImage[]; version: string | null };
+type BoothUrlDraft = { value: string | null; original: string | null };
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 const maxImages = 10;
 const maxProducts = 50;
 const blankProduct = (id: number): Product => ({ id, name: '', price: '', quantity: '1', cap: '', productImages: [] });
+
+function shortDayDate(date: string): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
+  return match ? `${match[1]}/${match[2]}` : date;
+}
 
 function ImagePicker({ label, onFiles }: { label: string; onFiles: (files: File[]) => void }) {
   const input = useRef<HTMLInputElement>(null);
@@ -93,25 +101,31 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     partnerId: initialJoinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   }, undefined, hall?.numbering);
   const { booth, joined: joinedMatch, selected: selectedBooth, boothName, existingBoothName,
-    nameChangeUnconfirmed, error: boothWarning } = boothField;
+    nameChangeUnconfirmed, locationError: boothLocationError, nameError: boothNameError, error: boothWarning } = boothField;
   const boothNote = selectedBooth?.note;
   const catalogImages = selectedBooth?.catalogImages ?? boothNote?.images ?? [];
   const boothUploadCount = boothNote?.images?.length ?? 0;
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
+  const existingBoothInfoUrl = resolveBoothInfoUrl(selectedBooth);
   const [orderNote, setOrderNote] = useState('');
   const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
   const [customer, setCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
   const [priority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
   const [boothDrafts, setBoothDrafts] = useState<Record<string, BoothDraft>>({});
+  const [boothUrlDrafts, setBoothUrlDrafts] = useState<Record<string, BoothUrlDraft>>({});
+  const [urlPulseKey, setUrlPulseKey] = useState(0);
+  const [urlAnnouncement, setUrlAnnouncement] = useState('');
   const [advanced, setAdvanced] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState('');
   const form = useRef<HTMLFormElement>(null);
   const request = useRef<AbortController>(undefined);
+  const urlToastTimer = useRef<number>(undefined);
   const nextId = useRef(1);
   const notesId = useId();
+  const circleId = useId();
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
   const customers = [...new Set(catalog.customers)].filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
   const previousDraft = boothNoteKey ? boothDrafts[boothNoteKey] : undefined;
@@ -119,13 +133,45 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const sameNoteVersion = previousDraft?.version === (boothNote?.version ?? null);
   const boothDraft = changedBooth || sameNoteVersion ? previousDraft : undefined;
   const noteConflict = changedBooth && !sameNoteVersion;
+  const boothUrlDraft = boothNoteKey ? boothUrlDrafts[boothNoteKey] : undefined;
+  const currentBoothInfoUrl = boothUrlDraft ? boothUrlDraft.value : existingBoothInfoUrl;
+  const boothUrlChanged = Boolean(boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => {
+    request.current?.abort();
+    if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
+  }, []);
 
   function changeHall(id: string) {
     setHallId(id);
     boothField.reset();
+  }
+
+  function selectDay(date: string | null) {
+    const availableHalls = catalog.halls.filter(current => current.day === date);
+    setDay(date);
+    changeHall(availableHalls.length === 1 ? availableHalls[0].id : '');
+    setError('');
+  }
+
+  function triggerUrlFeedback() {
+    setUrlPulseKey(previous => previous + 1);
+    setUrlAnnouncement('已自动识别并收纳摊位链接');
+    if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
+    urlToastTimer.current = window.setTimeout(() => {
+      setUrlAnnouncement('');
+      urlToastTimer.current = undefined;
+    }, 3200);
+  }
+
+  function updateBoothInfoUrl(next: string | null) {
+    if (!boothNoteKey || boothLocationError) return;
+    setBoothUrlDrafts(previous => {
+      const existing = previous[boothNoteKey];
+      const original = existing ? existing.original : existingBoothInfoUrl;
+      return { ...previous, [boothNoteKey]: { value: next, original } };
+    });
   }
 
   function updateProduct(id: number, changes: Partial<Product>) {
@@ -133,7 +179,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   }
 
   function updateBoothDraft(changes: Partial<Pick<BoothDraft, 'text' | 'catalogImages'>>) {
-    if (!boothNoteKey || boothWarning) return;
+    if (!boothNoteKey || boothLocationError) return;
     const base = boothNote?.text ?? '';
     setBoothDrafts(previous => ({ ...previous, [boothNoteKey]: {
       ...(boothDraft ?? { text: base, original: base, catalogImages: [], version: boothNote?.version ?? null }), ...changes,
@@ -141,7 +187,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   }
 
   function reconcileNote(keepText: boolean) {
-    if (!boothNoteKey || !boothDraft || boothWarning) return;
+    if (!boothNoteKey || !boothDraft || boothLocationError) return;
     const latest = boothNote?.text ?? '';
     setBoothDrafts(previous => ({ ...previous, [boothNoteKey]: {
       ...boothDraft, text: keepText ? boothDraft.text : latest, original: latest, version: boothNote?.version ?? null,
@@ -193,16 +239,23 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       setBusy(true);
       await onSave({ boothId: booth.id, ...(joinedMatch ? { joinedBoothId: joinedMatch.right.id } : {}),
         ...(boothName !== undefined ? { boothName, expectedBoothName: existingBoothName } : {}),
+        ...(boothUrlChanged ? { boothInfoUrl: boothUrlDraft!.value } : {}),
         customerName: customer.trim(), priority, boothNote: draftNote,
         ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), images: orderPictures.map(image => image.file) } } : {}),
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       if (!keepOpen) { onClose(); return; }
       boothField.confirm('');
+      boothField.clearCircleName();
       setProducts([blankProduct(nextId.current++)]);
       setOrderNote('');
       setOrderPictures([]);
       setBoothDrafts(previous => {
+        const next = { ...previous };
+        delete next[boothNoteKey];
+        return next;
+      });
+      setBoothUrlDrafts(previous => {
         const next = { ...previous };
         delete next[boothNoteKey];
         return next;
@@ -221,35 +274,125 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
 
   const addCatalogImages = (files: File[]) => addImages(files, boothDraft?.catalogImages ?? [],
     images => updateBoothDraft({ catalogImages: images }), boothUploadCount);
+  const circleDisabled = busy || !catalog.canAdd || !booth || Boolean(boothLocationError) || locked;
   const saveDisabled = busy || unavailable || noteConflict || !!boothWarning || nameChangeUnconfirmed || !hall?.booths.length;
+  const singleDay = catalog.days.length === 1 ? catalog.days[0] : undefined;
+  const singleDayLocked = singleDay !== undefined && (lockedDays?.includes(singleDay) ?? false);
 
   return <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
     <header className="task-entry-heading">
-      <h2>添加任务</h2>
+      <div className="task-entry-heading-lead">
+        <div className="task-entry-heading-title-row">
+          <h2>添加任务</h2>
+          {catalog.days.length === 0 && <span className="task-entry-day-single">暂无举办日</span>}
+          {catalog.days.length === 1 && (
+            <span
+              className="task-entry-day-single"
+              data-locked={singleDayLocked || undefined}
+              title={singleDayLocked ? '已结算' : undefined}
+            >
+              <span className="task-entry-day-chip-index ui-num">{singleDay ? '第1天' : '未定'}</span>
+              {singleDay && <span className="task-entry-day-chip-date ui-mono">{shortDayDate(singleDay)}</span>}
+              {singleDayLocked && <span className="task-entry-day-chip-lock" aria-label="已结算">· 已结算</span>}
+            </span>
+          )}
+        </div>
+        {catalog.days.length > 1 && (
+          <div className="task-entry-day-chips" role="radiogroup" aria-label="举办日">
+            {catalog.days.map((date, index) => {
+              const dayLocked = lockedDays?.includes(date) ?? false;
+              const selected = date === day;
+              return (
+                <button
+                  key={date ?? 'undated'}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className="task-entry-day-chip"
+                  data-selected={selected || undefined}
+                  data-locked={dayLocked || undefined}
+                  disabled={busy || !catalog.canAdd || (dayLocked && !selected)}
+                  title={dayLocked ? '已结算' : undefined}
+                  onClick={() => selectDay(date)}
+                >
+                  <span className="task-entry-day-chip-index ui-num">{date ? `第${index + 1}天` : '未定'}</span>
+                  {date && <span className="task-entry-day-chip-date ui-mono">{shortDayDate(date)}</span>}
+                  {dayLocked && <span className="task-entry-day-chip-lock" aria-label="已结算">●</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
       <button type="button" className="task-entry-icon" aria-label="关闭添加任务" title="关闭" disabled={busy} onClick={onClose}>
         <X size={17} aria-hidden="true" />
       </button>
     </header>
     <fieldset disabled={busy || !catalog.canAdd} className="task-entry-fields">
-      <div className="task-entry-location">
-        <label>举办日<select value={day ?? ''} disabled={!catalog.days.length} onChange={event => {
-          const date = event.currentTarget.value || null;
-          const availableHalls = catalog.halls.filter(current => current.day === date);
-          setDay(date);
-          changeHall(availableHalls.length === 1 ? availableHalls[0].id : '');
-        }}>
-          {!catalog.days.length && <option value="">暂无举办日</option>}
-          {catalog.days.map((date, index) => <option key={date ?? 'undated'} value={date ?? ''}>
-            {date ? `第 ${index + 1} 天 · ${date}` : '未指定日期'}{lockedDays?.includes(date) ? ' · 已结算' : ''}
-          </option>)}
-        </select></label>
-        <label>展厅<select value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={!halls.length}>
+      {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
+      <div className="task-entry-location-row">
+        <label className="task-entry-hall-field">展厅<select value={hallId} onChange={event => changeHall(event.currentTarget.value)} disabled={!halls.length || locked}>
           <option value="">{halls.length ? '选择展厅' : '暂无已套用地图'}</option>
           {halls.map(current => <option key={current.id} value={current.id}>{current.venueName ? `${current.venueName} · ${current.name}` : current.name}</option>)}
         </select></label>
+        <div className="task-entry-booth-field">
+          <TaskBoothInput field={boothField} disabled={busy || !hall || locked} hideCircleNamePreview hideNameConfirm onChange={() => setError('')} />
+        </div>
       </div>
-      {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
-      <TaskBoothInput field={boothField} disabled={busy || !hall || locked} onChange={() => setError('')} />
+      <div className="task-entry-circle-row">
+        <div className="task-entry-circle-heading">
+          <label htmlFor={circleId}>社团名</label>
+          <BoothInfoUrlPopover
+            value={currentBoothInfoUrl}
+            disabled={circleDisabled}
+            pulseKey={urlPulseKey}
+            announcement={urlAnnouncement}
+            onChange={next => {
+              updateBoothInfoUrl(next);
+              setError('');
+            }}
+          />
+        </div>
+        <input
+          id={circleId}
+          value={booth && !boothLocationError ? boothField.circleNameValue : ''}
+          maxLength={200}
+          disabled={circleDisabled}
+          placeholder={booth && !boothLocationError ? '输入社团名，粘贴含链接文本可自动收纳' : '请先选择摊位（也可在摊位输入「F-08 青空工房」）'}
+          aria-invalid={boothNameError ? true : undefined}
+          onChange={event => {
+            boothField.setCircleName(event.currentTarget.value);
+            setError('');
+          }}
+          onPaste={event => {
+            if (circleDisabled) return;
+            const pasted = event.clipboardData.getData('text');
+            const extracted = extractBoothInfoUrlFromPaste(pasted);
+            if (!extracted) return;
+            event.preventDefault();
+            updateBoothInfoUrl(extracted.url);
+            if (extracted.remainingText) {
+              const currentText = boothField.circleNameValue;
+              const start = event.currentTarget.selectionStart ?? currentText.length;
+              const end = event.currentTarget.selectionEnd ?? currentText.length;
+              const nextName = currentText.slice(0, start) + extracted.remainingText + currentText.slice(end);
+              boothField.setCircleName(nextName);
+            }
+            setError('');
+            triggerUrlFeedback();
+          }}
+        />
+        {boothNameError && <p className="task-entry-booth-warning" role="status">{boothNameError}</p>}
+        {booth && !boothLocationError && boothName && nameChangeUnconfirmed && (
+          <div className="task-entry-booth-name-confirm">
+            <p><span>现有社团名</span><strong>{existingBoothName}</strong></p>
+            <button type="button" className="secondary" disabled={busy || locked} onClick={() => {
+              boothField.confirmName();
+              setError('');
+            }}>确认随任务更新</button>
+          </div>
+        )}
+      </div>
       <TaskEntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
         suggestions={customers.map(name => ({ key: name, label: name }))}
         emptyText="输入客户名可新增"
@@ -299,9 +442,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       <div className="task-entry-note">
         <label htmlFor={notesId}>摊位备注</label>
         <div className="task-entry-note-input" {...imageInputEvents(addCatalogImages)}>
-          <textarea id={notesId} rows={3} value={boothDraft?.text ?? boothNote?.text ?? ''} maxLength={2000} disabled={!booth || !!boothWarning}
+          <textarea id={notesId} rows={3} value={boothDraft?.text ?? boothNote?.text ?? ''} maxLength={2000} disabled={!booth || !!boothLocationError}
             placeholder="同摊任务共享，粘贴或拖入的图片会加入品书图" onChange={event => updateBoothDraft({ text: event.currentTarget.value })} />
-          {booth && !boothWarning && <ImagePicker label="上传品书图" onFiles={addCatalogImages} />}
+          {booth && !boothLocationError && <ImagePicker label="上传品书图" onFiles={addCatalogImages} />}
         </div>
         {(catalogImages.length > 0 || !!boothDraft?.catalogImages.length) && <section className="task-entry-catalog-images" aria-label="品书图">
           <strong>品书图</strong>
@@ -309,7 +452,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           <DraftImages images={boothDraft?.catalogImages ?? []}
             onRemove={id => updateBoothDraft({ catalogImages: boothDraft?.catalogImages.filter(image => image.id !== id) ?? [] })} />
         </section>}
-        {noteConflict && !boothWarning && <div className="task-entry-note-conflict" role="status">
+        {noteConflict && !boothLocationError && <div className="task-entry-note-conflict" role="status">
           <strong>摊位资料有更新</strong>
           <p>{boothNote?.text || '当前共享备注为空。'}</p>
           <div>

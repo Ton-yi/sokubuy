@@ -76,6 +76,7 @@ export type CloudDemandTask = CloudDemandMatch & {
   boothName?: string | null;
   /** Compatibility with old imported catalog images. */
   boothImage?: CloudDemandImage[];
+  boothInfoUrl?: string | null;
   boothURL: string | null;
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';

@@ -109,6 +109,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
 export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule) {
   const [value, setValue] = useState(initial.code ?? '');
   const [chosen, setChosen] = useState(() => initial.boothId ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
+  const [customCircleName, setCustomCircleName] = useState<{ key: string; value: string }>();
   const [confirmedName, setConfirmedName] = useState<string>();
   const input = splitTaskEntryBoothInput(value);
   const candidates = useMemo(() => taskEntryBoothCandidates(booths, input.code, numbering), [booths, input.code, numbering]);
@@ -118,29 +119,58 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   const booth = joinedRequested ? joined?.left : chosen ? booths.find(row => row.id === chosen.id) : match;
   const selected = joined ? joined.left.joinedBooth : booth;
   const code = joined?.code ?? booth?.code ?? input.code.trim();
+  const boothKey = joined ? `${joined.left.id}/${joined.right.id}` : booth?.id ?? '';
+  const activeCustomCircle = boothKey && customCircleName?.key === boothKey ? customCircleName.value : undefined;
   const existingBoothName = selected?.boothName ?? null;
-  const { boothName } = input;
+  const boothName = activeCustomCircle !== undefined
+    ? (activeCustomCircle.trim() ? activeCustomCircle : undefined)
+    : input.boothName;
+  const circleNameValue = activeCustomCircle !== undefined
+    ? activeCustomCircle
+    : (input.boothName ?? existingBoothName ?? '');
   const nameChangeKey = existingBoothName && boothName && boothName !== existingBoothName
     ? JSON.stringify([booth?.id, joined?.right.id, existingBoothName, boothName]) : undefined;
   const nameChangeUnconfirmed = Boolean(nameChangeKey && nameChangeKey !== confirmedName);
   const occupiedHalves = joined ? [joined.left, joined.right].filter(half => half.hasIndependentTasks
     && half.id !== exceptions.ignoreIndependentBoothId) : [];
-  let error: string | undefined;
-  if (joinedRequested && !joined) error = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
-  else if (occupiedHalves.length) error = `${occupiedHalves.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
+  let locationError: string | undefined;
+  if (joinedRequested && !joined) locationError = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
+  else if (occupiedHalves.length) locationError = `${occupiedHalves.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
   else if (!joined && booth?.joinedBooth?.hasTasks && booth.joinedBooth.id !== exceptions.ignoreJoinedBoothId) {
-    error = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
-  } else if (boothName !== undefined && [...boothName].length > maxBoothName) error = `社团名最多 ${maxBoothName} 个字符。`;
+    locationError = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
+  }
+  const nameError = boothName !== undefined && [...boothName].length > maxBoothName
+    ? `社团名最多 ${maxBoothName} 个字符。` : undefined;
+  const error = locationError ?? nameError;
 
   function change(next: string) {
+    const nextSplit = splitTaskEntryBoothInput(next);
     setValue(next);
-    if (splitTaskEntryBoothInput(next).code !== input.code) setChosen(undefined);
+    if (nextSplit.code !== input.code) {
+      setChosen(undefined);
+      setCustomCircleName(undefined);
+    } else if (nextSplit.boothName !== undefined) {
+      setCustomCircleName(undefined);
+    }
     setConfirmedName(undefined);
   }
 
   function reset(next = '') {
     setValue(next);
     setChosen(undefined);
+    setCustomCircleName(undefined);
+    setConfirmedName(undefined);
+  }
+
+  function setCircleName(next: string) {
+    if (!boothKey) return;
+    if (input.suffix) setValue(code);
+    setCustomCircleName({ key: boothKey, value: next });
+    setConfirmedName(undefined);
+  }
+
+  function clearCircleName() {
+    setCustomCircleName(undefined);
     setConfirmedName(undefined);
   }
 
@@ -148,41 +178,48 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
     if (!booth) return;
     setChosen({ id: booth.id, partnerId: joined?.right.id });
     setValue(code + suffix);
-    if (!suffix) setConfirmedName(undefined);
+    if (!suffix && activeCustomCircle === undefined) setConfirmedName(undefined);
   }
 
-  return { value, code, booth, joined, selected, boothName, existingBoothName, nameChangeUnconfirmed, error,
+  return { value, code, booth, joined, selected, boothName, existingBoothName, circleNameValue, nameChangeUnconfirmed,
+    locationError, nameError, error,
     hideOptions: joinedRequested || (!!booth && !!input.suffix),
     suggestions: candidates.suggestions.map(option => ({ key: option.id, label: option.code })),
-    change, reset, confirm,
+    change, reset, confirm, setCircleName, clearCircleName,
     choose(option: Suggestion) {
       setChosen({ id: option.key, partnerId: undefined });
       setValue(option.label + input.suffix);
+      setCustomCircleName(undefined);
       setConfirmedName(undefined);
     },
     confirmName() { setConfirmedName(nameChangeKey); },
   };
 }
 
-export function TaskBoothInput({ field, label = '摊位', disabled, required = true, message, onChange }: {
+export function TaskBoothInput({ field, label = '摊位', placeholder = '例如 F-08 青空工房', disabled, required = true,
+  message, hideCircleNamePreview = false, hideNameConfirm = false, onChange }: {
   field: ReturnType<typeof useTaskBoothInput>;
   label?: string;
+  placeholder?: string;
   disabled?: boolean;
   required?: boolean;
   message?: string;
+  hideCircleNamePreview?: boolean;
+  hideNameConfirm?: boolean;
   onChange?: () => void;
 }) {
   const displayedName = field.booth && !field.error ? field.boothName ?? field.existingBoothName : undefined;
   return <>
-    <TaskEntryCombobox label={label} value={field.value} maxLength={2 * (80 + maxBoothName) + 1} placeholder="例如 F-08 青空工房"
+    <TaskEntryCombobox label={label} value={field.value} maxLength={2 * (80 + maxBoothName) + 1} placeholder={placeholder}
       disabled={disabled} required={required} labelEnd={<>
-        {displayedName && <span className="task-entry-booth-name" title={displayedName}>{displayedName}</span>}
-        {field.joined && !field.error && <span className="task-entry-joined-tag"
+        {!hideCircleNamePreview && displayedName && <span className="task-entry-booth-name" title={displayedName}>{displayedName}</span>}
+        {field.joined && !field.locationError && <span className="task-entry-joined-tag"
           title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>合摊</span>}
-      </>} hideOptions={field.hideOptions} message={field.error ?? message} suggestions={field.suggestions} emptyText="没有匹配的摊位"
+      </>} hideOptions={field.hideOptions} message={hideNameConfirm ? (field.locationError ?? message) : (field.error ?? message)}
+      suggestions={field.suggestions} emptyText="没有匹配的摊位"
       onChange={value => { field.change(value); onChange?.(); }} onChoose={option => { field.choose(option); onChange?.(); }}
       onConfirm={field.confirm} />
-    {displayedName && field.nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
+    {!hideNameConfirm && displayedName && field.nameChangeUnconfirmed && <div className="task-entry-booth-name-confirm">
       <p><span>现有社团名</span><strong>{field.existingBoothName}</strong></p>
       <button type="button" className="secondary" disabled={disabled} onClick={() => { field.confirmName(); onChange?.(); }}>确认随任务更新</button>
     </div>}
