@@ -238,7 +238,7 @@ export default function EventFieldPage({ client: providedClient, location, onMap
   if (client && userId) return <LiveFieldPage key={userId} client={client} userId={userId} location={location}
     activity={current && 'activity' in current ? current.activity : undefined}
     mapError={current && 'error' in current ? current.error : mapList && 'error' in mapList ? mapList.error : undefined}
-    maps={maps ?? []} eventDays={currentCalendar?.days} eventDayHours={currentCalendar?.schedules} onMapChange={switchMap} onRetryMap={() => {
+    maps={maps ?? []} mapsLoaded={maps !== undefined} eventDays={currentCalendar?.days} eventDayHours={currentCalendar?.schedules} onMapChange={switchMap} onRetryMap={() => {
       if (current && 'error' in current && !mapRequest.current) {
         setMapLoad(undefined);
         setMapRetry(value => value + 1);

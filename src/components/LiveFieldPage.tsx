@@ -25,19 +25,21 @@ import { fieldMarkLabel, useFieldMarks, type FieldLocationMark, type FieldMarkTa
 import { expandFieldMarkCommand, type FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
 import {
-  hasFieldRouteArrowStyleOverride,
-  resolveFieldRouteArrowStyle,
-  updateFieldRouteArrowStyleOverride,
+  isFieldRouteArrowStyleEqual,
+  resolveEffectiveFieldRouteStyle,
+  serializeFieldRouteArrowStyle,
   useFieldRouteArrowStyle,
   type FieldRouteArrowStyle,
 } from '../lib/field-route-arrow-style.ts';
 import {
-  applyFieldRouteStylePatch,
+  duplicateFieldRouteDraft,
+  resolveFieldRouteIntrinsicStyle,
   useFieldRouteLibrary,
   type FieldRouteDraft,
-  type FieldRouteStylePatch,
   type FieldSavedRoute,
 } from '../lib/field-route-library.ts';
+import { useFieldCloudRoutes } from '../lib/field-cloud-routes.ts';
+import { isAccountId } from '../lib/team-members.ts';
 import { loadFieldChatBoothCatalog, type FieldChatBoothCatalogEntry } from '../lib/field-chat-booth-catalog.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
 import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media-cache.ts';
@@ -107,6 +109,7 @@ type Props = {
   activity?: FieldActivity;
   mapError?: string;
   maps: readonly EventMapRow[];
+  mapsLoaded?: boolean;
   eventDays?: readonly string[];
   eventDayHours?: readonly EventDayHours[];
   onMapChange: (id: string) => void;
@@ -217,7 +220,7 @@ export function stepInlineBoothQuantity(group: FieldBoothTodo, states: ReadonlyM
     (value, revision) => productEdits.save(group, versions, key, 'quantity', value, revision));
 }
 
-export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
+export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, mapsLoaded = true, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
@@ -280,20 +283,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [loadingRoute, setLoadingRoute] = useState<FieldSavedRoute>();
   const [routeSearchTarget, setRouteSearchTarget] = useState<HTMLDivElement | null>(null);
   const [routeFooterTarget, setRouteFooterTarget] = useState<HTMLDivElement | null>(null);
-  const [routeArrowStyle, setRouteArrowStyle] = useFieldRouteArrowStyle(userId);
+  const [routeArrowStyle, setRouteArrowStyle, applyRemoteRouteArrowStyle] = useFieldRouteArrowStyle(userId, client);
   const [routeStyleOpen, setRouteStyleOpen] = useState(false);
-  const [routeStyleTransient, setRouteStyleTransient] = useState<{
-    routeId: string;
-    patch: Partial<FieldRouteArrowStyle>;
-    resetAll?: boolean;
-    saveFailed?: boolean;
-  }>();
-  const routeStyleTransientRef = useRef(routeStyleTransient);
-  routeStyleTransientRef.current = routeStyleTransient;
-  const routeStylePendingCommit = useRef<{
-    routeId: string;
-    timer?: ReturnType<typeof setTimeout>;
-  }>(undefined);
+  const [routeStyleNotice, setRouteStyleNotice] = useState<string>();
+  const [editingOriginalVisibility, setEditingOriginalVisibility] = useState<'shared' | 'private'>('shared');
   const [routeError, setRouteError] = useState('');
   const editingRoute = Boolean(routeDraftState);
   const [mapFocusRevision, setMapFocusRevision] = useState(0);
@@ -1012,6 +1005,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       return;
     }
     if (routeDraft) {
+      if (cloudRoutes.saving) return;
       const stop = resolveRouteBooth(code);
       if (stop) {
         focusMapBooth(stop.mapId, stop.boothCode);
@@ -1124,9 +1118,111 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (activeMap || activity?.eventDay === null) return row.eventDay == null;
     return row.eventMapId === mapId;
   }), [rows, selectedDay, dayMapIds, mapId, activeMap, activity?.eventDay]);
-  const routeLibrary = useFieldRouteLibrary({ teamId, eventId, userId, eventDay: selectedDay }, dayMaps);
+  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
+  const cloudRoutesEnabled = !accessLost && isAccountId(userId) && mapsLoaded;
+  const localRouteLibrary = useFieldRouteLibrary({ teamId, eventId, userId, eventDay: selectedDay }, dayMaps);
+  const activeCloudRouteId = routeVisitState?.mode === 'live'
+    ? routeVisitState.route.id
+    : loadingRoute?.id ?? (!routeDraftState?.isNew ? routeDraftState?.id : undefined);
+  const handleCloudRouteVanished = useCallback((vanishedId: string) => {
+    const liveVanished = (routeVisitState?.mode === 'live' && routeVisitState.route.id === vanishedId)
+      || loadingRoute?.id === vanishedId;
+    if (liveVanished) {
+      setSheetStack(stack => stack.map(entry => {
+        if (entry.sheet.kind === 'booth' && entry.sheet.routeVisit === vanishedId) {
+          return { ...entry, sheet: { ...entry.sheet, routeVisit: undefined } };
+        }
+        if (entry.sheet.kind === 'task' && entry.sheet.backToBooth?.routeVisit === vanishedId) {
+          return { ...entry, sheet: { ...entry.sheet, backToBooth: { ...entry.sheet.backToBooth, routeVisit: undefined } } };
+        }
+        return entry;
+      }));
+      setLoadingRoute(current => current?.id === vanishedId ? undefined : current);
+      setRouteVisit(current => current?.mode === 'live' && current.route.id === vanishedId ? undefined : current);
+      setRouteStyleOpen(false);
+      setRouteStyleNotice(undefined);
+      setNotice({ body: '当前路线已被其他成员删除或设为仅自己可见，已退出路线模式。' });
+    }
+    if (routeDraftState?.id === vanishedId && !routeDraftState.isNew) {
+      const detachedId = operationId();
+      setRouteDraft(current => current && current.id === vanishedId && !current.isNew
+        ? { ...current, id: detachedId, isNew: true, version: undefined, ownerUserId: userId }
+        : current);
+      setRouteVisit(current => current?.mode === 'practice' && current.route.id === vanishedId
+        ? { ...current, route: { ...current.route, id: detachedId, version: undefined } }
+        : current);
+      setEditingOriginalVisibility('shared');
+      setRouteError('原路线已被其他成员删除或设为仅自己可见；当前草稿已保留，点击「保存路线」可另存为新路线。');
+      if (!liveVanished) {
+        setNotice({ body: '原路线已被其他成员删除或设为仅自己可见，当前编辑内容可另存为新路线。' });
+      }
+    }
+  }, [loadingRoute?.id, routeDraftState?.id, routeDraftState?.isNew, routeVisitState, userId]);
+  const handleCloudRouteAccessDenied = useCallback(() => {
+    setSheetStack(stack => stack.map(entry => {
+      if (entry.sheet.kind === 'booth' && entry.sheet.routeVisit) {
+        return { ...entry, sheet: { ...entry.sheet, routeVisit: undefined } };
+      }
+      if (entry.sheet.kind === 'task' && entry.sheet.backToBooth?.routeVisit) {
+        return { ...entry, sheet: { ...entry.sheet, backToBooth: { ...entry.sheet.backToBooth, routeVisit: undefined } } };
+      }
+      return entry;
+    }));
+    const hadActiveRoute = Boolean(routeVisitState || loadingRoute || routeDraftState);
+    setLoadingRoute(undefined);
+    setRouteVisit(undefined);
+    setRouteDraft(undefined);
+    setRouteStyleOpen(false);
+    setRouteStyleNotice(undefined);
+    setRouteError('');
+    if (hadActiveRoute) {
+      setNotice({ body: '当前活动日的路线访问权限已变更，已退出路线模式。' });
+    }
+  }, [loadingRoute, routeDraftState, routeVisitState]);
+  const cloudRoutes = useFieldCloudRoutes(client, {
+    teamId,
+    eventId,
+    userId,
+    eventDay: selectedDay,
+    projectRef,
+    mapIds: mapsLoaded ? dayMapIds : undefined,
+    personalDefaultStyle: routeArrowStyle,
+    activeRouteId: activeCloudRouteId,
+    onRouteVanished: handleCloudRouteVanished,
+    onAccessDenied: handleCloudRouteAccessDenied,
+    onPersonalDefaultStyle: applyRemoteRouteArrowStyle,
+    enabled: cloudRoutesEnabled,
+  });
+  const useCloudRoutes = cloudRoutesEnabled && !cloudRoutes.unavailable;
+  const availableRoutes = useMemo(
+    () => useCloudRoutes
+      ? cloudRoutes.routes.filter(item => dayMapIds.has(item.mapId))
+      : localRouteLibrary.routes,
+    [useCloudRoutes, cloudRoutes.routes, dayMapIds, localRouteLibrary.routes],
+  );
+  const canManageRouteVisibility = useCloudRoutes ? cloudRoutes.canManageRouteVisibility : true;
+  const canDeleteRoutes = useCloudRoutes ? cloudRoutes.canDeleteRoutes : true;
   const routeDraft = routeDraftState && dayMapIds.has(routeDraftState.mapId) ? routeDraftState : undefined;
-  const routeVisit = routeVisitState && routeVisitState.route.mapId === mapId && !dayWithoutMap ? routeVisitState : undefined;
+  const liveSavedVisitRoute = routeVisitState?.mode === 'live'
+    ? availableRoutes.find(item => item.id === routeVisitState.route.id)
+    : undefined;
+  const effectiveVisitState = useMemo((): RouteVisit | undefined => {
+    if (!routeVisitState) return undefined;
+    if (routeVisitState.mode === 'practice' && routeDraft && routeDraft.id === routeVisitState.route.id) {
+      return { ...routeVisitState, route: routeDraft, index: Math.min(routeVisitState.index, routeDraft.stops.length) };
+    }
+    if (liveSavedVisitRoute) {
+      const currentStop = routeVisitState.route.stops[routeVisitState.index];
+      let nextIndex = Math.min(routeVisitState.index, liveSavedVisitRoute.stops.length);
+      if (currentStop) {
+        const matchedIndex = liveSavedVisitRoute.stops.findIndex(stop => stop.boothId === currentStop.boothId);
+        if (matchedIndex >= 0) nextIndex = matchedIndex;
+      }
+      return { ...routeVisitState, route: liveSavedVisitRoute, index: nextIndex };
+    }
+    return routeVisitState;
+  }, [routeVisitState, routeDraft, liveSavedVisitRoute]);
+  const routeVisit = effectiveVisitState && effectiveVisitState.route.mapId === mapId && !dayWithoutMap ? effectiveVisitState : undefined;
   const activeVisit = useRef(routeVisit);
   activeVisit.current = routeVisit;
   const routeDisplayed = routeVisit?.route ?? loadingRoute ?? (routeDraft?.mapId === mapId ? routeDraft : undefined);
@@ -1134,9 +1230,35 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const visitSheet = sheet?.kind === 'booth' ? sheet : sheet?.kind === 'task' ? sheet.backToBooth : undefined;
   function routeOwnsDetail(value?: Sheet) {
     const booth = value?.kind === 'booth' ? value : value?.kind === 'task' ? value.backToBooth : undefined;
-    return Boolean(routeVisit && booth?.routeVisit === routeVisit.route.id);
+    return Boolean(
+      routeVisit
+        && booth?.routeVisit === routeVisit.route.id
+        && routeStop
+        && booth?.routeTarget?.boothId === routeStop.boothId,
+    );
   }
   const routeOwnsSheet = routeOwnsDetail(sheet);
+  useEffect(() => {
+    if (!routeVisit || routeVisit.mode !== 'live') return;
+    const stopBoothIds = new Set(routeVisit.route.stops.map(stop => stop.boothId));
+    const hasDetachedSheet = sheetStack.some(entry => {
+      const booth = entry.sheet.kind === 'booth' ? entry.sheet : entry.sheet.kind === 'task' ? entry.sheet.backToBooth : undefined;
+      return booth?.routeVisit === routeVisit.route.id && Boolean(booth.routeTarget && !stopBoothIds.has(booth.routeTarget.boothId));
+    });
+    if (!hasDetachedSheet) return;
+    setSheetStack(stack => stack.map(entry => {
+      if (entry.sheet.kind === 'booth' && entry.sheet.routeVisit === routeVisit.route.id
+        && entry.sheet.routeTarget && !stopBoothIds.has(entry.sheet.routeTarget.boothId)) {
+        return { ...entry, sheet: { ...entry.sheet, routeVisit: undefined } };
+      }
+      if (entry.sheet.kind === 'task' && entry.sheet.backToBooth?.routeVisit === routeVisit.route.id
+        && entry.sheet.backToBooth.routeTarget && !stopBoothIds.has(entry.sheet.backToBooth.routeTarget.boothId)) {
+        return { ...entry, sheet: { ...entry.sheet, backToBooth: { ...entry.sheet.backToBooth, routeVisit: undefined } } };
+      }
+      return entry;
+    }));
+    setNotice({ body: '当前摊位已从共享路线移除，当前摊位详情已保留。' });
+  }, [routeVisit, sheetStack]);
   const routeGroups = useMemo(() => {
     const byMap = new Map<string, FieldBoothTodo[]>();
     const byStop = new Map<string, FieldBoothTodo>();
@@ -1173,6 +1295,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function routeSeed(id: string): FieldRouteStop[] {
     return (routeGroups.byMap.get(id) ?? []).filter(group => group.rows.some(row => !completeRouteTask(row) && !deferralRows.has(row.taskId)))
       .sort((a, b) => a.task.boothCode.localeCompare(b.task.boothCode, 'ja', { numeric: true }))
+      .slice(0, 500)
       .map(({ task: row }) => ({ mapId: id, boothId: row.eventBoothId, boothCode: row.boothCode, visited: false }));
   }
 
@@ -1189,17 +1312,71 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function editRoute(existing?: FieldSavedRoute) {
     const id = existing?.mapId ?? (dayMapIds.has(mapId) ? mapId : dayMaps[0]?.id);
-    if (!id || write.current || batchWriting.current) return;
+    if (!id || write.current || batchWriting.current || cloudRoutes.saving) return;
+    setLoadingRoute(undefined);
     setRouteVisit(undefined);
+    setRouteStyleOpen(false);
+    setRouteStyleNotice(undefined);
     setRouteError('');
     clearSheets();
     chooseTab('tasks');
     selectFieldMap(id);
-    setRouteDraft(existing ? { ...existing, stylePatch: {} } : routeLibrary.createDraft(id, routeSeed(id)));
+    if (existing) {
+      const latest = availableRoutes.find(item => item.id === existing.id) ?? existing;
+      const visibility = latest.visibility ?? 'shared';
+      setEditingOriginalVisibility(visibility);
+      setRouteDraft({
+        ...latest,
+        isNew: false,
+        visibility,
+        usePersonalStyle: Boolean(latest.usePersonalStyle),
+        style: resolveFieldRouteIntrinsicStyle(latest, routeArrowStyle),
+        stops: latest.stops.map(stop => ({ ...stop })),
+      });
+    } else {
+      setEditingOriginalVisibility('shared');
+      const created = useCloudRoutes
+        ? cloudRoutes.createDraft(id, routeSeed(id))
+        : {
+            ...localRouteLibrary.createDraft(id, routeSeed(id)),
+            isNew: true,
+            visibility: 'shared' as const,
+            usePersonalStyle: false,
+            style: serializeFieldRouteArrowStyle(routeArrowStyle),
+          };
+      setRouteDraft(created);
+    }
+  }
+
+  function duplicateRoute(source: FieldSavedRoute) {
+    const id = source.mapId;
+    if (!dayMapIds.has(id) || write.current || batchWriting.current || cloudRoutes.saving) return;
+    const desiredVisibility: 'shared' | 'private' = canManageRouteVisibility
+      ? (source.visibility ?? 'shared')
+      : 'shared';
+    const duplicated = useCloudRoutes
+      ? cloudRoutes.duplicateDraft(source, desiredVisibility)
+      : duplicateFieldRouteDraft(
+          source,
+          availableRoutes.map(item => item.name),
+          routeArrowStyle,
+          desiredVisibility,
+        );
+    setLoadingRoute(undefined);
+    setRouteVisit(undefined);
+    setRouteStyleOpen(false);
+    setRouteStyleNotice(undefined);
+    setRouteError('');
+    clearSheets();
+    chooseTab('tasks');
+    selectFieldMap(id);
+    setEditingOriginalVisibility(duplicated.visibility ?? 'shared');
+    setRouteDraft(duplicated);
+    setNotice({ body: `已生成副本草稿「${duplicated.name}」，点击保存即可创建新路线。` });
   }
 
   function changeRouteHall(id: string) {
-    if (!routeDraft || id === routeDraft.mapId || !dayMapIds.has(id)) return;
+    if (!routeDraft || id === routeDraft.mapId || !dayMapIds.has(id) || cloudRoutes.saving) return;
     setRouteError('');
     setRouteVisit(undefined);
     selectFieldMap(id);
@@ -1207,21 +1384,92 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function updateRouteDraft(update: (current: FieldRouteDraft) => FieldRouteDraft) {
+    if (cloudRoutes.saving) return;
     setRouteError('');
     setRouteDraft(current => current ? update(current) : current);
   }
 
   function addRouteStop(stop: FieldRouteStop) {
-    updateRouteDraft(current => current.mapId !== stop.mapId || current.stops.some(item => item.boothId === stop.boothId)
+    if (routeDraft && routeDraft.stops.length >= 500) {
+      setRouteError('单条路线最多支持 500 个摊位。');
+      return;
+    }
+    updateRouteDraft(current => current.mapId !== stop.mapId || current.stops.some(item => item.boothId === stop.boothId) || current.stops.length >= 500
       ? current : { ...current, stops: [...current.stops, stop] });
   }
 
-  function saveRouteDraft() {
-    if (!routeDraft?.name.trim()) { setRouteError('请输入路线名。'); return; }
+  async function saveRouteDraft() {
+    if (!routeDraft || cloudRoutes.saving) return;
+    if (!routeDraft.name.trim()) { setRouteError('请输入路线名。'); return; }
     if (!routeDraft.stops.length) { setRouteError('至少追加一个摊位再保存。'); return; }
-    if (!routeLibrary.save(routeDraft)) { setRouteError('这条路线暂时无法保存在此设备。'); return; }
+    if (routeDraft.stops.length > 500) {
+      setRouteError(`单条路线最多支持 500 个摊位，请先移除 ${routeDraft.stops.length - 500} 个摊位后再保存。`);
+      return;
+    }
+    const desiredVisibility: 'shared' | 'private' = routeDraft.visibility ?? 'shared';
+    if (routeDraft.isNew && !canManageRouteVisibility && desiredVisibility !== 'shared') {
+      setRouteDraft(current => current ? { ...current, visibility: 'shared' } : current);
+      setRouteError('团队管理员已关闭私人路线权限，已切回「他人可见（共编）」；确认公开后请再次点击保存。');
+      return;
+    }
+    if (!routeDraft.isNew && !canManageRouteVisibility && desiredVisibility !== editingOriginalVisibility) {
+      setRouteDraft(current => current ? { ...current, visibility: editingOriginalVisibility } : current);
+      setRouteError('团队管理员已锁定路线可见性，已恢复原可见范围；请确认后重新保存。');
+      return;
+    }
+    const normalizedDraft: FieldRouteDraft = {
+      ...routeDraft,
+      name: routeDraft.name.trim(),
+      visibility: desiredVisibility,
+      usePersonalStyle: Boolean(routeDraft.usePersonalStyle),
+      style: resolveFieldRouteIntrinsicStyle(routeDraft, routeArrowStyle),
+    };
+    if (useCloudRoutes) {
+      const result = await cloudRoutes.saveRoute(normalizedDraft);
+      if (!mounted.current) return;
+      if (!result.ok) {
+        setRouteError(result.message);
+        return;
+      }
+      setRouteDraft(undefined);
+      setRouteVisit(undefined);
+      setRouteError('');
+      setNotice({ body: normalizedDraft.isNew ? '路线已创建并同步' : '路线修改已保存' });
+      return;
+    }
+    if (!localRouteLibrary.save(normalizedDraft)) {
+      setRouteError('这条路线暂时无法保存在此设备。');
+      return;
+    }
     setRouteDraft(undefined);
+    setRouteVisit(undefined);
     setRouteError('');
+  }
+
+  async function deleteEditingRoute() {
+    if (!routeDraft || routeDraft.isNew || !canDeleteRoutes || cloudRoutes.saving) return;
+    const deletedName = routeDraft.name.trim() || '未命名路线';
+    if (useCloudRoutes) {
+      const result = await cloudRoutes.deleteRoute(routeDraft.id, routeDraft.version);
+      if (!mounted.current) return;
+      if (!result.ok) {
+        setRouteError(result.message);
+        return;
+      }
+      setRouteDraft(undefined);
+      setRouteVisit(undefined);
+      setRouteError('');
+      setNotice({ body: `已删除路线「${deletedName}」` });
+      return;
+    }
+    if (!localRouteLibrary.remove(routeDraft.id)) {
+      setRouteError('这条路线暂时无法在此设备删除。');
+      return;
+    }
+    setRouteDraft(undefined);
+    setRouteVisit(undefined);
+    setRouteError('');
+    setNotice({ body: `已删除路线「${deletedName}」` });
   }
 
   function routeBoothSheet(stop: FieldRouteStop): BoothSheet {
@@ -1286,8 +1534,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   function advanceRecordedVisit(visit: RouteVisit, recordedTask?: string) {
-    if (activeVisit.current !== visit) return;
-    const next = { ...visit, index: nextRouteStop(visit, visit.index + 1, recordedTask) };
+    const base = activeVisit.current;
+    if (!base || base.route.id !== visit.route.id || base.mode !== visit.mode) return;
+    const expectedStop = visit.route.stops[visit.index];
+    const activeStop = base.route.stops[base.index];
+    if (expectedStop && (!activeStop || activeStop.mapId !== expectedStop.mapId || activeStop.boothId !== expectedStop.boothId)) return;
+    const next = { ...base, index: nextRouteStop(base, base.index + 1, recordedTask) };
     // A late receipt advances the active route without reopening a drawer the user left.
     if (mapScope.current === 'map' && visibleSheet.current === sheet && navigationRevision.current === originNavigationRevision) {
       showRouteStop(next);
@@ -1295,7 +1547,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   async function completeCurrentRouteStop() {
-    if (accessLost || !routeVisit || !routeStop || write.current || batchWriting.current) return;
+    if (accessLost || !routeVisit || !routeStop || (sheet && !routeOwnsDetail(sheet)) || write.current || batchWriting.current) return;
     if (activity?.map.id !== routeStop.mapId) return;
     if (routeVisit.mode === 'live' && routeBoothCode(routeStop)) {
       const group = routeGroup(routeStop);
@@ -1357,188 +1609,108 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }, [accessLost, routeVisit, tab, eventMenuOpen, routeStyleOpen, sheet, routeOwnsSheet]);
 
   const canEditRouteStyle = Boolean(tab === 'map' && routeDisplayed && (routeVisit || (routeDraft && routeDraft.mapId === mapId)));
-  const isDraftDisplayedRoute = Boolean(routeDisplayed && routeDraft?.id === routeDisplayed.id);
-  const savedDisplayedRoute = routeDisplayed ? routeLibrary.routes.find(item => item.id === routeDisplayed.id) : undefined;
-  const persistedRouteStyleOverride = useMemo(() => {
-    if (!routeDisplayed) return undefined;
-    if (isDraftDisplayedRoute && routeDraft) {
-      const baseOverride = savedDisplayedRoute ? savedDisplayedRoute.styleOverride : routeDraft.styleOverride;
-      return applyFieldRouteStylePatch(baseOverride, routeDraft.stylePatch, routeDraft.styleReset === true);
-    }
-    return savedDisplayedRoute ? savedDisplayedRoute.styleOverride : routeDisplayed.styleOverride;
-  }, [routeDisplayed, isDraftDisplayedRoute, routeDraft, savedDisplayedRoute]);
-  const activeRouteTransient = routeDisplayed && !isDraftDisplayedRoute && routeStyleTransient?.routeId === routeDisplayed.id
-    ? routeStyleTransient : undefined;
-  const currentRouteStyleOverride = useMemo(() => {
-    if (!activeRouteTransient) return persistedRouteStyleOverride;
-    const baseOverride = activeRouteTransient.resetAll ? undefined : persistedRouteStyleOverride;
-    return Object.keys(activeRouteTransient.patch).length > 0
-      ? updateFieldRouteArrowStyleOverride(routeArrowStyle, baseOverride, activeRouteTransient.patch)
-      : baseOverride;
-  }, [activeRouteTransient, persistedRouteStyleOverride, routeArrowStyle]);
-  const effectiveRouteArrowStyle = useMemo(
-    () => resolveFieldRouteArrowStyle(routeArrowStyle, currentRouteStyleOverride),
-    [routeArrowStyle, currentRouteStyleOverride],
+  const isDraftPreviewMode = Boolean(!routeVisit && !loadingRoute && routeDraft && routeDraft.mapId === mapId && routeDisplayed?.id === routeDraft.id);
+  const capsuleMode: 'run' | 'draft' = isDraftPreviewMode ? 'draft' : 'run';
+  const savedDisplayedRoute = routeDisplayed ? availableRoutes.find(item => item.id === routeDisplayed.id) : undefined;
+  const displayedRouteRecord = routeDisplayed && routeDraft?.id === routeDisplayed.id
+    ? routeDraft
+    : (savedDisplayedRoute ?? routeDisplayed);
+  const displayedIntrinsicStyle = useMemo(
+    () => displayedRouteRecord ? resolveFieldRouteIntrinsicStyle(displayedRouteRecord, routeArrowStyle) : routeArrowStyle,
+    [displayedRouteRecord, routeArrowStyle],
   );
-  const hasRouteStyleOverride = hasFieldRouteArrowStyleOverride(currentRouteStyleOverride);
-  const routeStyleSaveNotice = activeRouteTransient?.saveFailed
-    ? '此设备暂时无法保存路线样式，当前调整仅在本次查看生效。'
-    : undefined;
-
-  const commitRouteStyleRef = useRef<(routeId: string) => void>(undefined);
-  commitRouteStyleRef.current = routeId => {
-    const transient = routeStyleTransientRef.current;
-    if (!transient || transient.routeId !== routeId) return;
-    const patchToCommit = transient.patch;
-    const replaceAll = Boolean(transient.resetAll);
-    if (!replaceAll && Object.keys(patchToCommit).length === 0) return;
-
-    const ok = replaceAll
-      ? routeLibrary.updateStyleOverride(routeId, updateFieldRouteArrowStyleOverride(routeArrowStyle, undefined, patchToCommit))
-      : routeLibrary.patchStyleOverride(routeId, routeArrowStyle, patchToCommit);
-
-    setRouteStyleTransient(current => {
-      if (!current || current.routeId !== routeId) return current;
-      if (!ok) {
-        const next = { ...current, saveFailed: true };
-        routeStyleTransientRef.current = next;
-        return next;
-      }
-      const remaining: Partial<FieldRouteArrowStyle> = {};
-      for (const [key, value] of Object.entries(current.patch) as [keyof FieldRouteArrowStyle, FieldRouteArrowStyle[keyof FieldRouteArrowStyle]][]) {
-        if (patchToCommit[key] !== value) (remaining as Record<string, unknown>)[key] = value;
-      }
-      const hasRemaining = Object.keys(remaining).length > 0;
-      const keepResetAll = !replaceAll && current.resetAll;
-      const next = hasRemaining || keepResetAll
-        ? { ...current, patch: remaining, resetAll: keepResetAll || undefined, saveFailed: current.saveFailed }
-        : undefined;
-      routeStyleTransientRef.current = next;
-      return next;
-    });
-  };
-
-  function flushPendingRouteStyleCommit() {
-    const pending = routeStylePendingCommit.current;
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    routeStylePendingCommit.current = undefined;
-    commitRouteStyleRef.current?.(pending.routeId);
-  }
+  const displayedUsePersonalStyle = Boolean(displayedRouteRecord?.usePersonalStyle);
+  const effectiveRouteArrowStyle = useMemo(
+    () => resolveEffectiveFieldRouteStyle(displayedIntrinsicStyle, routeArrowStyle, displayedUsePersonalStyle),
+    [displayedIntrinsicStyle, routeArrowStyle, displayedUsePersonalStyle],
+  );
+  const matchesPersonalDefaultStyle = isFieldRouteArrowStyleEqual(displayedIntrinsicStyle, routeArrowStyle);
 
   useEffect(() => {
     if (!canEditRouteStyle || eventMenuOpen || mapSearch || mapControlsHidden || (sheet && !baseMapDetailOpen)) {
-      flushPendingRouteStyleCommit();
       setRouteStyleOpen(false);
     }
   }, [canEditRouteStyle, eventMenuOpen, mapSearch, mapControlsHidden, sheet, baseMapDetailOpen]);
 
   useEffect(() => {
-    flushPendingRouteStyleCommit();
     setRouteStyleOpen(false);
-    setRouteStyleTransient(current => {
-      const next = current?.routeId === routeDisplayed?.id ? current : undefined;
-      routeStyleTransientRef.current = next;
-      return next;
-    });
+    setRouteStyleNotice(undefined);
   }, [routeDisplayed?.id]);
-
-  useEffect(() => {
-    const flushOnHide = () => { flushPendingRouteStyleCommit(); };
-    const flushOnVisibility = () => {
-      if (document.visibilityState === 'hidden') flushPendingRouteStyleCommit();
-    };
-    window.addEventListener('pagehide', flushOnHide);
-    document.addEventListener('visibilitychange', flushOnVisibility);
-    return () => {
-      window.removeEventListener('pagehide', flushOnHide);
-      document.removeEventListener('visibilitychange', flushOnVisibility);
-      flushPendingRouteStyleCommit();
-    };
-  }, []);
 
   function handleRouteStyleOpenChange(nextOpen: boolean) {
     if (nextOpen) {
       setEventMenuOpen(false);
       setChromeHidden(false);
       setMapChromeHidden(false);
-    } else {
-      flushPendingRouteStyleCommit();
     }
     setRouteStyleOpen(nextOpen);
   }
 
-  function patchActiveRouteStyle(patch: Partial<FieldRouteArrowStyle>, continuous = false) {
-    if (!routeDisplayed) return;
-    const routeId = routeDisplayed.id;
-    if (isDraftDisplayedRoute) {
-      setRouteDraft(current => {
-        if (!current || current.id !== routeId) return current;
-        const nextStylePatch: FieldRouteStylePatch = { ...(current.stylePatch ?? {}) };
-        const updatedOverride = updateFieldRouteArrowStyleOverride(routeArrowStyle, undefined, patch);
-        for (const key of Object.keys(patch) as (keyof FieldRouteArrowStyle)[]) {
-          const val = updatedOverride?.[key];
-          nextStylePatch[key] = val === undefined ? null : val;
+  function patchDraftRouteStyle(patch: Partial<FieldRouteArrowStyle>) {
+    updateRouteDraft(current => {
+      const baseStyle = resolveFieldRouteIntrinsicStyle(current, routeArrowStyle);
+      const nextStyle: FieldRouteArrowStyle = { ...baseStyle };
+      for (const [key, val] of Object.entries(patch) as [keyof FieldRouteArrowStyle, FieldRouteArrowStyle[keyof FieldRouteArrowStyle]][]) {
+        if ((key === 'startCapColor' || key === 'arrowHeadColor') && val === undefined) {
+          delete nextStyle[key];
+        } else if (val !== undefined) {
+          (nextStyle as Record<string, unknown>)[key] = val;
         }
-        const nextOverride = applyFieldRouteStylePatch(
-          savedDisplayedRoute ? savedDisplayedRoute.styleOverride : current.styleOverride,
-          nextStylePatch,
-          current.styleReset === true,
-        );
-        const next: FieldRouteDraft = { ...current, stylePatch: nextStylePatch };
-        if (nextOverride) next.styleOverride = nextOverride;
-        else delete next.styleOverride;
-        return next;
-      });
+      }
+      return {
+        ...current,
+        style: serializeFieldRouteArrowStyle(nextStyle),
+        stylePatch: undefined,
+        styleOverride: undefined,
+        styleReset: true,
+      };
+    });
+  }
+
+  function loadDraftPersonalDefaultStyle() {
+    updateRouteDraft(current => ({
+      ...current,
+      style: serializeFieldRouteArrowStyle(routeArrowStyle),
+      stylePatch: undefined,
+      styleOverride: undefined,
+      styleReset: true,
+    }));
+  }
+
+  async function toggleActiveRoutePersonalStyle(usePersonalStyle: boolean) {
+    if (!routeDisplayed) return;
+    if (routeDraft && routeDisplayed.id === routeDraft.id) {
+      updateRouteDraft(current => ({ ...current, usePersonalStyle }));
       return;
     }
-
-    const existingPending = routeStylePendingCommit.current;
-    if (existingPending && existingPending.routeId !== routeId) {
-      flushPendingRouteStyleCommit();
+    setRouteStyleNotice(undefined);
+    if (useCloudRoutes) {
+      const ok = await cloudRoutes.togglePersonalStyle(routeDisplayed.id, usePersonalStyle);
+      if (mounted.current && !ok) {
+        setRouteStyleNotice('个人路线样式开关未能同步，请重试。');
+      }
+      return;
     }
-    const prev = routeStyleTransientRef.current;
-    const nextTransient = {
-      routeId,
-      patch: prev?.routeId === routeId ? { ...prev.patch, ...patch } : { ...patch },
-      resetAll: prev?.routeId === routeId ? prev.resetAll : undefined,
-      saveFailed: prev?.routeId === routeId ? prev.saveFailed : undefined,
-    };
-    routeStyleTransientRef.current = nextTransient;
-    setRouteStyleTransient(nextTransient);
-
-    clearTimeout(routeStylePendingCommit.current?.timer);
-    if (continuous) {
-      routeStylePendingCommit.current = {
-        routeId,
-        timer: setTimeout(() => { flushPendingRouteStyleCommit(); }, 180),
-      };
-    } else {
-      routeStylePendingCommit.current = undefined;
-      commitRouteStyleRef.current?.(routeId);
+    if (!localRouteLibrary.setUsePersonalStyle(routeDisplayed.id, usePersonalStyle)) {
+      setRouteStyleNotice('此设备暂时无法保存个人路线样式开关。');
     }
   }
 
-  function resetActiveRouteStyleOverride() {
+  function editActiveDisplayedRoute() {
     if (!routeDisplayed) return;
-    const routeId = routeDisplayed.id;
-    if (isDraftDisplayedRoute) {
-      setRouteDraft(current => {
-        if (!current || current.id !== routeId) return current;
-        const next: FieldRouteDraft = { ...current, stylePatch: {}, styleReset: true };
-        delete next.styleOverride;
-        return next;
-      });
+    if (routeDraft && routeDisplayed.id === routeDraft.id) {
+      setRouteVisit(undefined);
+      clearSheets();
+      setRouteError('');
+      chooseTab('tasks');
       return;
     }
-    if (routeStylePendingCommit.current?.routeId === routeId) {
-      clearTimeout(routeStylePendingCommit.current.timer);
-      routeStylePendingCommit.current = undefined;
-    }
-    const ok = routeLibrary.updateStyleOverride(routeId, undefined);
-    const next = ok ? undefined : { routeId, patch: {}, resetAll: true, saveFailed: true };
-    routeStyleTransientRef.current = next;
-    setRouteStyleTransient(next);
+    editRoute(savedDisplayedRoute ?? routeDisplayed);
+  }
+
+  function openPersonalRouteSettings() {
+    setSettingsSubpage('route-style');
+    openSheet({ kind: 'settings' });
   }
 
   const routeViewport = routeDisplayed?.mapId === mapId ? {
@@ -2151,13 +2323,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setEventMenuOpen(open);
   }} onBack={onBack} onLog={trigger => openSheet({ kind: 'log' }, trigger)}
     maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
-    {...(tab !== 'differences' && { routes: routeLibrary.routes, currentRouteId: routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id,
-      onRouteSelect: (route: FieldSavedRoute) => startRoute(route, 'live'), onRouteEdit: editRoute,
-      onRouteAdd: dayMaps.length && data ? () => editRoute() : undefined })}
+    {...(tab !== 'differences' && { routes: availableRoutes, currentRouteId: routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id,
+      onRouteSelect: (route: FieldSavedRoute) => startRoute(route, 'live'), onRouteEdit: editRoute, onRouteDuplicate: duplicateRoute,
+      onRouteAdd: dayMaps.length && data && (!useCloudRoutes || cloudRoutes.ready) ? () => editRoute() : undefined,
+      routeError: useCloudRoutes ? cloudRoutes.error : undefined,
+      onRouteRetry: useCloudRoutes && cloudRoutes.error ? () => void cloudRoutes.refresh() : undefined })}
     eventDays={eventDays} selectableDays={selectableDays} eventName={activity?.eventName}
     venueName={dayWithoutMap ? undefined : activity?.venueName ?? activeMap?.hall?.venue?.name}
     hallName={dayWithoutMap ? undefined : activity?.hallName ?? activeMap?.hall?.name}
-    dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy || Boolean(routeDraft)}
+    dayHoursLabel={dayHoursLabel} disabled={busy || batchBusy || cloudRoutes.saving || Boolean(routeDraft)}
     onMapChange={id => { if (id === mapId) setRouteVisit(undefined); selectFieldMap(id); }} onDayWithoutMap={date => {
       setLoadingRoute(undefined);
       setRouteVisit(undefined);
@@ -2597,11 +2771,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 open={routeStyleOpen}
                 onOpenChange={handleRouteStyleOpenChange}
                 value={effectiveRouteArrowStyle}
-                hasOverride={hasRouteStyleOverride}
-                saveNotice={routeStyleSaveNotice}
-                onPatch={patchActiveRouteStyle}
-                onCommit={flushPendingRouteStyleCommit}
-                onResetOverride={resetActiveRouteStyleOverride} />
+                mode={capsuleMode}
+                visibility={displayedRouteRecord?.visibility ?? 'shared'}
+                usePersonalStyle={displayedUsePersonalStyle}
+                toggleDisabled={cloudRoutes.saving}
+                onTogglePersonalStyle={checked => void toggleActiveRoutePersonalStyle(checked)}
+                onEditRoute={editActiveDisplayedRoute}
+                onOpenPersonalSettings={openPersonalRouteSettings}
+                draftIntrinsicStyle={displayedIntrinsicStyle}
+                matchesPersonalDefault={matchesPersonalDefaultStyle}
+                onLoadPersonalDefault={loadDraftPersonalDefaultStyle}
+                saveNotice={routeStyleNotice}
+                onPatch={patchDraftRouteStyle} />
                 : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (baseMapDetailOpen) clearSheets(); setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
               <div className="live-field-map-header-actions">
@@ -2640,9 +2821,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onName={name => updateRouteDraft(current => ({ ...current, name }))} onMapChange={changeRouteHall}
             onAdd={addRouteStop} onRemove={ids => updateRouteDraft(current => ({ ...current, stops: current.stops.filter(stop => !ids.includes(stop.boothId)) }))}
             onOrder={stops => updateRouteDraft(current => ({ ...current, stops }))}
-            onOpenBooth={(stop, target) => openSheet(routeBoothSheet(stop), target)} onSave={saveRouteDraft}
-            onCancel={() => { setRouteDraft(undefined); setRouteVisit(undefined); setRouteError(''); }}
-            onPreview={() => chooseTab('map')} error={routeError || (routeLibrary.storageFailed ? '此设备暂时无法读取路线存储。' : undefined)} /> : <>
+            onOpenBooth={(stop, target) => openSheet(routeBoothSheet(stop), target)} onSave={() => void saveRouteDraft()}
+            onCancel={() => { if (cloudRoutes.saving) return; setRouteDraft(undefined); setRouteVisit(undefined); setRouteError(''); }}
+            onPreview={() => chooseTab('map')}
+            originalVisibility={editingOriginalVisibility}
+            canManageVisibility={canManageRouteVisibility}
+            canDelete={canDeleteRoutes}
+            saving={cloudRoutes.saving}
+            personalDefaultStyle={routeArrowStyle}
+            onVisibilityChange={visibility => updateRouteDraft(current => ({ ...current, visibility }))}
+            onStyleChange={patchDraftRouteStyle}
+            onLoadPersonalDefault={loadDraftPersonalDefaultStyle}
+            onTogglePersonalStyle={usePersonalStyle => updateRouteDraft(current => ({ ...current, usePersonalStyle }))}
+            onDuplicate={!routeDraft.isNew ? () => duplicateRoute(routeDraft) : undefined}
+            onDelete={!routeDraft.isNew && canDeleteRoutes ? () => void deleteEditingRoute() : undefined}
+            error={routeError || (!useCloudRoutes && localRouteLibrary.storageFailed ? '此设备暂时无法读取路线存储。' : undefined)} /> : <>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {commentSearchError}
           {selected && <div className="live-field-list-tools"><span>已选 {selectedBoothCount} 个摊位 · {selected.size} 项需求</span>

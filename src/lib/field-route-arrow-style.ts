@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { withFieldRequestDeadline } from './field-operations.ts';
+import { isAccountId } from './team-members.ts';
 
 export const FIELD_ROUTE_ARROW_PATTERNS = ['solid', 'dashed'] as const;
 export type FieldRouteArrowPattern = typeof FIELD_ROUTE_ARROW_PATTERNS[number];
@@ -242,10 +245,46 @@ function readArrowStyle(key: string): FieldRouteArrowStyle {
   }
 }
 
-export function useFieldRouteArrowStyle(userId: string) {
+export function serializeFieldRouteArrowStyle(style: FieldRouteArrowStyle): FieldRouteArrowStyle {
+  return parseFieldRouteArrowStyle(style);
+}
+
+export function resolveEffectiveFieldRouteStyle(routeStyle: FieldRouteArrowStyle, personalDefaultStyle: FieldRouteArrowStyle,
+  usePersonalStyle: boolean): FieldRouteArrowStyle {
+  return usePersonalStyle ? personalDefaultStyle : routeStyle;
+}
+
+// Route RPCs pin their bearer and discard responses received after an account change.
+export function requestFieldRouteRpc(client: SupabaseClient, userId: string, life: AbortSignal,
+  name: string, args: Record<string, unknown>) {
+  return withFieldRequestDeadline(life, async signal => {
+    async function verifiedBearer() {
+      signal.throwIfAborted();
+      if (isAccountId(userId)) {
+        const { data, error } = await client.auth.getSession().catch(cause => ({ data: { session: null }, error: cause }));
+        signal.throwIfAborted();
+        if (error) throw new Error('暂时无法确认当前登录状态，请检查网络后重试。', { cause: error });
+        const session = data.session;
+        if (session?.user.id === userId && session.user.is_anonymous !== true && session.access_token?.trim()) {
+          return `Bearer ${session.access_token}`;
+        }
+      }
+      throw Object.assign(new Error('无法确认当前登录账号，请重新登录。'), { code: 'SESSION_CHANGED' });
+    }
+    const bearer = await verifiedBearer();
+    const { data, error } = await client.rpc(name, { ...args, p_expected_user_id: userId })
+      .setHeader('Authorization', bearer).abortSignal(signal);
+    await verifiedBearer();
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
+    return data;
+  });
+}
+
+export function useFieldRouteArrowStyle(userId: string, client?: SupabaseClient) {
   const key = `stallrun.field-route-arrow-style:${userId}`;
   const [stored, setStored] = useState(() => ({ key, value: readArrowStyle(key) }));
   if (stored.key !== key) setStored({ key, value: readArrowStyle(key) });
+  const cloud = useRef<{ key: string; queue(style: FieldRouteArrowStyle): void; hasPending(): boolean } | null>(null);
 
   useEffect(() => {
     function refresh(event: StorageEvent) {
@@ -257,12 +296,93 @@ export function useFieldRouteArrowStyle(userId: string) {
     return () => window.removeEventListener('storage', refresh);
   }, [key]);
 
+  useEffect(() => {
+    if (!client || !isAccountId(userId)) return;
+    const accountClient = client;
+    const pendingKey = key + ':pending';
+    const reads = new AbortController();
+    let pending: FieldRouteArrowStyle | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    let writing = false;
+    let revision = 0;
+    try {
+      const raw = window.localStorage.getItem(pendingKey);
+      if (raw) pending = parseFieldRouteArrowStyle(JSON.parse(raw));
+    } catch { /* The in-memory queue also works with storage disabled. */ }
+
+    async function flush() {
+      clearTimeout(timer);
+      if (writing || !pending) return;
+      writing = true;
+      const value = pending;
+      let saved = false;
+      try {
+        // A scheduled write can outlive the view. The expected actor still pins it to this account.
+        await requestFieldRouteRpc(accountClient, userId, new AbortController().signal, 'set_user_field_route_style_default', { p_style: value });
+        saved = true;
+        if (pending === value) pending = undefined;
+        try {
+          if (window.localStorage.getItem(pendingKey) === JSON.stringify(value)) window.localStorage.removeItem(pendingKey);
+        } catch { /* Storage is optional. */ }
+      } catch { /* Retry the pending value on reconnect, foreground or next mount. */ }
+      finally {
+        writing = false;
+        if (pending && (saved || pending !== value)) void flush();
+      }
+    }
+    function queue(style: FieldRouteArrowStyle) {
+      revision++;
+      pending = style;
+      try { window.localStorage.setItem(pendingKey, JSON.stringify(style)); } catch { /* Keep pending in memory. */ }
+      clearTimeout(timer);
+      timer = setTimeout(() => void flush(), 250);
+    }
+    async function refresh() {
+      if (pending) { await flush(); return; }
+      const sequence = ++revision;
+      try {
+        const data = await requestFieldRouteRpc(accountClient, userId, reads.signal, 'get_user_field_route_style_default', {});
+        if (reads.signal.aborted || sequence !== revision) return;
+        if (data?.style === null) {
+          if (window.localStorage.getItem(key) !== null) { queue(readArrowStyle(key)); await flush(); }
+        } else if (data?.style && typeof data.style === 'object') {
+          const value = parseFieldRouteArrowStyle(data.style);
+          setStored({ key, value });
+          window.localStorage.setItem(key, JSON.stringify(value));
+        }
+      } catch { /* The local cache remains available offline. */ }
+    }
+    const visibility = () => { if (document.hidden) void flush(); else void refresh(); };
+    cloud.current = { key, queue, hasPending: () => pending !== undefined || writing };
+    void refresh();
+    window.addEventListener('online', refresh);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      reads.abort();
+      cloud.current = null;
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', visibility);
+      void flush();
+    };
+  }, [key, userId, client]);
+
   const change = useCallback((value: FieldRouteArrowStyle) => {
     const normalized = parseFieldRouteArrowStyle(value);
     setStored({ key, value: normalized });
     try { window.localStorage.setItem(key, JSON.stringify(normalized)); }
     catch { /* Retain the current session's settings when browser storage is unavailable. */ }
+    if (cloud.current?.key === key) cloud.current.queue(normalized);
   }, [key]);
 
-  return [stored.value, change] as const;
+  const applyRemote = useCallback((value: FieldRouteArrowStyle) => {
+    if (cloud.current?.key === key && cloud.current.hasPending()) return;
+    const normalized = parseFieldRouteArrowStyle(value);
+    setStored(prev => prev.key === key && isFieldRouteArrowStyleEqual(prev.value, normalized) ? prev : { key, value: normalized });
+    try { window.localStorage.setItem(key, JSON.stringify(normalized)); }
+    catch { /* The remote style is still available in this session. */ }
+  }, [key]);
+
+  return [stored.value, change, applyRemote] as const;
 }

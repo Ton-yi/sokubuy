@@ -544,7 +544,17 @@ try {
     await verify(file);
   }
 
-  for (const table of ['private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
+  stage = 'shared field routes';
+  const routeSource = await readFile(new URL('../database/field-shared-routes.sql', import.meta.url));
+  const routeMigration = await readFile(new URL('../supabase/migrations/20261126233000_field_shared_routes.sql', import.meta.url));
+  assert.deepEqual(routeMigration, routeSource, 'Shared routes migration must be byte-identical to its SQL source.');
+  await db.exec(routeMigration.toString('utf8'));
+  await verify('verify-field-shared-routes.sql');
+  await verify('verify-team-management.sql');
+
+  for (const table of ['public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
+    'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
+    'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
     'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
