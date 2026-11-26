@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -6,8 +7,8 @@ import { createServer } from 'vite';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
 import type { AppliedActivityMapTemplate } from '../src/lib/activity-map-template-selection.ts';
 import {
-  activityApplyActionLabel, activityDraftLabel, appliedUseOnDay, confirmApplyLabel, eventDayLabel, liveMapLabel, newerTeamTemplate,
-  preferredActivityTemplateTab, replacementCheckKey, replacementConfirmState, resolveActivityTemplateTab, teamTemplateLabel,
+  activityApplyActionLabel, activityDraftLabel, appliedUseOnDay, canStartEditorActivityApply, confirmApplyLabel, eventDayLabel, liveMapLabel,
+  newerTeamTemplate, preferredActivityTemplateTab, replacementCheckKey, replacementConfirmState, resolveActivityTemplateTab, teamTemplateLabel,
 } from '../src/lib/activity-map-template-ux.ts';
 import type { CloudMapDraft } from '../src/lib/cloud-map-drafts.ts';
 
@@ -43,12 +44,14 @@ test('manual tab choice stays active across day switches on the same hall and re
   assert.equal(resolveActivityTemplateTab({ tab: 'all', hallId: hall }, hall, 'applied', 'applied'), 'all');
 });
 
-test('newer revision is detected only against synced team templates', () => {
+test('newer revision is detected only against synced team templates in the same hall', () => {
   const applied = draft(templateId, 3);
   assert.equal(newerTeamTemplate(applied, [draft(templateId, 5)])?.revision, 5);
   assert.equal(newerTeamTemplate(applied, [draft(templateId, 3)]), undefined);
   assert.equal(newerTeamTemplate(applied, [draft(templateId, 2)]), undefined);
   assert.equal(newerTeamTemplate(applied, [draft(templateId, 6, { localOnly: true })]), undefined, 'local-only drafts cannot be synced');
+  assert.equal(newerTeamTemplate(applied, [draft(templateId, 6, { hallId: otherHall })]), undefined, 'template moved to another hall cannot sync into original hall');
+  assert.equal(newerTeamTemplate(draft(templateId, 3, { hallId: undefined }), [draft(templateId, 6)]), undefined, 'unassigned applied snapshot cannot match a hall');
   assert.equal(newerTeamTemplate(applied, [draft(otherId, 9)]), undefined);
 });
 
@@ -70,13 +73,34 @@ test('semantic labels separate the team template from the live event-day map', (
   assert.equal(eventDayLabel(undefined, '2026-11-13'), '2026-11-13');
 });
 
-test('editor apply action labels reflect save and update state', () => {
+test('editor apply action labels and start gate support dirty save-and-apply and live map replacement', () => {
   assert.equal(activityApplyActionLabel(false, true), '保存并套用到本活动');
   assert.equal(activityApplyActionLabel(false, false), '套用到本活动');
   assert.equal(activityApplyActionLabel(true, true), '保存并更新本活动地图');
   assert.equal(activityApplyActionLabel(true, false), '更新本活动地图');
   assert.equal(confirmApplyLabel(true), '确认更新活动地图');
   assert.equal(confirmApplyLabel(false), '确认套用');
+
+  const base = {
+    eventId, canApplyActivity: true, mode: 'template' as const, hasEdit: true, hasCurrentHall: true, hasDrafts: true,
+    cellCount: 4, fileValidationError: '', busy: false, syncing: false, editingCell: false, entryDisabled: false,
+    activityLoading: false, applyNeedsSave: true, canSaveForApply: true, hallHasAppliedMap: false, activityDraftMatchesHall: false,
+  };
+  assert.equal(canStartEditorActivityApply(base), true, 'dirty template can start save-and-apply');
+  assert.equal(canStartEditorActivityApply({ ...base, hallHasAppliedMap: true }), true, 'dirty template can start save-and-update over existing live map');
+  assert.equal(canStartEditorActivityApply({ ...base, hallHasAppliedMap: true, applyNeedsSave: false }), true,
+    'clean template can still trigger guarded replacement preview/update even when live map shares template provenance');
+  assert.equal(canStartEditorActivityApply({ ...base, entryDisabled: true }), false, 'external busy state still blocks apply');
+  assert.equal(canStartEditorActivityApply({ ...base, canSaveForApply: false }), false, 'cannot save-and-apply without save permission');
+  assert.equal(canStartEditorActivityApply({ ...base, mode: 'activity', hallHasAppliedMap: true, activityDraftMatchesHall: true }), false,
+    'activity draft mode still cannot replace an existing live map');
+
+  // Regression guard for P1 circular dirty lock: EnvironmentPage must keep mapDraftLocked in workspaceBusy
+  // while excluding it from the disabled prop passed to TeamVenueWorkspace.
+  const envSource = readFileSync(new URL('../src/components/EnvironmentPage.tsx', import.meta.url), 'utf8');
+  assert.match(envSource, /const workspaceBusy = teamMapsExternalBusy \|\| mapDraftLocked;/);
+  assert.match(envSource, /const teamMapsDisabled = teamMapsExternalBusy \|\| demandBusy \|\| fixtureBusy;/);
+  assert.match(envSource, /<TeamVenueWorkspace[\s\S]*?disabled=\{teamMapsDisabled\}/);
 });
 
 test('replacement confirmation requires a clean preview and lists every conflict', () => {
@@ -95,7 +119,7 @@ test('replacement check keys change with template revision and live map', () => 
   assert.equal(key, replacementCheckKey({ id: templateId, revision: 3 }, 'map-1'));
 });
 
-test('Stage 8H template UX components render smart tabs, update banner, and distinct live/team labels', async () => {
+test('Stage 8H template UX components render smart tabs, update banner, hall/load guards, and distinct live/team labels', async () => {
   const server = await createServer({
     appType: 'custom',
     server: { middlewareMode: true, hmr: false, watch: null },
@@ -109,6 +133,12 @@ test('Stage 8H template UX components render smart tabs, update banner, and dist
     const t1Rev1 = draft(templateId, 1);
     const t1Rev3 = draft(templateId, 3);
     const t2Rev1 = draft(otherId, 1);
+    const venueObj = { id: venueId, name: '東京ビッグサイト', address: null, description: null, created_at: '2026-11-10T01:00:00.000Z' };
+    const hallObj = { id: hall, venue_id: venueId, name: '東１２３' };
+    const liveMap = {
+      id: mapId, team_id: 'team', event_id: eventId, name: '東１２３', event_day: '2026-11-13', hall: { id: hall, name: '東１２３', venue: { id: venueId, name: '東京ビッグサイト' } },
+      background_path: null, background_width: 1600, background_height: 1000, background_opacity: 1, numbering: { format: 'hyphenated', numberWidth: 2 },
+    } as never;
 
     // 1. Smart default tab opens 全部模板 with count badges when applied=0 and all=2.
     const emptyAppliedMarkup = renderToStaticMarkup(createElement(ActivityMapTemplateTabs, {
@@ -123,65 +153,65 @@ test('Stage 8H template UX components render smart tabs, update banner, and dist
     assert.match(emptyAppliedMarkup, /aria-selected="true"[^>]*><span>全部模板/);
     assert.match(emptyAppliedMarkup, /data-tab="all"/);
 
-    // 2. MapManagement renders prominent revision diff banner + sync CTA on applied card when team template is newer.
-    const venueObj = { id: venueId, name: '東京ビッグサイト', address: null, description: null, created_at: '2026-11-10T01:00:00.000Z' };
-    const hallObj = { id: hall, venue_id: venueId, name: '東１２３' };
-    const liveMap = {
-      id: mapId, team_id: 'team', event_id: eventId, name: '東１２３', event_day: '2026-11-13', hall: { id: hall, name: '東１２３', venue: { id: venueId, name: '東京ビッグサイト' } },
-      background_path: null, background_width: 1600, background_height: 1000, background_opacity: 1, numbering: { format: 'hyphenated', numberWidth: 2 },
-    } as never;
-    const staleCardMarkup = renderToStaticMarkup(createElement(MapManagement, {
+    const baseManagementProps = {
       teamName: '测试团',
       venues: [venueObj],
       halls: [hallObj],
-      templates: [t1Rev3],
-      appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
       activity: {
         id: eventId, name: 'C107', dayNumber: 1, day: '2026-11-13',
-        days: [{ date: '2026-11-13', number: 1 }],
+        days: [{ date: '2026-11-13', number: 1 }, { date: '2026-11-14', number: 2 }],
         venues: [{ id: venueId, name: '東京ビッグサイト' }],
         attachedHalls: [hallObj],
         halls: [{ hall: hallObj, venue: { id: venueId, name: '東京ビッグサイト' }, published: liveMap }],
       },
       activityOnly: true,
-      initialTab: 'activity',
+      initialTab: 'activity' as const,
       canEdit: true,
       canEditActivity: true,
       onEditTemplate() {},
       onApplyTemplate: async () => {},
       onPreviewReplacement: async () => ({ template_version_id: 'v', blocked: [], matched_count: 0, booth_count: 0 }),
+    };
+
+    // 2. MapManagement renders prominent revision diff banner + sync CTA on applied card when team template is newer in the same hall.
+    const staleCardMarkup = renderToStaticMarkup(createElement(MapManagement, {
+      ...baseManagementProps,
+      templates: [t1Rev3],
+      appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
     }));
     assert.match(staleCardMarkup, /模板已有新修订（修订 1 → 3）/);
     assert.match(staleCardMarkup, /同步更新到本活动/);
-    assert.match(staleCardMarkup, /团队共享模板（修订 3）/);
+    assert.match(staleCardMarkup, /已套用修订 1 · 团队共享模板（修订 3）/);
     assert.match(staleCardMarkup, /第1天现场生效中（修订 1）/);
 
-    // 3. No update banner when team template is localOnly or matches applied revision.
-    const syncedCardMarkup = renderToStaticMarkup(createElement(MapManagement, {
-      teamName: '测试团',
-      venues: [venueObj],
-      halls: [hallObj],
-      templates: [draft(templateId, 3, { localOnly: true })],
-      appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
-      activity: {
-        id: eventId, name: 'C107', dayNumber: 1, day: '2026-11-13',
-        days: [{ date: '2026-11-13', number: 1 }],
-        venues: [{ id: venueId, name: '東京ビッグサイト' }],
-        attachedHalls: [hallObj],
-        halls: [{ hall: hallObj, venue: { id: venueId, name: '東京ビッグサイト' }, published: liveMap }],
-      },
-      activityOnly: true,
-      initialTab: 'activity',
-      canEdit: true,
-      canEditActivity: true,
-      onEditTemplate() {},
-      onApplyTemplate: async () => {},
-      onPreviewReplacement: async () => ({ template_version_id: 'v', blocked: [], matched_count: 0, booth_count: 0 }),
-    }));
-    assert.doesNotMatch(syncedCardMarkup, /模板已有新修订/);
-    assert.doesNotMatch(syncedCardMarkup, /同步更新到本活动/);
+    // 3. No update banner when team template is localOnly or reassigned to another hall.
+    for (const templates of [[draft(templateId, 3, { localOnly: true })], [draft(templateId, 3, { hallId: otherHall })]]) {
+      const markup = renderToStaticMarkup(createElement(MapManagement, {
+        ...baseManagementProps,
+        templates,
+        appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
+      }));
+      assert.doesNotMatch(markup, /模板已有新修订/);
+      assert.doesNotMatch(markup, /同步更新到本活动/);
+    }
 
-    // 4. MapWorkspaceShell renders team template subtitle separately from live event-day status badge and save-and-update CTA.
+    // 4. Catalogue error / missing team templates never falsely displays 团队模板已删除.
+    const loadFailedMarkup = renderToStaticMarkup(createElement(MapManagement, {
+      ...baseManagementProps,
+      templates: [],
+      error: '团队地图资料暂时无法读取。',
+      appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
+    }));
+    assert.doesNotMatch(loadFailedMarkup, /团队模板已删除/);
+    assert.match(loadFailedMarkup, /已套用修订 1/);
+
+    // 5. Read-only card preview stays separate from explicit apply/update actions (no preview-triggered writes).
+    const managementSource = readFileSync(new URL('../src/components/MapManagement.tsx', import.meta.url), 'utf8');
+    assert.match(managementSource, /const openPreview = \(\) => openModal\(\{ kind: 'preview', template, editable \}\);/);
+    assert.match(managementSource, /onPreview=\{openPreview\}/);
+    assert.match(managementSource, /const openApply = \(\) => \{ if \(applicable && selectedHall\) previewActivityTemplate\(template, selectedHall\); \};/);
+
+    // 6. MapWorkspaceShell renders team template subtitle separately from live event-day status badge and save-and-update CTA.
     const shellMarkup = renderToStaticMarkup(createElement(MapWorkspaceShell, {
       title: '東１２３模板',
       subtitle: '团队共享模板（修订 3） · 東京ビッグサイト · 東１２３',

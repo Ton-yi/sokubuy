@@ -9,8 +9,8 @@ import type { Venue, VenueInput } from '../lib/venues.ts';
 import { addEventMapTemplate, applyMapTemplateRevision, applySavedActivityMap, attachEventMapHall, cancelMapTemplateApplication, deleteTeamMapAsset, listEventMapTemplates, loadActivityMapAssets, loadEventMapConfiguration, loadMapAssetCapabilities, loadMapCatalog, saveMapHall, saveMapVenue, type EventMapHallConfiguration, type MapAssetCapabilities, type MapCatalog } from '../lib/map-management.ts';
 import { attachActivityVenue, detachActivityMapLocation, loadActivityVenues } from '../lib/activity-map-venues.ts';
 import { loadAppliedActivityMapTemplates, removeAppliedActivityMapTemplate, updateAppliedActivityMapTemplates, type AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
-import { activityApplyActionLabel, activityDraftLabel, confirmApplyLabel, eventDayLabel, liveMapLabel, replacementCheckKey, replacementConfirmState,
-  teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
+import { activityApplyActionLabel, activityDraftLabel, canStartEditorActivityApply, confirmApplyLabel, eventDayLabel, liveMapLabel,
+  replacementCheckKey, replacementConfirmState, teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import { operationId } from '../lib/id.ts';
 import { readMapDrafts, readMapDraftVersions, removeLocalMapDraft } from '../lib/map-drafts.ts';
@@ -974,23 +974,25 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     !saved.localOnly && edit.file.cells.length && !fileValidationError && !locked && !entryDisabled && !activityLoading &&
     (mode === 'template' || !hallHasAppliedMap) && draftMatchesDay);
   const applyNeedsSave = Boolean(edit && (dirty || edit.localOnly || !saved || saved.revision !== edit.revision));
-  const liveMatchesEdit = Boolean(replacingLiveMap && edit && currentLiveUse?.template.id === edit.id && currentLiveUse.template.revision === edit.revision);
   const canSaveForApply = Boolean(mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates);
-  const canStartApply = Boolean(eventId && canApplyActivity && edit && currentHall && drafts && edit.file.cells.length && !fileValidationError &&
-    !busy && !syncing && !editingCell && !entryDisabled && !activityLoading && (!applyNeedsSave || canSaveForApply) &&
-    !(liveMatchesEdit && !applyNeedsSave) &&
-    (mode === 'template' || (!hallHasAppliedMap && currentConfiguration?.draft?.id === edit.id)));
+  const canStartApply = canStartEditorActivityApply({
+    eventId, canApplyActivity, mode, hasEdit: Boolean(edit), hasCurrentHall: Boolean(currentHall), hasDrafts: Boolean(drafts),
+    cellCount: edit?.file.cells.length ?? 0, fileValidationError, busy, syncing, editingCell, entryDisabled: Boolean(entryDisabled),
+    activityLoading, applyNeedsSave, canSaveForApply, hallHasAppliedMap,
+    activityDraftMatchesHall: Boolean(currentConfiguration?.draft?.id === edit?.id),
+  });
   const activityDayLabel = eventDayLabel(activityDayContext?.number ?? 1, activityDay);
   const liveStatus = eventId && capabilities?.canReadActivity && edit && currentHall && mode === 'template' && !activityLoading ? hallHasAppliedMap
     ? currentLiveUse
       ? { label: liveMapLabel(activityDayLabel, currentLiveUse.template.revision, currentLiveUse.template.id === edit.id ? undefined : currentLiveUse.template.file.name),
-        tone: currentLiveUse.template.id === edit.id && currentLiveUse.template.revision === edit.revision && !applyNeedsSave ? 'current' as const : 'stale' as const }
+        tone: !currentConfiguration?.draft && currentLiveUse.template.id === edit.id && currentLiveUse.template.revision === edit.revision && !applyNeedsSave
+          ? 'current' as const : 'stale' as const }
       : { label: `${activityDayLabel}现场已有地图`, tone: 'stale' as const }
     : { label: `${activityDayLabel}尚未套用此展厅地图`, tone: 'none' as const } : undefined;
-  const liveStatusHint = liveStatus?.tone === 'current' ? '现场地图与当前团队模板修订一致。'
+  const liveStatusHint = liveStatus?.tone === 'current' ? '现场地图源自当前团队模板修订。若曾通过活动草稿单独调整，仍可点击「更新本活动地图」核对并覆盖。'
     : liveStatus?.tone === 'stale' ? '保存团队模板不会自动改动现场地图。点击「更新本活动地图」同步到现场。'
     : liveStatus ? '保存团队模板后，可点击「套用到本活动」让成员在现场使用。' : undefined;
-  const replacementTarget = dialog === 'apply' && replacingLiveMap && currentLiveMap && saved && !saved.localOnly && saved.revision === edit?.revision && !liveMatchesEdit
+  const replacementTarget = dialog === 'apply' && replacingLiveMap && currentLiveMap && saved && !saved.localOnly && saved.revision === edit?.revision
     ? { template: saved, map: currentLiveMap, key: replacementCheckKey(saved, currentLiveMap.id) } : undefined;
   const applyCheckCurrent = replacementTarget && applyCheck?.key === replacementTarget.key ? applyCheck : undefined;
   const applyPreview = applyCheckCurrent?.status === 'ready' ? applyCheckCurrent.preview : undefined;
@@ -1169,7 +1171,6 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     : mode === 'activity' && hallHasAppliedMap ? '此展厅当天已有活动地图，请改用团队模板更新。'
     : mode === 'activity' && currentConfiguration?.draft?.id !== edit?.id ? '请先选择这份活动草稿对应的举办日。'
     : applyNeedsSave && !canSaveForApply ? '当前账号不能保存此地图。'
-    : liveMatchesEdit ? `${activityDayLabel}现场已使用此修订，修改并保存后可更新。`
     : '请先完成当前操作。';
   const applyActionHint = replacingLiveMap
     ? `${applyNeedsSave ? '保存最新修订后' : ''}自动核对摊位匹配，再更新${activityDayLabel}现场地图。`
@@ -1268,7 +1269,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           </p>}
           {applyDay.date !== activityDay && <p className="environment-error" role="alert">举办日已变更，请关闭后重新选择套用。</p>}
           {replacingLiveMap && !replacementTarget && !busy && <p className="environment-error" role="alert">
-            {liveMatchesEdit ? `${activityDayLabel}现场已使用此修订，无需更新。` : currentLiveMap ? '请先保存当前地图，再更新活动地图。' : '当天活动地图尚未读取完成，请关闭后重新读取。'}</p>}
+            {currentLiveMap ? '请先保存当前地图，再更新活动地图。' : '当天活动地图尚未读取完成，请关闭后重新读取。'}</p>}
           {applyChecking && <p className="map-workspace-apply-status is-checking" role="status">正在自动核对现有任务摊位匹配…</p>}
           {applyPreview && (applyGate.conflicts.length
             ? <div className="map-workspace-apply-status is-blocked" role="alert">

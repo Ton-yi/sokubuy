@@ -29,9 +29,14 @@ export function resolveActivityTemplateTab(manual: ManualActivityTemplateTab | u
 
 const isLocalOnly = (template: TeamTemplate) => Boolean('localOnly' in template && template.localOnly);
 
-/** The newest synced team template for an applied snapshot, only when it is a later revision. */
-export function newerTeamTemplate(applied: Pick<CloudMapDraft, 'id' | 'revision'>, teamTemplates: readonly TeamTemplate[]): CloudMapDraft | undefined {
-  const latest = teamTemplates.find(template => template.id === applied.id && !isLocalOnly(template));
+/** The newest synced team template for an applied snapshot in the same hall, only when it is a later revision. */
+export function newerTeamTemplate(
+  applied: Pick<CloudMapDraft, 'id' | 'revision' | 'hallId'>,
+  teamTemplates: readonly TeamTemplate[],
+): CloudMapDraft | undefined {
+  if (!applied.hallId) return undefined;
+  const latest = teamTemplates.find(template =>
+    template.id === applied.id && !isLocalOnly(template) && template.hallId === applied.hallId);
   return latest && latest.revision > applied.revision ? latest : undefined;
 }
 
@@ -68,3 +73,38 @@ export function replacementConfirmState(replacing: boolean, preview: MapReplacem
 }
 
 export const replacementCheckKey = (template: Pick<CloudMapDraft, 'id' | 'revision'>, mapId: string) => `${template.id}:${template.revision}@${mapId}`;
+
+export type EditorApplyStartInput = {
+  eventId?: string;
+  canApplyActivity: boolean;
+  mode: 'template' | 'activity';
+  hasEdit: boolean;
+  hasCurrentHall: boolean;
+  hasDrafts: boolean;
+  cellCount: number;
+  fileValidationError: string;
+  busy: boolean;
+  syncing: boolean;
+  editingCell: boolean;
+  entryDisabled: boolean;
+  activityLoading: boolean;
+  applyNeedsSave: boolean;
+  canSaveForApply: boolean;
+  hallHasAppliedMap: boolean;
+  activityDraftMatchesHall: boolean;
+};
+
+/**
+ * Whether the map editor's top-bar apply/update CTA is enabled.
+ * Intentionally allows `dirty` edits (auto-saves first) and allows replacing an
+ * existing live map in template mode without hard-locking on revision provenance
+ * (an activity draft may have diverged from its recorded source template revision).
+ */
+export function canStartEditorActivityApply(input: EditorApplyStartInput): boolean {
+  return Boolean(
+    input.eventId && input.canApplyActivity && input.hasEdit && input.hasCurrentHall && input.hasDrafts &&
+    input.cellCount > 0 && !input.fileValidationError && !input.busy && !input.syncing && !input.editingCell &&
+    !input.entryDisabled && !input.activityLoading && (!input.applyNeedsSave || input.canSaveForApply) &&
+    (input.mode === 'template' || (!input.hallHasAppliedMap && input.activityDraftMatchesHall)),
+  );
+}

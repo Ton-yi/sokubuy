@@ -690,8 +690,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const teamPage = !managementOnly && !taskManagement && !teamMapsTeamId && Boolean(workspaceLocation && !workspaceLocation.eventId);
   const previewEventId = !managementOnly && !taskManagement && !teamMapsTeamId && !selectedEvent && selectedTeam?.membershipKind === 'member'
     ? workspaceLocation?.eventId : null;
-  const workspaceBusy = submitting || creating || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || mapDraftLocked || accessBusy || calendarBusy || profileBusy;
+  const teamMapsExternalBusy = submitting || creating || eventCreating || membersBusy || teamBusy || routePermsBusy || directoryBusy || joinBusy || venueBusy || accessBusy || calendarBusy || profileBusy;
+  const workspaceBusy = teamMapsExternalBusy || mapDraftLocked;
   const busy = workspaceBusy || demandBusy || fixtureBusy;
+  // Do not feed the map editor's own dirty lock (`mapDraftLocked`) back into `TeamVenueWorkspace`,
+  // otherwise dirty templates disable the editor's "save and apply/update" action.
+  const teamMapsDisabled = teamMapsExternalBusy || demandBusy || fixtureBusy;
   const accessTeamId = selectedTeam?.id;
   const accessEventId = selectedEvent?.id;
   const accessUserId = user?.id;
@@ -1053,7 +1057,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       (selectedTeam.membershipKind === 'event_guest' && !canManageEvent)) return null;
     const mapAccessKey = `${selectedTeam.membershipKind}:${selectedTeam.role}:${selectedEvent?.role}`;
     return <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
-      activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={busy}
+      activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={teamMapsDisabled}
       mapWorkspace={mapWorkspace} onMapWorkspaceChange={open => {
         if (open && workspaceLocation) chooseWorkspace(workspaceLocation);
         onMapWorkspaceChange(open);

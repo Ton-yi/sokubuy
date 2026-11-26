@@ -391,47 +391,51 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     // In the activity view, cards may show an applied snapshot; editing always targets the team library's latest template.
     const teamTemplate = activityView ? templates.find(row => row.id === template.id) : template;
     const syncedTeamTemplate = teamTemplate && !('localOnly' in teamTemplate && teamTemplate.localOnly) ? teamTemplate : undefined;
+    const sameHallTeamTemplate = teamTemplate && teamTemplate.hallId === template.hallId ? teamTemplate : undefined;
+    const syncedHallTeamTemplate = syncedTeamTemplate && selectedHall && syncedTeamTemplate.hallId === selectedHall.id ? syncedTeamTemplate : undefined;
     const editable = Boolean(teamTemplate);
     const deletable = canEdit && editable && onDeleteTemplate && template.revision > 0;
     const day = activity?.day ?? null;
     const appliedTab = activityView && context?.tab === 'applied';
     const dayUse = appliedUseOnDay(uses, day);
     const newer = appliedTab && dayUse ? newerTeamTemplate(dayUse.template, templates) : undefined;
-    const applyTarget = appliedTab && syncedTeamTemplate ? syncedTeamTemplate : template;
-    const applied = activityView && selectedHall && isAppliedAt(applyTarget, selectedHall, day);
-    const applicable = activityView && canChooseActivityTemplate && availableTeamTemplateIds.has(template.id) && !applied && !newer;
+    const applied = activityView && selectedHall && isAppliedAt(template, selectedHall, day);
+    const applicable = activityView && Boolean(selectedHall) && canChooseActivityTemplate &&
+      template.hallId === selectedHall.id && availableTeamTemplateIds.has(template.id) && Boolean(syncedHallTeamTemplate) && !applied && !newer;
     const usageDays = uses.map(use => {
       const number = activity?.days?.find(entry => entry.date === use.eventDay)?.number ?? (use.eventDay === day ? activity?.dayNumber : undefined);
       return liveMapLabel(eventDayLabel(number, use.eventDay), use.template.revision);
     });
-    const showTemplate = () => applicable && selectedHall
-      ? previewActivityTemplate(applyTarget, selectedHall)
-      : openModal({ kind: 'preview', template, editable });
+    // Card thumbnail and 预览 stay strictly read-only so previewing never triggers addEventMapTemplate / replacement checks.
+    const openPreview = () => openModal({ kind: 'preview', template, editable });
+    const openApply = () => { if (applicable && selectedHall) previewActivityTemplate(template, selectedHall); };
     let deleteAction: DeleteAction | undefined;
     if (activityView && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
       deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, onClick: () => openModal({ kind: 'remove-activity-template', template }) };
     } else if (!activityView && deletable) {
       deleteAction = { label: `从团队删除地图模板 ${template.file.name}`, onClick: () => openModal({ kind: 'delete-template', template }) };
     }
-    const canSync = Boolean(newer && selectedHall && canChooseActivityTemplate && availableTeamTemplateIds.has(newer.id));
+    const canSync = Boolean(newer && selectedHall && newer.hallId === selectedHall.id && canChooseActivityTemplate && availableTeamTemplateIds.has(newer.id));
     const update: RevisionUpdate | undefined = newer && dayUse ? {
       from: dayUse.template.revision, to: newer.revision, dayLabel: currentDayLabel,
       onSync: canSync ? () => previewActivityTemplate(newer, selectedHall!) : undefined,
     } : undefined;
     const summary = activityView
-      ? appliedTab && teamTemplate && teamTemplate.revision !== template.revision
-        ? `已套用修订 ${template.revision} · ${teamTemplateLabel(teamTemplate.revision)}`
-        : teamTemplate ? teamTemplateLabel(teamTemplate.revision) : `已套用修订 ${template.revision} · 团队模板已删除`
+      ? appliedTab
+        ? sameHallTeamTemplate && sameHallTeamTemplate.revision !== template.revision
+          ? `已套用修订 ${template.revision} · ${teamTemplateLabel(sameHallTeamTemplate.revision)}`
+          : sameHallTeamTemplate ? teamTemplateLabel(sameHallTeamTemplate.revision) : `已套用修订 ${template.revision}`
+        : teamTemplateLabel(template.revision)
       : undefined;
-    const usesStale = Boolean(dayUse && syncedTeamTemplate && syncedTeamTemplate.revision > dayUse.template.revision);
+    const usesStale = Boolean(dayUse && syncedHallTeamTemplate && syncedHallTeamTemplate.revision > dayUse.template.revision);
     return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && editable}
-      onPreview={showTemplate} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
+      onPreview={openPreview} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
       deleteAction={deleteAction}
       summary={summary}
       uses={usageDays.length ? usageDays.join('、') : undefined}
       usesStale={usesStale}
       update={update}
-      apply={applicable ? { label: selectedConfiguration?.published ? '更新活动地图' : '套用到活动', onClick: showTemplate } : undefined} />;
+      apply={applicable ? { label: selectedConfiguration?.published ? '更新活动地图' : '套用到活动', onClick: openApply } : undefined} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {
@@ -493,7 +497,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     if (!activityView || !activity) return [{ text: `修订 ${template.revision}` }];
     if (modal.kind === 'preview' && modal.activityDraft) return [{ text: activityDraftLabel(currentDayLabel, template.revision), tone: 'draft' }];
     const labels: { text: string; tone?: 'team' | 'live' | 'stale' | 'draft' }[] = [];
-    const team = templates.find(row => row.id === template.id);
+    const team = templates.find(row => row.id === template.id && row.hallId === template.hallId);
     if (team) labels.push({ text: teamTemplateLabel(team.revision), tone: 'team' });
     if (!team || team.revision !== template.revision) labels.push({ text: `预览修订 ${template.revision}` });
     const live = modal.kind === 'apply' ? applyLiveUse
