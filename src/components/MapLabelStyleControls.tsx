@@ -80,18 +80,18 @@ function commonValue<Key extends keyof MapCellLabelStyle>(cells: readonly BoothC
   return cells.every(cell => cell.labelStyle?.[key] === first) ? first : 'mixed' as const;
 }
 
-export function CellMapLabelStyleControls({ cells, template = defaultMapLabelStyle, disabled, onChange, onReset }: {
+export function CellMapLabelStyleControls({ cells, template = defaultMapLabelStyle, disabled, onChange, onReset, collapsible = true }: {
   cells: readonly BoothCell[]; template?: MapLabelStyle; disabled: boolean;
   onChange: (patch: MapCellLabelStyle, historyGroup?: string) => void; onReset: () => void;
+  /** When false, render only the fields so a parent can host them in its own collapsible section. */
+  collapsible?: boolean;
 }) {
   const showPrefix = commonValue(cells, 'showPrefix');
   const fontScale = commonValue(cells, 'fontScale');
   const mode = commonValue(cells, 'mode');
   const templateMode = displayModes.find(([option]) => option === template.mode)?.[1];
 
-  return <details className="map-label-style-overrides">
-    <summary>编号显示</summary>
-    <fieldset className="map-label-style-fields" aria-label="所选格子的编号显示" disabled={disabled}>
+  const fields = <fieldset className="map-label-style-fields" aria-label="所选格子的编号显示" disabled={disabled}>
       <label>编号前缀<select value={typeof showPrefix === 'boolean' ? (showPrefix ? 'show' : 'hide') : showPrefix ?? 'inherit'}
         onChange={event => {
           const next = event.currentTarget.value;
@@ -119,6 +119,10 @@ export function CellMapLabelStyleControls({ cells, template = defaultMapLabelSty
       </select></label>
       <button type="button" className="text-button map-label-style-reset" disabled={!cells.some(cell => cell.labelStyle && Object.keys(cell.labelStyle).length)}
         onClick={onReset}>恢复跟随模板</button>
-    </fieldset>
+    </fieldset>;
+  if (!collapsible) return fields;
+  return <details className="map-label-style-overrides">
+    <summary>编号显示</summary>
+    {fields}
   </details>;
 }
