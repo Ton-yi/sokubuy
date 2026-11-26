@@ -35,6 +35,21 @@ export type SummaryImageRow = {
   actualMinor: number | null;
   result: SummaryResult | null;
   corrected?: boolean;
+  dayLabel?: string | null;
+  venueName?: string | null;
+  /** Shared classification from the on-screen filters; wins over the derived one when present. */
+  comparisonKind?: SummaryComparisonKind;
+  /** Receipt product bought for several customers and not allocated yet. */
+  pendingAllocation?: SummaryPendingAllocation | null;
+};
+
+export type SummaryComparisonKind = 'diff' | 'identical' | 'pending';
+export type SummaryPendingAllocation = {
+  groupKey: string;
+  candidateCount: number;
+  productQty: number | null;
+  productAmountMinor: number | null;
+  productUnitMinor?: number | null;
 };
 
 export type SummaryScopeChip = { key: string; label: string; tone?: 'default' | 'accent' | 'warn' };
@@ -51,7 +66,7 @@ export type SummaryImageInput = {
 };
 
 export type SummaryBadgeKind =
-  'full' | 'short' | 'unavailable' | 'over' | 'price' | 'correction' | 'expense' | 'cancelled' | 'pending';
+  'full' | 'short' | 'unavailable' | 'over' | 'price' | 'correction' | 'expense' | 'cancelled' | 'pending' | 'allocation' | 'diff';
 
 export type SummaryTone = 'ok' | 'warn' | 'danger' | 'info' | 'neutral';
 
@@ -61,6 +76,8 @@ export type SummaryBooth = {
   boothCode: string;
   boothName: string | null;
   boothInfoUrl: string | null;
+  dayLabel: string | null;
+  venueName: string | null;
   items: SummaryImageRow[];
   expenses: SummaryImageRow[];
   subtotalMinor: number;
@@ -76,6 +93,7 @@ export type SummaryStats = {
   hasExpense: boolean;
   totalMinor: number;
   unknownAmountCount: number;
+  pendingCount: number;
   diffCount: number;
 };
 
@@ -150,9 +168,11 @@ export const SUMMARY_BADGES: Record<SummaryBadgeKind, { label: string; tone: Sum
   expense: { label: '摊位费', tone: 'info' },
   cancelled: { label: '取消', tone: 'danger' },
   pending: { label: '待记录', tone: 'neutral' },
+  allocation: { label: '待分配', tone: 'info' },
+  diff: { label: '有差异', tone: 'warn' },
 };
 
-const DIFF_BADGES: readonly SummaryBadgeKind[] = ['short', 'unavailable', 'over', 'price', 'correction', 'cancelled'];
+const DIFF_BADGES: readonly SummaryBadgeKind[] = ['short', 'unavailable', 'over', 'price', 'correction', 'cancelled', 'diff'];
 
 const FONT_SANS = '"Inter", "Noto Sans JP", "Noto Sans TC", "Microsoft JhengHei", "Hiragino Sans", "PingFang TC", sans-serif';
 const FONT_MONO = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
@@ -309,31 +329,50 @@ function finiteInt(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-export function summaryRowsFromLedgerLines(lines: readonly ReconciliationLine[]): SummaryImageRow[] {
+export function summaryRowsFromLedgerLines(
+  lines: readonly ReconciliationLine[],
+  getComparisonKind?: (line: ReconciliationLine) => SummaryComparisonKind,
+): SummaryImageRow[] {
   return lines.map(line => {
     const pricing = line.boothPricing;
     const expense = Boolean(line.boothExpenseId);
     const original = line.originalActualMinor;
     const corrected = Boolean(line.proposal) ||
       (original !== undefined && original !== null && original !== line.actualMinor);
-    return {
+    const allocating = !expense && Boolean(pricing?.pendingAllocation);
+    const pendingAllocation: SummaryPendingAllocation | null = allocating && pricing ? {
+      groupKey: JSON.stringify([pricing.receiptId, pricing.productKey]),
+      candidateCount: pricing.pendingRequestCount,
+      productQty: finiteInt(pricing.productQuantity),
+      productAmountMinor: finiteInt(pricing.productAmountMinor),
+      productUnitMinor: finiteInt(pricing.actualUnitPriceMinor),
+    } : null;
+    const dayLabel = line.dayNumber !== null && line.dayNumber !== undefined ? `第 ${line.dayNumber} 日` : line.eventDay;
+    const row: SummaryImageRow = {
       key: line.taskId ?? line.requestId,
       kind: expense ? 'expense' : 'item',
       hallName: line.hallName,
       boothCode: line.boothCode || '未定位摊位',
       boothName: line.boothName ?? null,
       boothInfoUrl: line.boothInfoUrl ?? null,
+      boothKey: JSON.stringify([line.eventDay, line.venueName, line.hallName, line.boothCode]),
+      dayLabel,
+      venueName: line.venueName,
       itemName: line.itemName,
       unitLabel: line.unitLabel,
       customerName: line.customerName,
       plannedQty: expense ? null : finiteInt(line.quantityRequested),
-      plannedUnitMinor: expense ? null : finiteInt(line.referencePriceMinor ?? pricing?.referenceUnitPriceMinor),
-      actualQty: expense ? null : finiteInt(line.quantity),
-      actualUnitMinor: expense ? null : finiteInt(line.unitPriceMinor ?? pricing?.actualUnitPriceMinor),
-      actualMinor: safeMinor(line.actualMinor),
-      result: expense ? null : line.resultStatus,
+      plannedUnitMinor: expense ? null : finiteInt(pricing?.referenceUnitPriceMinor ?? line.referencePriceMinor),
+      actualQty: expense || allocating ? null : finiteInt(line.quantity),
+      // A receipt product price is the shop price; line.unitPriceMinor can be a prorated allocation spend.
+      actualUnitMinor: expense || allocating ? null : pricing ? finiteInt(pricing.actualUnitPriceMinor) : finiteInt(line.unitPriceMinor),
+      actualMinor: allocating ? null : safeMinor(line.actualMinor),
+      result: expense || allocating ? null : line.resultStatus,
       corrected,
-    } satisfies SummaryImageRow;
+      pendingAllocation,
+    };
+    if (getComparisonKind) row.comparisonKind = getComparisonKind(line);
+    return row;
   });
 }
 
@@ -356,35 +395,58 @@ export type FieldComparisonSummarySource = {
   } | null;
   receiptProduct?: { referenceUnitPriceMinor?: number | null; actualUnitPriceMinor?: number | null } | null;
   corrected?: boolean;
+  boothKey?: string;
+  dayLabel?: string | null;
+  venueName?: string | null;
+  comparisonKind?: SummaryComparisonKind;
+  pendingAllocation?: SummaryPendingAllocation | null;
 };
 
 export function summaryRowFromFieldComparison(src: FieldComparisonSummarySource): SummaryImageRow {
-  const purchase = src.purchase ?? null;
+  const allocating = Boolean(src.pendingAllocation);
+  const purchase = allocating ? null : src.purchase ?? null;
   const product = src.receiptProduct ?? null;
-  return {
+  const row: SummaryImageRow = {
     key: src.taskId,
     kind: 'item',
     hallName: src.hallName,
     boothCode: src.boothCode || '未定位摊位',
     boothName: src.boothName ?? null,
     boothInfoUrl: src.boothInfoUrl ?? null,
+    dayLabel: src.dayLabel ?? null,
+    venueName: src.venueName ?? null,
     itemName: src.itemName,
     unitLabel: src.unitLabel,
     customerName: src.customerName,
     plannedQty: finiteInt(src.quantityRequested),
     plannedUnitMinor: finiteInt(product?.referenceUnitPriceMinor ?? src.referenceUnitPriceMinor),
     actualQty: purchase ? finiteInt(purchase.quantity) : null,
-    actualUnitMinor: purchase ? finiteInt(purchase.unitPriceMinor ?? product?.actualUnitPriceMinor) : null,
+    // With a receipt product the shop price is authoritative; purchase.unitPriceMinor may be a prorated allocation.
+    actualUnitMinor: purchase ? finiteInt(product ? product.actualUnitPriceMinor : purchase.unitPriceMinor) : null,
     actualMinor: purchase ? finiteInt(purchase.amountMinor) : null,
     result: purchase ? purchase.resultStatus : null,
     corrected: src.corrected,
+    pendingAllocation: src.pendingAllocation ?? null,
   };
+  if (src.boothKey !== undefined) row.boothKey = src.boothKey;
+  if (src.comparisonKind !== undefined) row.comparisonKind = src.comparisonKind;
+  return row;
 }
 
 export function deriveSummaryRowBadges(row: SummaryImageRow): SummaryBadgeKind[] {
   if (row.kind === 'expense') return ['expense'];
+  const badges = deriveBaseBadges(row);
+  if (row.comparisonKind === 'identical') {
+    return badges.filter(badge => badge !== 'short' && badge !== 'over' && badge !== 'price');
+  }
+  if (row.comparisonKind === 'diff' && !badges.some(badge => DIFF_BADGES.includes(badge))) badges.push('diff');
+  return badges;
+}
+
+function deriveBaseBadges(row: SummaryImageRow): SummaryBadgeKind[] {
   const badges: SummaryBadgeKind[] = [];
-  if (row.result === 'cancelled') badges.push('cancelled');
+  if (row.pendingAllocation) badges.push('allocation');
+  else if (row.result === 'cancelled') badges.push('cancelled');
   else if (row.result === 'unavailable') badges.push('unavailable');
   else if (row.actualQty === null && row.result === null) badges.push('pending');
   else {
@@ -403,30 +465,61 @@ export function deriveSummaryRowBadges(row: SummaryImageRow): SummaryBadgeKind[]
 }
 
 export function isSummaryDiffRow(row: SummaryImageRow): boolean {
+  if (row.kind !== 'expense' && row.comparisonKind) return row.comparisonKind === 'diff';
   return deriveSummaryRowBadges(row).some(badge => DIFF_BADGES.includes(badge));
+}
+
+/**
+ * Receipt products bought for several customers and not allocated yet. Mirrors
+ * `ledgerTotal`: the product money/quantity counts once, and only when every
+ * candidate row of the receipt is present; otherwise the amount stays unknown.
+ */
+export function summaryAllocationTotals(rows: readonly SummaryImageRow[]) {
+  const groups = new Map<string, SummaryImageRow[]>();
+  for (const row of rows) {
+    if (row.kind === 'expense' || !row.pendingAllocation) continue;
+    const group = groups.get(row.pendingAllocation.groupKey);
+    if (group) group.push(row);
+    else groups.set(row.pendingAllocation.groupKey, [row]);
+  }
+  let qty = 0;
+  let minor = 0;
+  let unknown = 0;
+  for (const group of groups.values()) {
+    const info = group[0].pendingAllocation!;
+    if (group.length === info.candidateCount && info.productAmountMinor !== null) {
+      minor += info.productAmountMinor;
+      qty += info.productQty ?? 0;
+    } else unknown++;
+  }
+  return { qty, minor, unknown, groups: groups.size };
 }
 
 export function groupSummaryBooths(rows: readonly SummaryImageRow[]): SummaryBooth[] {
   const booths = new Map<string, SummaryBooth>();
+  const members = new Map<string, SummaryImageRow[]>();
   for (const row of rows) {
-    const key = row.boothKey ?? `${row.hallName ?? ''}|${row.boothCode}`;
+    const key = row.boothKey ?? JSON.stringify([row.dayLabel ?? '', row.venueName ?? '', row.hallName ?? '', row.boothCode]);
     let booth = booths.get(key);
     if (!booth) {
       booth = { key, hallName: row.hallName, boothCode: row.boothCode, boothName: null, boothInfoUrl: null,
-        items: [], expenses: [], subtotalMinor: 0 };
+        dayLabel: row.dayLabel ?? null, venueName: row.venueName ?? null, items: [], expenses: [], subtotalMinor: 0 };
       booths.set(key, booth);
+      members.set(key, []);
     }
     if (!booth.boothName && row.boothName) booth.boothName = row.boothName;
     if (!booth.boothInfoUrl && row.boothInfoUrl) booth.boothInfoUrl = row.boothInfoUrl;
     (row.kind === 'expense' ? booth.expenses : booth.items).push(row);
+    members.get(key)!.push(row);
     booth.subtotalMinor += row.actualMinor ?? 0;
   }
+  for (const [key, booth] of booths) booth.subtotalMinor += summaryAllocationTotals(members.get(key)!).minor;
   return [...booths.values()];
 }
 
 export function computeSummaryStats(rows: readonly SummaryImageRow[]): SummaryStats {
   const stats: SummaryStats = { boothCount: groupSummaryBooths(rows).length, itemCount: 0, plannedQty: 0, actualQty: 0,
-    productMinor: 0, expenseMinor: 0, hasExpense: false, totalMinor: 0, unknownAmountCount: 0, diffCount: 0 };
+    productMinor: 0, expenseMinor: 0, hasExpense: false, totalMinor: 0, unknownAmountCount: 0, pendingCount: 0, diffCount: 0 };
   for (const row of rows) {
     if (row.kind === 'expense') {
       stats.hasExpense = true;
@@ -439,7 +532,13 @@ export function computeSummaryStats(rows: readonly SummaryImageRow[]): SummarySt
     stats.productMinor += row.actualMinor ?? 0;
     if (row.actualMinor === null && (row.actualQty ?? 0) > 0) stats.unknownAmountCount++;
     if (isSummaryDiffRow(row)) stats.diffCount++;
+    const badges = deriveSummaryRowBadges(row);
+    if (badges.includes('pending') || badges.includes('allocation')) stats.pendingCount++;
   }
+  const allocation = summaryAllocationTotals(rows);
+  stats.actualQty += allocation.qty;
+  stats.productMinor += allocation.minor;
+  stats.unknownAmountCount += allocation.unknown;
   stats.totalMinor = stats.productMinor + stats.expenseMinor;
   return stats;
 }
@@ -499,6 +598,8 @@ type Ctx = {
   stats: SummaryStats;
   accent: ReturnType<typeof summaryAccent>;
   timestamp: string;
+  multiDay: boolean;
+  multiVenue: boolean;
 };
 
 function fontOf(ctx: Ctx) {
@@ -639,6 +740,14 @@ function planChips(ctx: Ctx): Block | null {
   };
 }
 
+/** Sub-label of the 差异项 KPI: "all identical" is only claimed when nothing is pending. */
+export function diffSubLabel(stats: Pick<SummaryStats, 'diffCount' | 'pendingCount' | 'itemCount'>): string {
+  if (stats.diffCount > 0) return '需留意';
+  if (stats.itemCount > 0 && stats.pendingCount >= stats.itemCount) return '尚未记录';
+  if (stats.pendingCount > 0) return `另有 ${stats.pendingCount} 项待记录`;
+  return stats.itemCount > 0 ? '全部一致' : '';
+}
+
 function planKpis(ctx: Ctx): Block {
   const f = fontOf(ctx);
   const { stats } = ctx;
@@ -654,7 +763,7 @@ function planKpis(ctx: Ctx): Block {
     { label: '商品小计', value: formatSummaryYen(stats.productMinor), col: 2, span: 1, row: 0 },
   ];
   if (stats.hasExpense) cells.push({ label: '摊位费', value: formatSummaryYen(stats.expenseMinor), col: 3, span: 1, row: 0 });
-  cells.push({ label: '差异项', value: String(stats.diffCount), sub: stats.diffCount === 0 ? '全部一致' : '需留意', col: 0, span: 1, row: 1 });
+  cells.push({ label: '差异项', value: String(stats.diffCount), sub: diffSubLabel(stats), col: 0, span: 1, row: 1 });
   cells.push({ label: '实付合计 JPY', value: formatSummaryYen(stats.totalMinor),
     sub: stats.unknownAmountCount > 0 ? `另有 ${stats.unknownAmountCount} 项未计价` : undefined,
     col: 1, span: cols - 1, row: 1, strong: true });
@@ -712,7 +821,7 @@ function planItemRow(ctx: Ctx, row: SummaryImageRow, pad: number): RowPlan {
   const qtyUnit = row.unitLabel ?? '';
   const planned = row.plannedQty === null ? '要买 —'
     : `要买 ${row.plannedQty}${qtyUnit}${row.plannedUnitMinor !== null ? '×' + formatSummaryYen(row.plannedUnitMinor) : ''}`;
-  const actual = row.result === 'unavailable' ? '无货' : row.result === 'cancelled' ? '已取消'
+  const actual = row.pendingAllocation ? '待分配' : row.result === 'unavailable' ? '无货' : row.result === 'cancelled' ? '已取消'
     : row.actualQty === null ? '尚未记录'
       : `实购 ${row.actualQty}${qtyUnit}${row.actualUnitMinor !== null ? '×' + formatSummaryYen(row.actualUnitMinor) : ''}`;
   return {
@@ -744,7 +853,7 @@ function planCompactOverview(ctx: Ctx, booth: SummaryBooth, pad: number): RowPla
   for (const row of booth.items) for (const kind of deriveSummaryRowBadges(row)) counts.set(kind, (counts.get(kind) ?? 0) + 1);
   const items: BadgeItem[] = [...counts.entries()].map(([kind, n]) => ({ label: `${SUMMARY_BADGES[kind].label} ×${n}`, tone: SUMMARY_BADGES[kind].tone }));
   const badges = layoutBadges(ctx, items, innerW, 99);
-  const qty = booth.items.reduce((s, r) => s + (r.actualQty ?? 0), 0);
+  const qty = booth.items.reduce((s, r) => s + (r.actualQty ?? 0), 0) + summaryAllocationTotals(booth.items).qty;
   const planned = booth.items.reduce((s, r) => s + (r.plannedQty ?? 0), 0);
   const summary = `共 ${booth.items.length} 项 · 实购/原需 ${qty}/${planned} 件`;
   const height = 8 + 18 + (badges.length ? 6 + badgeBlockHeight(badges.length) : 0) + 10;
@@ -765,7 +874,8 @@ function planBooth(ctx: Ctx, booth: SummaryBooth): BoothPlan {
   const hint = boothLinkHint(booth.boothInfoUrl);
   const hintText = hint ? truncateText(`↗ ${hint}`, 190, s => ctx.measure(s, f.small)) : null;
   const hintW = hintText ? Math.ceil(ctx.measure(hintText, f.small)) : 0;
-  const hall = booth.hallName ? `${booth.hallName} · ${booth.boothCode}` : booth.boothCode;
+  const hall = [ctx.multiDay ? booth.dayLabel : null, ctx.multiVenue ? booth.venueName : null, booth.hallName, booth.boothCode]
+    .filter((part): part is string => Boolean(part)).join(' · ');
   const circle = booth.boothName ? truncateText(booth.boothName, innerW, s => ctx.measure(s, f.body)) : null;
   const headerH = pad - 2 + 22 + (circle ? 24 : 0) + 8;
   const rows: RowPlan[] = ctx.compact
@@ -933,6 +1043,8 @@ export function measureSummaryImageLayout(
   const ctx: Ctx = {
     measure, compact: Boolean(options.compact), input, stats: computeSummaryStats(input.rows),
     accent: summaryAccent(input.theme), timestamp: formatSummaryTimestamp(input.generatedAt),
+    multiDay: new Set(input.rows.map(r => r.dayLabel ?? '')).size > 1,
+    multiVenue: new Set(input.rows.map(r => r.venueName ?? '')).size > 1,
   };
   const pages = planPages(ctx, options.maxPageHeight ?? Number.POSITIVE_INFINITY);
   emitFooters(ctx, pages);

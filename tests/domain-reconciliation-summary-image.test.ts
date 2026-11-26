@@ -15,6 +15,7 @@ import {
   canShareSummaryImageFiles,
   computeSummaryStats,
   deriveSummaryRowBadges,
+  diffSubLabel,
   formatSummaryFileSize,
   formatSummaryTimestamp,
   formatSummaryYen,
@@ -460,4 +461,127 @@ test('canShare feature detection and AbortError handling', async () => {
   const abort = Object.assign(new Error('cancelled'), { name: 'AbortError' });
   assert.equal(await shareSummaryImageFiles({ share: async () => { throw abort; } }, [file]), 'cancelled');
   await assert.rejects(shareSummaryImageFiles({ share: async () => { throw new Error('NotAllowedError'); } }, [file]), /NotAllowedError/);
+});
+
+// ── Review fixes: pending allocation, grouping, shared classification, KPI wording, receipt price ──
+
+const alloc = (groupKey: string, candidateCount: number, productQty: number | null = 5, productAmountMinor: number | null = 5000) =>
+  ({ groupKey, candidateCount, productQty, productAmountMinor, productUnitMinor: 1000 });
+const allocRow = (key: string, groupKey: string, candidateCount: number, extra: Partial<SummaryImageRow> = {}) =>
+  row({ key, itemName: `共买商品 ${key}`, plannedQty: 2, actualQty: null, actualUnitMinor: null, actualMinor: null, result: null,
+    pendingAllocation: alloc(groupKey, candidateCount), ...extra });
+
+test('pending allocation: product money counts once and only when every candidate row is present', () => {
+  const full = [allocRow('a', 'g1', 2), allocRow('b', 'g1', 2), row({ key: 'n', boothCode: 'Z-1', actualMinor: 1000, actualQty: 1, plannedQty: 1, actualUnitMinor: 1000 })];
+  assert.deepEqual(deriveSummaryRowBadges(full[0]), ['allocation']);
+  const stats = computeSummaryStats(full);
+  assert.equal(stats.productMinor, 6000);
+  assert.equal(stats.actualQty, 6);
+  assert.equal(stats.totalMinor, 6000);
+  assert.equal(stats.unknownAmountCount, 0);
+  assert.equal(stats.pendingCount, 2);
+  assert.equal(groupSummaryBooths(full)[0].subtotalMinor, 5000);
+
+  // a customer filter that leaves only one of the two candidates must not charge the receipt
+  const filtered = computeSummaryStats([allocRow('a', 'g1', 2)]);
+  assert.equal(filtered.productMinor, 0);
+  assert.equal(filtered.actualQty, 0);
+  assert.equal(filtered.unknownAmountCount, 1);
+  assert.equal(groupSummaryBooths([allocRow('a', 'g1', 2)])[0].subtotalMinor, 0);
+  // unknown product amount stays unknown even with all candidates present
+  const noAmount = [allocRow('a', 'g2', 1)].map(r => ({ ...r, pendingAllocation: alloc('g2', 1, 3, null) }));
+  assert.equal(computeSummaryStats(noAmount).unknownAmountCount, 1);
+
+  const text = allText(measureSummaryImageLayout(input(full), measure).pages[0].ops);
+  assert.ok(text.includes('待分配'));
+  assert.ok(text.includes('¥6,000'));
+});
+
+test('ledger converter keeps pending allocation, receipt unit price, venue/day grouping and shared classification', () => {
+  const base = {
+    requestId: 'req-1', taskId: 'task-1', boothId: 'b1', boothCode: 'A-01', boothName: '月见堂', eventDay: '2026-11-27', dayNumber: 1, venueName: 'Big Site',
+    hallName: '东1', itemName: '新刊', unitLabel: '册', quantityRequested: 3, referencePriceMinor: 1000, plannedMinor: '3000', correctionMinor: null,
+    actualMinor: '1200', quantity: 3, unitPriceMinor: 400, resultStatus: 'purchased', note: null, customerName: '小明', purchaseId: 'p1', recorderId: 'u2', proposal: null,
+  };
+  const pricing = { receiptId: 'rc1', productKey: 'k1', pendingRequestCount: 2, amountSource: 'products', referenceUnitPriceMinor: 1000, actualUnitPriceMinor: 1500,
+    productQuantity: 6, productRequestedQuantity: 6, productAmountMinor: 9000, receiptAmountMinor: 9000, pendingAllocation: true };
+  const lines = [
+    { ...base, boothPricing: pricing } as unknown as ReconciliationLine,
+    { ...base, taskId: 'task-2', requestId: 'req-2', boothPricing: { ...pricing, pendingAllocation: false } } as unknown as ReconciliationLine,
+    { ...base, taskId: 'task-3', requestId: 'req-3', eventDay: '2026-11-28', dayNumber: 2 } as unknown as ReconciliationLine,
+  ];
+  const rows = summaryRowsFromLedgerLines(lines, line => line.taskId === 'task-3' ? 'diff' : 'identical');
+  assert.deepEqual(rows[0].pendingAllocation, { groupKey: JSON.stringify(['rc1', 'k1']), candidateCount: 2, productQty: 6, productAmountMinor: 9000, productUnitMinor: 1500 });
+  assert.equal(rows[0].actualMinor, null);
+  assert.equal(rows[0].actualQty, null);
+  assert.equal(rows[0].result, null);
+  // allocated receipt row: shop price from the receipt, allocated money from the line
+  assert.equal(rows[1].actualUnitMinor, 1500);
+  assert.equal(rows[1].actualMinor, 1200);
+  assert.equal(rows[1].pendingAllocation, null);
+  // plain line keeps the line unit price
+  assert.equal(rows[2].actualUnitMinor, 400);
+  assert.equal(rows[0].venueName, 'Big Site');
+  assert.equal(rows[0].dayLabel, '第 1 日');
+  assert.equal(rows[2].dayLabel, '第 2 日');
+  assert.equal(rows[0].boothKey, JSON.stringify(['2026-11-27', 'Big Site', '东1', 'A-01']));
+  assert.deepEqual(rows.map(r => r.comparisonKind), ['identical', 'identical', 'diff']);
+  // same booth code on two days stays two cards and the headers carry the day
+  const booths = groupSummaryBooths(rows);
+  assert.equal(booths.length, 2);
+  const text = allText(measureSummaryImageLayout(input(rows), measure).pages[0].ops);
+  assert.ok(text.includes('第 1 日 · 东1 · A-01'));
+  assert.ok(text.includes('第 2 日 · 东1 · A-01'));
+  // single-day export keeps the compact header
+  assert.ok(allText(measureSummaryImageLayout(input(rows.slice(0, 2)), measure).pages[0].ops).includes('东1 · A-01'));
+});
+
+test('comparisonKind keeps row badges and the diff KPI in sync with the on-screen classification', () => {
+  const manual = row({ key: 'm', comparisonKind: 'diff' });
+  assert.deepEqual(deriveSummaryRowBadges(manual), ['full', 'diff']);
+  assert.equal(isSummaryDiffRow(manual), true);
+  assert.equal(SUMMARY_BADGES.diff.label, '有差异');
+  const same = row({ key: 's', actualQty: 1, comparisonKind: 'identical' });
+  assert.deepEqual(deriveSummaryRowBadges(same), []);
+  assert.equal(isSummaryDiffRow(same), false);
+  const specific = row({ key: 'p', actualQty: 1, comparisonKind: 'diff' });
+  assert.deepEqual(deriveSummaryRowBadges(specific), ['short']);
+  const pending = row({ key: 'q', result: null, actualQty: null, actualMinor: null, comparisonKind: 'pending' });
+  assert.equal(isSummaryDiffRow(pending), false);
+  const stats = computeSummaryStats([manual, same, specific, pending]);
+  assert.equal(stats.diffCount, 2);
+  const unallocated = summaryRowFromFieldComparison({ taskId: 'u', boothCode: 'U-1', hallName: null, itemName: '未分配商品', quantityRequested: 2,
+    referenceUnitPriceMinor: null, purchase: { quantity: 2, unitPriceMinor: 300, amountMinor: 600, resultStatus: 'purchased' }, comparisonKind: 'diff', boothKey: 'u-key', venueName: 'V', dayLabel: '第 1 日' });
+  assert.equal(unallocated.boothKey, 'u-key');
+  assert.equal(unallocated.venueName, 'V');
+  assert.ok(deriveSummaryRowBadges(unallocated).includes('diff'));
+});
+
+test('KPI wording: all-identical is only claimed when nothing is pending', () => {
+  assert.equal(diffSubLabel({ diffCount: 2, pendingCount: 1, itemCount: 5 }), '需留意');
+  assert.equal(diffSubLabel({ diffCount: 0, pendingCount: 3, itemCount: 3 }), '尚未记录');
+  assert.equal(diffSubLabel({ diffCount: 0, pendingCount: 2, itemCount: 5 }), '另有 2 项待记录');
+  assert.equal(diffSubLabel({ diffCount: 0, pendingCount: 0, itemCount: 5 }), '全部一致');
+  assert.equal(diffSubLabel({ diffCount: 0, pendingCount: 0, itemCount: 0 }), '');
+  const onlyPending = allText(measureSummaryImageLayout(input([row({ result: null, actualQty: null, actualMinor: null })]), measure).pages[0].ops);
+  assert.ok(onlyPending.includes('尚未记录'));
+  assert.ok(!onlyPending.includes('全部一致'));
+  const mixed = allText(measureSummaryImageLayout(input([row(), row({ key: 'x', result: null, actualQty: null, actualMinor: null })]), measure).pages[0].ops);
+  assert.ok(mixed.includes('另有 1 项待记录'));
+  assert.ok(allText(measureSummaryImageLayout(input([row()]), measure).pages[0].ops).includes('全部一致'));
+});
+
+test('field comparison: receipt product price wins over the prorated purchase unit price', () => {
+  const withProduct = summaryRowFromFieldComparison({ taskId: 'r', boothCode: 'C-3', hallName: null, itemName: '色纸', quantityRequested: 2, referenceUnitPriceMinor: 800,
+    purchase: { quantity: 2, unitPriceMinor: 350, amountMinor: 700, resultStatus: 'purchased' }, receiptProduct: { referenceUnitPriceMinor: 800 } });
+  assert.equal(withProduct.actualUnitMinor, null);
+  assert.equal(withProduct.actualMinor, 700);
+  const priced = summaryRowFromFieldComparison({ taskId: 'r2', boothCode: 'C-3', hallName: null, itemName: '色纸', quantityRequested: 2, referenceUnitPriceMinor: 800,
+    purchase: { quantity: 2, unitPriceMinor: 350, amountMinor: 700, resultStatus: 'purchased' }, receiptProduct: { referenceUnitPriceMinor: 800, actualUnitPriceMinor: 900 } });
+  assert.equal(priced.actualUnitMinor, 900);
+  const pend = summaryRowFromFieldComparison({ taskId: 'r3', boothCode: 'C-3', hallName: null, itemName: '色纸', quantityRequested: 2, referenceUnitPriceMinor: 800,
+    purchase: { quantity: 2, unitPriceMinor: 350, amountMinor: 700, resultStatus: 'purchased' }, pendingAllocation: alloc('g', 2) });
+  assert.equal(pend.actualQty, null);
+  assert.equal(pend.actualMinor, null);
+  assert.deepEqual(deriveSummaryRowBadges(pend), ['allocation']);
 });
