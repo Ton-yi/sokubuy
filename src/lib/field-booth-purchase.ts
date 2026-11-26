@@ -64,11 +64,14 @@ const bucket = 'stallrun-booth-notes';
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 const validMoney = (v: number | null) => v === null || Number.isSafeInteger(v) && v >= 0;
 
-function rpcError(error: { code: string } | null, fallback: string) {
+function rpcError(error: { code: string; message?: string } | null, fallback: string) {
   if (!error) return;
   if (error.code === '42501') throw new FieldWriteRejectedError('当前账号无权操作这一天的摊位。');
   if (error.code === '40001') throw new FieldWriteRejectedError('摊位需求或分配状态已更新，请核对最新记录。');
   if (error.code === '23514') throw new FieldWriteRejectedError('当前账目已锁定，或该商品还需要在对照中分配。');
+  if (error.code === '22023' && error.message === 'Invalid quantity.') {
+    throw new FieldWriteRejectedError('服务器未接受这项实购数量，请核对数量限制。');
+  }
   if (['22023', '22P02', '22003', '23505', '23503'].includes(error.code)) {
     throw new FieldWriteRejectedError('请核对本摊位的商品数量、金额和已上传图片。');
   }
@@ -151,8 +154,10 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   const entries = new Map(draft.products.map(item => [item.key, item]));
   const grouping = fieldBoothProductGroups(working);
   const products = grouping.map(group => {
-    const quantity = draft.outcome === 'unavailable' ? 0 : draft.outcome === 'purchased' ? group.quantity : entries.get(group.key)?.quantity;
-    if (quantity === undefined || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > group.quantity) {
+    const entryQty = entries.get(group.key)?.quantity;
+    const quantity = draft.outcome === 'unavailable' ? 0
+      : draft.outcome === 'purchased' && (entryQty === undefined || entryQty < group.quantity) ? group.quantity : entryQty;
+    if (quantity === undefined || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 1_000_000) {
       throw new FieldWriteRejectedError('请按商品核对实际购买数。');
     }
     const actual = entries.get(group.key)?.actualUnitPriceMinor;
@@ -232,7 +237,7 @@ export async function loadBoothPurchaseAllocations(client: SupabaseClient, scope
       && typeof item.boothCode === 'string' && typeof item.note === 'string' && validMoney(item.amountMinor)
       && (item.eventDay === null || typeof item.eventDay === 'string') && Array.isArray(item.products)
       && item.products.every(product => product && typeof product.key === 'string' && typeof product.name === 'string'
-        && typeof product.unitLabel === 'string' && Number.isSafeInteger(product.quantity) && product.quantity > 0
+        && typeof product.unitLabel === 'string' && Number.isSafeInteger(product.quantity) && product.quantity > 0 && product.quantity <= 1_000_000
         && (product.actualUnitPriceMinor === undefined || validMoney(product.actualUnitPriceMinor))
         && (product.referenceUnitPriceMinor === undefined || validMoney(product.referenceUnitPriceMinor))
         && validMoney(product.amountMinor) && Array.isArray(product.requests)
@@ -246,10 +251,11 @@ export async function loadBoothPurchaseAllocations(client: SupabaseClient, scope
 }
 
 export async function allocateBoothPurchase(client: SupabaseClient, scope: Scope, operationId: string, allocation: BoothPurchaseAllocation,
-  quantities: Readonly<Record<string, number>>, signal: AbortSignal) {
+  quantities: Readonly<Record<string, number>>, signal: AbortSignal, unallocated?: Readonly<Record<string, number>>) {
   const data = await request(client, scope, 'allocate_field_booth_purchase', {
     p_operation_id: operationId, p_receipt_id: allocation.id,
     p_expected_revision: allocation.revision, p_quantities: quantities,
+    ...(unallocated && Object.values(unallocated).some(quantity => quantity > 0) && { p_unallocated: unallocated }),
   }, signal);
   if (typeof data?.revision !== 'string') throw new Error('未取得分配回执，请重试。');
   return data as { revision: string };

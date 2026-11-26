@@ -557,7 +557,15 @@ try {
   })), 'Only the push title literals may change.');
   await verify('verify-push-title-display-name.sql');
 
-  for (const table of ['private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
+  stage = 'flexible purchase quantities and unallocated ledger';
+  const flexibleQuantities = await read('database/field-flexible-quantities.sql');
+  assert.equal(await read('supabase/migrations/20261126010000_field_flexible_quantities.sql'), flexibleQuantities);
+  await db.exec(flexibleQuantities);
+  await verify('verify-field-booth-purchase-prices.sql');
+  await verify('verify-field-flexible-quantities.sql');
+
+  for (const table of ['private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
+    'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
     'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',

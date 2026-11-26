@@ -5,7 +5,7 @@ import type { FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './field-mark-panel.css';
 
-export type FieldMarkHallOption = { id: string; name: string };
+export type FieldMarkHallOption = { id: string; name: string; venueName?: string };
 export type FieldMarkBoothOption = {
   id: string;
   code: string;
@@ -67,6 +67,16 @@ function FieldMarkAction({ target, label, onMark, busy, command, description }: 
     }}>{label}</button>;
 }
 
+export function FieldMarkCommandPreview({ command, boothCode, hallLabel }: {
+  command: FieldMarkCommand; boothCode?: string; hallLabel?: string;
+}) {
+  const previewPrefix = boothCode ? `@@${boothCode} ` : hallLabel ? `@${hallLabel} ` : '';
+  return <div className="field-mark-command-preview" role="status" aria-live="polite" aria-label="快捷指令预览">
+    <small>发送草稿预览</small>
+    <p>{previewPrefix + command.template}</p>
+  </div>;
+}
+
 export default function FieldMarkPanel({ halls, booths, initialHallId, initialBoothId, commands, busy, error, onMark }: Props) {
   const id = useId();
   const boothInput = useRef<HTMLInputElement>(null);
@@ -83,6 +93,9 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
   const initialBooth = boothChoice ? undefined : hallBooths.find(booth => booth.id === initialBoothId);
   const query = boothChoice?.query ?? initialBooth?.code ?? '';
   const selectedBooth = initialBooth ?? hallBooths.find(booth => booth.id === boothChoice?.id) ?? resolveBooth(hallBooths, query);
+  const hall = halls.find(option => option.id === hallId);
+  const hallLabel = hall?.venueName && halls.some(other => other.id !== hall.id && other.name === hall.name)
+    ? `${hall.name}（${hall.venueName}）` : hall?.name;
   const matches = useMemo(() => {
     const code = menu === 'filtered' ? searchCode(query) : '';
     const name = menu === 'filtered' ? searchText(query) : '';
@@ -129,7 +142,7 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
     if (activeIndex >= 0) boothInput.current?.ownerDocument.getElementById(`${id}-option-${activeIndex}`)?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, id]);
 
-  return <div className="field-mark-panel" aria-label="标记展厅或摊位" role="group" aria-busy={busy || undefined} data-no-swipe>
+  return <div className="field-mark-panel" aria-label="标记展厅或摊位" role="group" aria-busy={busy || undefined} data-field-park-nav="" data-no-swipe>
     <div className="field-mark-row">
       <select aria-label="展厅" disabled={busy || !hallId} value={hallId ?? ''} onChange={event => {
         setHallChoice(event.target.value);
@@ -143,7 +156,7 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
         busy={busy || commandUnavailable} command={command} description={`${id}-hint`} />
     </div>
     <div className="field-mark-row">
-      <div className="field-mark-booth" onBlur={event => {
+      <div className="field-mark-booth" data-field-editor-group="" onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) closeMenu();
       }}>
         <div className="field-mark-combobox">
@@ -185,6 +198,7 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
       <div>{commands.map(item => <button key={item.id} type="button" aria-pressed={command?.id === item.id}
         disabled={busy} onClick={() => setCommandId(previous => previous === item.id ? undefined : item.id)}>{item.label}</button>)}</div>
     </div>}
+    {command && <FieldMarkCommandPreview command={command} boothCode={selectedBooth?.code} hallLabel={hallLabel} />}
     {error && <p className="field-error" role="alert">{error}</p>}
   </div>;
 }

@@ -30,6 +30,19 @@ export type FieldTaskState = TaskVersion & {
 export type FieldOperationsSnapshot = {
   tasks: FieldTaskState[];
   boothExpenses?: { receiptId: string; eventDay: string | null; amountMinor: number | null }[];
+  unallocatedItems?: readonly {
+    id: string;
+    receiptId: string;
+    eventDay: string | null;
+    hallName: string;
+    boothCode: string;
+    boothName?: string | null;
+    itemName: string;
+    unitLabel: string;
+    quantity: number;
+    unitPriceMinor: number | null;
+    amountMinor: number | null;
+  }[];
   revision: string;
   startsAt: string | null;
   canWrite: boolean;
@@ -66,6 +79,17 @@ const revision = /^(0|[1-9]\d*)$/;
 const isMinor = (amount: unknown): amount is number | null =>
   amount === null || (typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0);
 
+function validUnallocatedItems(items: unknown) {
+  return items === undefined || (Array.isArray(items) && items.every(item => item &&
+    typeof item.id === 'string' && typeof item.receiptId === 'string' &&
+    (item.eventDay === null || typeof item.eventDay === 'string') &&
+    typeof item.hallName === 'string' && typeof item.boothCode === 'string' &&
+    (item.boothName == null || typeof item.boothName === 'string') &&
+    typeof item.itemName === 'string' && typeof item.unitLabel === 'string' &&
+    Number.isInteger(item.quantity) && item.quantity >= 0 && item.quantity <= 1_000_000 &&
+    isMinor(item.unitPriceMinor) && isMinor(item.amountMinor)));
+}
+
 export class FieldReadAccessError extends Error {}
 export class FieldWriteRejectedError extends Error {}
 
@@ -97,7 +121,7 @@ export async function loadFieldOperations(
   if (error?.code === '42501') throw new FieldReadAccessError('当前账号无权查看本场活动的购买记录。');
   if (error || !Array.isArray(data?.tasks) || typeof data.revision !== 'string' || !revision.test(data.revision)
     || typeof data.finalized !== 'boolean' || typeof data.canWrite !== 'boolean' || typeof data.canFinalize !== 'boolean'
-    || !isMinor(data.totalMinor) || !isMinor(data.knownTotalMinor)) {
+    || !isMinor(data.totalMinor) || !isMinor(data.knownTotalMinor) || !validUnallocatedItems(data.unallocatedItems)) {
     throw new Error('现场购买记录暂时无法读取，请刷新重试。');
   }
   return data as FieldOperationsSnapshot;

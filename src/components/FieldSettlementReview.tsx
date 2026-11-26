@@ -85,7 +85,7 @@ export function LedgerTask({ line, focused, busy, feedback, onSave, onEdit, froz
     </div>}
     {feedback?.error && <p className="field-error" role="alert">{feedback.error}</p>}
     {feedback?.notice && <p className="field-notice" role="status">{feedback.notice}</p>}
-    {onEdit && !line.boothExpenseId && <button type="button" className="text-button" disabled={busy} onClick={onEdit}>编辑摊位号与商品图</button>}
+    {onEdit && !line.boothExpenseId && !line.unallocatedItemId && <button type="button" className="text-button" disabled={busy} onClick={onEdit}>编辑摊位号与商品图</button>}
     {onSave && commandBase && (editing ? <ReconciliationEditor line={line} base={commandBase} busy={busy}
       onCancel={() => setEditing(false)} onSave={async command => { if (await onSave(command)) setEditing(false); }} />
       : <div className="live-field-detail-actions">
@@ -126,7 +126,7 @@ function ReconciliationEditor({ line, base, busy, onCancel, onSave }: {
       return;
     }
     setError('');
-    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled });
+    void onSave({ ...original, type: 'propose', quantity: count, unitPriceMinor, note, cancelled: count === 0 && cancelled });
   }
 
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>

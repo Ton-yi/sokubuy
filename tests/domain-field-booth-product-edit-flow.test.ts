@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Table } from 'dexie';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createBoothProductEditSession } from '../src/components/useBoothProductEdits.ts';
+import { useBoothProductInputs } from '../src/components/useBoothProductInputs.ts';
 import { type CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { type FieldTaskState } from '../src/lib/field-operations.ts';
 import { fieldBoothProductGroups, groupFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
-import { boothProductSummary, boothWorkingProductBounds, boothPurchaseSubmission, initialBoothPurchaseInput, withBoothProductEdits } from '../src/lib/field-booth-purchase-draft.ts';
-import type { BoothProductEdit } from '../src/lib/field-booth-purchase.ts';
+import { boothAmountInput, boothProductSummary, boothPurchaseSubmission, boothWorkingProductBounds, editBoothProduct,
+  fromBoothSubmission, initialBoothPurchaseInput, MAX_FIELD_PRODUCT_QUANTITY, productLineTotal, productQuantityInput,
+  stepBoothProductQuantity, withBoothProductEdits } from '../src/lib/field-booth-purchase-draft.ts';
+import { allocateBoothPurchase, saveBoothPurchase, type BoothProductEdit } from '../src/lib/field-booth-purchase.ts';
 import { blockedProductEdits, projectedBoothProductEdits, type ProductEditEntry } from '../src/lib/field-booth-product-outbox.ts';
 
 const rows: CloudDemandTask[] = ['A', 'B', 'C'].map((customer, index) => ({
@@ -69,14 +77,89 @@ test('boothProductSummary combined quantity has exact {price,quantity} shape; bo
   const summary1 = boothProductSummary(allRows, workingRows, allStates, noEdits);
   assert.deepEqual(summary1.get(albumKey), { price: 800, quantity: 5 });
   const bounds1 = boothWorkingProductBounds(workingRows, allStates, noEdits);
-  assert.deepEqual(bounds1.get(albumKey), { quantity: 3, max: 3 });
+  assert.deepEqual(bounds1.get(albumKey), { quantity: 3, max: MAX_FIELD_PRODUCT_QUANTITY });
 
-  // After an edit reducing working quantity to 2: 2+2=4 combined; working quantity=2, max=3
+  // Editing the working rows keeps the two previously bought copies.
   const withEdit = new Map<string, BoothProductEdit>([[albumKey, { key: albumKey, quantity: 2, quantityRevision: 'rev1' }]]);
   const summary2 = boothProductSummary(allRows, workingRows, allStates, withEdit);
   assert.deepEqual(summary2.get(albumKey), { price: 800, quantity: 4 });
   const bounds2 = boothWorkingProductBounds(workingRows, allStates, withEdit);
-  assert.deepEqual(bounds2.get(albumKey), { quantity: 2, max: 3 });
+  assert.deepEqual(bounds2.get(albumKey), { quantity: 2, max: MAX_FIELD_PRODUCT_QUANTITY });
+  const excess = new Map([[albumKey, { key: albumKey, quantity: 1_000_000, quantityRevision: 'rev2' }]]);
+  assert.deepEqual(boothWorkingProductBounds(workingRows, allStates, excess).get(albumKey),
+    { quantity: 1_000_000, max: 1_000_000 });
+  assert.deepEqual(boothProductSummary(allRows, workingRows, allStates, excess).get(albumKey),
+    { price: 800, quantity: 1_000_002 });
+});
+
+test('quantity edits and restored drafts preserve excess through status changes and update the paid total', () => {
+  const [first, second] = products;
+  const initial = initialBoothPurchaseInput(rows, products, states, versions);
+  const over = editBoothProduct(initial, products, first.key, 'quantity', '３');
+  assert.equal(over.outcome, 'purchased');
+  assert.equal(productLineTotal(over, first), 1500);
+  assert.equal(boothAmountInput(over, products), '2200');
+  const mixed = editBoothProduct(over, products, second.key, 'quantity', '0');
+  assert.equal(mixed.outcome, 'partial');
+  assert.equal(boothPurchaseSubmission(mixed, products).amountMinor, 1500);
+  const full = { ...mixed, outcome: 'purchased' as const };
+  const receipt = boothPurchaseSubmission(full, products);
+  assert.deepEqual(receipt.products.map(p => p.quantity), [3, 1]);
+  assert.equal(receipt.amountMinor, 2200);
+  const restored = fromBoothSubmission(receipt, versions, 'retry');
+  assert.equal(productQuantityInput(restored, first), '3');
+  assert.equal(boothPurchaseSubmission(restored, products).amountMinor, 2200);
+  assert.equal(productQuantityInput({ ...restored, outcome: 'unavailable' }, first), '0');
+  const backAtDemand = editBoothProduct(restored, products, first.key, 'quantity', '2');
+  assert.equal(backAtDemand.outcome, 'purchased');
+  assert.equal(boothPurchaseSubmission(backAtDemand, products).amountMinor, 1700);
+  const atLimit = editBoothProduct(initial, products, first.key, 'quantity', '1000000');
+  assert.equal(boothPurchaseSubmission(atLimit, products).products[0].quantity, 1_000_000);
+  const beyondLimit = editBoothProduct(atLimit, products, first.key, 'quantity', '1000001');
+  assert.throws(() => boothPurchaseSubmission(beyondLimit, products), /1000000/);
+});
+
+test('individual legacy purchases with offsetting shortages and excess retain their partial outcome', () => {
+  const recorded = new Map(states);
+  for (const [id, quantity] of [['A', 3], ['B', 0], ['C', 0]] as const) {
+    const status = quantity ? 'purchased' : 'unavailable';
+    recorded.set(id, { ...states.get(id)!, executionStatus: 'done', resultStatus: status,
+      purchase: { id, quantity, unitPriceMinor: 500, amountMinor: quantity * 500, resultStatus: status,
+        note: '', recordedBy: 'buyer', recordedAt: '2026-11-18' } });
+  }
+  const input = initialBoothPurchaseInput(rows, products, recorded, versions);
+  assert.equal(input.outcome, 'partial');
+  assert.deepEqual(boothPurchaseSubmission(input, products).products.map(product => product.quantity), [3, 0]);
+});
+
+test('the cloud writer sends excess quantities and keeps the original allocation payload for zero unallocated copies', async () => {
+  const args: Record<string, unknown>[] = [];
+  const scope = { userId: '00000000-0000-4000-8000-000000000001', teamId: 'team', eventId: 'event' };
+  const client = {
+    auth: { getSession: async () => ({ data: { session: { user: { id: scope.userId }, access_token: 'fixture' } } }) },
+    rpc(_name: string, payload: Record<string, unknown>) {
+      args.push(payload);
+      return { setHeader: () => ({ abortSignal: async () => ({ data: { revision: '2', purchaseIds: [] } }) }) };
+    },
+  } as unknown as SupabaseClient;
+  const signal = new AbortController().signal;
+  const initial = initialBoothPurchaseInput(rows, products, states, versions);
+  const excess = editBoothProduct(initial, products, book, 'quantity', '1000000');
+  const draft = boothPurchaseSubmission(excess, products);
+  await saveBoothPurchase(client, scope, 'record', rows, states, draft, signal);
+  const record = args[0].p_record as { amountMinor: number; products: { quantity: number; amountMinor: number }[] };
+  assert.equal(record.amountMinor, 500_000_700);
+  assert.deepEqual(record.products.map(line => [line.quantity, line.amountMinor]), [[1_000_000, 500_000_000], [1, 700]]);
+  const aboveLimit = { ...draft, products: [{ ...draft.products[0], quantity: 1_000_001 }, draft.products[1]] };
+  await assert.rejects(saveBoothPurchase(client, scope, 'invalid', rows, states, aboveLimit, signal), /实际购买数/);
+  const allocation = { id: 'receipt', revision: '1', eventDay: null, boothCode: 'A-01', note: '', amountMinor: null, products: [] };
+  const counts = { A: 3, B: 1 };
+  await allocateBoothPurchase(client, scope, 'allocate', allocation, counts, signal);
+  await allocateBoothPurchase(client, scope, 'allocate', allocation, counts, signal, { book: 0 });
+  assert.deepEqual(args[1], args[2]);
+  assert.equal(Object.hasOwn(args[1], 'p_unallocated'), false);
+  await allocateBoothPurchase(client, scope, 'allocate', allocation, counts, signal, { book: 2 });
+  assert.deepEqual(args[3], { ...args[1], p_unallocated: { book: 2 } });
 });
 
 test('in-flight retries preserve field ordering and obsolete revisions never overwrite a newer shared value or receipt', () => {
@@ -99,4 +182,242 @@ test('in-flight retries preserve field ordering and obsolete revisions never ove
   assert.equal(projectedBoothProductEdits(group,afterPurchase,edits).size,0);
   const conflict = { ...first, rejected:'已变更' };
   assert.deepEqual([...blockedProductEdits([second,quantity,conflict])].sort(),['a-second','z-first']);
+});
+
+function productEditSession(t: TestContext, options: {
+  restored?: ProductEditEntry; rejectExcess?: boolean; failedReads?: number; deniedStorage?: boolean;
+} = {}) {
+  const browser = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  const network = { onLine: true };
+  const restoreGlobals: (() => void)[] = [];
+  for (const [key, value] of Object.entries({ window: browser, document: new EventTarget(), navigator: network })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    restoreGlobals.push(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const rowsOnDisk = new Map<string, ProductEditEntry>();
+  if (options.restored) rowsOnDisk.set(options.restored.operationId, options.restored);
+  let readAttempts = 0;
+  function checkStorage() { if (options.deniedStorage) throw new DOMException('IndexedDB unavailable', 'SecurityError'); }
+  const store = {
+    where: () => ({ equals: () => ({ toArray: async () => {
+      checkStorage();
+      if (readAttempts++ < (options.failedReads ?? 0)) throw new Error('disk busy');
+      return [...rowsOnDisk.values()];
+    } }) }),
+    add: async (entry: ProductEditEntry) => { checkStorage(); rowsOnDisk.set(entry.operationId, entry); },
+    delete: async (id: string) => { rowsOnDisk.delete(id); },
+    bulkDelete: async (ids: string[]) => { for (const id of ids) rowsOnDisk.delete(id); },
+    // Leave the old disk row behind on purpose. A stale disk read must never reinstate a rejected edit.
+    update: () => { throw new Error('storage unavailable'); },
+  } as unknown as Table<ProductEditEntry, string>;
+  const scope = { projectRef: 'test', teamId: 'team', eventId: 'event', userId: '00000000-0000-4000-8000-000000000001' };
+  const calls: { id: string; field: 'price' | 'quantity'; value: number; parent: string | null }[] = [];
+  const revisions = { quantity: null, price: null } as Record<'price' | 'quantity', string | null>;
+  const client = {
+    auth: { getSession: async () => ({ data: { session: { user: { id: scope.userId }, access_token: 'fixture' } } }) },
+    rpc(name: string, args: { p_operation_id: string; p_field: 'price' | 'quantity'; p_value: number; p_expected_revision: string | null }) {
+      assert.equal(name, 'save_field_booth_product_edit');
+      const { p_operation_id: id, p_field: field, p_value: value, p_expected_revision: parent } = args;
+      calls.push({ id, field, value, parent });
+      const error = field === 'quantity' && options.rejectExcess && value > products[0].quantity
+        ? { code: '22023', message: 'Invalid quantity.' }
+        : revisions[field] !== parent ? { code: '40001', message: 'Product field changed.' } : null;
+      if (!error) revisions[field] = id;
+      return { setHeader: () => ({ abortSignal: async () => ({
+        data: error ? null : { key: book, [field + 'Revision']: id }, error,
+      }) }) };
+    },
+  } as unknown as SupabaseClient;
+  let hydrated!: () => void;
+  const ready = new Promise<void>(resolve => { hydrated = resolve; });
+  const session = createBoothProductEditSession('scope', client, scope, () => {}, hydrated, store);
+  t.after(() => {
+    session.close();
+    for (const restore of restoreGlobals) restore();
+  });
+  const current = () => session.forGroup(group, states).get(book);
+  const baseline = initialBoothPurchaseInput(rows, products, states, versions);
+  function step(delta: -1 | 1) {
+    const next = stepBoothProductQuantity(baseline, products, book, delta, session.forGroup(group, states),
+      (value, revision) => session.save(group, versions, book, 'quantity', value, revision));
+    const operation = next?.productEditRevisions?.[book]?.quantityRevision;
+    assert.ok(operation);
+    return operation;
+  }
+  return { session, ready, current, step, calls, rowsOnDisk, network };
+}
+
+test('a real product edit session hydrates first, then serializes rapid over-purchase taps against the preceding operation', async t => {
+  const requested = products[0].quantity;
+  const restored = change('restored', 'quantity', requested);
+  const { session, ready, step, current, calls, rowsOnDisk } = productEditSession(t, { restored });
+  assert.equal(session.ready, false);
+  assert.throws(() => step(1), /读取本机商品修改/);
+  await ready;
+  assert.equal(session.ready, true);
+  const first = step(1);
+  const second = step(1);
+  assert.equal(current()?.quantity, requested + 2);
+  const third = step(-1);
+  await session.flush(group);
+  assert.deepEqual(calls.map(({ id, value, parent }) => [id, value, parent]), [
+    [restored.operationId, requested, null], [first, requested + 1, restored.operationId],
+    [second, requested + 2, first], [third, requested + 1, second],
+  ]);
+  assert.equal(current()?.quantityRevision, third);
+  assert.equal(session.status(group), undefined);
+  assert.equal(rowsOnDisk.size, 0);
+});
+
+test('an old server quantity rejection rolls back its whole chain; retry discards it and a fresh edit uses the shared revision', async t => {
+  const { session, ready, step, current, calls, rowsOnDisk } = productEditSession(t, { rejectExcess: true });
+  await ready;
+  const rejected = step(1);
+  const dependent = step(1);
+  const price = session.save(group, versions, book, 'price', 600, null);
+  await assert.rejects(session.flush(group), /服务器未接受这项实购数量/);
+  assert.deepEqual(calls.map(call => call.id), [rejected, price]);
+  assert.deepEqual([...rowsOnDisk.keys()], [rejected, dependent]);
+  assert.deepEqual(current(), { key: book, actualUnitPriceMinor: 600, priceRevision: price });
+  assert.match(session.status(group)!, /服务器未接受这项实购数量/);
+  await session.retry(group);
+  await session.flush(group);
+  assert.equal(rowsOnDisk.size, 0);
+  assert.equal(session.status(group), undefined);
+  const fresh = step(-1);
+  await session.flush(group);
+  assert.deepEqual(calls.map(call => call.id), [rejected, price, fresh]);
+  assert.deepEqual(calls.at(-1), { id: fresh, field: 'quantity', value: products[0].quantity - 1, parent: null });
+  assert.equal(current()?.priceRevision, price);
+  assert.equal(current()?.quantityRevision, fresh);
+});
+
+test('quantity taps resume after retry discards a typed conflict while an unrelated price stays offline', async t => {
+  const { session, ready, current, network, rowsOnDisk } = productEditSession(t);
+  await ready;
+  const baseline = initialBoothPurchaseInput(rows, products, states, versions);
+  const errors: string[] = [];
+  let controls!: ReturnType<typeof useBoothProductInputs>;
+  renderToStaticMarkup(createElement(function ProductInputs() {
+    controls = useBoothProductInputs({
+      products, baseline, source: baseline, applyEdits: true, productEditsReady: true,
+      getProductEdits: () => session.forGroup(group, states), hasPendingEdit: session.hasPendingEdit,
+      onProductEdit: (key, field, value, revision) => session.save(group, versions, key, field, value, revision),
+      onApply() {}, onError(message) { if (message) errors.push(message); },
+    });
+    return null;
+  }));
+  controls.focusProduct(book, 'quantity', String(products[0].quantity));
+  controls.changeProduct(book, 'quantity', '8');
+  const peer = session.save(group, versions, book, 'quantity', 5, null);
+  await session.flush(group);
+  controls.commitProduct();
+  await assert.rejects(session.flush(group), /请核对最新记录/);
+
+  network.onLine = false;
+  const price = session.save(group, versions, book, 'price', 600, null);
+  controls.stepProductQuantity(book, 1);
+  assert.deepEqual(errors, ['商品数量已在别处更新，请核对后再调整。']);
+  await session.retry(group);
+  await assert.rejects(session.flush(group), /联网后自动同步/);
+  assert.deepEqual([...rowsOnDisk.keys()], [price]);
+
+  controls.stepProductQuantity(book, 1);
+  assert.equal(current()?.quantity, 6);
+  const plus = current()!.quantityRevision;
+  controls.stepProductQuantity(book, -1);
+  assert.equal(current()?.quantity, 5);
+  await assert.rejects(session.flush(group), /联网后自动同步/);
+  assert.deepEqual([...rowsOnDisk.values()].map(edit => [edit.field, edit.value, edit.expectedRevision]), [
+    ['price', 600, null], ['quantity', 6, peer], ['quantity', 5, plus],
+  ]);
+});
+
+test('retrying a failed initial outbox read recovers the pending revision before allowing new quantity edits', async t => {
+  const restored = change('restored', 'quantity', products[0].quantity + 1);
+  const { session, ready, step, calls } = productEditSession(t, { restored, failedReads: 1 });
+  await ready;
+  assert.equal(session.ready, false);
+  assert.match(session.status(group)!, /暂时无法读取本机商品修改/);
+  assert.throws(() => step(1), /读取本机商品修改/);
+  await session.retry(group);
+  assert.equal(session.ready, true);
+  const next = step(1);
+  await session.flush(group);
+  assert.deepEqual(calls.at(-1), { id: next, field: 'quantity', value: products[0].quantity + 2, parent: restored.operationId });
+});
+
+test('retrying an outbox read shows a recovered rejection and keeps its chain until the next retry', async t => {
+  const rejected = { ...change('rejected', 'quantity', 8), rejected: '商品数量已在别处更新。' };
+  const dependent = change('dependent', 'quantity', 9, rejected.operationId);
+  const { session, ready, calls, rowsOnDisk } = productEditSession(t, { restored: rejected, failedReads: 1 });
+  rowsOnDisk.set(dependent.operationId, dependent);
+  await ready;
+  assert.match(session.status(group)!, /暂时无法读取本机商品修改/);
+
+  await session.retry(group);
+  assert.equal(session.ready, true);
+  assert.equal(session.status(group), rejected.rejected);
+  assert.deepEqual([...rowsOnDisk.values()], [rejected, dependent]);
+  await assert.rejects(session.flush(group), { message: rejected.rejected });
+
+  await session.retry(group);
+  await session.flush(group);
+  assert.equal(session.status(group), undefined);
+  assert.equal(rowsOnDisk.size, 0);
+  assert.deepEqual(calls, []);
+});
+
+test('an online wake clears read errors for every group and reveals their recovered rejections', async t => {
+  const other = { ...group, id: 'other' };
+  const rejected = { ...change('rejected', 'quantity', 8), rejected: '商品数量已在别处更新。' };
+  const otherRejected = { ...change('other-price', 'price', 500), groupId: other.id, rejected: '单价已在别处更新。' };
+  const { session, ready, calls, rowsOnDisk } = productEditSession(t, { restored: rejected, failedReads: 3 });
+  rowsOnDisk.set(otherRejected.operationId, otherRejected);
+  await ready;
+  for (const booth of [group, other]) {
+    await session.retry(booth);
+    assert.match(session.status(booth)!, /暂时无法读取本机商品修改/);
+  }
+
+  window.dispatchEvent(new Event('online'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(session.ready, true);
+  assert.equal(session.status(group), rejected.rejected);
+  assert.equal(session.status(other), otherRejected.rejected);
+  assert.deepEqual(calls, []);
+});
+
+test('a successful read retry sends pending edits while leaving a rejected group available for review', async t => {
+  const rejected = { ...change('rejected', 'quantity', 8), rejected: '商品数量已在别处更新。' };
+  const other = { ...group, id: 'other' };
+  const unsent = { ...change('unsent', 'price', 600), groupId: other.id };
+  const { session, ready, calls, rowsOnDisk } = productEditSession(t, { restored: rejected, failedReads: 1 });
+  rowsOnDisk.set(unsent.operationId, unsent);
+  await ready;
+  assert.equal(session.ready, false);
+
+  await session.retry(group);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.map(call => call.id), [unsent.operationId]);
+  assert.deepEqual([...rowsOnDisk.values()], [rejected]);
+  assert.equal(session.status(group), rejected.rejected);
+  assert.equal(session.status(other), undefined);
+});
+
+test('with IndexedDB denied the online session can discard a memory-only rejection and save a supported quantity', async t => {
+  const { session, ready, step, calls } = productEditSession(t, { deniedStorage: true, rejectExcess: true });
+  await ready;
+  assert.equal(session.ready, true);
+  const rejected = step(1);
+  await assert.rejects(session.flush(group), /服务器未接受这项实购数量/);
+  await session.retry(group);
+  const fresh = step(-1);
+  await session.flush(group);
+  assert.deepEqual(calls.map(call => [call.id, call.parent]), [[rejected, null], [fresh, null]]);
+  assert.equal(session.status(group), undefined);
 });

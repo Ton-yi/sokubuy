@@ -10,14 +10,24 @@ import { blockedProductEdits, orderedProductEdits, projectedBoothProductEdits, t
 type Scope = { projectRef: string; teamId: string; eventId: string; userId: string };
 const db = new Dexie('stallrun-field-product-edits');
 db.version(1).stores({ edits:'operationId,scope' });
-const edits: Table<ProductEditEntry,string> = db.table('edits');
+const editTable: Table<ProductEditEntry,string> = db.table('edits');
 const offline = '商品修改已存本机，联网后自动同步。';
 export const boothProductSaving = '正在保存商品修改…';
 const retryMessage = '商品修改尚未同步，可重试。';
 const storageMessage = '本机未能保存商品修改，请保持页面打开后重试。';
+const readMessage = '暂时无法读取本机商品修改，请重试。';
+
+const indexedDBDenials = new Set(['SecurityError', 'InvalidStateError', 'MissingAPIError', 'NotSupportedError']);
+function isIndexedDBUnavailable(error: unknown, seen = new Set<object>()): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  seen.add(error);
+  return ('name' in error && typeof error.name === 'string' && indexedDBDenials.has(error.name))
+    || ('inner' in error && isIndexedDBUnavailable(error.inner, seen))
+    || ('cause' in error && isIndexedDBUnavailable(error.cause, seen));
+}
 
 /** One session per account, activity and active field page. Each RPC payload is immutable once staged. */
-function createSession(key: string, client: SupabaseClient, scope: Scope, refresh: () => void, render: () => void) {
+export function createBoothProductEditSession(key: string, client: SupabaseClient, scope: Scope, refresh: () => void, render: () => void, edits = editTable) {
   const lifetime = new AbortController();
   const pending = new Map<string,ProductEditEntry>();
   const acknowledged = new Map<string,ProductEditEntry>();
@@ -29,6 +39,7 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
   let writes = Promise.resolve();
   let readingFailed = false;
   let durableSeen = false;
+  let loaded = false;
   let sequence = 0;
 
   function changed() { if (!lifetime.signal.aborted) render(); }
@@ -50,13 +61,19 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
         }
       }
       for (const entry of rows) {
-        if (!acknowledged.has(entry.operationId)) pending.set(entry.operationId, entry);
+        // A stale disk row cannot undo a definitive server rejection in this session.
+        if (!acknowledged.has(entry.operationId) && !pending.get(entry.operationId)?.rejected) pending.set(entry.operationId, entry);
       }
       readingFailed = false;
     } catch (cause) {
       // Private browsing can entirely deny IndexedDB. Online writes can still get a server receipt.
-      const unavailable = cause instanceof Error && ['SecurityError','InvalidStateError','MissingAPIError','NotSupportedError'].includes(cause.name);
-      readingFailed = durableSeen || !unavailable;
+      readingFailed = durableSeen || !isIndexedDBUnavailable(cause);
+    }
+    if (!readingFailed) {
+      loaded = true;
+      for (const [groupId, message] of errors) {
+        if (message === readMessage) errors.delete(groupId);
+      }
     }
   }
 
@@ -81,7 +98,7 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
           if (!next) {
             const rejection = entries.find(entry => entry.rejected)?.rejected;
             if (rejection) throw new Error(rejection);
-            if (readingFailed) throw new Error('暂时无法读取本机商品修改，请重新打开摊位后重试。');
+            if (readingFailed) throw new Error(readMessage);
             errors.delete(groupId);
             return;
           }
@@ -93,7 +110,10 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
             if (cause instanceof FieldWriteRejectedError) {
               const rejected = { ...next, rejected: cause.message + ' 请重新读取现场值后修改。' };
               pending.set(next.operationId, rejected);
-              await edits.update(next.operationId, { rejected: rejected.rejected }).catch(() => {});
+              if (!memoryOnly.has(next.operationId)) {
+                try { await edits.update(next.operationId, { rejected: rejected.rejected }); }
+                catch { /* Retain the rejection in memory until the user discards it. */ }
+              }
               informPeers();
               refresh();
               continue;
@@ -102,8 +122,10 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
           }
           acknowledged.set(next.operationId, next);
           pending.delete(next.operationId);
-          memoryOnly.delete(next.operationId);
-          await edits.delete(next.operationId).catch(() => {}); // replay is idempotent if the local acknowledgement is lost
+          if (!memoryOnly.delete(next.operationId)) {
+            try { await edits.delete(next.operationId); }
+            catch { /* Replay is idempotent if the local acknowledgement is lost. */ }
+          }
           sent = true;
           changed();
         }
@@ -136,6 +158,7 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
 
   function save(group: FieldBoothTodo, versions: Record<string,string>, product: string, field: ProductEditEntry['field'],
     value: number | null, expectedRevision: string | null) {
+    if (!loaded) throw new Error('正在读取本机商品修改，请稍候。');
     const entry: ProductEditEntry = { operationId:operationId(), scope:key, groupId:group.id, anchorTaskId:group.task.taskId,
       versions:{ ...versions }, key:product, field, value, expectedRevision, created:Math.max(Date.now(), sequence + 1) };
     sequence = entry.created;
@@ -155,7 +178,14 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
   async function retry(group: FieldBoothTodo) {
     await ready;
     await writes;
+    const wasReadingFailed = readingFailed;
     await read();
+    if (wasReadingFailed || readingFailed) {
+      if (readingFailed) errors.set(group.id, readMessage);
+      else pump();
+      changed();
+      return;
+    }
     const blocked = blockedProductEdits(groupEntries(group.id));
     // The original compare-and-swap failed. Discard that obsolete field chain; a fresh edit
     // must use the current shared revision. Other fields remain independently sendable.
@@ -192,9 +222,15 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
   void ready.then(pump);
   return {
     key, save, retry, forGroup,
+    hasPendingEdit: (operationId: string) => pending.has(operationId),
+    get ready() { return loaded; },
     flush: (group:FieldBoothTodo) => flush(group.id),
-    status: (group:FieldBoothTodo) => errors.get(group.id) ?? groupEntries(group.id).find(entry => entry.rejected)?.rejected ??
-      (groupEntries(group.id).length ? navigator.onLine ? boothProductSaving : offline : undefined),
+    status(group: FieldBoothTodo) {
+      if (!loaded && readingFailed) return readMessage;
+      const entries = groupEntries(group.id);
+      return errors.get(group.id) ?? entries.find(entry => entry.rejected)?.rejected ??
+        (entries.length ? navigator.onLine ? boothProductSaving : offline : undefined);
+    },
     close() {
       lifetime.abort(); channel?.close(); window.removeEventListener('online',wake);
       document.removeEventListener('visibilitychange',wake); window.clearInterval(interval);
@@ -205,13 +241,13 @@ function createSession(key: string, client: SupabaseClient, scope: Scope, refres
 export function useBoothProductEdits(client: SupabaseClient, scope: Scope, enabled:boolean, onRefresh:() => void) {
   const { projectRef,teamId,eventId,userId } = scope;
   const key = JSON.stringify([projectRef,teamId,eventId,userId]);
-  const active = useRef<ReturnType<typeof createSession> | undefined>(undefined);
+  const active = useRef<ReturnType<typeof createBoothProductEditSession> | undefined>(undefined);
   const callbacks = useRef(onRefresh);
   callbacks.current = onRefresh;
   const [,setUpdate] = useState(0);
   useEffect(() => {
     if (!enabled) return;
-    const session = createSession(key,client,{ projectRef,teamId,eventId,userId },
+    const session = createBoothProductEditSession(key,client,{ projectRef,teamId,eventId,userId },
       () => callbacks.current(), () => setUpdate(version => version + 1));
     active.current = session;
     return () => { session.close(); if (active.current === session) active.current = undefined; };
@@ -220,6 +256,8 @@ export function useBoothProductEdits(client: SupabaseClient, scope: Scope, enabl
   return useMemo(() => {
     const current = () => enabled && active.current?.key === key ? active.current : undefined;
     return {
+      get ready() { return current()?.ready ?? false; },
+      hasPendingEdit: (operationId: string) => current()?.hasPendingEdit(operationId) ?? false,
       forGroup: (group:FieldBoothTodo,states:ReadonlyMap<string,FieldTaskState>) =>
         current()?.forGroup(group,states) ?? projectedBoothProductEdits(group, states, []),
       save: (group:FieldBoothTodo,versions:Record<string,string>,product:string,field:ProductEditEntry['field'],value:number|null,expected:string|null) => {

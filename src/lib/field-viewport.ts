@@ -15,15 +15,16 @@ export function fieldNavigationOcclusion(resting: FieldNavigationViewport, curre
   };
 }
 
-/** Scroll only the obscured part of an input plus a little space for its caret. */
-export function fieldEditorScrollDelta(input: Pick<DOMRect, 'top' | 'bottom'>, top: number, bottom: number): number {
+/** Reveal the input and fit as many inline suggestions as the visible drawer allows. */
+export function fieldEditorScrollDelta(input: Pick<DOMRect, 'top' | 'bottom'>, top: number, bottom: number, groupBottom = input.bottom): number {
   if (bottom <= top || input.bottom <= input.top) return 0;
-  const padding = Math.min(8, Math.max(0, (bottom - top - (input.bottom - input.top)) / 2));
+  const end = Math.max(input.bottom, Math.min(groupBottom, input.top + bottom - top));
+  const padding = Math.min(8, Math.max(0, (bottom - top - (end - input.top)) / 2));
   if (input.top < top + padding) {
-    if (input.bottom >= bottom && input.top <= top) return 0;
+    if (end >= bottom && input.top <= top) return 0;
     return Math.floor(input.top - top - padding);
   }
-  return Math.max(0, Math.ceil(input.bottom + padding - bottom));
+  return Math.max(0, Math.ceil(end + padding - bottom));
 }
 
 export type FieldViewportMetrics = {

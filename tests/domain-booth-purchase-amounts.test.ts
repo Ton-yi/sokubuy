@@ -17,6 +17,17 @@ test('unknown prices preserve known subtotals and distribute an explicit total b
   assert.deepEqual(boothPurchaseProductAmounts(products, 101), [0, 25, 76]);
 });
 
+test('a million purchased copies contribute their full line price and exact share of a manual payment', () => {
+  const items = [{ key: 'book', quantity: 1_000_000, actualUnitPriceMinor: 500 },
+    { key: 'card', quantity: 3, actualUnitPriceMinor: 500 }];
+  const automatic = pricedBoothPayment(items, 'products', null);
+  assert.deepEqual(automatic.products.map(item => item.amountMinor), [500_000_000, 1500]);
+  assert.equal(automatic.amountMinor, 500_001_500);
+  const manual = pricedBoothPayment(items, 'manual', 1_000_004);
+  assert.deepEqual(manual.products.map(item => item.amountMinor), [1_000_000, 4]);
+  assert.equal(manual.amountMinor, 1_000_004);
+});
+
 test('observed item unit prices survive a manually overridden total and zero or unknown units', () => {
   const items = [{ key: 'book', quantity: 2, actualUnitPriceMinor: 600 }, { key: 'card', quantity: 1, actualUnitPriceMinor: 200 }];
   const manual = pricedBoothPayment(items, 'manual', 701);

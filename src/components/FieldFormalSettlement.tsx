@@ -192,6 +192,7 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
   const [error, setError] = useState('');
   if (!line.taskId) return null;
   const taskId = line.taskId;
+  const canChangeLocation = !line.boothExpenseId && !line.unallocatedItemId;
   const pending = proposals.some(proposal => proposal.taskId === taskId && proposal.status === 'pending');
   const count = fieldInteger(quantity, 1_000_000);
   const unitPriceMinor = count === 0 || !price.trim() ? null : fieldInteger(price);
@@ -209,7 +210,7 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
     setError('');
     let command: FormalCommand;
     if (editing === 'transfer') {
-      if (!transferDays.includes(targetDay)) { setError('请选择目标活动日。'); return; }
+      if (!canChangeLocation || !transferDays.includes(targetDay)) { setError('请选择目标活动日。'); return; }
       command = { ...base, type: 'propose_transfer', targetDay, ...(boothCode.trim() ? { boothCode: boothCode.trim() } : {}) };
     } else {
       if (!changed) { setError('请修改摊位号、实际数量、单价或购买结果。'); return; }
@@ -230,11 +231,11 @@ export function FrozenLedgerTaskActions({ line, day, versionId, proposals, trans
   if (pending) return <small>这项任务已有待处理的更正申请。</small>;
   if (!editing) return <div className="live-field-detail-actions">
     <button type="button" className="secondary" disabled={busy} onClick={() => setEditing('correction')}>申请结算后更正</button>
-    {!line.boothExpenseId && transferDays.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing('transfer')}>申请移至另一天</button>}
+    {canChangeLocation && transferDays.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing('transfer')}>申请移至另一天</button>}
   </div>;
   return <form className="live-field-form field-ledger-editor" onSubmit={submit}>
     {editing === 'correction' ? <>
-      {!line.boothExpenseId && <label>更正后摊位号<input value={correctedBooth} maxLength={80} onChange={event => setCorrectedBooth(event.target.value)} disabled={busy} required /></label>}
+      {canChangeLocation && <label>更正后摊位号<input value={correctedBooth} maxLength={80} onChange={event => setCorrectedBooth(event.target.value)} disabled={busy} required /></label>}
       <div className="field-entry-grid">
         {!line.boothExpenseId && <label>更正后实际数量<input inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} disabled={busy} required /></label>}
         <label>{line.boothExpenseId ? '更正后摊位费用（日元）' : line.boothPricing ? '更正后分摊单价（日元）' : '更正后实际单价（日元）'}<input inputMode="numeric" value={price} onChange={event => setPrice(event.target.value)} disabled={busy || count === 0} required={count !== 0} /></label>

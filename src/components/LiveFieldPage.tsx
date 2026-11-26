@@ -1,5 +1,5 @@
 import { useNoticeTimeout } from './useNoticeTimeout.ts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RotateCw, Route, Settings, Share2, Trash2 } from 'lucide-react';
@@ -57,7 +57,7 @@ import FieldDetailSections from './FieldDetailSections.tsx';
 import type { FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useBoothProductEdits } from './useBoothProductEdits.ts';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
-import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
+import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, stepBoothProductQuantity, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
 import type { BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview from './FieldSettlementReview.tsx';
@@ -109,12 +109,31 @@ type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; taskId?: string
 type Sheet = TaskSheet
   | BoothSheet
   | { kind: 'legacy-purchase'; id: string }
-  | { kind: 'booth-tools'; groupId: string; view: 'edit' | 'assign' | 'cancel' | 'product-images'; productKey?: string; back: BoothSheet | TaskSheet }
+  | { kind: 'booth-tools'; groupId: string; view: 'edit' | 'assign' | 'cancel' | 'product-images'; productKey?: string }
   | { kind: 'mark'; boothId?: string }
   | { kind: 'image'; id: string; image: 'catalog' | 'booth' | 'product' | 'actual'; groupId?: string }
   | SettlementSheet
-  | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day'; back?: TaskSheet | BoothSheet | SettlementSheet }
+  | { kind: 'location'; ids: string[]; mode: 'task' | 'booth' | 'day' }
   | { kind: 'settings' | 'add' | 'log' | 'status' | 'purchase-sync' };
+type SheetEntry = { id: string; sheet: Sheet; opener: HTMLElement | SVGElement | null };
+
+function isDetailSheet(sheet?: Sheet): sheet is BoothSheet | TaskSheet {
+  return sheet?.kind === 'booth' || sheet?.kind === 'task';
+}
+
+// Each detail retains its editor and header portals when another drawer opens above it.
+function useSheetEditorTargets() {
+  const purchaseEditor = useRef<BoothPurchaseEditorHandle>(null);
+  const [estimateTarget, setEstimateTarget] = useState<HTMLSpanElement | null>(null);
+  const [statusTarget, setStatusTarget] = useState<HTMLSpanElement | null>(null);
+  const [routeConfirmTarget, setRouteConfirmTarget] = useState<HTMLSpanElement | null>(null);
+  return { purchaseEditor, estimateTarget, setEstimateTarget, statusTarget, setStatusTarget, routeConfirmTarget, setRouteConfirmTarget };
+}
+
+function MountedFieldSheet({ children }: { children: (targets: ReturnType<typeof useSheetEditorTargets>) => ReactNode }) {
+  return children(useSheetEditorTargets());
+}
+
 type Data = { rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot };
 type Notice = { body: string; signingTask?: string };
 type Reminder = { id: string; body: string; tab: 'chat' | 'deferred'; roomId?: string; taskId?: string; sender?: string };
@@ -176,6 +195,16 @@ function BoothThumbnail({ area }: { area?: Rect }) {
   </svg>;
 }
 
+export function stepInlineBoothQuantity(group: FieldBoothTodo, states: ReadonlyMap<string, FieldTaskState>,
+  productEdits: Pick<ReturnType<typeof useBoothProductEdits>, 'forGroup' | 'save'>, key: string, delta: -1 | 1) {
+  const rows = boothRecordingRows(group.rows, states);
+  const products = fieldBoothProductGroups(rows);
+  const versions = Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? '']));
+  const baseline = initialBoothPurchaseInput(rows, products, states, versions);
+  stepBoothProductQuantity(baseline, products, key, delta, productEdits.forGroup(group, states),
+    (value, revision) => productEdits.save(group, versions, key, 'quantity', value, revision));
+}
+
 export default function LiveFieldPage({ client, userId, location, activity, mapError, maps, eventDays, eventDayHours, onMapChange, onRetryMap, onBack }: Props) {
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
@@ -183,8 +212,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [readError, setReadError] = useState('');
   const [accessLost, setAccessLost] = useState(false);
   const [writeError, setWriteError] = useState('');
-  const [estimateTarget, setEstimateTarget] = useState<HTMLSpanElement | null>(null);
-  const [statusTarget, setStatusTarget] = useState<HTMLSpanElement | null>(null);
   const [photoRevision, setPhotoRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -195,19 +222,25 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     : location.view === 'deferred' ? 'tasks' : preferences.rotate && landscape() ? 'map' : 'tasks');
   const [dayWithoutMap, setDayWithoutMap] = useState<string>();
   const [deferred, setDeferred] = useState(location.view === 'deferred');
-  const [sheet, setSheet] = useState<Sheet>();
+  const [sheetStack, setSheetStack] = useState<SheetEntry[]>([]);
+  const topEntry = sheetStack.at(-1);
+  const sheet = topEntry?.sheet;
+  const baseEntry = sheetStack[0];
+  const hasStackedOverlay = sheetStack.length > 1;
+  const settingsOpen = sheetStack.some(entry => entry.sheet.kind === 'settings');
+  const markOpen = sheetStack.some(entry => entry.sheet.kind === 'mark');
   const visibleSheet = useRef(sheet);
   visibleSheet.current = sheet;
   const navigation = useRef<HTMLElement>(null);
   const [navDialogs, setNavDialogs] = useState<string[]>([]);
   const navigationRevision = useRef(0);
   const originNavigationRevision = navigationRevision.current;
-  const markCommands = useFieldMarkCommands(client, { teamId, eventId, userId }, !accessLost, sheet?.kind === 'settings' || sheet?.kind === 'mark');
+  const markCommands = useFieldMarkCommands(client, { teamId, eventId, userId }, !accessLost, settingsOpen || markOpen);
   const [settingsSubpage, setSettingsSubpage] = useState<FieldSettingsSubpage | null>(null);
   const settingsExitGuardRef = useRef<SettingsExitGuard | null>(null);
   useEffect(() => {
-    if (sheet?.kind !== 'settings') setSettingsSubpage(null);
-  }, [sheet?.kind]);
+    if (!settingsOpen) setSettingsSubpage(null);
+  }, [settingsOpen]);
   const guardSettingsExit = useCallback((continueExit: () => void, kind: SettingsExitKind): boolean => {
     const guard = settingsExitGuardRef.current;
     if (guard && !guard(continueExit, kind)) return false;
@@ -271,23 +304,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const keyboardField = viewportBounds?.keyboardVisible ? document.activeElement : null;
   const chatKeyboardVisible = tab === 'chat' && !sheet && Boolean(keyboardField?.closest('.live-field-chat-panel'));
   const mapKeyboardVisible = tab === 'map' && !sheet && mapSearch && Boolean(keyboardField?.hasAttribute('data-field-map-query'));
-  const mapDetailOpen = tab === 'map' && (sheet?.kind === 'task' || sheet?.kind === 'booth');
+  const baseMapDetailOpen = tab === 'map' && isDetailSheet(baseEntry?.sheet);
   const [mapSheetLevel, setMapSheetLevel] = useState<MapSheetLevel>('middle');
   const [mapSubpanelOpen, setMapSubpanelOpen] = useState(false);
   const mapSheetControl = useRef<((level: MapSheetLevel, onSettled?: () => void) => void) | null>(null);
-  const compactMapDetail = mapDetailOpen && mapSheetLevel === 'low';
-  const mapAvailable = mapDetailOpen && mapSheetLevel !== 'high' && !mapSubpanelOpen;
-  const mapControlsHidden = tab === 'map' && mapChromeHidden && (!sheet || mapDetailOpen);
+  const compactMapDetail = baseMapDetailOpen && mapSheetLevel === 'low';
+  const mapAvailable = baseMapDetailOpen && !hasStackedOverlay && mapSheetLevel !== 'high' && !mapSubpanelOpen;
+  const mapControlsHidden = tab === 'map' && mapChromeHidden && (!sheet || baseMapDetailOpen);
   const expandMapSheet = (onSettled?: () => void) => mapSheetControl.current?.('high', onSettled);
   useLayoutEffect(() => {
-    if (!mapDetailOpen) setMapSheetLevel('middle');
-  }, [mapDetailOpen]);
+    if (!baseMapDetailOpen) setMapSheetLevel('middle');
+  }, [baseMapDetailOpen]);
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
   const previousSheetKind = useRef<string | undefined>(undefined);
-  const opener = useRef<HTMLElement | SVGElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const purchaseEditor = useRef<BoothPurchaseEditorHandle>(null);
   useEffect(() => {
     const scope = { client, teamId, eventId, userId };
     if (accessLost) void clearFieldMediaCache(scope);
@@ -313,7 +344,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       setChromeHidden(false);
     }
   }, [sheet?.kind, tab]);
-  useEffect(() => { if (sheet?.kind !== 'settle') setSettleBusy(false); }, [sheet?.kind]);
+  const settlementOpen = sheetStack.some(entry => entry.sheet.kind === 'settle');
+  useEffect(() => { if (!settlementOpen) setSettleBusy(false); }, [settlementOpen]);
   useLayoutEffect(() => {
     setMapChromeHidden(false);
     setEventMenuOpen(false);
@@ -337,11 +369,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     [states, boothsById, boothQueue.completions]);
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
   const taskNotifications = useFieldTaskNotifications(client, teamId, eventId, userId, Boolean(data) && !accessLost);
-  const task = sheet && (sheet.kind === 'task' || sheet.kind === 'legacy-purchase' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
-  const imageViewerCategory = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog') ? sheet.image : undefined;
-  const imageViewerOpen = imageViewerCategory !== undefined;
-  const taskState = task && states.get(task.taskId);
-  const taskDetailOpen = sheet?.kind === 'task' || sheet?.kind === 'booth' || sheet?.kind === 'booth-tools';
+  const taskDetailOpen = sheetStack.some(entry => isDetailSheet(entry.sheet) || entry.sheet.kind === 'booth-tools');
   const mapsById = useMemo(() => new Map(maps.map(map => [map.id, map])), [maps]);
   const orderedMaps = useMemo(() => orderFieldEventMaps(maps), [maps]);
   const activeMap = mapsById.get(mapId);
@@ -361,10 +389,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return groups;
   }, [rows, mapId]);
-  const imageGroupId = imageViewerOpen && sheet?.kind === 'image' ? sheet.groupId ?? (task && fieldBoothTodoKey(task)) : undefined;
-  const imageGroup = imageGroupId ? boothsById.get(imageGroupId) : undefined;
-  const imageViewerEntries = useMemo(() => imageViewerOpen ? buildFieldImageGallery(imageGroup?.rows ?? (task ? [task] : [])) : [],
-    [imageViewerOpen, imageGroup, task]);
   const boothUnits = useMemo(() => new Map(activity?.map.units.map(unit => [unit.id, unit])), [activity?.map]);
   const boothUnitsByCode = useMemo(() => new Map(activity?.map.units.map(unit => [unit.code, unit])), [activity?.map]);
   const joinedBooths = useMemo(() => fieldJoinedBooths(activity?.map, rows), [activity?.map, rows]);
@@ -440,31 +464,19 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return keys;
   }, [boothMentions, chatBooths, eventId, tasksById]);
-  const boothSheetEntry = sheet?.kind === 'booth' && sheet.chatBooth
-    ? chatBooths.byKey.get(fieldChatBoothKey(sheet.chatBooth)) ?? sheet.chatBooth : undefined;
-  const boothSheetStop = sheet?.kind === 'booth' ? sheet.routeTarget : undefined;
-  const boothSheetGroupId = sheet?.kind === 'booth' ? boothSheetEntry?.groupId ?? sheet.groupId ?? (boothSheetStop &&
-    [...boothsById.values()].find(({ task }) => task.boothIsMapped !== false && task.eventMapId === boothSheetStop.mapId && task.eventBoothId === boothSheetStop.boothId)?.id) : undefined;
-  const boothSheetRows = sheet?.kind === 'booth'
-    ? boothSheetGroupId ? boothsById.get(boothSheetGroupId)?.rows : boothSheetEntry || boothSheetStop ? undefined : rowsByBooth.get(sheet.code)
-    : undefined;
-  const boothSheetName = boothSheetRows?.find(row => row.boothName?.trim())?.boothName ?? boothSheetEntry?.boothName;
-  const detailSheet = sheet?.kind === 'task' || sheet?.kind === 'booth' ? sheet : undefined;
-  const detailRow = sheet?.kind === 'task' ? task : boothSheetRows?.[0];
-  const detailGroup = detailRow ? boothsById.get(fieldBoothTodoKey(detailRow)) : undefined;
-  const mapDetailIdentity = detailGroup?.id ?? (detailSheet?.kind === 'task' ? detailSheet.id : detailSheet?.code);
-  const requestedMapSection = detailSheet?.showDeferral ? 'deferral'
-    : detailSheet?.kind === 'task' ? detailSheet.focusCommentId ?? (detailSheet.showCommentFailure ? 'comment-failure' : undefined)
-    : detailSheet?.focusComments ? 'comments' : undefined;
+  const baseDetailSheet = isDetailSheet(baseEntry?.sheet) ? baseEntry.sheet : undefined;
+  const requestedMapSection = baseDetailSheet?.showDeferral ? 'deferral'
+    : baseDetailSheet?.kind === 'task' ? baseDetailSheet.focusCommentId ?? (baseDetailSheet.showCommentFailure ? 'comment-failure' : undefined)
+    : baseDetailSheet?.focusComments ? 'comments' : undefined;
   useLayoutEffect(() => {
-    if (mapDetailOpen && requestedMapSection) mapSheetControl.current?.('high');
-  }, [mapDetailOpen, mapDetailIdentity, requestedMapSection]);
-  const detailIds = useMemo(() => detailGroup?.rows.map(row => row.taskId).sort() ?? [], [detailGroup]);
-  const toolGroup = sheet?.kind === 'booth-tools' ? boothsById.get(sheet.groupId) : undefined;
+    if (baseMapDetailOpen && requestedMapSection) mapSheetControl.current?.('high');
+  }, [baseMapDetailOpen, baseEntry?.id, requestedMapSection]);
   const venues = useMemo(() => [...new Map(maps.flatMap(map => map.hall?.venue ? [[map.hall.venue.id, map.hall.venue] as const] : [])).values()], [maps]);
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const [assignmentMembers, setAssignmentMembers] = useState<{ id: string; name: string }[]>([]);
-  const assignmentDay = toolGroup ? toolGroup.task.eventDay ?? null : undefined;
+  const assignment = sheetStack.find(entry => entry.sheet.kind === 'booth-tools' && entry.sheet.view === 'assign')?.sheet;
+  const assignmentGroup = assignment?.kind === 'booth-tools' ? boothsById.get(assignment.groupId) : undefined;
+  const assignmentDay = assignmentGroup ? assignmentGroup.task.eventDay ?? null : undefined;
   const enqueueReminder = useCallback((value: Reminder) => setReminders(queue => queue.some(item => item.id === value.id) ? queue : [...queue, value]), []);
   const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt,
     body: message.body, tab: 'deferred', taskId: message.taskId }), [enqueueReminder]);
@@ -513,7 +525,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (signal.aborted) return;
       if (cause instanceof FieldReadAccessError) {
         setData(undefined);
-        setSheet(undefined);
+        clearSheets();
         setAccessLost(true);
       }
       setReadError(cause instanceof Error ? cause.message : '共享任务暂时无法读取。');
@@ -628,7 +640,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const member = tasksById.get(focusedReminder);
     if (member && deferralRows.has(member.taskId)) {
       scrolledReminder.current = focusedReminder;
-      setSheet({ kind: 'booth', groupId: fieldBoothTodoKey(member), code: member.boothCode, showDeferral: true });
+      openSheet({ kind: 'booth', groupId: fieldBoothTodoKey(member), code: member.boothCode, showDeferral: true });
       return;
     }
     if (!reminderOnly.some(row => row.taskId === focusedReminder)) return;
@@ -645,7 +657,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const row = id && tasksById.get(id);
     if (!id || !link || !row || location.view === 'deferred' || openedLink.current === link) return;
     openedLink.current = link;
-    setSheet(location.taskReferenceKind === 'booth'
+    openSheet(location.taskReferenceKind === 'booth'
       ? { kind: 'booth', code: row.boothCode, groupId: fieldBoothTodoKey(row) } : { kind: 'task', id, intent: 'detail' });
   }, [location.taskId, location.taskReferenceKind, location.view, tasksById]);
 
@@ -721,24 +733,62 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     mainViewport.current?.scrollTo({ top: 0 });
   }
 
-  function openSheet(value: Sheet, target?: HTMLElement | SVGElement, focus?: string) {
+  function openSheet(value: Sheet, target?: HTMLElement | SVGElement) {
     if (write.current || batchWriting.current) return;
-    if (!sheet || (mapDetailOpen && target?.closest('[data-field-booth]'))) {
-      opener.current = target ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    }
-    if (tab === 'map' && mapSearch && (value.kind === 'booth' || value.kind === 'task')) closeMapSearch();
+    if (tab === 'map' && mapSearch && isDetailSheet(value)) closeMapSearch();
+    const focused = document.activeElement;
+    const opener = target ?? (focused instanceof HTMLElement || focused instanceof SVGElement ? focused : null);
+    const entry: SheetEntry = { id: operationId(), sheet: value, opener };
     setWriteError('');
-    if (focus) {
-      flushSync(() => setSheet(value));
-      root.current?.querySelector<HTMLElement>('.field-sheet ' + focus)?.focus();
-    } else setSheet(value);
+    setSheetStack(stack => {
+      const top = stack.at(-1);
+      if (!top) return [entry];
+      if (tab === 'map' && stack.length === 1 && isDetailSheet(top.sheet) && isDetailSheet(value)) {
+        // Navigation buttons unmount with the old stop. Keep its external opener for the new one.
+        const keepMounted = !routeOwnsDetail(top.sheet) && !routeOwnsDetail(value);
+        return [{ ...(keepMounted ? top : entry), sheet: value, opener: opener?.closest('.field-sheet') ? top.opener : opener }];
+      }
+      const openingProductImages = top.sheet.kind === 'booth-tools' && top.sheet.view === 'edit'
+        && value.kind === 'booth-tools' && value.view === 'product-images';
+      if (top.sheet.kind === value.kind && !openingProductImages) {
+        return [...stack.slice(0, -1), { ...top, sheet: value }];
+      }
+      return [...stack, entry];
+    });
   }
 
-  function closeSheet() {
-    if (write.current || batchWriting.current || visibleSheet.current !== sheet) return false;
-    setSheet(undefined);
+  function updateTopSheet(previous: Sheet, value: Sheet) {
+    setSheetStack(stack => {
+      const top = stack.at(-1);
+      return top?.sheet === previous ? [...stack.slice(0, -1), { ...top, sheet: value }] : stack;
+    });
+  }
+
+  function popSheet(expected = sheet) {
+    setSheetStack(stack => stack.at(-1)?.sheet === expected ? stack.slice(0, -1) : stack);
+  }
+
+  function closeSheet(expected = sheet) {
+    if (write.current || batchWriting.current || visibleSheet.current !== expected) return false;
+    popSheet(expected);
     setWriteError('');
     return true;
+  }
+
+  function clearSheets() {
+    setSheetStack([]);
+    setWriteError('');
+  }
+
+  // Successful edits skip intermediate tool drawers. Removal also dismisses the deleted detail.
+  function finishBoothEdit(expected: Sheet, removed = false) {
+    setSheetStack(stack => {
+      if (stack.at(-1)?.sheet !== expected) return stack;
+      let end = stack.length;
+      while (end && ['location', 'booth-tools'].includes(stack[end - 1].sheet.kind)) end--;
+      if (removed && end && isDetailSheet(stack[end - 1].sheet)) end--;
+      return stack.slice(0, end);
+    });
   }
 
   function trackTaskMark(taskId: string) {
@@ -771,7 +821,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         purchaseQueue.journal.queue(command, draft, id);
         trackTaskMark(command.taskId);
         retry.current = undefined;
-        if (close) setSheet(current => current === sheet ? undefined : current);
+        if (close) popSheet(sheet);
         setWriteError('');
         setNotice(undefined);
         return true;
@@ -804,10 +854,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         try { purchaseQueue.journal.discardDraft(draft); }
         catch { /* The cloud write was confirmed even if local storage is unavailable. */ }
       }
-      if (close) setSheet(current => current === sheet ? undefined : current);
+      if (close) popSheet(sheet);
       if (preparingEditor && command.type === 'mark') {
-        setSheet(current => current?.kind === 'task' && current.id === command.taskId
-          ? { ...current, confirmedVersion: receipt.taskVersion } : current);
+        if (sheet?.kind === 'task' && sheet.id === command.taskId) updateTopSheet(sheet, { ...sheet, confirmedVersion: receipt.taskVersion });
       }
       setNotice({ body: command.type === 'assign' ? '指派已保存' : command.type === 'add' ? '已加入共享待办'
         : command.type === 'finalize' ? '结算已确认' : command.type === 'mark' ? '任务标记已同步'
@@ -977,7 +1026,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const mapped = entry.mapId && (mapsById.has(entry.mapId) || entry.mapId === activity?.map.id) ? entry.mapId : undefined;
     if (gesture === 'double') {
       if (!mapped) { setNotice({ body: `摊位 ${entry.code} 暂无可用的地图位置。` }); return; }
-      closeSheet();
+      clearSheets();
       chooseTab('map');
       setNotice(undefined);
       setDayWithoutMap(undefined);
@@ -985,7 +1034,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (mapped !== mapId) onMapChange(mapped);
       return;
     }
-    closeSheet();
+    clearSheets();
     chooseTab('tasks');
     setNotice(undefined);
     const targetMapId = mapped ?? maps.find(map => (map.event_day ?? null) === entry.eventDay)?.id;
@@ -1009,7 +1058,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function share(row: CloudDemandTask, referenceKind?: 'booth') {
     if (write.current || batchWriting.current) return;
-    closeSheet();
+    clearSheets();
     if (referenceKind) {
       const booth = resolveBoothReference(row.taskId);
       const mark = booth?.mapId && booth.boothId ? mapMarkTarget(booth.mapId, booth.boothId, booth.code) : undefined;
@@ -1034,18 +1083,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const dayMarkHalls = useMemo(() => markHalls.filter(hall => hall.eventDay === selectedDay), [markHalls, selectedDay]);
   const markHallOptions = useMemo(() => [...new Map(dayMarkHalls.map(hall => [hall.id, hall])).values()], [dayMarkHalls]);
   const markBoothOptions = useMemo(() => {
-    if (sheet?.kind !== 'mark') return [];
+    if (!markOpen) return [];
     const hallByMap = new Map(dayMarkHalls.map(hall => [hall.mapId, hall]));
     return chatBooths.entries.flatMap(booth => {
       const hall = booth.mapId && hallByMap.get(booth.mapId);
       return hall && booth.boothId ? [{ id: booth.boothId, code: booth.code, hallId: hall.id, mapId: hall.mapId,
         hasTasks: Boolean(booth.groupId), name: booth.boothName, aliases: booth.aliases }] : [];
     });
-  }, [chatBooths.entries, dayMarkHalls, sheet?.kind]);
-  const focusedMarkBooth = sheet?.kind === 'mark' ? (sheet.boothId
-    ? markBoothOptions.find(booth => booth.id === sheet.boothId)
-    : activeBooth?.mapId === mapId ? markBoothOptions.find(booth => booth.mapId === mapId &&
-      (booth.code === activeBooth.code || booth.aliases?.includes(activeBooth.code))) : undefined) : undefined;
+  }, [chatBooths.entries, dayMarkHalls, markOpen]);
   const selectableDays = eventDays?.filter(day => maps.some(map => map.event_day === day)
     || rows.some(row => row.eventDay === day)) ?? [];
   const dayMapIds = useMemo(() => new Set(dayMaps.map(map => map.id)), [dayMaps]);
@@ -1062,7 +1107,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const routeDisplayed = routeVisit?.route ?? loadingRoute ?? (routeDraft?.mapId === mapId ? routeDraft : undefined);
   const routeStop = routeVisit?.route.stops[routeVisit.index];
   const visitSheet = sheet?.kind === 'booth' ? sheet : sheet?.kind === 'task' ? sheet.backToBooth : undefined;
-  const routeOwnsSheet = Boolean(routeVisit && visitSheet?.routeVisit === routeVisit.route.id);
+  function routeOwnsDetail(value?: Sheet) {
+    const booth = value?.kind === 'booth' ? value : value?.kind === 'task' ? value.backToBooth : undefined;
+    return Boolean(routeVisit && booth?.routeVisit === routeVisit.route.id);
+  }
+  const routeOwnsSheet = routeOwnsDetail(sheet);
   const routeGroups = useMemo(() => {
     const byMap = new Map<string, FieldBoothTodo[]>();
     const byStop = new Map<string, FieldBoothTodo>();
@@ -1118,7 +1167,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!id || write.current || batchWriting.current) return;
     setRouteVisit(undefined);
     setRouteError('');
-    setSheet(undefined);
+    clearSheets();
     chooseTab('tasks');
     selectFieldMap(id);
     setRouteDraft(existing ?? routeLibrary.createDraft(id, routeSeed(id)));
@@ -1172,7 +1221,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const stop = visit.route.stops[visit.index];
     setRouteVisit(visit);
     if (!stop) {
-      closeSheet();
+      clearSheets();
       return;
     }
     const booth = { ...routeBoothSheet(stop), routeVisit: visit.route.id };
@@ -1239,7 +1288,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function stopRoute() {
     if (write.current || batchWriting.current) return;
-    closeSheet();
+    clearSheets();
     setLoadingRoute(undefined);
     setRouteVisit(undefined);
     setActiveBooth(undefined);
@@ -1252,7 +1301,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!await save(command, !belongs, false, draft) || !belongs || !routeVisit || !group) return;
     const remaining = group.rows.some(row => row.taskId !== command.taskId && !completeRouteTask(row));
     if (remaining && visitSheet) {
-      if (visibleSheet.current === sheet) setSheet(visitSheet);
+      if (sheet && visibleSheet.current === sheet) updateTopSheet(sheet, visitSheet);
       return;
     }
     advanceRecordedVisit(routeVisit, command.taskId);
@@ -1348,6 +1397,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const comparisonFocus = focusedComparisonBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedComparisonBooth)) ?? focusedComparisonBooth);
   const comparisonFocusGroup = comparisonFocus?.groupId ? boothsById.get(comparisonFocus.groupId) : undefined;
   const comparisonFocusId = comparisonFocusGroup?.id;
+  const comparisonUnallocatedItems = (data?.snapshot.unallocatedItems ?? []).filter(item =>
+    item.eventDay === selectedDay && (activePurchaseFilter === 'all' || activePurchaseFilter === (item.quantity ? 'purchased' : 'unavailable'))
+    && matchesTaskSearch(searchTerms, [item.boothCode, item.boothName, item.hallName, item.itemName, '未分配']));
   const comparisonRows = dayRows.filter(row => (comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId) ||
     matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, activePurchaseFilter, commentSearch.matches.get(row.taskId)));
   useLayoutEffect(() => {
@@ -1386,6 +1438,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     for (const expense of progress?.boothExpenses ?? []) {
       if (expense.eventDay === selectedDay) addExpense(expense.receiptId, expense.amountMinor);
     }
+    for (const item of progress?.unallocatedItems ?? []) {
+      if (item.eventDay !== selectedDay) continue;
+      if (item.amountMinor === null) total.pendingPriceCount++;
+      else total.knownTotalMinor += item.amountMinor;
+    }
     for (const row of dayRows) {
       const state = states.get(row.taskId);
       const receipt = state?.boothPurchase;
@@ -1407,26 +1464,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const displayedProgress = dayProgress;
   const canManageEvent = progress?.canManageEvent || progress?.canFinalize;
   const activeNav = preferences.nav.filter(item => item.visible);
-  const editable = canWrite && Boolean(taskState);
-  const purchaseEditable = canSavePurchase(taskState);
-  const taskRecovery = taskState && purchaseQueue.tasks.get(taskState.taskId);
-  const recoveredDraft = taskRecovery?.pending?.draft ?? taskRecovery?.draft;
-  const purchaseSyncing = !!taskState && purchaseQueue.syncingTaskIds.has(taskState.taskId);
-  const confirmedPurchase = taskState && syncedPurchases.get(taskState.taskId);
-  const waitingForPurchaseRead = Boolean(taskState && confirmedPurchase?.version && BigInt(taskState.version) < BigInt(confirmedPurchase.version));
-  const recovery: PurchaseEditorRecovery | undefined = taskState && (canSavePurchase(taskState) || taskRecovery) ? {
-    draft: recoveredDraft,
-    pending: Boolean(taskRecovery?.pending),
-    pendingError: taskRecovery?.pending?.error,
-    rejected: taskRecovery?.rejected?.error,
-    offline: !online,
-    persistDraft(input, previous) { return purchaseQueue.journal.saveDraft(taskState.taskId, previous?.id ?? operationId(), input, previous); },
-    onRetry: purchaseQueue.retry,
-    onReview: editable && taskRecovery?.rejected ? () => {
-      try { purchaseQueue.journal.discardRejected(taskRecovery.rejected!); setWriteError(''); }
-      catch (cause) { setWriteError(cause instanceof Error ? cause.message : '暂时无法更新本机记录。'); }
-    } : undefined,
-  } : undefined;
   const boothEntries = [...boothQueue.entries.values()];
   const completionEntries = [...boothQueue.completions.values()];
   const allBoothEntries = [...boothEntries, ...completionEntries];
@@ -1450,11 +1487,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const capture = failedPhotos.map(({ photo, reason }) => <div className="field-error" key={photo.id} role="alert">
     {reason} <button type="button" className="text-button" disabled={!canWrite} onClick={() => void uploadPhoto(photo)}>重试上传这张照片</button>
   </div>);
-  const locationRows = sheet?.kind === 'location' ? sheet.ids.flatMap(id => rows.find(row => row.taskId === id) ?? []) : [];
-  const locationItems = locationRows.flatMap(row => {
-    const version = states.get(row.taskId)?.version;
-    return version ? [{ taskId: row.taskId, version }] : [];
-  });
   const commentSearchError = commentSearch.error && <p className="field-error" role="status">评论搜索暂不可用。 <button type="button"
     className="text-button" onClick={commentSearch.retry}>重试</button></p>;
   const selectedItems = selected?.size ? rows.filter(row => selected.has(row.taskId)) : [];
@@ -1480,7 +1512,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       openSheet(booth ?? { kind: 'task', id: row.taskId, intent: 'detail' }, target);
       return;
     }
-    closeSheet();
+    clearSheets();
     chooseTab('map');
     setDayWithoutMap(undefined);
     focusMapBooth(row.eventMapId, row.boothCode, row.joinedBoothCodes, tab !== 'map');
@@ -1526,7 +1558,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (write.current || batchWriting.current || fieldMarks.busy) return;
     const map = mapsById.get(target.mapId);
     if (!map) return;
-    closeSheet();
+    clearSheets();
     setSharedTask(undefined);
     setReminderRoom(undefined);
     setRequestedMessage(undefined);
@@ -1550,14 +1582,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chooseTab('chat');
   }
 
-  async function saveLocationMark(target: FieldMarkTarget) {
+  async function saveLocationMark(target: FieldMarkTarget, expected = sheet) {
     const result = await fieldMarks.mark(target.mapId, target.boothId);
     if (!result || !mounted.current) return;
     if (result.boothNumber && result.mapId === mapId) {
       setLastTaskMark({ eventId, mapId, code: result.boothNumber, at: Date.parse(result.createdAt) });
       void mapMarks.refresh();
     }
-    closeSheet();
+    closeSheet(expected);
   }
 
   function submitMark(selection: FieldMarkSelection, mode: 'direct' | 'chat', command?: FieldMarkCommand) {
@@ -1575,7 +1607,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       (!target.boothNumber || chatBooths.entries.some(booth => booth.mapId === hall.mapId && booth.code === target.boothNumber)));
     if (!map) { setNotice({ body: '该标记的地图暂时不可用。' }); return; }
     const id = 'mapId' in map ? map.mapId : map.id;
-    closeSheet();
+    clearSheets();
     chooseTab('map');
     setDayWithoutMap(undefined);
     if (id !== mapId) onMapChange(id);
@@ -1591,7 +1623,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   function openMarkNotice(mark: FieldLocationMark) {
     if (write.current || batchWriting.current || fieldMarks.busy) return;
     if (mark.roomId && mark.messageId && mark.messageSequence) {
-      closeSheet();
+      clearSheets();
       setSharedDraft(undefined);
       setReminderRoom(undefined);
       setRequestedMessage({ roomId: mark.roomId, id: mark.messageId, sequence: mark.messageSequence });
@@ -1607,7 +1639,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const group = booth.groupId ? boothsById.get(booth.groupId) : undefined;
     if (action === 'focus-todo') { openChatBooth(booth, 'single'); return; }
     if (action === 'focus-comparison') {
-      closeSheet();
+      clearSheets();
       chooseTab('differences');
       setFocusedComparisonBooth(booth);
       return;
@@ -1621,8 +1653,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!mark) return;
     if (action === 'mark-chat') startMarkDraft(mark);
     else {
-      openSheet({ kind: 'mark', boothId: booth.boothId }, target);
-      if (action === 'mark') void saveLocationMark(mark);
+      const markSheet: Sheet = { kind: 'mark', boothId: booth.boothId };
+      openSheet(markSheet, target);
+      if (action === 'mark') void saveLocationMark(mark, markSheet);
     }
   }
 
@@ -1631,24 +1664,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   }
 
   const purchaseScope = { client, teamId, eventId, userId };
-  const detailAttempt = detailGroup && boothQueue.entries.get(detailGroup.id);
-  const previewDetail = Boolean(routeOwnsSheet && routeVisit?.mode === 'practice' || sheet?.kind === 'booth' && sheet.routePick);
-  const detailWritable = !!detailGroup && !previewDetail && detailGroup.rows.every(row => canSavePurchase(states.get(row.taskId)));
-  const legacyWithDraft = detailGroup?.rows.find(row => purchaseQueue.tasks.has(row.taskId));
-  const hiddenDetailSections = preferences.hiddenDetailSections;
-  const hidePurchaseSummary = !compactMapDetail && hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
-    (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
-  const sectionOrder = preferences.detailOrder.filter(id => {
-    if (!hiddenDetailSections.includes(id) || id === 'purchase' || (compactMapDetail && id === 'goods') || detailSheet?.revealSection === id) return true;
-    if (id === 'deferral') return detailSheet?.showDeferral;
-    if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
-    return false;
-  });
-  const detailProductEdits = detailGroup ? productEdits.forGroup(detailGroup, states) : undefined;
-  const detailProductStatus = detailGroup ? productEdits.status(detailGroup) : undefined;
-  const detailEditableProductKeys = detailGroup && new Set(
-    fieldBoothProductGroups(boothRecordingRows(detailGroup.rows, states)).map(product => product.key));
   const groupDraftKey = (group: FieldBoothTodo) => JSON.stringify([cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId, group.id]);
+
+  function stepInlineQuantity(group: FieldBoothTodo, key: string, delta: -1 | 1) {
+    try {
+      stepInlineBoothQuantity(group, states, productEdits, key, delta);
+    } catch (cause) {
+      setWriteError(cause instanceof Error ? cause.message : '商品数量修改未能保存。');
+    }
+  }
 
   async function storeBoothPurchase(group: FieldBoothTodo, draft: BoothPurchaseDraft, id: string, versions: Readonly<Record<string,string>>) {
     if (boothQueue.completions.has(group.id)) throw new Error('请先同步或核对这个摊位的完成状态，再确认购买记录。');
@@ -1737,7 +1761,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (action.type === 'remove') deferrals.refresh();
       await refresh();
       setNotice({ body: action.type === 'remove' ? '已删除摊位任务' : action.type === 'assign' ? '摊位指派已保存' : action.type === 'cancel' ? '摊位任务已取消' : '已暂记' + (action.mark === 'partial' ? '少货' : '无货') });
-      if (action.type !== 'mark') setSheet(current => current === sheet ? undefined : current);
+      if (action.type === 'assign') popSheet(sheet);
+      else if (sheet && (action.type === 'remove' || action.type === 'cancel')) finishBoothEdit(sheet, true);
     } catch (cause) {
       if (!request.signal.aborted) {
         setWriteError(cause instanceof Error ? cause.message : '暂时无法更新摊位，请重试。');
@@ -1758,7 +1783,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (action === 'mark-partial' || action === 'mark-unavailable') {
       void groupAction(group, { type: 'mark', mark: action === 'mark-partial' ? 'partial' : 'unavailable' }); return;
     }
-    if (action === 'complete-cancelled') { openSheet({ kind: 'booth-tools', groupId: group.id, view: 'cancel', back: booth }, target); return; }
+    if (action === 'complete-cancelled') {
+      flushSync(() => openSheet(booth, target));
+      openSheet({ kind: 'booth-tools', groupId: group.id, view: 'cancel' }, target);
+      return;
+    }
     if (action === 'complete-full') {
       if (boothQueue.completions.get(group.id)?.rejected) {
         openSheet({ kind: 'purchase-sync' }, target);
@@ -1776,59 +1805,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const intent: PurchaseIntent = action === 'focus-price' ? 'price' : action === 'focus-note' ? 'detail' :
       action === 'complete-partial' || action === 'edit-partial' ? 'partial' : action === 'edit-unavailable' ? 'unavailable' : 'detail';
     openSheet({ ...booth, intent, focusComments: action === 'focus-note', showDeferral: action === 'defer' }, target);
-  }
-
-  let header: FieldDetailHeaderOptions | undefined;
-  if (detailSheet && detailGroup) {
-    const { task: anchor, rows: members } = detailGroup;
-    const canEdit = canWrite && !previewDetail;
-    const actions: FieldDetailHeaderOptions['actions'][number][] = [
-      { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
-    ];
-    if (compactMapDetail) {
-      const reveal = (section: MapDetailSection) => expandMapSheet(() => {
-        if (visibleSheet.current !== detailSheet) return;
-        flushSync(() => setSheet({ ...detailSheet, revealSection: section }));
-        const panel = root.current?.querySelector<HTMLElement>('.field-sheet[data-booth-detail]');
-        const target = panel?.querySelector<HTMLElement>(section === 'comments' ? '.field-task-comments' : '.field-deferral-disclosure');
-        if (!panel || !target) return;
-        const toggle = section === 'deferral' && target.querySelector<HTMLButtonElement>('button[aria-expanded]');
-        if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
-          toggle.focus({ preventScroll: true });
-          toggle.click();
-          return;
-        }
-        const top = panel.querySelector('.field-sheet-grip')?.getBoundingClientRect().bottom ?? panel.getBoundingClientRect().top;
-        panel.scrollBy({ top: target.getBoundingClientRect().top - top - 6,
-          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-      });
-      actions.unshift({ label: '评论', icon: MessageCircle, onSelect: () => reveal('comments') });
-      if (preferences.deferral.enabled && !previewDetail && deferrals.snapshot) {
-        actions.splice(1, 0, { label: '滞后', icon: Clock3, onSelect: () => reveal('deferral') });
-      }
-    }
-    if (hidePurchaseSummary) actions.push({ label: '查看购买记录', icon: ClipboardList, onSelect: () => {
-      setSheet({ ...detailSheet, showPurchase: true });
-      requestAnimationFrame(() => document.querySelector('.field-detail-sections .booth-purchase')?.scrollIntoView({ block: 'nearest' }));
-    } });
-    if (anchor.boothIsMapped !== false && anchor.eventMapId) actions.push({ label: '地图定位', icon: MapPin, onSelect: target => locateTask(anchor, target) });
-    if (canEdit) {
-      actions.push({ label: '编辑摊位与商品图', icon: Pencil, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'edit', back: detailSheet }) },
-        { label: '拍照', icon: Camera, onSelect: () => beginPhoto(detailIds[0]) });
-      if (canManageEvent) actions.push({ label: '指派', icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign', back: detailSheet }) });
-      if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
-        actions.push({ label: '添加临时订单', icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); setSheet({ kind: 'add' });} });
-      }
-      if (!compactMapDetail) actions.push({ label: '删除该摊位', icon: Trash2,
-        disabled: busy || members.some(row => {
-          const state = states.get(row.taskId);
-          return !state || state.settlementFrozen || state.settlementLocationLocked || state.boothPurchase?.pendingAllocation;
-        }),
-        onSelect: () => { void groupAction(detailGroup, { type: 'remove' }); } });
-    }
-    header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
-      subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
-      status: <span ref={setStatusTarget} />, actions };
   }
 
   function card(group: FieldBoothTodo, fromMap = false) {
@@ -1888,7 +1864,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function openFailedChat(failure: FieldChatImageFailure) {
     if (write.current || batchWriting.current) return;
-    closeSheet();
+    clearSheets();
     if (failure.eventDay !== undefined && failure.eventDay !== chatDay) {
       const map = maps.find(candidate => (candidate.event_day ?? null) === failure.eventDay);
       if (map) selectFieldMap(map.id);
@@ -1926,6 +1902,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const pageStatus = readError || writeError || (commentImageFailure ? '评论图片发送失败' : '') || (chatImageFailure ? '聊天图片发送失败' : '') || (!online ? '网络已断开' : purchaseQueue.error ? '本机购买草稿暂不可用' : failedPhotos.length ? '照片等待重新上传' : '');
   const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
   const coveredNavigation = Boolean(viewportBounds?.navigationCovered);
+  const imageViewerOpen = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog');
   const hideNavigation = chatKeyboardVisible || mapKeyboardVisible || coveredNavigation || routeEditingTasks || imageViewerOpen;
   function selectFromNavigation(item: FieldTab) {
     const commit = () => {
@@ -1933,14 +1910,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (!sheet) { chooseTab(item); return; }
       // Selecting even the current tab returns to its panel. Do not return focus to the old drawer opener.
       flushSync(() => {
-        setSheet(undefined);
-        setWriteError('');
+        clearSheets();
         if (item !== tab) chooseTab(item);
         else { setChromeHidden(false); setMapChromeHidden(false); }
       });
       navigation.current?.querySelector<HTMLButtonElement>('button[aria-current="page"]')?.focus({ preventScroll: true });
     };
-    if (sheet?.kind === 'settings') {
+    if (settingsOpen) {
       guardSettingsExit(commit, 'navigate');
       return;
     }
@@ -1957,7 +1933,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   </span>;
   const eventMenu = <FieldEventMenu triggerHeading={listPanel ? eventHeading : undefined} open={eventMenuOpen} onOpenChange={open => {
     if (open) {
-      if (mapDetailOpen) closeSheet();
+      if (baseMapDetailOpen) clearSheets();
       if (mapSearch) closeMapSearch();
       setChromeHidden(false);
     }
@@ -1998,10 +1974,353 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     <button type="button" className="field-icon-button" aria-label="现场设置" onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}><Settings size={21} /></button>
   </header>;
 
+  function renderSheetAt(index: number): ReactNode {
+    const entry = sheetStack[index];
+    if (!entry) return null;
+    return <MountedFieldSheet key={entry.id}>{targets => renderSheet(entry, index, targets)}</MountedFieldSheet>;
+  }
+
+  function renderSheet(entry: SheetEntry, index: number, {
+    purchaseEditor, statusTarget, setStatusTarget, estimateTarget, setEstimateTarget, routeConfirmTarget, setRouteConfirmTarget,
+  }: ReturnType<typeof useSheetEditorTargets>): ReactNode {
+    const { sheet } = entry;
+    const closeEntry = () => closeSheet(sheet);
+    const entryMapDetail = baseMapDetailOpen && index === 0;
+    const compactMapDetail = entryMapDetail && mapSheetLevel === 'low';
+    const routeOwnsEntrySheet = entryMapDetail && routeOwnsDetail(sheet);
+    const task = sheet && (sheet.kind === 'task' || sheet.kind === 'legacy-purchase' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
+    const imageViewerCategory = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog') ? sheet.image : undefined;
+    const taskState = task && states.get(task.taskId);
+    if (imageViewerCategory && sheet.kind === 'image') {
+      const groupId = sheet.groupId ?? (task && fieldBoothTodoKey(task));
+      const group = groupId ? boothsById.get(groupId) : undefined;
+      return <FieldImageViewer key={groupId ?? task?.taskId} scope={purchaseScope}
+        entries={buildFieldImageGallery(group?.rows ?? (task ? [task] : []))} initialCategory={imageViewerCategory}
+        onClose={closeEntry} restoreTo={entry.opener} />;
+    }
+    const focusedMarkBooth = sheet?.kind === 'mark' ? (sheet.boothId
+      ? markBoothOptions.find(booth => booth.id === sheet.boothId)
+      : activeBooth?.mapId === mapId ? markBoothOptions.find(booth => booth.mapId === mapId &&
+        (booth.code === activeBooth.code || booth.aliases?.includes(activeBooth.code))) : undefined) : undefined;
+    const locationRows = sheet?.kind === 'location' ? sheet.ids.flatMap(id => rows.find(row => row.taskId === id) ?? []) : [];
+    const locationItems = locationRows.flatMap(row => {
+      const version = states.get(row.taskId)?.version;
+      return version ? [{ taskId: row.taskId, version }] : [];
+    });
+    const boothSheetEntry = sheet?.kind === 'booth' && sheet.chatBooth
+      ? chatBooths.byKey.get(fieldChatBoothKey(sheet.chatBooth)) ?? sheet.chatBooth : undefined;
+    const boothSheetStop = sheet?.kind === 'booth' ? sheet.routeTarget : undefined;
+    const boothSheetGroupId = sheet?.kind === 'booth' ? boothSheetEntry?.groupId ?? sheet.groupId ?? (boothSheetStop &&
+      [...boothsById.values()].find(({ task }) => task.boothIsMapped !== false && task.eventMapId === boothSheetStop.mapId && task.eventBoothId === boothSheetStop.boothId)?.id) : undefined;
+    const boothSheetRows = sheet?.kind === 'booth'
+      ? boothSheetGroupId ? boothsById.get(boothSheetGroupId)?.rows : boothSheetEntry || boothSheetStop ? undefined : rowsByBooth.get(sheet.code)
+      : undefined;
+    const boothSheetName = boothSheetRows?.find(row => row.boothName?.trim())?.boothName ?? boothSheetEntry?.boothName;
+    const detailSheet = sheet?.kind === 'task' || sheet?.kind === 'booth' ? sheet : undefined;
+    const detailRow = sheet?.kind === 'task' ? task : boothSheetRows?.[0];
+    const detailGroup = detailRow ? boothsById.get(fieldBoothTodoKey(detailRow)) : undefined;
+    const mapDetailIdentity = detailGroup?.id ?? (detailSheet?.kind === 'task' ? detailSheet.id : detailSheet?.code);
+    const detailIds = detailGroup?.rows.map(row => row.taskId).sort() ?? [];
+    const toolGroup = sheet?.kind === 'booth-tools' ? boothsById.get(sheet.groupId) : undefined;
+    const detailAttempt = detailGroup && boothQueue.entries.get(detailGroup.id);
+    const previewDetail = Boolean(routeOwnsEntrySheet && routeVisit?.mode === 'practice' || sheet?.kind === 'booth' && sheet.routePick);
+    const detailWritable = !!detailGroup && !previewDetail && detailGroup.rows.every(row => canSavePurchase(states.get(row.taskId)));
+    const legacyWithDraft = detailGroup?.rows.find(row => purchaseQueue.tasks.has(row.taskId));
+    const canEditPurchase = detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected));
+    const canEditProducts = canEditPurchase && productEdits.ready;
+    const hiddenDetailSections = preferences.hiddenDetailSections;
+    const hidePurchaseSummary = !compactMapDetail && hiddenDetailSections.includes('purchase') && !detailSheet?.showPurchase &&
+      (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
+    const sectionOrder = preferences.detailOrder.filter(id => {
+      if (!hiddenDetailSections.includes(id) || id === 'purchase' || (compactMapDetail && id === 'goods') || detailSheet?.revealSection === id) return true;
+      if (id === 'deferral') return detailSheet?.showDeferral;
+      if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
+      return false;
+    });
+    const detailProductEdits = detailGroup ? productEdits.forGroup(detailGroup, states) : undefined;
+    const detailProductStatus = detailGroup ? productEdits.status(detailGroup) : undefined;
+    const detailEditableProductKeys = detailGroup && new Set(
+      fieldBoothProductGroups(boothRecordingRows(detailGroup.rows, states)).map(product => product.key));
+    const editable = canWrite && Boolean(taskState);
+    const purchaseEditable = canSavePurchase(taskState);
+    const taskRecovery = taskState && purchaseQueue.tasks.get(taskState.taskId);
+    const recoveredDraft = taskRecovery?.pending?.draft ?? taskRecovery?.draft;
+    const purchaseSyncing = !!taskState && purchaseQueue.syncingTaskIds.has(taskState.taskId);
+    const confirmedPurchase = taskState && syncedPurchases.get(taskState.taskId);
+    const waitingForPurchaseRead = Boolean(taskState && confirmedPurchase?.version && BigInt(taskState.version) < BigInt(confirmedPurchase.version));
+    const recovery: PurchaseEditorRecovery | undefined = taskState && (canSavePurchase(taskState) || taskRecovery) ? {
+      draft: recoveredDraft,
+      pending: Boolean(taskRecovery?.pending),
+      pendingError: taskRecovery?.pending?.error,
+      rejected: taskRecovery?.rejected?.error,
+      offline: !online,
+      persistDraft(input, previous) { return purchaseQueue.journal.saveDraft(taskState.taskId, previous?.id ?? operationId(), input, previous); },
+      onRetry: purchaseQueue.retry,
+      onReview: editable && taskRecovery?.rejected ? () => {
+        try { purchaseQueue.journal.discardRejected(taskRecovery.rejected!); setWriteError(''); }
+        catch (cause) { setWriteError(cause instanceof Error ? cause.message : '暂时无法更新本机记录。'); }
+      } : undefined,
+    } : undefined;
+    let header: FieldDetailHeaderOptions | undefined;
+    if (detailSheet && detailGroup) {
+      const { task: anchor, rows: members } = detailGroup;
+      const canEdit = canWrite && !previewDetail;
+      const actions: FieldDetailHeaderOptions['actions'][number][] = [
+        { label: '分享到聊天', icon: Share2, onSelect: () => share(anchor, 'booth') },
+      ];
+      if (compactMapDetail) {
+        const reveal = (section: MapDetailSection) => expandMapSheet(() => {
+          if (visibleSheet.current !== detailSheet) return;
+          flushSync(() => updateTopSheet(detailSheet, { ...detailSheet, revealSection: section }));
+          const panel = root.current?.querySelector<HTMLElement>('.field-sheet[data-booth-detail]');
+          const target = panel?.querySelector<HTMLElement>(section === 'comments' ? '.field-task-comments' : '.field-deferral-disclosure');
+          if (!panel || !target) return;
+          const toggle = section === 'deferral' && target.querySelector<HTMLButtonElement>('button[aria-expanded]');
+          if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
+            toggle.focus({ preventScroll: true });
+            toggle.click();
+            return;
+          }
+          const top = panel.querySelector('.field-sheet-grip')?.getBoundingClientRect().bottom ?? panel.getBoundingClientRect().top;
+          panel.scrollBy({ top: target.getBoundingClientRect().top - top - 6,
+            behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        });
+        actions.unshift({ label: '评论', icon: MessageCircle, onSelect: () => reveal('comments') });
+        if (preferences.deferral.enabled && !previewDetail && deferrals.snapshot) {
+          actions.splice(1, 0, { label: '滞后', icon: Clock3, onSelect: () => reveal('deferral') });
+        }
+      }
+      if (hidePurchaseSummary) actions.push({ label: '查看购买记录', icon: ClipboardList, onSelect: () => {
+        updateTopSheet(detailSheet, { ...detailSheet, showPurchase: true });
+        requestAnimationFrame(() => document.querySelector('.field-detail-sections .booth-purchase')?.scrollIntoView({ block: 'nearest' }));
+      } });
+      if (anchor.boothIsMapped !== false && anchor.eventMapId) actions.push({ label: '地图定位', icon: MapPin, onSelect: target => locateTask(anchor, target) });
+      if (canEdit) {
+        actions.push({ label: '编辑摊位与商品图', icon: Pencil, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'edit' }) },
+          { label: '拍照', icon: Camera, onSelect: () => beginPhoto(detailIds[0]) });
+        if (canManageEvent) actions.push({ label: '指派', icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign' }) });
+        if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
+          actions.push({ label: '添加临时订单', icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' });} });
+        }
+        if (!compactMapDetail) actions.push({ label: '删除该摊位', icon: Trash2,
+          disabled: busy || members.some(row => {
+            const state = states.get(row.taskId);
+            return !state || state.settlementFrozen || state.settlementLocationLocked || state.boothPurchase?.pendingAllocation;
+          }),
+          onSelect: () => { void groupAction(detailGroup, { type: 'remove' }); } });
+      }
+      header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
+        subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
+        status: <span ref={setStatusTarget} />, actions };
+    }
+
+    return <FieldSheet stacked={index > 0}
+      navigation={baseMapDetailOpen ? undefined : navigation} detailHeader={header} revealEditor={sheet.kind === 'mark'}
+      title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
+      : sheet.kind === 'task' ? '任务详情'
+      : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
+        : sheet.kind === 'mark' ? '标记'
+        : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? '编辑摊位与商品图' : sheet.view === 'product-images' ? '编辑商品图' : sheet.view === 'assign' ? '指派摊位' : '取消摊位任务'
+        : sheet.kind === 'legacy-purchase' ? '核对旧购买记录'
+        : sheet.kind === 'settings' ? '现场设置'
+        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
+          : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
+          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
+      beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeEntry(); }, 'close') ?? true : undefined}
+      close={() => (!fieldMarks.busy && !mapMarks.busy ? closeEntry() : false)} restoreTo={entry.opener} label="现场操作"
+      mapSheet={entryMapDetail ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
+        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
+      dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
+      dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
+      {errors}{capture}
+      {routeOwnsEntrySheet && !compactMapDetail && <div className="live-field-route-sheet-actions">{routeNavigation}
+        {routeVisit?.mode === 'live' && <span className="live-field-route-confirm-slot" ref={setRouteConfirmTarget} />}
+      </div>}
+      {sheet.kind === 'booth' && sheet.routePick && routeDraft && (!compactMapDetail || !detailGroup) && <button type="button" className="primary"
+        disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
+          if (sheet.routePick) addRouteStop(sheet.routePick);
+          closeEntry();
+        }}>{routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId) ? '已在路线中' : '追加到路线'}</button>}
+      {sheet.kind === 'status' && pageFeedback}
+      {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label={syncLabel + '记录'}>
+        {failedCount > 0 && <p className="field-notice" role="status">记录已保存在此设备，可继续处理其他任务。</p>}
+        {completionEntries.length > 0 && <ul>{completionEntries.map(entry => {
+          const group = boothsById.get(entry.groupId);
+          return <li key={entry.id}>
+            <strong>{entry.rows[0].boothCode} · {entry.completed ? '标记完成' : '取消完成'}</strong>
+            <small>{entry.rejected ?? entry.error ?? (online ? '等待同步' : '待联网')}</small>
+            {entry.rejected && <>
+              {group && <button type="button" className="secondary" disabled={!canWrite || busy || batchBusy}
+                onClick={() => void setBoothCompletion(group, entry.completed, entry.id)}>按当前任务重新提交</button>}
+              <button type="button" className="text-button" onClick={() => void boothQueue.discardCompletion(entry.groupId, entry.id)
+                .catch(() => setWriteError('暂时无法更新本机记录，请重试。'))}>采用服务器状态</button>
+            </>}
+          </li>;
+        })}</ul>}
+        {boothEntries.length > 0 && <ul>{boothEntries.map(entry => <li key={entry.id}>
+          <button className="text-button" onClick={() => openSheet({ kind: 'booth', code: entry.rows[0].boothCode, groupId: entry.groupId })}>{entry.rows[0].boothCode}</button>
+          <small>{entry.rejected ?? entry.error ?? (online ? '等待同步' : '待联网')}</small></li>)}</ul>}
+        {recoveryRows.length > 0 ? <ul>{recoveryRows.map(([taskId, item]) => {
+          const row = rows.find(candidate => candidate.taskId === taskId);
+          const draft = item.pending?.draft ?? item.draft;
+          const label = item.pending ? !online ? '待联网' : purchaseQueue.syncingTaskIds.has(taskId) ? '同步中'
+            : item.pending.error ? '待重试' : '等待发送' : item.rejected ? '需核对' : '草稿';
+          return <li key={taskId}>
+            {row ? <button type="button" className="text-button" onClick={() => openSheet({ kind: 'legacy-purchase', id: taskId })}>{row.boothCode} · {row.itemName}</button>
+              : <strong>购买记录</strong>}
+            <small>{label}</small>
+            {draft && <p>{row?.eventDay && `${row.eventDay} · `}数量 {draft.quantity || '—'} · 单价 {draft.price ? `¥${draft.price}` : '待补价'}</p>}
+            {(item.pending?.error || item.rejected?.error) && <p>{item.pending?.error ?? item.rejected?.error}</p>}
+            {draft?.note && <p>{draft.note}</p>}
+          </li>;
+        })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">暂无待同步记录。</p>}
+        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>立即同步</button>}
+      </section>}
+      {sheet.kind === 'settings' && <FieldSettingsPanel
+        key={JSON.stringify([userId, teamId, eventId])}
+        markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
+        preferences={preferences} onChange={setPreferences}
+        client={client} userId={userId}
+        markCommands={markCommands} imagePreload={imagePreload}
+        subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
+        navigation={navigation}
+        markExitGuardRef={settingsExitGuardRef} />}
+      {sheet.kind === 'mark' && <div className="live-field-mark-sheet" data-field-park-nav="">
+        <FieldMarkPanel halls={markHallOptions} booths={markBoothOptions} commands={markCommands.commands}
+          initialHallId={focusedMarkBooth?.hallId ?? activeMap?.hall?.id}
+          initialBoothId={focusedMarkBooth?.id} busy={fieldMarks.busy || mapMarks.busy}
+          error={fieldMarks.error || mapMarks.error} onMark={submitMark} />
+        {focusedMarkBooth && mapMarks.marks.some(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId)) &&
+          <button type="button" className="text-button" disabled={!online || mapMarks.busy || fieldMarks.busy} onClick={async () => {
+            const ownMark = mapMarks.marks.find(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId));
+            if (!ownMark || !await mapMarks.setMarked(ownMark.boothId, false) || !mounted.current) return;
+            setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId &&
+              previous.code === focusedMarkBooth.code ? undefined : previous);
+            closeEntry();
+          }}>取消我对 {focusedMarkBooth.code} 的标记</button>}
+        <FieldTeamTools key={selectedDay ?? 'undated'} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={selectedDay} />
+      </div>}
+      {sheet.kind === 'log' && <FieldTaskActivityLog client={client} userId={userId} teamId={teamId} eventId={eventId}
+        onTask={id => openTask(id)} />}
+      {sheet.kind === 'location' && (locationItems.length === sheet.ids.length && locationRows[0]
+        ? <FieldTaskLocationEditor client={client} userId={userId} teamId={teamId} eventId={eventId} items={locationItems}
+          sourceDay={locationRows[0].eventDay ?? null} dates={eventDays ?? []} lockedDates={progress?.frozenDays}
+          lockLocation={locationItems.some(item => states.get(item.taskId)?.settlementFrozen || states.get(item.taskId)?.settlementLocationLocked)}
+          boothCode={sheet.mode === 'day' ? undefined : locationRows[0].boothCode}
+          images={sheet.mode === 'task' ? taskProductImages(locationRows[0]) : undefined} allowRemove={sheet.mode === 'booth'}
+          onCancel={closeEntry} onSaved={type => {
+            setSelected(null);
+            setNotice({ body: type === 'remove' ? '摊位已移出当前清单。' : '任务调整已保存。' });
+            finishBoothEdit(sheet, type === 'remove');
+            void refresh();
+          }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
+      {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
+        revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
+        <FieldDetailSections order={sectionOrder} sections={{
+          goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
+            syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
+            retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
+            onEdit={canEditProducts && !busy && !batchBusy
+              ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined}
+            onStepQuantity={canEditProducts && !detailAttempt && !busy && !batchBusy
+              ? (key, delta) => stepInlineQuantity(detailGroup, key, delta) : undefined} />,
+          purchase: <>
+            {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
+            {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
+            {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
+            <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
+              confirmTarget={routeOwnsEntrySheet && !compactMapDetail && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
+              getProductEdits={() => productEdits.forGroup(detailGroup, states)} hasPendingEdit={productEdits.hasPendingEdit}
+              productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
+              onProductEdit={(key, field, value, revision, versions) => productEdits.save(detailGroup, versions, key, field, value, revision)}
+              flushProductEdits={() => productEdits.flush(detailGroup)}
+              group={detailGroup} states={states} storageKey={groupDraftKey(detailGroup)} statusTarget={statusTarget}
+              canEdit={canEditPurchase} productEditsReady={productEdits.ready}
+              busy={busy || batchBusy} intent={detailSheet.intent} restoredDraft={detailAttempt?.draft} restoredOperationId={detailAttempt?.id}
+              onSave={async (draft, id, versions, closeEditor) => {
+                if (batchWriting.current || write.current) return false;
+                batchWriting.current = true;
+                setBatchBusy(true);
+                try {
+                  await storeBoothPurchase(detailGroup, draft, id, versions);
+                } finally {
+                  batchWriting.current = false;
+                  if (mounted.current) setBatchBusy(false);
+                }
+                if (mounted.current) {
+                  if (visibleSheet.current === sheet) {
+                    closeEditor();
+                    if (routeOwnsEntrySheet && routeVisit?.mode === 'live') advanceRecordedVisit(routeVisit);
+                    else closeEntry();
+                  }
+                  setNotice({ body: '已记录摊位购买情况', signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });
+                }
+                return true;
+              }} />
+          </>,
+          notes: <FieldBoothNotes scope={purchaseScope} rows={detailGroup.rows} />,
+          images: <FieldBoothImages scope={purchaseScope} rows={detailGroup.rows} />,
+          comments: <FieldTaskComments client={client} userId={userId} teamId={teamId} eventId={eventId}
+            taskId={detailIds[0]} taskIds={detailIds} imageJobs={commentImages} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
+            focusImageFailure={detailSheet.kind === 'task' && detailSheet.showCommentFailure}
+            focusCommentId={detailSheet.kind === 'task' ? detailSheet.focusCommentId : undefined}
+            focusTaskId={detailSheet.kind === 'task' ? detailSheet.id : undefined}
+            autoFocusComposer={detailSheet.kind === 'booth' && detailSheet.focusComments} />,
+          deferral: preferences.deferral.enabled && !previewDetail && deferrals.snapshot && <FieldDeferralDisclosure reveal={detailSheet.showDeferral}>
+            {deferralPanel(detailGroup.task, true)}</FieldDeferralDisclosure>,
+        }} />
+      </FieldBoothDetailMedia>}
+      {sheet.kind === 'task' && !detailGroup && <p className="field-shared-empty">此摊位的任务暂时无法读取。</p>}
+      {sheet.kind === 'booth' && !detailGroup && <div className="field-task-list">
+        <p className="field-shared-empty">{sheet.routeTarget && !routeBoothCode(sheet.routeTarget) ? '原摊位已不在这份地图。'
+          : data ? '此摊位没有共享需求。' : '正在读取共享需求…'}</p>
+        {!previewDetail && canWrite && !selectedDayFrozen && activity && (!sheet.routeTarget || routeBoothCode(sheet.routeTarget)) &&
+          (!boothSheetEntry || boothSheetEntry.mapId === mapId) && <button className="secondary" onClick={() => {
+          setActiveBooth({ mapId, code: sheet.code }); openSheet({ kind: 'add' });
+        }}>为此摊位添加临时订单</button>}
+      </div>}
+      {sheet.kind === 'legacy-purchase' && task && taskState && (waitingForPurchaseRead
+        ? <p role="status">正在读取已同步的购买记录…</p>
+        : <FieldPurchaseEditor key={task.taskId} task={task} state={taskState} intent="detail" canEdit={purchaseEditable}
+          busy={busy || purchaseSyncing} recovery={recovery} preparingMark={preparingMark}
+          onSave={(command, draft) => void savePurchaseForRoute(command, draft)} />)}
+      {sheet.kind === 'booth-tools' && toolGroup && <div className="live-field-form">
+        {sheet.view === 'edit' && <>
+          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'location', mode: 'booth', ids: toolGroup.rows.map(row => row.taskId) })}>编辑整个摊位</button>
+          {fieldBoothProductGroups(toolGroup.rows).map((product, _, products) => <button type="button" className="secondary" key={product.key}
+            onClick={() => openSheet({ ...sheet, view: 'product-images', productKey: product.key })}>{product.name}{products.some(other => other.key !== product.key && other.name === product.name)
+              ? '（' + fieldMoney(product.unitPriceMinor) + '/' + product.unitLabel + '）' : ''} · 商品图</button>)}
+        </>}
+        {sheet.view === 'product-images' && fieldBoothProductGroups(toolGroup.rows).filter(product => product.key === sheet.productKey).map(product =>
+          <FieldProductImageEditor key={product.key} scope={purchaseScope} product={product}
+            boothVersions={Object.fromEntries(toolGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? '']))}
+            disabled={!canWrite} onCancel={closeEntry}
+            onSaved={() => { void refresh(); finishBoothEdit(sheet); setNotice({ body: '商品图已保存' }); }} />)}
+        {sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
+          key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
+          members={assignmentMembers} busy={busy} onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
+        {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>确认取消 {toolGroup.task.boothCode} 尚未完成的任务</button>}
+        <button type="button" className="text-button" onClick={closeEntry}>返回摊位详情</button>
+      </div>}
+      {sheet.kind === 'image' && task && sheet.image === 'actual' &&
+        <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />}
+      {sheet.kind === 'image' && task && sheet.image === 'product' &&
+        <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />}
+      {sheet.kind === 'add' && activity && <FieldTemporaryOrder key={userId} client={client} userId={userId} teamId={teamId} eventId={eventId} activity={activity} joinedBooths={joinedBooths} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
+        busy={busy} onSave={command => save(command, true)} />}
+      {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
+        revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
+        scope={sheet.scope} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
+        onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
+        onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids }) : undefined} />}
+      {renderSheetAt(index + 1)}
+    </FieldSheet>;
+  }
+
   return <FieldNavDialogs.Provider value={{ page: root, setDialogs: setNavDialogs, active: sheet ? undefined : navDialogs.at(-1) }}>
   <div className="field-page live-field-page" ref={root} data-ui-root="" data-ui-scene="expressive" data-panel={tab} data-route-editing={routeEditingTasks || undefined}
-    data-map-sheet-level={mapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
-    data-sheet-navigation={sheet && !mapDetailOpen && !hideNavigation || undefined}
+    data-map-sheet-level={baseMapDetailOpen ? mapSheetLevel : undefined} data-map-chrome-hidden={mapControlsHidden || undefined}
+    data-sheet-navigation={sheet && !baseMapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined} data-nav-keyboard={coveredNavigation || undefined}
     data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
@@ -2025,7 +2344,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         {tab !== 'map' && (queueHasAttention || (tab === 'tasks' && (recoveryRows.length > 0 || boothEntries.length > 0))) && purchaseSyncButton}
         <section className="live-field-map-panel" aria-label="活动地图" hidden={tab !== 'map'}>
           {activity && !dayWithoutMap ? <FieldMapViewport key={activity.map.id} map={activity.map} background={activity.background}
-            active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!mapDetailOpen || mapAvailable)}
+            active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!baseMapDetailOpen || mapAvailable)}
             showZoomButtons={preferences.map.showZoomButtons}
             zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
             highlight={mapHighlight} route={routeViewport} backgroundOpacity={preferences.map.backgroundOpacity / 100}
@@ -2037,7 +2356,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             }}
             focusCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
-            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={mapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
+            focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
             boothProductRows={code => {
               if (routeVisit && !routeVisit.route.stops.some(stop => routeBoothCode(stop) === code)) return undefined;
               const booth = mapBoothEntry(code);
@@ -2045,7 +2364,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               return (booth.groupId && boothsById.get(booth.groupId)?.summary.products.length) || 0;
             }}
             onLocateCurrentRouteStop={routeVisit && routeStop ? trigger => showRouteStop(routeVisit, trigger) : undefined}
-            onBackgroundTap={!routeDisplayed || mapDetailOpen ? toggleMapChrome : undefined} onMapInteraction={() => setMapChromeHidden(false)}
+            onBackgroundTap={!routeDisplayed || baseMapDetailOpen ? toggleMapChrome : undefined} onMapInteraction={() => setMapChromeHidden(false)}
             onBoothSingle={openMapCell}
             onBoothDouble={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
             onBoothHold={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.hold, target)} />
@@ -2062,7 +2381,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                   {routeProgress && <span role="status">{routeVisit?.mode === 'practice' && routeStop ? '演练 · ' : ''}{routeProgress}</span>}
                 </div>
               </div>
-                : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (mapDetailOpen) closeSheet(); setEventMenuOpen(false); setMapSearch(true); }}
+                : <FieldMapSearchBar open={mapSearch} query={mapQuery} onOpen={() => { if (baseMapDetailOpen) clearSheets(); setEventMenuOpen(false); setMapSearch(true); }}
                   onQuery={setMapQuery} onClose={closeMapSearch} />}
               {showRouteArrowSettings && <FieldRouteArrowSettings value={routeArrowStyle} onChange={setRouteArrowStyle} />}
               <div className="live-field-map-header-actions">
@@ -2160,7 +2479,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             <p role="status">摊位 {comparisonFocus.code} 暂无购买对照。</p>
             <button type="button" className="text-button" onClick={() => setFocusedComparisonBooth(undefined)}>取消定位</button>
           </div>}
-          {!comparisonRows.length && data && !comparisonFocus && <p className="field-empty" role="status">{commentSearch.loading ? '正在搜索评论…' : '没有符合条件的对照记录'}</p>}
+          {!comparisonRows.length && !comparisonUnallocatedItems.length && data && !comparisonFocus && <p className="field-empty" role="status">{commentSearch.loading ? '正在搜索评论…' : '没有符合条件的对照记录'}</p>}
           {comparisonRows.map(row => {
             const state = states.get(row.taskId);
             const focused = comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId;
@@ -2192,6 +2511,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
                 <p className="field-delta">与原需求有差异</p>}
             </button></div>;
           })}
+          {comparisonUnallocatedItems.map(item => <button type="button" key={item.id} className="field-difference-card"
+            onClick={event => openSheet({ kind: 'settle', scope: 'day', taskId: item.id }, event.currentTarget)}>
+            <div><strong>{item.boothCode} · {item.itemName}</strong><span>{item.hallName} · 未分配</span></div>
+            {item.boothName && <span className="live-field-circle-name live-field-comparison-circle">{item.boothName}</span>}
+            <dl><div><dt>实购</dt><dd>{item.quantity}{item.unitLabel}<span>单价 {fieldMoney(item.unitPriceMinor)}</span></dd></div>
+              <div><dt>分配金额</dt><dd>{fieldMoney(item.amountMinor)}</dd></div></dl>
+          </button>)}
           </div>
         </section>
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label="活动聊天">
@@ -2230,7 +2556,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <button type="button" className="text-button" onClick={() => setNotice(undefined)}>关闭</button>
       </div>}
       </div>
-      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={mapDetailOpen || mapControlsHidden}
+      <nav ref={navigation} className="field-bottom-nav live-field-nav" hidden={hideNavigation} inert={baseMapDetailOpen || mapControlsHidden}
         aria-label="现场导航" onFocusCapture={() => setChromeHidden(false)}
         style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
         {activeNav.map(({ tab: item }) => {
@@ -2257,7 +2583,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       persistent dismissLabel="关闭标记通知" more={fieldMarks.queue.length + taskNotifications.queue.length + mentions.length - 1}
       onOpen={() => {
         const proceed = () => openMarkNotice(markNotice);
-        if (sheet?.kind === 'settings') guardSettingsExit(proceed, 'navigate');
+        if (settingsOpen) guardSettingsExit(proceed, 'navigate');
         else proceed();
       }} onDismiss={() => fieldMarks.dismiss(markNotice)} />
       : taskNotification ? <FieldMentionToast key={taskNotification.id} manualDismiss={taskNotification.kind === 'mention'} persistent={taskNotification.kind === 'mention'} body={taskNotification.body} sender={taskNotification.actorName}
@@ -2273,16 +2599,16 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           openTask(taskNotification.taskId, taskNotification.commentId ?? undefined);
           taskNotifications.dismiss(taskNotification);
         };
-        if (sheet?.kind === 'settings') guardSettingsExit(proceed, 'navigate');
+        if (settingsOpen) guardSettingsExit(proceed, 'navigate');
         else proceed();
       }} onDismiss={() => taskNotifications.dismiss(taskNotification)} />
       : mention && <FieldMentionToast key={mention.id} manualDismiss persistent body={mention.body} sender={mention.sender} more={mentions.length - 1}
         onOpen={() => {
           const proceed = () => {
             if (write.current) return;
-            closeSheet(); setReminderRoom(mention.roomId); chooseTab('chat'); dismissReminder(mention.id);
+            clearSheets(); setReminderRoom(mention.roomId); chooseTab('chat'); dismissReminder(mention.id);
           };
-          if (sheet?.kind === 'settings') guardSettingsExit(proceed, 'navigate');
+          if (settingsOpen) guardSettingsExit(proceed, 'navigate');
           else proceed();
         }}
         onDismiss={() => dismissReminder(mention.id)} />}
@@ -2296,210 +2622,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           else openSheet({ kind: 'status' });
         }} />}
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={choosePhoto} />
-    {imageViewerCategory && <FieldImageViewer key={imageGroupId ?? task?.taskId} scope={{ client, teamId, eventId, userId }}
-      entries={imageViewerEntries} initialCategory={imageViewerCategory} onClose={closeSheet} restoreTo={opener.current} />}
-    {sheet && !imageViewerOpen && <FieldSheet key={routeOwnsSheet ? `${routeVisit?.route.id}:${routeVisit?.index}` : undefined}
-      navigation={mapDetailOpen ? undefined : navigation} detailHeader={header}
-      title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
-      : sheet.kind === 'task' ? '任务详情'
-      : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
-        : sheet.kind === 'mark' ? '标记'
-        : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? '编辑摊位与商品图' : sheet.view === 'product-images' ? '编辑商品图' : sheet.view === 'assign' ? '指派摊位' : '取消摊位任务'
-        : sheet.kind === 'legacy-purchase' ? '核对旧购买记录'
-        : sheet.kind === 'settings' ? '现场设置'
-        : sheet.kind === 'add' ? '临时追加订单' : sheet.kind === 'image' ? sheet.image === 'actual' ? '实拍图' : '商品图'
-          : sheet.kind === 'log' ? '操作记录' : sheet.kind === 'status' ? '现场状态' : sheet.kind === 'purchase-sync' ? syncLabel
-          : sheet.kind === 'location' ? sheet.mode === 'day' ? '批量改日' : sheet.mode === 'booth' ? '编辑摊位' : '编辑摊位与商品图' : '购买结算'}
-      beforeClose={sheet.kind === 'settings' ? () => settingsExitGuardRef.current?.(() => { closeSheet(); }, 'close') ?? true : undefined}
-      close={() => (!fieldMarks.busy && !mapMarks.busy ? closeSheet() : false)} restoreTo={opener.current} label="现场操作"
-      mapSheet={mapDetailOpen ? { identity: mapDetailIdentity ?? mapId, level: mapSheetLevel, onLevel: setMapSheetLevel, control: mapSheetControl, onSubpanelChange: setMapSubpanelOpen,
-        productRows: detailGroup?.summary.products.length ?? 0 } : undefined} settingsList={sheet.kind === 'settings'}
-      dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
-      dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
-      {errors}{capture}
-      {routeOwnsSheet && !compactMapDetail && <div className="live-field-route-sheet-actions">{routeNavigation}
-        {routeVisit?.mode === 'live' && !!markHallOptions.length && <button type="button" className="secondary"
-          onClick={event => openSheet({ kind: 'mark' }, event.currentTarget)}><MapPin size={16} aria-hidden="true" />标记</button>}
-      </div>}
-      {sheet.kind === 'booth' && sheet.routePick && routeDraft && (!compactMapDetail || !detailGroup) && <button type="button" className="primary"
-        disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
-          if (sheet.routePick) addRouteStop(sheet.routePick);
-          closeSheet();
-        }}>{routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId) ? '已在路线中' : '追加到路线'}</button>}
-      {sheet.kind === 'status' && pageFeedback}
-      {sheet.kind === 'purchase-sync' && <section className="live-field-recovery" aria-label={syncLabel + '记录'}>
-        {failedCount > 0 && <p className="field-notice" role="status">记录已保存在此设备，可继续处理其他任务。</p>}
-        {completionEntries.length > 0 && <ul>{completionEntries.map(entry => {
-          const group = boothsById.get(entry.groupId);
-          return <li key={entry.id}>
-            <strong>{entry.rows[0].boothCode} · {entry.completed ? '标记完成' : '取消完成'}</strong>
-            <small>{entry.rejected ?? entry.error ?? (online ? '等待同步' : '待联网')}</small>
-            {entry.rejected && <>
-              {group && <button type="button" className="secondary" disabled={!canWrite || busy || batchBusy}
-                onClick={() => void setBoothCompletion(group, entry.completed, entry.id)}>按当前任务重新提交</button>}
-              <button type="button" className="text-button" onClick={() => void boothQueue.discardCompletion(entry.groupId, entry.id)
-                .catch(() => setWriteError('暂时无法更新本机记录，请重试。'))}>采用服务器状态</button>
-            </>}
-          </li>;
-        })}</ul>}
-        {boothEntries.length > 0 && <ul>{boothEntries.map(entry => <li key={entry.id}>
-          <button className="text-button" onClick={() => openSheet({ kind: 'booth', code: entry.rows[0].boothCode, groupId: entry.groupId })}>{entry.rows[0].boothCode}</button>
-          <small>{entry.rejected ?? entry.error ?? (online ? '等待同步' : '待联网')}</small></li>)}</ul>}
-        {recoveryRows.length > 0 ? <ul>{recoveryRows.map(([taskId, item]) => {
-          const row = rows.find(candidate => candidate.taskId === taskId);
-          const draft = item.pending?.draft ?? item.draft;
-          const label = item.pending ? !online ? '待联网' : purchaseQueue.syncingTaskIds.has(taskId) ? '同步中'
-            : item.pending.error ? '待重试' : '等待发送' : item.rejected ? '需核对' : '草稿';
-          return <li key={taskId}>
-            {row ? <button type="button" className="text-button" onClick={() => openSheet({ kind: 'legacy-purchase', id: taskId })}>{row.boothCode} · {row.itemName}</button>
-              : <strong>购买记录</strong>}
-            <small>{label}</small>
-            {draft && <p>{row?.eventDay && `${row.eventDay} · `}数量 {draft.quantity || '—'} · 单价 {draft.price ? `¥${draft.price}` : '待补价'}</p>}
-            {(item.pending?.error || item.rejected?.error) && <p>{item.pending?.error ?? item.rejected?.error}</p>}
-            {draft?.note && <p>{draft.note}</p>}
-          </li>;
-        })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">暂无待同步记录。</p>}
-        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>立即同步</button>}
-      </section>}
-      {sheet.kind === 'settings' && <FieldSettingsPanel
-        key={JSON.stringify([userId, teamId, eventId])}
-        markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
-        preferences={preferences} onChange={setPreferences}
-        client={client} userId={userId}
-        markCommands={markCommands} imagePreload={imagePreload}
-        subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
-        navigation={navigation}
-        markExitGuardRef={settingsExitGuardRef} />}
-      {sheet.kind === 'mark' && <div className="live-field-mark-sheet">
-        <FieldMarkPanel halls={markHallOptions} booths={markBoothOptions} commands={markCommands.commands}
-          initialHallId={focusedMarkBooth?.hallId ?? activeMap?.hall?.id}
-          initialBoothId={focusedMarkBooth?.id} busy={fieldMarks.busy || mapMarks.busy}
-          error={fieldMarks.error || mapMarks.error} onMark={submitMark} />
-        {focusedMarkBooth && mapMarks.marks.some(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId)) &&
-          <button type="button" className="text-button" disabled={!online || mapMarks.busy || fieldMarks.busy} onClick={async () => {
-            const ownMark = mapMarks.marks.find(mark => mark.userId === userId && mapBoothIds(focusedMarkBooth.code).includes(mark.boothId));
-            if (!ownMark || !await mapMarks.setMarked(ownMark.boothId, false) || !mounted.current) return;
-            setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId &&
-              previous.code === focusedMarkBooth.code ? undefined : previous);
-            closeSheet();
-          }}>取消我对 {focusedMarkBooth.code} 的标记</button>}
-        <FieldTeamTools key={selectedDay ?? 'undated'} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={selectedDay} />
-      </div>}
-      {sheet.kind === 'log' && <FieldTaskActivityLog client={client} userId={userId} teamId={teamId} eventId={eventId}
-        onTask={id => openTask(id)} />}
-      {sheet.kind === 'location' && (locationItems.length === sheet.ids.length && locationRows[0]
-        ? <FieldTaskLocationEditor client={client} userId={userId} teamId={teamId} eventId={eventId} items={locationItems}
-          sourceDay={locationRows[0].eventDay ?? null} dates={eventDays ?? []} lockedDates={progress?.frozenDays}
-          lockLocation={locationItems.some(item => states.get(item.taskId)?.settlementFrozen || states.get(item.taskId)?.settlementLocationLocked)}
-          boothCode={sheet.mode === 'day' ? undefined : locationRows[0].boothCode}
-          images={sheet.mode === 'task' ? taskProductImages(locationRows[0]) : undefined} allowRemove={sheet.mode === 'booth'}
-          onCancel={() => setSheet(sheet.back)} onSaved={type => {
-            setSelected(null);
-            setNotice({ body: type === 'remove' ? '摊位已移出当前清单。' : '任务调整已保存。' });
-            setSheet(sheet.back);
-            void refresh();
-          }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
-      {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
-        revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        <FieldDetailSections order={sectionOrder} sections={{
-          goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
-            syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
-            retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
-            onEdit={detailWritable && !legacyWithDraft && (!detailAttempt || detailAttempt.rejected) && !busy && !batchBusy
-              ? (key, field, trigger) => purchaseEditor.current?.openProducts(key, field, trigger) : undefined}
-            onStepQuantity={detailWritable && !legacyWithDraft && !detailAttempt && !busy && !batchBusy
-              ? (key, nextQuantity, expectedRevision) => {
-                  const versions = Object.fromEntries(detailGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? '']));
-                  try { productEdits.save(detailGroup, versions, key, 'quantity', nextQuantity, expectedRevision); } catch (cause) { setWriteError(cause instanceof Error ? cause.message : '商品数量修改未能保存。'); }
-                }
-              : undefined} />,
-          purchase: <>
-            {legacyWithDraft && <button type="button" className="secondary" onClick={() => openSheet({ kind: 'legacy-purchase', id: legacyWithDraft.taskId })}>核对已有购买草稿</button>}
-            {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
-            {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
-            <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
-              edits={detailProductEdits} productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
-              onProductEdit={(key, field, value, revision, versions) => productEdits.save(detailGroup, versions, key, field, value, revision)}
-              flushProductEdits={() => productEdits.flush(detailGroup)}
-              group={detailGroup} states={states} storageKey={groupDraftKey(detailGroup)} statusTarget={statusTarget}
-              canEdit={detailWritable && !legacyWithDraft && (!detailAttempt || Boolean(detailAttempt.rejected))}
-              busy={busy || batchBusy} intent={detailSheet.intent} restoredDraft={detailAttempt?.draft} restoredOperationId={detailAttempt?.id}
-              onSave={async (draft, id, versions, closeEditor) => {
-                if (batchWriting.current || write.current) return false;
-                batchWriting.current = true;
-                setBatchBusy(true);
-                try {
-                  await storeBoothPurchase(detailGroup, draft, id, versions);
-                } finally {
-                  batchWriting.current = false;
-                  if (mounted.current) setBatchBusy(false);
-                }
-                if (mounted.current) {
-                  if (visibleSheet.current === sheet) {
-                    closeEditor();
-                    if (routeOwnsSheet && routeVisit?.mode === 'live') advanceRecordedVisit(routeVisit);
-                    else closeSheet();
-                  }
-                  setNotice({ body: '已记录摊位购买情况', signingTask: draft.outcome !== 'unavailable' && preferences.deferral.enabled ? detailIds[0] : undefined });
-                }
-                return true;
-              }} />
-          </>,
-          notes: <FieldBoothNotes scope={purchaseScope} rows={detailGroup.rows} />,
-          images: <FieldBoothImages scope={purchaseScope} rows={detailGroup.rows} />,
-          comments: <FieldTaskComments client={client} userId={userId} teamId={teamId} eventId={eventId}
-            taskId={detailIds[0]} taskIds={detailIds} imageJobs={commentImages} canWrite={!previewDetail && online && Boolean(data?.snapshot.canWrite) && !readError}
-            focusImageFailure={detailSheet.kind === 'task' && detailSheet.showCommentFailure}
-            focusCommentId={detailSheet.kind === 'task' ? detailSheet.focusCommentId : undefined}
-            focusTaskId={detailSheet.kind === 'task' ? detailSheet.id : undefined}
-            autoFocusComposer={detailSheet.kind === 'booth' && detailSheet.focusComments} />,
-          deferral: preferences.deferral.enabled && !previewDetail && deferrals.snapshot && <FieldDeferralDisclosure reveal={detailSheet.showDeferral}>
-            {deferralPanel(detailGroup.task, true)}</FieldDeferralDisclosure>,
-        }} />
-      </FieldBoothDetailMedia>}
-      {sheet.kind === 'task' && !detailGroup && <p className="field-shared-empty">此摊位的任务暂时无法读取。</p>}
-      {sheet.kind === 'booth' && !detailGroup && <div className="field-task-list">
-        <p className="field-shared-empty">{sheet.routeTarget && !routeBoothCode(sheet.routeTarget) ? '原摊位已不在这份地图。'
-          : data ? '此摊位没有共享需求。' : '正在读取共享需求…'}</p>
-        {!previewDetail && canWrite && !selectedDayFrozen && activity && (!sheet.routeTarget || routeBoothCode(sheet.routeTarget)) &&
-          (!boothSheetEntry || boothSheetEntry.mapId === mapId) && <button className="secondary" onClick={() => {
-          setActiveBooth({ mapId, code: sheet.code }); setSheet({ kind: 'add' });
-        }}>为此摊位添加临时订单</button>}
-      </div>}
-      {sheet.kind === 'legacy-purchase' && task && taskState && (waitingForPurchaseRead
-        ? <p role="status">正在读取已同步的购买记录…</p>
-        : <FieldPurchaseEditor key={task.taskId} task={task} state={taskState} intent="detail" canEdit={purchaseEditable}
-          busy={busy || purchaseSyncing} recovery={recovery} preparingMark={preparingMark}
-          onSave={(command, draft) => void savePurchaseForRoute(command, draft)} />)}
-      {sheet.kind === 'booth-tools' && toolGroup && <div className="live-field-form">
-        {sheet.view === 'edit' && <>
-          <button type="button" className="secondary" onClick={() => openSheet({ kind: 'location', mode: 'booth', ids: toolGroup.rows.map(row => row.taskId), back: sheet.back })}>编辑整个摊位</button>
-          {fieldBoothProductGroups(toolGroup.rows).map((product, _, products) => <button type="button" className="secondary" key={product.key}
-            onClick={() => openSheet({ ...sheet, view: 'product-images', productKey: product.key })}>{product.name}{products.some(other => other.key !== product.key && other.name === product.name)
-              ? '（' + fieldMoney(product.unitPriceMinor) + '/' + product.unitLabel + '）' : ''} · 商品图</button>)}
-        </>}
-        {sheet.view === 'product-images' && fieldBoothProductGroups(toolGroup.rows).filter(product => product.key === sheet.productKey).map(product =>
-          <FieldProductImageEditor key={product.key} scope={purchaseScope} product={product}
-            boothVersions={Object.fromEntries(toolGroup.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? '']))}
-            disabled={!canWrite} onCancel={() => openSheet({ ...sheet, view: 'edit' })}
-            onSaved={() => { void refresh(); setSheet(sheet.back); setNotice({ body: '商品图已保存' }); }} />)}
-        {sheet.view === 'assign' && states.has(toolGroup.task.taskId) && <FieldTaskAssignment
-          key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
-          members={assignmentMembers} busy={busy} onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
-        {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>确认取消 {toolGroup.task.boothCode} 尚未完成的任务</button>}
-        <button type="button" className="text-button" onClick={() => openSheet(sheet.back)}>返回摊位详情</button>
-      </div>}
-      {sheet.kind === 'image' && task && sheet.image === 'actual' &&
-        <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />}
-      {sheet.kind === 'image' && task && sheet.image === 'product' &&
-        <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />}
-      {sheet.kind === 'add' && activity && <FieldTemporaryOrder key={userId} client={client} userId={userId} teamId={teamId} eventId={eventId} activity={activity} joinedBooths={joinedBooths} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
-        busy={busy} onSave={command => save(command, true)} />}
-      {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
-        revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
-        scope={sheet.scope} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
-        onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id], back: sheet }) : undefined}
-        onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids, back: sheet }) : undefined} />}
-    </FieldSheet>}
+    {renderSheetAt(0)}
   </div></FieldNavDialogs.Provider>;
 }

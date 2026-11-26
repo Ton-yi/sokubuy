@@ -37,13 +37,16 @@ export function useFieldSheetEditorVisibility(panel: RefObject<HTMLElement | nul
       const field = input.getBoundingClientRect();
       // A visible product cell should keep its row at exactly the same position on tap.
       if (sheet.hasAttribute('data-field-sheet-subpanel') && field.top >= top && field.bottom <= bottom) return;
-      const delta = fieldEditorScrollDelta(field, top, bottom);
+      const group = input.closest('[data-field-editor-group]');
+      const delta = fieldEditorScrollDelta(field, top, bottom, group?.getBoundingClientRect().bottom);
       if (delta) scroller.scrollBy({ top: delta, behavior: 'instant' });
     }
     function schedule() { frame ??= window.requestAnimationFrame(reveal); }
     // The shell and the keyboard resize on different frames on mobile browsers.
     const observer = new ResizeObserver(schedule);
     observer.observe(sheet);
+    // Opening the booth suggestions can grow the editor inside an already full-height sheet.
+    sheet.querySelectorAll('[data-field-editor-group]').forEach(group => observer.observe(group));
     viewport?.addEventListener('resize', schedule);
     viewport?.addEventListener('scroll', schedule);
     window.addEventListener('resize', schedule);
