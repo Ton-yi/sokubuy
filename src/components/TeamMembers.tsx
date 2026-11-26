@@ -16,7 +16,7 @@ interface Props {
   onAccessChange: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
-type MemberEdit = { userId: string; role: 'admin' | 'member'; removing: boolean };
+type MemberEdit = { userId: string; role: 'admin' | 'member'; removing: boolean; syncEventLead: boolean };
 const actionLabels = { set_role: '调整角色', remove: '移出团队', transfer_ownership: '交接拥有者' };
 const inFlight = new Set<string>();
 
@@ -79,12 +79,22 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
     setBusy(true); setError(''); setMessage('');
     callbacks.current.onBusyChange?.(true);
     try {
-      await updateTeamMember(client, userId, teamId, attempt);
+      const result = await updateTeamMember(client, userId, teamId, attempt);
       savePending(key, null);
       if (ticket !== generation.current) return;
       setPending(null); setEdit(null); setTransfer(null);
-      setMessage(attempt.action === 'transfer_ownership' ? '团队拥有者已交接。'
-        : attempt.action === 'remove' ? '成员已移出团队。' : '团队成员角色已更新。');
+      if (attempt.action === 'transfer_ownership') {
+        setMessage('团队拥有者已交接。');
+      } else if (attempt.action === 'remove') {
+        setMessage('成员已移出团队。');
+      } else if (attempt.syncEventLead) {
+        const synced = result.syncedEventCount ?? 0;
+        setMessage(synced > 0
+          ? `团队成员角色已更新，并已同步升为 ${synced} 场已加入活动的管理者。`
+          : '团队成员角色已更新（暂无需要同步升级的已加入活动）。');
+      } else {
+        setMessage('团队成员角色已更新。');
+      }
       if (attempt.action === 'transfer_ownership' || attempt.targetUserId === userId) callbacks.current.onAccessChange();
       await refresh(ticket);
     } catch (cause) {
@@ -160,7 +170,7 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
             {roster.canManage && member.role !== 'owner' && <button type="button" className="text-button" disabled={blocked}
               aria-label={`管理 ${member.displayName}`} aria-expanded={Boolean(activeEdit)} onClick={() => {
                 setTransfer(null); setError('');
-                setEdit(activeEdit ? null : { userId: member.userId, role, removing: false });
+                setEdit(activeEdit ? null : { userId: member.userId, role, removing: false, syncEventLead: true });
               }}>管理<ChevronDown size={14} /></button>}
           </div>
           {activeEdit && roster.canManage && (activeEdit.removing ? <div className="member-edit">
@@ -171,11 +181,29 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
             </div>
           </div> : <form className="member-edit" onSubmit={event => {
             event.preventDefault();
-            if (activeEdit.role !== role && !lastManager) submit({ action: 'set_role', targetUserId: member.userId, role: activeEdit.role });
+            if (activeEdit.role !== role && !lastManager) {
+              submit({
+                action: 'set_role',
+                targetUserId: member.userId,
+                role: activeEdit.role,
+                ...(activeEdit.role === 'admin' && activeEdit.syncEventLead ? { syncEventLead: true } : {}),
+              });
+            }
           }}>
-            <label>团队角色<select value={activeEdit.role} disabled={blocked} onChange={event => setEdit({ ...activeEdit, role: event.target.value as MemberEdit['role'] })}>
+            <label>团队角色<select value={activeEdit.role} disabled={blocked} onChange={event => {
+              const nextRole = event.target.value as MemberEdit['role'];
+              setEdit({ ...activeEdit, role: nextRole });
+            }}>
               <option value="admin">管理者</option><option value="member">一般者</option>
             </select></label>
+            {role === 'member' && activeEdit.role === 'admin' && <label className="member-sync-option">
+              <input type="checkbox" checked={activeEdit.syncEventLead} disabled={blocked}
+                onChange={event => setEdit({ ...activeEdit, syncEventLead: event.currentTarget.checked })} />
+              <span>
+                <strong>同步将该成员在已加入活动中升为活动管理者</strong>
+                <small>仅升级你管理的未归档活动中当前为一般者的成员，不影响未加入或已撤销的活动。</small>
+              </span>
+            </label>}
             {lastManager && <p className="members-warning" role="status">团队至少要保留一位拥有者或管理者。请先晋升另一位成员。</p>}
             <div className="members-actions">
               <button type="submit" className="secondary" disabled={blocked || lastManager || activeEdit.role === role}>保存角色</button>

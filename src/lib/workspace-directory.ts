@@ -1,9 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
-import type { EventRow, TeamRole, TeamRow } from './workspace-selection.ts';
+import { eventRoleLabels, isEventManager, isEventRole, teamRoleLabels, type EventRole, type EventRow, type TeamRole, type TeamRow } from './workspace-selection.ts';
 
 export type TeamDirectoryTab = 'participating' | 'managing' | 'owned';
+export const teamDirectoryTabOrder: readonly TeamDirectoryTab[] = ['participating', 'managing', 'owned'];
 type ActivityLocation = { venueName: string; hallNames: string[] };
 export interface TeamActivityEntry {
   id: string;
@@ -13,7 +14,9 @@ export interface TeamActivityEntry {
   days: string[];
   locations: ActivityLocation[];
   canEnter: boolean;
+  hasFullAccess?: boolean;
   canJoin: boolean;
+  joinRole?: EventRole;
   canManage: boolean;
   membershipMode: 'legacy' | 'selected';
 }
@@ -42,6 +45,92 @@ export function teamDirectoryTab(team: TeamRow): TeamDirectoryTab {
   return team.role === 'owner' ? 'owned' : team.role === 'admin' ? 'managing' : 'participating';
 }
 
+export function defaultTeamDirectoryTab(teams: readonly TeamRow[]): TeamDirectoryTab {
+  const actualTeams = teams.filter(team => team.membershipKind !== 'event_guest');
+  return teamDirectoryTabOrder.find(tab => actualTeams.some(team => teamDirectoryTab(team) === tab)) ?? 'participating';
+}
+
+export interface TeamDirectoryActivityStatus {
+  statusLabel: string;
+  tone: 'ok' | 'info' | 'warn' | 'neutral';
+  joinRoleLabel?: string;
+  joinActionLabel: string;
+  openActionLabel: string;
+  hint?: string;
+}
+
+export function describeTeamDirectoryActivity(
+  entry: TeamActivityEntry,
+  teamRole: TeamRole,
+  authorized: EventRow | undefined,
+): TeamDirectoryActivityStatus {
+  const joinRoleLabel = entry.joinRole ? `活动${eventRoleLabels[entry.joinRole]}` : undefined;
+  const joinActionLabel = joinRoleLabel ? `作为${joinRoleLabel}加入` : '加入活动';
+  if (entry.hasFullAccess === false && (authorized || entry.canEnter) && !entry.canJoin) {
+    return {
+      statusLabel: '仅部分举办日可访问',
+      tone: 'neutral',
+      joinRoleLabel,
+      joinActionLabel,
+      openActionLabel: authorized ? '进入已加入日期' : '查看活动预览',
+    };
+  }
+  if (authorized && !entry.canJoin) {
+    const confirmedFull = entry.hasFullAccess === true || isEventManager(authorized.role);
+    if (!confirmedFull) {
+      return {
+        statusLabel: '已加入',
+        tone: 'ok',
+        joinRoleLabel,
+        joinActionLabel,
+        openActionLabel: '进入活动',
+      };
+    }
+    const roleLabel = authorized.role ? `活动${eventRoleLabels[authorized.role]}` : '参与者';
+    const teamManagerAsOrdinary = entry.hasFullAccess === true && (teamRole === 'owner' || teamRole === 'admin') && !isEventManager(authorized.role);
+    return {
+      statusLabel: `已加入 · ${roleLabel}`,
+      tone: teamManagerAsOrdinary ? 'warn' : 'ok',
+      joinRoleLabel,
+      joinActionLabel,
+      openActionLabel: '进入活动',
+      ...(teamManagerAsOrdinary
+        ? { hint: `你是团队${teamRoleLabels[teamRole]}，但当前活动为一般者；请由活动管理者在「活动成员」中升级后使用任务管理。` }
+        : {}),
+    };
+  }
+  if (entry.canJoin) {
+    const partialDay = Boolean(authorized || entry.canEnter);
+    return {
+      statusLabel: partialDay
+        ? (joinRoleLabel ? `部分举办日已加入 · 可作为${joinRoleLabel}加入整场` : '部分举办日已加入 · 可加入整场')
+        : (joinRoleLabel ? `未加入 · 可作为${joinRoleLabel}加入` : '未加入 · 可加入活动'),
+      tone: 'info',
+      joinRoleLabel,
+      joinActionLabel: partialDay
+        ? (joinRoleLabel ? `以${joinRoleLabel}加入整场` : '加入整场活动')
+        : joinActionLabel,
+      openActionLabel: authorized ? '进入已加入日期' : '查看预览',
+    };
+  }
+  if (entry.canEnter) {
+    return {
+      statusLabel: '已加入',
+      tone: 'ok',
+      joinRoleLabel,
+      joinActionLabel,
+      openActionLabel: '查看活动预览',
+    };
+  }
+  return {
+    statusLabel: entry.status === 'archived' ? '未加入 · 已归档' : '未加入 · 暂不可直接加入',
+    tone: 'neutral',
+    joinRoleLabel,
+    joinActionLabel,
+    openActionLabel: '查看活动预览',
+  };
+}
+
 export function parseTeamActivityDirectory(value: unknown, teamId: string): TeamActivityDirectory {
   const invalid = () => new Error('团队活动目录无法核对，请重试。');
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
@@ -55,14 +144,20 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
     if (!entry || !isAccountId(entry.id) || seen.has(entry.id) || !nonempty(entry.name) || !statuses.has(entry.status) ||
       !dateOrNull(entry.startsAt) || !Array.isArray(entry.days) || !entry.days.every(validDay) ||
       new Set(entry.days).size !== entry.days.length || typeof entry.canEnter !== 'boolean' ||
+      (entry.hasFullAccess !== undefined && typeof entry.hasFullAccess !== 'boolean') ||
+      (entry.hasFullAccess === true && !entry.canEnter) ||
       (entry.canJoin !== undefined && typeof entry.canJoin !== 'boolean') ||
+      (entry.joinRole !== undefined && entry.joinRole !== null && (!isEventRole(entry.joinRole) || entry.canJoin !== true)) ||
       (entry.locations !== undefined && (!Array.isArray(entry.locations) || !entry.locations.every(validLocation))) ||
       typeof entry.canManage !== 'boolean' || (entry.canManage && !entry.canEnter) ||
       (entry.membershipMode !== 'legacy' && entry.membershipMode !== 'selected')) throw invalid();
     seen.add(entry.id);
     events.push({ id: entry.id, name: entry.name, status: entry.status, startsAt: entry.startsAt,
       days: [...entry.days].sort(), locations: (entry.locations ?? []).map(({ venueName, hallNames }: ActivityLocation) => ({ venueName, hallNames: [...hallNames] })),
-      canEnter: entry.canEnter, canJoin: entry.canJoin === true,
+      canEnter: entry.canEnter,
+      ...(typeof entry.hasFullAccess === 'boolean' ? { hasFullAccess: entry.hasFullAccess } : {}),
+      canJoin: entry.canJoin === true,
+      ...(entry.joinRole != null ? { joinRole: entry.joinRole } : {}),
       canManage: entry.canManage, membershipMode: entry.membershipMode });
   }
   return { teamId, teamName: row.teamName, teamRole: row.teamRole as TeamRole, canManage: row.canManage, events };

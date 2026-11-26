@@ -552,6 +552,15 @@ try {
   await verify('verify-field-shared-routes.sql');
   await verify('verify-team-management.sql');
 
+  stage = 'team admin activity role sync';
+  const roleSyncSource = await readFile(new URL('../database/team-admin-activity-role-sync.sql', import.meta.url));
+  const roleSyncMigration = await readFile(new URL('../supabase/migrations/20261127023000_team_admin_activity_role_sync.sql', import.meta.url));
+  assert.deepEqual(roleSyncMigration, roleSyncSource, 'Team admin activity role sync migration must be byte-identical to its SQL source.');
+  await db.exec(roleSyncMigration.toString('utf8'));
+  await verify('verify-team-admin-activity-role-sync.sql');
+  await verify('verify-activity-owner-roles.sql');
+  await verify('verify-team-management.sql');
+
   for (const table of ['public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',

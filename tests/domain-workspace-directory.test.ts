@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authorizedDirectoryActivity, parseTeamActivityDirectory, sortDirectoryActivities, teamDirectoryTab } from '../src/lib/workspace-directory.ts';
-import type { EventRow } from '../src/lib/workspace-selection.ts';
+import { authorizedDirectoryActivity, defaultTeamDirectoryTab, describeTeamDirectoryActivity, parseTeamActivityDirectory, sortDirectoryActivities, teamDirectoryTab } from '../src/lib/workspace-directory.ts';
+import type { EventRow, TeamRow } from '../src/lib/workspace-selection.ts';
 
 const teamId = '10000000-0000-4000-8000-000000000001';
 const otherTeamId = '10000000-0000-4000-8000-000000000002';
@@ -31,6 +31,11 @@ test('directory grants opt-in independently from existing access and defaults to
   assert.equal(parseTeamActivityDirectory(directory, teamId).events[0].canJoin, true);
   assert.equal(parseTeamActivityDirectory({ ...directory, events: [{ ...entry, canJoin: undefined }] }, teamId).events[0].canJoin, false);
   assert.throws(() => parseTeamActivityDirectory({ ...directory, events: [{ ...entry, canJoin: 'yes' }] }, teamId));
+  const withMeta = parseTeamActivityDirectory({ ...directory, events: [{ ...entry, hasFullAccess: false, joinRole: 'owner' }] }, teamId).events[0];
+  assert.equal(withMeta.hasFullAccess, false);
+  assert.equal(withMeta.joinRole, 'owner');
+  assert.throws(() => parseTeamActivityDirectory({ ...directory, events: [{ ...entry, canJoin: false, joinRole: 'lead' }] }, teamId));
+  assert.throws(() => parseTeamActivityDirectory({ ...directory, events: [{ ...entry, canEnter: false, hasFullAccess: true }] }, teamId));
 });
 
 test('preview uses only venue and hall names from a scoped directory response', () => {
@@ -64,4 +69,62 @@ test('activity ordering prioritizes current work then dates without mutating the
   ];
   assert.deepEqual(sortDirectoryActivities(entries).map(value => value.id), ['current', 'first', 'future', 'closed']);
   assert.equal(entries[0].id, 'closed');
+});
+
+test('defaultTeamDirectoryTab selects the first non-empty formal team tab and ignores event guests', () => {
+  const guestOnly: TeamRow[] = [{ id: teamId, name: '单场访客', role: 'member', membershipKind: 'event_guest' }];
+  assert.equal(defaultTeamDirectoryTab([]), 'participating');
+  assert.equal(defaultTeamDirectoryTab(guestOnly), 'participating');
+  assert.equal(defaultTeamDirectoryTab([...guestOnly, { id: otherTeamId, name: 'ララバイ', role: 'admin', membershipKind: 'member' }]), 'managing');
+  assert.equal(defaultTeamDirectoryTab([{ id: teamId, name: '自有组', role: 'owner', membershipKind: 'member' }]), 'owned');
+  assert.equal(defaultTeamDirectoryTab([
+    { id: teamId, name: '参与组', role: 'member', membershipKind: 'member' },
+    { id: otherTeamId, name: '管理组', role: 'admin', membershipKind: 'member' },
+  ]), 'participating');
+});
+
+test('describeTeamDirectoryActivity communicates join role, pre-migration fallback, day-only access, and manager mismatch hints', () => {
+  const joinableAdmin = describeTeamDirectoryActivity({ ...entry, hasFullAccess: false, joinRole: 'lead' }, 'admin', undefined);
+  assert.equal(joinableAdmin.statusLabel, '未加入 · 可作为活动管理者加入');
+  assert.equal(joinableAdmin.joinActionLabel, '作为活动管理者加入');
+  assert.equal(joinableAdmin.openActionLabel, '查看预览');
+  assert.equal(joinableAdmin.tone, 'info');
+
+  const joinableOwner = describeTeamDirectoryActivity({ ...entry, hasFullAccess: false, joinRole: 'owner' }, 'owner', undefined);
+  assert.equal(joinableOwner.statusLabel, '未加入 · 可作为活动拥有者加入');
+  assert.equal(joinableOwner.joinActionLabel, '作为活动拥有者加入');
+
+  const preMigrationJoinable = describeTeamDirectoryActivity(entry, 'admin', undefined);
+  assert.equal(preMigrationJoinable.statusLabel, '未加入 · 可加入活动');
+  assert.equal(preMigrationJoinable.joinActionLabel, '加入活动');
+
+  const partialDayAdmin = describeTeamDirectoryActivity({ ...entry, canEnter: true, hasFullAccess: false, canJoin: true, joinRole: 'lead' }, 'admin', authorized);
+  assert.equal(partialDayAdmin.statusLabel, '部分举办日已加入 · 可作为活动管理者加入整场');
+  assert.equal(partialDayAdmin.joinActionLabel, '以活动管理者加入整场');
+  assert.equal(partialDayAdmin.openActionLabel, '进入已加入日期');
+
+  const settlingDayOnlyAdmin = describeTeamDirectoryActivity({ ...entry, status: 'settling', canEnter: true, hasFullAccess: false, canJoin: false }, 'admin', authorized);
+  assert.equal(settlingDayOnlyAdmin.statusLabel, '仅部分举办日可访问');
+  assert.equal(settlingDayOnlyAdmin.tone, 'neutral');
+  assert.equal(settlingDayOnlyAdmin.openActionLabel, '进入已加入日期');
+  assert.equal(settlingDayOnlyAdmin.hint, undefined);
+
+  const preMigrationJoinedRunner = describeTeamDirectoryActivity({ ...entry, status: 'settling', canEnter: true, canJoin: false }, 'admin', authorized);
+  assert.equal(preMigrationJoinedRunner.statusLabel, '已加入');
+  assert.equal(preMigrationJoinedRunner.tone, 'ok');
+  assert.equal(preMigrationJoinedRunner.hint, undefined);
+
+  const demotedTeamAdmin = describeTeamDirectoryActivity({ ...entry, canEnter: true, hasFullAccess: true, canJoin: false }, 'admin', authorized);
+  assert.equal(demotedTeamAdmin.statusLabel, '已加入 · 活动一般者');
+  assert.equal(demotedTeamAdmin.tone, 'warn');
+  assert.match(demotedTeamAdmin.hint ?? '', /活动成员/);
+
+  const joinedLead = describeTeamDirectoryActivity({ ...entry, canEnter: true, hasFullAccess: true, canJoin: false }, 'admin', { ...authorized, role: 'lead' });
+  assert.equal(joinedLead.statusLabel, '已加入 · 活动管理者');
+  assert.equal(joinedLead.tone, 'ok');
+  assert.equal(joinedLead.hint, undefined);
+
+  const archived = describeTeamDirectoryActivity({ ...entry, status: 'archived', canEnter: false, hasFullAccess: false, canJoin: false }, 'member', undefined);
+  assert.equal(archived.statusLabel, '未加入 · 已归档');
+  assert.equal(archived.tone, 'neutral');
 });

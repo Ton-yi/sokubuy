@@ -299,6 +299,42 @@ button.workspace-directory-card:active:not(:disabled) {
   font-weight: 600;
 }
 
+.workspace-directory-role[data-tone='info'] {
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+.workspace-directory-role[data-tone='warn'] {
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.workspace-directory-role[data-tone='neutral'] {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-muted);
+}
+
+.workspace-directory-role-hint {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--ui-warn-fg);
+}
+
+.workspace-directory-card-joinable {
+  cursor: default;
+}
+
+.workspace-directory-card-actions {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .workspace-directory-card-action {
   margin-top: auto;
   padding-top: 10px;

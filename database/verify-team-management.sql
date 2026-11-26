@@ -18,7 +18,11 @@ declare
   v_result jsonb;
 begin
   if has_function_privilege('anon','public.get_team_members(uuid)','EXECUTE')
-    or has_function_privilege('anon','public.update_team_member(uuid,uuid,uuid,text,bigint,text,text)','EXECUTE')
+    or coalesce(
+      has_function_privilege('anon',to_regprocedure('public.update_team_member(uuid,uuid,uuid,text,bigint,text,text,boolean)'),'EXECUTE'),
+      has_function_privilege('anon',to_regprocedure('public.update_team_member(uuid,uuid,uuid,text,bigint,text,text)'),'EXECUTE'),
+      true
+    )
     or has_table_privilege('authenticated','private.team_member_command_receipts','SELECT') then
     raise exception 'Team member grants are too broad.';
   end if;
