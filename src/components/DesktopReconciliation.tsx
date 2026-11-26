@@ -262,15 +262,16 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
       <ComparisonFilterControls density="compact" hideHall filters={filters} options={filterOptions}
         onChange={next => { selectedIndex.current = 0; setFilters(next); }}
         trailing={<Button variant="primary" size="sm" scene="crisp" className="desktop-ledger-share-btn"
-          disabled={!report || searched.length === 0} onClick={() => setShareOpen(true)}>
+          disabled={!report || rows.length === 0} onClick={() => setShareOpen(true)}>
           <ImageDown size={15} aria-hidden="true" /><span>生成总结长图</span></Button>} />
     </div>
     {shareOpen && <ReconciliationShareSheet open variant="desktop" onClose={() => setShareOpen(false)}
       input={{
         eventName: report?.eventName ?? '购买对照',
         dayLabel: selectedDay === undefined ? '全部活动日' : selectedDay ?? '未定活动日', theme,
-        scopeChips: comparisonScopeLabels({ ...filters, hall: selectedHall === all ? all : selectedHall }, { search: terms.join(' ') }),
-        rows: summaryRowsFromLedgerLines(searched), fileKey: eventId,
+        scopeChips: [...comparisonScopeLabels({ ...filters, hall: selectedHall === all ? all : selectedHall }, { search: terms.join(' ') }),
+          ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }])],
+        rows: summaryRowsFromLedgerLines(rows, lineKind), fileKey: eventId,
       }} />}
 
     <dl className="desktop-ledger-metrics" aria-label="对照状态概览">

@@ -102,7 +102,9 @@ export function classifyComparison(input: ComparisonLike): { kind: ComparisonKin
     if (unit !== null && input.referenceUnitPriceMinor !== null && unit !== input.referenceUnitPriceMinor && !input.allocated) reasons.push('price');
     if (typeof input.productActualUnitPriceMinor === 'number' && typeof input.productReferenceUnitPriceMinor === 'number'
       && input.productActualUnitPriceMinor !== input.productReferenceUnitPriceMinor && !reasons.includes('price')) reasons.push('price');
-    if (unit !== null && typeof input.maxUnitPriceMinor === 'number' && unit > input.maxUnitPriceMinor && !input.allocated) reasons.push('over-max');
+    // A receipt line shares one product price; its prorated unit price says nothing about the ceiling.
+    const ceilingUnit = input.allocated ? input.productActualUnitPriceMinor ?? null : unit;
+    if (ceilingUnit !== null && typeof input.maxUnitPriceMinor === 'number' && ceilingUnit > input.maxUnitPriceMinor) reasons.push('over-max');
     const amount = integer(input.amountMinor);
     if (!input.allocated && amount !== null && input.quantity !== null && unit !== null && input.quantity > 0
       && amount !== BigInt(input.quantity) * BigInt(unit)) reasons.push('amount');
