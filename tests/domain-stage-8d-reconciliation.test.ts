@@ -144,3 +144,23 @@ test('a receipt line is held to the ceiling by the shared product price, not its
   assert.equal(classifyComparison({ ...receipt, productActualUnitPriceMinor: 600, productReferenceUnitPriceMinor: 600 }).kind, 'identical');
   assert.equal(classifyComparison({ ...receipt, productActualUnitPriceMinor: null, productReferenceUnitPriceMinor: null }).kind, 'identical');
 });
+
+test('known receipt-level shortage, price delta and ceiling breach classify as diff before customer allocation', () => {
+  const unallocatedLedger = comparisonFromLedgerLine({
+    quantityRequested: 2, referencePriceMinor: 500, quantity: null, unitPriceMinor: null, actualMinor: null, resultStatus: null, proposal: null,
+    boothPricing: { productQuantity: 2, productRequestedQuantity: 4, referenceUnitPriceMinor: 500, actualUnitPriceMinor: 500 },
+  }, 600);
+  assert.deepEqual(classifyComparison(unallocatedLedger), { kind: 'diff', reasons: ['quantity'] });
+
+  const unallocatedField = comparisonFromFieldRow(
+    { quantityRequested: 2, maxUnitPriceMinor: 600 }, 500, { purchase: null, boothPurchase: {} },
+    { requestedQuantity: 4, quantity: 4, referenceUnitPriceMinor: 500, actualUnitPriceMinor: 650 },
+  );
+  assert.deepEqual(classifyComparison(unallocatedField), { kind: 'diff', reasons: ['price', 'over-max'] });
+
+  const matchingUnallocated = comparisonFromFieldRow(
+    { quantityRequested: 2, maxUnitPriceMinor: 600 }, 500, { purchase: null, boothPurchase: {} },
+    { requestedQuantity: 4, quantity: 4, referenceUnitPriceMinor: 500, actualUnitPriceMinor: 500 },
+  );
+  assert.equal(classifyComparison(matchingUnallocated).kind, 'pending');
+});

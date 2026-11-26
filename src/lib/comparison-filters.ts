@@ -96,12 +96,8 @@ export function classifyComparison(input: ComparisonLike): { kind: ComparisonKin
     const status = input.resultStatus;
     if (status === 'partial' || status === 'unavailable' || status === 'cancelled') reasons.push('status');
     if (input.quantity !== null && input.requestedQuantity !== null && input.quantity !== input.requestedQuantity) reasons.push('quantity');
-    if (typeof input.productRequestedQuantity === 'number' && typeof input.productQuantity === 'number'
-      && input.productRequestedQuantity !== input.productQuantity && !reasons.includes('quantity')) reasons.push('quantity');
     const unit = input.unitPriceMinor;
     if (unit !== null && input.referenceUnitPriceMinor !== null && unit !== input.referenceUnitPriceMinor && !input.allocated) reasons.push('price');
-    if (typeof input.productActualUnitPriceMinor === 'number' && typeof input.productReferenceUnitPriceMinor === 'number'
-      && input.productActualUnitPriceMinor !== input.productReferenceUnitPriceMinor && !reasons.includes('price')) reasons.push('price');
     // A receipt line shares one product price; its prorated unit price says nothing about the ceiling.
     const ceilingUnit = input.allocated ? input.productActualUnitPriceMinor ?? null : unit;
     if (ceilingUnit !== null && typeof input.maxUnitPriceMinor === 'number' && ceilingUnit > input.maxUnitPriceMinor) reasons.push('over-max');
@@ -109,6 +105,14 @@ export function classifyComparison(input: ComparisonLike): { kind: ComparisonKin
     if (!input.allocated && amount !== null && input.quantity !== null && unit !== null && input.quantity > 0
       && amount !== BigInt(input.quantity) * BigInt(unit)) reasons.push('amount');
   }
+  // Receipt-level product facts are known even while customer allocation is still pending.
+  if (typeof input.productRequestedQuantity === 'number' && typeof input.productQuantity === 'number'
+    && input.productRequestedQuantity !== input.productQuantity && !reasons.includes('quantity')) reasons.push('quantity');
+  if (typeof input.productActualUnitPriceMinor === 'number' && typeof input.productReferenceUnitPriceMinor === 'number'
+    && input.productActualUnitPriceMinor !== input.productReferenceUnitPriceMinor && !reasons.includes('price')) reasons.push('price');
+  if (input.allocated && !input.recorded && typeof input.productActualUnitPriceMinor === 'number'
+    && typeof input.maxUnitPriceMinor === 'number' && input.productActualUnitPriceMinor > input.maxUnitPriceMinor
+    && !reasons.includes('over-max')) reasons.push('over-max');
   if (reasons.length) return { kind: 'diff', reasons };
   return { kind: input.recorded ? 'identical' : 'pending', reasons };
 }

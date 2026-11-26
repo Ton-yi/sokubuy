@@ -1867,11 +1867,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const comparisonUnallocatedItems = comparisonUnallocatedSearched.filter(item =>
     matchesComparisonFilters({ customerName: null, venueName: comparisonItemVenue(item.hallName), hallName: item.hallName, kind: 'diff' }, comparisonFilters));
   const comparisonScoped = !isComparisonFiltersClean(comparisonFilters) || searchTerms.length > 0 || activePurchaseFilter !== 'all';
+  const isMemberPendingAllocation = (state: FieldTaskState | undefined) =>
+    Boolean(state?.boothPurchase?.pendingAllocation && (state.boothPurchase.memberPendingAllocation ?? !state.purchase));
   const comparisonScope = tab === 'differences' ? (() => {
     const receiptCandidates = new Map<string, Set<string>>();
     for (const row of dayRows) {
-      const receipt = displayedStates.get(row.taskId)?.boothPurchase;
-      if (!receipt?.pendingAllocation) continue;
+      const state = displayedStates.get(row.taskId);
+      const receipt = state?.boothPurchase;
+      if (!receipt || !isMemberPendingAllocation(state)) continue;
       const ids = receiptCandidates.get(receipt.id) ?? new Set<string>();
       ids.add(row.taskId);
       receiptCandidates.set(receipt.id, ids);
@@ -1881,10 +1884,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     for (const row of comparisonStrictRows) {
       const state = displayedStates.get(row.taskId);
       const receipt = state?.boothPurchase;
-      if (receipt?.pendingAllocation && !seen.has(receipt.id)) {
+      const memberPending = isMemberPendingAllocation(state);
+      if (receipt && memberPending && !seen.has(receipt.id)) {
         seen.add(receipt.id);
         const candidates = receiptCandidates.get(receipt.id);
-        // A shared pending receipt belongs to nobody until every candidate is in scope.
+        // A shared pending receipt belongs to nobody until every pending candidate is in scope.
         if (candidates && [...candidates].every(id => comparisonStrictIds.has(id))) {
           scope.known += receipt.unallocatedAmountMinor ?? 0;
           scope.pendingPrice += receipt.unpricedProductCount ?? 0;
@@ -1893,7 +1897,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (state?.purchase) {
         if (state.purchase.amountMinor === null) scope.pendingPrice++;
         else scope.known += state.purchase.amountMinor;
-      } else if (!receipt?.pendingAllocation) scope.remaining++;
+      } else if (!memberPending) scope.remaining++;
       if (comparisonKinds.get(row.taskId) === 'diff') scope.diff++;
     }
     for (const item of comparisonUnallocatedItems) {
@@ -1930,22 +1934,24 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       ...comparisonStrictRows.map(row => {
         const state = displayedStates.get(row.taskId);
         const receipt = state?.boothPurchase;
+        const memberPending = isMemberPendingAllocation(state);
         const productKey = receipt && comparisonReceiptProductKey(row, state);
         const product = comparisonReceiptProduct(row, state);
-        const pendingRows = receipt?.pendingAllocation
+        const pendingRows = receipt && memberPending
           ? dayRows.filter(other => {
-            const otherReceipt = displayedStates.get(other.taskId)?.boothPurchase;
-            return otherReceipt?.id === receipt.id && otherReceipt.pendingAllocation
-              && comparisonReceiptProductKey(other, displayedStates.get(other.taskId)) === productKey;
+            const otherState = displayedStates.get(other.taskId);
+            return otherState?.boothPurchase?.id === receipt.id && isMemberPendingAllocation(otherState)
+              && comparisonReceiptProductKey(other, otherState) === productKey;
           }).length : 0;
         return summaryRowFromFieldComparison({
           taskId: row.taskId, boothCode: row.boothCode, boothName: row.boothName, hallName: row.hallName, venueName: row.venueName ?? null,
+          boothKey: comparisonBoothKey(row),
           boothInfoUrl: resolveBoothInfoUrl(row), itemName: row.itemName, unitLabel: row.unitLabel, customerName: row.customerName,
           quantityRequested: row.quantityRequested, referenceUnitPriceMinor: suggestedPurchasePrice(row),
           purchase: state?.purchase ?? null,
           receiptProduct: product ? { referenceUnitPriceMinor: product.referenceUnitPriceMinor, actualUnitPriceMinor: product.actualUnitPriceMinor } : null,
           comparisonKind: comparisonKinds.get(row.taskId),
-          pendingAllocation: receipt?.pendingAllocation ? {
+          pendingAllocation: receipt && memberPending ? {
             groupKey: JSON.stringify([receipt.id, productKey ?? null]), candidateCount: Math.max(1, pendingRows),
             productQty: product?.quantity ?? null, productAmountMinor: product?.amountMinor ?? null,
             productUnitMinor: product?.actualUnitPriceMinor ?? null,
