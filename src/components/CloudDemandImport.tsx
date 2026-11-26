@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, Cloud, FileJson, FileUp, MapPin, RefreshCw, ScanLine } from 'lucide-react';
+import { normalizeBoothText } from '../domain/booths.ts';
 import { loadBuiltInCloudDemandFile, readCloudDemandFile, type CloudDemandFile } from '../lib/cloud-demand-file.ts';
-import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type FieldDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandTask } from '../lib/cloud-demand.ts';
+import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type FieldDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandPreviewRow, type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
 import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
@@ -41,6 +42,14 @@ const budget = (amount: number | null) => amount === null ? '未设上限' : yen
 const locationLabel = ({ day, eventDay, venueName, hallName, boothCode }: Omit<CloudDemandMatch, 'eventBoothId'>) =>
   [day ? `第 ${day} 天` : undefined, eventDay, venueName, hallName, boothCode].filter(Boolean).join(' · ');
 const errorMessage = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback;
+
+export function DemandPreviewLocations({ row, selected }: { row: CloudDemandPreviewRow; selected?: CloudDemandMatch }) {
+  const match = selected ?? row.candidates?.find(candidate => candidate.eventBoothId === row.eventBoothId);
+  return <>
+    <p>原始摊位 · {locationLabel(row)}</p>
+    {match && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel({ ...match, day: row.day })}</p>}
+  </>;
+}
 
 function mapLabel(map: EventMapRow) {
   return [map.event_day, map.hall?.venue?.name, map.hall?.name ?? map.name].filter(Boolean).join(' · ');
@@ -83,8 +92,8 @@ function BoothPicker({ client, teamId, eventId, day, dayNumber, onChoose }: Acti
 
   const map = maps?.find(row => row.id === selectedMap);
   const booth = booths?.find(row => row.id === selectedBooth);
-  const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
-  const filtered = booths?.filter(row => row.code.normalize('NFKC').toLowerCase().includes(normalizedQuery));
+  const normalizedQuery = normalizeBoothText(query).trim().toLowerCase();
+  const filtered = booths?.filter(row => normalizeBoothText(row.code).toLowerCase().includes(normalizedQuery));
   return <div className="cloud-demand-picker">
     {error && <p className="cloud-demand-error" role="alert">{error} <button className="text-button" type="button" onClick={() => {
       setError(''); setReload(value => value + 1);
@@ -300,7 +309,8 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
       booth.day === undefined && booth.eventDay === undefined ? { ...booth, day: dayNumber } : booth) } : draft.document;
     void run('正在核对摊位…', async signal => {
       const result = await previewCloudDemand(client, teamId, eventId, document,
-        Object.fromEntries([...selected].map(([ref, match]) => [ref, match.eventBoothId])), signal);
+        Object.fromEntries([...selected].map(([ref, { eventBoothId, joinedBoothBId }]) =>
+          [ref, joinedBoothBId ? { eventBoothId, joinedBoothBId } : eventBoothId])), signal);
       if (signal.aborted) return;
       setReview({ result, overrides: selected }); setPicker(undefined);
     });
@@ -382,14 +392,12 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
         <ol className="cloud-demand-rows" aria-label="逐行预览">
           {rows.map(row => {
             const selected = overrides.get(row.boothRef);
-            const matched = row.candidates?.find(candidate => candidate.eventBoothId === row.eventBoothId);
             const needsChoice = row.status === 'unmatched' || row.status === 'ambiguous';
             return <li key={row.externalRequestId} className="cloud-demand-row">
               <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{statuses[row.status]}</small></div>
               <strong>{row.itemName}</strong>
               <p>数量 {row.quantityRequested} · 单价上限 {budget(row.maxUnitPriceMinor)}</p>
-              <p>原始摊位 · {locationLabel(row)}</p>
-              {(selected || matched) && <p>{selected ? '手动选择' : '匹配摊位'} · {locationLabel({ ...(selected ?? matched!), day: row.day })}</p>}
+              <DemandPreviewLocations row={row} selected={selected} />
               {row.status === 'conflict' && <p className="cloud-demand-error">客户、需求或摊位资料与云端记录不同。请核对源清单。</p>}
               {needsChoice && (row.candidates?.length ?? 0) > 0 && <div className="cloud-demand-candidates">
                 {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => selectBooth(row.boothRef, { ...candidate, day: row.day })}>

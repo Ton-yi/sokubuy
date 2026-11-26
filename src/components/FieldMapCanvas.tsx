@@ -94,9 +94,11 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const labelUnits = useMemo(() => joinedByHalf.size ? map.units.flatMap(unit => {
     const joined = joinedByHalf.get(unit.id);
     if (!joined) return [unit];
-    return unit.id === joined.halves[0].id
-      ? [{ ...unit, code: joined.code, suffix: 'ab', hitArea: joined.area }] : [];
-  }) : map.units, [map.units, joinedByHalf]);
+    const [first, second] = joined.halves;
+    if (unit.id !== first.id) return [];
+    const suffix = first.suffix === 'a' && second.suffix === 'b' ? 'ab' : '·' + String(second.number).padStart(map.numbering.numberWidth, '0');
+    return [{ ...unit, code: joined.code, suffix, hitArea: joined.area }];
+  }) : map.units, [map.units, map.numbering.numberWidth, joinedByHalf]);
   const routeStops = route?.stops;
   const routeGeometry = useMemo(() => routeStops && fieldRouteMapGeometry(map.units, joinedBooths, routeStops), [map.units, joinedBooths, routeStops]);
   const currentRouteCode = route?.currentIndex === undefined ? undefined : routeGeometry?.positions[route.currentIndex]?.code;

@@ -16,19 +16,19 @@ type CatalogScope = { teamId: string; eventId: string; userId: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const isoDate = /^\d{4}-\d{2}-\d{2}$/u;
 
-function isCode(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && value.length <= 81;
+function isCode(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && [...value].length <= limit;
 }
 
 function isCatalogEntry(value: unknown): value is FieldChatBoothCatalogEntry {
   if (typeof value !== 'object' || value === null) return false;
   const row = value as Partial<FieldChatBoothCatalogEntry>;
-  return isCode(row.code) && typeof row.mapId === 'string' && uuid.test(row.mapId)
+  return isCode(row.code, row.aliases === undefined ? 81 : 100) && typeof row.mapId === 'string' && uuid.test(row.mapId)
     && (row.boothId === undefined || typeof row.boothId === 'string' && uuid.test(row.boothId))
     && (row.eventDay === null || typeof row.eventDay === 'string' && isoDate.test(row.eventDay))
     && typeof row.hallName === 'string' && row.hallName.trim().length > 0
     && (row.name === undefined || typeof row.name === 'string')
-    && (row.aliases === undefined || Array.isArray(row.aliases) && row.aliases.length === 2 && row.aliases.every(isCode));
+    && (row.aliases === undefined || Array.isArray(row.aliases) && row.aliases.length === 2 && row.aliases.every(alias => isCode(alias, 81)));
 }
 
 export async function loadFieldChatBoothCatalog(

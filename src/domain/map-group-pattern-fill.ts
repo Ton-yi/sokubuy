@@ -1,3 +1,4 @@
+import { occupiedBoothNumbers } from './booths.ts';
 import { DomainError } from './common.ts';
 import { MAX_TEMPLATE_CELLS } from './map-batch.ts';
 import { prepareMapBoothGroupCopy } from './map-cell-transforms.ts';
@@ -6,8 +7,9 @@ import { normalizeMapPrefix, stepMapPrefix } from './map-order.ts';
 import { mapPatternFillSteps } from './map-pattern-fill.ts';
 import { analyzeMapGroupPatternGeometry, isMapPatternRectOnCanvas, mapPatternRectsOverlap, type MapPatternGeometry, type MapPatternIssue } from './map-pattern.ts';
 import type { MapTemplateGroup } from './map-template-file.ts';
-import type { BoothCell, Rect } from './types.ts';
+import type { BoothCell, NumberingRule, Rect } from './types.ts';
 
+type SplitRule = Pick<NumberingRule, 'splitNumbering'>;
 type GroupLayout = { readonly group: MapTemplateGroup; readonly cells: readonly BoothCell[]; readonly bounds: Rect };
 export type MapGroupPattern = MapPatternGeometry & {
   readonly layouts: readonly GroupLayout[];
@@ -24,6 +26,7 @@ type MapGroupPatternFillInput = {
   /** Called once for each generated cell or group, with one index sequence. */
   readonly makeId: (index: number) => string;
   readonly max?: number;
+  readonly numbering?: SplitRule;
 };
 
 export type MapGroupPatternFill = {
@@ -41,7 +44,7 @@ function groupLayout(group: MapTemplateGroup, byId: ReadonlyMap<string, BoothCel
   return bounds ? { group, cells, bounds } : null;
 }
 
-function analyzeGroupLayouts(groups: readonly MapTemplateGroup[], selectedGroupIds: readonly string[], byId: ReadonlyMap<string, BoothCell>): MapGroupPatternAnalysis {
+function analyzeGroupLayouts(groups: readonly MapTemplateGroup[], selectedGroupIds: readonly string[], byId: ReadonlyMap<string, BoothCell>, numbering?: SplitRule): MapGroupPatternAnalysis {
   const fail = (issue: MapPatternIssue): MapGroupPatternAnalysis => ({ pattern: null, issue });
   if (selectedGroupIds.length < 3) return fail('too-few');
   const ids = new Set(selectedGroupIds);
@@ -70,6 +73,11 @@ function analyzeGroupLayouts(groups: readonly MapTemplateGroup[], selectedGroupI
   for (const layout of layouts) {
     const prefix = normalizeMapPrefix(layout.cells[0].prefix);
     if (!prefix || layout.cells.some(cell => normalizeMapPrefix(cell.prefix) !== prefix)) return fail('prefix');
+    // Group fill advances prefixes and preserves every source number within each copy.
+    if (numbering?.splitNumbering === 'increment') {
+      const occupied = layout.cells.flatMap(cell => occupiedBoothNumbers(cell, numbering));
+      if (new Set(occupied).size !== occupied.length || !occupied.every(Number.isSafeInteger)) return fail('numbering');
+    }
     prefixes.push(prefix);
   }
   const prefixStep = stepMapPrefix(prefixes[0], 1) === prefixes[1] ? 1 : -1;
@@ -77,18 +85,18 @@ function analyzeGroupLayouts(groups: readonly MapTemplateGroup[], selectedGroupI
   return { pattern: { ...geometry.pattern, layouts, prefixes, prefixStep }, issue: null };
 }
 
-export function analyzeMapGroupPattern(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], selectedGroupIds: readonly string[]): MapGroupPatternAnalysis {
+export function analyzeMapGroupPattern(cells: readonly BoothCell[], groups: readonly MapTemplateGroup[], selectedGroupIds: readonly string[], numbering?: SplitRule): MapGroupPatternAnalysis {
   const byId = new Map(cells.map(cell => [cell.id, cell]));
-  return byId.size === cells.length ? analyzeGroupLayouts(groups, selectedGroupIds, byId) : { pattern: null, issue: 'identity' };
+  return byId.size === cells.length ? analyzeGroupLayouts(groups, selectedGroupIds, byId, numbering) : { pattern: null, issue: 'identity' };
 }
 
 /** Extend complete independent groups from the selected row or column's drag-facing edge. */
-export function planMapGroupPatternFill({ cells, groups, selectedGroupIds, delta, makeId, max = 200 }: MapGroupPatternFillInput): MapGroupPatternFill {
+export function planMapGroupPatternFill({ cells, groups, selectedGroupIds, delta, makeId, numbering, max = 200 }: MapGroupPatternFillInput): MapGroupPatternFill {
   const result: MapGroupPatternFill = { cells: [], groups: [] };
   if (![delta.x, delta.y, max].every(Number.isFinite)) return result;
   const byId = new Map(cells.map(cell => [cell.id, cell]));
   if (byId.size !== cells.length) return result;
-  const { pattern } = analyzeGroupLayouts(groups, selectedGroupIds, byId);
+  const { pattern } = analyzeGroupLayouts(groups, selectedGroupIds, byId, numbering);
   if (!pattern) return result;
 
   const axis = pattern.axis === 'horizontal' ? 'x' : 'y';

@@ -2,8 +2,57 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { generateBoothUnits } from '../src/domain/booths.ts';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { generateBoothUnits, normalizeBoothPrefix } from '../src/domain/booths.ts';
 import { checkMapGroupsUpgrade } from './check-map-groups-upgrade.mjs';
+import { loadFieldTestBaseline } from './field-test-database.mjs';
+
+async function checkIncrementParity(splits) {
+  const upgraded = new PGlite({ extensions: { pgcrypto } });
+  try {
+    await loadFieldTestBaseline(upgraded);
+    const migrations = new URL('../supabase/migrations/', import.meta.url);
+    const stageMigration = '20261126040000_cjk_hangul_increment_split.sql';
+    // Optional prices are in the fresh schema. The push scheduler requires hosted pg_cron and pg_net.
+    const skip = new Set(['20261110133632_optional_purchase_prices.sql', '20261111022807_stallrun_schedule_field_notifications.sql']);
+    for (const name of (await readdir(migrations)).sort()) {
+      if (name <= stageMigration && name.endsWith('.sql') && !skip.has(name)) {
+        await upgraded.exec(await readFile(new URL(name, migrations), 'utf8'));
+      }
+    }
+    const prefixes = ['Ａ', 'か\u3099', 'ｶﾞ', ...'広廣广沢澤泽竜龍龙芸藝艺邨神神々〆ヶ𠀀',
+      '가', '나', 'ㄱ', 'ㅏ', '가', '각', 'ﾡ', '神가Ａｶﾞ', '\uFEFF𠀀　가'];
+    for (const format of ['compact', 'hyphenated']) {
+      const rules = { format, numberWidth: 2, splitNumbering: 'increment' };
+      for (const prefix of prefixes) {
+        const cells = splits.map((split, i) => ({
+          id: 'cell-' + i, prefix, number: i === 7 ? Number.MAX_SAFE_INTEGER - 1 : i * 2,
+          split: 'double', ...split,
+          geometry: { x: (i % 4) * 0.25, y: Math.floor(i / 4) * 0.5, width: 0.2, height: 0.3 },
+        }));
+        const { rows } = await upgraded.query('select private.derive_event_map_units($1,$2) as units',
+          [JSON.stringify(cells), JSON.stringify(rules)]);
+        assert.deepEqual(rows[0].units, generateBoothUnits(cells, rules), format + ' ' + prefix);
+      }
+    }
+    // Exercise every mapped halfwidth jamo and both ends of every supplementary block.
+    const samples = [];
+    for (const [low, high] of [[0xffa1, 0xffbe], [0xffc2, 0xffc7], [0xffca, 0xffcf], [0xffd2, 0xffd7], [0xffda, 0xffdc]]) {
+      for (let code = low; code <= high; code++) samples.push(String.fromCodePoint(code));
+    }
+    for (const code of [0x20000, 0x2a6df, 0x2a700, 0x2b73f, 0x2b740, 0x2b81f, 0x2b820, 0x2ceaf,
+      0x2ceb0, 0x2ebef, 0x2ebf0, 0x2ee5f, 0x2f800, 0x2fa1f, 0x30000, 0x3134f, 0x31350, 0x323af]) {
+      samples.push(String.fromCodePoint(code));
+    }
+    const { rows } = await upgraded.query(`select private.event_map_prefix(s) as normalized,
+      private.valid_booth_prefix(private.event_map_prefix(s)) as valid
+      from jsonb_array_elements_text($1) with ordinality as chars(s,n) order by n`, [JSON.stringify(samples)]);
+    assert.deepEqual(rows, samples.map(s => ({ normalized: normalizeBoothPrefix(s), valid: true })));
+    console.log('Increment split units, hit areas and Unicode prefixes match PostgreSQL in both map formats.');
+  } finally {
+    await upgraded.close();
+  }
+}
 
 const db = new PGlite();
 try {
@@ -57,6 +106,7 @@ try {
   assert.deepEqual(rows[0].units, generateBoothUnits(cells, numbering));
   console.log('All eight server split permutations match the editor numbering and hit areas exactly.');
   await checkMapGroupsUpgrade(db, groupMigration);
+  await checkIncrementParity(splits);
 } catch (error) {
   console.error(error.message, error.code ?? '', error.detail ?? '', error.where ?? '');
   process.exitCode = 1;

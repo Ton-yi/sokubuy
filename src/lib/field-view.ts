@@ -1,4 +1,4 @@
-import { commitDemoImport, DEMO_IMPORT_FORMAT, derivePurchaseResult, DomainError, latestRecords } from '../domain/index.ts';
+import { commitDemoImport, DEMO_IMPORT_FORMAT, derivePurchaseResult, DomainError, latestRecords, normalizeBoothText } from '../domain/index.ts';
 import type { BoothUnit, EventMapSnapshot, PurchaseRecord, PurchaseRequest, PurchaseTask, RecordedResult, WorkbenchState } from '../domain/index.ts';
 
 export function createFieldRehearsal(map: EventMapSnapshot): WorkbenchState {
@@ -53,13 +53,13 @@ export function buildFieldBooths(state: WorkbenchState, filter: 'all' | 'pending
   }
   for (const task of state.tasks) requestBooths.get(task.requestId)?.tasks.push(task);
 
-  const search = query.normalize('NFKC').trim();
+  const search = normalizeBoothText(query).trim();
   return [...booths.values()].filter(booth => {
     if (filter === 'pending' && booth.recorded === booth.requests.length) return false;
     if (filter === 'recorded' && booth.recorded === 0) return false;
     if (!search) return true;
     return [booth.code, ...booth.requests.flatMap(request => [request.itemName, request.id, request.importSource?.ref ?? ''])]
-      .some(value => value.normalize('NFKC').includes(search));
+      .some(value => normalizeBoothText(value).includes(search));
   });
 }
 

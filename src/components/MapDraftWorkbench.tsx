@@ -22,6 +22,8 @@ import {
 } from '../lib/map-editor-zoom.ts';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
+import type { SplitNumbering } from '../domain/types.ts';
+import { SplitNumberingSelect } from './SplitTypePicker.tsx';
 import MapDrawPreset, { readPreferredDrawPreset, savePreferredDrawPreset, type DrawPreset } from './MapDrawPreset.tsx';
 import MapManagement, { type MapManagementActivityHall, type MapManagementProps } from './MapManagement.tsx';
 import FieldChatRoomEditor from './FieldChatRoomEditor.tsx';
@@ -146,6 +148,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [applyDay, setApplyDay] = useState<{ date: string | null; number: number }>();
   const [createLocation, setCreateLocation] = useState<TemplateLocation | null>(null);
   const [createName, setCreateName] = useState('');
+  const [createSplitNumbering, setCreateSplitNumbering] = useState<SplitNumbering>('suffix');
   const [versions, setVersions] = useState<Draft[]>();
   const [versionError, setVersionError] = useState('');
   const [tool, setTool] = useState<MapEditorTool>('select');
@@ -542,11 +545,14 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setDialog(null);
   }
 
-  function newMap(target: Target, nextLocation: TemplateLocation | null, title?: string, image?: TemplateImage, libraryBackground?: HallMapBackground) {
+  function newMap(target: Target, nextLocation: TemplateLocation | null, {
+    title, image, libraryBackground, splitNumbering,
+  }: { title?: string; image?: TemplateImage; libraryBackground?: HallMapBackground; splitNumbering?: SplitNumbering } = {}) {
     const name = title?.trim() || (nextLocation ? `${nextLocation.hallName}摊位模板` : '未命名地图模板');
     const imageMetadata = libraryBackground?.background ?? image;
     const background = imageMetadata ? { name: imageMetadata.name, width: imageMetadata.width, height: imageMetadata.height, opacity: 1 } : blankBackground;
-    const draft = newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [], background }, nextLocation ?? undefined, image);
+    const draft = newEdit({ format: MAP_TEMPLATE_FILE_FORMAT, name, numbering: { format: 'hyphenated', numberWidth: 2,
+      ...(splitNumbering === 'increment' ? { splitNumbering } : {}) }, cells: [], background }, nextLocation ?? undefined, image);
     setMode(target);
     setLocation(nextLocation);
     setEdit(libraryBackground ? { ...draft, imageHash: libraryBackground.imageHash, imagePath: libraryBackground.imagePath } : draft);
@@ -564,6 +570,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     if (locked || !drafts) return;
     setCreateLocation(location);
     setCreateName('');
+    setCreateSplitNumbering('suffix');
     setError('');
     setDialog(kind);
   }
@@ -604,7 +611,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     try {
       const image = await readTemplateImage(file);
       if (action === 'new-template') {
-        newMap('template', createLocation, createName, image);
+        newMap('template', createLocation, { title: createName, image, splitNumbering: createSplitNumbering });
         return;
       }
       if (!edit) return;
@@ -760,11 +767,15 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const next = hall ? managedLocation(hall) : null;
     setMode('template'); setLocation(next);
     if (kind === 'blank') newMap('template', next);
-    else { creationFromManager.current = true; setCreateLocation(next); setCreateName(''); setDialog('image'); onWorkspaceChange(true); }
+    else {
+      creationFromManager.current = true;
+      setCreateLocation(next); setCreateName(''); setCreateSplitNumbering('suffix');
+      setError(''); setDialog('image'); onWorkspaceChange(true);
+    }
   }
   function createManagedTemplateFromBackground(hall: HallRow, background: HallMapBackground) {
     if (locked || entryDisabled || !capabilities?.canEditTemplates || !drafts) return;
-    try { newMap('template', managedLocation(hall), undefined, undefined, background); }
+    try { newMap('template', managedLocation(hall), { libraryBackground: background }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法在此展厅新建地图模板。'); }
   }
   function updateConfiguration(result: EventMapHallConfiguration) {
@@ -1109,7 +1120,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       tools={{ items: tools.map(({ id, label, Icon }) => ({ id, label, shortcut: id === 'browse' ? undefined : mapEditorToolShortcuts[id],
         icon: id === 'select' && tool === 'range' ? <Scan size={20} /> : <Icon size={20} />, active: tool === id || (id === 'select' && tool === 'range') || (id === 'draw' && tool === 'matrix'), disabled: busy || !edit,
         onClick: () => chooseTool(id, id === 'draw'),
-        popup: id === 'draw' ? <MapDrawPreset client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} onOpenMatrix={openMatrix} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
+        popup: id === 'draw' ? <MapDrawPreset splitNumbering={edit?.file.numbering.splitNumbering} client={client} userId={userId} value={drawPreset} onChange={setDrawPreset} onOpenMatrix={openMatrix} prefixes={[...new Set(edit?.file.cells.map(cell => cell.prefix).filter(Boolean) ?? [])]} /> : undefined,
         subtools: id === 'select' ? [
           { id: 'select', label: '选取指针', shortcut: mapEditorToolShortcuts.select, icon: <MousePointer2 size={17} />, active: tool === 'select', onClick: () => chooseTool('select') },
           { id: 'range', label: '范围选取指针', shortcut: mapEditorToolShortcuts.range, icon: <Scan size={17} />, active: tool === 'range', onClick: () => chooseTool('range') },
@@ -1124,13 +1135,15 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         </div>}
         {(dialog === 'blank' || dialog === 'image' || dialog === 'location') && <WorkspaceDialog title={dialog === 'location' ? '会场与展厅' : dialog === 'blank' ? '新建空白地图模板' : '上传底图并新建模板'} busy={busy} onClose={() => { setDialog(null); if (creationFromManager.current) { creationFromManager.current = false; onWorkspaceChange(false); } }}>
           {dialog !== 'location' && <label className="map-workspace-name-field">模板名称<input maxLength={200} value={createName} onChange={event => setCreateName(event.currentTarget.value)} placeholder="默认使用展厅名称" /></label>}
+          {dialog !== 'location' && <SplitNumberingSelect numbering={{ format: 'hyphenated', numberWidth: 2, splitNumbering: createSplitNumbering }}
+            onChange={setCreateSplitNumbering} disabled={busy} />}
           <TemplateVenuePicker {...selectors} value={createLocation} onChange={setCreateLocation} disabled={busy} />
           {locationError && <p className="event-map-note">团队展厅目录暂时无法读取，请重试后选择。</p>}
           {error && <p className="environment-error" role="alert">{error}</p>}
           {dialog === 'image' ? <ImageUpload accept={backgroundImageTypes} disabled={locked} onFile={file => attachImage(file, 'new-template')} />
           : <button type="button" className="primary" disabled={busy || (dialog === 'location' && !createLocation)} onClick={() => {
             if (dialog === 'location') applyLocation();
-            else newMap('template', createLocation, createName);
+            else newMap('template', createLocation, { title: createName, splitNumbering: createSplitNumbering });
           }}>{dialog === 'location' ? '应用展厅' : '添加空白底图'}</button>}
         </WorkspaceDialog>}
         {dialog === 'versions' && <WorkspaceDialog title="模板版本记录" busy={busy} onClose={() => setDialog(null)}>

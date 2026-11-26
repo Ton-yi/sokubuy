@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, List, Trash2, Ungroup } from 'lucide-react';
-import { generateBoothUnits } from '../domain/booths.ts';
-import { cellShapes, type CellShape } from '../domain/map-batch.ts';
+import { generateBoothUnits, occupiedBoothNumbers } from '../domain/booths.ts';
+import { cellShapeLabel, cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { duplicateMapBoothCodes, mergeMapPrefixes, type MapBoothGroup } from '../domain/map-groups.ts';
 import { planMapGroupDimensions } from '../domain/map-group-normalization.ts';
 import { mapNormalizationFromInputs } from '../domain/map-normalization.ts';
@@ -60,7 +60,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   const currentPrefixes = [...new Set(members.map(cell => normalizeMapPrefix(cell.prefix)))];
   const currentShapes = [...new Set(members.map(cellShape))];
   const uniformShape = currentShapes.length === 1 ? currentShapes[0] : '';
-  const numbers = members.map(cell => cell.number);
+  const numbers = members.flatMap(cell => occupiedBoothNumbers(cell, value.numbering));
   const numberRange = currentPrefixes.length === 1 && numbers.length
     ? `${Math.min(...numbers)}${Math.min(...numbers) === Math.max(...numbers) ? '' : ` ～ ${Math.max(...numbers)}`}` : '';
   const prefixChanged = prefix !== null && members.some(cell => normalizeMapPrefix(cell.prefix) !== normalizeMapPrefix(prefix));
@@ -71,15 +71,17 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
   const plan = useMemo(() => {
     try {
       let cells = value.cells;
-      if (prefix !== null) {
-        if (!prefix.trim()) throw new Error('请填写要统一使用的编号前缀。');
-        cells = mergeMapPrefixes(cells, group.cellIds, prefix);
-      }
       if (shape) {
         const { label: _label, ...split } = cellShapes[shape];
-        cells = cells.map(cell => groupIds.has(cell.id) ? {
-          id: cell.id, prefix: cell.prefix, number: cell.number, geometry: cell.geometry, ...split,
-        } : cell);
+        cells = cells.map(cell => {
+          if (!groupIds.has(cell.id)) return cell;
+          const { splitDirection: _direction, splitReversed: _reversed, ...rest } = cell;
+          return { ...rest, ...split };
+        });
+      }
+      if (prefix !== null) {
+        if (!prefix.trim()) throw new Error('请填写要统一使用的编号前缀。');
+        cells = mergeMapPrefixes(cells, group.cellIds, prefix, value.numbering);
       }
       const dimensions = mapNormalizationFromInputs({ width, height, shape: '' });
       if (dimensions.width !== undefined || dimensions.height !== undefined) {
@@ -95,7 +97,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
           before.splitDirection === cell.splitDirection && before.splitReversed === cell.splitReversed &&
           before.geometry.width === cell.geometry.width && before.geometry.height === cell.geometry.height)) return [];
         return [{ id: cell.id, before: cellLabel(before, value), after: cellLabel(cell, value),
-          beforeType: cellShapes[cellShape(before)].label, afterType: cellShapes[cellShape(cell)].label,
+          beforeType: cellShapeLabel(cellShape(before), value.numbering.splitNumbering), afterType: cellShapeLabel(cellShape(cell), value.numbering.splitNumbering),
           beforeSize: dimensionsLabel(before), afterSize: dimensionsLabel(cell) }];
       });
       const duplicates = duplicateMapBoothCodes(cells, value.numbering);
@@ -222,7 +224,7 @@ export default function GroupEditorPanel({ value, group, onChange, onNameChange,
       <datalist id={prefixList}>{[...new Set(value.cells.map(cell => cell.prefix))].sort(compareMapPrefixes).map(option => <option key={option} value={option} />)}</datalist>
       <label>分组编号数字<input readOnly value={numberRange} placeholder={currentPrefixes.length > 1 ? '多个前缀' : '暂无编号'} /></label>
       <label className="group-editor-type-label">分组格子类型</label>
-      <SplitTypePicker value={shape || uniformShape} onChange={next => { setShape(next === uniformShape ? '' : next); setNotice(''); }} disabled={disabled} allowUnchanged />
+      <SplitTypePicker splitNumbering={value.numbering.splitNumbering} value={shape || uniformShape} onChange={next => { setShape(next === uniformShape ? '' : next); setNotice(''); }} disabled={disabled} allowUnchanged />
       <div className="group-editor-dimensions">
         <label>统一宽度（%）<input inputMode="decimal" value={width} placeholder="留空不变" onChange={event => { setWidth(event.currentTarget.value); setNotice(''); }} /></label>
         <label>统一高度（%）<input inputMode="decimal" value={height} placeholder="留空不变" onChange={event => { setHeight(event.currentTarget.value); setNotice(''); }} /></label>

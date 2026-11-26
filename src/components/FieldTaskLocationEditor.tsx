@@ -25,6 +25,14 @@ type Props = FieldTaskLocationScope & {
 };
 type ImageSelection = { value: string; file?: File; label: string };
 
+export function LocationBoothInput({ initialCode, code, onChange, disabled }: {
+  initialCode: string; code: string; onChange: (value: string) => void; disabled: boolean;
+}) {
+  return <label>摊位号<input value={code} onChange={event => onChange(event.target.value)}
+    maxLength={Math.max(160, initialCode.length)} pattern={code === initialCode ? undefined : '.{1,80}'}
+    title="摊位号最多 80 个字符" required disabled={disabled} /></label>;
+}
+
 export function FieldDemandGallery({ images, client, teamId, eventId, userId, label = '图片', empty }:
   FieldTaskLocationScope & { images: readonly FieldDemandImage[]; label?: string; empty?: string }) {
   const imageKey = JSON.stringify(images);
@@ -147,8 +155,8 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     {items.length > 1 && <p className="field-notice">将调整 {items.length} 项任务。</p>}
     {!withinLimit && <p role="alert" className="field-error">每次最多调整 100 项任务。</p>}
     {lockLocation && <p className="field-notice">此任务的摊位与日期受结算保护。需要调整时请到「对照」。</p>}
-    {!lockLocation && boothCode !== undefined && <label>摊位号<input value={code} onChange={event => setCode(event.target.value)}
-      maxLength={80} required disabled={busy || removing || stale} /></label>}
+    {!lockLocation && boothCode !== undefined && <LocationBoothInput initialCode={boothCode} code={code}
+      onChange={setCode} disabled={busy || removing || stale} />}
     {!lockLocation && dates.some(date => date !== sourceDay) && <label>活动日<select value={day} onChange={event => setDay(event.target.value)}
       disabled={busy || removing || stale}>
       {sourceDay === null && <option value="">未指定日期</option>}

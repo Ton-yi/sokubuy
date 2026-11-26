@@ -1,3 +1,4 @@
+import { normalizeBoothPrefix } from './booths.ts';
 import type { BoothCell } from './types.ts';
 
 const latinPrefixes = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'];
@@ -11,14 +12,20 @@ const prefixCollation = [...latinPrefixes, ...hiraganaCollation, ...katakanaColl
 const prefixRanks = new Map(prefixCollation.map((prefix, index) => [prefix, index]));
 
 export function normalizeMapPrefix(prefix: string): string {
-  return prefix.normalize('NFKC').replace(/\s/gu, '');
+  return normalizeBoothPrefix(prefix);
 }
 
 function comparePrefixCharacter(a: string, b: string): number {
   const first = prefixRanks.get(a);
   const second = prefixRanks.get(b);
-  if (first !== undefined || second !== undefined) return (first ?? prefixCollation.length + a.codePointAt(0)!) - (second ?? prefixCollation.length + b.codePointAt(0)!);
-  return a.codePointAt(0)! - b.codePointAt(0)!;
+  if (first !== undefined) return second === undefined ? -1 : first - second;
+  if (second !== undefined) return 1;
+  const family = (letter: string) => {
+    if (/[ㄱ-ㅣ]/u.test(letter)) return 0;
+    if (/[가-힣]/u.test(letter)) return 1;
+    return 2;
+  };
+  return family(a) - family(b) || a.codePointAt(0)! - b.codePointAt(0)!;
 }
 
 export function compareMapPrefixes(a: string, b: string): number {

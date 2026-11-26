@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { BookmarkPlus, Check, ChevronDown, Grid2X2, Trash2, X } from 'lucide-react';
-import { cellShapes } from '../domain/map-batch.ts';
+import type { SplitNumbering } from '../domain/types.ts';
+import { cellShapeLabel } from '../domain/map-batch.ts';
 import { compareMapPrefixes, normalizeMapPrefix } from '../domain/map-order.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import { operationId } from '../lib/id.ts';
@@ -10,7 +11,7 @@ export { validDrawPreset, type DrawPreset } from '../lib/map-draw-presets.ts';
 import './map-draw-preset.css';
 
 type SavedPreset = SavedDrawPreset;
-type Props = { value: DrawPreset; onChange: (value: DrawPreset) => void; prefixes?: readonly string[]; client?: SupabaseClient; userId?: string; onOpenMatrix?: () => void };
+type Props = { value: DrawPreset; splitNumbering?: SplitNumbering; onChange: (value: DrawPreset) => void; prefixes?: readonly string[]; client?: SupabaseClient; userId?: string; onOpenMatrix?: () => void };
 const activeKey = 'stallrun.map-editor.draw-preset';
 const profilesKey = 'stallrun.map-editor.draw-profiles';
 export const defaultDrawPreset: DrawPreset = { prefix: 'A', shape: 'single', width: .06, height: .06 };
@@ -37,7 +38,7 @@ function readProfiles(): SavedPreset[] {
   return [];
 }
 
-export default function MapDrawPreset({ value, onChange, prefixes = [], client, userId, onOpenMatrix }: Props) {
+export default function MapDrawPreset({ value, splitNumbering, onChange, prefixes = [], client, userId, onOpenMatrix }: Props) {
   const listId = useId();
   const prefixField = useRef<HTMLDivElement>(null);
   const prefixInput = useRef<HTMLInputElement>(null);
@@ -214,7 +215,7 @@ export default function MapDrawPreset({ value, onChange, prefixes = [], client, 
         <small>可选择已有前缀，也可直接输入新前缀。</small>
       </div>}
     </div>
-    <div className="map-draw-preset-shape"><span>格子类型</span><SplitTypePicker label="绘制格子类型" value={value.shape} onChange={shape => {
+    <div className="map-draw-preset-shape"><span>格子类型</span><SplitTypePicker splitNumbering={splitNumbering} label="绘制格子类型" value={value.shape} onChange={shape => {
       if (shape) onChange({ ...value, shape });
     }} /></div>
     <div className="map-draw-preset-size">
@@ -224,12 +225,12 @@ export default function MapDrawPreset({ value, onChange, prefixes = [], client, 
     </div>
     <small>宽高相对于整张底图；最小调整为 0.1%。</small>
     {onOpenMatrix && <button type="button" className="map-draw-preset-matrix" data-map-ws-close-popup onClick={onOpenMatrix}><Grid2X2 size={14} />矩阵与蛇形生成</button>}
-    {!valid && <p role="alert" className="map-draw-preset-error">请输入有效前缀及 0.1–100% 的宽高。前缀支持英文字母、平假名和片假名。</p>}
+    {!valid && <p role="alert" className="map-draw-preset-error">请输入有效前缀及 0.1–100% 的宽高。前缀支持英文字母、平假名、片假名、汉字和韩文。</p>}
     <div className="map-draw-preset-profiles">
       <strong>我的预设{scope.cloud ? ' · 云端' : ' · 此浏览器'}</strong>
       {!ready && profileState.status !== 'error' && <p role="status">正在读取预设…</p>}
       {profiles.length ? <ul>{profiles.map(profile => <li key={profile.id}>
-        <button type="button" className="map-draw-preset-use" onClick={() => onChange({ ...profile.value })} title={`${profile.value.prefix} · ${cellShapes[profile.value.shape].label}`}>
+        <button type="button" className="map-draw-preset-use" onClick={() => onChange({ ...profile.value })} title={`${profile.value.prefix} · ${cellShapeLabel(profile.value.shape, splitNumbering)}`}>
           <span>{profile.name}</span><small>{profile.value.prefix} · {Number((profile.value.width * 100).toFixed(1))}% × {Number((profile.value.height * 100).toFixed(1))}%</small>
         </button>
         <button type="button" className="map-draw-preset-delete" aria-label={`删除预设 ${profile.name}`} title="删除预设" disabled={busy || !ready} onClick={() => void deleteProfile(profile)}><Trash2 size={14} /></button>

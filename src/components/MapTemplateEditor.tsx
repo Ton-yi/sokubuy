@@ -1,12 +1,13 @@
 import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ClipboardPaste, Copy, Group, Ungroup, Plus, X } from 'lucide-react';
-import { boothHitPolygon, generateBoothUnits } from '../domain/booths.ts';
+import { boothHitPolygon, generateBoothUnits, occupiedBoothNumbers } from '../domain/booths.ts';
 import { cellShapes, type CellShape } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile, type MapTemplateGroup } from '../domain/map-template-file.ts';
 import { pasteMapBoothCells, pasteMapBoothGroup, rotateMapBoothCellClockwise } from '../domain/map-cell-transforms.ts';
 import { selectMapBooth, selectMapBoothsInRect } from '../domain/map-selection.ts';
-import type { BoothCell, BoothUnit, Rect } from '../domain/types.ts';
+import { SplitNumberingSelect } from './SplitTypePicker.tsx';
+import type { BoothCell, BoothUnit, Rect, SplitNumbering } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldMapTitleOrderHint } from '../lib/field-event-menu.ts';
 import { mapEditorCanvasSize, mapEditorFraming, mapEditorMaxZoom, mapEditorMinZoom, mapFitScale, type MapEditorSize } from '../lib/map-editor-zoom.ts';
@@ -404,6 +405,15 @@ export default function MapTemplateEditor({
     } catch (failure) { setError(failure instanceof Error ? failure.message : '请检查摊位输入。'); return false; }
   }
   function applyCells(cells: readonly BoothCell[], historyGroup?: string) { return applyFile({ ...latestValue.current, cells }, historyGroup); }
+  function changeSplitNumbering(splitNumbering: SplitNumbering) {
+    const file = latestValue.current;
+    const next = { ...file, numbering: { ...file.numbering, splitNumbering } };
+    try {
+      validateMapTemplateFile(next);
+      changeLabelSettings(next);
+      setError('');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '无法应用双格编号方式。'); }
+  }
   function changeLabelSettings(file: MapTemplateFile, historyGroup?: string) {
     latestValue.current = file;
     latestOnChange.current(file, { kind: 'booth', historyGroup });
@@ -601,20 +611,20 @@ export default function MapTemplateEditor({
     const prefix = normalizeMapPrefix(drawPreset.prefix) || 'A';
     const same = value.cells.filter(cell => normalizeMapPrefix(cell.prefix) === prefix).sort(compareMapBoothCells);
     const { label: _label, ...shape } = cellShapes[drawPreset.shape];
-    const number = Math.max(0, ...same.map(cell => cell.number)) + 1;
+    const number = Math.max(0, ...same.flatMap(cell => occupiedBoothNumbers(cell, value.numbering))) + 1;
     let cell: BoothCell = { id: operationId(), prefix, number, ...shape,
       geometry: geometry ?? { x: .5 - drawPreset.width / 2, y: .5 - drawPreset.height / 2, width: drawPreset.width, height: drawPreset.height } };
     if (automatic) {
-      const pattern = inferMapPattern(same.slice(-3));
-      const inferred = pattern && extrapolateMapPattern(pattern, cell.id, value.cells);
+      const pattern = inferMapPattern(same.slice(-3), value.numbering);
+      const inferred = pattern && extrapolateMapPattern(pattern, cell.id, value.cells, value.numbering);
       if (inferred) {
-        const candidate = { ...inferred, ...shape, geometry: { ...inferred.geometry, width: drawPreset.width, height: drawPreset.height } };
+        const candidate = { ...cell, number: inferred.number, geometry: { ...inferred.geometry, width: drawPreset.width, height: drawPreset.height } };
         const free = nearestFreePatternCell(value.cells, candidate, cell.id,
-          { x: candidate.geometry.x + drawPreset.width / 2, y: candidate.geometry.y + drawPreset.height / 2 });
+          { x: candidate.geometry.x + drawPreset.width / 2, y: candidate.geometry.y + drawPreset.height / 2 }, value.numbering);
         if (free) cell = free;
         else { setError('画布没有足够空位，请缩小预设尺寸或拖动画出一个格子。'); return; }
       }
-      else { const free = nearestFreePatternCell(value.cells, cell, cell.id); if (free) cell = free; else { setError('画布没有足够空位，请拖动画出一个格子。'); return; } }
+      else { const free = nearestFreePatternCell(value.cells, cell, cell.id, undefined, value.numbering); if (free) cell = free; else { setError('画布没有足够空位，请拖动画出一个格子。'); return; } }
     }
     if (!applyCells([...value.cells, cell])) return;
     setMatrixOpen(false); setPickingMatrixOrigin(false); activatePanel('editor');
@@ -673,8 +683,8 @@ export default function MapTemplateEditor({
   function copyCell() {
     if (!original) return;
     const same = value.cells.filter(cell => normalizeMapPrefix(cell.prefix) === normalizeMapPrefix(original.prefix));
-    const prototype = { ...original, id: operationId(), number: Math.max(...same.map(cell => cell.number)) + 1 };
-    const copy = nearestFreePatternCell(value.cells, prototype, prototype.id, { x: original.geometry.x + original.geometry.width, y: original.geometry.y });
+    const prototype = { ...original, id: operationId(), number: Math.max(...same.flatMap(cell => occupiedBoothNumbers(cell, value.numbering))) + 1 };
+    const copy = nearestFreePatternCell(value.cells, prototype, prototype.id, { x: original.geometry.x + original.geometry.width, y: original.geometry.y }, value.numbering);
     if (copy && applyCells([...value.cells, copy])) openBooth(copy); else setError('画布没有足够空位可以复制。');
   }
   function copyCellsToClipboard({ ids, groupId }: CellCopy) {
@@ -707,7 +717,7 @@ export default function MapTemplateEditor({
           }
           return;
         }
-        const cells = pasteMapBoothCells(current.cells, clipboard.cells, operationId, center);
+        const cells = pasteMapBoothCells(current.cells, clipboard.cells, operationId, center, current.numbering);
         if (applyCells([...current.cells, ...cells])) {
           if (cells.length === 1) {
             showBoothInspector(cells[0]);
@@ -900,8 +910,8 @@ export default function MapTemplateEditor({
     const cells = current.cells ?? value.cells;
     const delta = { x: point.x - current.start.x, y: point.y - current.start.y };
     const makeId = (index: number) => `fill-${index}`;
-    if (current.groupIds?.length) return planMapGroupPatternFill({ cells, groups: current.groups ?? [], selectedGroupIds: current.groupIds, delta, makeId });
-    return { cells: planMapPatternFill({ cells, selectedIds: current.ids ?? [], delta, makeId }), groups: [] };
+    if (current.groupIds?.length) return planMapGroupPatternFill({ cells, groups: current.groups ?? [], selectedGroupIds: current.groupIds, delta, makeId, numbering: value.numbering });
+    return { cells: planMapPatternFill({ cells, selectedIds: current.ids ?? [], delta, makeId, numbering: value.numbering }), groups: [] };
   }
   function finishFill(current: EditorGesture, preview?: FillPreview) {
     const stop = preview?.stop;
@@ -946,8 +956,8 @@ export default function MapTemplateEditor({
       if (!current.fillChecked) {
         current.fillChecked = true;
         const groupFill = current.groupIds?.length;
-        const analysis = groupFill ? analyzeMapGroupPattern(current.cells ?? [], current.groups ?? [], current.groupIds!)
-          : analyzeMapPattern((current.cells ?? []).filter(cell => current.ids?.includes(cell.id)).sort(compareMapBoothCells));
+        const analysis = groupFill ? analyzeMapGroupPattern(current.cells ?? [], current.groups ?? [], current.groupIds!, value.numbering)
+          : analyzeMapPattern((current.cells ?? []).filter(cell => current.ids?.includes(cell.id)).sort(compareMapBoothCells), value.numbering);
         if (!analysis.pattern) {
           current.fillIssue = analysis.issue ?? 'too-few';
           notify(groupFill ? (current.fillIssue === 'too-few' ? '请先选中至少三个分组，再按住右键拖动续绘。'
@@ -1043,9 +1053,9 @@ export default function MapTemplateEditor({
   const boothPanel = draft && original ? <div data-live-booth-editor={error ? 'invalid' : 'valid'}>
     <div className="map-editor-complete-booth-code">
       <strong>{preview.labels.get(draft.id)}</strong>
-      {selectedUnit?.suffix && <small>当前分格 {selectedUnit.code}</small>}
+      {original.split === 'double' && selectedUnit && <small>当前分格 {selectedUnit.code}</small>}
     </div>
-    <BoothEditForm key={draft.id} draft={draft} mode={createdId === draft.id ? 'create' : 'edit'} disabled={disabled} error={error}
+    <BoothEditForm splitNumbering={value.numbering.splitNumbering} key={draft.id} draft={draft} mode={createdId === draft.id ? 'create' : 'edit'} disabled={disabled} error={error}
       confirmDelete={confirmDelete} canCopy={!error} boothLabel={preview.labels.get(draft.id)}
       prefixSuggestions={[...new Set(value.cells.map(cell => cell.prefix))].sort(compareMapPrefixes)} formRef={formRef} prefixRef={prefixRef}
       onChange={changeDraft} onCopy={copyCell} onRotate={rotateSelectedCell} onAskDelete={() => setConfirmDelete(true)} onCancelDelete={() => setConfirmDelete(false)} onDelete={deleteBooth}
@@ -1071,6 +1081,7 @@ export default function MapTemplateEditor({
           </output>
         </div>
       </div>
+      <SplitNumberingSelect numbering={value.numbering} onChange={changeSplitNumbering} disabled={disabled} />
       <label>摊位编号数字最少位数<select value={value.numbering.numberWidth} onChange={event => onChange({ ...value, numbering: { ...value.numbering, numberWidth: Number(event.currentTarget.value) } })}>
         {[1, 2, 3, ...(value.numbering.numberWidth > 3 ? [value.numbering.numberWidth] : [])].map(width => <option key={width} value={width}>{width}</option>)}</select></label>
     </div>

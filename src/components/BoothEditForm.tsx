@@ -1,7 +1,7 @@
 import { useId, useRef, type KeyboardEventHandler, type Ref } from 'react';
 import { Copy, RotateCw, Trash2 } from 'lucide-react';
 import type { CellShape } from '../domain/map-batch.ts';
-import type { Rect } from '../domain/types.ts';
+import type { Rect, SplitNumbering } from '../domain/types.ts';
 import { operationId } from '../lib/id.ts';
 import SplitTypePicker from './SplitTypePicker.tsx';
 import './booth-edit-form.css';
@@ -16,6 +16,7 @@ export type BoothEditDraft = {
 
 type Props = {
   draft: BoothEditDraft;
+  splitNumbering?: SplitNumbering;
   mode?: 'edit' | 'create';
   disabled?: boolean;
   error?: string;
@@ -49,7 +50,7 @@ export function displayBoothPercent(value: string): string {
   return Number.isFinite(percent) ? String(Math.round(percent * 10) / 10) : value;
 }
 
-export default function BoothEditForm({ draft, mode = 'edit', disabled, error, confirmDelete, canCopy, boothLabel, prefixSuggestions = [],
+export default function BoothEditForm({ draft, splitNumbering, mode = 'edit', disabled, error, confirmDelete, canCopy, boothLabel, prefixSuggestions = [],
   formRef, prefixRef, onChange, onCopy, onRotate, onAskDelete, onCancelDelete, onDelete, onKeyDown }: Props) {
   const id = useId();
   const historyGroups = useRef(new Map<string, string>());
@@ -84,7 +85,7 @@ export default function BoothEditForm({ draft, mode = 'edit', disabled, error, c
         onBlur={() => endGroup('number')} /></label>
       <div className="booth-edit-shape map-editor-wide">
         <span>格子类型</span>
-        <SplitTypePicker value={draft.shape} disabled={disabled} onChange={shape => {
+        <SplitTypePicker splitNumbering={splitNumbering} value={draft.shape} disabled={disabled} onChange={shape => {
           if (shape) onChange({ ...draft, shape });
         }} />
       </div>

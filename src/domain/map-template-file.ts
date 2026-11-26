@@ -51,7 +51,7 @@ export function validateMapTemplateFile(value: unknown): asserts value is MapTem
       INVALID_FILE, '底图透明度须为 0 至 1 的数字。');
   }
 
-  const rule = readObject(document.numbering, ['format', 'numberWidth'], '编号规则');
+  const rule = readObject(document.numbering, ['format', 'numberWidth', 'splitNumbering'], '编号规则');
   assertDomain(typeof rule.numberWidth === 'number', INVALID_FILE, '编号补零位数须为数字。');
   assertDomain(Array.isArray(document.cells), INVALID_FILE, '摊位格子须为 JSON 数组。');
   for (const [index, row] of document.cells.entries()) {
@@ -69,7 +69,7 @@ export function validateMapTemplateFile(value: unknown): asserts value is MapTem
   }
   const { cells, numbering } = document as MapTemplateFile;
   const units = generateBoothUnits(cells, numbering);
-  assertDomain(units.every(({ code }) => code.length <= 80), INVALID_FILE, '摊位编号不能超过 80 字。');
+  assertDomain(units.every(({ code }) => [...code].length <= 80), INVALID_FILE, '摊位编号不能超过 80 字。');
   if (document.groups !== undefined) {
     assertDomain(Array.isArray(document.groups), INVALID_FILE, '组合须为 JSON 数组。');
     const cellIds = new Set(cells.map(cell => cell.id));
@@ -110,7 +110,8 @@ export function serializeMapTemplateFile(value: MapTemplateFile): string {
   const portable = {
     format: MAP_TEMPLATE_FILE_FORMAT,
     name,
-    numbering: { format: numbering.format, numberWidth: numbering.numberWidth },
+    numbering: { format: numbering.format, numberWidth: numbering.numberWidth,
+      ...(numbering.splitNumbering === 'increment' ? { splitNumbering: 'increment' } : {}) },
     cells: cells.map(({ id, prefix, number, split, splitDirection, splitReversed, labelStyle: style, geometry: { x, y, width, height } }) => ({
       id, prefix, number, split, splitDirection, splitReversed, geometry: { x, y, width, height },
       labelStyle: style && { showPrefix: style.showPrefix, fontScale: style.fontScale, mode: style.mode },

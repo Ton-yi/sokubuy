@@ -7,7 +7,7 @@ import { useFieldBackdropDismiss } from './useFieldBackdropDismiss.ts';
 import { FieldSheetLayers, handleFieldPanelKey } from './FieldSheetSubpanel.tsx';
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, ClipboardList, CloudOff, ListChecks, Map as MapIcon, MapPin, Minus, Plus, Search, X } from 'lucide-react';
 import { DEMO_ACTORS } from '../data/demo.ts';
-import { type PurchaseRecord, type WorkbenchState } from '../domain/index.ts';
+import { normalizeBoothText, type PurchaseRecord, type WorkbenchState } from '../domain/index.ts';
 import { commitDemo, loadDemo, saveFieldRehearsalRequest, type ActivityRehearsal } from '../lib/demo-store.ts';
 import { buildFieldBooths, createFieldRehearsal, findFieldRecords, parseFieldPurchase, purchaseDraft } from '../lib/field-view.ts';
 import { operationId } from '../lib/id.ts';
@@ -358,9 +358,9 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
     return groups;
   }, [sharedRows]);
   const visibleSharedBooths = useMemo(() => {
-    const search = query.normalize('NFKC').trim();
+    const search = normalizeBoothText(query).trim();
     return [...sharedByBooth].filter(([code, rows]) =>
-      (!search || [code, ...rows.flatMap(row => [row.itemName, row.customerName, row.customerRef])].some(value => value.normalize('NFKC').includes(search))) &&
+      (!search || [code, ...rows.flatMap(row => [row.itemName, row.customerName, row.customerRef])].some(value => normalizeBoothText(value).includes(search))) &&
       (filter === 'all' || rows.some(row => (row.resultStatus !== 'not_recorded') === (filter === 'recorded'))));
   }, [sharedByBooth, query, filter]);
   const selectedSharedRows = boothCode ? sharedByBooth.get(boothCode) ?? noSharedRows : noSharedRows;

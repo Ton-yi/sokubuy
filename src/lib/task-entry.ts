@@ -1,3 +1,4 @@
+import type { NumberingRule } from '../domain/types.ts';
 import type { BoothTaskNote, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { demandImagePath, uploadDemandImage } from './field-task-location.ts';
@@ -12,6 +13,7 @@ export type TaskEntryJoinedBooth = {
   boothCodes: [string, string];
   hasTasks: boolean;
   boothName?: string | null;
+  boothURL?: string | null;
   note?: BoothTaskNote;
   catalogImages?: FieldDemandImage[];
 };
@@ -26,6 +28,7 @@ export type TaskEntryBooth = {
   hasIndependentTasks?: boolean;
   joinedBooth?: TaskEntryJoinedBooth;
   boothName?: string | null;
+  boothURL?: string | null;
   note?: BoothTaskNote;
   catalogImages?: FieldDemandImage[];
 };
@@ -36,6 +39,7 @@ export type TaskEntryHall = {
   name: string;
   venueName: string;
   mapId?: string | null;
+  numbering?: NumberingRule;
   canAdd?: boolean;
   booths: TaskEntryBooth[];
 };

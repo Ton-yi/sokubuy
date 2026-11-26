@@ -1,13 +1,10 @@
+import { normalizeMapPrefix } from './map-order.ts';
 import type { BoothCell, Rect } from './types.ts';
 
 type BoothSelection = {
   readonly ids: readonly string[];
   readonly anchor?: string;
 };
-
-function normalizedPrefix(prefix: string): string {
-  return prefix.normalize('NFKC').replace(/\s/gu, '');
-}
 
 export function selectMapBooth(cells: readonly BoothCell[], selection: BoothSelection, id: string, mode: 'toggle' | 'range'): BoothSelection {
   const target = cells.find(cell => cell.id === id);
@@ -19,13 +16,13 @@ export function selectMapBooth(cells: readonly BoothCell[], selection: BoothSele
   }
 
   const anchor = cells.find(cell => cell.id === selection.anchor);
-  const prefix = normalizedPrefix(target.prefix);
-  if (!anchor || normalizedPrefix(anchor.prefix) !== prefix) return { ids: [id], anchor: id };
+  const prefix = normalizeMapPrefix(target.prefix);
+  if (!anchor || normalizeMapPrefix(anchor.prefix) !== prefix) return { ids: [id], anchor: id };
 
   const first = Math.min(anchor.number, target.number);
   const last = Math.max(anchor.number, target.number);
   return {
-    ids: cells.filter(cell => cell.number >= first && cell.number <= last && normalizedPrefix(cell.prefix) === prefix).map(cell => cell.id),
+    ids: cells.filter(cell => cell.number >= first && cell.number <= last && normalizeMapPrefix(cell.prefix) === prefix).map(cell => cell.id),
     anchor: anchor.id,
   };
 }

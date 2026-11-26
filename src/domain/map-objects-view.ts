@@ -1,4 +1,4 @@
-import { generateBoothUnits } from './booths.ts';
+import { generateBoothUnits, normalizeBoothText } from './booths.ts';
 import { compareMapBoothCells, compareMapPrefixes, normalizeMapPrefix } from './map-order.ts';
 import type { MapTemplateFile } from './map-template-file.ts';
 import type { BoothCell } from './types.ts';
@@ -16,8 +16,8 @@ export type MapObjectsViewOptions = {
 
 /** Prefix sections are a view of ungrouped cells, never persisted map groups. */
 export function buildMapObjectsView(value: MapTemplateFile, options: MapObjectsViewOptions) {
-  const query = options.query.normalize('NFKC').trim().toLocaleLowerCase();
-  const matches = (text: string) => text.normalize('NFKC').toLocaleLowerCase().includes(query);
+  const query = normalizeBoothText(options.query).trim().toLocaleLowerCase();
+  const matches = (text: string) => normalizeBoothText(text).toLocaleLowerCase().includes(query);
   const direction = options.ascending ? 1 : -1;
   const sorted = [...value.cells].sort((a, b) => direction * compareMapBoothCells(a, b));
   const labels = new Map(sorted.map(cell => {

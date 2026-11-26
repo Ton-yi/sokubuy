@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
+import type { NumberingRule } from '../domain/types.ts';
 import { splitTaskEntryBoothInput, taskEntryBoothCandidates } from '../lib/task-entry-booth.ts';
 import type { TaskEntryBooth } from '../lib/task-entry.ts';
 import './task-entry.css';
@@ -105,12 +106,12 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
   </div>;
 }
 
-export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}) {
+export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule) {
   const [value, setValue] = useState(initial.code ?? '');
   const [chosen, setChosen] = useState(() => initial.boothId ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
   const [confirmedName, setConfirmedName] = useState<string>();
   const input = splitTaskEntryBoothInput(value);
-  const candidates = useMemo(() => taskEntryBoothCandidates(booths, input.code), [booths, input.code]);
+  const candidates = useMemo(() => taskEntryBoothCandidates(booths, input.code, numbering), [booths, input.code, numbering]);
   const { joined: pair, joinedRequested, match } = candidates;
   const joined = pair && (!chosen || (pair.left.id === chosen.id && (!chosen.partnerId || pair.right.id === chosen.partnerId)))
     ? pair : undefined;
@@ -125,7 +126,7 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   const occupiedHalves = joined ? [joined.left, joined.right].filter(half => half.hasIndependentTasks
     && half.id !== exceptions.ignoreIndependentBoothId) : [];
   let error: string | undefined;
-  if (joinedRequested && !joined) error = '同一个双格内需要有 a、b 两个半摊，请核对摊位号。';
+  if (joinedRequested && !joined) error = '同一个双格内需要有两个相邻半摊，请核对摊位号。';
   else if (occupiedHalves.length) error = `${occupiedHalves.map(half => half.code).join('、')} 已有独立任务，无法合摊。`;
   else if (!joined && booth?.joinedBooth?.hasTasks && booth.joinedBooth.id !== exceptions.ignoreJoinedBoothId) {
     error = `${booth.code} 已归入合摊 ${booth.joinedBooth.code}，请输入 ${booth.joinedBooth.code}。`;
@@ -173,7 +174,7 @@ export function TaskBoothInput({ field, label = '摊位', disabled, required = t
 }) {
   const displayedName = field.booth && !field.error ? field.boothName ?? field.existingBoothName : undefined;
   return <>
-    <TaskEntryCombobox label={label} value={field.value} maxLength={81 + 2 * maxBoothName} placeholder="例如 F-08 青空工房"
+    <TaskEntryCombobox label={label} value={field.value} maxLength={2 * (80 + maxBoothName) + 1} placeholder="例如 F-08 青空工房"
       disabled={disabled} required={required} labelEnd={<>
         {displayedName && <span className="task-entry-booth-name" title={displayedName}>{displayedName}</span>}
         {field.joined && !field.error && <span className="task-entry-joined-tag"

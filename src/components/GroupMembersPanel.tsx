@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { ArrowDown, ArrowUp, Crosshair, ListChecks, LogOut, Search } from 'lucide-react';
-import { generateBoothUnits } from '../domain/booths.ts';
+import { generateBoothUnits, normalizeBoothText } from '../domain/booths.ts';
 import type { MapBoothGroup } from '../domain/map-groups.ts';
 import { compareMapBoothCells } from '../domain/map-order.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
@@ -35,7 +35,7 @@ export default function GroupMembersPanel({ value, group, selectedCellIds, onSel
     });
     return matching.map(cell => ({ cell, label: generateBoothUnits([cell], value.numbering).map(unit => unit.code).join(' / ') }));
   }, [value.cells, value.numbering, group.cellIds, sort, directions]);
-  const normalizedQuery = query.normalize('NFKC').trim().toLowerCase();
+  const normalizedQuery = normalizeBoothText(query).trim().toLowerCase();
   const filtered = rows.filter(row => row.label.toLowerCase().includes(normalizedQuery));
   const visibleIds = new Set(filtered.map(row => row.cell.id));
   const groupIds = new Set(group.cellIds);

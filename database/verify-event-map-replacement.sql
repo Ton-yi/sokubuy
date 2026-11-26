@@ -7,6 +7,8 @@ declare
   v_owner uuid:=gen_random_uuid(); v_runner uuid:=gen_random_uuid(); v_team uuid:=gen_random_uuid();
   v_event uuid:=gen_random_uuid(); v_venue uuid:=gen_random_uuid(); v_hall uuid:=gen_random_uuid();
   v_template uuid:=gen_random_uuid(); v_op uuid:=gen_random_uuid(); v_day date:=date '2031-05-03';
+  v_seed_template uuid:=gen_random_uuid();
+  v_current_apply boolean:=to_regprocedure('public.apply_activity_map_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date)') is not null;
   v_image_hash text:=repeat('c',64);
   v_draft_path text:=v_team||'/'||v_team||'/template/'||v_image_hash;
   v_published_path text:=v_team||'/'||v_event||'/'||v_op;
@@ -47,10 +49,16 @@ begin
   perform set_config('request.jwt.claim.sub',v_owner::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',v_owner,'role','authenticated','is_anonymous',false)::text,true);
   perform public.set_event_days(v_team,v_event,array[v_day,v_day+2],0);
-  v_map:=(public.publish_event_map_for_day(v_team,v_event,gen_random_uuid(),v_venue,v_hall,'East','Original',
-    v_first->'cells',v_first->'numbering',v_day)->>'id')::uuid;
-  v_other_map:=(public.publish_event_map_for_day(v_team,v_event,gen_random_uuid(),v_venue,v_hall,'East','Other day',
-    v_first->'cells',v_first->'numbering',v_day+2)->>'id')::uuid;
+  if v_current_apply then
+    perform public.save_map_draft(v_team,null,v_seed_template,0,v_first,v_location,null,gen_random_uuid());
+    v_map:=(public.apply_activity_map_for_day(v_team,v_event,v_hall,v_seed_template,1,0,gen_random_uuid(),v_day)->>'published_map_id')::uuid;
+    v_other_map:=(public.apply_activity_map_for_day(v_team,v_event,v_hall,v_seed_template,1,0,gen_random_uuid(),v_day+2)->>'published_map_id')::uuid;
+  else
+    v_map:=(public.publish_event_map_for_day(v_team,v_event,gen_random_uuid(),v_venue,v_hall,'East','Original',
+      v_first->'cells',v_first->'numbering',v_day)->>'id')::uuid;
+    v_other_map:=(public.publish_event_map_for_day(v_team,v_event,gen_random_uuid(),v_venue,v_hall,'East','Other day',
+      v_first->'cells',v_first->'numbering',v_day+2)->>'id')::uuid;
+  end if;
   select template_version_id,to_jsonb(m) into strict v_version,v_original from public.event_maps m where id=v_map;
   select template_version_id into strict v_other_version from public.event_maps where id=v_other_map;
   select id into strict v_booth_one from public.event_booths where event_map_id=v_map and normalized_booth_code='A-01';
@@ -149,18 +157,37 @@ begin
 
   set local role authenticated;
   for v_task in select id,version from public.booth_tasks where event_id=v_event loop
-    perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','claim','items',
-      jsonb_build_array(jsonb_build_object('taskId',v_task.id,'version',v_task.version::text))));
-    perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','record','taskId',v_task.id,
-      'version',(v_task.version+1)::text,'quantity',1,'unitPriceMinor',10,'resultStatus','purchased','note',''));
+    if not v_current_apply then
+      perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','claim','items',
+        jsonb_build_array(jsonb_build_object('taskId',v_task.id,'version',v_task.version::text))));
+      v_task.version:=v_task.version+1;
+    end if;
+    v_result:=public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','record','taskId',v_task.id,
+      'version',v_task.version::text,'quantity',1,'unitPriceMinor',10,'resultStatus','purchased','note',''));
+    if v_current_apply then
+      perform public.field_reconciliation_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+        'type','confirm','taskId',v_task.id,'purchaseId',v_result->>'purchaseId','reviewRevision',null));
+    end if;
   end loop;
-  perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','finalize',
-    'expectedRevision',public.field_settlement_report(v_team,v_event)->>'revision'));
-  v_frozen:=public.field_settlement_report(v_team,v_event);
-  if v_frozen->>'settlementId' is null then raise exception 'The fixture did not produce a frozen settlement.'; end if;
+  if v_current_apply then
+    perform public.field_formal_settlement_command(v_team,v_event,gen_random_uuid(),jsonb_build_object(
+      'type','freeze','day',v_day,'expectedRevision',public.field_formal_settlement_report(v_team,v_event,v_day)->>'revision'));
+    v_frozen:=public.field_formal_settlement_report(v_team,v_event,v_day)->'version';
+    if v_frozen->>'id' is null then raise exception 'The fixture did not produce a frozen day settlement.'; end if;
+  else
+    perform public.field_command(v_team,v_event,gen_random_uuid(),jsonb_build_object('type','finalize',
+      'expectedRevision',public.field_settlement_report(v_team,v_event)->>'revision'));
+    v_frozen:=public.field_settlement_report(v_team,v_event)-'revision';
+    if v_frozen->>'settlementId' is null then raise exception 'The fixture did not produce a frozen settlement.'; end if;
+  end if;
   select template_version_id into strict v_version from public.event_maps where id=v_map;
   perform public.replace_event_map(v_team,v_event,v_map,v_version,v_template,1,gen_random_uuid());
-  if (public.field_settlement_report(v_team,v_event)-'revision') is distinct from (v_frozen-'revision') then
+  if v_current_apply then
+    v_result:=public.field_formal_settlement_report(v_team,v_event,v_day)->'version';
+  else
+    v_result:=public.field_settlement_report(v_team,v_event)-'revision';
+  end if;
+  if v_result is distinct from v_frozen then
     raise exception 'Map correction changed a frozen settlement.';
   end if;
   reset role;

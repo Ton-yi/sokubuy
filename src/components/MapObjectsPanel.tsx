@@ -1,3 +1,4 @@
+import { normalizeBoothText } from '../domain/booths.ts';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Group, Search, Square, X } from 'lucide-react';
 import { buildMapObjectsView, mapObjectsPrefixRevealCount, toggleMapObjectCellSelection } from '../domain/map-objects-view.ts';
@@ -27,7 +28,7 @@ export default function MapObjectsPanel({ value, selectedCellIds, selectedGroupI
   const prefixHeadings = useRef(new Map<string, HTMLLIElement>());
   const pendingJump = useRef<string | null>(null);
   const selected = new Set(selectedCellIds);
-  const normalizedQuery = query.normalize('NFKC').trim();
+  const normalizedQuery = normalizeBoothText(query).trim();
   const groups = value.groups ?? [];
   const result = useMemo(() => buildMapObjectsView(value, { query, ascending, collapsedGroups: collapsed, collapsedPrefixes }),
     [value.cells, value.numbering, value.groups, query, ascending, collapsed, collapsedPrefixes]);

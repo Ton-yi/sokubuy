@@ -9,7 +9,12 @@ export type DiagonalDirection = 'diagonal' | 'anti-diagonal';
 export interface BoothHitArea extends Rect {
   readonly diagonal?: { readonly direction: DiagonalDirection; readonly part: 0 | 1 };
 }
-export interface NumberingRule { readonly format: 'hyphenated' | 'compact'; readonly numberWidth: number }
+export type SplitNumbering = 'suffix' | 'increment';
+export interface NumberingRule {
+  readonly format: 'hyphenated' | 'compact';
+  readonly numberWidth: number;
+  readonly splitNumbering?: SplitNumbering;
+}
 export interface BoothCodeContext extends NumberingRule { readonly prefix: string; readonly suffix?: string }
 export interface BoothCell {
   readonly id: string; readonly prefix: string; readonly number: number;

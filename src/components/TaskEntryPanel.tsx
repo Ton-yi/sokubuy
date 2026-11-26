@@ -91,7 +91,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     code: initialJoinedBoothCode ?? firstBooth?.code,
     boothId: firstBooth?.id,
     partnerId: initialJoinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
-  });
+  }, undefined, hall?.numbering);
   const { booth, joined: joinedMatch, selected: selectedBooth, boothName, existingBoothName,
     nameChangeUnconfirmed, error: boothWarning } = boothField;
   const boothNote = selectedBooth?.note;

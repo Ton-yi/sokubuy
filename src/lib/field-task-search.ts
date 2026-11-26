@@ -1,3 +1,4 @@
+import { normalizeBoothText } from '../domain/booths.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
 
@@ -27,7 +28,7 @@ export function fieldTodoCandidates<T extends Pick<CloudDemandTask, 'eventMapId'
   return dayRows.filter(row => row.eventMapId === mapId);
 }
 
-const normalizeSearch = (value: string) => value.normalize('NFKC').toLowerCase();
+const normalizeSearch = (value: string) => normalizeBoothText(value).toLowerCase();
 
 export function taskSearchTerms(query: string): string[] {
   const text = normalizeSearch(query).trim();
