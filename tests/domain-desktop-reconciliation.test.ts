@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus, loadDesktopLedger } from '../src/lib/desktop-reconciliation.ts';
 import type { FormalReport, FormalVersion } from '../src/lib/field-formal-settlement.ts';
 import type { ReconciliationLine } from '../src/lib/field-reconciliation.ts';
+import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey, comparisonFromLedgerLine, matchesComparisonFilters } from '../src/lib/comparison-filters.ts';
 
 const openDay = '2026-11-10';
 const closedDay = '2026-11-11';
@@ -101,4 +102,20 @@ test('a pending product total is counted once for the booth, without assigning s
   const paired = desktopLedgerMetrics([first, second], () => undefined);
   assert.deepEqual([paired.actual, paired.delta, paired.actualUnknown, paired.pending], [277n, -323n, 0, 2]);
   assert.equal(desktopLedgerMetrics([first], () => undefined).actual, null);
+});
+test('desktop ledger lines classify and filter through the shared 3D comparison filters', () => {
+  const kindOf = (line: ReconciliationLine) => classifyComparison(comparisonFromLedgerLine(line)).kind;
+  const priced = { ...latest.lines[0], customerName: 'Aki', unitPriceMinor: 300, actualMinor: '300' };
+  const changed = { ...latest.lines[0], customerName: 'Bea' };
+  assert.equal(kindOf(unrecorded), 'pending');
+  assert.equal(kindOf(priced), 'identical');
+  assert.equal(kindOf(changed), 'diff');
+  assert.equal(kindOf({ ...priced, proposal: { quantity: 2, unitPriceMinor: 300, amountMinor: '600', resultStatus: 'purchased', note: '', actorName: 'x', proposedAt: '' } }), 'diff');
+  const filters = { ...DEFAULT_COMPARISON_FILTERS, hall: 'all' };
+  const visible = (line: ReconciliationLine, next: typeof filters) => matchesComparisonFilters(
+    { customerName: line.customerName, venueName: line.venueName, hallName: line.hallName, kind: kindOf(line) }, next);
+  assert.deepEqual([unrecorded, priced, changed].filter(line => visible(line, { ...filters, diff: 'diff-only' })), [changed]);
+  assert.deepEqual([unrecorded, priced, changed].filter(line => visible(line, { ...filters, diff: 'identical' })), [priced]);
+  assert.deepEqual([unrecorded, priced, changed].filter(line => visible(line, { ...filters, customer: comparisonCustomerKey('Aki') })), [priced]);
+  assert.equal([unrecorded, priced, changed].filter(line => visible(line, filters)).length, 3);
 });

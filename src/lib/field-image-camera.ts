@@ -4,6 +4,17 @@ export type FieldImageSize = { width: number; height: number };
 export type FieldImagePoint = { x: number; y: number };
 export type FieldImageCamera = FieldImagePoint & { scale: number; turns: number };
 export type FieldImageLayout = { viewport: FieldImageSize; image: FieldImageSize; pixelRatio: number };
+export type FieldImageSwipeSample = FieldImagePoint & { at: number };
+export type EmptyImageViewerPull = FieldImagePoint & { backdropOpacity: number };
+
+const emptySwipeDismissDistance = 60;
+const emptySwipeFlickDistance = 28;
+const emptySwipeFlickVelocity = 0.45;
+const emptySwipeCancelVelocity = -0.2;
+const emptySwipeVelocityWindowMs = 100;
+const emptyPullMaxPx = 64;
+const emptyPullBackdropMinOpacity = 0.72;
+const emptyPullBackdropRangePx = 220;
 
 const center = ({ width, height }: FieldImageSize): FieldImagePoint => ({ x: width / 2, y: height / 2 });
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -74,4 +85,51 @@ export function classifyFieldImageSwipe(delta: FieldImagePoint, overflow: FieldI
   const axis: SwipeAxis = Math.abs(delta.x) >= Math.abs(delta.y) ? 'horizontal' : 'vertical';
   return classifySwipe(axis === 'horizontal' ? { x: overflow.x, y: delta.y, durationMs }
     : { x: delta.x, y: overflow.y, durationMs }, axis);
+}
+
+export function emptyImageViewerSwipeVelocity(samples: readonly FieldImageSwipeSample[]): FieldImagePoint {
+  const end = samples.at(-1);
+  if (!end || ![end.x, end.y, end.at].every(Number.isFinite)) return { x: 0, y: 0 };
+  let start: FieldImageSwipeSample | undefined;
+  let fallback: FieldImageSwipeSample | undefined;
+  for (const sample of samples) {
+    if (![sample.x, sample.y, sample.at].every(Number.isFinite) || sample.at >= end.at) continue;
+    fallback = sample;
+    if (!start && sample.at >= end.at - emptySwipeVelocityWindowMs) start = sample;
+  }
+  const anchor = start ?? fallback;
+  if (!anchor) return { x: 0, y: 0 };
+  const dt = Math.max(16, end.at - anchor.at);
+  return { x: (end.x - anchor.x) / dt, y: (end.y - anchor.y) / dt };
+}
+
+export function dampEmptyImageViewerPull(delta: FieldImagePoint): EmptyImageViewerPull {
+  if (!Number.isFinite(delta.x) || !Number.isFinite(delta.y)) return { x: 0, y: 0, backdropOpacity: 1 };
+  const distance = Math.hypot(delta.x, delta.y);
+  if (distance <= 0) return { x: 0, y: 0, backdropOpacity: 1 };
+  // Radial damping keeps follow-through evenly weighted across cardinal and diagonal drags.
+  const damped = Math.min(emptyPullMaxPx, (distance * 0.36) / (1 + distance / 280));
+  const ratio = damped / distance;
+  const fadeProgress = Math.min(1, distance / emptyPullBackdropRangePx);
+  const backdropOpacity = 1 - fadeProgress * (1 - emptyPullBackdropMinOpacity);
+  return { x: delta.x * ratio, y: delta.y * ratio, backdropOpacity };
+}
+
+export function classifyEmptyImageViewerSwipe(
+  delta: FieldImagePoint,
+  durationMs: number,
+  velocity?: FieldImagePoint,
+): boolean {
+  if (![delta.x, delta.y, durationMs].every(Number.isFinite) || durationMs < 0) return false;
+  const distance = Math.hypot(delta.x, delta.y);
+  if (distance <= 0) return false;
+  let outwardSpeed: number;
+  if (velocity) {
+    if (![velocity.x, velocity.y].every(Number.isFinite)) return false;
+    outwardSpeed = (delta.x * velocity.x + delta.y * velocity.y) / distance;
+  } else {
+    outwardSpeed = distance / Math.max(16, durationMs);
+  }
+  if (distance >= emptySwipeDismissDistance && outwardSpeed >= emptySwipeCancelVelocity) return true;
+  return distance >= emptySwipeFlickDistance && outwardSpeed >= emptySwipeFlickVelocity;
 }

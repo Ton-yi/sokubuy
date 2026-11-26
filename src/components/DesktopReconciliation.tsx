@@ -1,16 +1,22 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarCheck, ChevronDown, ListTodo, LockKeyhole, Search, X } from 'lucide-react';
+import { CalendarCheck, ChevronDown, ImageDown, ListTodo, LockKeyhole, Search, X } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel, signedFormalMoney } from '../lib/field-formal-settlement.ts';
 import {
   desktopLedgerIsFrozen, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus,
   desktopQueueKinds, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
+import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromLedgerLine, comparisonScopeLabels,
+  matchesComparisonFilters, type ComparisonFilters } from '../lib/comparison-filters.ts';
+import { summaryRowsFromLedgerLines } from '../lib/reconciliation-summary-image.ts';
+import { useAppearance } from '../lib/use-appearance.ts';
 import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
 import { DesktopLedgerDayActions, DesktopLedgerLineDetail } from './DesktopLedgerActions.tsx';
 import FieldFormalSettlement from './FieldFormalSettlement.tsx';
+import { BoothInfoLink, ComparisonFilterControls } from './FieldSettlementReview.tsx';
+import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import { useDesktopReconciliation } from './useDesktopReconciliation.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
@@ -57,6 +63,9 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const [orphanRequest, setOrphanRequest] = useState<string>();
   const [versionSelection, setVersionSelection] = useState<{ day: string | null; id: string | null }>();
   const [settlementOpen, setSettlementOpen] = useState(false);
+  const [filters, setFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
+  const [shareOpen, setShareOpen] = useState(false);
+  const { theme } = useAppearance();
   const settlementId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -88,20 +97,27 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
     }
     return [...options.entries()].sort(([, a], [, b]) => collator.compare(a, b));
   }, [lines, tasks, selectedDay, selectedHall]);
-  const scoped = useMemo(() => lines.filter(line =>
+  const baseScoped = useMemo(() => lines.filter(line =>
     (selectedDay === undefined || line.eventDay === selectedDay)
     && (selectedHall === all || selectedHall === hallKey(line.venueName, line.hallName))).sort(compareLines), [lines, selectedDay, selectedHall]);
   const allocationTaskIds = useMemo(() => {
     if (selectedHall === all) return undefined;
     const ids = new Set(tasks.filter(({ row }) => hallKey(row.venueName, row.hallName) === selectedHall)
       .map(({ row }) => row.taskId));
-    for (const line of scoped) if (line.taskId) ids.add(line.taskId);
+    for (const line of baseScoped) if (line.taskId) ids.add(line.taskId);
     return ids;
-  }, [scoped, selectedHall, tasks]);
+  }, [baseScoped, selectedHall, tasks]);
   const terms = taskSearchTerms(query);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: selectedDay ?? null },
     terms.join(' '), active && Boolean(report));
   const taskMap = useMemo(() => new Map(tasks.map(task => [task.row.taskId, task])), [tasks]);
+  // The hall dimension stays with the workspace's own hall selector above; customer and difference apply here.
+  const lineKind = (line: ReconciliationLine) => classifyComparison(comparisonFromLedgerLine(line,
+    line.taskId ? taskMap.get(line.taskId)?.row.maxUnitPriceMinor : undefined)).kind;
+  const lineMatchesFilters = (line: ReconciliationLine) => matchesComparisonFilters(
+    { customerName: line.customerName, venueName: line.venueName, hallName: line.hallName, kind: lineKind(line) }, { ...filters, hall: all });
+  const filterOptions = useMemo(() => comparisonFilterOptions(baseScoped, filters), [baseScoped, filters]);
+  const scoped = baseScoped.filter(lineMatchesFilters);
   const searched = scoped.filter(line => {
     const id = line.taskId;
     const task = id ? taskMap.get(id) : undefined;
@@ -118,7 +134,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const currentFormal = current && formalForDay(current.eventDay);
   const currentTask = current?.taskId ? taskMap.get(current.taskId) : undefined;
   const frozen = Boolean(current && desktopLedgerIsFrozen(current, currentFormal));
-  const metrics = desktopLedgerMetrics(scoped, formalForDay);
+  const metrics = desktopLedgerMetrics(baseScoped, formalForDay);
   const categoryLabel = desktopQueueKinds.find(([key]) => key === kind)?.[1] ?? '全部账目';
   const dayFormal = selectedDay === undefined ? undefined : formalForDay(selectedDay);
   const settleScope = dayFormal ?? report;
@@ -147,12 +163,13 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
     if (active && !priorActive.current) pendingJump.current = selectedTaskId;
     priorActive.current = active;
     if (!active || !pendingJump.current || loading) return;
-    const explicit = scoped.find(line => line.taskId === pendingJump.current);
+    const explicit = baseScoped.find(line => line.taskId === pendingJump.current);
     pendingJump.current = null;
     if (!explicit) return;
+    if (!lineMatchesFilters(explicit)) setFilters(DEFAULT_COMPARISON_FILTERS);
     if (!desktopLedgerMatchesQueue(explicit, kind, formalForDay(explicit.eventDay))) setKind('all');
     if (!searched.some(line => line.taskId === explicit.taskId)) setQuery('');
-  }, [active, selectedTaskId, loading, scoped, kind, formalForDay, searched]);
+  }, [active, selectedTaskId, loading, baseScoped, kind, formalForDay, searched, filters]);
 
   useEffect(() => {
     if (directSelection && currentIndex >= 0) selectedIndex.current = currentIndex;
@@ -241,6 +258,22 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
         onSelectVersion={id => setVersionSelection({ day: selectedDay, id })} onSubmit={submitFormal} />}
     </div>}
 
+    <div className="desktop-ledger-filters desktop-ledger-surface">
+      <ComparisonFilterControls density="compact" hideHall filters={filters} options={filterOptions}
+        onChange={next => { selectedIndex.current = 0; setFilters(next); }}
+        trailing={<Button variant="primary" size="sm" scene="crisp" className="desktop-ledger-share-btn"
+          disabled={!report || rows.length === 0} onClick={() => setShareOpen(true)}>
+          <ImageDown size={15} aria-hidden="true" /><span>生成总结长图</span></Button>} />
+    </div>
+    {shareOpen && <ReconciliationShareSheet open variant="desktop" onClose={() => setShareOpen(false)}
+      input={{
+        eventName: report?.eventName ?? '购买对照',
+        dayLabel: selectedDay === undefined ? '全部活动日' : selectedDay ?? '未定活动日', theme,
+        scopeChips: [...comparisonScopeLabels({ ...filters, hall: selectedHall === all ? all : selectedHall }, { search: terms.join(' ') }),
+          ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }])],
+        rows: summaryRowsFromLedgerLines(rows, lineKind), fileKey: eventId,
+      }} />}
+
     <dl className="desktop-ledger-metrics" aria-label="对照状态概览">
       <div className="desktop-ledger-kpi">
         <dt><span>计划金额</span><span>原需求</span></dt>
@@ -321,9 +354,10 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
               const selected = current === line;
               const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
               return <tr key={line.requestId} data-selected={selected || undefined}>
-                <td><button type="button" className="desktop-ledger-row-button ui-mono" aria-current={selected || undefined}
+                <td><span className="booth-url-cell"><button type="button" className="desktop-ledger-row-button ui-mono" aria-current={selected || undefined}
                   aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`} onClick={() => chooseLine(line, index)}>
                   {line.boothCode || '未定位摊位'}</button>
+                  <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} /></span>
                   {line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}
                   <small className="ui-num">{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
                 <td><strong>{line.itemName}</strong><small>{[line.buyerName, !line.boothExpenseId && line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
