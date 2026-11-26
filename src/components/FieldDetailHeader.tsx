@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
+import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
@@ -12,19 +13,6 @@ export type FieldDetailHeaderOptions = {
   onOpenTitleLink?: (url: string) => void;
   actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean }[];
 };
-
-function safeHttpHref(raw?: string | null): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048 || !/^https?:\/\//i.test(trimmed) || /[\s\u0000-\u001f\u007f\\]/.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return null;
-    return trimmed;
-  } catch {
-    return null;
-  }
-}
 
 export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
@@ -85,7 +73,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
   }, [open]);
 
   const circleName = titleCircleName?.trim();
-  const safeHref = safeHttpHref(titleHref);
+  const safeHref = normalizeBoothInfoUrl(titleHref);
   const hasTitleLink = Boolean(circleName && safeHref);
 
   return <header className="field-booth-detail-header">

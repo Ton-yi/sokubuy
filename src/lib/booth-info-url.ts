@@ -15,6 +15,7 @@ export type ExtractedBoothPaste = {
 };
 
 const MAX_URL_LENGTH = 2048;
+const CONTROL_OR_SURROGATE = /[\u0000-\u001F\u007F\uD800-\uDFFF]/u;
 const INVALID_CHARS = /[\s\u3000\u0000-\u001F\u007F\uD800-\uDFFF\\]/u;
 const AUTHORITY_CHECK = /^https?:\/\/([^/?#]+)(?:[/?#]|$)/i;
 const X_HOSTS = new Set([
@@ -46,7 +47,7 @@ const RESERVED_X_PATHS = new Set([
 ]);
 const X_USERNAME = /^[A-Za-z0-9_]{1,30}$/;
 const X_STATUS_ID = /^\d+$/;
-const PASTE_URL_PATTERN = /https?:\/\/[^\s\u3000]+/gi;
+const PASTE_URL_PATTERN = /https?:\/\/[^\s\u3000<>「」『』【】（）《》"'。、，；：！？]+/gi;
 const TRAILING_PUNCTUATION = new Set([
   '.', ',', ';', ':', '!', '?', ')', '】', '）', '」', '』', '》', '>', '"', "'",
   '。', '、', '，', '；', '：', '！', '？',
@@ -63,11 +64,12 @@ const ENCLOSING_PAIRS: readonly [string, string][] = [
   ['"', '"'],
   ["'", "'"],
 ];
-const ORPHAN_AFTER_URL_PUNCT = /^[.,;:!?、。]+/;
+const ORPHAN_AFTER_URL_PUNCT = /^[.,;:!?、。，；：！？]+/;
 
 export function normalizeBoothInfoUrl(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  if (CONTROL_OR_SURROGATE.test(raw)) return null;
+  const trimmed = raw.replace(/^[ \u3000]+|[ \u3000]+$/g, '');
   if (!trimmed || trimmed.length > MAX_URL_LENGTH || INVALID_CHARS.test(trimmed)) return null;
   const authorityMatch = AUTHORITY_CHECK.exec(trimmed);
   if (!authorityMatch || authorityMatch[1].includes('@')) return null;
