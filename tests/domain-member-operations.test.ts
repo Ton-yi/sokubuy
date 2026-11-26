@@ -159,7 +159,14 @@ test('member rosters expose a strict whitelist and reject inconsistent visibilit
     { ...full, members: [...full.members, ...full.members] },
     { ...full, invitations: [{ ...full.invitations[0], role: 'lead' }] },
     { ...full, canManage: false, canManageLeads: false, invitations: [], members: [{ ...full.members[0], status: 'revoked' }] },
+    { ...full, members: [{ ...full.members[0], memberTeamRole: 'superadmin' }] },
   ]) assert.throws(() => parseMemberRoster(invalid));
+
+  const withFormalRole = parseMemberRoster({
+    canManage: true, canManageLeads: true, invitations: [],
+    members: [{ userId, displayName: '管理员', role: 'runner', teamRole: null, memberTeamRole: 'admin', status: 'active' }],
+  });
+  assert.deepEqual(withFormalRole.members, [{ userId, displayName: '管理员', role: 'runner', memberTeamRole: 'admin', status: 'active' }]);
 });
 
 test('RPC dispatch uses exact command inputs without transmitting a caller-supplied actor or an accept operation ID', async () => {

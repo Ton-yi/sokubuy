@@ -15,10 +15,14 @@ export interface TeamMemberRoster {
   members: TeamMember[];
 }
 export type TeamMemberChange =
-  | { action: 'set_role'; targetUserId: string; role: 'admin' | 'member' }
+  | { action: 'set_role'; targetUserId: string; role: 'admin' | 'member'; syncEventLead?: boolean }
   | { action: 'remove'; targetUserId: string }
   | { action: 'transfer_ownership'; targetUserId: string; displayName?: string };
 export type TeamMemberAttempt = TeamMemberChange & { id: string; revision: string };
+export interface TeamMemberUpdateResult {
+  duplicate: boolean;
+  syncedEventCount?: number;
+}
 
 const roles = new Set<TeamRole>(['owner', 'admin', 'member', 'guest']);
 const revisionPattern = /^(0|[1-9]\d{0,18})$/;
@@ -28,10 +32,15 @@ const isRevision = (value: unknown): value is string => typeof value === 'string
 
 export function parseTeamMemberAttempt(value: unknown): TeamMemberAttempt | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, revision, action, targetUserId, role, displayName } = value as Record<string, unknown>;
+  const { id, revision, action, targetUserId, role, displayName, syncEventLead } = value as Record<string, unknown>;
   if (!isAccountId(id) || !isAccountId(targetUserId) || !isRevision(revision)) return null;
   const base = { id, revision, targetUserId };
-  if (action === 'set_role' && (role === 'admin' || role === 'member')) return { ...base, action, role };
+  if (action === 'set_role' && (role === 'admin' || role === 'member')) {
+    if (syncEventLead !== undefined && typeof syncEventLead !== 'boolean') return null;
+    if (syncEventLead === true && role !== 'admin') return null;
+    return { ...base, action, role, ...(syncEventLead ? { syncEventLead: true } : {}) };
+  }
+  if (syncEventLead !== undefined) return null;
   if (action === 'remove') return { ...base, action };
   if (action === 'transfer_ownership' && (displayName === undefined || (typeof displayName === 'string' && displayName.length <= 80))) {
     return { ...base, action, ...(displayName ? { displayName } : {}) };
@@ -62,17 +71,21 @@ export async function loadTeamMembers(client: SupabaseClient, userId: string, te
   return { revision: data.revision, canManage: data.canManage, canTransferOwnership: data.canTransferOwnership, members };
 }
 
-export async function updateTeamMember(client: SupabaseClient, userId: string, teamId: string, attempt: TeamMemberAttempt) {
-  const args: Record<string, string> = {
+export async function updateTeamMember(client: SupabaseClient, userId: string, teamId: string, attempt: TeamMemberAttempt): Promise<TeamMemberUpdateResult> {
+  const syncEventLead = attempt.action === 'set_role' && attempt.role === 'admin' && attempt.syncEventLead === true;
+  const args: Record<string, unknown> = {
     p_team_id: teamId, p_target_user_id: attempt.targetUserId, p_operation_id: attempt.id,
     p_action: attempt.action, p_expected_revision: attempt.revision,
   };
   if (attempt.action === 'set_role') args.p_role = attempt.role;
   if (attempt.action === 'transfer_ownership' && attempt.displayName) args.p_display_name = attempt.displayName;
+  if (syncEventLead) args.p_sync_event_lead = true;
   const { data, error, status } = await rpcAsMember(client, userId, 'update_team_member', args);
   if (error) {
     const message = error.code === '40001' ? '团队成员已有变更，请核对名单后重试。'
       : error.code === '23514' ? '团队至少要保留一位拥有者或管理者。请先晋升另一位成员。'
+      : syncEventLead && (error.code === 'PGRST202' || error.code === '42883')
+        ? '当前数据库尚未启用同步升级活动管理者功能，请取消勾选同步选项后重试，或先应用最新数据库迁移。'
       : (error.code === '42501' || error.code === '22023') && /^[\u3000-\u9fff]/u.test(error.message) ? error.message
       : '暂时无法确认团队成员操作，请核对名单后重试。';
     throw new MemberRpcFailure(message, error.code, status);
@@ -81,4 +94,11 @@ export async function updateTeamMember(client: SupabaseClient, userId: string, t
     typeof data.duplicate !== 'boolean') {
     throw new Error('团队成员操作的结果尚未确认，请核对上次操作。');
   }
+  if (syncEventLead) {
+    if (typeof data.syncedEventCount !== 'number' || !Number.isInteger(data.syncedEventCount) || data.syncedEventCount < 0) {
+      throw new Error('团队成员操作的结果尚未确认，请核对上次操作。');
+    }
+    return { duplicate: data.duplicate, syncedEventCount: data.syncedEventCount };
+  }
+  return { duplicate: data.duplicate };
 }

@@ -113,6 +113,67 @@
   margin-top: 4px;
 }
 
+.member-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.member-role-mismatch-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.member-quick-upgrade {
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
+.member-sync-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-subtle);
+  cursor: pointer;
+}
+
+.member-sync-option input[type='checkbox'] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--ui-accent);
+}
+
+.member-sync-option strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.member-sync-option small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ui-ink-muted);
+}
+
 .member-edit {
   display: grid;
   gap: 12px;

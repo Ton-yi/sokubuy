@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, ChevronDown, Copy, Link, Plus, RefreshCw, ShieldCheck, UserRound, Users, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { canClearMemberAttempt, clearMemberAttempt, createInvitationToken, formatInvitationLink, invokeMemberOperation, loadEventMembers, readMemberAttempt, saveMemberAttempt, type EventMember, type MemberAttempt, type MemberRole, type MemberRoster, type MemberStatus } from '../lib/member-operations.ts';
-import { eventRoleLabels as roleNames, isEventManager } from '../lib/workspace-selection.ts';
+import { eventRoleLabels as roleNames, isEventManager, teamRoleLabels } from '../lib/workspace-selection.ts';
 import './event-members.css';
 
 interface Props {
@@ -193,7 +193,10 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     {loading ? <p className="members-subtle" role="status">正在读取成员…</p> : roster && <>
       <ul className="members-list">{roster.members.map(member => {
         const canEdit = roster.canManage && !member.teamRole && member.userId !== userId && (roster.canManageLeads || !isEventManager(member.role)) && (member.status === 'active' || roster.canManageLeads);
-        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}</p></div></div>{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div>
+        const teamManagerRole = member.memberTeamRole === 'owner' || member.memberTeamRole === 'admin' ? member.memberTeamRole : undefined;
+        const teamManagerAsOrdinary = Boolean(teamManagerRole) && member.status === 'active' && !isEventManager(member.role);
+        const upgradeRole: MemberRole = teamManagerRole === 'owner' ? 'owner' : 'lead';
+        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}{teamManagerAsOrdinary && teamManagerRole && <span className="member-role-mismatch-badge">团队{teamRoleLabels[teamManagerRole]}（当前活动为一般者）</span>}</p></div></div><div className="member-row-actions">{canEdit && roster.canManageLeads && teamManagerAsOrdinary && <button type="button" className="secondary member-quick-upgrade" disabled={controlsDisabled} onClick={() => void execute({ id: operationId(), userId, kind: 'update_member', input: { teamId, eventId, targetUserId: member.userId, expectedRole: member.role, expectedStatus: member.status, role: upgradeRole, status: 'active' } })}>升为活动{roleNames[upgradeRole]}</button>}{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div></div>
           {canEdit && edit?.member.userId === member.userId && <form className="member-edit" onSubmit={updateMember}>
             {roster.canManageLeads && <label>活动角色<select aria-label={`调整 ${member.displayName} 的活动角色`} value={edit.role === 'viewer' ? 'runner' : edit.role} disabled={controlsDisabled || edit.status === 'revoked'} onChange={event => {
               const role = event.target.value === 'owner' || event.target.value === 'lead' ? event.target.value : member.role === 'viewer' ? 'viewer' : 'runner';

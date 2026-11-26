@@ -3,7 +3,7 @@ import { isEventRole as isRole, type EventRole, type TeamRole } from './workspac
 
 export type MemberRole = EventRole;
 export type MemberStatus = 'active' | 'revoked';
-export interface EventMember { userId: string; displayName: string; role: MemberRole; status: MemberStatus; teamRole?: TeamRole }
+export interface EventMember { userId: string; displayName: string; role: MemberRole; status: MemberStatus; teamRole?: TeamRole; memberTeamRole?: TeamRole }
 export interface EventInvitation { invitationId: string; role: 'runner' | 'viewer'; status: 'pending' | 'accepted' | 'revoked' | 'expired'; expiresAt: string }
 export interface MemberRoster { canManage: boolean; canManageLeads: boolean; members: EventMember[]; invitations: EventInvitation[] }
 interface Context { teamId: string; eventId: string }
@@ -140,8 +140,10 @@ export function parseMemberRoster(value: unknown): MemberRoster {
     const role = member.activityRole ?? member.role;
     if (!isId(member.userId) || typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80 || !isRole(role) || !isStatus(member.status) || (!row.canManage && member.status !== 'active')) throw new Error('成员清单无法核对，请刷新后重试。');
     if (member.teamRole != null && !['owner', 'admin', 'member', 'guest'].includes(String(member.teamRole))) throw new Error('成员清单无法核对，请刷新后重试。');
+    if (member.memberTeamRole != null && !['owner', 'admin', 'member', 'guest'].includes(String(member.memberTeamRole))) throw new Error('成员清单无法核对，请刷新后重试。');
     return { userId: member.userId, displayName: member.displayName, role, status: member.status,
-      ...(member.teamRole == null ? {} : { teamRole: member.teamRole as TeamRole }) };
+      ...(member.teamRole == null ? {} : { teamRole: member.teamRole as TeamRole }),
+      ...(member.memberTeamRole == null ? {} : { memberTeamRole: member.memberTeamRole as TeamRole }) };
   });
   const invitations = row.invitations.map(value => {
     const invitation = object(value);
@@ -176,7 +178,7 @@ export class MemberRpcFailure extends Error {
   readonly status: number;
   constructor(message: string, code: string, status: number) { super(message); this.name = 'MemberRpcFailure'; this.code = code; this.status = status; }
 }
-export async function rpcAsMember(client: SupabaseClient, userId: string, name: string, args: Record<string, string>, signal?: AbortSignal) {
+export async function rpcAsMember(client: SupabaseClient, userId: string, name: string, args: Record<string, unknown>, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const { data, error } = await client.auth.getSession();
   signal?.throwIfAborted();

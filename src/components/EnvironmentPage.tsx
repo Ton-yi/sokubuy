@@ -192,6 +192,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [pendingEvent, setPendingEvent] = useState<EventAttempt | null>(null);
   const retainedSelection = useRef<{ userId: string; value: WorkspaceSelection | null } | null>(null);
   const joinedTeamDestination = useRef<{ userId: string; teamId: string } | null>(null);
+  const joinedEventDestination = useRef<{ userId: string; teamId: string; eventId: string } | null>(null);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteNotice, setInviteNotice] = useState('');
   const [membersBusy, setMembersBusy] = useState(false);
@@ -798,6 +799,18 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     joinedTeamDestination.current = null;
     onOpenWorkspace({ teamId: destination.teamId, eventId: null });
   }, [user, profilePage, loading, busy, readError, teams, onOpenWorkspace]);
+
+  useEffect(() => {
+    const destination = joinedEventDestination.current;
+    if (!destination || !user) return;
+    if (user.id !== destination.userId || !teamPage || workspaceLocation?.teamId !== destination.teamId) {
+      joinedEventDestination.current = null;
+      return;
+    }
+    if (loading || busy || readError || !events.some(activity => activity.team_id === destination.teamId && activity.id === destination.eventId)) return;
+    joinedEventDestination.current = null;
+    onOpenWorkspace({ teamId: destination.teamId, eventId: destination.eventId });
+  }, [user, teamPage, workspaceLocation?.teamId, loading, busy, readError, events, onOpenWorkspace]);
 
   const rosterKey = user && selectedTeam && canCreateEvent ? `${user.id}:${selectedTeam.id}` : '';
   const roster = eventRoster?.key === rosterKey ? eventRoster : undefined;
@@ -1801,7 +1814,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               </div>
               <AppearanceSwitcher variant="panel" scene="crisp" />
             </div>
-            {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory teams={teams} events={events} disabled={busy}
+            {readError ? <p className="environment-error" role="alert">{readError}</p> : <ProfileDirectory key={user.id} teams={teams} events={events} disabled={busy}
               onTeam={teamId => onOpenWorkspace({ teamId, eventId: null })}
               onEvent={(teamId, eventId) => onOpenWorkspace({ teamId, eventId })} />}
             {pendingEvent && <p className="environment-message" role="status">「{pendingEvent.input.eventName}」的创建结果待核对。
@@ -1851,7 +1864,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               onEvent={(teamId, eventId, withoutAccess) => {
                 if (withoutAccess) setEvents(current => current.filter(activity => activity.team_id !== teamId || activity.id !== eventId));
                 onOpenWorkspace({ teamId, eventId });
-              }} onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
+              }}
+              onJoined={joined => {
+                if (joined.eventId) joinedEventDestination.current = { userId: user.id, teamId: joined.teamId, eventId: joined.eventId };
+                joinedByPassphrase(joined);
+              }}
+              onOpenMaps={() => onOpenTeamMaps(selectedTeam.id)}
               onBusyChange={onDirectoryBusy} />
             {canCreateEvent && <section className="panel environment-new-activity">
               <Button variant="secondary" size="sm" scene="crisp" disabled={busy || Boolean(pendingEvent && pendingEvent.input.teamId !== selectedTeam.id)}
