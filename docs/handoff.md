@@ -1,6 +1,6 @@
 # 开发接续
 
-更新于 2026-11-25（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2026-11-26（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
@@ -8,13 +8,18 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 由独立 Cloudflare 正式 Worker `sokubuy` 承载，共享预览 `sokubuy-preview` 与正式站均随 `main` 自动发布。v0.2.0 的 Stage 1–7B 功能合入基线为 `3124da664a4f404b68406098fe8f76a6efcf9cd9`，两站在该提交的构建均成功。版本号在 `chore/release-v0.2.0` 收尾，合入后核对两站的部署提交。2026-11-20 切域基线为 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，回退配置见[托管迁移记录](hosting-migration.md)。 |
-| 数据库 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。v0.2.0 无新增数据库迁移，已核对托管库最新迁移仍为 `20261120131120`（`push_title_display_name`）。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 由独立 Cloudflare 正式 Worker `sokubuy` 承载，共享预览 `sokubuy-preview` 与正式站均随 `main` 自动发布。v0.2.0 的 Stage 1–7B 功能合入基线为 `3124da664a4f404b68406098fe8f76a6efcf9cd9`；当前 `main` 已合入 v0.3.0 的 Stage 8A（PR #18，`1cbfcf9`）与 Stage 8G（PR #19，`f2fbbfe91fefaab7b8a5a5741f15c9884c8b40cb`），两站在 `f2fbbfe9` 的构建均成功。2026-11-20 切域基线为 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，回退配置见[托管迁移记录](hosting-migration.md)。 |
+| 数据库 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。托管库最新迁移为 `20261126040000`（`cjk_hangul_increment_split`），已应用并登记 Stage 8A `20261126010000`（`field_flexible_quantities`）与 Stage 8G `20261126040000`（`cjk_hangul_increment_split`），均通过托管回滚事务验证。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
+
+v0.3.0 阶段性进展：
+
+- **Stage 8A（PR #18，`1cbfcf9`）**：现场购买数量独立于原需求上限，支持超买、池化待分配与未分配实购台账；仓库迁移 `20261126010000_field_flexible_quantities.sql` 已应用并登记至托管库（托管版本 `20261126010000`），通过 `database/verify-field-flexible-quantities.sql` 托管回滚验证。
+- **Stage 8G（PR #19，`f2fbbfe91fefaab7b8a5a5741f15c9884c8b40cb`）**：摊位前缀新增汉字（保留中日港台码位原样，不对汉字做 NFKC 折叠）与韩文（NFC 合成与兼容字母支持）及全角宽度渲染；地图模板 `numbering` 新增 `splitNumbering: 'suffix' | 'increment'` 贯穿矩阵生成、批量改号、规律连画、缩放合并标签与预览；任务录入与需求导入支持多格式同桌双半格合摊自动识别与单格优先。仓库迁移 `20261126040000_cjk_hangul_increment_split.sql` 已应用并登记至托管库（托管版本 `20261126040000`），通过 `database/verify-cjk-hangul-increment-split.sql` 与 `database/verify-task-joined-booths.sql` 托管回滚验证。
 
 v0.2.0（Stage 1–7B，PR #8–#16）已合入以下功能。
 
