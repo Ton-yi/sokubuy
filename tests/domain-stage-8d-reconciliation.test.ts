@@ -137,3 +137,10 @@ test('the comparison layout toggle preference defaults on and survives parsing',
   const stored = parseFieldPreferences({ showComparisonLayoutToggle: false });
   assert.equal(parseFieldPreferences(JSON.parse(JSON.stringify(stored))).showComparisonLayoutToggle, false);
 });
+test('a receipt line is held to the ceiling by the shared product price, not its prorated unit price', () => {
+  const receipt: ComparisonLike = { ...exact, allocated: true, maxUnitPriceMinor: 600, unitPriceMinor: 333, amountMinor: 667,
+    productRequestedQuantity: 3, productQuantity: 3, productReferenceUnitPriceMinor: 700, productActualUnitPriceMinor: 700 };
+  assert.deepEqual(classifyComparison(receipt).reasons, ['over-max']);
+  assert.equal(classifyComparison({ ...receipt, productActualUnitPriceMinor: 600, productReferenceUnitPriceMinor: 600 }).kind, 'identical');
+  assert.equal(classifyComparison({ ...receipt, productActualUnitPriceMinor: null, productReferenceUnitPriceMinor: null }).kind, 'identical');
+});

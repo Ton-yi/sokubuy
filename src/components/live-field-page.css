@@ -435,3 +435,6 @@ body > .field-backdrop[data-stacked] {
 }
 .live-field-nav-press { display: contents; }
 .live-field-nav-press[data-long-pressing] button[aria-current='page'] { box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+
+.field-comp-scope-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 8px 12px; border-radius: var(--ui-r-md); background: var(--ui-warn-bg); color: var(--ui-warn-fg); font-size: 12px; }
+.field-comp-scope-note .text-button { min-height: 30px; padding: 0 8px; }

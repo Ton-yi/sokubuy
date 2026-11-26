@@ -230,6 +230,8 @@ type ReviewProps = {
   onBusyChange?: (busy: boolean) => void;
   /** `inline` embeds the review in the page: no sheet-keyboard hooks and no extra chrome. */
   variant?: 'sheet' | 'inline';
+  /** Limits the booths, totals and counts shown. CSV export and settlement actions still cover the whole day. */
+  lineFilter?: (line: ReconciliationLine) => boolean;
 };
 
 export default function FieldSettlementReview(props: ReviewProps) {
@@ -247,7 +249,7 @@ function LedgerScope(props: ReviewProps) {
 }
 
 function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, focusTaskId, onEditTask, onEditBooth,
-  eventDays, summarizing, onOpenDay, onBackToSummary, onRevision, onBusyChange, variant = 'sheet' }: ReviewProps & {
+  eventDays, summarizing, onOpenDay, onBackToSummary, onRevision, onBusyChange, variant = 'sheet', lineFilter }: ReviewProps & {
   eventDay: string | null;
   summarizing: boolean;
   onOpenDay: (day: string | null) => void;
@@ -331,10 +333,12 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
     return () => request.abort();
   }, [client, userId, teamId, eventId, eventDay, revision, attempt, summarizing, frozen]);
 
+  const shownLines = useMemo(() => visibleReport && lineFilter ? visibleReport.lines.filter(lineFilter) : visibleReport?.lines ?? [],
+    [visibleReport, lineFilter]);
   const groups = useMemo(() => {
     const booths = new Map<string, ReconciliationLine[]>();
     const search = query.trim().toLowerCase();
-    for (const line of visibleReport?.lines ?? []) {
+    for (const line of shownLines) {
       const key = boothKey(line);
       const rows = booths.get(key) ?? [];
       rows.push(line);
@@ -344,7 +348,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       [line.boothCode, line.boothName, line.itemName, line.venueName, line.hallName, line.customerName, line.buyerName, line.recorderName]
         .some(text => text?.toLowerCase().includes(search))))
       && (metric !== 'correctionMinor' || lines.some(line => line.correctionMinor !== null && BigInt(line.correctionMinor) !== 0n)));
-  }, [visibleReport?.lines, query, metric]);
+  }, [shownLines, query, metric]);
   const focusedLine = focusTaskId ? visibleReport?.lines.find(line => line.taskId === focusTaskId) : undefined;
   const activeBooth = expanded === undefined && focusedLine ? boothKey(focusedLine) : expanded;
   const incomplete = !frozen ? report?.lines.filter(line => line.purchaseId && (!line.recorderId || line.proposal)).length ?? 0 : 0;
@@ -443,7 +447,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
     {!showingSummary && visibleReport && <>
       <div className="field-ledger-metrics" aria-label="按金额查看摊位">
         {ledgerMetrics.map(([key, label]) => {
-          const summary = ledgerTotal(visibleReport.lines, key);
+          const summary = ledgerTotal(shownLines, key);
           return <button type="button" key={key} aria-pressed={metric === key} onClick={() => setMetric(key)}>
             <span>{label}</span><strong>{ledgerMoney(summary.amount)}</strong>
             {summary.unknown > 0 && <small>{summary.unknown} 项金额待定</small>}
@@ -452,17 +456,17 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
       </div>
       <p className="field-ledger-caption">计划金额按需求数量乘以参考单价计算。补正金额为实际金额与计划金额之差。</p>
       <div className="field-ledger-toolbar">
-        <span>{visibleReport.lines.length} 项{incomplete > 0 && ' · ' + incomplete + ' 项待核对'}</span>
+        <span>{shownLines.length} 项{lineFilter && visibleReport.lines.length !== shownLines.length && ' / 全部 ' + visibleReport.lines.length + ' 项'}{incomplete > 0 && ' · ' + incomplete + ' 项待核对'}</span>
         <button type="button" className="secondary" disabled={(!visibleReport.lines.length && !frozenVersion) || busy || (!frozen && !!readError)}
           onClick={() => exportReconciliation(visibleReport, eventId, eventDay, frozenVersion)}><Download size={16} aria-hidden />
           {frozenVersion ? `导出 V${frozenVersion.version} CSV` : '导出对照草稿 CSV'}</button>
       </div>
-      {visibleReport.lines.length > 0 && <label className="field-search"><Search size={17} aria-hidden />
+      {shownLines.length > 0 && <label className="field-search"><Search size={17} aria-hidden />
         <input aria-label="搜索账目" placeholder="搜索摊位、社团、商品或成员" value={query} onChange={event => setQuery(event.target.value)} />
       </label>}
       {focusTaskId && !focusedLine && <p className="field-notice" role="status">这项任务不在当前账目范围内。</p>}
       {!groups.length && <p className="field-shared-empty">{query.trim() ? '没有符合条件的账目。' :
-        metric === 'correctionMinor' && visibleReport.lines.length ? '目前没有已知金额有差异的摊位。' : '还没有可查看的任务。'}</p>}
+        metric === 'correctionMinor' && shownLines.length ? '目前没有已知金额有差异的摊位。' : '还没有可查看的任务。'}</p>}
       {groups.map(([key, lines]) => {
         const group = ledgerTotal(lines, metric);
         const first = lines[0];

@@ -8,6 +8,7 @@ import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions
   isComparisonFiltersClean, matchesComparisonFilters, type ComparisonFilters, type ComparisonKind } from '../lib/comparison-filters.ts';
 import { summaryRowFromFieldComparison, type SummaryImageRow } from '../lib/reconciliation-summary-image.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
+import type { ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { eventFieldHash, type EventMapLocation, type EventMapRow } from '../lib/event-maps.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { loadCloudDemandTasks, type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -188,11 +189,14 @@ function chatBoothStatus(group: FieldBoothTodo, states: ReadonlyMap<string, Fiel
 
 const purchaseFilterLabel = (value: PurchaseFilter) => purchaseFilters.find(([key]) => key === value)?.[1];
 
-function comparisonReceiptProduct(row: CloudDemandTask, state?: FieldTaskState) {
+function comparisonReceiptProductKey(row: CloudDemandTask, state?: FieldTaskState) {
   const receipt = state?.boothPurchase;
-  if (!receipt) return undefined;
-  const key = receipt.memberProductKey ?? fieldBoothProductGroups([row])[0]?.key;
-  return receipt.products.find(item => item.key === key);
+  return receipt ? receipt.memberProductKey ?? fieldBoothProductGroups([row])[0]?.key : undefined;
+}
+
+function comparisonReceiptProduct(row: CloudDemandTask, state?: FieldTaskState) {
+  const key = comparisonReceiptProductKey(row, state);
+  return key === undefined ? undefined : state?.boothPurchase?.products.find(item => item.key === key);
 }
 
 // The comparison tab's long press lives on a wrapper around the whole tab control, in the capture phase,
@@ -293,7 +297,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [comparisonLayout, setComparisonLayout] = useState<'display' | 'edit'>('display');
   const [comparisonFilters, setComparisonFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
   const [comparisonShareOpen, setComparisonShareOpen] = useState(false);
-  const toggleComparisonLayout = useCallback(() => setComparisonLayout(current => current === 'display' ? 'edit' : 'display'), []);
+  // A save in the inline editor must finish before the layout can change.
+  const toggleComparisonLayout = useCallback(() => {
+    if (!settleBusy) setComparisonLayout(current => current === 'display' ? 'edit' : 'display');
+  }, [settleBusy]);
   const summaryPress = useLongPressToggle({ onLongPress: toggleComparisonLayout, enabled: tab === 'differences' });
   const { theme: appearanceTheme } = useAppearance();
   const [assignedToMe, setAssignedToMe] = useState(false);
@@ -1823,9 +1830,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const comparisonUnallocatedSearched = comparisonUnallocatedAll.filter(item =>
     (activePurchaseFilter === 'all' || activePurchaseFilter === (item.quantity ? 'purchased' : 'unavailable'))
     && matchesTaskSearch(searchTerms, [item.boothCode, item.boothName, item.hallName, item.itemName, '未分配']));
-  const comparisonSearched = dayRows.filter(row => (comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId) ||
-    matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, activePurchaseFilter, commentSearch.matches.get(row.taskId)));
-  // Classified only while the comparison tab is open. A mobile page covers one day, so halls are keyed by name alone.
+  // Classified only while the comparison tab is open.
   const comparisonKinds = useMemo(() => {
     const kinds = new Map<string, ComparisonKind>();
     if (tab !== 'differences') return kinds;
@@ -1835,25 +1840,55 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return kinds;
   }, [tab, dayRows, displayedStates]);
+  // Unallocated purchases carry no venue; borrow it when exactly one venue uses that hall name.
+  const comparisonVenueByHall = useMemo(() => {
+    const venues = new Map<string, string | null>();
+    for (const row of dayRows) {
+      const venue = row.venueName ?? '';
+      const known = venues.get(row.hallName);
+      venues.set(row.hallName, known === undefined || known === venue ? venue : null);
+    }
+    return venues;
+  }, [dayRows]);
+  const comparisonItemVenue = (hallName: string) => comparisonVenueByHall.get(hallName) ?? '';
   const comparisonOptions = useMemo(() => comparisonFilterOptions([
-    ...dayRows.map(row => ({ customerName: row.customerName, venueName: '', hallName: row.hallName })),
-    ...comparisonUnallocatedAll.map(item => ({ customerName: null, venueName: '', hallName: item.hallName })),
-  ], comparisonFilters), [dayRows, data?.snapshot.unallocatedItems, selectedDay, comparisonFilters]);
-  const comparisonRows = comparisonSearched.filter(row => (comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId) ||
-    matchesComparisonFilters({ customerName: row.customerName, venueName: '', hallName: row.hallName, kind: comparisonKinds.get(row.taskId) ?? 'pending' }, comparisonFilters));
+    ...dayRows.map(row => ({ customerName: row.customerName, venueName: row.venueName ?? '', hallName: row.hallName })),
+    ...comparisonUnallocatedAll.map(item => ({ customerName: null, venueName: comparisonItemVenue(item.hallName), hallName: item.hallName })),
+  ], comparisonFilters), [dayRows, data?.snapshot.unallocatedItems, selectedDay, comparisonFilters, comparisonVenueByHall]);
+  // Exports, KPIs and the inline editor use only rows that match every filter. The chat-focused booth may
+  // stay visible in the list, but it never leaks into the totals.
+  const comparisonStrictRows = dayRows.filter(row =>
+    matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, activePurchaseFilter, commentSearch.matches.get(row.taskId))
+    && matchesComparisonFilters({ customerName: row.customerName, venueName: row.venueName ?? '', hallName: row.hallName,
+      kind: comparisonKinds.get(row.taskId) ?? 'pending' }, comparisonFilters));
+  const comparisonStrictIds = new Set(comparisonStrictRows.map(row => row.taskId));
+  const comparisonRows = comparisonFocusId
+    ? dayRows.filter(row => comparisonStrictIds.has(row.taskId) || fieldBoothTodoKey(row) === comparisonFocusId) : comparisonStrictRows;
   const comparisonUnallocatedItems = comparisonUnallocatedSearched.filter(item =>
-    matchesComparisonFilters({ customerName: null, venueName: '', hallName: item.hallName, kind: 'diff' }, comparisonFilters));
+    matchesComparisonFilters({ customerName: null, venueName: comparisonItemVenue(item.hallName), hallName: item.hallName, kind: 'diff' }, comparisonFilters));
   const comparisonScoped = !isComparisonFiltersClean(comparisonFilters) || searchTerms.length > 0 || activePurchaseFilter !== 'all';
   const comparisonScope = tab === 'differences' ? (() => {
+    const receiptCandidates = new Map<string, Set<string>>();
+    for (const row of dayRows) {
+      const receipt = displayedStates.get(row.taskId)?.boothPurchase;
+      if (!receipt?.pendingAllocation) continue;
+      const ids = receiptCandidates.get(receipt.id) ?? new Set<string>();
+      ids.add(row.taskId);
+      receiptCandidates.set(receipt.id, ids);
+    }
     const seen = new Set<string>();
-    const scope = { known: 0, remaining: 0, pendingPrice: 0, diff: 0, total: comparisonRows.length + comparisonUnallocatedItems.length };
-    for (const row of comparisonRows) {
+    const scope = { known: 0, remaining: 0, pendingPrice: 0, diff: 0, total: comparisonStrictRows.length + comparisonUnallocatedItems.length };
+    for (const row of comparisonStrictRows) {
       const state = displayedStates.get(row.taskId);
       const receipt = state?.boothPurchase;
       if (receipt?.pendingAllocation && !seen.has(receipt.id)) {
-        scope.known += receipt.unallocatedAmountMinor ?? 0;
-        scope.pendingPrice += receipt.unpricedProductCount ?? 0;
         seen.add(receipt.id);
+        const candidates = receiptCandidates.get(receipt.id);
+        // A shared pending receipt belongs to nobody until every candidate is in scope.
+        if (candidates && [...candidates].every(id => comparisonStrictIds.has(id))) {
+          scope.known += receipt.unallocatedAmountMinor ?? 0;
+          scope.pendingPrice += receipt.unpricedProductCount ?? 0;
+        } else scope.pendingPrice++;
       }
       if (state?.purchase) {
         if (state.purchase.amountMinor === null) scope.pendingPrice++;
@@ -1868,27 +1903,77 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return scope;
   })() : undefined;
+  const comparisonBoothKey = (row: { venueName?: string | null; hallName: string | null; boothCode: string }) =>
+    JSON.stringify([selectedDay, row.venueName ?? '', row.hallName, row.boothCode]);
+  function comparisonExpenseRows(): SummaryImageRow[] {
+    const expenses = new Map<string, number | null>();
+    for (const expense of progress?.boothExpenses ?? []) if (expense.eventDay === selectedDay) expenses.set(expense.receiptId, expense.amountMinor);
+    const owners = new Map<string, CloudDemandTask>();
+    for (const row of dayRows) {
+      const receipt = displayedStates.get(row.taskId)?.boothPurchase;
+      if (!receipt) continue;
+      if (!owners.has(receipt.id)) owners.set(receipt.id, row);
+      if (!progress?.boothExpenses && receipt.boothExpenseMinor !== undefined && !expenses.has(receipt.id)) expenses.set(receipt.id, receipt.boothExpenseMinor);
+    }
+    return [...expenses].map(([receiptId, amount]): SummaryImageRow => {
+      const owner = owners.get(receiptId);
+      return {
+        key: 'expense:' + receiptId, kind: 'expense', hallName: owner?.hallName ?? null, venueName: owner?.venueName ?? null,
+        boothCode: owner?.boothCode ?? '摊位费', boothName: owner?.boothName ?? null, boothInfoUrl: owner ? resolveBoothInfoUrl(owner) : null,
+        boothKey: owner ? comparisonBoothKey(owner) : 'expense:' + receiptId, itemName: '摊位费', unitLabel: null, customerName: null,
+        plannedQty: null, plannedUnitMinor: null, actualQty: null, actualUnitMinor: null, actualMinor: amount, result: null,
+      };
+    });
+  }
   function comparisonShareRows(): SummaryImageRow[] {
     return [
-      ...comparisonRows.map(row => {
+      ...comparisonStrictRows.map(row => {
         const state = displayedStates.get(row.taskId);
+        const receipt = state?.boothPurchase;
+        const productKey = receipt && comparisonReceiptProductKey(row, state);
         const product = comparisonReceiptProduct(row, state);
+        const pendingRows = receipt?.pendingAllocation
+          ? dayRows.filter(other => {
+            const otherReceipt = displayedStates.get(other.taskId)?.boothPurchase;
+            return otherReceipt?.id === receipt.id && otherReceipt.pendingAllocation
+              && comparisonReceiptProductKey(other, displayedStates.get(other.taskId)) === productKey;
+          }).length : 0;
         return summaryRowFromFieldComparison({
-          taskId: row.taskId, boothCode: row.boothCode, boothName: row.boothName, hallName: row.hallName,
+          taskId: row.taskId, boothCode: row.boothCode, boothName: row.boothName, hallName: row.hallName, venueName: row.venueName ?? null,
           boothInfoUrl: resolveBoothInfoUrl(row), itemName: row.itemName, unitLabel: row.unitLabel, customerName: row.customerName,
           quantityRequested: row.quantityRequested, referenceUnitPriceMinor: suggestedPurchasePrice(row),
           purchase: state?.purchase ?? null,
           receiptProduct: product ? { referenceUnitPriceMinor: product.referenceUnitPriceMinor, actualUnitPriceMinor: product.actualUnitPriceMinor } : null,
+          comparisonKind: comparisonKinds.get(row.taskId),
+          pendingAllocation: receipt?.pendingAllocation ? {
+            groupKey: JSON.stringify([receipt.id, productKey ?? null]), candidateCount: Math.max(1, pendingRows),
+            productQty: product?.quantity ?? null, productAmountMinor: product?.amountMinor ?? null,
+            productUnitMinor: product?.actualUnitPriceMinor ?? null,
+          } : null,
         });
       }),
       ...comparisonUnallocatedItems.map((item): SummaryImageRow => ({
-        key: 'unallocated:' + item.id, kind: 'item', hallName: item.hallName, boothCode: item.boothCode, boothName: item.boothName,
+        key: 'unallocated:' + item.id, kind: 'item', hallName: item.hallName, venueName: comparisonItemVenue(item.hallName) || null,
+        boothCode: item.boothCode, boothName: item.boothName,
+        boothKey: comparisonBoothKey({ venueName: comparisonItemVenue(item.hallName), hallName: item.hallName, boothCode: item.boothCode }),
         itemName: item.itemName, unitLabel: item.unitLabel, customerName: null, plannedQty: null, plannedUnitMinor: null,
         actualQty: item.quantity, actualUnitMinor: item.unitPriceMinor, actualMinor: item.amountMinor,
-        result: item.quantity ? 'purchased' : 'unavailable',
+        result: item.quantity ? 'purchased' : 'unavailable', comparisonKind: 'diff',
       })),
+      ...(comparisonScoped ? [] : comparisonExpenseRows()),
     ];
   }
+  // Rows the inline editor may show while a comparison scope is active.
+  function changeComparisonFilters(next: ComparisonFilters) {
+    setFocusedComparisonBooth(undefined);
+    setComparisonFilters(next);
+  }
+  useEffect(() => { if (focusedComparisonBooth) setComparisonFilters(DEFAULT_COMPARISON_FILTERS); }, [focusedComparisonBooth]);
+  const comparisonEditorFilter = comparisonScoped ? (() => {
+    const unallocatedIds = new Set(comparisonUnallocatedItems.map(item => item.id));
+    return (line: ReconciliationLine) => Boolean((line.taskId && (comparisonStrictIds.has(line.taskId) || unallocatedIds.has(line.taskId)))
+      || (line.unallocatedItemId && unallocatedIds.has(line.unallocatedItemId)));
+  })() : undefined;
   useLayoutEffect(() => {
     if (tab !== 'differences' || !focusedComparisonBooth || !comparisonFocusTarget.current) return;
     const element = comparisonFocusTarget.current;
@@ -3010,9 +3095,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             <div className="field-comp-summary__title">
               <strong>{dayName ? `${dayName}购买对照` : selectedDay ? '当日购买对照' : '购买对照'}</strong>
               {preferences.showComparisonLayoutToggle && <div className="field-comp-layout-toggle" role="group" aria-label="对照布局">
-                <button type="button" aria-pressed={comparisonLayout === 'display'} data-active={comparisonLayout === 'display'}
+                <button type="button" aria-pressed={comparisonLayout === 'display'} data-active={comparisonLayout === 'display'} disabled={settleBusy}
                   onClick={() => setComparisonLayout('display')}><Eye size={14} aria-hidden="true" />展示</button>
-                <button type="button" aria-pressed={comparisonLayout === 'edit'} data-active={comparisonLayout === 'edit'}
+                <button type="button" aria-pressed={comparisonLayout === 'edit'} data-active={comparisonLayout === 'edit'} disabled={settleBusy}
                   onClick={() => setComparisonLayout('edit')}><PenLine size={14} aria-hidden="true" />编辑</button>
               </div>}
             </div>
@@ -3038,7 +3123,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             <span className="field-comp-longpress-ring" aria-hidden="true" />
           </div>
           {comparisonLayout === 'display' && <>
-            <ComparisonFilterControls filters={comparisonFilters} options={comparisonOptions} onChange={setComparisonFilters} />
+            <ComparisonFilterControls filters={comparisonFilters} options={comparisonOptions} onChange={changeComparisonFilters} />
             {tab === 'differences' && data && <FieldBoothAllocationPanel client={client} teamId={teamId} eventId={eventId} userId={userId}
               day={selectedDay} revision={progress?.revision} onSaved={refresh} />}
             {commentSearchError}
@@ -3088,7 +3173,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </div>
           </>}
           {comparisonLayout === 'edit' && tab === 'differences' && data && <div className="field-comp-edit-embed" data-dense="true">
-            <FieldSettlementReview variant="inline" client={client} userId={userId} teamId={teamId} eventId={eventId}
+            {comparisonScoped && <p className="field-comp-scope-note" role="status">
+              编辑态只显示当前筛选范围内的 {comparisonStrictRows.length + comparisonUnallocatedItems.length} 项，摊位费等其余账目已隐藏。
+              {!isComparisonFiltersClean(comparisonFilters) && <button type="button" className="text-button" onClick={() => changeComparisonFilters(DEFAULT_COMPARISON_FILTERS)}>重置对照筛选</button>}</p>}
+            <FieldSettlementReview variant="inline" lineFilter={comparisonEditorFilter} client={client} userId={userId} teamId={teamId} eventId={eventId}
               revision={progress?.revision} eventDay={selectedDay} scope="day" eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
               onEditTask={canWrite ? id => openSheet({ kind: 'location', mode: 'task', ids: [id] }) : undefined}
               onEditBooth={canWrite ? ids => openSheet({ kind: 'location', mode: 'booth', ids }) : undefined} />
@@ -3149,7 +3237,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
             } } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
-          return item === 'differences' ? <NavLongPress key={item} onLongPress={toggleComparisonLayout}>{menu}</NavLongPress> : menu;
+          // A configured deferred-list hold on this tab keeps priority; the summary bar still long-presses.
+          return item === 'differences' && trigger !== 'hold' ? <NavLongPress key={item} onLongPress={toggleComparisonLayout}>{menu}</NavLongPress> : menu;
         })}
       </nav>
       {comparisonShareOpen && <ReconciliationShareSheet open variant="mobile" onClose={() => setComparisonShareOpen(false)}
