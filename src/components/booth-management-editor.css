@@ -304,6 +304,57 @@
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
+.booth-edit-note {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.booth-edit-note-input {
+  position: relative;
+  min-width: 0;
+}
+
+.booth-edit .booth-edit-note-input textarea {
+  display: block;
+  width: 100%;
+  min-height: 82px;
+  resize: vertical;
+  padding: 8px 10px 36px;
+  scrollbar-width: thin;
+}
+
+.booth-edit .booth-edit-note-input:not(:has(> .booth-edit-note-upload)) textarea {
+  padding-bottom: 8px;
+}
+
+.booth-edit-note-input .booth-edit-note-upload {
+  position: absolute;
+  right: 12px;
+  bottom: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-ink-muted);
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 88%, transparent);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-edit-note-input .booth-edit-note-upload:hover:not(:disabled) {
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+
+.booth-edit-note-input .booth-edit-note-upload:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
 .booth-edit-pictures .field-task-location-file {
   display: inline-flex;
   flex-direction: row;

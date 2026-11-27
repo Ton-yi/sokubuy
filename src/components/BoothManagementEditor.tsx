@@ -183,6 +183,65 @@ function BoothPictures({ scope, original, value, label, disabled, countUploaded,
   </div>;
 }
 
+function ItemNoteField({ scope, original, note, noteImages, disabled, onChange }: {
+  scope: TaskManagementScope;
+  original: readonly FieldDemandImage[];
+  note: string;
+  noteImages: ManagementPicture[];
+  disabled: boolean;
+  onChange: (values: Partial<Pick<ItemValues, 'note' | 'noteImages'>>) => void;
+}) {
+  const noteId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const pictures = useManagementPictures({
+    scope,
+    value: noteImages,
+    label: '订单备注图',
+    disabled,
+    onChange: nextImages => onChange({ noteImages: nextImages }),
+  });
+  return <div className="booth-edit-note" {...imageInputEvents(pictures.add, disabled)}>
+    <label htmlFor={noteId}>需求备注</label>
+    <div className="booth-edit-note-input">
+      <textarea
+        id={noteId}
+        rows={2}
+        maxLength={2000}
+        value={note}
+        disabled={disabled}
+        placeholder={disabled ? undefined : '粘贴或拖入的图片会加入订单备注图'}
+        onChange={event => onChange({ note: event.currentTarget.value })}
+      />
+      {!disabled && <>
+        <button
+          type="button"
+          className="booth-edit-note-upload"
+          aria-label="上传订单备注图"
+          title="上传订单备注图"
+          onClick={() => fileInput.current?.click()}
+        >
+          <ImagePlus size={15} aria-hidden="true" />
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept={managementImageTypes}
+          multiple
+          hidden
+          disabled={disabled}
+          onChange={event => {
+            pictures.add(Array.from(event.currentTarget.files ?? []));
+            event.currentTarget.value = '';
+          }}
+        />
+      </>}
+    </div>
+    <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label="订单备注图"
+      disabled={disabled} onRemove={pictures.remove} />
+    {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
+  </div>;
+}
+
 function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, onChange, onOpenTask, navigationDisabled }: {
   scope: TaskManagementScope;
   task: ManagedTask;
@@ -197,6 +256,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, on
 }) {
   const { row, state } = task;
   const locked = managedProductLocked(task);
+  const noteDisabled = !writable || !!state.settlementFrozen;
   const taskStatus = managedTaskStatus(task);
   const bodyId = `booth-edit-item-body-${row.taskId}`;
   const displayName = item.itemName || row.itemName;
@@ -218,11 +278,9 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, on
     </div>
     {expanded && <div className="booth-edit-item-body" id={bodyId}>
       {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
-      <ManagedProductFields scope={scope} row={row} value={item} disabled={!writable || !!state.settlementFrozen} lockDemand={locked} onChange={onChange} />
-      <label>需求备注<textarea rows={2} maxLength={2000} value={item.note} disabled={!writable || state.settlementFrozen}
-        onChange={event => onChange({ note: event.target.value })} /></label>
-      <BoothPictures scope={scope} label="订单备注图" original={row.orderNoteImages ?? []} value={item.noteImages}
-        disabled={!writable || !!state.settlementFrozen} onChange={noteImages => onChange({ noteImages })} />
+      <ManagedProductFields scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} onChange={onChange} />
+      <ItemNoteField scope={scope} original={row.orderNoteImages ?? []} note={item.note} noteImages={item.noteImages}
+        disabled={noteDisabled} onChange={onChange} />
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </div>}
   </fieldset>;
