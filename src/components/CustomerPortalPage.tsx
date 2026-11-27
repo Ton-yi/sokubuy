@@ -60,6 +60,7 @@ type AddSession = {
   products: ProductDraft[];
   nextId: number;
   error: string;
+  submitting: boolean;
   attempt?: { payload: string; id: string };
 };
 
@@ -679,9 +680,10 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   sessionKey: number;
   sessions: MutableRefObject<Map<number, AddSession>>;
+  transitioning: boolean;
   catalog: TaskEntryCatalog;
   frozenDays: readonly (string | null)[];
   days: readonly string[];
@@ -720,10 +722,11 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
   const [priority, setPriority] = useState<DemandPriority>(() => savedSession?.priority ?? 'normal');
   const [note, setNote] = useState(() => savedSession?.note ?? '');
   const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => Boolean(savedSession?.submitting) || transitioning);
   const [error, setError] = useState(() => savedSession?.error ?? '');
   const nextId = useRef(savedSession?.nextId ?? 1);
-  const submitting = useRef(false);
+  const submitting = useRef(Boolean(savedSession?.submitting) || transitioning);
+  const locked = busy || transitioning;
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ payload: string; id: string }>(savedSession?.attempt);
   const dirtyReporter = useRef(onDirtyChange);
@@ -737,6 +740,12 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
     attempt.current = next;
     const current = sessions.current.get(sessionKey);
     if (current) current.attempt = next;
+  }
+
+  function setSessionSubmitting(next: boolean) {
+    submitting.current = next;
+    const current = sessions.current.get(sessionKey);
+    if (current) current.submitting = next;
   }
 
   const boothValue = field.value;
@@ -754,9 +763,10 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
       products,
       nextId: nextId.current,
       error,
+      submitting: submitting.current || transitioning,
       attempt: attempt.current,
     });
-  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, error]);
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, error, transitioning]);
 
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
   useEffect(() => () => {
@@ -786,7 +796,7 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || submitting.current) return;
+    if (locked || submitting.current) return;
     setError('');
     let draft: CustomerPortalAddDraft;
     try {
@@ -824,13 +834,14 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
     request.current = controller;
     submitting.current = true;
     setBusy(true);
-    let completed = false;
+    let rpcSucceeded = false;
     try {
       const result = await actions.add(draft, id, controller.signal);
       if (controller.signal.aborted) return;
+      rpcSucceeded = true;
+      setSessionSubmitting(true);
       dirtyReporter.current(false);
       await onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。`);
-      completed = true;
       if (controller.signal.aborted) return;
       setAttempt(undefined);
     } catch (cause) {
@@ -847,8 +858,8 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
       setError(actions.reportError(cause));
     } finally {
       if (request.current === controller) request.current = undefined;
-      if (!completed) {
-        submitting.current = false;
+      if (!rpcSucceeded) {
+        setSessionSubmitting(false);
         if (!controller.signal.aborted) setBusy(false);
       }
     }
@@ -860,12 +871,12 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
     aria-labelledby={`${formId}-title`} noValidate>
     <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={busy} onClick={onClose}>
+      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={locked} onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>
     </header>
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
-      <fieldset className="customer-portal-detail__fieldset" disabled={busy}>
+      <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>摊位</legend>
         <div className="customer-portal-detail__grid" data-columns="2">
           <label className="customer-portal-detail__field">
@@ -883,7 +894,7 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
           </label>
         </div>
         <div className="customer-portal-detail__booth-input">
-          <TaskEntryCombobox label="摊位编号" value={field.value} maxLength={40} required disabled={!hall || busy}
+          <TaskEntryCombobox label="摊位编号" value={field.value} maxLength={40} required disabled={!hall || locked}
             placeholder={hall ? '例如 A-01、A-01a 或合摊 A-01ab' : '请先选择展厅'} emptyText="没有匹配的摊位"
             hideOptions={field.hideOptions} message={field.locationError}
             labelEnd={field.joined && !field.locationError ? <span className="task-entry-joined-tag"
@@ -901,7 +912,7 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
         <p className="customer-portal-detail__hint">社团名、摊位链接与品书图由主办团队维护，此处仅供核对。</p>
       </fieldset>
 
-      <fieldset className="customer-portal-detail__fieldset" disabled={busy}>
+      <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>商品</legend>
         <ol className="customer-portal-detail__products">
           {products.map((product, index) => {
@@ -911,7 +922,7 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
             return <li key={product.id} className="customer-portal-detail__product">
               <div className="customer-portal-detail__product-head">
                 <strong className="ui-num">商品 {index + 1}</strong>
-                {products.length > 1 && <Button variant="ghost" size="sm" scene="crisp" disabled={busy} aria-label={`移除商品 ${index + 1}`}
+                {products.length > 1 && <Button variant="ghost" size="sm" scene="crisp" disabled={locked} aria-label={`移除商品 ${index + 1}`}
                   onClick={() => setProducts(previous => previous.filter(item => item.id !== product.id))}>
                   <X size={13} aria-hidden="true" />移除
                 </Button>}
@@ -942,13 +953,13 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
             </li>;
           })}
         </ol>
-        <Button variant="secondary" size="sm" scene="crisp" disabled={busy || products.length >= MAX_PRODUCTS}
+        <Button variant="secondary" size="sm" scene="crisp" disabled={locked || products.length >= MAX_PRODUCTS}
           onClick={() => setProducts(previous => [...previous, blankProduct(nextId.current++)])}>
           <Plus size={13} aria-hidden="true" />再加一项商品
         </Button>
       </fieldset>
 
-      <fieldset className="customer-portal-detail__radio-group" disabled={busy}>
+      <fieldset className="customer-portal-detail__radio-group" disabled={locked}>
         <legend>优先级</legend>
         {priorityOrder.map(value => <label key={value} data-checked={priority === value || undefined}>
           <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => setPriority(value)} />
@@ -957,14 +968,14 @@ function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target
       </fieldset>
       <label className="customer-portal-detail__field">
         <span>备注</span>
-        <textarea value={note} maxLength={2000} rows={3} disabled={busy} placeholder="给主办团队的补充说明（选填）"
+        <textarea value={note} maxLength={2000} rows={3} disabled={locked} placeholder="给主办团队的补充说明（选填）"
           onChange={event => setNote(event.currentTarget.value)} />
       </label>
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
       <div className="customer-portal-detail__actions">
-        <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>取消</Button>
-        <Button type="submit" variant="primary" size="md" scene="crisp" loading={busy} disabled={busy}>
-          {busy ? '正在提交…' : '提交需求'}
+        <Button variant="ghost" size="md" scene="crisp" disabled={locked} onClick={onClose}>取消</Button>
+        <Button type="submit" variant="primary" size="md" scene="crisp" loading={locked} disabled={locked}>
+          {locked ? '正在提交…' : '提交需求'}
         </Button>
       </div>
     </>}
@@ -1045,6 +1056,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const [dirty, setDirty] = useState(false);
   const [highlight, setHighlight] = useState<ReadonlySet<string>>(() => new Set());
   const [rowWithdrawId, setRowWithdrawId] = useState<string>();
+  const [addingSessionKey, setAddingSessionKey] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const dirtyRef = useRef(false);
   const editSessions = useRef<Map<string, EditSession>>(new Map());
@@ -1254,6 +1266,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   }
 
   function requestClose() {
+    if (panel.kind === 'add' && (addingSessionKey === panel.key || addSessions.current.get(panel.key)?.submitting)) return;
     guardSwitch('需求清单', panel.kind === 'none', () => {
       setPanel({ kind: 'none' });
       restoreFocus();
@@ -1340,13 +1353,23 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   }
 
   async function handleAdded(taskIds: readonly string[], message: string) {
+    const activeKey = panel.kind === 'add' ? panel.key : null;
+    if (activeKey !== null) {
+      const current = addSessions.current.get(activeKey);
+      if (current) current.submitting = true;
+      setAddingSessionKey(activeKey);
+    }
     setNotice({ tone: 'ok', text: message });
     setAnnouncement(message);
     if (hasFilters) { setQuery(''); setStatus('all'); setDay(''); setHall(''); }
-    await load();
-    addSessions.current.clear();
-    dirtyRef.current = false;
-    setDirty(false);
+    try {
+      await load();
+    } finally {
+      addSessions.current.clear();
+      setAddingSessionKey(null);
+      dirtyRef.current = false;
+      setDirty(false);
+    }
     setPanel(taskIds[0] ? { kind: 'task', taskId: taskIds[0] } : { kind: 'none' });
     flash(taskIds);
   }
@@ -1468,7 +1491,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     }
   } else if (panel.kind === 'add' && catalog) {
     detailTitle = '新增需求';
-    detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions} catalog={catalog} frozenDays={portal.frozenDays} days={days}
+    detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions}
+      transitioning={addingSessionKey === panel.key} catalog={catalog} frozenDays={portal.frozenDays} days={days}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }

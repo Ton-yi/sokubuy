@@ -63,7 +63,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
-const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
 const accessLabels: Record<CustomerPortalAccessMode, string> = { read_only: '只读查看', editable: '可编辑需求' };
 const accessDescriptions: Record<CustomerPortalAccessMode, string> = {
   read_only: '客户只能查看需求与现场进度，不能修改。',
@@ -323,15 +322,18 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate, onRefres
       <span id={`${id}-source`}>客户</span>
       <SegmentedControl<'existing' | 'new'> aria-labelledby={`${id}-source`} size="sm" scene="crisp" fullWidth value={source}
         onValueChange={value => { setSource(value); setError(''); }}>
-        <SegmentedControlItem value="existing">本活动已有客户</SegmentedControlItem>
+        <SegmentedControlItem value="existing">已有客户</SegmentedControlItem>
         <SegmentedControlItem value="new">输入新客户名</SegmentedControlItem>
       </SegmentedControl>
     </div>
     {source === 'existing' ? <fieldset className="portal-links__radio-list">
       <legend className="portal-links__sr">选择客户</legend>
-      {rows.length === 0 && <p className="portal-links__hint">本活动还没有客户需求，可改为输入新客户名。</p>}
+      {rows.length === 0 && <p className="portal-links__hint">暂无可选的已有客户，可改为输入新客户名。</p>}
       {rows.map(({ customer, link }) => {
         const disabled = Boolean(link);
+        const summaryLabel = customer.taskCount === 0 && !link
+          ? '团队已有客户 · 本活动暂无需求'
+          : [customer.sourceSystem, `${customer.taskCount} 项需求`].filter(Boolean).join(' · ');
         return <label key={customer.customerId} className="portal-links__radio" data-disabled={disabled || undefined}
           data-checked={customerId === customer.customerId || undefined}>
           <input type="radio" name={`${id}-customer`} value={customer.customerId} disabled={disabled}
@@ -339,7 +341,7 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate, onRefres
           <span className="portal-links__radio-main">
             <strong>{customer.customerName}</strong>
             <small className="ui-num">
-              {[customer.sourceSystem, `${customer.taskCount} 项需求`].filter(Boolean).join(' · ')}
+              {summaryLabel}
               {disabled ? ' · 已有链接，请在清单中重新生成' : ''}
             </small>
           </span>
@@ -562,6 +564,7 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [editing, setEditing] = useState<CustomerPortalLinkSummary | null>(null);
   const [notice, setNotice] = useState('');
+  const [conflictNotice, setConflictNotice] = useState('');
   const [preselect, setPreselect] = useState<string>();
   const [generateKey, setGenerateKey] = useState(0);
   const listRequest = useRef<AbortController>(undefined);
@@ -603,15 +606,14 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
     if (!data) return [];
     const known = new Set(data.customers.map(customer => customer.customerId));
     const orphanLinks = data.links.filter(link => link.status !== 'revoked' && !known.has(link.customerId));
-    const all: Row[] = [
+    // 保持服务端顺序（本活动已有任务或链接的客户在前，团队其他已有客户在后），避免字母重排把无本活动需求的客户排到首位。
+    return [
       ...data.customers.map(customer => ({ customer, link: customer.activeLink })),
       ...orphanLinks.map(link => ({
         customer: { customerId: link.customerId, customerName: link.customerName, sourceSystem: '', taskCount: 0, recordedCount: 0, activeLink: link },
         link,
       })),
     ];
-    return all.sort((a, b) => Number(Boolean(b.link)) - Number(Boolean(a.link))
-      || nameOrder.compare(a.customer.customerName, b.customer.customerName));
   }, [data]);
   const revoked = useMemo(() => (data?.links ?? []).filter(link => link.status === 'revoked')
     .sort((a, b) => (b.revokedAt ?? '').localeCompare(a.revokedAt ?? '')), [data]);
@@ -619,6 +621,7 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
 
   function showReveal(token: string, link: CustomerPortalLinkSummary, rotated: boolean) {
     setNotice('');
+    setConflictNotice('');
     setReveal({ token, link, rotated });
   }
 
@@ -655,12 +658,19 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
       }
       await revokeCustomerPortalLink(scope, { linkId: target.link.linkId, expectedRevision: target.link.revision }, opId, controller.signal);
       if (controller.signal.aborted) return { ok: false, message: '', terminal: false };
+      setConflictNotice('');
       setNotice(`已撤销「${target.link.customerName}」的分享链接。`);
       void refresh();
       return { ok: true };
     } catch (cause) {
       if (controller.signal.aborted) return { ok: false, message: '', terminal: false };
-      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) void refresh();
+      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) {
+        setNotice('');
+        setConflictNotice(errorMessage(cause, '分享链接状态已变更，请核对最新列表后重新确认。'));
+        setConfirm(null);
+        void refresh();
+        return { ok: false, message: '', terminal: true };
+      }
       return {
         ok: false,
         message: errorMessage(cause, '暂时无法完成操作，请稍后重试。'),
@@ -675,6 +685,7 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
 
   return <div className="portal-links">
     {notice && <p className="portal-links__notice" role="status">{notice}</p>}
+    {conflictNotice && <p className="portal-links__error" role="alert">{conflictNotice}</p>}
     {loadError && <div className="portal-links__error portal-links__error-row" role="alert">
       <span>{loadError}</span>
       <Button variant="ghost" size="sm" scene="crisp" onClick={() => void refresh()}>重试</Button>
@@ -710,7 +721,11 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
                       {customer.sourceSystem && <span className="portal-links__source">{customer.sourceSystem}</span>}
                     </div>
                     <div className="portal-links__meta ui-num">
-                      <span>{customer.taskCount} 项需求 · 已记录 {customer.recordedCount}</span>
+                      <span>
+                        {customer.taskCount === 0 && !link
+                          ? '团队已有客户 · 本活动暂无需求'
+                          : `${customer.taskCount} 项需求 · 已记录 ${customer.recordedCount}`}
+                      </span>
                       {link && <span className="portal-links__tail ui-mono" title="链接末 4 位">#portal=····{link.tokenHint}</span>}
                     </div>
                     {link && <div className="portal-links__meta ui-num">
@@ -725,12 +740,13 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
                       <MoreHorizontal size={16} aria-hidden="true" />
                     </MenuTrigger>
                     <MenuContent scene="crisp" align="end">
-                      <MenuItem onClick={() => setEditing(link)}>调整权限与有效期</MenuItem>
+                      <MenuItem onClick={() => { setConflictNotice(''); setEditing(link); }}>调整权限与有效期</MenuItem>
                       <MenuSeparator />
-                      <MenuItem tone="danger" onClick={() => setConfirm({ kind: 'rotate', link })}>重新生成链接</MenuItem>
-                      <MenuItem tone="danger" onClick={() => setConfirm({ kind: 'revoke', link })}>立即撤销</MenuItem>
+                      <MenuItem tone="danger" onClick={() => { setConflictNotice(''); setConfirm({ kind: 'rotate', link }); }}>重新生成链接</MenuItem>
+                      <MenuItem tone="danger" onClick={() => { setConflictNotice(''); setConfirm({ kind: 'revoke', link }); }}>立即撤销</MenuItem>
                     </MenuContent>
                   </Menu> : <Button variant="secondary" size="sm" scene="crisp" onClick={() => {
+                    setConflictNotice('');
                     setPreselect(customer.customerId);
                     setGenerateKey(value => value + 1);
                     setTab('generate');
@@ -794,6 +810,7 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
       onRefresh={() => void refresh()}
       onSaved={updated => {
         setEditing(null);
+        setConflictNotice('');
         setNotice(`已更新「${updated.customerName}」的链接设置。`);
         void refresh();
       }} />
