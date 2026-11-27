@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
-  ExternalLink, FilterX, Plus, ReceiptText, RotateCw, Search, UserRound, X,
+  ExternalLink, FilterX, Link2, Plus, ReceiptText, RotateCw, Search, UserRound, X,
 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
@@ -34,6 +34,7 @@ import {
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
+import CustomerPortalLinksDialog from './CustomerPortalLinksDialog.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
@@ -280,6 +281,7 @@ function ManagementWorkspace({
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch>();
+  const [portalLinksOpen, setPortalLinksOpen] = useState(false);
   const dirtyRef = useRef<DirtyFlags>(cleanEditors);
   const [dirty, setDirty] = useState<DirtyFlags>(cleanEditors);
   const guardRef = useRef<HTMLDivElement>(null);
@@ -932,6 +934,9 @@ function ManagementWorkspace({
           </Button>
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
+          <Button variant="secondary" size="sm" scene="crisp" onClick={() => setPortalLinksOpen(true)}>
+            <Link2 size={15} aria-hidden="true" />客户分享链接
+          </Button>
           <Button variant="secondary" size="sm" scene="crisp" disabled={!tasks.length} onClick={startReview}>
             <ClipboardCheck size={15} aria-hidden="true" />
             {review ? '重新开始核对' : '开始逐项核对'}
@@ -1128,6 +1133,8 @@ function ManagementWorkspace({
         </aside>
       </div>
     </>}
+    {authorized && <CustomerPortalLinksDialog open={portalLinksOpen} onOpenChange={setPortalLinksOpen}
+      scope={scope} eventName={eventName} />}
   </section>;
 }
 
