@@ -333,6 +333,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   return ok;
 }
 
+const FULL_HEX_TOKEN_RE = /^[0-9a-f]{64}$/i;
+
 function normalizeHintQuery(rawQuery: string): string {
   const trimmed = rawQuery.trim().toLowerCase();
   if (!trimmed) return '';
@@ -341,10 +343,13 @@ function normalizeHintQuery(rawQuery: string): string {
   return afterHash.replace(/^[·.…\s]+/u, '');
 }
 
-function matchesPortalRow(row: PortalListRow, rawQuery: string): boolean {
+export function matchesPortalRow(row: PortalListRow, rawQuery: string): boolean {
   const trimmed = rawQuery.trim().toLowerCase();
   if (!trimmed) return true;
   const hintQuery = normalizeHintQuery(rawQuery);
+  if (FULL_HEX_TOKEN_RE.test(hintQuery)) {
+    return row.variant === 'hasToken' && row.token.toLowerCase() === hintQuery;
+  }
   const customerName = (row.variant === 'orphan' ? row.link.customerName : row.customer.customerName).toLowerCase();
   if (customerName.includes(trimmed)) return true;
   if (row.link && hintQuery) {
@@ -492,29 +497,36 @@ function GenerateDialog({
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     attempt.current = undefined;
     setError('');
     setPickerQuery('');
     setNewName('');
-    const unlinked = entries.filter(entry => !entry.link);
+    setAccessMode('read_only');
+    setExpiry('30d');
+    setCustom(localInputValue(new Date(Date.now() + 14 * DAY_MS)));
+    const unlinked = entriesRef.current.filter(entry => !entry.link);
     if (preselectCustomerId && unlinked.some(entry => entry.customer.customerId === preselectCustomerId)) {
       setSource('existing');
       setCustomerId(preselectCustomerId);
     } else if (unlinked.length > 0) {
       setSource('existing');
-      setCustomerId(previous =>
-        unlinked.some(entry => entry.customer.customerId === previous)
-          ? previous
-          : unlinked[0]!.customer.customerId,
-      );
+      setCustomerId(unlinked[0]!.customer.customerId);
     } else {
       setSource('new');
       setCustomerId('');
     }
-  }, [open, preselectCustomerId, entries]);
+  }, [open, preselectCustomerId]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -524,12 +536,29 @@ function GenerateDialog({
     return entries.filter(entry => entry.customer.customerName.toLowerCase().includes(q));
   }, [entries, pickerQuery]);
 
+  const selectableFilteredEntries = useMemo(
+    () => filteredEntries.filter(entry => !entry.link),
+    [filteredEntries],
+  );
+
+  const hasValidExistingSelection =
+    source === 'existing' &&
+    Boolean(customerId) &&
+    selectableFilteredEntries.some(entry => entry.customer.customerId === customerId);
+
+  useEffect(() => {
+    if (!open || source !== 'existing') return;
+    if (selectableFilteredEntries.some(entry => entry.customer.customerId === customerId)) return;
+    const nextId = selectableFilteredEntries[0]?.customer.customerId ?? '';
+    if (customerId !== nextId) setCustomerId(nextId);
+  }, [open, source, selectableFilteredEntries, customerId]);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || submitting.current) return;
     setError('');
     const name = newName.trim();
-    if (source === 'existing' && !customerId) {
+    if (source === 'existing' && !hasValidExistingSelection) {
       setError('请选择一位客户。');
       return;
     }
@@ -737,7 +766,7 @@ function GenerateDialog({
               size="md"
               scene="crisp"
               loading={busy}
-              disabled={busy || (source === 'existing' && !customerId)}
+              disabled={busy || (source === 'existing' && !hasValidExistingSelection)}
             >
               <Link2 size={14} aria-hidden="true" />
               {busy ? '正在生成…' : '生成分享链接'}
@@ -1075,10 +1104,29 @@ export default function CustomerPortalLinksPage({
     try {
       const next = await loadCustomerPortalLinks(stableScope, controller.signal);
       if (controller.signal.aborted) return;
+      const unrevokedIds = new Set(
+        next.links.filter(link => link.status !== 'revoked').map(link => link.linkId),
+      );
+      setIssuedTokensByLinkId(previous => {
+        const keys = Object.keys(previous);
+        if (keys.every(id => unrevokedIds.has(id))) return previous;
+        const pruned: Record<string, string> = {};
+        for (const id of keys) {
+          if (unrevokedIds.has(id)) pruned[id] = previous[id]!;
+        }
+        return pruned;
+      });
       setData(next);
       setLoadError('');
     } catch (cause) {
       if (!controller.signal.aborted) {
+        if (cause instanceof CustomerPortalAccessError) {
+          setData(undefined);
+          setIssuedTokensByLinkId({});
+          setExpandedLinkIds(new Set());
+          setHighlightedLinkId(null);
+          setBanner(null);
+        }
         setLoadError(errorMessage(cause, '暂时无法读取客户分享链接，请刷新重试。'));
       }
     } finally {
@@ -1228,9 +1276,12 @@ export default function CustomerPortalLinksPage({
       row => row.variant === 'hasToken' && row.link.linkId === banner.linkId,
     );
     if (matchingRow && matchingRow.variant === 'hasToken') return matchingRow.fullUrl;
-    const cachedToken = issuedTokensByLinkId[banner.linkId];
-    return cachedToken ? buildPortalUrlSafe(cachedToken) : null;
-  }, [banner, allRows, issuedTokensByLinkId]);
+    if (!data) {
+      const cachedToken = issuedTokensByLinkId[banner.linkId];
+      return cachedToken ? buildPortalUrlSafe(cachedToken) : null;
+    }
+    return null;
+  }, [banner, allRows, data, issuedTokensByLinkId]);
 
   const hasActiveFilters = Boolean(searchQuery.trim() || statusFilter !== 'all');
   const resolvedEventStatus = eventStatus ?? data?.eventStatus;
@@ -1288,6 +1339,35 @@ export default function CustomerPortalLinksPage({
       if (revokedOldLinkId) delete next[revokedOldLinkId];
       if (resolved) next[link.linkId] = resolved;
       return next;
+    });
+    setData(previous => {
+      if (!previous) return previous;
+      const hasCustomer = previous.customers.some(c => c.customerId === link.customerId);
+      const customers = hasCustomer
+        ? previous.customers.map(c =>
+            c.customerId === link.customerId ? { ...c, activeLink: link } : c,
+          )
+        : [
+            ...previous.customers,
+            {
+              customerId: link.customerId,
+              customerName: link.customerName,
+              sourceSystem: 'stallrun.task-entry',
+              taskCount: 0,
+              recordedCount: 0,
+              activeLink: link,
+            },
+          ];
+      const filteredLinks = previous.links.filter(item => item.linkId !== link.linkId);
+      const links = [
+        link,
+        ...filteredLinks.map(item =>
+          revokedOldLinkId && item.linkId === revokedOldLinkId
+            ? { ...item, status: 'revoked' as const, revokedAt: item.revokedAt ?? new Date().toISOString() }
+            : item,
+        ),
+      ];
+      return { ...previous, customers, links };
     });
     setExpandedLinkIds(previous => {
       const next = new Set(previous);
@@ -2077,31 +2157,31 @@ export default function CustomerPortalLinksPage({
                   })}
                 </ul>
               )}
-
-              {revokedLinks.length > 0 && (
-                <details className="portal-page__revoked">
-                  <summary>
-                    已撤销的历史链接（<span className="ui-num">{revokedLinks.length}</span>）
-                  </summary>
-                  <ul className="portal-page__revoked-list" role="list">
-                    {revokedLinks.map(link => (
-                      <li key={link.linkId} className="portal-page__revoked-item">
-                        <div className="portal-page__revoked-main">
-                          <strong>{link.customerName}</strong>
-                          <span className="portal-page__item-meta ui-num">
-                            <code className="ui-mono">#portal=····{link.tokenHint}</code>
-                            <span>撤销于 {formatTime(link.revokedAt)}</span>
-                          </span>
-                        </div>
-                        <span className="portal-page__badge" data-tone="danger">
-                          已撤销
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
             </>
+          )}
+
+          {data && revokedLinks.length > 0 && (
+            <details className="portal-page__revoked">
+              <summary>
+                已撤销的历史链接（<span className="ui-num">{revokedLinks.length}</span>）
+              </summary>
+              <ul className="portal-page__revoked-list" role="list">
+                {revokedLinks.map(link => (
+                  <li key={link.linkId} className="portal-page__revoked-item">
+                    <div className="portal-page__revoked-main">
+                      <strong>{link.customerName}</strong>
+                      <span className="portal-page__item-meta ui-num">
+                        <code className="ui-mono">#portal=····{link.tokenHint}</code>
+                        <span>撤销于 {formatTime(link.revokedAt)}</span>
+                      </span>
+                    </div>
+                    <span className="portal-page__badge" data-tone="danger">
+                      已撤销
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
         </TabsContent>
 

@@ -480,6 +480,53 @@ test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes fie
       assert.equal(rows[2].fullUrl, `https://s.bbeday.cc/#portal=${tokenC}`);
     }
 
+    // Exact 64-hex token search vs 4-char suffix collision check
+    const collidingToken = 'b'.repeat(60) + '1234';
+    const collidingRow = portalMod.buildPortalListRows(
+      {
+        customers: [
+          {
+            customerId: 'c-collide',
+            customerName: '伊藤さん',
+            sourceSystem: 'stallrun.task-entry',
+            taskCount: 1,
+            recordedCount: 0,
+            activeLink: makeLink('l-collide', 'c-collide', '伊藤さん', '1234', { token: collidingToken }),
+          },
+        ],
+        links: [makeLink('l-collide', 'c-collide', '伊藤さん', '1234', { token: collidingToken })],
+      },
+      {},
+      { origin: 'https://s.bbeday.cc', pathname: '/' },
+    )[0]!;
+    const legacySameHintRow = portalMod.buildPortalListRows({
+      customers: [
+        {
+          customerId: 'c-leg-hint',
+          customerName: '渡边さん',
+          sourceSystem: 'stallrun.task-entry',
+          taskCount: 1,
+          recordedCount: 0,
+          activeLink: makeLink('l-leg-hint', 'c-leg-hint', '渡边さん', '1234', { token: null }),
+        },
+      ],
+      links: [makeLink('l-leg-hint', 'c-leg-hint', '渡边さん', '1234', { token: null })],
+    })[0]!;
+
+    // Full 64-hex token or full #portal= URL matches ONLY exact token owner, never same-suffix siblings or legacy rows
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, tokenA), true);
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, `https://s.bbeday.cc/#portal=${tokenA.toUpperCase()}`), true);
+    assert.equal(portalMod.matchesPortalRow(collidingRow, tokenA), false);
+    assert.equal(portalMod.matchesPortalRow(collidingRow, `https://s.bbeday.cc/#portal=${tokenA}`), false);
+    assert.equal(portalMod.matchesPortalRow(legacySameHintRow, tokenA), false);
+
+    // 4-char suffix or customer name still matches as expected
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, '1234'), true);
+    assert.equal(portalMod.matchesPortalRow(collidingRow, '#portal=····1234'), true);
+    assert.equal(portalMod.matchesPortalRow(legacySameHintRow, '1234'), true);
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, '山田'), true);
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, '不存在的客户'), false);
+
     const ssrMarkup = renderToStaticMarkup(
       createElement(portalMod.default, {
         scope: {
