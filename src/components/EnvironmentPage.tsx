@@ -6,6 +6,7 @@ import {
   ClipboardList,
   FileInput,
   LayoutDashboard,
+  Link2,
   ListTodo,
   LogOut,
   MapPin,
@@ -40,6 +41,7 @@ import {
   resolveTargetEventSelection,
   resolveTargetTeamId,
   resolveWorkspaceScope,
+  shouldShowEventTopbarDays,
   type EventWorkspaceSection,
   type PersonalWorkspaceSection,
   type TaskManagementLocation,
@@ -78,6 +80,7 @@ import { ActivityJoinPreview, ProfileDirectory, TeamDirectory } from './Workspac
 import './environment-page.css';
 
 const TaskManagementPage = lazy(() => import('./TaskManagementPage.tsx'));
+const CustomerPortalLinksPage = lazy(() => import('./CustomerPortalLinksPage.tsx'));
 const foregroundRefreshInterval = 15_000;
 
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
@@ -730,6 +733,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }, [accessEventId]);
 
   useEffect(() => {
+    if (eventSection === 'portal' && !canManageEvent) {
+      setEventSection('maps');
+    }
+  }, [eventSection, canManageEvent]);
+
+  useEffect(() => {
     if (pendingEvent && selectedTeam && pendingEvent.input.teamId === selectedTeam.id) {
       setTeamSection('events');
     }
@@ -1373,6 +1382,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' });
             },
           },
+          {
+            id: 'event-portal',
+            label: '客户分享',
+            icon: Link2,
+            active: !taskManagement && eventSection === 'portal',
+            disabled: !canSwitchSection,
+            onSelect: () => openEventSection('portal'),
+          },
         ]
         : []),
       {
@@ -1531,7 +1548,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (selectedEvent) {
       breadcrumbs.push({
         label: selectedEvent.name,
-        onClick: taskManagement ? () => openEventSection('maps') : undefined,
+        onClick: taskManagement || eventSection === 'portal' ? () => openEventSection('maps') : undefined,
       });
     }
     breadcrumbs.push({ label: activeNavLabel });
@@ -1548,7 +1565,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   let topbarDays:
     | { label?: string; options: readonly WorkspaceShellDayOption[]; undatedLabel?: string }
     | undefined;
-  if (!managementOnly && selectedEvent && activeScope === 'event') {
+  if (
+    shouldShowEventTopbarDays({
+      managementOnly,
+      hasSelectedEvent: Boolean(selectedEvent),
+      activeScope,
+      taskManagement: Boolean(taskManagement),
+      eventSection,
+    })
+  ) {
     if (taskManagement && numberedEventDays.length > 0) {
       topbarDays = {
         label: '全域活动日程切换',
@@ -1661,6 +1686,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             externalDay={activeTaskDayFilter}
             onDayChange={nextDay => handleSelectEventDay(nextDay || 'all')}
             onDaysLoaded={handleTaskDaysLoaded}
+            onOpenPortalLinks={() => openEventSection('portal')}
             onBack={() => {
               chooseWorkspace({ teamId: team.id, eventId: activity.id });
               onCloseTaskManagement();
@@ -1931,24 +1957,26 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               <h1>{selectedTeam.name} · 正式成员与合言葉</h1>
             </div>
           </header>
-        ) : selectedEvent && selectedTeam ? <header className="environment-activity-heading panel">
-          <div>
-            <p>{selectedTeam.name}</p>
-            <h1>{selectedEvent.name}</h1>
-            <div className="ws-activity-badges">
-              <span className="workspace-directory-status" data-status={selectedEvent.status}
-                data-tone={selectedEvent.status === 'active' ? 'ok' : selectedEvent.status === 'prepared' ? 'info' : selectedEvent.status === 'settling' ? 'warn' : 'neutral'}>
-                {selectedEvent.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
-                {eventLabels[selectedEvent.status] ?? selectedEvent.status}
-              </span>
-              {selectedEvent.role && <span className="workspace-directory-role">{eventRoleLabels[selectedEvent.role]}</span>}
+        ) : selectedEvent && selectedTeam ? (
+          canManageEvent && eventSection === 'portal' ? null : <header className="environment-activity-heading panel">
+            <div>
+              <p>{selectedTeam.name}</p>
+              <h1>{selectedEvent.name}</h1>
+              <div className="ws-activity-badges">
+                <span className="workspace-directory-status" data-status={selectedEvent.status}
+                  data-tone={selectedEvent.status === 'active' ? 'ok' : selectedEvent.status === 'prepared' ? 'info' : selectedEvent.status === 'settling' ? 'warn' : 'neutral'}>
+                  {selectedEvent.status === 'active' && <i className="workspace-directory-status-dot" aria-hidden="true" />}
+                  {eventLabels[selectedEvent.status] ?? selectedEvent.status}
+                </span>
+                {selectedEvent.role && <span className="workspace-directory-role">{eventRoleLabels[selectedEvent.role]}</span>}
+              </div>
             </div>
-          </div>
-          {canManageEvent && <Button variant="tonal" size="sm" scene="crisp" disabled={busy}
-            onClick={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}>
-            <ClipboardList size={15} aria-hidden="true" />任务管理
-          </Button>}
-        </header> : previewEventId && selectedTeam && client ? <ActivityJoinPreview key={`${user.id}:${selectedTeam.id}:${previewEventId}`}
+            {canManageEvent && <Button variant="tonal" size="sm" scene="crisp" disabled={busy}
+              onClick={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id })}>
+              <ClipboardList size={15} aria-hidden="true" />任务管理
+            </Button>}
+          </header>
+        ) : previewEventId && selectedTeam && client ? <ActivityJoinPreview key={`${user.id}:${selectedTeam.id}:${previewEventId}`}
           client={client} userId={user.id} teamId={selectedTeam.id} eventId={previewEventId} disabled={busy && !directoryBusy}
           onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />
           : <section className="panel"><h1>{teamPage ? '团队' : '活动'}</h1><p role="alert">当前账号无法进入此页面。</p></section>}
@@ -1967,41 +1995,62 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'members' && <ActivityPassphraseSettings key={`event-access:${user.id}:${selectedEvent.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name}
         disabled={busy && !accessBusy} draftCache={accessSettingsDraftCache.current} onBusyChange={onAccessBusy} onDraftChange={onAccessDraft} />}
-      {selectedEvent && dayScope ? <ActivityCalendar key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} userId={user.id}
-        teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name} canEdit={canManageEvent}
-        allowedDays={dayScope.full ? undefined : dayScope.days} onCalendarChange={refreshDayScope}
-        compactDayNavigation={!managementOnly && dayScope.full && (selectedTeam.membershipKind !== 'event_guest' || canManageEvent)}
-        selectedDay={preferredEventDay}
-        onDaySelect={handleSelectEventDay}
-        onCalendarSync={handleCalendarSync}
-        showHeader={managementOnly || eventSection === 'schedule'}
-        disabled={busy} onBusyChange={onCalendarBusy}>{day => <>
-          {(managementOnly || eventSection === 'maps' || mapWorkspace) && teamMaps(day)}
-          {(managementOnly ? selectedTeam.membershipKind === 'event_guest' : eventSection === 'maps') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}
-            client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} day={day.date} dayNumber={day.number}
-            canManage={canManageEvent}
-            preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
-            appliedMapId={lastApplied?.eventId === selectedEvent.id ? lastApplied.mapId : undefined}
-            applicationRevision={lastApplied?.eventId === selectedEvent.id ? lastApplied.revision : undefined} disabled={busy} onEventField={onEventField} />}
-          {!managementOnly && (eventSection === 'import' || demandDraft) && (
-            <div hidden={eventSection !== 'import'} inert={eventSection !== 'import'}>
-              <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
-                teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
-                canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
-                onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />
-            </div>
-          )}
-          {!managementOnly && eventSection === 'members' && dayScope.visibleDays.length > 0 && <>
-            <EventDayRoster client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
-              days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
-            <EventDayReminders client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
-              days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
-          </>}
-        </>}</ActivityCalendar> : selectedEvent ? <div className="panel environment-activity-calendar">
+      {!managementOnly && selectedEvent && canManageEvent && eventSection === 'portal' && (
+        <Suspense fallback={<p className="environment-loading" role="status">正在打开客户分享…</p>}>
+          <CustomerPortalLinksPage
+            key={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}
+            scope={{ client, teamId: selectedTeam.id, eventId: selectedEvent.id, userId: user.id }}
+            eventName={selectedEvent.name}
+            eventStatus={selectedEvent.status}
+            onOpenTasks={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' })}
+            onOpenReconciliation={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' })}
+          />
+        </Suspense>
+      )}
+      {selectedEvent && dayScope ? (
+        <div
+          hidden={!managementOnly && canManageEvent && eventSection === 'portal' && !mapWorkspace ? true : undefined}
+          inert={!managementOnly && canManageEvent && eventSection === 'portal' && !mapWorkspace ? true : undefined}
+        >
+          <ActivityCalendar key={`${user.id}:${selectedTeam.id}:${selectedEvent.id}`} client={client} userId={user.id}
+            teamId={selectedTeam.id} eventId={selectedEvent.id} name={selectedEvent.name} canEdit={canManageEvent}
+            allowedDays={dayScope.full ? undefined : dayScope.days} onCalendarChange={refreshDayScope}
+            compactDayNavigation={!managementOnly && dayScope.full && (selectedTeam.membershipKind !== 'event_guest' || canManageEvent)}
+            selectedDay={preferredEventDay}
+            onDaySelect={handleSelectEventDay}
+            onCalendarSync={handleCalendarSync}
+            showHeader={managementOnly || eventSection === 'schedule'}
+            disabled={busy} onBusyChange={onCalendarBusy}>{day => <>
+              {(managementOnly || eventSection === 'maps' || mapWorkspace) && teamMaps(day)}
+              {(managementOnly ? selectedTeam.membershipKind === 'event_guest' : eventSection === 'maps') && <EventMaps key={`maps:${selectedEvent.id}:${day.date ?? ''}`}
+                client={client} teamId={selectedTeam.id} eventId={selectedEvent.id} day={day.date} dayNumber={day.number}
+                canManage={canManageEvent}
+                preferredMapId={lastFieldMap?.teamId === selectedTeam.id && lastFieldMap.eventId === selectedEvent.id ? lastFieldMap.mapId : undefined}
+                appliedMapId={lastApplied?.eventId === selectedEvent.id ? lastApplied.mapId : undefined}
+                applicationRevision={lastApplied?.eventId === selectedEvent.id ? lastApplied.revision : undefined} disabled={busy} onEventField={onEventField} />}
+              {!managementOnly && (eventSection === 'import' || demandDraft) && (
+                <div hidden={eventSection !== 'import'} inert={eventSection !== 'import'}>
+                  <CloudDemandImport key={`demand:${user.id}:${selectedEvent.id}`} client={client} userId={user.id}
+                    teamId={selectedTeam.id} eventId={selectedEvent.id} eventName={selectedEvent.name} day={day.date} dayNumber={day.number} dayCount={day.count}
+                    canManage={canManageEvent && ['draft', 'prepared', 'active'].includes(selectedEvent.status)} disabled={workspaceBusy || fixtureBusy}
+                    onDraftChange={onDemandDraft} onBusyChange={onDemandBusy} />
+                </div>
+              )}
+              {!managementOnly && eventSection === 'members' && dayScope.visibleDays.length > 0 && <>
+                <EventDayRoster client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
+                  days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
+                <EventDayReminders client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
+                  days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
+              </>}
+            </>}</ActivityCalendar>
+        </div>
+      ) : selectedEvent ? (
+        !managementOnly && canManageEvent && eventSection === 'portal' ? null : <div className="panel environment-activity-calendar">
           {scopeRead?.key === scopeKey ? <><p role="alert">暂时无法核对活动日权限。</p>
             <button type="button" className="text-button" onClick={() => { setScopeRead(undefined); refreshDayScope(); }}>重新读取</button></>
             : <p role="status">正在读取活动日权限…</p>}
-        </div> : managementOnly && teamMaps()}
+        </div>
+      ) : managementOnly && teamMaps()}
       {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && <EventMembers key={`${user.id}:${selectedEvent.id}`} client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id} onAccessChange={memberAccessChanged} onBusyChange={onMembersBusy} />}
       {!managementOnly && selectedEvent && eventSection === 'members' && dayScope?.full && dayScope.days.length > 0 && canManageEvent &&
         <EventDayAccessManager key={`day-access:${user.id}:${selectedEvent.id}`} client={client} userId={user.id} teamId={selectedTeam.id}
@@ -2029,5 +2078,5 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         <InstallApp />
       </div>
     </details>}
-  </div>);
+  </div>, { wide: !managementOnly && Boolean(selectedEvent && canManageEvent && eventSection === 'portal') });
 }

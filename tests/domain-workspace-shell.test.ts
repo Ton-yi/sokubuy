@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+import type { CustomerPortalLinkSummary } from '../src/lib/customer-portal.ts';
 import type { EventMapRow } from '../src/lib/event-maps.ts';
 import type { EventRow, TeamRow } from '../src/lib/workspace-selection.ts';
 import {
+  EVENT_WORKSPACE_SECTIONS,
   formalTeams,
   formatShellDayShortDate,
   formatTaskManagementHash,
@@ -13,6 +19,7 @@ import {
   resolveTargetEventSelection,
   resolveTargetTeamId,
   resolveWorkspaceScope,
+  shouldShowEventTopbarDays,
   TASK_UNDATED_FILTER,
   WORKSPACE_SIDEBAR_STORAGE_KEY,
   writeSidebarCollapsed,
@@ -286,4 +293,263 @@ test('sidebar collapsed storage helpers round-trip and survive storage failures'
   };
   assert.equal(readSidebarCollapsed(throwingStorage), false);
   assert.doesNotThrow(() => writeSidebarCollapsed(true, throwingStorage));
+});
+
+test('event workspace sections include portal after reconciliation and hide topbar day switcher on portal view', () => {
+  assert.deepEqual(EVENT_WORKSPACE_SECTIONS, [
+    'maps',
+    'tasks',
+    'reconciliation',
+    'portal',
+    'import',
+    'members',
+    'schedule',
+  ]);
+
+  assert.equal(
+    shouldShowEventTopbarDays({
+      managementOnly: false,
+      hasSelectedEvent: true,
+      activeScope: 'event',
+      taskManagement: false,
+      eventSection: 'portal',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowEventTopbarDays({
+      managementOnly: false,
+      hasSelectedEvent: true,
+      activeScope: 'event',
+      taskManagement: false,
+      eventSection: 'maps',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowEventTopbarDays({
+      managementOnly: false,
+      hasSelectedEvent: true,
+      activeScope: 'event',
+      taskManagement: true,
+      eventSection: 'portal',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowEventTopbarDays({
+      managementOnly: true,
+      hasSelectedEvent: true,
+      activeScope: 'event',
+      taskManagement: false,
+      eventSection: 'maps',
+    }),
+    false,
+  );
+});
+
+test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes field temporary additions, and enforces Crisp token hygiene', async () => {
+  assert.equal(
+    existsSync(new URL('../src/components/CustomerPortalLinksDialog.tsx', import.meta.url)),
+    false,
+    'obsolete CustomerPortalLinksDialog.tsx must be removed',
+  );
+
+  const pageCss = readFileSync(new URL('../src/components/customer-portal-links.css', import.meta.url), 'utf8');
+  const pageTsx = readFileSync(new URL('../src/components/CustomerPortalLinksPage.tsx', import.meta.url), 'utf8');
+  const taskPageTsx = readFileSync(new URL('../src/components/TaskManagementPage.tsx', import.meta.url), 'utf8');
+  const envPageTsx = readFileSync(new URL('../src/components/EnvironmentPage.tsx', import.meta.url), 'utf8');
+
+  const colorLiteralPattern = /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/;
+  assert.doesNotMatch(pageCss, colorLiteralPattern, 'customer-portal-links.css must use only --ui-* tokens');
+  assert.doesNotMatch(pageTsx, colorLiteralPattern, 'CustomerPortalLinksPage.tsx must contain zero color literals');
+  assert.doesNotMatch(pageTsx, /请输入链接末\s*4\s*位|仅显示这一次/, '4-char typing puzzle and one-time lockout must be removed');
+  assert.doesNotMatch(taskPageTsx, /CustomerPortalLinksDialog/, 'TaskManagementPage must not mount old modal dialog');
+  assert.match(taskPageTsx, /guardSwitch\('客户分享',\s*false,\s*onOpenPortalLinks\)/);
+  assert.match(envPageTsx, /id:\s*'event-portal'[\s\S]*?label:\s*'客户分享'/);
+
+  const server = await createServer({
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  try {
+    const portalMod = (await server.ssrLoadModule(
+      '/src/components/CustomerPortalLinksPage.tsx',
+    )) as typeof import('../src/components/CustomerPortalLinksPage.tsx');
+
+    const tokenA = 'a'.repeat(60) + '1234';
+    const tokenC = 'c'.repeat(60) + '9abc';
+    const makeLink = (
+      id: string,
+      customerId: string,
+      customerName: string,
+      hint: string,
+      extra: Partial<CustomerPortalLinkSummary> & { token?: string | null } = {},
+    ): CustomerPortalLinkSummary =>
+      ({
+        linkId: id,
+        customerId,
+        customerName,
+        accessMode: 'editable',
+        status: 'active',
+        tokenHint: hint,
+        expiresAt: null,
+        revokedAt: null,
+        createdAt: '2026-11-27T10:00:00Z',
+        updatedAt: '2026-11-27T10:00:00Z',
+        lastAccessedAt: null,
+        lastEditedAt: null,
+        revision: 1,
+        ...extra,
+      }) as CustomerPortalLinkSummary;
+
+    const linkWithBackendToken = makeLink('l-1', 'c-1', '山田さん', '1234', { token: tokenA });
+    const linkLegacy = makeLink('l-2', 'c-2', '佐藤さん', '5678', { token: null });
+    const linkIssuedInSession = makeLink('l-3', 'c-3', '铃木さん', '9abc');
+    const linkOrphanTemp = makeLink('l-temp', 'c-temp', '现场追加A', 'beef');
+    const linkRevoked = makeLink('l-rev', 'c-4', '高桥さん', 'dead', {
+      status: 'revoked',
+      revokedAt: '2026-11-27T11:00:00Z',
+    });
+
+    const rows = portalMod.buildPortalListRows(
+      {
+        customers: [
+          {
+            customerId: 'c-1',
+            customerName: '山田さん',
+            sourceSystem: 'stallrun.task-entry',
+            taskCount: 3,
+            recordedCount: 1,
+            activeLink: linkWithBackendToken,
+          },
+          {
+            customerId: 'c-2',
+            customerName: '佐藤さん',
+            sourceSystem: 'stallrun.demand-import',
+            taskCount: 2,
+            recordedCount: 0,
+            activeLink: linkLegacy,
+          },
+          {
+            customerId: 'c-3',
+            customerName: '铃木さん',
+            sourceSystem: 'stallrun.task-entry',
+            taskCount: 1,
+            recordedCount: 1,
+            activeLink: linkIssuedInSession,
+          },
+          {
+            customerId: 'c-4',
+            customerName: '高桥さん',
+            sourceSystem: 'stallrun.task-entry',
+            taskCount: 0,
+            recordedCount: 0,
+            activeLink: null,
+          },
+          {
+            customerId: 'c-temp',
+            customerName: '现场追加A',
+            sourceSystem: 'stallrun.field.temporary',
+            taskCount: 1,
+            recordedCount: 1,
+            activeLink: linkOrphanTemp,
+          },
+        ],
+        links: [linkWithBackendToken, linkLegacy, linkIssuedInSession, linkOrphanTemp, linkRevoked],
+      },
+      { 'l-3': tokenC },
+      { origin: 'https://s.bbeday.cc', pathname: '/' },
+    );
+
+    assert.deepEqual(
+      rows.map(row => [row.key, row.variant]),
+      [
+        ['customer:c-1', 'hasToken'],
+        ['customer:c-2', 'legacy'],
+        ['customer:c-3', 'hasToken'],
+        ['customer:c-4', 'none'],
+        ['orphan:l-temp', 'orphan'],
+      ],
+    );
+    if (rows[0]?.variant === 'hasToken') {
+      assert.equal(rows[0].fullUrl, `https://s.bbeday.cc/#portal=${tokenA}`);
+    }
+    if (rows[2]?.variant === 'hasToken') {
+      assert.equal(rows[2].fullUrl, `https://s.bbeday.cc/#portal=${tokenC}`);
+    }
+
+    // Exact 64-hex token search vs 4-char suffix collision check
+    const collidingToken = 'b'.repeat(60) + '1234';
+    const collidingRow = portalMod.buildPortalListRows(
+      {
+        customers: [
+          {
+            customerId: 'c-collide',
+            customerName: '伊藤さん',
+            sourceSystem: 'stallrun.task-entry',
+            taskCount: 1,
+            recordedCount: 0,
+            activeLink: makeLink('l-collide', 'c-collide', '伊藤さん', '1234', { token: collidingToken }),
+          },
+        ],
+        links: [makeLink('l-collide', 'c-collide', '伊藤さん', '1234', { token: collidingToken })],
+      },
+      {},
+      { origin: 'https://s.bbeday.cc', pathname: '/' },
+    )[0]!;
+    const legacySameHintRow = portalMod.buildPortalListRows({
+      customers: [
+        {
+          customerId: 'c-leg-hint',
+          customerName: '渡边さん',
+          sourceSystem: 'stallrun.task-entry',
+          taskCount: 1,
+          recordedCount: 0,
+          activeLink: makeLink('l-leg-hint', 'c-leg-hint', '渡边さん', '1234', { token: null }),
+        },
+      ],
+      links: [makeLink('l-leg-hint', 'c-leg-hint', '渡边さん', '1234', { token: null })],
+    })[0]!;
+
+    // Full 64-hex token or full #portal= URL matches ONLY exact token owner, never same-suffix siblings or legacy rows
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, tokenA), true);
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, `https://s.bbeday.cc/#portal=${tokenA.toUpperCase()}`), true);
+    assert.equal(portalMod.matchesPortalRow(collidingRow, tokenA), false);
+    assert.equal(portalMod.matchesPortalRow(collidingRow, `https://s.bbeday.cc/#portal=${tokenA}`), false);
+    assert.equal(portalMod.matchesPortalRow(legacySameHintRow, tokenA), false);
+
+    // 4-char suffix or customer name still matches as expected
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, '1234'), true);
+    assert.equal(portalMod.matchesPortalRow(collidingRow, '#portal=····1234'), true);
+    assert.equal(portalMod.matchesPortalRow(legacySameHintRow, '1234'), true);
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, '山田'), true);
+    assert.equal(portalMod.matchesPortalRow(rows[0]!, '不存在的客户'), false);
+
+    const ssrMarkup = renderToStaticMarkup(
+      createElement(portalMod.default, {
+        scope: {
+          client: {} as never,
+          teamId: TEAM_A,
+          eventId: EVENT_1,
+          userId: '20000000-0000-0000-0000-000000000001',
+        },
+        eventName: 'C107 冬季场',
+        eventStatus: 'active',
+        onOpenTasks() {},
+        onOpenReconciliation() {},
+      }),
+    );
+    assert.match(ssrMarkup, /data-ui-scene="crisp"/);
+    assert.match(ssrMarkup, /C107 冬季场/);
+    assert.match(ssrMarkup, /<h1>客户分享<\/h1>/);
+    assert.match(ssrMarkup, /任务管理/);
+    assert.match(ssrMarkup, /对照结算/);
+    assert.match(ssrMarkup, /新增分享链接/);
+    assert.match(ssrMarkup, /链接管理/);
+    assert.match(ssrMarkup, /访问与变更记录/);
+  } finally {
+    await server.close();
+  }
 });
