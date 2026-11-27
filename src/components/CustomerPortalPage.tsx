@@ -209,7 +209,7 @@ function sameField(key: FieldKey, a: EditFields, b: EditFields): boolean {
 }
 
 function displayField(key: FieldKey, fields: EditFields): string {
-  if (key === 'demandImages') return fields.demandImages.length ? `已附 ${fields.demandImages.length} 张` : '无附图';
+  if (key === 'demandImages') return fields.demandImages.length ? `已附 ${fields.demandImages.length} 张` : '未附图片';
   if (key === 'priority') return priorityLabels[fields.priority];
   const value = fields[key];
   if (key === 'reference' || key === 'max') {
@@ -515,8 +515,10 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
     setBusy(true);
     try {
       const result = await actions.edit(patch, id, controller.signal);
+      const detached = base.demandImages.filter(path => !next.demandImages.includes(path));
       draft.commit(next.demandImages);
       draft.retain();
+      if (detached.length > 0) actions.discardDemandImages(detached);
       if (controller.signal.aborted) return;
       setAttempt(undefined);
       const saved = { ...next, taskVersion: result.taskVersion };
@@ -574,12 +576,18 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
               return <li key={key}>
                 <span className="customer-portal-detail__diff-label">{fieldLabels[key]}</span>
                 <div className="customer-portal-detail__diff-values">
-                  <span data-side="mine" data-chosen={choice === 'mine' || undefined}>
-                    <small>我的修改</small>{displayField(key, fields)}
-                  </span>
-                  <span data-side="theirs" data-chosen={choice === 'theirs' || undefined}>
-                    <small>最新内容</small>{displayField(key, latestFields)}
-                  </span>
+                  {(['mine', 'theirs'] as const).map(side => {
+                    const values = side === 'mine' ? fields : latestFields;
+                    const label = side === 'mine' ? '我的修改' : '最新内容';
+                    return <div key={side} data-side={side} data-chosen={choice === side || undefined}>
+                      <small>{label}</small>
+                      <span>{displayField(key, values)}</span>
+                      {key === 'demandImages' && <PortalDemandImages images={values.demandImages}
+                        labelPrefix={`${label}的需求附图`} signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths}
+                        onImageError={actions.onImageError} onRetry={actions.onRetryImage}
+                        onPreview={index => actions.onOpenPreview(`${task.itemName} · ${label}`, demandPreviewItems(values.demandImages), index)} />}
+                    </div>;
+                  })}
                 </div>
                 <SegmentedControl<Choice> aria-label={`${fieldLabels[key]}保留哪一方`} size="sm" scene="crisp" value={choice}
                   onValueChange={value => setChoices(previous => ({ ...previous, [key]: value }))}>
