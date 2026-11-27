@@ -727,8 +727,9 @@ function FieldPolicyEditor({
   compact?: boolean;
   disabled?: boolean;
 }) {
+  const readOnly = accessMode === 'read_only';
   return (
-    <div className="portal-page__policy-editor" data-compact={compact || undefined}>
+    <div className="portal-page__policy-editor" data-compact={compact || undefined} data-readonly={readOnly || undefined}>
       <div className="portal-page__subblock-head">
         <div>
           <strong>字段与操作规则</strong>
@@ -737,15 +738,16 @@ function FieldPolicyEditor({
         <span className="portal-page__fixed-pill">商品名称、需求数量维持必填</span>
       </div>
 
-      {accessMode === 'read_only' && (
-        <div className="portal-page__soft-callout" role="note">
-          当前权限为「只读查看」，以下字段与操作规则会在切换为「可编辑需求」时生效，仍可预先配置。
-        </div>
+      {readOnly && (
+        <p className="portal-page__readonly-note" role="note">
+          当前权限为「只读查看」，以下规则会在切换为「可编辑需求」时生效，仍可预先配置。
+        </p>
       )}
 
-      <div className="portal-page__switch-grid">
-        <label className="portal-page__switch-card" data-checked={value.allowAdd || undefined}>
-          <span className="portal-page__switch-text">
+      <div className="portal-page__policy-rows">
+        <label className="portal-page__policy-row portal-page__policy-row--switch"
+          data-checked={value.allowAdd || undefined}>
+          <span className="portal-page__policy-row-text">
             <strong>允许客户新增需求</strong>
             <small>关闭后客户页面将隐藏新增入口，仅可查看或修改既有需求。</small>
           </span>
@@ -760,8 +762,9 @@ function FieldPolicyEditor({
           </span>
         </label>
 
-        <label className="portal-page__switch-card" data-checked={value.allowRemove || undefined}>
-          <span className="portal-page__switch-text">
+        <label className="portal-page__policy-row portal-page__policy-row--switch"
+          data-checked={value.allowRemove || undefined}>
+          <span className="portal-page__policy-row-text">
             <strong>允许客户撤回需求</strong>
             <small>关闭后客户不能自行撤回需求，仍可修改尚未锁定的需求。</small>
           </span>
@@ -775,9 +778,7 @@ function FieldPolicyEditor({
             <span className="portal-page__toggle-track" aria-hidden="true" />
           </span>
         </label>
-      </div>
 
-      <div className="portal-page__policy-rows">
         {CONFIGURABLE_FIELDS.map(field => {
           const mode = value[field.key];
           const labelId = `${idPrefix}-field-${field.key}`;
@@ -807,7 +808,7 @@ function FieldPolicyEditor({
       </div>
 
       <small className="portal-page__hint">
-        设为「关闭」后，客户表单将隐藏该字段且服务端拒绝写入；设为「必填」后，客户新增或编辑需求时必须填写。
+        设为「关闭」时客户表单隐藏该字段且服务端拒绝写入；设为「必填」时客户新增或编辑需求必须填写。
       </small>
     </div>
   );
@@ -831,7 +832,6 @@ function NoticeEditor({
   version,
   idPrefix,
   compact = false,
-  disableHint,
   disabled = false,
 }: {
   scope: TaskManagementScope;
@@ -842,7 +842,6 @@ function NoticeEditor({
   version?: number;
   idPrefix: string;
   compact?: boolean;
-  disableHint?: string;
   disabled?: boolean;
 }) {
   const images = value.images ?? [];
@@ -893,8 +892,18 @@ function NoticeEditor({
 
   return (
     <div className="portal-page__notice-editor" data-compact={compact || undefined}>
-      <div className="portal-page__notice-toggle-row">
-        <label className="portal-page__switch-inline" htmlFor={`${idPrefix}-notice-enabled`}>
+      <label className="portal-page__switch-inline" htmlFor={`${idPrefix}-notice-enabled`}
+        data-checked={value.enabled || undefined}>
+        <span className="portal-page__switch-text">
+          <strong>客户打开链接时弹出告知说明</strong>
+          <small>适合说明截单时间、结算规则、限购或联络方式，客户确认阅读后可随时在顶栏重看。</small>
+        </span>
+        <span className="portal-page__switch-inline-end">
+          {versionTag && (
+            <span className="portal-page__badge ui-num" data-tone="info">
+              {versionTag}
+            </span>
+          )}
           <span className="portal-page__toggle">
             <input
               id={`${idPrefix}-notice-enabled`}
@@ -905,19 +914,8 @@ function NoticeEditor({
             />
             <span className="portal-page__toggle-track" aria-hidden="true" />
           </span>
-          <span className="portal-page__switch-text">
-            <strong>客户打开链接时弹出告知说明</strong>
-            <small>适合说明截单时间、结算规则、限购或联络方式，客户确认阅读后可随时在顶栏重看。</small>
-          </span>
-        </label>
-        {versionTag && (
-          <span className="portal-page__badge ui-num" data-tone="info">
-            {versionTag}
-          </span>
-        )}
-      </div>
-
-      {!value.enabled && disableHint && <p className="portal-page__hint">{disableHint}</p>}
+        </span>
+      </label>
 
       {value.enabled && (
         <div className="portal-page__notice-fields">
@@ -1044,7 +1042,7 @@ function LinkPolicyEditor({ scope, uploads, profiles, loadedPreset, mode, setMod
       <FieldPolicyEditor value={policy} onChange={setPolicy} accessMode={accessMode} idPrefix={id} disabled={busy} compact />
       <div className="portal-page__divider" />
       <NoticeEditor scope={scope} uploads={uploads} value={notice} onChange={setNotice} onUploadingChange={onUploadingChange}
-        idPrefix={id} disabled={busy} compact disableHint="关闭后，此链接不会弹出客户告知。" />
+        idPrefix={id} disabled={busy} compact />
     </div>}
   </div>;
 }

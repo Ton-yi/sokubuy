@@ -32,6 +32,7 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   const changed = base && (!sameCustomerPortalFieldPolicy(policy, base.fieldPolicy)
     || !sameCustomerPortalNotice(notice, base.notice));
   const needsReload = selected && selected.revision !== base?.revision;
+  const canCreate = profiles.length < 30;
   const [drawer, setDrawer] = useState<{ action: Action; profile?: CustomerPortalProfile } | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
@@ -106,12 +107,23 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   }
 
   const fallback = mode === 'event' ? '' : mode === 'inherit' ? '__inherit__' : '__custom__';
-  function icon(label: string, Icon: typeof Save, inactive: boolean, click: () => void) {
+  function iconBtn(label: string, Icon: typeof Save, click: () => void) {
     return <button type="button" className="portal-page__preset-icon" title={label} aria-label={label}
-      disabled={disabled || inactive} onClick={click}><Icon size={15} aria-hidden="true" /></button>;
+      disabled={disabled} onClick={click}><Icon size={14} aria-hidden="true" /></button>;
   }
+  const statusChip = (() => {
+    if (changed && base) return <span className="portal-page__preset-chip" data-tone="dirty">与「{base.name}」有差异</span>;
+    if (base) return <span className="portal-page__preset-chip" data-tone="synced">已套用「{base.name}」</span>;
+    if (mode === 'inherit') return <span className="portal-page__preset-chip">沿用活动默认规则</span>;
+    if (mode === 'custom') return <span className="portal-page__preset-chip">自定义规则（未关联设定档）</span>;
+    return null;
+  })();
+
   return <div className="portal-page__preset">
-    <strong>字段规则与告知说明</strong>
+    <div className="portal-page__preset-head">
+      <strong>字段规则与告知说明</strong>
+      {statusChip}
+    </div>
     <div className="portal-page__preset-bar">
       <select aria-label="字段规则与告知说明来源" disabled={disabled}
         value={selected ? 'profile:' + selected.profileId : fallback}
@@ -125,18 +137,32 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
         </optgroup>
         {mode !== 'event' && <option value="__custom__">自定义规则</option>}
       </select>
-      {icon('以当前设定另存为新设定档', BookmarkPlus, profiles.length >= 30, () => toggle('create'))}
-      {icon('以当前设定覆盖更新所选设定档', Save, !changed, () => void save('update', base ?? undefined))}
-      {icon('重命名所选设定档', Pencil, !base, () => toggle('rename'))}
-      {icon('删除所选设定档', Trash2, !base, () => toggle('delete'))}
-      {changed && <small className="portal-page__hint">已修改</small>}
-      {needsReload && <>
-        <small className="portal-page__hint" role="status">
-          {base ? '设定档已有新版本' : '载入当前版本后可编辑设定档'}
-        </small>
-        {icon('重新套用最新设定档到表单', RotateCw, false, () => select(selected, false))}
-      </>}
+      <div className="portal-page__preset-actions">
+        {changed && base && (
+          <button type="button" className="portal-page__preset-text-btn" data-tone="primary"
+            title={`将当前设定覆盖更新「${base.name}」`} disabled={disabled}
+            onClick={() => void save('update', base)}>
+            <Save size={13} aria-hidden="true" />更新当前设定档
+          </button>
+        )}
+        {canCreate && (
+          <button type="button" className="portal-page__preset-text-btn"
+            title="以当前设定另存为新设定档" disabled={disabled}
+            onClick={() => toggle('create')}>
+            <BookmarkPlus size={13} aria-hidden="true" />另存为…
+          </button>
+        )}
+        {base && iconBtn('重命名所选设定档', Pencil, () => toggle('rename'))}
+        {base && iconBtn('删除所选设定档', Trash2, () => toggle('delete'))}
+      </div>
     </div>
+    {needsReload && <div className="portal-page__preset-notice" role="status">
+      <span>{base ? `「${selected?.name}」已有新版本可套用` : '载入当前版本后可编辑设定档'}</span>
+      <button type="button" className="portal-page__preset-text-btn"
+        disabled={disabled} onClick={() => select(selected, false)}>
+        <RotateCw size={13} aria-hidden="true" />套用最新版
+      </button>
+    </div>}
     {drawer && <div className="portal-page__preset-drawer">
       {drawer.action === 'delete' ? <>
         <span>删除设定档「{drawer.profile?.name}」？</span>
@@ -151,9 +177,17 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
               void save(drawer.action, drawer.action === 'create' ? undefined : drawer.profile);
             }
           }} />
-        {icon('保存设定档名称', Check, !name.trim(), () => void save(drawer.action, drawer.action === 'create' ? undefined : drawer.profile))}
+        <button type="button" className="portal-page__preset-icon" title="保存设定档名称"
+          aria-label="保存设定档名称" disabled={disabled || !name.trim()}
+          onClick={() => void save(drawer.action, drawer.action === 'create' ? undefined : drawer.profile)}>
+          <Check size={14} aria-hidden="true" />
+        </button>
       </>}
-      {icon('取消', X, false, () => { setDrawer(null); setError(''); })}
+      <button type="button" className="portal-page__preset-icon" title="取消"
+        aria-label="取消" disabled={disabled}
+        onClick={() => { setDrawer(null); setError(''); }}>
+        <X size={14} aria-hidden="true" />
+      </button>
     </div>}
     {message && <small role="status">{message}</small>}
     {error && <small className="portal-page__error" role="alert">{error}</small>}
