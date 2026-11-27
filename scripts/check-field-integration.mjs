@@ -598,8 +598,25 @@ try {
     await verify(file);
   }
 
+  stage = 'customer portal policies';
+  const policyBytes = await readFile(new URL('../database/customer-portal-policies.sql', import.meta.url));
+  const policyMigration = await readFile(new URL('../supabase/migrations/20261127160000_customer_portal_policies.sql', import.meta.url));
+  assert.deepEqual(policyMigration, policyBytes, 'Portal policies migration must match its SQL source byte for byte.');
+  const policyFixture = await readFile(new URL('../database/verify-customer-portal-policies.sql', import.meta.url));
+  for (const bytes of [policyMigration, policyFixture]) {
+    assert.ok(!bytes.includes(13), 'Portal policies SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Portal policies SQL must omit the BOM.');
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  await db.exec(decoder.decode(policyMigration));
+  await verify('verify-customer-portal-policies.sql', decoder.decode(policyFixture));
+  for (const file of ['verify-customer-portal-reversible-links.sql', 'verify-customer-portal.sql', 'verify-field-task-activity-log.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
+    'private.customer_portal_profiles', 'private.customer_portal_event_settings',
     'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',

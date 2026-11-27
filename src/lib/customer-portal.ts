@@ -21,7 +21,75 @@ export type CustomerPortalLockReason =
   | 'pending_allocation'
   | 'settlement_transfer_locked';
 
+export type CustomerPortalFieldMode = 'hidden' | 'optional' | 'required';
+export type CustomerPortalConfigurableFieldKey = 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'priority' | 'note';
+export type CustomerPortalFieldPolicy = {
+  allowAdd: boolean;
+  allowRemove: boolean;
+  referenceUnitPriceMinor: CustomerPortalFieldMode;
+  maxUnitPriceMinor: CustomerPortalFieldMode;
+  priority: CustomerPortalFieldMode;
+  note: CustomerPortalFieldMode;
+};
+export type CustomerPortalNoticeInput = { enabled: boolean; title: string; body: string };
+export type CustomerPortalNoticeConfig = CustomerPortalNoticeInput & { version: number };
+export type CustomerPortalActiveNotice = { title: string; body: string; version: number; contentHash: string };
+export type CustomerPortalEventSettings = {
+  configured: boolean;
+  revision: number;
+  defaultAccessMode: CustomerPortalAccessMode;
+  defaultExpiryDays: number | null;
+  fieldPolicy: CustomerPortalFieldPolicy;
+  notice: CustomerPortalNoticeConfig;
+  sourceProfileId: string | null;
+  sourceProfileName: string | null;
+  updatedAt: string | null;
+};
+export type CustomerPortalProfile = {
+  profileId: string;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  accessMode: CustomerPortalAccessMode;
+  defaultExpiryDays: number | null;
+  fieldPolicy: CustomerPortalFieldPolicy;
+  notice: CustomerPortalNoticeConfig;
+  revision: number;
+  updatedAt: string;
+};
+export type CustomerPortalOverrideMode = 'keep' | 'inherit' | 'custom';
+export type CustomerPortalUpdateEventSettingsInput = {
+  expectedRevision: number;
+  defaultAccessMode: CustomerPortalAccessMode;
+  defaultExpiryDays: number | null;
+  fieldPolicy: CustomerPortalFieldPolicy;
+  notice: CustomerPortalNoticeInput;
+  sourceProfileId?: string | null;
+};
+export type CustomerPortalSaveProfileInput = {
+  profileId?: string | null;
+  expectedRevision?: number | null;
+  name: string;
+  description?: string;
+  isDefault: boolean;
+  accessMode: CustomerPortalAccessMode;
+  defaultExpiryDays: number | null;
+  fieldPolicy: CustomerPortalFieldPolicy;
+  notice: CustomerPortalNoticeInput;
+};
+export type CustomerPortalDeleteProfileInput = { profileId: string; expectedRevision: number };
+
+export const DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY: CustomerPortalFieldPolicy = Object.freeze({
+  allowAdd: true, allowRemove: true, referenceUnitPriceMinor: 'optional', maxUnitPriceMinor: 'optional',
+  priority: 'optional', note: 'optional',
+});
+export const CUSTOMER_PORTAL_NOTICE_ACK_PREFIX = 'sokubuy.portal-notice-ack.v1:';
+
 export type CustomerPortalLinkSummary = {
+  fieldPolicyOverride: CustomerPortalFieldPolicy | null;
+  effectiveFieldPolicy: CustomerPortalFieldPolicy;
+  noticeOverride: CustomerPortalNoticeConfig | null;
+  effectiveNotice: CustomerPortalActiveNotice | null;
   linkId: string;
   customerId: string;
   customerName: string;
@@ -68,6 +136,10 @@ export type CustomerPortalAuditEvent = {
 };
 
 export type CustomerPortalLinksResponse = {
+  isTeamMember: boolean;
+  canManageTeamProfiles: boolean;
+  eventSettings: CustomerPortalEventSettings;
+  teamProfiles: CustomerPortalProfile[];
   eventId: string;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
@@ -77,6 +149,8 @@ export type CustomerPortalLinksResponse = {
 };
 
 export type CustomerPortalInfo = {
+  fieldPolicy: CustomerPortalFieldPolicy;
+  notice: CustomerPortalActiveNotice | null;
   linkId: string;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
@@ -189,14 +263,14 @@ export type CustomerPortalAddItemDraft = {
   taskId?: string;
   name: string;
   quantity: number;
-  referenceUnitPriceMinor: number | null;
-  maxUnitPriceMinor: number | null;
+  referenceUnitPriceMinor?: number | null;
+  maxUnitPriceMinor?: number | null;
 };
 
 export type CustomerPortalAddDraft = {
   boothId: string;
   joinedBoothId?: string;
-  priority: DemandPriority;
+  priority?: DemandPriority;
   note?: string | null;
   items: readonly CustomerPortalAddItemDraft[];
 };
@@ -213,6 +287,8 @@ export type CustomerPortalEditPatch = {
 };
 
 export type CustomerPortalCreateLinkInput = {
+  fieldPolicyOverride?: CustomerPortalFieldPolicy | null;
+  noticeOverride?: CustomerPortalNoticeInput | null;
   customerId?: string | null;
   customerName?: string | null;
   accessMode: CustomerPortalAccessMode;
@@ -229,6 +305,10 @@ export type CustomerPortalCreateLinkResult = {
 };
 
 export type CustomerPortalUpdateLinkInput = {
+  policyMode?: CustomerPortalOverrideMode;
+  fieldPolicyOverride?: CustomerPortalFieldPolicy | null;
+  noticeMode?: CustomerPortalOverrideMode;
+  noticeOverride?: CustomerPortalNoticeInput | null;
   linkId: string;
   expectedRevision: number;
   accessMode: CustomerPortalAccessMode;
@@ -300,6 +380,13 @@ export class CustomerPortalLockedError extends Error {
   constructor(message = '该需求当前已锁定，无法修改或删除。') {
     super(message);
     this.name = 'CustomerPortalLockedError';
+  }
+}
+
+export class CustomerPortalPolicyError extends CustomerPortalLockedError {
+  constructor(message = '当前分享链接的填写规则或权限已调整，请刷新页面后重试。') {
+    super(message);
+    this.name = 'CustomerPortalPolicyError';
   }
 }
 
@@ -545,6 +632,126 @@ function decodeNumberingRule(value: unknown, message: string): NumberingRule | u
   };
 }
 
+const FIELD_LABELS: Record<CustomerPortalConfigurableFieldKey, string> = {
+  referenceUnitPriceMinor: '参考单价', maxUnitPriceMinor: '单价上限', priority: '优先级', note: '备注',
+};
+const FIELD_KEYS = Object.keys(FIELD_LABELS) as CustomerPortalConfigurableFieldKey[];
+
+function fieldMode(value: unknown, message: string): CustomerPortalFieldMode {
+  if (value !== 'hidden' && value !== 'optional' && value !== 'required') throw new Error(message);
+  return value;
+}
+
+function decodeFieldPolicy(value: unknown, message: string): CustomerPortalFieldPolicy {
+  const row = asRecord(value, message);
+  if (Object.keys(row).length !== 6 || typeof row.allowAdd !== 'boolean' || typeof row.allowRemove !== 'boolean') {
+    throw new Error(message);
+  }
+  return {
+    allowAdd: row.allowAdd, allowRemove: row.allowRemove,
+    referenceUnitPriceMinor: fieldMode(row.referenceUnitPriceMinor, message),
+    maxUnitPriceMinor: fieldMode(row.maxUnitPriceMinor, message),
+    priority: fieldMode(row.priority, message), note: fieldMode(row.note, message),
+  };
+}
+
+function portalText(value: unknown, max: number, multiline: boolean, trim: boolean, message: string): string {
+  if (typeof value !== 'string' || (multiline ? NOTE_CONTROLS_RE : TEXT_CONTROLS_RE).test(value)) throw new Error(message);
+  const text = trim ? value.trim() : value;
+  if ([...text].length > max) throw new Error(message);
+  return text;
+}
+
+function noticeText(row: Record<string, unknown>, enabled: boolean, trim: boolean, message: string) {
+  const title = portalText(row.title, 120, false, trim, message);
+  const body = portalText(row.body, 4000, true, trim, message);
+  if (enabled && (!title.trim() || !body.trim())) throw new Error(message);
+  return { title, body };
+}
+
+function noticeInput(value: unknown, message: string): CustomerPortalNoticeInput {
+  const row = asRecord(value, message);
+  if (typeof row.enabled !== 'boolean' || Object.keys(row).some(key => !['enabled', 'title', 'body', 'version'].includes(key))) {
+    throw new Error(message);
+  }
+  return { enabled: row.enabled, ...noticeText(row, row.enabled, true, message) };
+}
+
+function decodeNotice(value: unknown, message: string): CustomerPortalNoticeConfig {
+  const row = asRecord(value, message);
+  if (Object.keys(row).length !== 4 || typeof row.enabled !== 'boolean' || !isPortalCounter(row.version)
+    || (row.enabled && row.version === 0)) throw new Error(message);
+  return { enabled: row.enabled, ...noticeText(row, row.enabled, false, message), version: row.version };
+}
+
+function isPortalCounter(value: unknown): value is number {
+  return isNonNegativeSafeInt(value) && value <= 2_147_483_647;
+}
+
+function isNoticeAck(value: unknown): value is Pick<CustomerPortalActiveNotice, 'version' | 'contentHash'> {
+  return isRecord(value) && isPortalCounter(value.version) && value.version > 0
+    && typeof value.contentHash === 'string' && LOWER_HEX_TOKEN_RE.test(value.contentHash);
+}
+
+function decodeActiveNotice(value: unknown, message: string): CustomerPortalActiveNotice | null {
+  if (value == null) return null;
+  const row = asRecord(value, message);
+  const { title, body } = noticeText(row, true, false, message);
+  if (!isNoticeAck(row) || Object.keys(row).length !== 4) throw new Error(message);
+  return { title, body, version: row.version, contentHash: row.contentHash };
+}
+
+function expiryDays(value: unknown, message: string): number | null {
+  if (value === null || (isNonNegativeSafeInt(value) && value >= 1 && value <= 365)) return value;
+  throw new Error(message);
+}
+
+function profileName(value: unknown, message: string, trim = false): string {
+  const name = portalText(value, 80, false, trim, message);
+  if (!name.trim()) throw new Error(message);
+  return name;
+}
+
+function defaultEventSettings(): CustomerPortalEventSettings {
+  return {
+    configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
+    fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, notice: { enabled: false, title: '', body: '', version: 0 },
+    sourceProfileId: null, sourceProfileName: null, updatedAt: null,
+  };
+}
+
+function decodeEventSettings(value: unknown, message: string): CustomerPortalEventSettings {
+  const row = asRecord(value, message);
+  if (typeof row.configured !== 'boolean' || !isPortalCounter(row.revision) || row.configured !== (row.revision > 0)
+    || !ACCESS_MODES.has(row.defaultAccessMode as CustomerPortalAccessMode)
+    || (row.configured ? !isTimestamp(row.updatedAt) : row.updatedAt !== null)
+    || (row.sourceProfileId !== null && !isUuid(row.sourceProfileId))
+    || (row.sourceProfileId === null) !== (row.sourceProfileName === null)) throw new Error(message);
+  const result = {
+    configured: row.configured, revision: row.revision, defaultAccessMode: row.defaultAccessMode as CustomerPortalAccessMode,
+    defaultExpiryDays: expiryDays(row.defaultExpiryDays, message), fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message),
+    notice: decodeNotice(row.notice, message), updatedAt: row.updatedAt as string | null, sourceProfileId: row.sourceProfileId,
+    sourceProfileName: row.sourceProfileName === null ? null : profileName(row.sourceProfileName, message),
+  };
+  if (!result.configured && (result.defaultAccessMode !== 'read_only' || result.defaultExpiryDays !== 30 || result.sourceProfileId !== null
+    || !sameCustomerPortalFieldPolicy(result.fieldPolicy, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY)
+    || result.notice.version !== 0 || result.notice.enabled || result.notice.title || result.notice.body)) throw new Error(message);
+  return result;
+}
+
+function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
+  const row = asRecord(value, message);
+  const notice = decodeNotice(row.notice, message);
+  if (!isUuid(row.profileId) || typeof row.isDefault !== 'boolean' || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
+    || !isPortalCounter(row.revision) || row.revision < 1 || !isTimestamp(row.updatedAt)
+    || notice.version !== Number(notice.enabled)) throw new Error(message);
+  return {
+    profileId: row.profileId, name: profileName(row.name, message), description: portalText(row.description, 300, true, false, message),
+    isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: expiryDays(row.defaultExpiryDays, message),
+    fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message), notice, revision: row.revision, updatedAt: row.updatedAt,
+  };
+}
+
 function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkSummary {
   const row = asRecord(value, message);
   const rawToken = row.token === undefined ? null : row.token;
@@ -568,7 +775,18 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
   if ((status === 'revoked') !== (row.revokedAt !== null)) {
     throw new Error(message);
   }
+  const fieldPolicyOverride = row.fieldPolicyOverride == null ? null : decodeFieldPolicy(row.fieldPolicyOverride, message);
+  const effectiveFieldPolicy = row.effectiveFieldPolicy === undefined ? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY : decodeFieldPolicy(row.effectiveFieldPolicy, message);
+  const noticeOverride = row.noticeOverride == null ? null : decodeNotice(row.noticeOverride, message);
+  const effectiveNotice = decodeActiveNotice(row.effectiveNotice, message);
+  if (fieldPolicyOverride && row.effectiveFieldPolicy !== undefined && !sameCustomerPortalFieldPolicy(fieldPolicyOverride, effectiveFieldPolicy)) {
+    throw new Error(message);
+  }
+  if (noticeOverride && row.effectiveNotice !== undefined && (noticeOverride.enabled !== (effectiveNotice !== null)
+    || (effectiveNotice && (noticeOverride.version !== effectiveNotice.version || noticeOverride.title !== effectiveNotice.title
+      || noticeOverride.body !== effectiveNotice.body)))) throw new Error(message);
   return {
+    fieldPolicyOverride, effectiveFieldPolicy, noticeOverride, effectiveNotice,
     linkId: row.linkId,
     customerId: row.customerId,
     customerName: row.customerName,
@@ -659,7 +877,15 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     };
   });
 
+  const { isTeamMember = false, canManageTeamProfiles = false, teamProfiles: rawProfiles = [] } = row;
+  if (typeof isTeamMember !== 'boolean' || typeof canManageTeamProfiles !== 'boolean' || !Array.isArray(rawProfiles)
+    || rawProfiles.length > 30 || (!isTeamMember && (canManageTeamProfiles || rawProfiles.length))) throw new Error(message);
+  const teamProfiles = rawProfiles.map(profile => decodeProfile(profile, message));
+  if (new Set(teamProfiles.map(profile => profile.profileId)).size !== teamProfiles.length
+    || teamProfiles.filter(profile => profile.isDefault).length > 1) throw new Error(message);
   return {
+    isTeamMember, canManageTeamProfiles, teamProfiles,
+    eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,
     eventName: row.eventName,
     eventStatus: row.eventStatus as CustomerPortalEventStatus,
@@ -780,6 +1006,8 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   }
 
   const portal: CustomerPortalInfo = {
+    fieldPolicy: portalRaw.fieldPolicy === undefined ? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY : decodeFieldPolicy(portalRaw.fieldPolicy, message),
+    notice: decodeActiveNotice(portalRaw.notice, message),
     linkId: portalRaw.linkId,
     eventName: portalRaw.eventName,
     eventStatus: portalRaw.eventStatus as CustomerPortalEventStatus,
@@ -902,7 +1130,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     };
   });
 
-  if (!portal.effectiveCanEdit && root.catalog !== null) {
+  if ((!portal.effectiveCanEdit || !portal.fieldPolicy.allowAdd) && root.catalog !== null) {
     throw new Error(message);
   }
   const catalog = root.catalog === null ? null : decodePortalCatalog(root.catalog, message);
@@ -975,6 +1203,18 @@ function mapAnonPortalError(
     throw new CustomerPortalConflictError();
   }
   if (error.code === '23514') {
+    const serverMessage = error.message?.trim();
+    if (serverMessage === 'Adding new demands is disabled for this share link.') {
+      throw new CustomerPortalPolicyError('当前分享链接未开放新增需求，请刷新页面核对最新权限。');
+    }
+    if (serverMessage === 'Removing demands is disabled for this share link.') {
+      throw new CustomerPortalPolicyError('当前分享链接未开放撤回需求，请刷新页面核对最新权限。');
+    }
+    for (const key of FIELD_KEYS) {
+      if (serverMessage === `Field "${key}" is disabled for this share link.`) {
+        throw new CustomerPortalPolicyError(`当前分享链接已关闭「${FIELD_LABELS[key]}」填写，请刷新页面后重试。`);
+      }
+    }
     if (context.operation === 'add') {
       throw new CustomerPortalLockedError('活动或该活动日当前无法新增需求，请刷新页面核对最新状态。');
     }
@@ -988,6 +1228,12 @@ function mapAnonPortalError(
     );
   }
   if (error.code && ['22023', '22P02', '22003'].includes(error.code)) {
+    if (error.code === '22023') {
+      const serverMessage = error.message?.trim();
+      for (const key of FIELD_KEYS) {
+        if (serverMessage === `Field "${key}" is required for this share link.`) throw new Error(`请填写必填项「${FIELD_LABELS[key]}」。`);
+      }
+    }
     throw new Error('请核对摊位、商品名称、数量、价格或备注后再提交。');
   }
   if (error.code === '23505') {
@@ -1360,6 +1606,8 @@ export async function createCustomerPortalLink(
     p_rotate: Boolean(input.rotate),
     p_expected_link_id: expectedLinkId,
     p_expected_revision: expectedRevision,
+    ...(input.fieldPolicyOverride == null ? {} : { p_field_policy_override: decodeFieldPolicy(input.fieldPolicyOverride, '字段策略无效。') }),
+    ...(input.noticeOverride == null ? {} : { p_notice_override: noticeInput(input.noticeOverride, '公告内容无效。') }),
   };
   const { client, userId } = scope;
 
@@ -1389,6 +1637,22 @@ export async function createCustomerPortalLink(
   });
 }
 
+function linkOverrideParams(input: CustomerPortalUpdateLinkInput): Record<string, unknown> {
+  const { policyMode = 'keep', noticeMode = 'keep', fieldPolicyOverride, noticeOverride } = input;
+  if (input.policyMode === undefined && input.noticeMode === undefined && fieldPolicyOverride === undefined && noticeOverride === undefined) return {};
+  const modes = ['keep', 'inherit', 'custom'];
+  if (!modes.includes(policyMode) || !modes.includes(noticeMode)
+    || (policyMode === 'custom') !== (fieldPolicyOverride != null) || (noticeMode === 'custom') !== (noticeOverride != null)) {
+    throw new Error('请核对链接覆盖模式与对应的字段策略或公告。');
+  }
+  return {
+    p_policy_mode: policyMode,
+    p_field_policy_override: fieldPolicyOverride == null ? null : decodeFieldPolicy(fieldPolicyOverride, '字段策略无效。'),
+    p_notice_mode: noticeMode,
+    p_notice_override: noticeOverride == null ? null : noticeInput(noticeOverride, '公告内容无效。'),
+  };
+}
+
 export async function updateCustomerPortalLink(
   scope: TaskManagementScope,
   input: CustomerPortalUpdateLinkInput,
@@ -1410,6 +1674,7 @@ export async function updateCustomerPortalLink(
     p_team_id: scope.teamId,
     p_event_id: scope.eventId,
     p_operation_id: operationId,
+    ...linkOverrideParams(input),
     p_link_id: input.linkId,
     p_expected_revision: input.expectedRevision,
     p_access_mode: input.accessMode,
@@ -1503,7 +1768,7 @@ export async function addCustomerPortalDemand(
   if (draft.joinedBoothId !== undefined && (!isUuid(draft.joinedBoothId) || draft.joinedBoothId === draft.boothId)) {
     throw new Error('请选择有效的合摊编号。');
   }
-  if (!PRIORITIES.has(draft.priority)) throw new Error('请选择有效的优先级。');
+  if (draft.priority !== undefined && !PRIORITIES.has(draft.priority)) throw new Error('请选择有效的优先级。');
   if (!Array.isArray(draft.items) || draft.items.length < 1 || draft.items.length > 50) {
     throw new Error('请填写 1 至 50 项商品需求。');
   }
@@ -1525,22 +1790,23 @@ export async function addCustomerPortalDemand(
     if (!isQuantity(item.quantity)) {
       throw new Error('购买数量须为 1 至 1,000,000 的整数。');
     }
-    if (!isNullableMinor(item.referenceUnitPriceMinor) || !isNullableMinor(item.maxUnitPriceMinor)) {
+    if ((item.referenceUnitPriceMinor !== undefined && !isNullableMinor(item.referenceUnitPriceMinor))
+      || (item.maxUnitPriceMinor !== undefined && !isNullableMinor(item.maxUnitPriceMinor))) {
       throw new Error('单价须为空或非负整数。');
     }
     return {
       taskId,
       name,
       quantity: item.quantity,
-      referenceUnitPriceMinor: item.referenceUnitPriceMinor,
-      maxUnitPriceMinor: item.maxUnitPriceMinor,
+      ...(item.referenceUnitPriceMinor === undefined ? {} : { referenceUnitPriceMinor: item.referenceUnitPriceMinor }),
+      ...(item.maxUnitPriceMinor === undefined ? {} : { maxUnitPriceMinor: item.maxUnitPriceMinor }),
     };
   });
 
   const command: Record<string, unknown> = {
     boothId: draft.boothId,
     ...(draft.joinedBoothId !== undefined ? { joinedBoothId: draft.joinedBoothId } : {}),
-    priority: draft.priority,
+    ...(draft.priority === undefined ? {} : { priority: draft.priority }),
     ...(validatedNote !== undefined ? { note: validatedNote } : {}),
     items,
   };
@@ -1696,4 +1962,133 @@ export async function removeCustomerPortalTask(
       revision: row.revision,
     };
   });
+}
+
+type PortalTeamScope = Pick<TaskManagementScope, 'client' | 'teamId' | 'userId'>;
+type SettingsRpc = 'save_customer_portal_profile' | 'delete_customer_portal_profile' | 'update_customer_portal_event_settings';
+
+async function portalSettingsRequest(scope: PortalTeamScope, rpc: SettingsRpc, params: Record<string, unknown>,
+  operationId: string, signal: AbortSignal): Promise<Record<string, unknown>> {
+  signal.throwIfAborted();
+  if (!isUuid(scope.teamId) || !isUuid(scope.userId) || !isUuid(operationId)) throw new Error('团队、账号或操作编号无效。');
+  const { client, teamId, userId } = scope;
+  return withFieldRequestDeadline(signal, async deadline => {
+    const bearer = await mapRequestBearer(client, userId, deadline);
+    const { data, error } = await client.rpc(rpc, { p_team_id: teamId, p_operation_id: operationId, ...params })
+      .setHeader('Authorization', bearer).abortSignal(deadline);
+    deadline.throwIfAborted();
+    await mapRequestBearer(client, userId, deadline);
+    if (error) {
+      if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无权管理所选的活动设置或团队模板。');
+      if (error.code === '40001') throw new CustomerPortalConflictError('设置已更新，请刷新后重试。');
+      if (error.code === '23514' && rpc === 'save_customer_portal_profile') throw new Error('每个团队最多可保存 30 个模板。');
+      if (error.code === '23505' && error.message?.trim() === 'A portal profile with this name already exists.') throw new Error('已有同名团队模板。');
+      if (error.code === '23505') throw new Error('此操作编号已保存过其他内容，请刷新后核对。');
+      throw new Error('暂时无法保存更改，请核对设置后重试。');
+    }
+    return asRecord(data, '保存结果无法确认，请刷新核对。');
+  });
+}
+
+export async function updateCustomerPortalEventSettings(scope: TaskManagementScope, input: CustomerPortalUpdateEventSettingsInput,
+  operationId: string, signal: AbortSignal): Promise<CustomerPortalEventSettings> {
+  validateManagerScope(scope);
+  const message = '活动分享设置无效。';
+  if (!isPortalCounter(input.expectedRevision) || !ACCESS_MODES.has(input.defaultAccessMode)
+    || (input.sourceProfileId != null && !isUuid(input.sourceProfileId))) throw new Error(message);
+  const row = await portalSettingsRequest(scope, 'update_customer_portal_event_settings', {
+    p_event_id: scope.eventId, p_expected_revision: input.expectedRevision,
+    p_settings: {
+      defaultAccessMode: input.defaultAccessMode, defaultExpiryDays: expiryDays(input.defaultExpiryDays, message),
+      fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
+      sourceProfileId: input.sourceProfileId ?? null,
+    },
+  }, operationId, signal);
+  const settings = decodeEventSettings(row.eventSettings, message);
+  if (!settings.configured || settings.revision !== input.expectedRevision + 1) throw new Error(message);
+  return settings;
+}
+
+export async function saveCustomerPortalProfile(scope: PortalTeamScope, input: CustomerPortalSaveProfileInput,
+  operationId: string, signal: AbortSignal): Promise<CustomerPortalProfile> {
+  const message = '团队模板资料无效。';
+  const { profileId = null, expectedRevision = null } = input;
+  if (profileId === null ? expectedRevision !== null
+    : !isUuid(profileId) || !isPortalCounter(expectedRevision) || expectedRevision < 1) throw new Error(message);
+  if (typeof input.isDefault !== 'boolean' || !ACCESS_MODES.has(input.accessMode)) throw new Error(message);
+  const row = await portalSettingsRequest(scope, 'save_customer_portal_profile', {
+    p_profile_id: profileId, p_expected_revision: expectedRevision,
+    p_payload: {
+      name: profileName(input.name, message, true), description: portalText(input.description ?? '', 300, true, false, message),
+      isDefault: input.isDefault, accessMode: input.accessMode, defaultExpiryDays: expiryDays(input.defaultExpiryDays, message),
+      fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
+    },
+  }, operationId, signal);
+  const profile = decodeProfile(row.profile, message);
+  if ((profileId !== null && profile.profileId.toLowerCase() !== profileId.toLowerCase())
+    || profile.revision !== (expectedRevision ?? 0) + 1) throw new Error(message);
+  return profile;
+}
+
+export async function deleteCustomerPortalProfile(scope: PortalTeamScope, input: CustomerPortalDeleteProfileInput,
+  operationId: string, signal: AbortSignal): Promise<{ profileId: string; archivedAt: string }> {
+  const message = '团队模板编号或版本无效。';
+  if (!isUuid(input.profileId) || !isPortalCounter(input.expectedRevision) || input.expectedRevision < 1) throw new Error(message);
+  const row = await portalSettingsRequest(scope, 'delete_customer_portal_profile', {
+    p_profile_id: input.profileId, p_expected_revision: input.expectedRevision,
+  }, operationId, signal);
+  if (!isUuid(row.profileId) || row.profileId.toLowerCase() !== input.profileId.toLowerCase() || !isTimestamp(row.archivedAt)) {
+    throw new Error('删除结果无法确认，请刷新核对。');
+  }
+  return { profileId: row.profileId, archivedAt: row.archivedAt };
+}
+
+export function sameCustomerPortalFieldPolicy(a: CustomerPortalFieldPolicy | null | undefined,
+  b: CustomerPortalFieldPolicy | null | undefined): boolean {
+  if (a == null || b == null) return a == null && b == null;
+  return a.allowAdd === b.allowAdd && a.allowRemove === b.allowRemove && FIELD_KEYS.every(key => a[key] === b[key]);
+}
+
+export function sameCustomerPortalNotice(a: CustomerPortalNoticeInput | CustomerPortalNoticeConfig | null | undefined,
+  b: CustomerPortalNoticeInput | CustomerPortalNoticeConfig | null | undefined): boolean {
+  if (a == null || b == null) return a == null && b == null;
+  return a.enabled === b.enabled && a.title === b.title && a.body === b.body;
+}
+
+export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy): string {
+  const modes = { required: '必填', optional: '选填', hidden: '隐藏' };
+  return [policy.allowAdd ? '允许新增' : '禁止新增', policy.allowRemove ? '允许撤回' : '禁止撤回',
+    ...FIELD_KEYS.map(key => FIELD_LABELS[key] + modes[policy[key]])].join(' · ');
+}
+
+type NoticeAck = Pick<CustomerPortalActiveNotice, 'version' | 'contentHash'>;
+
+export function readPortalNoticeAck(linkId: string, storage?: Pick<Storage, 'getItem'> | null): NoticeAck | null {
+  if (!isUuid(linkId)) return null;
+  try {
+    const target = storage === undefined ? globalThis.localStorage : storage;
+    const value = target?.getItem(CUSTOMER_PORTAL_NOTICE_ACK_PREFIX + linkId.toLowerCase());
+    const ack: unknown = value ? JSON.parse(value) : null;
+    return isNoticeAck(ack) ? { version: ack.version, contentHash: ack.contentHash } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePortalNoticeAck(linkId: string, notice: NoticeAck, storage?: Pick<Storage, 'setItem'> | null): void {
+  if (!isUuid(linkId) || !isNoticeAck(notice)) return;
+  try {
+    const target = storage === undefined ? globalThis.localStorage : storage;
+    target?.setItem(CUSTOMER_PORTAL_NOTICE_ACK_PREFIX + linkId.toLowerCase(),
+      JSON.stringify({ version: notice.version, contentHash: notice.contentHash }));
+  } catch {
+    // Some browsers deny or limit local storage.
+  }
+}
+
+export function shouldShowPortalNotice(linkId: string, notice: CustomerPortalActiveNotice | null,
+  storage?: Pick<Storage, 'getItem'> | null): boolean {
+  if (!notice) return false;
+  const ack = readPortalNoticeAck(linkId, storage);
+  return !ack || ack.version !== notice.version || ack.contentHash !== notice.contentHash;
 }
