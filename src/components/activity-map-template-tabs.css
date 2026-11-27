@@ -6,6 +6,9 @@
 }
 
 .activity-map-template-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 8px 9px;
   min-height: 40px;
   color: var(--mm-muted);
@@ -31,4 +34,30 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
   border-radius: var(--ui-r-xs);
+}
+
+.activity-map-template-tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: 999px;
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.activity-map-template-tab-count[data-empty] {
+  border-color: var(--mm-line);
+  color: var(--mm-muted);
+  background-color: var(--mm-surface);
+}
+
+.activity-map-template-tabs > button:not([aria-selected='true']) .activity-map-template-tab-count:not([data-empty]) {
+  opacity: 0.86;
 }

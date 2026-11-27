@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronRight, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { ChevronRight, Download, Image as ImageIcon, LoaderCircle, Trash2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { deleteHallMapBackground, loadHallMapBackgrounds, type CloudMapScope, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
+import { downloadHallMapBackground } from '../lib/hall-map-background-download.ts';
 import { operationId } from '../lib/id.ts';
 import './hall-map-background-library.css';
 
@@ -21,11 +22,14 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
   const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<HallMapBackground[]>();
   const [error, setError] = useState('');
+  const [downloadingHash, setDownloadingHash] = useState<string>();
+  const [downloadError, setDownloadError] = useState('');
   const [removal, setRemoval] = useState<{ row: HallMapBackground; operationId: string }>();
   const [removing, setRemoving] = useState(false);
   const [removalError, setRemovalError] = useState('');
   const confirmation = useRef<HTMLDialogElement>(null);
   const removalRequest = useRef<AbortController>(null);
+  const downloadRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setRows(undefined);
@@ -39,12 +43,41 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
   }, [client, scope, hallId, expanded, attempt, revisionKey]);
 
   useEffect(() => {
+    downloadRequest.current?.abort();
+    downloadRequest.current = null;
+    setDownloadingHash(undefined);
+    setDownloadError('');
+    return () => {
+      downloadRequest.current?.abort();
+      downloadRequest.current = null;
+    };
+  }, [client, scope, hallId, expanded]);
+
+  useEffect(() => {
     if (!removal) return;
     const dialog = confirmation.current;
     dialog?.showModal();
     return () => { if (dialog?.open) dialog.close(); };
   }, [removal]);
   useEffect(() => () => removalRequest.current?.abort(), []);
+
+  async function downloadBackground(row: HallMapBackground) {
+    if (disabled || removing || downloadRequest.current) return;
+    const request = new AbortController();
+    downloadRequest.current = request;
+    setDownloadingHash(row.imageHash);
+    setDownloadError('');
+    try {
+      await downloadHallMapBackground(client, scope, row, { signal: request.signal });
+    } catch (cause) {
+      if (!request.signal.aborted) {
+        setDownloadError(cause instanceof Error && cause.message ? cause.message : '底图原图暂时无法下载，请重试。');
+      }
+    } finally {
+      if (downloadRequest.current === request) downloadRequest.current = null;
+      if (!request.signal.aborted) setDownloadingHash(undefined);
+    }
+  }
 
   async function removeBackground() {
     if (!removal || !allowDelete || disabled || removalRequest.current) return;
@@ -68,34 +101,56 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
     }
   }
 
+  const downloadingRow = downloadingHash ? rows?.find(row => row.imageHash === downloadingHash) : undefined;
+
   return <section className="hall-map-background-library">
     <button className="hall-map-background-library-heading" type="button" aria-expanded={expanded} aria-controls={contentId}
       onClick={() => setExpanded(value => !value)}>
-      <ImageIcon size={16} aria-hidden="true" />地图底图库<ChevronRight className="hall-map-background-library-chevron" size={16} aria-hidden="true" />
+      <ImageIcon size={16} aria-hidden="true" />地图底图库
+      {downloadingHash && <span className="hall-map-background-library-status" aria-hidden="true">正在下载原图…</span>}
+      <ChevronRight className="hall-map-background-library-chevron" size={16} aria-hidden="true" />
     </button>
     <div id={contentId} hidden={!expanded}>
       {expanded && (error ? <p className="hall-map-background-library-message" role="alert">{error}{' '}
         <button className="map-management-link" type="button" onClick={() => setAttempt(value => value + 1)}>重试</button>
       </p> : !rows ? <p className="hall-map-background-library-message" role="status">正在读取底图…</p>
-        : rows.length ? <ul className="hall-map-background-library-grid">
-          {rows.map(row => {
-            const details = <>
-              <span className="hall-map-background-library-image">
-                {row.previewUrl ? <img src={row.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={22} aria-hidden="true" />}
-              </span>
-              <strong>{row.background.name}</strong><small>{row.background.width} × {row.background.height}</small>
-            </>;
-            return <li key={row.imageHash}>{onCreate ? <button type="button" className="hall-map-background-library-card" disabled={disabled}
-              aria-label={`用${row.background.name}新建地图模板`} onClick={() => onCreate(row)}>{details}</button>
-              : <div className="hall-map-background-library-card">{details}</div>}
-              {allowDelete && <button className="map-management-icon map-management-danger hall-map-background-library-delete" type="button"
-                disabled={disabled || removing} aria-label={`删除底图 ${row.background.name}`} title="删除底图" onClick={() => {
-                  setRemovalError('');
-                  setRemoval({ row, operationId: operationId() });
-                }}><Trash2 size={14} aria-hidden="true" /></button>}
-            </li>;
-          })}
-        </ul> : <p className="hall-map-background-library-message">此展厅暂无已保存的底图。</p>)}
+        : rows.length ? <>
+          {downloadError && <p className="map-management-error hall-map-background-library-alert" role="alert">{downloadError}</p>}
+          <p className="hall-map-background-library-sr" role="status" aria-live="polite">
+            {downloadingRow ? `正在下载原图 ${downloadingRow.background.name}…` : downloadingHash ? '正在下载原图…' : ''}
+          </p>
+          <ul className="hall-map-background-library-grid">
+            {rows.map(row => {
+              const isDownloading = downloadingHash === row.imageHash;
+              const details = <>
+                <span className="hall-map-background-library-image">
+                  {row.previewUrl ? <img src={row.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <ImageIcon size={22} aria-hidden="true" />}
+                </span>
+                <strong>{row.background.name}</strong><small>{row.background.width} × {row.background.height}</small>
+              </>;
+              return <li key={row.imageHash}>{onCreate ? <button type="button" className="hall-map-background-library-card" disabled={disabled}
+                aria-label={`用${row.background.name}新建地图模板`} onClick={() => onCreate(row)}>{details}</button>
+                : <div className="hall-map-background-library-card">{details}</div>}
+                <div className="hall-map-background-library-actions">
+                  <button className="map-management-icon hall-map-background-library-action hall-map-background-library-download" type="button"
+                    disabled={disabled || removing || Boolean(downloadingHash)} aria-busy={isDownloading || undefined}
+                    data-downloading={isDownloading ? 'true' : undefined}
+                    aria-label={isDownloading ? `正在下载原图 ${row.background.name}` : `下载底图 ${row.background.name}`}
+                    title={isDownloading ? '正在下载原图…' : '下载原图'}
+                    onClick={() => void downloadBackground(row)}>
+                    {isDownloading ? <LoaderCircle size={14} className="hall-map-background-library-spinner" aria-hidden="true" />
+                      : <Download size={14} aria-hidden="true" />}
+                  </button>
+                  {allowDelete && <button className="map-management-icon map-management-danger hall-map-background-library-action hall-map-background-library-delete" type="button"
+                    disabled={disabled || removing || isDownloading} aria-label={`删除底图 ${row.background.name}`} title="删除底图" onClick={() => {
+                      setRemovalError('');
+                      setRemoval({ row, operationId: operationId() });
+                    }}><Trash2 size={14} aria-hidden="true" /></button>}
+                </div>
+              </li>;
+            })}
+          </ul>
+        </> : <p className="hall-map-background-library-message">此展厅暂无已保存的底图。</p>)}
     </div>
     {removal && <dialog ref={confirmation} className="map-management-dialog hall-map-background-library-confirmation"
       aria-labelledby={confirmTitle} onCancel={event => { event.preventDefault(); if (!removing) setRemoval(undefined); }}>

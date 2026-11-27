@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpDown, Crosshair, Grid2X2, ListChecks } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, Crosshair, Grid2X2, Group, ListChecks, X } from 'lucide-react';
 import { buildBoothCode, generateBoothUnits, normalizeBoothText, occupiedBoothNumbers } from '../domain/booths.ts';
 import { MAX_BOOTH_MATRIX_CELLS, planBoothEdits, planBoothMatrix, planBoothNumberReverse, previewBoothMatrix, type BoothMatrix, type CellShape, type MatrixOrder } from '../domain/map-batch.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
@@ -52,7 +52,8 @@ function previewIds(cells: readonly BoothCell[]): (index: number) => string {
 }
 
 export default function MapBatchPanel({ value, onChange, disabled = false, onPreviewChange, matrixOrigin, onRequestMatrixOrigin,
-  selectedCellIds, onSelectedCellIdsChange, registerBeforeLeave, onPendingChange, matrixOnly = false, matrixPreset }: {
+  selectedCellIds, onSelectedCellIdsChange, registerBeforeLeave, onPendingChange, matrixOnly = false, matrixPreset,
+  initialMode = 'matrix', onMakeGroup, labelControls }: {
   value: MapTemplateFile;
   onChange: (value: MapTemplateFile) => boolean | void;
   disabled?: boolean;
@@ -65,8 +66,14 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
   onPendingChange?: (pending: boolean) => void;
   matrixOnly?: boolean;
   matrixPreset?: MatrixPreset;
+  /** Starting tab of the standalone list panel (no canvas selection, not matrix-only). */
+  initialMode?: 'matrix' | 'edit';
+  /** Canvas selection only: groups the selected cells (the editor guards pending edits itself). */
+  onMakeGroup?: () => void;
+  /** Canvas selection only: per-cell label overrides hosted in the bottom collapsible section. */
+  labelControls?: ReactNode;
 }) {
-  const [localMode, setMode] = useState<'matrix' | 'edit'>('matrix');
+  const [localMode, setMode] = useState<'matrix' | 'edit'>(initialMode);
   const [matrix, setMatrix] = useState(() => matrixDefaults(value, matrixPreset));
   const [matrixPaused, setMatrixPaused] = useState(false);
   const [matrixDirty, setMatrixDirty] = useState(false);
@@ -261,10 +268,41 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
 
   const prefixExamples = [...new Set(value.cells.map(cell => cell.prefix))].sort(compareMapPrefixes);
   const numberExample = buildBoothCode({ prefix: 'A', number: 1 }, value.numbering);
-  return <section className="map-batch" aria-label="批量摊位">
+  const overriddenCount = canvasSelection
+    ? value.cells.filter(cell => selection.has(cell.id) && cell.labelStyle && Object.keys(cell.labelStyle).length).length : 0;
+  const editHelp = value.numbering.splitNumbering === 'increment' ? '按原有前缀和编号顺序重新编号，每个双格占用两个连号。' : '填写起始摊位编号数字后，按格子位置从上到下、同一水平线上从左到右重新编号。';
+  const editFields = <>
+    <label>摊位编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
+    <label>起始摊位编号数字<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
+    <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker splitNumbering={value.numbering.splitNumbering} value={editShape} onChange={setEditShape} disabled={disabled || !selectedIds.length} allowUnchanged /></div>
+    <p className="map-batch-help map-batch-wide">{editHelp}</p>
+  </>;
+  const previewBlock = <div className={`map-batch-preview${preview ? '' : ' is-empty'}`}>
+    <h4>{canvasSelection ? '变更后编号预览' : '编号预览'}{preview?.plan && <span>{preview.plan.previewCells.length} 格 · {preview.plan.previewUnits.length} 个摊位</span>}</h4>
+    {preview?.error && <p className="map-batch-error" role="status">{preview.error}</p>}
+    {preview?.plan ? <>
+      <ul aria-label="将生成的摊位编号">
+        {preview.plan.previewUnits.slice(0, visibleCodes).map(unit => <li key={unit.id}><code>{unit.code}</code></li>)}
+      </ul>
+      {preview.plan.previewUnits.length > visibleCodes && <button type="button" className="text-button" onClick={() => setVisibleCodes(count => count + 100)}>再显示 100 个编号</button>}
+    </> : !preview?.error && <p className="map-batch-help">{mode === 'matrix' ? '调整设置后可预览下一批。' : canvasSelection ? '填写前缀、起始数字或格子类型后，可核对新编号。' : '选取格子并填写要修改的设置后，可核对新编号。'}</p>}
+  </div>;
+  const submitButton = <button className="primary" type="submit" disabled={disabled || !preview?.plan || Boolean(preview.error)}>{mode === 'matrix' ? '批量添加到模板' : '应用批量修改'}</button>;
+  const feedback = <>
+    {notice && <p className="map-batch-notice" role="status">{notice}</p>}
+    {failure && <p className="map-batch-error" role="alert">{failure}</p>}
+  </>;
+  return <section className={canvasSelection ? 'map-batch map-batch--canvas' : 'map-batch'} aria-label="批量摊位">
     {!canvasSelection && !matrixOnly && <div className="map-batch-modes" aria-label="批量模式" role="group">
       <button type="button" className="secondary" aria-pressed={mode === 'matrix'} onClick={() => changeMode('matrix')}><Grid2X2 size={15} />矩阵生成</button>
       <button type="button" className="secondary" aria-pressed={mode === 'edit'} onClick={() => changeMode('edit')}><ListChecks size={15} />批量修改</button>
+    </div>}
+    {canvasSelection && <div className="map-batch-quick" role="toolbar" aria-label="选区快捷操作">
+      {onMakeGroup && <button type="button" className="secondary" disabled={disabled || selectedIds.length < 2} title="组成分组 · Ctrl+G" aria-keyshortcuts="Control+G"
+        onClick={onMakeGroup}><Group size={15} aria-hidden="true" />组成分组<kbd>Ctrl+G</kbd></button>}
+      <button type="button" className="secondary" disabled={disabled || selectedIds.length < 2}
+        title="同一前缀内倒转已有的数字编号" onClick={reverseNumbers}><ArrowUpDown size={15} aria-hidden="true" />倒转序号</button>
+      <button type="button" className="secondary" disabled={!selectedIds.length} onClick={() => changeSelection(new Set())}><X size={15} aria-hidden="true" />清空选区</button>
     </div>}
     <datalist id={prefixList}>{prefixExamples.map(prefix => <option key={prefix} value={prefix} />)}</datalist>
     <form className="map-batch-form" aria-label={mode === 'matrix' ? '生成矩阵摊位' : '修改选中的摊位'} onSubmit={applyBatch}>
@@ -293,7 +331,10 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
             if (shape) changeMatrix({ ...matrix, shape });
           }} /></div>
         </fieldset>
-      </> : <>
+      </> : canvasSelection ? <fieldset className="map-batch-fields map-batch-core" disabled={disabled || !selectedIds.length}>
+        <legend>修改所选格子</legend>
+        {editFields}
+      </fieldset> : <>
         <fieldset className="map-batch-fields" disabled={disabled || !choices.length}>
           <legend>选取已有格子</legend>
           <label className="map-batch-wide">筛选摊位号<input type="search" value={query} placeholder={`例如 ${numberExample}`} onChange={event => {
@@ -316,26 +357,19 @@ export default function MapBatchPanel({ value, onChange, disabled = false, onPre
           <legend>修改所选格子</legend>
           <button type="button" className="text-button map-batch-wide" disabled={selectedIds.length < 2}
             title="同一前缀内倒转已有的数字编号" onClick={reverseNumbers}><ArrowUpDown size={15} />倒转序号</button>
-          <label>摊位编号前缀<input value={editPrefix} list={prefixList} maxLength={80} placeholder="保留" onChange={event => setEditPrefix(event.currentTarget.value)} /></label>
-          <label>起始摊位编号数字<input value={editNumber} type="number" inputMode="numeric" min={0} step={1} max={Number.MAX_SAFE_INTEGER} placeholder="保留" onChange={event => setEditNumber(event.currentTarget.value)} /></label>
-          <div className="map-batch-wide"><span>格子类型</span><SplitTypePicker splitNumbering={value.numbering.splitNumbering} value={editShape} onChange={setEditShape} disabled={disabled || !selectedIds.length} allowUnchanged /></div>
-          <p className="map-batch-help map-batch-wide">{value.numbering.splitNumbering === 'increment' ? '按原有前缀和编号顺序重新编号，每个双格占用两个连号。' : '填写起始摊位编号数字后，按格子位置从上到下、同一水平线上从左到右重新编号。'}</p>
+          {editFields}
         </fieldset>
       </>}
-      <div className="map-batch-preview">
-        <h4>编号预览{preview?.plan && <span>{preview.plan.previewCells.length} 格 · {preview.plan.previewUnits.length} 个摊位</span>}</h4>
-        {preview?.error && <p className="map-batch-error" role="status">{preview.error}</p>}
-        {preview?.plan ? <>
-          <ul aria-label="将生成的摊位编号">
-            {preview.plan.previewUnits.slice(0, visibleCodes).map(unit => <li key={unit.id}><code>{unit.code}</code></li>)}
-          </ul>
-          {preview.plan.previewUnits.length > visibleCodes && <button type="button" className="text-button" onClick={() => setVisibleCodes(count => count + 100)}>再显示 100 个编号</button>}
-        </> : !preview?.error && <p className="map-batch-help">{mode === 'matrix' ? '调整设置后可预览下一批。' : '选取格子并填写要修改的设置后，可核对新编号。'}</p>}
-      </div>
-      <button className="primary" type="submit" disabled={disabled || !preview?.plan || Boolean(preview.error)}>{mode === 'matrix' ? '批量添加到模板' : '应用批量修改'}</button>
-      {notice && <p className="map-batch-notice" role="status">{notice}</p>}
-      {failure && <p className="map-batch-error" role="alert">{failure}</p>}
+      {canvasSelection ? <>{submitButton}{feedback}{previewBlock}</> : <>{previewBlock}{submitButton}{feedback}</>}
     </form>
+    {canvasSelection && labelControls && <details className="map-batch-collapsible">
+      <summary>
+        <ChevronDown size={14} aria-hidden="true" className="map-batch-collapsible-chevron" />
+        <span>编号显示覆写（前缀／字号／合并模式）</span>
+        {overriddenCount > 0 && <span className="map-batch-badge" title={`所选格子中有 ${overriddenCount} 格自定义了编号显示`}>{overriddenCount} 格已覆写</span>}
+      </summary>
+      <div className="map-batch-collapsible-body">{labelControls}</div>
+    </details>}
     {confirming && createPortal(<dialog ref={leaveDialog} className="group-editor-confirm" aria-labelledby={`${prefixList}-leave-title`}
       onCancel={event => { event.preventDefault(); stayHere(); }}>
       <h3 id={`${prefixList}-leave-title`}>{mode === 'matrix' ? '尚有未添加的矩阵' : '尚有未应用的批量修改'}</h3>

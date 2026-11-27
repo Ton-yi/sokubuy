@@ -722,6 +722,157 @@
 }
 
 /* --------------------------------------------------------------------------
+   Template revision sync & replacement pre-check (Stage 8H)
+   -------------------------------------------------------------------------- */
+.map-management-template.has-update {
+  border-color: var(--ui-warn-border);
+  box-shadow: 0 0 0 1px var(--ui-warn-border);
+}
+
+.map-management-template-update {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.map-management-template-update > svg {
+  margin-top: 2px;
+}
+
+.map-management-template-update > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.map-management-template-update strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.map-management-template-update small {
+  font-size: 10px;
+  line-height: 1.5;
+  opacity: 0.9;
+}
+
+.map-management-template-update > .map-management-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.map-management-template-copy small.map-management-template-live {
+  color: var(--ui-ok-fg);
+}
+
+.map-management-template-copy small.map-management-template-live.is-stale {
+  color: var(--ui-warn-fg);
+}
+
+.map-management-revision-label {
+  padding: 1px 7px;
+  border: 1px solid var(--mm-line);
+  border-radius: 999px;
+  line-height: 1.6;
+}
+
+.map-management-revision-label.is-team {
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-accent-soft);
+}
+
+.map-management-revision-label.is-live {
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+}
+
+.map-management-revision-label.is-stale,
+.map-management-revision-label.is-draft {
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+}
+
+.map-management-replacement-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-sm);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.map-management-replacement-status.is-checking {
+  color: var(--mm-muted);
+  background-color: var(--mm-surface);
+}
+
+.map-management-replacement-status.is-checking > svg {
+  animation: map-management-spin 1s linear infinite;
+}
+
+.map-management-replacement-status.is-clear {
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+}
+
+.map-management-replacement-status.is-blocked {
+  display: grid;
+  gap: 8px;
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+  background-color: var(--ui-danger-bg);
+}
+
+.map-management-replacement-status.is-blocked p {
+  margin: 0;
+}
+
+.map-management-conflicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 120px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.map-management-conflicts li {
+  padding: 1px 7px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: 999px;
+  background-color: var(--mm-panel);
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+}
+
+.map-management-button.is-primary.is-ready:not(:disabled) {
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+@keyframes map-management-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-management-replacement-status.is-checking > svg { animation: none; }
+}
+
+/* --------------------------------------------------------------------------
    Responsive Breakpoints
    -------------------------------------------------------------------------- */
 @media (max-width: 1050px) {
@@ -962,6 +1113,15 @@
 .map-management .map-management-danger,
 .map-management-dialog .map-management-danger {
   color: var(--ui-danger-fg);
+}
+
+.map-management .map-management-link.map-management-danger {
+  padding: 5px 6px;
+  border-radius: var(--ui-r-xs);
+}
+
+.map-management-dialog-actions .map-management-dialog-delete {
+  margin-right: auto;
 }
 
 .map-management .map-management-danger:hover:not(:disabled),

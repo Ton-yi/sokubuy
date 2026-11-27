@@ -100,4 +100,72 @@ body:has(> .map-editor-page-root) .ws-shell { visibility: hidden; pointer-events
   font-size: 13px;
 }
 .map-draft-sync-warning .text-button { min-height: 30px; }
+.map-workspace-apply-revisions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.map-workspace-apply-revisions > span[data-tone] {
+  padding: 2px 9px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  font-weight: 600;
+}
+.map-workspace-apply-revisions > span[data-tone="live"] { border-color: var(--ui-warn-border); color: var(--ui-warn-fg); background-color: var(--ui-warn-bg); }
+.map-workspace-apply-revisions > span[data-tone="team"] { border-color: var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); background-color: var(--ui-accent-soft); }
+.map-workspace-apply-revisions > span[aria-hidden] { color: var(--ui-ink-muted); }
+.map-workspace-apply-status {
+  margin: 12px 0;
+  padding: 9px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.map-workspace-dialog .map-workspace-apply-status p { margin: 0; }
+.map-workspace-apply-status.is-checking { color: var(--ui-ink-muted); background-color: var(--ui-surface-low); }
+.map-workspace-apply-status.is-clear { border-color: var(--ui-ok-border); color: var(--ui-ok-fg); background-color: var(--ui-ok-bg); }
+.map-workspace-apply-status.is-blocked {
+  display: grid;
+  gap: 8px;
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+  background-color: var(--ui-danger-bg);
+}
+.map-workspace-conflicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 128px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.map-workspace-conflicts li {
+  padding: 1px 8px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: 999px;
+  background-color: var(--ui-card-bg);
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+.map-workspace-return-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.map-workspace-return-option input { width: 16px; height: 16px; accent-color: var(--ui-accent); }
+.map-workspace-apply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.map-workspace-apply-actions button { min-height: 44px; }
 @media (max-width: 520px) { .map-editor-sync-notices { top: 124px; } }

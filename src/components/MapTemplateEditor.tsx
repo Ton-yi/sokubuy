@@ -1042,11 +1042,11 @@ export default function MapTemplateEditor({
     });
   }
 
-  function cellLabelControls(ids: readonly string[]) {
+  function cellLabelControls(ids: readonly string[], collapsible = true) {
     const selected = new Set(ids);
     return <CellMapLabelStyleControls key={JSON.stringify(ids)} cells={value.cells.filter(cell => selected.has(cell.id))}
       template={value.labelStyle} disabled={disabled} onChange={(patch, historyGroup) => changeCellLabelStyles(ids, patch, historyGroup)}
-      onReset={() => changeCellLabelStyles(ids)} />;
+      onReset={() => changeCellLabelStyles(ids)} collapsible={collapsible} />;
   }
 
   const selectedUnit = original && selectedUnitId ? preview.units.find(unit => unit.id === selectedUnitId && unit.cellId === original.id) : undefined;
@@ -1108,13 +1108,12 @@ export default function MapTemplateEditor({
     : selectedGroupIds.length > 1 ? <p className="map-editor-note">{selectedGroupIds.length >= 3
       ? '分组前缀连续且近似等距时，沿排列方向按住右键拖动续绘。'
       : '选中至少三个前缀连续、近似等距的分组后，可右键拖动续绘。'}</p>
-    : boothPanel ?? (selection.ids.length > 1 ? <>
-      <button type="button" className="secondary" onClick={makeGroup}><Group size={16} />组成分组</button>
-      {cellLabelControls(selection.ids)}
-      <MapBatchPanel key="selection-edit" value={value} disabled={disabled} onChange={next => applyFile(next)} onPreviewChange={() => undefined} selectedCellIds={selection.ids}
+    : boothPanel ?? (selection.ids.length > 1
+      ? <MapBatchPanel key="selection-edit" value={value} disabled={disabled} onChange={next => applyFile(next)} onPreviewChange={() => undefined} selectedCellIds={selection.ids}
         onSelectedCellIdsChange={ids => updateSelection(ids)} onRequestMatrixOrigin={() => undefined}
+        onMakeGroup={makeGroup} labelControls={cellLabelControls(selection.ids, false)}
         onPendingChange={setPendingGroup} registerBeforeLeave={guard => { groupGuard.current = guard; }} />
-    </> : templatePanel);
+      : templatePanel);
   const inspectorOpen = Boolean(matrixOpen || selectedGroup || draft || selection.ids.length > 1 || tool === 'settings' || !workspace);
   const panels = [
     ...(inspectorOpen ? [{ id: 'editor', title: matrixOpen ? '矩阵生成' : selectedGroup ? '编辑分组'
