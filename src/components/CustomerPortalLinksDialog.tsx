@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, Copy, KeyRound, Link2, MoreHorizontal, Plus, RotateCw } from 'lucide-react';
 import {
-  buildCustomerPortalUrl, createCustomerPortalLink, CustomerPortalConflictError, loadCustomerPortalLinks,
-  portalEventKindLabel, revokeCustomerPortalLink, updateCustomerPortalLink,
+  buildCustomerPortalUrl, createCustomerPortalLink, CustomerPortalAccessError, CustomerPortalConflictError,
+  CustomerPortalLockedError, loadCustomerPortalLinks, portalEventKindLabel, revokeCustomerPortalLink,
+  updateCustomerPortalLink,
   type CustomerPortalAccessMode, type CustomerPortalAuditEvent, type CustomerPortalCustomerRow,
   type CustomerPortalLinkSummary, type CustomerPortalLinksResponse,
 } from '../lib/customer-portal.ts';
@@ -26,7 +27,37 @@ type Expiry = '7d' | '30d' | 'none' | 'custom';
 type EditExpiry = 'keep' | Expiry;
 type Reveal = { token: string; link: CustomerPortalLinkSummary; rotated: boolean };
 type Confirm = { kind: 'rotate' | 'revoke'; link: CustomerPortalLinkSummary };
+type ConfirmOutcome = { ok: true } | { ok: false; message: string; terminal: boolean };
 type Row = { customer: CustomerPortalCustomerRow; link: CustomerPortalLinkSummary | null };
+
+const TERMINAL_MANAGER_MESSAGES = new Set([
+  '已存在同名客户，请从现有客户列表中选择。',
+  '该客户已有生效中的分享链接，或此操作编号已使用，请刷新后核对或选择轮换链接。',
+  '此操作编号已保存过其他内容，请刷新后核对。',
+  '请核对客户信息、权限模式及有效期设置（有效期须晚于当前时间）。',
+  '团队、活动或账号编号无效。',
+  '操作编号无效，请重试。',
+  '请选择有效的分享链接权限模式。',
+  '客户编号无效。',
+  '请填写 1–200 个字符的客户名称，且不要包含控制字符。',
+  '请选择已有客户或输入新客户名称。',
+  '请填写有效的链接过期时间。',
+  '待轮换的分享链接编号无效，请刷新后重试。',
+  '待轮换的分享链接版本号无效，请刷新后重试。',
+  '分享链接更新参数无效，请刷新后重试。',
+  '分享链接撤销参数无效，请刷新后重试。',
+]);
+
+function isTerminalManagerRejection(cause: unknown): boolean {
+  if (
+    cause instanceof CustomerPortalAccessError ||
+    cause instanceof CustomerPortalConflictError ||
+    cause instanceof CustomerPortalLockedError
+  ) {
+    return true;
+  }
+  return cause instanceof Error && TERMINAL_MANAGER_MESSAGES.has(cause.message);
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -80,8 +111,13 @@ function linkStateLabel(link: CustomerPortalLinkSummary | null): string {
 
 function eventDetailSummary(event: CustomerPortalAuditEvent): string {
   const parts: string[] = [];
-  const { taskCount, accessMode } = event.details;
-  if (typeof taskCount === 'number' && Number.isSafeInteger(taskCount) && taskCount >= 0) parts.push(`${taskCount} 项`);
+  const { taskIds, taskCount, accessMode } = event.details;
+  const count = Array.isArray(taskIds)
+    ? taskIds.length
+    : typeof taskCount === 'number' && Number.isSafeInteger(taskCount) && taskCount >= 0
+      ? taskCount
+      : null;
+  if (count !== null && count >= 0) parts.push(`${count} 项`);
   if (accessMode === 'read_only' || accessMode === 'editable') parts.push(accessLabels[accessMode]);
   return parts.join(' · ');
 }
@@ -209,12 +245,13 @@ function RevealPanel({ reveal, onDone }: { reveal: Reveal; onDone: () => void })
 /* --------------------------------------------------------------------------
    Generate tab
    -------------------------------------------------------------------------- */
-function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate }: {
+function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate, onRefresh }: {
   scope: TaskManagementScope;
   rows: readonly Row[];
   preselect?: string;
   onCreated: (token: string, link: CustomerPortalLinkSummary) => void;
   onDuplicate: () => void;
+  onRefresh: () => void;
 }) {
   const id = useId();
   const eligible = rows.filter(row => !row.link);
@@ -227,6 +264,7 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate }: {
   const [custom, setCustom] = useState(() => localInputValue(new Date(Date.now() + 14 * DAY_MS)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
 
@@ -234,7 +272,7 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || submitting.current) return;
     setError('');
     const name = newName.trim();
     if (source === 'existing' && !customerId) { setError('请选择一位客户。'); return; }
@@ -256,6 +294,7 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate }: {
     }
     const controller = new AbortController();
     request.current = controller;
+    submitting.current = true;
     setBusy(true);
     try {
       const result = await createCustomerPortalLink(scope, {
@@ -269,10 +308,12 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate }: {
       else onCreated(result.token, result.link);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      attempt.current = undefined;
+      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
+      if (cause instanceof CustomerPortalConflictError) onRefresh();
       setError(errorMessage(cause, '暂时无法生成分享链接，请稍后重试。'));
     } finally {
       if (request.current === controller) request.current = undefined;
+      submitting.current = false;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -327,38 +368,59 @@ function GenerateForm({ scope, rows, preselect, onCreated, onDuplicate }: {
 function ConfirmDialog({ confirm, onClose, onConfirm }: {
   confirm: Confirm | null;
   onClose: () => void;
-  onConfirm: (confirm: Confirm, opId: string) => Promise<string | null>;
+  onConfirm: (confirm: Confirm, opId: string, expiresAt: string | null) => Promise<ConfirmOutcome>;
 }) {
   const id = useId();
   const [hint, setHint] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const attempt = useRef<{ key: string; id: string }>(undefined);
+  const submitting = useRef(false);
+  const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
   const link = confirm?.link;
   const rotate = confirm?.kind === 'rotate';
   const matches = Boolean(link) && hint.trim().toLowerCase() === link!.tokenHint;
   const extendsExpiry = rotate && link?.expiresAt && !isFuture(link.expiresAt);
 
   useEffect(() => {
+    attempt.current = undefined;
     setHint('');
     setError('');
   }, [confirm]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!confirm || !matches || busy) return;
+    if (!confirm || !matches || busy || submitting.current) return;
     const key = `${confirm.kind}:${confirm.link.linkId}:${confirm.link.revision}`;
-    const opId = attempt.current?.key === key ? attempt.current.id : operationId();
-    attempt.current = { key, id: opId };
+    let opId: string;
+    let expiresAt: string | null;
+    if (attempt.current?.key === key) {
+      ({ id: opId, expiresAt } = attempt.current);
+    } else {
+      opId = operationId();
+      expiresAt = confirm.kind === 'rotate'
+        ? (!confirm.link.expiresAt
+          ? null
+          : isFuture(confirm.link.expiresAt)
+            ? confirm.link.expiresAt
+            : new Date(Date.now() + 30 * DAY_MS).toISOString())
+        : null;
+      attempt.current = { key, id: opId, expiresAt };
+    }
+    submitting.current = true;
     setBusy(true);
     setError('');
-    const message = await onConfirm(confirm, opId);
-    setBusy(false);
-    if (message === null) {
-      attempt.current = undefined;
-      onClose();
-    } else {
-      setError(message);
+    try {
+      const outcome = await onConfirm(confirm, opId, expiresAt);
+      if (outcome.ok) {
+        attempt.current = undefined;
+        onClose();
+      } else {
+        if (outcome.terminal) attempt.current = undefined;
+        if (outcome.message) setError(outcome.message);
+      }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   }
 
@@ -397,11 +459,12 @@ function ConfirmDialog({ confirm, onClose, onConfirm }: {
 /* --------------------------------------------------------------------------
    Adjust access mode / expiry
    -------------------------------------------------------------------------- */
-function SettingsDialog({ link, scope, onClose, onSaved }: {
+function SettingsDialog({ link, scope, onClose, onSaved, onRefresh }: {
   link: CustomerPortalLinkSummary | null;
   scope: TaskManagementScope;
   onClose: () => void;
   onSaved: (link: CustomerPortalLinkSummary) => void;
+  onRefresh: () => void;
 }) {
   const id = useId();
   const keepable = !link?.expiresAt || isFuture(link.expiresAt);
@@ -410,10 +473,12 @@ function SettingsDialog({ link, scope, onClose, onSaved }: {
   const [custom, setCustom] = useState(() => localInputValue(new Date(Date.now() + 14 * DAY_MS)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
 
   useEffect(() => {
+    attempt.current = undefined;
     setAccessMode(link?.accessMode ?? 'read_only');
     setExpiry(!link?.expiresAt || isFuture(link.expiresAt) ? 'keep' : '30d');
     setError('');
@@ -422,7 +487,7 @@ function SettingsDialog({ link, scope, onClose, onSaved }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!link || busy) return;
+    if (!link || busy || submitting.current) return;
     setError('');
     const key = JSON.stringify([link.linkId, link.revision, accessMode, expiry, expiry === 'custom' ? custom : '']);
     let expiresAt: string | null;
@@ -442,6 +507,7 @@ function SettingsDialog({ link, scope, onClose, onSaved }: {
     }
     const controller = new AbortController();
     request.current = controller;
+    submitting.current = true;
     setBusy(true);
     try {
       const updated = await updateCustomerPortalLink(scope, {
@@ -452,10 +518,12 @@ function SettingsDialog({ link, scope, onClose, onSaved }: {
       onSaved(updated);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      attempt.current = undefined;
+      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
+      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) onRefresh();
       setError(errorMessage(cause, '暂时无法更新链接设置，请稍后重试。'));
     } finally {
       if (request.current === controller) request.current = undefined;
+      submitting.current = false;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -562,35 +630,42 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
     void refresh();
   }
 
-  async function runConfirm(target: Confirm, opId: string): Promise<string | null> {
+  async function runConfirm(target: Confirm, opId: string, expiresAt: string | null): Promise<ConfirmOutcome> {
     mutation.current?.abort();
     const controller = new AbortController();
     mutation.current = controller;
     try {
       if (target.kind === 'rotate') {
-        const expiresAt = !target.link.expiresAt ? null
-          : isFuture(target.link.expiresAt) ? target.link.expiresAt : new Date(Date.now() + 30 * DAY_MS).toISOString();
         const result = await createCustomerPortalLink(scope, {
-          customerId: target.link.customerId, accessMode: target.link.accessMode, expiresAt, rotate: true,
+          customerId: target.link.customerId,
+          accessMode: target.link.accessMode,
+          expiresAt,
+          rotate: true,
+          expectedLinkId: target.link.linkId,
+          expectedRevision: target.link.revision,
         }, opId, controller.signal);
-        if (controller.signal.aborted) return '';
+        if (controller.signal.aborted) return { ok: false, message: '', terminal: false };
         if (result.duplicate || !result.token) {
           setNotice('此操作此前已完成。为保护安全，链接明文只在首次生成时显示；如未保存，请再次重新生成。');
           void refresh();
-          return null;
+          return { ok: true };
         }
         showReveal(result.token, result.link, true);
-        return null;
+        return { ok: true };
       }
       await revokeCustomerPortalLink(scope, { linkId: target.link.linkId, expectedRevision: target.link.revision }, opId, controller.signal);
-      if (controller.signal.aborted) return '';
+      if (controller.signal.aborted) return { ok: false, message: '', terminal: false };
       setNotice(`已撤销「${target.link.customerName}」的分享链接。`);
       void refresh();
-      return null;
+      return { ok: true };
     } catch (cause) {
-      if (controller.signal.aborted) return '';
-      if (cause instanceof CustomerPortalConflictError) void refresh();
-      return errorMessage(cause, '暂时无法完成操作，请稍后重试。');
+      if (controller.signal.aborted) return { ok: false, message: '', terminal: false };
+      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) void refresh();
+      return {
+        ok: false,
+        message: errorMessage(cause, '暂时无法完成操作，请稍后重试。'),
+        terminal: isTerminalManagerRejection(cause),
+      };
     } finally {
       if (mutation.current === controller) mutation.current = undefined;
     }
@@ -687,7 +762,8 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
             setNotice('此操作此前已完成。为保护安全，链接明文只在首次生成时显示；如未保存，请在清单中重新生成。');
             setTab('list');
             void refresh();
-          }} />
+          }}
+          onRefresh={() => void refresh()} />
           : <p className="portal-links__empty" role="status">{loading ? '正在读取客户名单…' : '客户名单暂时无法读取。'}</p>}
       </TabsContent>
 
@@ -714,11 +790,13 @@ function LinksManager({ scope, onRevealChange }: { scope: TaskManagementScope; o
     </Tabs>
 
     <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onConfirm={runConfirm} />
-    <SettingsDialog link={editing} scope={scope} onClose={() => setEditing(null)} onSaved={updated => {
-      setEditing(null);
-      setNotice(`已更新「${updated.customerName}」的链接设置。`);
-      void refresh();
-    }} />
+    <SettingsDialog link={editing} scope={scope} onClose={() => setEditing(null)}
+      onRefresh={() => void refresh()}
+      onSaved={updated => {
+        setEditing(null);
+        setNotice(`已更新「${updated.customerName}」的链接设置。`);
+        void refresh();
+      }} />
   </div>;
 }
 

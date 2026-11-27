@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
   AlertTriangle, ChevronRight, ClipboardList, ExternalLink, Info, Lock, Pencil, Plus, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
@@ -26,7 +26,7 @@ import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroup
 import './customer-portal.css';
 
 type Phase = 'loading' | 'ready' | 'invalid' | 'unavailable';
-type StatusFilter = 'all' | 'pending' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
+type StatusFilter = 'all' | 'pending' | 'pending_allocation' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
 type TaskStatus = Exclude<StatusFilter, 'all'>;
 type AddTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
 type Panel =
@@ -40,6 +40,28 @@ type EditFields = { itemName: string; quantity: string; reference: string; max: 
 type FieldKey = keyof EditFields;
 type Choice = 'mine' | 'theirs';
 type ProductDraft = { id: number; name: string; quantity: string; price: string; cap: string };
+type EditSession = {
+  base: CustomerPortalTask;
+  fields: EditFields;
+  conflict: boolean;
+  showDiff: boolean;
+  choices: Partial<Record<FieldKey, Choice>>;
+  error: string;
+  attempt?: { payload: string; id: string };
+};
+type AddSession = {
+  day: string | null;
+  hallId: string;
+  boothValue: string;
+  boothId?: string;
+  partnerId?: string;
+  priority: DemandPriority;
+  note: string;
+  products: ProductDraft[];
+  nextId: number;
+  error: string;
+  attempt?: { payload: string; id: string };
+};
 
 type PortalActions = {
   edit: (patch: CustomerPortalEditPatch, opId: string, signal: AbortSignal) => Promise<CustomerPortalEditResult>;
@@ -58,11 +80,16 @@ const timeFormat = new Intl.DateTimeFormat('zh-CN', {
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
 
 const statusLabels: Record<TaskStatus, string> = {
-  pending: '待执行', purchased: '已买到', partial: '少货', unavailable: '无货', cancelled: '已取消',
+  pending: '待执行', pending_allocation: '待分配', purchased: '已买到', partial: '少货', unavailable: '无货', cancelled: '已取消',
 };
-const statusFilters: readonly [StatusFilter, string][] = [
+const baseStatusFilters: readonly [StatusFilter, string][] = [
   ['all', '全部'], ['pending', statusLabels.pending], ['purchased', statusLabels.purchased],
   ['partial', statusLabels.partial], ['unavailable', statusLabels.unavailable], ['cancelled', statusLabels.cancelled],
+];
+const statusFiltersWithAllocation: readonly [StatusFilter, string][] = [
+  ['all', '全部'], ['pending', statusLabels.pending], ['pending_allocation', statusLabels.pending_allocation],
+  ['purchased', statusLabels.purchased], ['partial', statusLabels.partial],
+  ['unavailable', statusLabels.unavailable], ['cancelled', statusLabels.cancelled],
 ];
 const executionLabels: Record<CustomerPortalTask['executionStatus'], string> = {
   assigned: '等待前往', en_route: '前往中', queuing: '排队中', buying: '购买中', done: '已完成',
@@ -110,8 +137,10 @@ function softAmount(value: string): number | null {
   try { return parseAmount(value, '', 0); } catch { return null; }
 }
 
-function taskStatus(task: ManagedTask): TaskStatus {
-  return managedTaskStatus(task) as TaskStatus;
+function taskStatus(task: ManagedTask, info?: CustomerPortalTask): TaskStatus {
+  const base = managedTaskStatus(task) as TaskStatus;
+  if (base === 'pending' && info?.pendingAllocation) return 'pending_allocation';
+  return base;
 }
 
 function fieldsOf(task: CustomerPortalTask): EditFields {
@@ -243,21 +272,24 @@ function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
    Task editor (editable links, unlocked tasks only)
    -------------------------------------------------------------------------- */
 
-function TaskEditor({ task, actions, onSaved, onDirtyChange }: {
+function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
   task: CustomerPortalTask;
+  sessions: MutableRefObject<Map<string, EditSession>>;
   actions: PortalActions;
   onSaved: (taskId: string, message: string) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const [base, setBase] = useState(task);
-  const [fields, setFields] = useState(() => fieldsOf(task));
-  const [conflict, setConflict] = useState(false);
-  const [showDiff, setShowDiff] = useState(false);
-  const [choices, setChoices] = useState<Partial<Record<FieldKey, Choice>>>({});
+  const savedSession = sessions.current.get(task.taskId);
+  const [base, setBase] = useState(() => savedSession?.base ?? task);
+  const [fields, setFields] = useState(() => savedSession?.fields ?? fieldsOf(task));
+  const [conflict, setConflict] = useState(() => savedSession?.conflict ?? false);
+  const [showDiff, setShowDiff] = useState(() => savedSession?.showDiff ?? false);
+  const [choices, setChoices] = useState<Partial<Record<FieldKey, Choice>>>(() => savedSession?.choices ?? {});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => savedSession?.error ?? '');
+  const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ payload: string; id: string }>(undefined);
+  const attempt = useRef<{ payload: string; id: string }>(savedSession?.attempt);
   const dirtyReporter = useRef(onDirtyChange);
   dirtyReporter.current = onDirtyChange;
   const formId = useId();
@@ -272,10 +304,28 @@ function TaskEditor({ task, actions, onSaved, onDirtyChange }: {
     return reference != null && cap != null && cap < reference;
   })();
 
+  function setAttempt(next: { payload: string; id: string } | undefined) {
+    attempt.current = next;
+    const current = sessions.current.get(task.taskId);
+    if (current) current.attempt = next;
+  }
+
+  useEffect(() => {
+    sessions.current.set(task.taskId, {
+      base,
+      fields,
+      conflict,
+      showDiff,
+      choices,
+      error,
+      attempt: attempt.current,
+    });
+  }, [sessions, task.taskId, base, fields, conflict, showDiff, choices, error]);
+
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
+  // 跨 959px 桌面／行动切换时仅卸载布局外壳而不清空 dirty；未保存状态由页面层在真正切换或关闭面板时统一归零。
   useEffect(() => () => {
     request.current?.abort();
-    dirtyReporter.current(false);
   }, []);
 
   useEffect(() => {
@@ -322,15 +372,19 @@ function TaskEditor({ task, actions, onSaved, onDirtyChange }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || conflict) return;
+    if (busy || conflict || submitting.current) return;
     setError('');
     let patch: CustomerPortalEditPatch;
     let next: CustomerPortalTask;
     try {
       const itemName = fields.itemName.trim();
       if (!itemName) throw new Error('请填写商品名称。');
-      const quantity = parseAmount(fields.quantity, '需求数量', 1, 1_000_000);
+      const minQuantity = base.quantityRequested === 0 ? 0 : 1;
+      const quantity = parseAmount(fields.quantity, '需求数量', minQuantity, 1_000_000);
       if (quantity == null) throw new Error('请填写需求数量。');
+      if (quantity === 0 && quantity !== base.quantityRequested) {
+        throw new Error('需求数量须介于 1 至 1,000,000 之间。');
+      }
       const reference = parseAmount(fields.reference, '参考单价', 0);
       const max = parseAmount(fields.max, '单价上限', 0);
       const note = fields.note.trim() ? fields.note : null;
@@ -353,14 +407,15 @@ function TaskEditor({ task, actions, onSaved, onDirtyChange }: {
     }
     const payload = JSON.stringify(patch);
     const id = attempt.current?.payload === payload ? attempt.current.id : operationId();
-    attempt.current = { payload, id };
+    setAttempt({ payload, id });
     const controller = new AbortController();
     request.current = controller;
+    submitting.current = true;
     setBusy(true);
     try {
       const result = await actions.edit(patch, id, controller.signal);
       if (controller.signal.aborted) return;
-      attempt.current = undefined;
+      setAttempt(undefined);
       const saved = { ...next, taskVersion: result.taskVersion };
       setBase(saved);
       setFields(fieldsOf(saved));
@@ -368,14 +423,22 @@ function TaskEditor({ task, actions, onSaved, onDirtyChange }: {
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof CustomerPortalConflictError) {
-        attempt.current = undefined;
+        setAttempt(undefined);
         setConflict(true);
         actions.reload();
         return;
       }
+      if (
+        cause instanceof CustomerPortalLockedError ||
+        cause instanceof CustomerPortalAccessError ||
+        cause instanceof CustomerPortalReadOnlyError
+      ) {
+        setAttempt(undefined);
+      }
       setError(actions.reportError(cause));
     } finally {
       if (request.current === controller) request.current = undefined;
+      submitting.current = false;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -474,20 +537,20 @@ function TaskEditor({ task, actions, onSaved, onDirtyChange }: {
    Task detail (view + optional editor)
    -------------------------------------------------------------------------- */
 
-function TaskDetail({ task, managed, portal, canEdit, actions, onClose, onOpenBooth, onSaved, onWithdraw, onDirtyChange }: {
+function TaskDetail({ task, managed, portal, canEdit, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
   task: CustomerPortalTask;
   managed: ManagedTask;
   portal: CustomerPortalInfo;
   canEdit: boolean;
+  editSessions: MutableRefObject<Map<string, EditSession>>;
   actions: PortalActions;
   onClose: () => void;
   onOpenBooth: () => void;
   onSaved: (taskId: string, message: string) => void;
-  onWithdraw: (task: CustomerPortalTask) => Promise<string | null>;
+  onRequestWithdraw: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const status = taskStatus(managed);
+  const status = taskStatus(managed, task);
   const editable = canEdit && !task.locked;
   const purchase = task.purchase;
   const unit = task.unitLabel ? ` ${task.unitLabel}` : '';
@@ -530,6 +593,9 @@ function TaskDetail({ task, managed, portal, canEdit, actions, onClose, onOpenBo
         {purchase ? <>
           <strong className="ui-mono">{money(purchase.unitPriceMinor)} × {purchase.quantity}{unit}</strong>
           <small className="ui-num">{statusLabels[status]} · 实付 {money(purchase.amountMinor)} · {formatTime(purchase.recordedAt)}</small>
+        </> : status === 'pending_allocation' ? <>
+          <strong>{statusLabels.pending_allocation}</strong>
+          <small>现场已购入此摊位商品，等待工作人员分配各客户件数。</small>
         </> : <>
           <strong>{task.provisional ? statusLabels[task.provisional] : executionLabels[task.executionStatus]}</strong>
           <small>{task.provisional ? '现场已初步标记，待最终记录' : '尚未记录购买结果'}</small>
@@ -547,16 +613,15 @@ function TaskDetail({ task, managed, portal, canEdit, actions, onClose, onOpenBo
     <ImageStrip images={requestImages} label="商品图" />
     <ImageStrip images={boothImages} label="品书图" />
 
-    {editable && <TaskEditor key={task.taskId} task={task} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
+    {editable && <TaskEditor key={task.taskId} task={task} sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
     {editable && <div className="customer-portal-detail__withdraw">
       <div>
         <strong>不再需要这项商品？</strong>
         <p>尚未开始购买的需求可以撤回。</p>
       </div>
-      <Button variant="danger" size="sm" scene="crisp" onClick={() => setWithdrawOpen(true)}>
+      <Button variant="danger" size="sm" scene="crisp" onClick={onRequestWithdraw}>
         <Trash2 size={13} aria-hidden="true" />撤回需求
       </Button>
-      <WithdrawDialog task={task} open={withdrawOpen} onOpenChange={setWithdrawOpen} onConfirm={onWithdraw} />
     </div>}
   </div>;
 }
@@ -614,43 +679,53 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ sessionKey, sessions, catalog, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+  sessionKey: number;
+  sessions: MutableRefObject<Map<number, AddSession>>;
   catalog: TaskEntryCatalog;
   frozenDays: readonly (string | null)[];
   days: readonly string[];
   target: AddTarget;
   actions: PortalActions;
   onClose: () => void;
-  onAdded: (taskIds: readonly string[], message: string) => void;
+  onAdded: (taskIds: readonly string[], message: string) => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const formId = useId();
+  const savedSession = sessions.current.get(sessionKey);
   const usableHalls = useMemo(() => catalog.halls.filter(hall => hall.canAdd !== false && hall.booths.length > 0
     && !frozenDays.includes(hall.day)), [catalog, frozenDays]);
   const dayOptions = useMemo(() => [...new Set(usableHalls.map(hall => hall.day))]
     .sort((a, b) => (a ?? '\uffff').localeCompare(b ?? '\uffff')), [usableHalls]);
   const initialHall = usableHalls.find(hall => hall.id === target.hallId && (target.day === undefined || hall.day === target.day))
     ?? (target.boothId ? usableHalls.find(hall => hall.booths.some(booth => booth.id === target.boothId)) : undefined);
-  const [day, setDay] = useState<string | null>(() => initialHall ? initialHall.day
-    : target.day !== undefined && dayOptions.includes(target.day) ? target.day : dayOptions[0] ?? null);
+  const [day, setDay] = useState<string | null>(() => savedSession ? savedSession.day
+    : initialHall ? initialHall.day
+      : target.day !== undefined && dayOptions.includes(target.day) ? target.day : dayOptions[0] ?? null);
   const halls = usableHalls.filter(hall => hall.day === day)
     .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name));
-  const [hallId, setHallId] = useState(() => initialHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
+  const [hallId, setHallId] = useState(() => savedSession ? savedSession.hallId
+    : initialHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
   const hall: TaskEntryHall | undefined = halls.find(item => item.id === hallId);
   const firstBooth: TaskEntryBooth | undefined = initialHall?.booths.find(booth => booth.id === target.boothId);
-  const field = useTaskBoothInput(hall?.booths, {
+  const field = useTaskBoothInput(hall?.booths, savedSession ? {
+    code: savedSession.boothValue,
+    boothId: savedSession.boothId,
+    partnerId: savedSession.partnerId,
+  } : {
     code: target.joinedBoothCode ?? firstBooth?.code,
     boothId: firstBooth?.id,
     partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   }, undefined, hall?.numbering);
-  const [priority, setPriority] = useState<DemandPriority>('normal');
-  const [note, setNote] = useState('');
-  const [products, setProducts] = useState<ProductDraft[]>([blankProduct(0)]);
+  const [priority, setPriority] = useState<DemandPriority>(() => savedSession?.priority ?? 'normal');
+  const [note, setNote] = useState(() => savedSession?.note ?? '');
+  const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const nextId = useRef(1);
+  const [error, setError] = useState(() => savedSession?.error ?? '');
+  const nextId = useRef(savedSession?.nextId ?? 1);
+  const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ payload: string; id: string }>(undefined);
+  const attempt = useRef<{ payload: string; id: string }>(savedSession?.attempt);
   const dirtyReporter = useRef(onDirtyChange);
   dirtyReporter.current = onDirtyChange;
   const selected = field.selected;
@@ -658,10 +733,34 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
     || products.some(product => product.name.trim() || normalizeDigits(product.price) || normalizeDigits(product.cap)
       || normalizeDigits(product.quantity) !== '1');
 
+  function setAttempt(next: { payload: string; id: string } | undefined) {
+    attempt.current = next;
+    const current = sessions.current.get(sessionKey);
+    if (current) current.attempt = next;
+  }
+
+  const boothValue = field.value;
+  const selectedBoothId = field.booth?.id;
+  const selectedPartnerId = field.joined?.right.id;
+  useEffect(() => {
+    sessions.current.set(sessionKey, {
+      day,
+      hallId,
+      boothValue,
+      boothId: selectedBoothId,
+      partnerId: selectedPartnerId,
+      priority,
+      note,
+      products,
+      nextId: nextId.current,
+      error,
+      attempt: attempt.current,
+    });
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, error]);
+
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
   useEffect(() => () => {
     request.current?.abort();
-    dirtyReporter.current(false);
   }, []);
 
   function selectDay(value: string) {
@@ -687,7 +786,7 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || submitting.current) return;
     setError('');
     let draft: CustomerPortalAddDraft;
     try {
@@ -720,23 +819,38 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
     }
     const payload = JSON.stringify(draft);
     const id = attempt.current?.payload === payload ? attempt.current.id : operationId();
-    attempt.current = { payload, id };
+    setAttempt({ payload, id });
     const controller = new AbortController();
     request.current = controller;
+    submitting.current = true;
     setBusy(true);
+    let completed = false;
     try {
       const result = await actions.add(draft, id, controller.signal);
       if (controller.signal.aborted) return;
-      attempt.current = undefined;
       dirtyReporter.current(false);
-      onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。`);
+      await onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。`);
+      completed = true;
+      if (controller.signal.aborted) return;
+      setAttempt(undefined);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) attempt.current = undefined;
+      if (
+        cause instanceof CustomerPortalConflictError ||
+        cause instanceof CustomerPortalLockedError ||
+        cause instanceof CustomerPortalAccessError ||
+        cause instanceof CustomerPortalReadOnlyError ||
+        cause instanceof CustomerPortalOverlapError
+      ) {
+        setAttempt(undefined);
+      }
       setError(actions.reportError(cause));
     } finally {
       if (request.current === controller) request.current = undefined;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!completed) {
+        submitting.current = false;
+        if (!controller.signal.aborted) setBusy(false);
+      }
     }
   }
 
@@ -746,12 +860,12 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
     aria-labelledby={`${formId}-title`} noValidate>
     <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" onClick={onClose}>
+      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={busy} onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>
     </header>
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
-      <fieldset className="customer-portal-detail__fieldset">
+      <fieldset className="customer-portal-detail__fieldset" disabled={busy}>
         <legend>摊位</legend>
         <div className="customer-portal-detail__grid" data-columns="2">
           <label className="customer-portal-detail__field">
@@ -769,7 +883,7 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
           </label>
         </div>
         <div className="customer-portal-detail__booth-input">
-          <TaskEntryCombobox label="摊位编号" value={field.value} maxLength={40} required disabled={!hall}
+          <TaskEntryCombobox label="摊位编号" value={field.value} maxLength={40} required disabled={!hall || busy}
             placeholder={hall ? '例如 A-01、A-01a 或合摊 A-01ab' : '请先选择展厅'} emptyText="没有匹配的摊位"
             hideOptions={field.hideOptions} message={field.locationError}
             labelEnd={field.joined && !field.locationError ? <span className="task-entry-joined-tag"
@@ -787,7 +901,7 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
         <p className="customer-portal-detail__hint">社团名、摊位链接与品书图由主办团队维护，此处仅供核对。</p>
       </fieldset>
 
-      <fieldset className="customer-portal-detail__fieldset">
+      <fieldset className="customer-portal-detail__fieldset" disabled={busy}>
         <legend>商品</legend>
         <ol className="customer-portal-detail__products">
           {products.map((product, index) => {
@@ -797,7 +911,7 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
             return <li key={product.id} className="customer-portal-detail__product">
               <div className="customer-portal-detail__product-head">
                 <strong className="ui-num">商品 {index + 1}</strong>
-                {products.length > 1 && <Button variant="ghost" size="sm" scene="crisp" aria-label={`移除商品 ${index + 1}`}
+                {products.length > 1 && <Button variant="ghost" size="sm" scene="crisp" disabled={busy} aria-label={`移除商品 ${index + 1}`}
                   onClick={() => setProducts(previous => previous.filter(item => item.id !== product.id))}>
                   <X size={13} aria-hidden="true" />移除
                 </Button>}
@@ -828,13 +942,13 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
             </li>;
           })}
         </ol>
-        <Button variant="secondary" size="sm" scene="crisp" disabled={products.length >= MAX_PRODUCTS}
+        <Button variant="secondary" size="sm" scene="crisp" disabled={busy || products.length >= MAX_PRODUCTS}
           onClick={() => setProducts(previous => [...previous, blankProduct(nextId.current++)])}>
           <Plus size={13} aria-hidden="true" />再加一项商品
         </Button>
       </fieldset>
 
-      <fieldset className="customer-portal-detail__radio-group">
+      <fieldset className="customer-portal-detail__radio-group" disabled={busy}>
         <legend>优先级</legend>
         {priorityOrder.map(value => <label key={value} data-checked={priority === value || undefined}>
           <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => setPriority(value)} />
@@ -843,7 +957,7 @@ function AddDemandForm({ catalog, frozenDays, days, target, actions, onClose, on
       </fieldset>
       <label className="customer-portal-detail__field">
         <span>备注</span>
-        <textarea value={note} maxLength={2000} rows={3} placeholder="给主办团队的补充说明（选填）"
+        <textarea value={note} maxLength={2000} rows={3} disabled={busy} placeholder="给主办团队的补充说明（选填）"
           onChange={event => setNote(event.currentTarget.value)} />
       </label>
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
@@ -933,6 +1047,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const [rowWithdrawId, setRowWithdrawId] = useState<string>();
   const [announcement, setAnnouncement] = useState('');
   const dirtyRef = useRef(false);
+  const editSessions = useRef<Map<string, EditSession>>(new Map());
+  const addSessions = useRef<Map<number, AddSession>>(new Map());
   const loadSeq = useRef(0);
   const loadRequest = useRef<AbortController>(undefined);
   const removeAttempt = useRef<{ key: string; id: string }>(undefined);
@@ -964,6 +1080,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       if (cause instanceof CustomerPortalAccessError) {
         setSnapshot(undefined);
         setPanel({ kind: 'none' });
+        editSessions.current.clear();
+        addSessions.current.clear();
         dirtyRef.current = false;
         setDirty(false);
         setPhase('invalid');
@@ -1002,8 +1120,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
 
   const portal = snapshot?.portal;
   useEffect(() => {
-    document.title = phase === 'ready' && portal ? `${portal.eventName} · 我的需求清单 · ソクバイ`
-      : phase === 'invalid' ? '分享链接不可用 · ソクバイ' : '客户需求清单 · ソクバイ';
+    document.title = phase === 'ready' && portal ? `${portal.eventName} · 我的需求清单 · 即売会オーダーメイド`
+      : phase === 'invalid' ? '分享链接不可用 · 即売会オーダーメイド' : '客户需求清单 · 即売会オーダーメイド';
   }, [phase, portal]);
 
   useEffect(() => {
@@ -1034,6 +1152,22 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const canEdit = Boolean(portal?.effectiveCanEdit);
   const canAdd = canEdit && Boolean(catalog?.canAdd) && Boolean(catalog?.halls.some(item => item.canAdd !== false
     && item.booths.length > 0 && !portal?.frozenDays.includes(item.day)));
+  const panelHasEditor = canEdit && (
+    (panel.kind === 'add' && Boolean(catalog))
+    || (panel.kind === 'task' && Boolean(taskMap.get(panel.taskId)) && !taskMap.get(panel.taskId)!.locked)
+  );
+  useEffect(() => {
+    if (panelHasEditor) return;
+    editSessions.current.clear();
+    addSessions.current.clear();
+    if (dirtyRef.current) {
+      dirtyRef.current = false;
+      setDirty(false);
+    }
+  }, [panelHasEditor]);
+  const statusFilters = summary.pendingAllocation > 0 || status === 'pending_allocation'
+    ? statusFiltersWithAllocation
+    : baseStatusFilters;
   const hasUndated = managed.some(({ row }) => !row.eventDay);
   const dayOptions = [...new Set(managed.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort();
   const hallOptions = [...new Map(managed.map(({ row }) => [JSON.stringify([row.venueName, row.hallName]),
@@ -1044,7 +1178,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     const { row } = task;
     if (day && day !== (row.eventDay ?? noDay)) return false;
     if (hall && hall !== JSON.stringify([row.venueName, row.hallName])) return false;
-    if (status !== 'all' && taskStatus(task) !== status) return false;
+    if (status !== 'all' && taskStatus(task, taskMap.get(row.taskId)) !== status) return false;
     if (terms.length) {
       const haystack = [row.itemName, row.boothCode, row.boothName ?? '', row.note ?? '', row.hallName, row.venueName]
         .join(' ').normalize('NFKC').toLowerCase();
@@ -1067,6 +1201,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   }, []);
 
   function commitSwitch(run: () => void) {
+    editSessions.current.clear();
+    addSessions.current.clear();
     dirtyRef.current = false;
     setDirty(false);
     setPendingSwitch(undefined);
@@ -1175,6 +1311,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       await removeCustomerPortalTask(client, token, { taskId: task.taskId, expectedVersion: task.taskVersion }, id,
         new AbortController().signal);
       removeAttempt.current = undefined;
+      editSessions.current.delete(task.taskId);
       if (panel.kind !== 'none' && (panel.kind === 'task' || panel.kind === 'booth') && panel.taskId === task.taskId) {
         commitSwitch(() => setPanel({ kind: 'none' }));
       }
@@ -1183,7 +1320,14 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       void load();
       return null;
     } catch (cause) {
-      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) removeAttempt.current = undefined;
+      if (
+        cause instanceof CustomerPortalConflictError ||
+        cause instanceof CustomerPortalLockedError ||
+        cause instanceof CustomerPortalAccessError ||
+        cause instanceof CustomerPortalReadOnlyError
+      ) {
+        removeAttempt.current = undefined;
+      }
       return reportError(cause) || '暂时无法撤回，请稍后重试。';
     }
   }
@@ -1196,13 +1340,14 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   }
 
   async function handleAdded(taskIds: readonly string[], message: string) {
-    dirtyRef.current = false;
-    setDirty(false);
     setNotice({ tone: 'ok', text: message });
     setAnnouncement(message);
     if (hasFilters) { setQuery(''); setStatus('all'); setDay(''); setHall(''); }
     await load();
-    if (taskIds[0]) setPanel({ kind: 'task', taskId: taskIds[0] });
+    addSessions.current.clear();
+    dirtyRef.current = false;
+    setDirty(false);
+    setPanel(taskIds[0] ? { kind: 'task', taskId: taskIds[0] } : { kind: 'none' });
     flash(taskIds);
   }
 
@@ -1247,7 +1392,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     const info = taskMap.get(task.row.taskId);
     if (!info) return null;
     const id = info.taskId;
-    const rowStatus = taskStatus(task);
+    const rowStatus = taskStatus(task, info);
     const current = activeTaskId === id;
     const editable = canEdit && !info.locked;
     const purchase = info.purchase;
@@ -1298,8 +1443,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     const managedTask = managedMap.get(panel.taskId);
     detailTitle = task ? task.itemName : '需求详情';
     detail = task && managedTask ? <TaskDetail key={task.taskId} task={task} managed={managedTask} portal={portal} canEdit={canEdit}
-      actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
-      onWithdraw={withdraw} onDirtyChange={reportDirty} />
+      editSessions={editSessions} actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
+      onRequestWithdraw={() => setRowWithdrawId(task.taskId)} onDirtyChange={reportDirty} />
       : <div className="customer-portal-detail" data-ui-scene="crisp">
         <p className="customer-portal-detail__hint" role="status">这项需求已不在清单中，可能已被撤回或调整。</p>
         <div className="customer-portal-detail__actions">
@@ -1323,9 +1468,9 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     }
   } else if (panel.kind === 'add' && catalog) {
     detailTitle = '新增需求';
-    detail = <AddDemandForm key={panel.key} catalog={catalog} frozenDays={portal.frozenDays} days={days}
+    detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions} catalog={catalog} frozenDays={portal.frozenDays} days={days}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}
-      actions={actions} onClose={requestClose} onAdded={(ids, message) => void handleAdded(ids, message)} onDirtyChange={reportDirty} />;
+      actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }
 
   const guard = pendingSwitch && dirty ? <div ref={guardRef} className="customer-portal-detail__guard" role="alertdialog"
@@ -1412,6 +1557,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
           <div className="customer-portal__kpi-bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
           <div className="customer-portal__kpi-chips ui-num">
             <span data-tone="ok">已买到 {summary.purchased}</span>
+            {summary.pendingAllocation > 0 && <span data-tone="info">待分配 {summary.pendingAllocation}</span>}
             {summary.partial > 0 && <span data-tone="warn">少货 {summary.partial}</span>}
             {summary.unavailable > 0 && <span data-tone="danger">无货 {summary.unavailable}</span>}
             <span>待执行 {summary.pending}</span>
