@@ -1,0 +1,1635 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { NumberingRule } from '../domain/types.ts';
+import { normalizeBoothInfoUrl } from './booth-info-url.ts';
+import { parseCloudConfig } from './cloud-config.ts';
+import type { CloudDemandTask, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
+import { withFieldRequestDeadline, type FieldTaskState } from './field-operations.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
+import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall, TaskEntryJoinedBooth } from './task-entry.ts';
+import type { ManagedTask, TaskManagementScope } from './task-management.ts';
+
+export type CustomerPortalEventStatus = 'draft' | 'prepared' | 'active' | 'settling' | 'closed' | 'archived';
+export type CustomerPortalAccessMode = 'read_only' | 'editable';
+export type CustomerPortalLinkStatus = 'active' | 'expired' | 'revoked';
+export type CustomerPortalLockReason =
+  | 'event_closed'
+  | 'event_finalized'
+  | 'day_frozen'
+  | 'task_done'
+  | 'purchase_recorded'
+  | 'provisional_marked'
+  | 'pending_allocation'
+  | 'settlement_transfer_locked';
+
+export type CustomerPortalLinkSummary = {
+  linkId: string;
+  customerId: string;
+  customerName: string;
+  accessMode: CustomerPortalAccessMode;
+  status: CustomerPortalLinkStatus;
+  tokenHint: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastAccessedAt: string | null;
+  lastEditedAt: string | null;
+  revision: number;
+};
+
+export type CustomerPortalCustomerRow = {
+  customerId: string;
+  customerName: string;
+  sourceSystem: string;
+  taskCount: number;
+  recordedCount: number;
+  activeLink: CustomerPortalLinkSummary | null;
+};
+
+export type CustomerPortalAuditEvent = {
+  id: string;
+  linkId: string;
+  customerId: string;
+  customerName: string;
+  eventKind:
+    | 'link_created'
+    | 'link_rotated'
+    | 'link_updated'
+    | 'link_revoked'
+    | 'portal_accessed'
+    | 'demand_added'
+    | 'demand_edited'
+    | 'demand_removed';
+  actorKind: 'manager' | 'customer_portal';
+  actorName: string;
+  details: Record<string, unknown>;
+  occurredAt: string;
+};
+
+export type CustomerPortalLinksResponse = {
+  eventId: string;
+  eventName: string;
+  eventStatus: CustomerPortalEventStatus;
+  customers: CustomerPortalCustomerRow[];
+  links: CustomerPortalLinkSummary[];
+  recentEvents: CustomerPortalAuditEvent[];
+};
+
+export type CustomerPortalInfo = {
+  linkId: string;
+  eventName: string;
+  eventStatus: CustomerPortalEventStatus;
+  eventClosed: boolean;
+  eventFinalized: boolean;
+  customerName: string;
+  accessMode: CustomerPortalAccessMode;
+  effectiveCanEdit: boolean;
+  expiresAt: string | null;
+  tokenHint: string;
+  revision: string;
+  days: string[];
+  frozenDays: (string | null)[];
+};
+
+export type CustomerPortalExternalImage = {
+  url: string;
+  source: 'request' | 'booth';
+};
+
+export type CustomerPortalPurchase = {
+  quantity: number;
+  unitPriceMinor: number | null;
+  amountMinor: number | null;
+  resultStatus: 'purchased' | 'partial' | 'unavailable' | 'cancelled';
+  recordedAt: string;
+};
+
+export type CustomerPortalTask = {
+  taskId: string;
+  taskVersion: string;
+  requestId: string;
+  eventBoothId: string;
+  eventMapId: string;
+  boothIsMapped: boolean;
+  eventDay: string | null;
+  venueName: string;
+  hallName: string;
+  boothCode: string;
+  joinedBoothIds?: [string, string];
+  joinedBoothCodes?: [string, string];
+  boothName: string | null;
+  boothInfoUrl: string | null;
+  itemName: string;
+  quantityRequested: number;
+  unitLabel: string;
+  referenceUnitPriceMinor: number | null;
+  maxUnitPriceMinor: number | null;
+  priority: DemandPriority;
+  note: string | null;
+  externalImages: CustomerPortalExternalImage[];
+  executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
+  resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
+  provisional: 'partial' | 'unavailable' | null;
+  purchase: CustomerPortalPurchase | null;
+  pendingAllocation: boolean;
+  settlementFrozen: boolean;
+  settlementLocationLocked: boolean;
+  locked: boolean;
+  lockReason: CustomerPortalLockReason | null;
+};
+
+export type CustomerPortalCatalogJoinedBooth = {
+  id: string;
+  code: string;
+  boothIds: [string, string];
+  boothCodes: [string, string];
+  hasTasks: boolean;
+  boothName?: string | null;
+  boothInfoUrl?: string | null;
+};
+
+export type CustomerPortalCatalogBooth = {
+  id: string;
+  code: string;
+  prefix: string;
+  number: number;
+  suffix: string;
+  cellId?: string;
+  hasIndependentTasks?: boolean;
+  boothName?: string | null;
+  boothInfoUrl?: string | null;
+  joinedBooth?: CustomerPortalCatalogJoinedBooth;
+};
+
+export type CustomerPortalCatalogHall = {
+  id: string;
+  day: string | null;
+  name: string;
+  venueName: string;
+  mapId: string | null;
+  numbering?: NumberingRule;
+  canAdd: boolean;
+  booths: CustomerPortalCatalogBooth[];
+};
+
+export type CustomerPortalCatalog = {
+  days: (string | null)[];
+  canAdd: boolean;
+  halls: CustomerPortalCatalogHall[];
+};
+
+export type CustomerPortalSnapshot = {
+  portal: CustomerPortalInfo;
+  tasks: CustomerPortalTask[];
+  catalog: CustomerPortalCatalog | null;
+};
+
+export type CustomerPortalAddItemDraft = {
+  taskId?: string;
+  name: string;
+  quantity: number;
+  referenceUnitPriceMinor: number | null;
+  maxUnitPriceMinor: number | null;
+};
+
+export type CustomerPortalAddDraft = {
+  boothId: string;
+  joinedBoothId?: string;
+  priority: DemandPriority;
+  note?: string | null;
+  items: readonly CustomerPortalAddItemDraft[];
+};
+
+export type CustomerPortalEditPatch = {
+  taskId: string;
+  expectedVersion: string;
+  itemName?: string;
+  quantityRequested?: number;
+  referenceUnitPriceMinor?: number | null;
+  maxUnitPriceMinor?: number | null;
+  priority?: DemandPriority;
+  note?: string | null;
+};
+
+export type CustomerPortalCreateLinkInput = {
+  customerId?: string | null;
+  customerName?: string | null;
+  accessMode: CustomerPortalAccessMode;
+  expiresAt?: string | null;
+  rotate?: boolean;
+};
+
+export type CustomerPortalCreateLinkResult = {
+  link: CustomerPortalLinkSummary;
+  token: string | null;
+  duplicate: boolean;
+};
+
+export type CustomerPortalUpdateLinkInput = {
+  linkId: string;
+  expectedRevision: number;
+  accessMode: CustomerPortalAccessMode;
+  expiresAt?: string | null;
+};
+
+export type CustomerPortalRevokeLinkInput = {
+  linkId: string;
+  expectedRevision: number;
+};
+
+export type CustomerPortalAddResult = {
+  taskIds: string[];
+  revision: string;
+};
+
+export type CustomerPortalEditResult = {
+  taskId: string;
+  taskVersion: string;
+  revision: string;
+};
+
+export type CustomerPortalRemoveResult = {
+  taskId: string;
+  revision: string;
+};
+
+export type CustomerPortalTaskSummary = {
+  total: number;
+  recorded: number;
+  purchased: number;
+  partial: number;
+  unavailable: number;
+  cancelled: number;
+  pending: number;
+  boothCount: number;
+  hallCount: number;
+  lockedCount: number;
+  editableCount: number;
+  plannedMinor: bigint | null;
+  plannedUnknown: number;
+  actualMinor: bigint | null;
+  actualUnknown: number;
+};
+
+export class CustomerPortalAccessError extends Error {
+  constructor(message = '此分享链接无效、已过期或已被主办团队撤销。') {
+    super(message);
+    this.name = 'CustomerPortalAccessError';
+  }
+}
+
+export class CustomerPortalReadOnlyError extends Error {
+  constructor(message = '此分享链接当前为只读模式，无法新增、修改或删除需求。') {
+    super(message);
+    this.name = 'CustomerPortalReadOnlyError';
+  }
+}
+
+export class CustomerPortalConflictError extends Error {
+  constructor(message = '任务或摊位资料刚刚有更新，请刷新页面核对最新内容后重试。') {
+    super(message);
+    this.name = 'CustomerPortalConflictError';
+  }
+}
+
+export class CustomerPortalLockedError extends Error {
+  constructor(message = '该需求当前已锁定，无法修改或删除。') {
+    super(message);
+    this.name = 'CustomerPortalLockedError';
+  }
+}
+
+export class CustomerPortalOverlapError extends Error {
+  constructor(message = '所选摊位的合摊与独立半摊需求重叠，请核对摊位编号后重试。') {
+    super(message);
+    this.name = 'CustomerPortalOverlapError';
+  }
+}
+
+const INVALID_PORTAL_ACCESS_MESSAGE = '此分享链接无效、已过期或已被主办团队撤销。';
+const READ_ONLY_SERVER_MESSAGE = 'This share link is read-only.';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const LOWER_HEX_TOKEN_RE = /^[0-9a-f]{64}$/;
+const ANY_CASE_HEX_TOKEN_RE = /^[0-9a-fA-F]{64}$/;
+const PORTAL_HASH_RE = /^#portal=([0-9a-fA-F]{64})$/;
+const TOKEN_HINT_RE = /^[0-9a-f]{4}$/;
+const REVISION_RE = /^(0|[1-9]\d*)$/;
+const POSITIVE_VERSION_RE = /^[1-9][0-9]{0,18}$/;
+const CALENDAR_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TEXT_CONTROLS_RE = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
+const NOTE_CONTROLS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
+const PATHNAME_INVALID_RE = /[\s?#\\\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
+
+const EVENT_STATUSES = new Set<CustomerPortalEventStatus>([
+  'draft',
+  'prepared',
+  'active',
+  'settling',
+  'closed',
+  'archived',
+]);
+const ACCESS_MODES = new Set<CustomerPortalAccessMode>(['read_only', 'editable']);
+const LINK_STATUSES = new Set<CustomerPortalLinkStatus>(['active', 'expired', 'revoked']);
+const AUDIT_EVENT_KINDS = new Set<CustomerPortalAuditEvent['eventKind']>([
+  'link_created',
+  'link_rotated',
+  'link_updated',
+  'link_revoked',
+  'portal_accessed',
+  'demand_added',
+  'demand_edited',
+  'demand_removed',
+]);
+const ACTOR_KINDS = new Set<CustomerPortalAuditEvent['actorKind']>(['manager', 'customer_portal']);
+const PRIORITIES = new Set<DemandPriority>(['high', 'normal', 'low']);
+const EXECUTION_STATUSES = new Set<CustomerPortalTask['executionStatus']>([
+  'assigned',
+  'en_route',
+  'queuing',
+  'buying',
+  'done',
+]);
+const RESULT_STATUSES = new Set<CustomerPortalTask['resultStatus']>([
+  'not_recorded',
+  'purchased',
+  'partial',
+  'unavailable',
+  'cancelled',
+]);
+const PURCHASE_RESULTS = new Set<CustomerPortalPurchase['resultStatus']>([
+  'purchased',
+  'partial',
+  'unavailable',
+  'cancelled',
+]);
+const PROVISIONAL_RESULTS = new Set<NonNullable<CustomerPortalTask['provisional']>>([
+  'partial',
+  'unavailable',
+]);
+const LOCK_REASONS = new Set<CustomerPortalLockReason>([
+  'event_closed',
+  'event_finalized',
+  'day_frozen',
+  'task_done',
+  'purchase_recorded',
+  'provisional_marked',
+  'pending_allocation',
+  'settlement_transfer_locked',
+]);
+
+const LOCK_REASON_LABELS: Record<CustomerPortalLockReason, string> = {
+  event_closed: '活动已结束或归档，暂不可修改',
+  event_finalized: '活动已完成最终结算，暂不可修改',
+  day_frozen: '该活动日已冻结账目，暂不可修改',
+  task_done: '该需求已标记完成，暂不可修改',
+  purchase_recorded: '已有现场购买记录，暂不可修改',
+  provisional_marked: '现场已标记少货或无货，暂不可修改',
+  pending_allocation: '摊位整单购买待分配，暂不可修改',
+  settlement_transfer_locked: '该需求存在待确认的跨日移账，暂不可修改',
+};
+
+const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], string> = {
+  link_created: '生成分享链接',
+  link_rotated: '轮换分享链接',
+  link_updated: '更新链接设置',
+  link_revoked: '撤销分享链接',
+  portal_accessed: '客户访问清单',
+  demand_added: '客户新增需求',
+  demand_edited: '客户修改需求',
+  demand_removed: '客户删除需求',
+};
+
+const portalCloudConfig = parseCloudConfig({
+  VITE_SUPABASE_URL: typeof import.meta.env === 'object' && import.meta.env !== null
+    ? import.meta.env.VITE_SUPABASE_URL
+    : undefined,
+  VITE_SUPABASE_PUBLISHABLE_KEY: typeof import.meta.env === 'object' && import.meta.env !== null
+    ? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+    : undefined,
+  VITE_APP_ENVIRONMENT: typeof import.meta.env === 'object' && import.meta.env !== null
+    ? import.meta.env.VITE_APP_ENVIRONMENT
+    : undefined,
+});
+
+let anonClient: SupabaseClient | null = null;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asRecord(value: unknown, message: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error(message);
+  return value;
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+}
+
+function isCalendarDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !CALENDAR_DAY_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value && !value.startsWith('0000');
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNullableMinor(value: unknown): value is number | null {
+  return value === null || isNonNegativeSafeInt(value);
+}
+
+function isQuantity(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000;
+}
+
+function isPurchaseQuantity(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000;
+}
+
+function isStrictHttpsUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > 2048 || TEXT_CONTROLS_RE.test(value) || /[\s\\]/u.test(value)) {
+    return false;
+  }
+  if (!/^https:\/\/[^/?#]/i.test(value)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' && !parsed.username && !parsed.password && parsed.hostname.length > 0 && parsed.href.length <= 2048;
+}
+
+function decodeOptionalBoothInfoUrl(value: unknown, message: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new Error(message);
+  const normalized = normalizeBoothInfoUrl(value);
+  if (!normalized) throw new Error(message);
+  return normalized;
+}
+
+function decodeNullableBoothInfoUrl(value: unknown, message: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new Error(message);
+  const normalized = normalizeBoothInfoUrl(value);
+  if (!normalized) throw new Error(message);
+  return normalized;
+}
+
+function decodePairTuple(value: unknown, message: string): [string, string] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length !== 2
+    || typeof value[0] !== 'string' || !value[0]
+    || typeof value[1] !== 'string' || !value[1]) {
+    throw new Error(message);
+  }
+  return [value[0], value[1]];
+}
+
+function decodeNumberingRule(value: unknown, message: string): NumberingRule | undefined {
+  if (value === undefined || value === null) return undefined;
+  const row = asRecord(value, message);
+  if (Object.keys(row).length === 0) return undefined;
+  if ((row.format !== 'hyphenated' && row.format !== 'compact')
+    || typeof row.numberWidth !== 'number' || !Number.isSafeInteger(row.numberWidth) || row.numberWidth < 1 || row.numberWidth > 8) {
+    throw new Error(message);
+  }
+  if (row.splitNumbering !== undefined && row.splitNumbering !== 'suffix' && row.splitNumbering !== 'increment') {
+    throw new Error(message);
+  }
+  return {
+    format: row.format,
+    numberWidth: row.numberWidth,
+    ...(row.splitNumbering ? { splitNumbering: row.splitNumbering } : {}),
+  };
+}
+
+function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkSummary {
+  const row = asRecord(value, message);
+  if (!isUuid(row.linkId) || !isUuid(row.customerId)
+    || typeof row.customerName !== 'string' || !row.customerName.trim()
+    || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
+    || !LINK_STATUSES.has(row.status as CustomerPortalLinkStatus)
+    || typeof row.tokenHint !== 'string' || !TOKEN_HINT_RE.test(row.tokenHint)
+    || (row.expiresAt !== null && !isTimestamp(row.expiresAt))
+    || (row.revokedAt !== null && !isTimestamp(row.revokedAt))
+    || !isTimestamp(row.createdAt)
+    || !isTimestamp(row.updatedAt)
+    || (row.lastAccessedAt !== null && !isTimestamp(row.lastAccessedAt))
+    || (row.lastEditedAt !== null && !isTimestamp(row.lastEditedAt))
+    || typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 1) {
+    throw new Error(message);
+  }
+  const status = row.status as CustomerPortalLinkStatus;
+  if ((status === 'revoked') !== (row.revokedAt !== null)) {
+    throw new Error(message);
+  }
+  return {
+    linkId: row.linkId,
+    customerId: row.customerId,
+    customerName: row.customerName,
+    accessMode: row.accessMode as CustomerPortalAccessMode,
+    status,
+    tokenHint: row.tokenHint,
+    expiresAt: row.expiresAt as string | null,
+    revokedAt: row.revokedAt as string | null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    lastAccessedAt: row.lastAccessedAt as string | null,
+    lastEditedAt: row.lastEditedAt as string | null,
+    revision: row.revision,
+  };
+}
+
+function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerPortalLinksResponse {
+  const message = '分享链接列表资料无法识别，请刷新重试。';
+  const row = asRecord(value, message);
+  if (row.eventId !== expectedEventId
+    || typeof row.eventName !== 'string' || !row.eventName.trim()
+    || !EVENT_STATUSES.has(row.eventStatus as CustomerPortalEventStatus)
+    || !Array.isArray(row.customers)
+    || !Array.isArray(row.links)
+    || !Array.isArray(row.recentEvents)) {
+    throw new Error(message);
+  }
+
+  const seenCustomers = new Set<string>();
+  const customers: CustomerPortalCustomerRow[] = row.customers.map(entry => {
+    const item = asRecord(entry, message);
+    if (!isUuid(item.customerId) || seenCustomers.has(item.customerId)
+      || typeof item.customerName !== 'string' || !item.customerName.trim()
+      || typeof item.sourceSystem !== 'string'
+      || !isNonNegativeSafeInt(item.taskCount)
+      || !isNonNegativeSafeInt(item.recordedCount)
+      || item.recordedCount > item.taskCount) {
+      throw new Error(message);
+    }
+    seenCustomers.add(item.customerId);
+    const activeLink = item.activeLink === null ? null : decodeLinkSummary(item.activeLink, message);
+    if (activeLink && activeLink.customerId !== item.customerId) {
+      throw new Error(message);
+    }
+    return {
+      customerId: item.customerId,
+      customerName: item.customerName,
+      sourceSystem: item.sourceSystem,
+      taskCount: item.taskCount,
+      recordedCount: item.recordedCount,
+      activeLink,
+    };
+  });
+
+  const seenLinks = new Set<string>();
+  const links: CustomerPortalLinkSummary[] = row.links.map(entry => {
+    const summary = decodeLinkSummary(entry, message);
+    if (seenLinks.has(summary.linkId)) throw new Error(message);
+    seenLinks.add(summary.linkId);
+    return summary;
+  });
+
+  const seenEvents = new Set<string>();
+  const recentEvents: CustomerPortalAuditEvent[] = row.recentEvents.map(entry => {
+    const item = asRecord(entry, message);
+    if (!isUuid(item.id) || seenEvents.has(item.id)
+      || !isUuid(item.linkId) || !isUuid(item.customerId)
+      || typeof item.customerName !== 'string'
+      || !AUDIT_EVENT_KINDS.has(item.eventKind as CustomerPortalAuditEvent['eventKind'])
+      || !ACTOR_KINDS.has(item.actorKind as CustomerPortalAuditEvent['actorKind'])
+      || typeof item.actorName !== 'string'
+      || !isRecord(item.details)
+      || !isTimestamp(item.occurredAt)) {
+      throw new Error(message);
+    }
+    seenEvents.add(item.id);
+    return {
+      id: item.id,
+      linkId: item.linkId,
+      customerId: item.customerId,
+      customerName: item.customerName,
+      eventKind: item.eventKind as CustomerPortalAuditEvent['eventKind'],
+      actorKind: item.actorKind as CustomerPortalAuditEvent['actorKind'],
+      actorName: item.actorName,
+      details: { ...item.details },
+      occurredAt: item.occurredAt,
+    };
+  });
+
+  return {
+    eventId: row.eventId,
+    eventName: row.eventName,
+    eventStatus: row.eventStatus as CustomerPortalEventStatus,
+    customers,
+    links,
+    recentEvents,
+  };
+}
+
+function decodePortalCatalog(value: unknown, message: string): CustomerPortalCatalog {
+  const row = asRecord(value, message);
+  if (!Array.isArray(row.days) || !row.days.every(day => day === null || isCalendarDay(day))
+    || typeof row.canAdd !== 'boolean'
+    || !Array.isArray(row.halls)) {
+    throw new Error(message);
+  }
+  const halls: CustomerPortalCatalogHall[] = row.halls.map(entry => {
+    const hall = asRecord(entry, message);
+    if (typeof hall.id !== 'string' || !hall.id
+      || (hall.day !== null && !isCalendarDay(hall.day))
+      || typeof hall.name !== 'string'
+      || typeof hall.venueName !== 'string'
+      || (hall.mapId !== null && typeof hall.mapId !== 'string')
+      || typeof hall.canAdd !== 'boolean'
+      || !Array.isArray(hall.booths)) {
+      throw new Error(message);
+    }
+    const numbering = decodeNumberingRule(hall.numbering, message);
+    const booths: CustomerPortalCatalogBooth[] = hall.booths.map(boothEntry => {
+      const booth = asRecord(boothEntry, message);
+      if (typeof booth.id !== 'string' || !booth.id
+        || typeof booth.code !== 'string' || !booth.code
+        || typeof booth.prefix !== 'string'
+        || !isNonNegativeSafeInt(booth.number)
+        || typeof booth.suffix !== 'string'
+        || (booth.cellId !== undefined && booth.cellId !== null && typeof booth.cellId !== 'string')
+        || (booth.hasIndependentTasks !== undefined && typeof booth.hasIndependentTasks !== 'boolean')
+        || (booth.boothName !== undefined && booth.boothName !== null && typeof booth.boothName !== 'string')) {
+        throw new Error(message);
+      }
+      const boothInfoUrl = decodeOptionalBoothInfoUrl(booth.boothInfoUrl, message);
+      let joinedBooth: CustomerPortalCatalogJoinedBooth | undefined;
+      if (booth.joinedBooth !== undefined && booth.joinedBooth !== null) {
+        const joined = asRecord(booth.joinedBooth, message);
+        const boothIds = decodePairTuple(joined.boothIds, message);
+        const boothCodes = decodePairTuple(joined.boothCodes, message);
+        if (typeof joined.id !== 'string' || !joined.id
+          || typeof joined.code !== 'string' || !joined.code
+          || !boothIds || !boothCodes
+          || typeof joined.hasTasks !== 'boolean'
+          || (joined.boothName !== undefined && joined.boothName !== null && typeof joined.boothName !== 'string')) {
+          throw new Error(message);
+        }
+        const joinedInfoUrl = decodeOptionalBoothInfoUrl(joined.boothInfoUrl, message);
+        joinedBooth = {
+          id: joined.id,
+          code: joined.code,
+          boothIds,
+          boothCodes,
+          hasTasks: joined.hasTasks,
+          ...(joined.boothName !== undefined ? { boothName: joined.boothName as string | null } : {}),
+          ...(joinedInfoUrl !== undefined ? { boothInfoUrl: joinedInfoUrl } : {}),
+        };
+      }
+      return {
+        id: booth.id,
+        code: booth.code,
+        prefix: booth.prefix,
+        number: booth.number,
+        suffix: booth.suffix,
+        ...(typeof booth.cellId === 'string' ? { cellId: booth.cellId } : {}),
+        ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
+        ...(booth.boothName !== undefined ? { boothName: booth.boothName as string | null } : {}),
+        ...(boothInfoUrl !== undefined ? { boothInfoUrl } : {}),
+        ...(joinedBooth ? { joinedBooth } : {}),
+      };
+    });
+    return {
+      id: hall.id,
+      day: hall.day as string | null,
+      name: hall.name,
+      venueName: hall.venueName,
+      mapId: hall.mapId as string | null,
+      ...(numbering ? { numbering } : {}),
+      canAdd: hall.canAdd,
+      booths,
+    };
+  });
+
+  return {
+    days: [...(row.days as (string | null)[])],
+    canAdd: row.canAdd,
+    halls,
+  };
+}
+
+function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
+  const message = '客户清单资料无法识别，请刷新页面重试。';
+  const root = asRecord(value, message);
+  const portalRaw = asRecord(root.portal, message);
+  if (!isUuid(portalRaw.linkId)
+    || typeof portalRaw.eventName !== 'string' || !portalRaw.eventName.trim()
+    || !EVENT_STATUSES.has(portalRaw.eventStatus as CustomerPortalEventStatus)
+    || typeof portalRaw.eventClosed !== 'boolean'
+    || typeof portalRaw.eventFinalized !== 'boolean'
+    || typeof portalRaw.customerName !== 'string' || !portalRaw.customerName.trim()
+    || !ACCESS_MODES.has(portalRaw.accessMode as CustomerPortalAccessMode)
+    || typeof portalRaw.effectiveCanEdit !== 'boolean'
+    || (portalRaw.expiresAt !== null && !isTimestamp(portalRaw.expiresAt))
+    || typeof portalRaw.tokenHint !== 'string' || !TOKEN_HINT_RE.test(portalRaw.tokenHint)
+    || typeof portalRaw.revision !== 'string' || !REVISION_RE.test(portalRaw.revision)
+    || !Array.isArray(portalRaw.days) || !portalRaw.days.every(isCalendarDay)
+    || !Array.isArray(portalRaw.frozenDays) || !portalRaw.frozenDays.every(day => day === null || isCalendarDay(day))) {
+    throw new Error(message);
+  }
+  if (portalRaw.effectiveCanEdit && (portalRaw.accessMode !== 'editable' || portalRaw.eventClosed || portalRaw.eventFinalized)) {
+    throw new Error(message);
+  }
+
+  const portal: CustomerPortalInfo = {
+    linkId: portalRaw.linkId,
+    eventName: portalRaw.eventName,
+    eventStatus: portalRaw.eventStatus as CustomerPortalEventStatus,
+    eventClosed: portalRaw.eventClosed,
+    eventFinalized: portalRaw.eventFinalized,
+    customerName: portalRaw.customerName,
+    accessMode: portalRaw.accessMode as CustomerPortalAccessMode,
+    effectiveCanEdit: portalRaw.effectiveCanEdit,
+    expiresAt: portalRaw.expiresAt as string | null,
+    tokenHint: portalRaw.tokenHint,
+    revision: portalRaw.revision,
+    days: [...portalRaw.days],
+    frozenDays: [...(portalRaw.frozenDays as (string | null)[])],
+  };
+
+  if (!Array.isArray(root.tasks)) throw new Error(message);
+  const seenTasks = new Set<string>();
+  const tasks: CustomerPortalTask[] = root.tasks.map(entry => {
+    const task = asRecord(entry, message);
+    if (!isUuid(task.taskId) || seenTasks.has(task.taskId)
+      || typeof task.taskVersion !== 'string' || !POSITIVE_VERSION_RE.test(task.taskVersion)
+      || !isUuid(task.requestId)
+      || typeof task.eventBoothId !== 'string'
+      || typeof task.eventMapId !== 'string'
+      || typeof task.boothIsMapped !== 'boolean'
+      || (task.eventDay !== null && !isCalendarDay(task.eventDay))
+      || typeof task.venueName !== 'string'
+      || typeof task.hallName !== 'string'
+      || typeof task.boothCode !== 'string'
+      || (task.boothName !== null && typeof task.boothName !== 'string')
+      || typeof task.itemName !== 'string' || !task.itemName.trim()
+      || !isQuantity(task.quantityRequested)
+      || typeof task.unitLabel !== 'string'
+      || !isNullableMinor(task.referenceUnitPriceMinor)
+      || !isNullableMinor(task.maxUnitPriceMinor)
+      || !PRIORITIES.has(task.priority as DemandPriority)
+      || (task.note !== null && typeof task.note !== 'string')
+      || !Array.isArray(task.externalImages)
+      || !EXECUTION_STATUSES.has(task.executionStatus as CustomerPortalTask['executionStatus'])
+      || !RESULT_STATUSES.has(task.resultStatus as CustomerPortalTask['resultStatus'])
+      || (task.provisional !== null && !PROVISIONAL_RESULTS.has(task.provisional as NonNullable<CustomerPortalTask['provisional']>))
+      || typeof task.pendingAllocation !== 'boolean'
+      || typeof task.settlementFrozen !== 'boolean'
+      || typeof task.settlementLocationLocked !== 'boolean'
+      || typeof task.locked !== 'boolean'
+      || (task.lockReason !== null && !LOCK_REASONS.has(task.lockReason as CustomerPortalLockReason))) {
+      throw new Error(message);
+    }
+    if (task.locked !== (task.lockReason !== null)) {
+      throw new Error(message);
+    }
+    seenTasks.add(task.taskId);
+
+    const joinedBoothIds = decodePairTuple(task.joinedBoothIds, message);
+    const joinedBoothCodes = decodePairTuple(task.joinedBoothCodes, message);
+    const boothInfoUrl = decodeNullableBoothInfoUrl(task.boothInfoUrl, message);
+
+    const externalImages: CustomerPortalExternalImage[] = task.externalImages.map(imageEntry => {
+      const image = asRecord(imageEntry, message);
+      if (!isStrictHttpsUrl(image.url) || (image.source !== 'request' && image.source !== 'booth')) {
+        throw new Error(message);
+      }
+      return { url: image.url, source: image.source };
+    });
+
+    let purchase: CustomerPortalPurchase | null = null;
+    if (task.purchase !== null) {
+      const rawPurchase = asRecord(task.purchase, message);
+      if (!isPurchaseQuantity(rawPurchase.quantity)
+        || !isNullableMinor(rawPurchase.unitPriceMinor)
+        || !isNullableMinor(rawPurchase.amountMinor)
+        || !PURCHASE_RESULTS.has(rawPurchase.resultStatus as CustomerPortalPurchase['resultStatus'])
+        || !isTimestamp(rawPurchase.recordedAt)) {
+        throw new Error(message);
+      }
+      purchase = {
+        quantity: rawPurchase.quantity,
+        unitPriceMinor: rawPurchase.unitPriceMinor,
+        amountMinor: rawPurchase.amountMinor,
+        resultStatus: rawPurchase.resultStatus as CustomerPortalPurchase['resultStatus'],
+        recordedAt: rawPurchase.recordedAt,
+      };
+    }
+
+    return {
+      taskId: task.taskId,
+      taskVersion: task.taskVersion,
+      requestId: task.requestId,
+      eventBoothId: task.eventBoothId,
+      eventMapId: task.eventMapId,
+      boothIsMapped: task.boothIsMapped,
+      eventDay: task.eventDay as string | null,
+      venueName: task.venueName,
+      hallName: task.hallName,
+      boothCode: task.boothCode,
+      ...(joinedBoothIds ? { joinedBoothIds } : {}),
+      ...(joinedBoothCodes ? { joinedBoothCodes } : {}),
+      boothName: task.boothName as string | null,
+      boothInfoUrl,
+      itemName: task.itemName,
+      quantityRequested: task.quantityRequested,
+      unitLabel: task.unitLabel,
+      referenceUnitPriceMinor: task.referenceUnitPriceMinor,
+      maxUnitPriceMinor: task.maxUnitPriceMinor,
+      priority: task.priority as DemandPriority,
+      note: task.note as string | null,
+      externalImages,
+      executionStatus: task.executionStatus as CustomerPortalTask['executionStatus'],
+      resultStatus: task.resultStatus as CustomerPortalTask['resultStatus'],
+      provisional: task.provisional as CustomerPortalTask['provisional'],
+      purchase,
+      pendingAllocation: task.pendingAllocation,
+      settlementFrozen: task.settlementFrozen,
+      settlementLocationLocked: task.settlementLocationLocked,
+      locked: task.locked,
+      lockReason: task.lockReason as CustomerPortalLockReason | null,
+    };
+  });
+
+  if (!portal.effectiveCanEdit && root.catalog !== null) {
+    throw new Error(message);
+  }
+  const catalog = root.catalog === null ? null : decodePortalCatalog(root.catalog, message);
+
+  return { portal, tasks, catalog };
+}
+
+function normalizeTokenForRpc(token: string): string {
+  if (typeof token !== 'string' || !ANY_CASE_HEX_TOKEN_RE.test(token)) {
+    throw new CustomerPortalAccessError(INVALID_PORTAL_ACCESS_MESSAGE);
+  }
+  return token.toLowerCase();
+}
+
+function deriveDeterministicTaskId(operationId: string, index: number): string {
+  const input = `sokubuy.customer-portal.task.v1:${operationId.toLowerCase()}:${index}`;
+  const seeds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  const bytes = new Uint8Array(16);
+  for (let lane = 0; lane < 4; lane++) {
+    let hash = (seeds[lane] ^ ((index + 1) * 0x45d9f3b)) >>> 0;
+    for (let i = 0; i < input.length; i++) {
+      hash ^= input.charCodeAt(i) + ((lane + 1) * 31);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 0x7feb352d) >>> 0;
+    hash ^= hash >>> 15;
+    hash = Math.imul(hash, 0x846ca68b) >>> 0;
+    hash ^= hash >>> 16;
+    const offset = lane * 4;
+    bytes[offset] = (hash >>> 24) & 0xff;
+    bytes[offset + 1] = (hash >>> 16) & 0xff;
+    bytes[offset + 2] = (hash >>> 8) & 0xff;
+    bytes[offset + 3] = hash & 0xff;
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function validateItemName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || [...value].length > 300 || TEXT_CONTROLS_RE.test(value)) {
+    throw new Error('请填写 1–300 个字符的商品名称，且不要包含控制字符。');
+  }
+  return value;
+}
+
+function validateNote(value: unknown): string {
+  if (typeof value !== 'string' || [...value].length > 2000 || NOTE_CONTROLS_RE.test(value)) {
+    throw new Error('备注最多 2000 个字符，且不能包含无效控制字符。');
+  }
+  return value;
+}
+
+function mapAnonPortalError(
+  error: { code?: string; message?: string },
+  context: { operation: 'snapshot' | 'add' | 'edit' | 'remove'; joinedBooth?: boolean },
+): never {
+  if (error.code === '42501') {
+    if (error.message?.trim() === READ_ONLY_SERVER_MESSAGE) {
+      throw new CustomerPortalReadOnlyError();
+    }
+    throw new CustomerPortalAccessError(INVALID_PORTAL_ACCESS_MESSAGE);
+  }
+  if (error.code === '40001') {
+    if (context.operation === 'add') {
+      throw new CustomerPortalConflictError('所选摊位当前不可用或活动地图刚刚更新，请刷新页面后重试。');
+    }
+    throw new CustomerPortalConflictError();
+  }
+  if (error.code === '23514') {
+    if (context.operation === 'add') {
+      throw new CustomerPortalLockedError('活动或该活动日当前无法新增需求，请刷新页面核对最新状态。');
+    }
+    throw new CustomerPortalLockedError();
+  }
+  if (error.code === '23P01') {
+    throw new CustomerPortalOverlapError(
+      context.joinedBooth
+        ? '两个半摊中已有独立需求，请核对摊位后再提交合摊。'
+        : '这个半摊已有合摊需求，请选择合摊编号。',
+    );
+  }
+  if (error.code && ['22023', '22P02', '22003'].includes(error.code)) {
+    throw new Error('请核对摊位、商品名称、数量、价格或备注后再提交。');
+  }
+  if (error.code === '23505') {
+    throw new Error('此操作编号已提交过其他内容，请刷新页面后重试。');
+  }
+  throw new Error(
+    context.operation === 'snapshot'
+      ? '暂时无法读取客户清单，请稍后刷新重试。'
+      : '暂时无法确认提交结果，可保留当前输入稍后重试。',
+  );
+}
+
+function mapManagerPortalError(
+  error: { code?: string; message?: string },
+  operation: 'list' | 'create' | 'update' | 'revoke',
+): never {
+  if (error.code === '42501') {
+    throw new CustomerPortalAccessError('当前账号无权管理本活动的客户分享链接。');
+  }
+  if (error.code === '40001') {
+    throw new CustomerPortalConflictError('分享链接状态刚刚被其他页面更新，请刷新后重试。');
+  }
+  if (error.code === '23514') {
+    throw new CustomerPortalLockedError('该分享链接已撤销，无法继续修改。');
+  }
+  if (error.code === '23505') {
+    throw new Error(
+      operation === 'create'
+        ? '该客户已有生效中的分享链接，或此操作编号已使用，请刷新后核对或选择轮换链接。'
+        : '此操作编号已保存过其他内容，请刷新后核对。',
+    );
+  }
+  if (error.code && ['22023', '22P02', '22003'].includes(error.code)) {
+    throw new Error('请核对客户信息、权限模式及有效期设置（有效期须晚于当前时间）。');
+  }
+  throw new Error(
+    operation === 'list'
+      ? '暂时无法读取客户分享链接，请刷新重试。'
+      : '暂时无法确认分享链接操作结果，请稍后重试。',
+  );
+}
+
+/** Validates canonical 64-character lowercase hexadecimal customer portal tokens. */
+export function isValidCustomerPortalToken(value: string): boolean {
+  return typeof value === 'string' && LOWER_HEX_TOKEN_RE.test(value);
+}
+
+/** Extracts and lowercases a 64-hex token from an exact `#portal=<token>` hash. */
+export function parseCustomerPortalHash(hash: string): string | null {
+  if (typeof hash !== 'string') return null;
+  const match = PORTAL_HASH_RE.exec(hash);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Formats a validated 64-hex token into the canonical `#portal=<token>` fragment. */
+export function formatCustomerPortalHash(token: string): string {
+  if (typeof token !== 'string' || !ANY_CASE_HEX_TOKEN_RE.test(token)) {
+    throw new Error('分享链接令牌格式无效。');
+  }
+  return `#portal=${token.toLowerCase()}`;
+}
+
+/** Builds a safe absolute share URL for a customer portal token without leaking into query params. */
+export function buildCustomerPortalUrl(origin: string, pathname: string, token: string): string {
+  if (typeof origin !== 'string' || !origin || TEXT_CONTROLS_RE.test(origin) || /[\s\\]/u.test(origin)) {
+    throw new Error('分享链接域名格式无效。');
+  }
+  if (typeof pathname !== 'string' || PATHNAME_INVALID_RE.test(pathname) || pathname.startsWith('//')) {
+    throw new Error('分享链接路径格式无效。');
+  }
+  let base: URL;
+  try {
+    base = new URL(origin);
+  } catch {
+    throw new Error('分享链接域名格式无效。');
+  }
+  if ((base.protocol !== 'https:' && base.protocol !== 'http:')
+    || !base.hostname || base.origin === 'null'
+    || base.username || base.password
+    || base.search || base.hash || base.pathname !== '/') {
+    throw new Error('分享链接域名格式无效。');
+  }
+  const hash = formatCustomerPortalHash(token);
+  const url = new URL(base.origin);
+  url.pathname = pathname ? (pathname.startsWith('/') ? pathname : `/${pathname}`) : '/';
+  url.hash = hash;
+  if (url.origin !== base.origin) {
+    throw new Error('分享链接域名格式无效。');
+  }
+  return url.toString();
+}
+
+/** Adapts a customer portal task into a ManagedTask compatible with TaskManagementGroups (hideCustomerRows=true). */
+export function portalTaskToManagedTask(task: CustomerPortalTask, customerName: string): ManagedTask {
+  const productImages: FieldDemandImage[] = [];
+  const catalogImages: FieldDemandImage[] = [];
+  for (const image of task.externalImages) {
+    if (image.source === 'request') productImages.push({ url: image.url, alt: '' });
+    else catalogImages.push({ url: image.url, alt: '' });
+  }
+
+  const row: CloudDemandTask = {
+    taskId: task.taskId,
+    taskVersion: task.taskVersion,
+    requestId: task.requestId,
+    eventBoothId: task.eventBoothId,
+    ...(task.joinedBoothIds ? { joinedBoothBId: task.joinedBoothIds[1] } : {}),
+    eventMapId: task.eventMapId,
+    boothIsMapped: task.boothIsMapped,
+    eventDay: task.eventDay,
+    venueName: task.venueName,
+    hallName: task.hallName,
+    boothCode: task.boothCode,
+    ...(task.joinedBoothIds ? { joinedBoothIds: [task.joinedBoothIds[0], task.joinedBoothIds[1]] as [string, string] } : {}),
+    ...(task.joinedBoothCodes ? { joinedBoothCodes: [task.joinedBoothCodes[0], task.joinedBoothCodes[1]] as [string, string] } : {}),
+    boothName: task.boothName,
+    boothInfoUrl: task.boothInfoUrl,
+    boothURL: null,
+    customerRef: 'customer-portal',
+    customerName,
+    itemName: task.itemName,
+    quantityRequested: task.quantityRequested,
+    unitLabel: task.unitLabel,
+    referenceUnitPriceMinor: task.referenceUnitPriceMinor,
+    maxUnitPriceMinor: task.maxUnitPriceMinor,
+    priority: task.priority,
+    note: task.note,
+    boothCustomerNote: null,
+    productImages,
+    catalogImages,
+    executionStatus: task.executionStatus,
+    resultStatus: task.resultStatus,
+  };
+
+  const state: FieldTaskState = {
+    taskId: task.taskId,
+    version: task.taskVersion,
+    settlementFrozen: task.settlementFrozen,
+    settlementLocationLocked: task.settlementLocationLocked,
+    executionStatus: task.executionStatus,
+    resultStatus: task.resultStatus,
+    provisional: task.provisional,
+    purchase: task.purchase
+      ? {
+          id: `portal:${task.taskId}`,
+          quantity: task.purchase.quantity,
+          unitPriceMinor: task.purchase.unitPriceMinor,
+          amountMinor: task.purchase.amountMinor,
+          note: '',
+          resultStatus: task.purchase.resultStatus,
+          recordedBy: '',
+          recordedAt: task.purchase.recordedAt,
+        }
+      : null,
+  };
+
+  return { row, state };
+}
+
+/** Adapts an editable portal catalog into a TaskEntryCatalog without exposing team customer lists. */
+export function portalCatalogToTaskEntryCatalog(catalog: CustomerPortalCatalog | null): TaskEntryCatalog | undefined {
+  if (!catalog) return undefined;
+  return {
+    days: [...catalog.days],
+    canAdd: catalog.canAdd,
+    customers: [],
+    halls: catalog.halls.map((hall): TaskEntryHall => ({
+      id: hall.id,
+      day: hall.day,
+      name: hall.name,
+      venueName: hall.venueName,
+      mapId: hall.mapId,
+      ...(hall.numbering ? { numbering: { ...hall.numbering } } : {}),
+      canAdd: hall.canAdd,
+      booths: hall.booths.map((booth): TaskEntryBooth => ({
+        id: booth.id,
+        code: booth.code,
+        prefix: booth.prefix,
+        number: booth.number,
+        suffix: booth.suffix,
+        ...(booth.cellId !== undefined ? { cellId: booth.cellId } : {}),
+        ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
+        ...(booth.boothName !== undefined ? { boothName: booth.boothName } : {}),
+        ...(booth.boothInfoUrl !== undefined ? { boothInfoUrl: booth.boothInfoUrl } : {}),
+        ...(booth.joinedBooth
+          ? {
+              joinedBooth: {
+                id: booth.joinedBooth.id,
+                code: booth.joinedBooth.code,
+                boothIds: [booth.joinedBooth.boothIds[0], booth.joinedBooth.boothIds[1]],
+                boothCodes: [booth.joinedBooth.boothCodes[0], booth.joinedBooth.boothCodes[1]],
+                hasTasks: booth.joinedBooth.hasTasks,
+                ...(booth.joinedBooth.boothName !== undefined ? { boothName: booth.joinedBooth.boothName } : {}),
+                ...(booth.joinedBooth.boothInfoUrl !== undefined ? { boothInfoUrl: booth.joinedBooth.boothInfoUrl } : {}),
+              } satisfies TaskEntryJoinedBooth,
+            }
+          : {}),
+      })),
+    })),
+  };
+}
+
+export function portalLockReasonLabel(reason: CustomerPortalLockReason | null): string {
+  return reason ? LOCK_REASON_LABELS[reason] : '';
+}
+
+export function portalEventKindLabel(kind: CustomerPortalAuditEvent['eventKind']): string {
+  return EVENT_KIND_LABELS[kind];
+}
+
+export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): CustomerPortalTaskSummary {
+  let purchased = 0;
+  let partial = 0;
+  let unavailable = 0;
+  let cancelled = 0;
+  let pending = 0;
+  let lockedCount = 0;
+  let planned = 0n;
+  let plannedUnknown = 0;
+  let actual = 0n;
+  let actualKnown = 0;
+  let actualUnknown = 0;
+  const booths = new Set<string>();
+  const halls = new Set<string>();
+
+  for (const task of tasks) {
+    const status = task.purchase?.resultStatus ?? task.provisional ?? task.resultStatus;
+    if (status === 'purchased') purchased += 1;
+    else if (status === 'partial') partial += 1;
+    else if (status === 'unavailable') unavailable += 1;
+    else if (status === 'cancelled') cancelled += 1;
+    else pending += 1;
+
+    if (task.locked) lockedCount += 1;
+    booths.add(JSON.stringify([task.eventDay ?? null, task.eventBoothId || task.taskId]));
+    if (task.venueName || task.hallName) halls.add(JSON.stringify([task.venueName, task.hallName]));
+
+    if (task.referenceUnitPriceMinor == null) {
+      plannedUnknown += 1;
+    } else {
+      planned += BigInt(task.referenceUnitPriceMinor) * BigInt(task.quantityRequested);
+    }
+
+    if (task.purchase) {
+      if (task.purchase.amountMinor == null) {
+        actualUnknown += 1;
+      } else {
+        actual += BigInt(task.purchase.amountMinor);
+        actualKnown += 1;
+      }
+    }
+  }
+
+  const total = tasks.length;
+  return {
+    total,
+    recorded: total - pending,
+    purchased,
+    partial,
+    unavailable,
+    cancelled,
+    pending,
+    boothCount: booths.size,
+    hallCount: halls.size,
+    lockedCount,
+    editableCount: total - lockedCount,
+    plannedMinor: plannedUnknown > 0 && plannedUnknown === total ? null : planned,
+    plannedUnknown,
+    actualMinor: actualUnknown > 0 && actualKnown === 0 ? null : actual,
+    actualUnknown,
+  };
+}
+
+/**
+ * Lazily constructs an anonymous-only Supabase client that never persists, reads, or attaches
+ * any staff authentication session when opening `#portal=<token>` in a shared browser.
+ */
+export function getCustomerPortalAnonClient(override?: SupabaseClient): SupabaseClient | null {
+  if (override) return override;
+  if (portalCloudConfig.status !== 'configured') return null;
+  anonClient ??= createClient(portalCloudConfig.url, portalCloudConfig.publishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  return anonClient;
+}
+
+function validateManagerScope(scope: TaskManagementScope): void {
+  if (!isUuid(scope.teamId) || !isUuid(scope.eventId) || !isUuid(scope.userId)) {
+    throw new Error('团队、活动或账号编号无效。');
+  }
+}
+
+export async function loadCustomerPortalLinks(
+  scope: TaskManagementScope,
+  signal: AbortSignal,
+): Promise<CustomerPortalLinksResponse> {
+  signal.throwIfAborted();
+  validateManagerScope(scope);
+  const { client, teamId, eventId, userId } = scope;
+  return withFieldRequestDeadline(signal, async deadline => {
+    const bearer = await mapRequestBearer(client, userId, deadline);
+    const { data, error } = await client.rpc('list_customer_portal_links', {
+      p_team_id: teamId,
+      p_event_id: eventId,
+    }).setHeader('Authorization', bearer).abortSignal(deadline);
+    deadline.throwIfAborted();
+    await mapRequestBearer(client, userId, deadline);
+    if (error) mapManagerPortalError(error, 'list');
+    return decodeLinksResponse(data, eventId);
+  });
+}
+
+export async function createCustomerPortalLink(
+  scope: TaskManagementScope,
+  input: CustomerPortalCreateLinkInput,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalCreateLinkResult> {
+  signal.throwIfAborted();
+  validateManagerScope(scope);
+  if (!isUuid(operationId)) throw new Error('操作编号无效，请重试。');
+  if (!ACCESS_MODES.has(input.accessMode)) throw new Error('请选择有效的分享链接权限模式。');
+
+  const customerId = input.customerId ?? null;
+  const customerName = input.customerName ?? null;
+  if (customerId !== null && !isUuid(customerId)) throw new Error('客户编号无效。');
+  if (customerName !== null && (typeof customerName !== 'string' || !customerName.trim() || [...customerName].length > 200 || TEXT_CONTROLS_RE.test(customerName))) {
+    throw new Error('请填写 1–200 个字符的客户名称，且不要包含控制字符。');
+  }
+  if (customerId === null && customerName === null) {
+    throw new Error('请选择已有客户或输入新客户名称。');
+  }
+  const expiresAt = input.expiresAt ?? null;
+  if (expiresAt !== null && !isTimestamp(expiresAt)) {
+    throw new Error('请填写有效的链接过期时间。');
+  }
+  const params = {
+    p_team_id: scope.teamId,
+    p_event_id: scope.eventId,
+    p_operation_id: operationId,
+    p_customer_id: customerId,
+    p_customer_name: customerName,
+    p_access_mode: input.accessMode,
+    p_expires_at: expiresAt,
+    p_rotate: Boolean(input.rotate),
+  };
+  const { client, userId } = scope;
+
+  return withFieldRequestDeadline(signal, async deadline => {
+    const bearer = await mapRequestBearer(client, userId, deadline);
+    const { data, error } = await client.rpc('create_customer_portal_link', params)
+      .setHeader('Authorization', bearer)
+      .abortSignal(deadline);
+    deadline.throwIfAborted();
+    await mapRequestBearer(client, userId, deadline);
+    if (error) mapManagerPortalError(error, 'create');
+
+    const message = '分享链接生成结果无法核对，请刷新列表确认。';
+    const row = asRecord(data, message);
+    if (typeof row.duplicate !== 'boolean') throw new Error(message);
+    const link = decodeLinkSummary(row.link, message);
+    if (customerId !== null && link.customerId !== customerId) throw new Error(message);
+    if (row.duplicate) {
+      if (row.token !== null) throw new Error(message);
+      return { link, token: null, duplicate: true };
+    }
+    if (typeof row.token !== 'string' || !isValidCustomerPortalToken(row.token)) {
+      throw new Error(message);
+    }
+    return { link, token: row.token, duplicate: false };
+  });
+}
+
+export async function updateCustomerPortalLink(
+  scope: TaskManagementScope,
+  input: CustomerPortalUpdateLinkInput,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalLinkSummary> {
+  signal.throwIfAborted();
+  validateManagerScope(scope);
+  if (!isUuid(operationId) || !isUuid(input.linkId)
+    || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1
+    || !ACCESS_MODES.has(input.accessMode)) {
+    throw new Error('分享链接更新参数无效，请刷新后重试。');
+  }
+  const expiresAt = input.expiresAt ?? null;
+  if (expiresAt !== null && !isTimestamp(expiresAt)) {
+    throw new Error('请填写有效的链接过期时间。');
+  }
+  const params = {
+    p_team_id: scope.teamId,
+    p_event_id: scope.eventId,
+    p_operation_id: operationId,
+    p_link_id: input.linkId,
+    p_expected_revision: input.expectedRevision,
+    p_access_mode: input.accessMode,
+    p_expires_at: expiresAt,
+  };
+  const { client, userId } = scope;
+
+  return withFieldRequestDeadline(signal, async deadline => {
+    const bearer = await mapRequestBearer(client, userId, deadline);
+    const { data, error } = await client.rpc('update_customer_portal_link', params)
+      .setHeader('Authorization', bearer)
+      .abortSignal(deadline);
+    deadline.throwIfAborted();
+    await mapRequestBearer(client, userId, deadline);
+    if (error) mapManagerPortalError(error, 'update');
+
+    const message = '分享链接更新结果无法核对，请刷新列表确认。';
+    const row = asRecord(data, message);
+    const link = decodeLinkSummary(row.link, message);
+    if (link.linkId !== input.linkId) throw new Error(message);
+    return link;
+  });
+}
+
+export async function revokeCustomerPortalLink(
+  scope: TaskManagementScope,
+  input: CustomerPortalRevokeLinkInput,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalLinkSummary> {
+  signal.throwIfAborted();
+  validateManagerScope(scope);
+  if (!isUuid(operationId) || !isUuid(input.linkId)
+    || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
+    throw new Error('分享链接撤销参数无效，请刷新后重试。');
+  }
+  const params = {
+    p_team_id: scope.teamId,
+    p_event_id: scope.eventId,
+    p_operation_id: operationId,
+    p_link_id: input.linkId,
+    p_expected_revision: input.expectedRevision,
+  };
+  const { client, userId } = scope;
+
+  return withFieldRequestDeadline(signal, async deadline => {
+    const bearer = await mapRequestBearer(client, userId, deadline);
+    const { data, error } = await client.rpc('revoke_customer_portal_link', params)
+      .setHeader('Authorization', bearer)
+      .abortSignal(deadline);
+    deadline.throwIfAborted();
+    await mapRequestBearer(client, userId, deadline);
+    if (error) mapManagerPortalError(error, 'revoke');
+
+    const message = '分享链接撤销结果无法核对，请刷新列表确认。';
+    const row = asRecord(data, message);
+    const link = decodeLinkSummary(row.link, message);
+    if (link.linkId !== input.linkId || link.status !== 'revoked') throw new Error(message);
+    return link;
+  });
+}
+
+export async function loadCustomerPortalSnapshot(
+  client: SupabaseClient,
+  token: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalSnapshot> {
+  signal.throwIfAborted();
+  const normalizedToken = normalizeTokenForRpc(token);
+  return withFieldRequestDeadline(signal, async deadline => {
+    const { data, error } = await client.rpc('customer_portal_snapshot', {
+      p_token: normalizedToken,
+    }).abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'snapshot' });
+    return decodePortalSnapshot(data);
+  });
+}
+
+export async function addCustomerPortalDemand(
+  client: SupabaseClient,
+  token: string,
+  draft: CustomerPortalAddDraft,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalAddResult> {
+  signal.throwIfAborted();
+  const normalizedToken = normalizeTokenForRpc(token);
+  if (!isUuid(operationId)) throw new Error('操作编号无效，请重试。');
+  if (!isUuid(draft.boothId)) throw new Error('请选择有效的摊位。');
+  if (draft.joinedBoothId !== undefined && (!isUuid(draft.joinedBoothId) || draft.joinedBoothId === draft.boothId)) {
+    throw new Error('请选择有效的合摊编号。');
+  }
+  if (!PRIORITIES.has(draft.priority)) throw new Error('请选择有效的优先级。');
+  if (!Array.isArray(draft.items) || draft.items.length < 1 || draft.items.length > 50) {
+    throw new Error('请填写 1 至 50 项商品需求。');
+  }
+
+  let validatedNote: string | undefined;
+  if (draft.note !== undefined && draft.note !== null) {
+    const noteText = validateNote(draft.note);
+    if (noteText.length > 0) validatedNote = noteText;
+  }
+
+  const seenTaskIds = new Set<string>();
+  const items = draft.items.map((item, index) => {
+    const taskId = item.taskId === undefined ? deriveDeterministicTaskId(operationId, index) : item.taskId;
+    if (!isUuid(taskId) || seenTaskIds.has(taskId)) {
+      throw new Error('每项商品的任务编号必须唯一且有效。');
+    }
+    seenTaskIds.add(taskId);
+    const name = validateItemName(item.name);
+    if (!isQuantity(item.quantity)) {
+      throw new Error('购买数量须为 1 至 1,000,000 的整数。');
+    }
+    if (!isNullableMinor(item.referenceUnitPriceMinor) || !isNullableMinor(item.maxUnitPriceMinor)) {
+      throw new Error('单价须为空或非负整数。');
+    }
+    return {
+      taskId,
+      name,
+      quantity: item.quantity,
+      referenceUnitPriceMinor: item.referenceUnitPriceMinor,
+      maxUnitPriceMinor: item.maxUnitPriceMinor,
+    };
+  });
+
+  const command: Record<string, unknown> = {
+    boothId: draft.boothId,
+    ...(draft.joinedBoothId !== undefined ? { joinedBoothId: draft.joinedBoothId } : {}),
+    priority: draft.priority,
+    ...(validatedNote !== undefined ? { note: validatedNote } : {}),
+    items,
+  };
+  const joinedBooth = draft.joinedBoothId !== undefined;
+
+  return withFieldRequestDeadline(signal, async deadline => {
+    const { data, error } = await client.rpc('customer_portal_add_demand', {
+      p_token: normalizedToken,
+      p_operation_id: operationId,
+      p_command: command,
+    }).abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'add', joinedBooth });
+
+    const message = '新增需求结果无法确认，请刷新页面核对。';
+    const row = asRecord(data, message);
+    if (!Array.isArray(row.taskIds)
+      || row.taskIds.length !== items.length
+      || !row.taskIds.every(isUuid)
+      || new Set(row.taskIds).size !== row.taskIds.length
+      || typeof row.revision !== 'string' || !REVISION_RE.test(row.revision)) {
+      throw new Error(message);
+    }
+    return {
+      taskIds: [...row.taskIds],
+      revision: row.revision,
+    };
+  });
+}
+
+export async function editCustomerPortalTask(
+  client: SupabaseClient,
+  token: string,
+  patch: CustomerPortalEditPatch,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalEditResult> {
+  signal.throwIfAborted();
+  const normalizedToken = normalizeTokenForRpc(token);
+  if (!isUuid(operationId)) throw new Error('操作编号无效，请重试。');
+  if (!isUuid(patch.taskId) || typeof patch.expectedVersion !== 'string' || !POSITIVE_VERSION_RE.test(patch.expectedVersion)) {
+    throw new Error('任务编号或版本号无效，请刷新页面后重试。');
+  }
+
+  const command: Record<string, unknown> = {
+    taskId: patch.taskId,
+    expectedVersion: patch.expectedVersion,
+  };
+  let changedFieldCount = 0;
+
+  if (patch.itemName !== undefined) {
+    command.itemName = validateItemName(patch.itemName);
+    changedFieldCount += 1;
+  }
+  if (patch.quantityRequested !== undefined) {
+    if (!isQuantity(patch.quantityRequested)) {
+      throw new Error('购买数量须为 1 至 1,000,000 的整数。');
+    }
+    command.quantityRequested = patch.quantityRequested;
+    changedFieldCount += 1;
+  }
+  if (patch.referenceUnitPriceMinor !== undefined) {
+    if (!isNullableMinor(patch.referenceUnitPriceMinor)) {
+      throw new Error('参考单价须为空或非负整数。');
+    }
+    command.referenceUnitPriceMinor = patch.referenceUnitPriceMinor;
+    changedFieldCount += 1;
+  }
+  if (patch.maxUnitPriceMinor !== undefined) {
+    if (!isNullableMinor(patch.maxUnitPriceMinor)) {
+      throw new Error('单价上限须为空或非负整数。');
+    }
+    command.maxUnitPriceMinor = patch.maxUnitPriceMinor;
+    changedFieldCount += 1;
+  }
+  if (patch.priority !== undefined) {
+    if (!PRIORITIES.has(patch.priority)) {
+      throw new Error('请选择有效的优先级。');
+    }
+    command.priority = patch.priority;
+    changedFieldCount += 1;
+  }
+  if (patch.note !== undefined) {
+    command.note = patch.note === null ? null : validateNote(patch.note);
+    changedFieldCount += 1;
+  }
+  if (changedFieldCount === 0) {
+    throw new Error('请至少修改一项商品资料后再保存。');
+  }
+
+  const expectedTaskId = patch.taskId;
+  return withFieldRequestDeadline(signal, async deadline => {
+    const { data, error } = await client.rpc('customer_portal_edit_task', {
+      p_token: normalizedToken,
+      p_operation_id: operationId,
+      p_command: command,
+    }).abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'edit' });
+
+    const message = '修改结果无法确认，请刷新页面核对。';
+    const row = asRecord(data, message);
+    if (row.taskId !== expectedTaskId
+      || typeof row.taskVersion !== 'string' || !POSITIVE_VERSION_RE.test(row.taskVersion)
+      || typeof row.revision !== 'string' || !REVISION_RE.test(row.revision)) {
+      throw new Error(message);
+    }
+    return {
+      taskId: row.taskId,
+      taskVersion: row.taskVersion,
+      revision: row.revision,
+    };
+  });
+}
+
+export async function removeCustomerPortalTask(
+  client: SupabaseClient,
+  token: string,
+  input: { taskId: string; expectedVersion: string },
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalRemoveResult> {
+  signal.throwIfAborted();
+  const normalizedToken = normalizeTokenForRpc(token);
+  if (!isUuid(operationId)) throw new Error('操作编号无效，请重试。');
+  if (!isUuid(input.taskId) || typeof input.expectedVersion !== 'string' || !POSITIVE_VERSION_RE.test(input.expectedVersion)) {
+    throw new Error('任务编号或版本号无效，请刷新页面后重试。');
+  }
+
+  const command = {
+    taskId: input.taskId,
+    expectedVersion: input.expectedVersion,
+  };
+  const expectedTaskId = input.taskId;
+
+  return withFieldRequestDeadline(signal, async deadline => {
+    const { data, error } = await client.rpc('customer_portal_remove_task', {
+      p_token: normalizedToken,
+      p_operation_id: operationId,
+      p_command: command,
+    }).abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'remove' });
+
+    const message = '删除结果无法确认，请刷新页面核对。';
+    const row = asRecord(data, message);
+    if (row.taskId !== expectedTaskId
+      || typeof row.revision !== 'string' || !REVISION_RE.test(row.revision)) {
+      throw new Error(message);
+    }
+    return {
+      taskId: row.taskId,
+      revision: row.revision,
+    };
+  });
+}
