@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FilterX,
   Link2,
   ListTodo,
   MoreHorizontal,
@@ -1728,21 +1727,6 @@ export default function CustomerPortalLinksPage({
                       )}
                     </SegmentedControl>
                   </div>
-
-                  {hasActiveFilters && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      scene="crisp"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setStatusFilter('all');
-                      }}
-                    >
-                      <FilterX size={13} aria-hidden="true" />
-                      重置筛选
-                    </Button>
-                  )}
                 </div>
               </div>
 
