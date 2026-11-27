@@ -217,6 +217,8 @@ export type CustomerPortalCreateLinkInput = {
   accessMode: CustomerPortalAccessMode;
   expiresAt?: string | null;
   rotate?: boolean;
+  expectedLinkId?: string | null;
+  expectedRevision?: number | null;
 };
 
 export type CustomerPortalCreateLinkResult = {
@@ -260,6 +262,7 @@ export type CustomerPortalTaskSummary = {
   partial: number;
   unavailable: number;
   cancelled: number;
+  pendingAllocation: number;
   pending: number;
   boothCount: number;
   hallCount: number;
@@ -308,6 +311,10 @@ export class CustomerPortalOverlapError extends Error {
 
 const INVALID_PORTAL_ACCESS_MESSAGE = '此分享链接无效、已过期或已被主办团队撤销。';
 const READ_ONLY_SERVER_MESSAGE = 'This share link is read-only.';
+const DUPLICATE_CUSTOMER_NAME_SERVER_MESSAGE = 'A customer with this name already exists. Select the customer from the list.';
+const SENSITIVE_IMAGE_QUERY_PARAM_RE = /token|signature|credential|expires|secret|apikey|auth|^sig$|^x-amz-|^x-goog-|^key$/i;
+const PUBLIC_STORAGE_PATH_RE = /^\/storage\/v1\/(?:object|render\/image)\/public\/[^/]+\/.+/i;
+const HTTPS_AUTHORITY_RE = /^https:\/\/([^/?#]+)(?:[/?#]|$)/i;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const LOWER_HEX_TOKEN_RE = /^[0-9a-f]{64}$/;
@@ -449,22 +456,47 @@ function isQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000;
 }
 
+function isSnapshotQuantity(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000;
+}
+
 function isPurchaseQuantity(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000;
 }
 
-function isStrictHttpsUrl(value: unknown): value is string {
+function isSafeHttpsImageUrl(value: unknown): value is string {
   if (typeof value !== 'string' || !value || value.length > 2048 || TEXT_CONTROLS_RE.test(value) || /[\s\\]/u.test(value)) {
     return false;
   }
-  if (!/^https:\/\/[^/?#]/i.test(value)) return false;
+  const authorityMatch = HTTPS_AUTHORITY_RE.exec(value);
+  if (!authorityMatch || authorityMatch[1].includes('@')) return false;
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
     return false;
   }
-  return parsed.protocol === 'https:' && !parsed.username && !parsed.password && parsed.hostname.length > 0 && parsed.href.length <= 2048;
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname || parsed.href.length > 2048) {
+    return false;
+  }
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    return false;
+  }
+  for (const pathCandidate of [parsed.pathname, decodedPath]) {
+    if (/\/object\/sign(?:\/|$)/i.test(pathCandidate)) return false;
+    if (/\/storage\/v1(?:\/|$)/i.test(pathCandidate)) {
+      if (!PUBLIC_STORAGE_PATH_RE.test(pathCandidate) || /(?:^|\/)\.\.(?:\/|$)/.test(pathCandidate)) {
+        return false;
+      }
+    }
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (SENSITIVE_IMAGE_QUERY_PARAM_RE.test(key)) return false;
+  }
+  return true;
 }
 
 function decodeOptionalBoothInfoUrl(value: unknown, message: string): string | null | undefined {
@@ -774,7 +806,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
       || typeof task.boothCode !== 'string'
       || (task.boothName !== null && typeof task.boothName !== 'string')
       || typeof task.itemName !== 'string' || !task.itemName.trim()
-      || !isQuantity(task.quantityRequested)
+      || !isSnapshotQuantity(task.quantityRequested)
       || typeof task.unitLabel !== 'string'
       || !isNullableMinor(task.referenceUnitPriceMinor)
       || !isNullableMinor(task.maxUnitPriceMinor)
@@ -802,7 +834,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
 
     const externalImages: CustomerPortalExternalImage[] = task.externalImages.map(imageEntry => {
       const image = asRecord(imageEntry, message);
-      if (!isStrictHttpsUrl(image.url) || (image.source !== 'request' && image.source !== 'booth')) {
+      if (!isSafeHttpsImageUrl(image.url) || (image.source !== 'request' && image.source !== 'booth')) {
         throw new Error(message);
       }
       return { url: image.url, source: image.source };
@@ -968,12 +1000,19 @@ function mapManagerPortalError(
     throw new CustomerPortalAccessError('当前账号无权管理本活动的客户分享链接。');
   }
   if (error.code === '40001') {
-    throw new CustomerPortalConflictError('分享链接状态刚刚被其他页面更新，请刷新后重试。');
+    throw new CustomerPortalConflictError(
+      operation === 'create'
+        ? '分享链接状态已变更，请刷新后重试。'
+        : '分享链接状态刚刚被其他页面更新，请刷新后重试。',
+    );
   }
   if (error.code === '23514') {
     throw new CustomerPortalLockedError('该分享链接已撤销，无法继续修改。');
   }
   if (error.code === '23505') {
+    if (operation === 'create' && error.message?.trim() === DUPLICATE_CUSTOMER_NAME_SERVER_MESSAGE) {
+      throw new Error('已存在同名客户，请从现有客户列表中选择。');
+    }
     throw new Error(
       operation === 'create'
         ? '该客户已有生效中的分享链接，或此操作编号已使用，请刷新后核对或选择轮换链接。'
@@ -1163,6 +1202,7 @@ export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): Cust
   let partial = 0;
   let unavailable = 0;
   let cancelled = 0;
+  let pendingAllocation = 0;
   let pending = 0;
   let lockedCount = 0;
   let planned = 0n;
@@ -1179,6 +1219,7 @@ export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): Cust
     else if (status === 'partial') partial += 1;
     else if (status === 'unavailable') unavailable += 1;
     else if (status === 'cancelled') cancelled += 1;
+    else if (task.pendingAllocation) pendingAllocation += 1;
     else pending += 1;
 
     if (task.locked) lockedCount += 1;
@@ -1209,6 +1250,7 @@ export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): Cust
     partial,
     unavailable,
     cancelled,
+    pendingAllocation,
     pending,
     boothCount: booths.size,
     hallCount: halls.size,
@@ -1288,6 +1330,14 @@ export async function createCustomerPortalLink(
   if (expiresAt !== null && !isTimestamp(expiresAt)) {
     throw new Error('请填写有效的链接过期时间。');
   }
+  const expectedLinkId = input.expectedLinkId ?? null;
+  const expectedRevision = input.expectedRevision ?? null;
+  if (expectedLinkId !== null && !isUuid(expectedLinkId)) {
+    throw new Error('待轮换的分享链接编号无效，请刷新后重试。');
+  }
+  if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)) {
+    throw new Error('待轮换的分享链接版本号无效，请刷新后重试。');
+  }
   const params = {
     p_team_id: scope.teamId,
     p_event_id: scope.eventId,
@@ -1297,6 +1347,8 @@ export async function createCustomerPortalLink(
     p_access_mode: input.accessMode,
     p_expires_at: expiresAt,
     p_rotate: Boolean(input.rotate),
+    p_expected_link_id: expectedLinkId,
+    p_expected_revision: expectedRevision,
   };
   const { client, userId } = scope;
 

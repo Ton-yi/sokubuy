@@ -437,6 +437,7 @@ test('summarizePortalTasks calculates exact BigInt planned/actual totals, unknow
     partial: 0,
     unavailable: 0,
     cancelled: 0,
+    pendingAllocation: 0,
     pending: 0,
     boothCount: 0,
     hallCount: 0,
@@ -522,21 +523,37 @@ test('summarizePortalTasks calculates exact BigInt planned/actual totals, unknow
         recordedAt: '2026-12-31T01:00:00Z',
       },
     }),
+    makePortalTask({
+      taskId: '60000000-0000-4000-8000-000000000016',
+      eventBoothId: '60000000-0000-4000-8000-000000000036',
+      eventDay: '2026-12-31',
+      hallName: '西2展厅',
+      quantityRequested: 1,
+      referenceUnitPriceMinor: 1000,
+      executionStatus: 'done',
+      resultStatus: 'not_recorded',
+      provisional: null,
+      purchase: null,
+      pendingAllocation: true,
+      locked: true,
+      lockReason: 'pending_allocation',
+    }),
   ];
 
   assert.deepEqual(summarizePortalTasks(tasks), {
-    total: 5,
-    recorded: 4,
+    total: 6,
+    recorded: 5,
     purchased: 1,
     partial: 1,
     unavailable: 1,
     cancelled: 1,
+    pendingAllocation: 1,
     pending: 1,
-    boothCount: 4,
+    boothCount: 5,
     hallCount: 2,
-    lockedCount: 4,
+    lockedCount: 5,
     editableCount: 1,
-    plannedMinor: 8100n,
+    plannedMinor: 9100n,
     plannedUnknown: 1,
     actualMinor: 3200n,
     actualUnknown: 1,
@@ -613,6 +630,40 @@ test('anonymous portal RPCs never attach staff auth or send teamId/eventId/custo
   const loadedSettling = await loadCustomerPortalSnapshot(settlingFixture.client, VALID_TOKEN, controller.signal);
   assert.equal(loadedSettling.portal.eventStatus, 'settling');
   assert.equal(loadedSettling.portal.effectiveCanEdit, false);
+
+  // Snapshot accepts quantityRequested === 0 (legacy/adjusted DB row) and safe public storage/CDN HTTPS image URLs
+  const zeroQtySnapshot = makePortalSnapshot({
+    tasks: [
+      makePortalTask({
+        quantityRequested: 0,
+        externalImages: [
+          { url: 'https://cdn.example.com/item-1.jpg?w=800&format=webp', source: 'request' },
+          { url: 'https://proj.supabase.co/storage/v1/object/public/public-bucket/menu.png', source: 'booth' },
+        ],
+      }),
+    ],
+  });
+  const zeroQtyFixture = createMockClient(() => ({ data: zeroQtySnapshot, error: null }), { failOnAuthGetSession: true });
+  const loadedZeroQty = await loadCustomerPortalSnapshot(zeroQtyFixture.client, VALID_TOKEN, controller.signal);
+  assert.equal(loadedZeroQty.tasks[0].quantityRequested, 0);
+  assert.equal(loadedZeroQty.tasks[0].externalImages.length, 2);
+
+  // Customer write APIs still strictly reject quantity 0 before dispatch
+  await assert.rejects(
+    addCustomerPortalDemand(zeroQtyFixture.client, VALID_TOKEN, {
+      boothId: BOOTH_ID_1,
+      priority: 'normal',
+      items: [{ name: '零数量', quantity: 0, referenceUnitPriceMinor: 500, maxUnitPriceMinor: null }],
+    }, OP_ID, controller.signal),
+  );
+  await assert.rejects(
+    editCustomerPortalTask(zeroQtyFixture.client, VALID_TOKEN, {
+      taskId: TASK_ID_1,
+      expectedVersion: '3',
+      quantityRequested: 0,
+    }, OP_ID, controller.signal),
+  );
+  assert.equal(zeroQtyFixture.calls.length, 1);
 
   // Aborted signal fails before dispatch
   const aborted = new AbortController();
@@ -767,11 +818,27 @@ test('anonymous portal RPCs enforce strict runtime validation and reject malform
     { ...makePortalSnapshot(), portal: { ...makePortalSnapshot().portal, accessMode: 'read_only', effectiveCanEdit: false } },
     // effectiveCanEdit mismatch when eventClosed is true
     { ...makePortalSnapshot(), portal: { ...makePortalSnapshot().portal, eventClosed: true, effectiveCanEdit: true } },
-    // Unsafe image schemes & private storage path leaked into externalImages
+    // Unsafe image schemes, private storage paths, and credential-bearing/signed URLs leaked into externalImages
     { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'http://cdn.example.com/a.jpg', source: 'request' }] })] },
     { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'javascript:alert(1)', source: 'request' }] })] },
     { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'data:image/png;base64,AAA', source: 'booth' }] })] },
     { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: `${TEAM_ID}/${EVENT_ID}/${TASK_ID_1}/private.jpg`, source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://user:pass@cdn.example.com/a.jpg', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://@cdn.example.com/a.jpg', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proj.supabase.co/storage/v1/object/sign/stallrun-demand-images/a.jpg?token=abc', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proxy.example.com/object/sign/a.jpg', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proj.supabase.co/storage/v1/object/authenticated/stallrun-demand-images/a.jpg', source: 'booth' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proj.supabase.co/storage/v1/object/private-bucket/a.jpg', source: 'booth' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://s3.amazonaws.com/bucket/a.jpg?X-Amz-Signature=123', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://storage.googleapis.com/bucket/a.jpg?X-Goog-Credential=abc', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?sig=deadbeef', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?key=secret123', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?expires=1893456000', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?apikey=sb_secret', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?auth=bearer', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?secret=xyz', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?access_token=xyz', source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?signature=xyz', source: 'request' }] })] },
     // Unsafe boothInfoUrl
     { ...makePortalSnapshot(), tasks: [makePortalTask({ boothInfoUrl: 'javascript:alert(1)' })] },
     // Inconsistent lock state
@@ -860,7 +927,7 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   accountSwitch.state.beforeResponse = () => { accountSwitch.state.userId = OTHER_USER_ID; };
   await assert.rejects(loadCustomerPortalLinks({ client: accountSwitch.client, ...scopeBase }, controller.signal), /登录账号已变化/);
 
-  // Create link: first call vs idempotent duplicate replay
+  // Create link: first call vs rotation CAS params vs idempotent duplicate replay
   const createFixture = createMockClient(() => ({
     data: { link: makeLinkSummary(), token: VALID_TOKEN, duplicate: false },
     error: null,
@@ -873,6 +940,83 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   );
   assert.equal(created.duplicate, false);
   assert.equal(created.token, VALID_TOKEN);
+  assert.equal(createFixture.calls[0].args.p_expected_link_id, null);
+  assert.equal(createFixture.calls[0].args.p_expected_revision, null);
+
+  const rotateFixture = createMockClient(() => ({
+    data: { link: makeLinkSummary({ revision: 2 }), token: VALID_TOKEN, duplicate: false },
+    error: null,
+  }));
+  await createCustomerPortalLink(
+    { client: rotateFixture.client, ...scopeBase },
+    {
+      customerId: CUSTOMER_ID,
+      accessMode: 'editable',
+      rotate: true,
+      expectedLinkId: LINK_ID,
+      expectedRevision: 1,
+    },
+    OP_ID,
+    controller.signal,
+  );
+  assert.equal(rotateFixture.calls[0].args.p_rotate, true);
+  assert.equal(rotateFixture.calls[0].args.p_expected_link_id, LINK_ID);
+  assert.equal(rotateFixture.calls[0].args.p_expected_revision, 1);
+
+  // Invalid expectedLinkId / expectedRevision rejected before dispatch
+  await assert.rejects(createCustomerPortalLink(
+    { client: rotateFixture.client, ...scopeBase },
+    { customerId: CUSTOMER_ID, accessMode: 'editable', rotate: true, expectedLinkId: 'not-a-uuid', expectedRevision: 1 },
+    OP_ID,
+    controller.signal,
+  ));
+  await assert.rejects(createCustomerPortalLink(
+    { client: rotateFixture.client, ...scopeBase },
+    { customerId: CUSTOMER_ID, accessMode: 'editable', rotate: true, expectedLinkId: LINK_ID, expectedRevision: 0 },
+    OP_ID,
+    controller.signal,
+  ));
+  assert.equal(rotateFixture.calls.length, 1);
+
+  // Create link SQL error mapping: 40001 rotation conflict + distinct 23505 duplicate customer name vs active link
+  const rotateConflict = createMockClient(() => ({ data: null, error: { code: '40001', message: 'Link revision changed.' } }));
+  await assert.rejects(
+    createCustomerPortalLink(
+      { client: rotateConflict.client, ...scopeBase },
+      { customerId: CUSTOMER_ID, accessMode: 'editable', rotate: true, expectedLinkId: LINK_ID, expectedRevision: 1 },
+      OP_ID,
+      controller.signal,
+    ),
+    (err: unknown) => err instanceof CustomerPortalConflictError && err.message === '分享链接状态已变更，请刷新后重试。',
+  );
+
+  const duplicateCustomerName = createMockClient(() => ({
+    data: null,
+    error: { code: '23505', message: 'A customer with this name already exists. Select the customer from the list.' },
+  }));
+  await assert.rejects(
+    createCustomerPortalLink(
+      { client: duplicateCustomerName.client, ...scopeBase },
+      { customerName: '小鸟游', accessMode: 'read_only' },
+      OP_ID,
+      controller.signal,
+    ),
+    (err: unknown) => err instanceof Error && err.message === '已存在同名客户，请从现有客户列表中选择。',
+  );
+
+  const activeLinkExists = createMockClient(() => ({
+    data: null,
+    error: { code: '23505', message: 'An active share link already exists for this customer.' },
+  }));
+  await assert.rejects(
+    createCustomerPortalLink(
+      { client: activeLinkExists.client, ...scopeBase },
+      { customerId: CUSTOMER_ID, accessMode: 'read_only' },
+      OP_ID,
+      controller.signal,
+    ),
+    (err: unknown) => err instanceof Error && err.message.includes('已有生效中的分享链接') && !err.message.includes('同名客户'),
+  );
 
   const replayFixture = createMockClient(() => ({
     data: { link: makeLinkSummary(), token: null, duplicate: true },
