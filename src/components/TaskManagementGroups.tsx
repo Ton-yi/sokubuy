@@ -1,15 +1,23 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight, Pencil, Plus } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
+import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
 import { taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
+import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
 import './task-management-groups.css';
+
+export type TaskRenderMeta = {
+  isLastInCustomer: boolean;
+  hideCustomerRow: boolean;
+};
 
 type CustomerGroup = { id: string; name: string; tasks: ManagedTask[] };
 type BoothGroup = {
   id: string;
   code: string;
   boothName?: string | null;
+  boothInfoUrl?: string | null;
   booth?: TaskEntryBooth;
   joined: boolean;
   unmatched: boolean;
@@ -32,16 +40,17 @@ type Props = {
   catalog?: TaskEntryCatalog;
   colSpan: number;
   dayLabel: (day: string | null) => string;
-  renderTask: (task: ManagedTask) => ReactNode;
+  renderTask: (task: ManagedTask, meta: TaskRenderMeta) => ReactNode;
   selectedDay?: string;
   selectedHall?: string;
   showEmptyHalls?: boolean;
+  hideCustomerRows?: boolean;
   activeTaskId?: string;
+  activeBoothId?: string;
   lockedDays?: readonly (string | null)[];
-  onAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
+  onSelectBooth?: (task: ManagedTask) => void;
+  onQuickAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
   onAddHall?: (hall: TaskEntryHall) => void;
-  onEditBooth: (task: ManagedTask) => void;
-  editingBoothId?: string;
 };
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
@@ -118,6 +127,14 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
         customers: new Map(), count: 0, recorded: 0 };
       hall.booths.set(boothId, booth);
     }
+    if (!booth.boothName && row.boothName) booth.boothName = row.boothName;
+    if (!booth.boothInfoUrl) {
+      // 任务行带有 boothInfoUrl 栏位时以任务行为准（含显式清空的 null），不回退目录；
+      // 仅旧资料缺少该栏位时才回退目录，合摊使用合摊记录而不是第一半摊。
+      const resolved = Object.hasOwn(row, 'boothInfoUrl') ? resolveBoothInfoUrl(row)
+        : resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(row.joinedBoothIds ? location?.booth.joinedBooth : location?.booth);
+      if (resolved) booth.boothInfoUrl = resolved;
+    }
     booth.count += 1;
     if (task.state.resultStatus !== 'not_recorded') booth.recorded += 1;
     const customerId = JSON.stringify([booth.id, row.customerDemandId || row.taskId]);
@@ -135,7 +152,8 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
 }
 
 export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
-  showEmptyHalls = true, activeTaskId, lockedDays, onAddBooth, onAddHall, onEditBooth, editingBoothId }: Props) {
+  showEmptyHalls = true, hideCustomerRows = false, activeTaskId, activeBoothId, lockedDays,
+  onSelectBooth, onQuickAddBooth, onAddHall }: Props) {
   const { days, taskGroups } = useMemo(() => buildGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
     [tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -192,33 +210,61 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
             const boothExpanded = !collapsed.has(booth.id);
             const appliedBooth = booth.booth;
             const representative = booth.customers.values().next().value?.tasks[0];
+            const isActiveBooth = Boolean(activeBoothId && representative && taskBoothGroup(representative.row) === activeBoothId);
+            const allTasks = hideCustomerRows ? [...booth.customers.values()].flatMap(customer => customer.tasks) : [];
             return <Fragment key={booth.id}>
-              <tr className="task-management-group task-management-group-booth"><td colSpan={colSpan}>
-                <div className="task-management-group-content">
-                  <button type="button" className="task-management-group-toggle" aria-expanded={boothExpanded}
-                    onClick={() => toggle(booth.id)}>
-                    <ChevronRight size={14} aria-hidden="true" /><span className="task-management-booth-heading">
-                      <strong className="task-management-group-code ui-mono">{booth.code || '未匹配摊位'}</strong>
-                      {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
-                      {booth.joined && <span className="task-management-joined-tag">合摊</span>}
-                    </span>
-                    {booth.unmatched && booth.code && <span className="task-management-group-warn">未匹配地图</span>}
-                    <span className="task-management-group-meta ui-num">{booth.customers.size} 笔需求 · {booth.count} 项商品</span>
-                    {booth.recorded > 0 && <span className="task-management-group-recorded ui-num">已记录 {booth.recorded}/{booth.count}</span>}
-                  </button>
-                  <div className="task-management-group-actions">
-                    {representative && <button type="button" className="task-management-group-add"
-                      aria-label={`编辑摊位 ${booth.code || '未匹配摊位'}`} aria-pressed={editingBoothId === taskBoothGroup(representative.row)}
-                      onClick={() => onEditBooth(representative)}><Pencil size={13} aria-hidden="true" />编辑摊位</button>}
-                    {canAddAtHall && appliedBooth && onAddBooth && <button type="button" className="task-management-group-add"
+              <tr className="task-management-group task-management-group-booth"
+                data-active-booth={isActiveBooth || undefined}
+                onClick={event => {
+                  if (isInteractiveRowTarget(event.target)) return;
+                  if (representative && onSelectBooth) onSelectBooth(representative);
+                }}>
+                <td colSpan={colSpan}>
+                  <div className="task-management-booth-row">
+                    <button type="button" className="task-management-booth-caret" aria-expanded={boothExpanded}
+                      aria-label={`${boothExpanded ? '收起' : '展开'}摊位 ${booth.code || '未匹配摊位'}`}
+                      onClick={() => toggle(booth.id)}>
+                      <ChevronRight size={14} aria-hidden="true" />
+                    </button>
+                    <button type="button" className="task-management-booth-select" aria-pressed={isActiveBooth}
+                      disabled={!representative || !onSelectBooth}
+                      onClick={() => { if (representative && onSelectBooth) onSelectBooth(representative); }}>
+                      <span className="task-management-booth-heading">
+                        <strong className="task-management-group-code ui-mono">{booth.code || '未匹配摊位'}</strong>
+                        {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
+                        {booth.joined && <span className="task-management-joined-tag">合摊</span>}
+                        {booth.unmatched && booth.code && <span className="task-management-group-warn">未匹配地图</span>}
+                      </span>
+                      <span className="task-management-booth-stats ui-num">
+                        <span className="task-management-group-meta">{booth.customers.size} 笔 · {booth.count} 项</span>
+                        {booth.recorded > 0 && <span className="task-management-group-recorded">已记录 {booth.recorded}/{booth.count}</span>}
+                      </span>
+                    </button>
+                    {booth.boothInfoUrl && <a href={booth.boothInfoUrl} target="_blank" rel="noopener noreferrer"
+                      className="task-management-booth-infolink"
+                      aria-label={`打开 ${booth.code || '此摊位'} 摊位资讯链接`}
+                      title="打开摊位资讯链接"
+                      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                        event.preventDefault();
+                        openBoothInfoUrl(booth.boothInfoUrl!);
+                      }}>
+                      <ExternalLink size={13} aria-hidden="true" />
+                    </a>}
+                    {canAddAtHall && appliedBooth && onQuickAddBooth && <button type="button"
+                      className="task-management-booth-quickadd"
                       aria-label={`为 ${booth.code} 添加客户需求`}
-                      onClick={() => onAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
-                      <Plus size={13} aria-hidden="true" />添加客户需求
+                      title="为此摊位添加客户需求"
+                      onClick={() => onQuickAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
+                      <Plus size={14} aria-hidden="true" />
                     </button>}
                   </div>
-                </div>
-              </td></tr>
-              {boothExpanded && [...booth.customers.values()].map(customer => {
+                </td>
+              </tr>
+              {boothExpanded && hideCustomerRows && allTasks.map((task, flatIndex) => <Fragment key={task.row.taskId}>
+                {renderTask(task, { isLastInCustomer: flatIndex === allTasks.length - 1, hideCustomerRow: true })}
+              </Fragment>)}
+              {boothExpanded && !hideCustomerRows && [...booth.customers.values()].map(customer => {
                 const customerExpanded = !collapsed.has(customer.id);
                 const priority = customer.tasks[0].row.priority;
                 return <Fragment key={customer.id}>
@@ -231,7 +277,9 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
                       <span className="task-management-group-meta ui-num">{customer.tasks.length} 项商品</span>
                     </button>
                   </td></tr>
-                  {customerExpanded && customer.tasks.map(task => <Fragment key={task.row.taskId}>{renderTask(task)}</Fragment>)}
+                  {customerExpanded && customer.tasks.map((task, index) => <Fragment key={task.row.taskId}>
+                    {renderTask(task, { isLastInCustomer: index === customer.tasks.length - 1, hideCustomerRow: false })}
+                  </Fragment>)}
                 </Fragment>;
               })}
             </Fragment>;

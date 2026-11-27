@@ -1,60 +1,106 @@
 /* ==========================================================================
-   TaskManagementGroups — Style A (Crisp Glass) OKLCH Hierarchy Rows
+   TaskManagementGroups — Stage 8K Five-Layer Neutral Hierarchy (Module A)
    ========================================================================== */
 .task-management-table .task-management-group td:first-child {
   width: auto;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--ui-border-hairline);
+  min-width: 0;
+  max-width: none;
 }
 
-.task-management-group-day td {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
+/* --------------------------------------------------------------------------
+   L0 舉辦日
+   -------------------------------------------------------------------------- */
+.task-management-table .task-management-group-day td:first-child {
+  padding: 6px 12px;
+  background-color: var(--ui-surface-high);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink);
   font-size: 0.78rem;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-.task-management-group-hall td {
-  background-color: var(--ui-surface-base);
-  color: var(--ui-ink);
-}
-
-.task-management-group-booth td {
+/* --------------------------------------------------------------------------
+   L1 展廳
+   -------------------------------------------------------------------------- */
+.task-management-table .task-management-group-hall td:first-child {
+  padding: 6px 12px;
   background-color: var(--ui-surface-low);
+  border-bottom: 1px solid var(--ui-border-subtle);
   color: var(--ui-ink);
 }
 
-.task-management-table .task-management-group-customer td:first-child {
-  padding: 4px 12px 4px 28px;
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink-secondary);
+/* --------------------------------------------------------------------------
+   L2 攤位（主錨點）
+   -------------------------------------------------------------------------- */
+.task-management-table .task-management-group-booth td:first-child {
+  padding: 5px 12px 5px 10px;
+  background-color: var(--ui-surface-base);
+  border-top: 1px solid var(--ui-border-subtle);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink);
 }
 
-.task-management-group-content,
-.task-management-group-label,
-.task-management-group-toggle,
-.task-management-group-add {
+.task-management-table .task-management-group-booth:hover td:first-child {
+  background-color: var(--ui-surface-high);
+}
+
+.task-management-booth-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-height: 28px;
 }
 
-.task-management-group-content {
+/* L2* 選中攤位 */
+.task-management-table .task-management-group-booth[data-active-booth='true'] td:first-child {
+  background-color: var(--ui-accent-soft);
+  box-shadow: inset 3px 0 0 var(--ui-accent);
+}
+
+.task-management-table .task-management-group-booth[data-active-booth='true']:hover td:first-child {
+  background-color: var(--ui-accent-soft-hover);
+}
+
+.task-management-group-booth[data-active-booth='true'] .task-management-group-code {
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* --------------------------------------------------------------------------
+   攤位主體語義按鈕
+   -------------------------------------------------------------------------- */
+.task-management-booth-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  padding: 2px 4px 2px 0;
+  color: inherit;
+  cursor: pointer;
 }
 
-.task-management-group-actions,
+.task-management-booth-select:disabled {
+  cursor: default;
+}
+
+.task-management-booth-select:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+  border-radius: var(--ui-r-xs);
+}
+
 .task-management-booth-heading {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.task-management-group-actions {
-  flex: none;
-}
-
-.task-management-booth-heading {
+  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -63,13 +109,20 @@
   flex: none;
 }
 
+.task-management-booth-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .task-management-group-code {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
   border-radius: var(--ui-r-xs);
-  background-color: var(--ui-surface-base);
-  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-strong);
   color: var(--ui-ink);
   font-size: 0.76rem;
   font-weight: 700;
@@ -83,12 +136,17 @@
   font-weight: 600;
 }
 
+.task-management-circle-name {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .task-management-joined-tag {
   padding: 1px 6px;
   border-radius: var(--ui-r-xs);
-  background-color: var(--ui-accent-soft);
-  border: 1px solid var(--ui-accent-soft-border);
-  color: var(--ui-accent-soft-fg);
+  background-color: var(--ui-surface-high);
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
   font-size: 0.66rem;
   font-weight: 600;
 }
@@ -112,17 +170,164 @@
   font-weight: 600;
 }
 
+/* --------------------------------------------------------------------------
+   熱區 A：獨立摺疊箭頭
+   -------------------------------------------------------------------------- */
+.task-management-booth-caret {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-booth-caret:hover {
+  background-color: var(--ui-surface-highest);
+  color: var(--ui-ink);
+}
+
+.task-management-booth-caret:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+.task-management-booth-caret svg {
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-booth-caret[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+/* --------------------------------------------------------------------------
+   熱區 C：外連小圖示
+   -------------------------------------------------------------------------- */
+.task-management-booth-infolink {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  text-decoration: none;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-booth-infolink:hover {
+  background-color: var(--ui-surface-highest);
+  color: var(--ui-ink);
+}
+
+.task-management-booth-infolink:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+/* --------------------------------------------------------------------------
+   熱區 D：快捷 + 鈕
+   -------------------------------------------------------------------------- */
+.task-management-booth-quickadd {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-group-booth:hover .task-management-booth-quickadd,
+.task-management-group-booth:focus-within .task-management-booth-quickadd,
+.task-management-group-booth[data-active-booth='true'] .task-management-booth-quickadd {
+  opacity: 1;
+}
+
+.task-management-booth-quickadd:hover {
+  background-color: var(--ui-surface-highest);
+  color: var(--ui-ink);
+}
+
+.task-management-booth-quickadd:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+  opacity: 1;
+}
+
+/* --------------------------------------------------------------------------
+   L1 展廳右側：添加任務（中性灰 Hover）
+   -------------------------------------------------------------------------- */
+.task-management-group-content,
 .task-management-group-label,
-.task-management-group-toggle {
+.task-management-group-toggle,
+.task-management-group-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-management-group-content {
+  justify-content: space-between;
+}
+
+.task-management-group-label {
   min-width: 0;
   flex-wrap: wrap;
   text-align: start;
   overflow-wrap: anywhere;
 }
 
-.task-management-circle-name {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.task-management-group-add {
+  flex: none;
+  min-height: 28px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-group-add:hover {
+  background-color: var(--ui-surface-high);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+}
+
+.task-management-group-add:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+.task-management-group-add svg {
+  flex: none;
 }
 
 .task-management-group-prefixes {
@@ -141,6 +346,67 @@
   font-weight: 500;
 }
 
+/* --------------------------------------------------------------------------
+   L3 客戶列
+   -------------------------------------------------------------------------- */
+.task-management-table .task-management-group-customer td:first-child {
+  position: relative;
+  padding: 3px 12px 3px 40px;
+  background-color: var(--ui-surface-low);
+  border-bottom: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-secondary);
+  font-size: 0.75rem;
+}
+
+.task-management-table .task-management-group-customer td:first-child::before {
+  content: '';
+  position: absolute;
+  left: 22px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: var(--ui-border-subtle);
+  pointer-events: none;
+}
+
+.task-management-group-customer .task-management-group-toggle {
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 6px 2px 1px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 0.75rem;
+  flex-wrap: wrap;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-group-customer .task-management-group-toggle:hover {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+
+.task-management-group-customer .task-management-group-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+.task-management-group-customer .task-management-group-toggle svg {
+  flex: none;
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-group-customer .task-management-group-toggle[aria-expanded='true'] > svg:first-child {
+  transform: rotate(90deg);
+}
+
 .task-management-group-priority {
   padding: 1px 6px;
   border-radius: var(--ui-r-xs);
@@ -151,40 +417,33 @@
   font-weight: 600;
 }
 
-.task-management-group-toggle,
-.task-management-group-add {
-  min-height: 28px;
-  padding: 3px 7px;
-  border: 1px solid transparent;
-  border-radius: var(--ui-r-xs);
-  background: transparent;
-  color: var(--ui-ink-secondary);
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
+/* --------------------------------------------------------------------------
+   響應式：窄屏觸控放大
+   -------------------------------------------------------------------------- */
+@media (max-width: 850px) {
+  .task-management-table .task-management-group-booth td:first-child {
+    padding: 8px 12px 8px 10px;
+    min-height: 44px;
+  }
+
+  .task-management-booth-row {
+    min-height: 32px;
+  }
+
+  .task-management-booth-caret,
+  .task-management-booth-infolink,
+  .task-management-booth-quickadd {
+    width: 32px;
+    height: 32px;
+  }
+
+  .task-management-table .task-management-group-customer td:first-child::before {
+    left: 26px;
+  }
 }
 
-.task-management-group-add {
-  flex: none;
-  color: var(--ui-accent);
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.task-management-group-toggle:hover,
-.task-management-group-add:hover,
-.task-management-group-add[aria-pressed='true'] {
-  background-color: var(--ui-accent-soft);
-  border-color: var(--ui-accent-soft-border);
-  color: var(--ui-accent-soft-fg);
-}
-
-.task-management-group-toggle svg,
-.task-management-group-add svg {
-  flex: none;
-  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.task-management-group-toggle[aria-expanded='true'] > svg:first-child {
-  transform: rotate(90deg);
+@media (hover: none), (pointer: coarse), (max-width: 850px) {
+  .task-management-booth-quickadd {
+    opacity: 0.78;
+  }
 }

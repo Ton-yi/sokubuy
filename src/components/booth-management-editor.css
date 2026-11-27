@@ -24,12 +24,15 @@
 .booth-edit-header,
 .booth-edit-location-title,
 .booth-edit-demand-header,
-.booth-edit-item-header,
 .booth-edit-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.booth-edit-demand-header {
+  flex-wrap: wrap;
 }
 
 .booth-edit-header {
@@ -118,23 +121,149 @@
 
 .booth-edit-item {
   margin: 0;
-  padding: 10px 0 0;
+  padding: 8px 0 0;
   border: 0;
-  border-top: 1px solid var(--ui-border-hairline);
+  gap: 8px;
 }
 
-.booth-edit-item-header {
+.booth-edit-item-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 40px;
+}
+
+.booth-edit-item-summary {
+  flex: 1 1 auto;
+  display: flex;
   align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-edit-item-summary:hover {
+  background-color: var(--ui-surface-high);
+}
+
+.booth-edit-item-summary:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.booth-edit-item-chevron {
+  flex: none;
+  color: var(--ui-ink-muted);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-edit-item-summary[aria-expanded="true"] .booth-edit-item-chevron {
+  transform: rotate(90deg);
+}
+
+.booth-edit-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.booth-edit-item-price {
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.booth-edit-item-status {
+  flex: none;
+}
+
+.booth-edit-item-dirty {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--ui-accent);
+}
+
+.booth-edit-item-lock {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ui-ink-muted);
+}
+
+.booth-edit-item-jump {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 600;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.booth-edit-item-jump:hover:not(:disabled) {
+  background-color: var(--ui-surface-high);
   color: var(--ui-ink);
 }
 
-.booth-edit-item-header strong {
-  overflow-wrap: anywhere;
+.booth-edit-item-jump:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
-.booth-edit-item-header button {
-  flex-shrink: 0;
+.booth-edit-item-jump:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.booth-edit-item-jump-label {
+  white-space: nowrap;
+}
+
+@media (max-width: 540px) {
+  .booth-edit-item-jump-label { display: none; }
+}
+
+.booth-edit-item-body {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  margin-top: 2px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+}
+
+.booth-edit-booth-photo-empty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .booth-edit label {
@@ -173,17 +302,6 @@
   outline: none;
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
-}
-
-.booth-edit-item-extra summary {
-  color: var(--ui-accent);
-  cursor: pointer;
-  font-size: 0.74rem;
-  font-weight: 600;
-}
-
-.booth-edit-item-extra[open] > :not(summary) {
-  margin-top: 8px;
 }
 
 .booth-edit-pictures .field-task-location-file {
