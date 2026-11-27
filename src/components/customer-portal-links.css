@@ -335,6 +335,7 @@
 
 .portal-links__radio {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 10px;
   min-height: 44px;
@@ -371,6 +372,9 @@
   width: 15px;
   height: 15px;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   accent-color: var(--ui-accent);
 }
 

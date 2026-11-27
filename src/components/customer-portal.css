@@ -334,6 +334,7 @@
 .customer-portal__search {
   position: relative;
   display: flex;
+  flex-direction: row;
   flex: 1 1 220px;
   align-items: center;
   min-width: 0;
@@ -1446,6 +1447,7 @@
 .customer-portal-detail__radio-group > label {
   position: relative;
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
   min-height: 32px;
@@ -1471,9 +1473,13 @@
 }
 
 .customer-portal-detail__radio-group input[type='radio'] {
+  flex: none;
   width: 14px;
   height: 14px;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   accent-color: var(--ui-accent);
 }
 

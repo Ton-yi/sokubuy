@@ -41,7 +41,7 @@ export function MenuContent({
         align={align}
         alignOffset={alignOffset}
         collisionPadding={collisionPadding}
-        className={mergeBaseClassName('z-[95] outline-none', positionerClassName)}
+        className={mergeBaseClassName('z-[115] outline-none', positionerClassName)}
       >
         <BaseMenu.Popup
           data-ui-root=""
