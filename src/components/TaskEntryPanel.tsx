@@ -131,6 +131,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const request = useRef<AbortController>(undefined);
   const urlToastTimer = useRef<number>(undefined);
   const nextId = useRef(1);
+  const orderNotesId = useId();
   const notesId = useId();
   const circleId = useId();
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
@@ -305,6 +306,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
     }
   }
 
+  const addOrderPictures = (files: File[]) => addImages(files, orderPictures, setOrderPictures);
   const addCatalogImages = (files: File[]) => addImages(files, boothDraft?.catalogImages ?? [],
     images => updateBoothDraft({ catalogImages: images }), boothUploadCount);
   const circleDisabled = busy || !catalog.canAdd || !booth || Boolean(boothLocationError) || locked;
@@ -473,14 +475,19 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
           </section>;
         })}
       </div>
-      <div className="task-entry-note" {...imageInputEvents(files => addImages(files, orderPictures, setOrderPictures))}>
-        <label>客户订单备注<textarea rows={2} maxLength={2000} value={orderNote} onChange={event => setOrderNote(event.target.value)} /></label>
-        <ImagePicker label="上传订单备注图" onFiles={files => addImages(files, orderPictures, setOrderPictures)} />
+      <div className="task-entry-note" {...imageInputEvents(addOrderPictures, busy || !catalog.canAdd)}>
+        <label htmlFor={orderNotesId}>客户订单备注</label>
+        <div className="task-entry-note-input">
+          <textarea id={orderNotesId} rows={2} maxLength={2000} value={orderNote}
+            placeholder="粘贴或拖入的图片会加入订单备注图"
+            onChange={event => setOrderNote(event.currentTarget.value)} />
+          <ImagePicker label="上传订单备注图" onFiles={addOrderPictures} />
+        </div>
         <DraftImages images={orderPictures} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))} />
       </div>
       <div className="task-entry-note">
         <label htmlFor={notesId}>摊位备注</label>
-        <div className="task-entry-note-input" {...imageInputEvents(addCatalogImages)}>
+        <div className="task-entry-note-input" {...imageInputEvents(addCatalogImages, busy || !catalog.canAdd || !booth || !!boothLocationError)}>
           <textarea id={notesId} rows={3} value={boothDraft?.text ?? boothNote?.text ?? ''} maxLength={2000} disabled={!booth || !!boothLocationError}
             placeholder="同摊任务共享，粘贴或拖入的图片会加入品书图" onChange={event => updateBoothDraft({ text: event.currentTarget.value })} />
           {booth && !boothLocationError && <ImagePicker label="上传品书图" onFiles={addCatalogImages} />}
