@@ -578,7 +578,9 @@ try {
   const portalSource = await readFile(new URL('../database/customer-portal.sql', import.meta.url));
   const portalMigration = await readFile(new URL('../supabase/migrations/20261127080000_customer_portal.sql', import.meta.url));
   assert.deepEqual(portalMigration, portalSource, 'Customer portal migration must be byte-identical to its SQL source.');
-  await db.exec(portalMigration.toString('utf8'));
+  assert.ok(!portalMigration.includes(13), 'Customer portal SQL requires LF line endings.');
+  assert.ok(!portalMigration.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Customer portal SQL must omit the BOM.');
+  await db.exec(new TextDecoder('utf-8', { fatal: true }).decode(portalMigration));
   for (const file of ['verify-customer-portal.sql', 'verify-field-task-activity-log.sql', 'verify-task-entry.sql',
     'verify-task-booth-edit.sql', 'verify-task-single-edit.sql', 'verify-booth-info-url.sql', 'verify-field-formal-settlement.sql',
     'verify-field-formal-settlement-transfer.sql', 'verify-field-booth-purchase.sql']) {

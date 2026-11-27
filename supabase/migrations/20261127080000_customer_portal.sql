@@ -189,9 +189,13 @@ $$;
 
 create function private.list_customer_portal_links(p_team_id uuid,p_event_id uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare v_result jsonb;
+declare
+  v_actor uuid:=private.customer_portal_manager(p_team_id,p_event_id);
+  v_team_member boolean;
+  v_result jsonb;
 begin
-  perform private.customer_portal_manager(p_team_id,p_event_id);
+  v_team_member:=exists(select from public.team_members m where (m.team_id,m.user_id)=(p_team_id,v_actor)
+    and m.membership_kind='member' and m.status='active');
   with links as materialized (
     select l.customer_id,l.created_at,l.id,l.revoked_at,private.customer_portal_link_summary(l) summary
     from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team_id,p_event_id)
@@ -215,8 +219,9 @@ begin
     'customers',coalesce((select jsonb_agg(jsonb_build_object('customerId',c.id,'customerName',c.display_name,
       'sourceSystem',c.source_system,'taskCount',coalesce(n.tasks,0),'recordedCount',coalesce(n.recorded,0),
       'activeLink',(select summary from links l where l.customer_id=c.id and l.revoked_at is null))
-      order by c.display_name,c.id) from private.demand_customers c left join counts n on n.customer_id=c.id
-      where c.team_id=p_team_id and (n.tasks>0 or exists(select from links l where l.customer_id=c.id))),'[]'::jsonb),
+      order by scope.in_event desc,c.display_name,c.id) from private.demand_customers c left join counts n on n.customer_id=c.id
+      cross join lateral (select coalesce(n.tasks,0)>0 or exists(select from links l where l.customer_id=c.id) as in_event) scope
+      where c.team_id=p_team_id and (v_team_member or scope.in_event)),'[]'::jsonb),
     'recentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
       'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
       'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from recent),'[]'::jsonb))
@@ -235,44 +240,63 @@ end $$;
 
 create function private.create_customer_portal_link(p_team_id uuid,p_event_id uuid,p_operation_id uuid,
   p_customer_id uuid default null,p_customer_name text default null,p_access_mode text default 'read_only',
-  p_expires_at timestamptz default null,p_rotate boolean default false) returns jsonb
+  p_expires_at timestamptz default null,p_rotate boolean default false,
+  p_expected_link_id uuid default null,p_expected_revision integer default null) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare
   v_actor uuid:=private.customer_portal_manager(p_team_id,p_event_id);
   v_scope text:='manager:'||v_actor;
   v_name text:=nullif(private.task_entry_customer_name(p_customer_name),'');
+  v_duplicate_name constant text:='A customer with this name already exists. Select the customer from the list.';
   v_hash text:=private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_customer_id,p_customer_name,
-    p_access_mode,p_expires_at at time zone 'UTC',p_rotate));
+    p_access_mode,p_expires_at at time zone 'UTC',p_rotate,p_expected_link_id,p_expected_revision));
   v_result jsonb;
   v_customer uuid:=p_customer_id;
-  v_replaced uuid;
+  v_existing private.customer_portal_links;
   v_token text;
   v_link private.customer_portal_links;
 begin
   v_result:=private.customer_portal_replay(v_scope,p_operation_id,'link_created',v_hash);
   if v_result is not null then return v_result; end if;
   perform private.customer_portal_settings(p_access_mode,p_expires_at);
-  if (p_customer_id is null)=(v_name is null) or length(v_name)>200 or p_rotate is null then
+  if (p_customer_id is null)=(v_name is null) or p_rotate is null then
     raise exception 'Choose one customer or enter one name.' using errcode='22023';
   end if;
+  if p_rotate and (p_expected_link_id is null or p_expected_revision is null or p_expected_revision<=0) then
+    raise exception 'Choose the current link and revision before rotating.' using errcode='22023';
+  elsif not p_rotate and (p_expected_link_id is not null or p_expected_revision is not null) then
+    raise exception 'Link expectations apply only to rotation.' using errcode='22023';
+  end if;
   if p_customer_id is null then
-    v_customer:=private.task_booth_edit_customer(p_team_id,v_name);
+    v_name:=nullif(private.task_entry_customer_name(private.demand_text(to_jsonb(p_customer_name),1,200,'customer name')),'');
+    if exists(select from private.demand_customers c where c.team_id=p_team_id
+      and private.task_entry_customer_name(c.display_name)=v_name) then
+      raise exception using errcode='23505',message=v_duplicate_name;
+    end if;
+    insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
+      values(p_team_id,'stallrun.customer-portal',encode(sha256(convert_to(v_name,'UTF8')),'hex'),v_name)
+      on conflict (team_id,source_system,customer_ref) do nothing returning id into v_customer;
+    if v_customer is null then raise exception using errcode='23505',message=v_duplicate_name; end if;
   elsif not exists(select from private.demand_customers where (team_id,id)=(p_team_id,p_customer_id)) then
     raise exception 'This customer is unavailable.' using errcode='42501';
   end if;
-  select id into v_replaced from private.customer_portal_links where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_customer)
+  select * into v_existing from private.customer_portal_links where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_customer)
     and revoked_at is null for update;
-  if found then
-    if not p_rotate then raise exception 'A link already exists for this customer.' using errcode='23505'; end if;
+  if p_rotate then
+    if not found or (v_existing.id,v_existing.revision) is distinct from (p_expected_link_id,p_expected_revision) then
+      raise exception 'The share link changed. Refresh before rotating.' using errcode='40001';
+    end if;
     update private.customer_portal_links set revoked_at=clock_timestamp(),revoked_by=v_actor,updated_at=clock_timestamp(),
-      updated_by=v_actor,revision=revision+1 where id=v_replaced;
+      updated_by=v_actor,revision=revision+1 where id=v_existing.id;
+  elsif found then
+    raise exception 'A link already exists for this customer.' using errcode='23505';
   end if;
   v_token:=private.customer_portal_random();
   insert into private.customer_portal_links(team_id,event_id,customer_id,access_mode,expires_at,token_hash,token_hint,created_by,updated_by)
     values(p_team_id,p_event_id,v_customer,p_access_mode,p_expires_at,private.customer_portal_digest(v_token),right(v_token,4),v_actor,v_actor)
     returning * into v_link;
-  perform private.customer_portal_audit(v_link,case when v_replaced is null then 'link_created' else 'link_rotated' end,v_actor,
-    jsonb_strip_nulls(jsonb_build_object('replacedLinkId',v_replaced,'accessMode',p_access_mode,'expiresAt',p_expires_at)));
+  perform private.customer_portal_audit(v_link,case when p_rotate then 'link_rotated' else 'link_created' end,v_actor,
+    jsonb_strip_nulls(jsonb_build_object('replacedLinkId',v_existing.id,'accessMode',p_access_mode,'expiresAt',p_expires_at)));
   v_result:=jsonb_build_object('link',private.customer_portal_link_summary(v_link),'token',null,'duplicate',true);
   insert into private.customer_portal_receipts(scope_key,operation_id,command_type,payload_hash,response)
     values(v_scope,p_operation_id,'link_created',v_hash,v_result);
@@ -368,12 +392,25 @@ $$;
 
 create function private.customer_portal_image_url(p_image jsonb) returns text
 language plpgsql immutable set search_path='' as $$
-declare v_url text:=p_image->>'url';
+declare v_url text:=p_image->>'url'; v_query text; v_name text;
 begin
   if p_image ? 'path' or v_url is null or v_url not like 'https://%' or
+    v_url ~ '^https://[^/?#]*@' or v_url ~* '/object/sign/' or
     v_url ~* '/storage/v1/(object|render/image)/(?!public/)' then return null; end if;
-  return private.booth_info_url_value(p_image->'url');
-exception when invalid_parameter_value then return null;
+  v_url:=private.booth_info_url_value(p_image->'url');
+  v_query:=substring(split_part(v_url,'#',1) from '[?](.*)$');
+  for v_name in select split_part(param,'=',1) from unnest(string_to_array(v_query,'&')) param loop
+    -- URLSearchParams decodes names before checking them. Decode once, without
+    -- treating an encoded ampersand or equals sign as a parameter separator.
+    if strpos(v_name,'%')>0 then
+      select convert_from(decode(string_agg(case when length(piece[1])=3 then right(piece[1],2)
+        else encode(convert_to(piece[1],'UTF8'),'hex') end,'' order by pos),'hex'),'UTF8') into v_name
+      from regexp_matches(v_name,'(%[[:xdigit:]]{2}|.)','g') with ordinality as parts(piece,pos);
+    end if;
+    if v_name ~* '(token|signature|credential|expires|secret|apikey|auth|^sig$|^x-amz-|^x-goog-|^key$)' then return null; end if;
+  end loop;
+  return v_url;
+exception when invalid_parameter_value or character_not_in_repertoire then return null;
 end $$;
 
 create function private.customer_portal_images(t public.booth_tasks,r public.source_requests,l private.field_task_locations)
@@ -399,6 +436,20 @@ returns jsonb language sql stable set search_path='' as $$
     order by rank,pos,url),'[]'::jsonb) from visible;
 $$;
 
+-- Access telemetry writes a link row and an event FK. Lock the parent first,
+-- then authorize against the current link rather than the earlier unlocked read.
+create function private.customer_portal_lock_for_access(v_link private.customer_portal_links)
+returns private.customer_portal_links language plpgsql volatile set search_path='' as $$
+begin
+  perform 1 from public.events e where (e.team_id,e.id)=(v_link.team_id,v_link.event_id) for key share;
+  select l.* into v_link from private.customer_portal_links l where l.id=v_link.id and l.revoked_at is null
+    and (l.expires_at is null or l.expires_at>clock_timestamp()) for no key update;
+  if not found or v_link.expires_at<=clock_timestamp() then
+    raise exception 'This share link is invalid, expired, or has been revoked.' using errcode='42501';
+  end if;
+  return v_link;
+end $$;
+
 create function public.customer_portal_snapshot(p_token text) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare
@@ -407,11 +458,17 @@ declare
   v_closed boolean; v_finalized boolean; v_edit boolean;
   v_customer text; v_days jsonb; v_catalog_days jsonb; v_frozen jsonb; v_tasks jsonb;
 begin
-  update private.customer_portal_links set last_accessed_at=clock_timestamp() where id=v_link.id and revoked_at is null
-    and (last_accessed_at is null or last_accessed_at<clock_timestamp()-interval '60 seconds');
-  if not exists(select from private.customer_portal_events where link_id=v_link.id and event_kind='portal_accessed'
+  if v_link.last_accessed_at is null or v_link.last_accessed_at<clock_timestamp()-interval '60 seconds'
+    or not exists(select from private.customer_portal_events where link_id=v_link.id and event_kind='portal_accessed'
     and occurred_at>=clock_timestamp()-interval '5 minutes') then
-    perform private.customer_portal_audit(v_link,'portal_accessed',null,'{}');
+    v_link:=private.customer_portal_lock_for_access(v_link);
+    if v_link.last_accessed_at is null or v_link.last_accessed_at<clock_timestamp()-interval '60 seconds' then
+      update private.customer_portal_links set last_accessed_at=clock_timestamp() where id=v_link.id and revoked_at is null;
+    end if;
+    if not exists(select from private.customer_portal_events where link_id=v_link.id and event_kind='portal_accessed'
+      and occurred_at>=clock_timestamp()-interval '5 minutes') then
+      perform private.customer_portal_audit(v_link,'portal_accessed',null,'{}');
+    end if;
   end if;
   select * into strict v_event from public.events where (team_id,id)=(v_link.team_id,v_link.event_id);
   select display_name into strict v_customer from private.demand_customers where (team_id,id)=(v_link.team_id,v_link.customer_id);
@@ -430,8 +487,12 @@ begin
       private.booth_group_info_url(l.team_id,l.event_id,l.booth_group_id) end,
     'itemName',q.item_name,'quantityRequested',q.quantity_requested,'unitLabel',coalesce(r.unit_label,'件'),
     'referenceUnitPriceMinor',q.reference_unit_price_minor,'maxUnitPriceMinor',q.max_unit_price_minor,'priority',q.priority,'note',q.note,
-    'externalImages',private.customer_portal_images(t,r,l),'executionStatus',t.execution_status,'resultStatus',t.result_status,'provisional',t.provisional_result,
-    'purchase',case when p.id is not null then jsonb_build_object('quantity',coalesce(x.quantity,p.quantity),
+    'externalImages',private.customer_portal_images(t,r,l),'executionStatus',t.execution_status,
+    'resultStatus',case when sl.line is not null then sl.line->>'resultStatus' else t.result_status end,'provisional',t.provisional_result,
+    'purchase',case when sl.line is not null then jsonb_build_object('quantity',(sl.line->>'quantity')::integer,
+      'unitPriceMinor',(sl.line->>'unitPriceMinor')::bigint,'amountMinor',(sl.line->>'actualMinor')::bigint,
+      'resultStatus',sl.line->>'resultStatus','recordedAt',coalesce(p.recorded_at,(sl.line->>'boughtAt')::timestamptz,sh.created_at))
+    when p.id is not null then jsonb_build_object('quantity',coalesce(x.quantity,p.quantity),
       'unitPriceMinor',case when x.revision is not null then x.unit_price_minor else p.unit_price_minor end,
       'amountMinor',case when x.revision is not null then x.amount_minor else p.amount_minor end,
       'resultStatus',coalesce(x.result_status,p.result_status),'recordedAt',p.recorded_at) end,
@@ -449,6 +510,9 @@ begin
   left join private.activity_booth_circles c on (c.team_id,c.event_id,c.event_booth_id)=(l.team_id,l.event_id,l.mapped_booth_id)
     and c.joined_booth_id is not distinct from l.joined_booth_id
   left join private.field_latest_purchases(v_link.team_id,v_link.event_id) p on p.task_id=t.id
+  left join lateral private.field_settlement_head(v_link.team_id,v_link.event_id,l.event_day) sh on true
+  left join lateral jsonb_array_elements(sh.lines) sl(line) on sl.line->>'taskId'=t.id::text
+    and sl.line->>'requestId'=r.id::text and not (sl.line ?| array['boothExpenseId','unallocatedItemId'])
   left join lateral (select e.* from private.field_reconciliation_entries e where
     (e.team_id,e.event_id,e.task_id,e.purchase_record_id)=(t.team_id,t.event_id,t.id,p.id) and e.action='confirm'
     order by e.revision desc limit 1) x on true
@@ -665,9 +729,10 @@ $$;
 
 create function public.create_customer_portal_link(p_team_id uuid,p_event_id uuid,p_operation_id uuid,
   p_customer_id uuid default null,p_customer_name text default null,p_access_mode text default 'read_only',
-  p_expires_at timestamptz default null,p_rotate boolean default false) returns jsonb
+  p_expires_at timestamptz default null,p_rotate boolean default false,
+  p_expected_link_id uuid default null,p_expected_revision integer default null) returns jsonb
 language sql volatile security invoker set search_path='' as $$
-  select private.create_customer_portal_link($1,$2,$3,$4,$5,$6,$7,$8);
+  select private.create_customer_portal_link($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
 $$;
 
 create function public.update_customer_portal_link(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_link_id uuid,
@@ -816,6 +881,7 @@ revoke all on function
   private.customer_portal_random(),
   private.customer_portal_digest(text),
   private.customer_portal_resolve(text,boolean),
+  private.customer_portal_lock_for_access(private.customer_portal_links),
   private.customer_portal_manager(uuid,uuid),
   private.customer_portal_audit(private.customer_portal_links,text,uuid,jsonb),
   private.customer_portal_payload_hash(jsonb),
@@ -835,8 +901,8 @@ revoke all on function
 revoke all on function
   private.list_customer_portal_links(uuid,uuid),
   public.list_customer_portal_links(uuid,uuid),
-  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean),
-  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean),
+  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer),
+  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer),
   private.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz),
   public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz),
   private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
@@ -845,8 +911,8 @@ revoke all on function
 grant execute on function
   private.list_customer_portal_links(uuid,uuid),
   public.list_customer_portal_links(uuid,uuid),
-  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean),
-  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean),
+  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer),
+  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer),
   private.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz),
   public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz),
   private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),

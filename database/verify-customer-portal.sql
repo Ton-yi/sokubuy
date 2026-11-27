@@ -6,6 +6,10 @@ do $$
 declare r record;
 begin
   if has_schema_privilege('anon','private','usage') then raise exception 'anon can use private'; end if;
+  if to_regprocedure('public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)') is not null
+    or to_regprocedure('private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)') is not null then
+    raise exception 'Unchecked rotation overload is still available';
+  end if;
   for r in select c.oid,c.relname,n.nspname,c.relrowsecurity from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ('private','public') and c.relkind in ('r','p','v','m','f')
   loop
@@ -50,13 +54,14 @@ begin
     else jsonb_build_object('sub',actor,'role','authenticated','is_anonymous',false)::text end,true);
 end $$;
 
-create function pg_temp.manager_error(stmt text,expected text,t uuid,e uuid,id uuid,op uuid default gen_random_uuid())
+create function pg_temp.manager_error(stmt text,expected text,t uuid,e uuid,id uuid,op uuid default gen_random_uuid(),
+  expected_message text default null,link uuid default null,revision integer default null)
 returns void language plpgsql as $$
 begin
   begin
-    execute stmt using t,e,id,op;
+    execute stmt using t,e,id,op,link,revision;
   exception when others then
-    if sqlstate<>expected then raise; end if;
+    if sqlstate<>expected or (expected_message is not null and sqlerrm<>expected_message) then raise; end if;
     return;
   end;
   raise exception 'Expected manager SQLSTATE % for %',expected,stmt;
@@ -113,6 +118,13 @@ declare
   team uuid:=gen_random_uuid(); event1 uuid:=gen_random_uuid(); event2 uuid:=gen_random_uuid();
   other_team uuid:=gen_random_uuid(); other_customer uuid:=gen_random_uuid();
   customer uuid:=gen_random_uuid(); customer_b uuid; venue uuid:=gen_random_uuid(); hall uuid:=gen_random_uuid();
+  team_customer uuid:=gen_random_uuid(); guest_lead uuid:=gen_random_uuid();
+  duplicate_name constant text:='A customer with this name already exists. Select the customer from the list.';
+  stale_rotation constant text:='The share link changed. Refresh before rotating.';
+  rotate_sql constant text:='select public.create_customer_portal_link($1,$2,$4,$3,null,''editable'',null,true,$5,$6)';
+  create_sql constant text:='select public.create_customer_portal_link($1,$2,$4,$3,null,''editable'',null,false,$5,$6)';
+  stale_link private.customer_portal_links;
+  lock_context text;
   template uuid:=gen_random_uuid(); map1 uuid; map2 uuid; map_other uuid;
   booth uuid; split_a uuid; split_b uuid; booth_day2 uuid; booth_other uuid;
   day1 date:='2099-11-27'; day2 date:='2099-11-28';
@@ -128,16 +140,19 @@ declare
   version_id uuid; receipt uuid; proposal uuid; record_id uuid; before_source jsonb; rel text; reason text; leaked boolean; scopes text[];
   expiry timestamptz:=clock_timestamp()+interval '30 days';
 begin
-  insert into auth.users(id) values(owner_id),(runner),(outsider);
+  insert into auth.users(id) values(owner_id),(runner),(outsider),(guest_lead);
   insert into public.teams(id,name,created_by) values(team,'Portal verification',owner_id),(other_team,'Independent team',outsider);
   insert into public.team_members(team_id,user_id,role,display_name,membership_kind) values
     (team,owner_id,'owner','Manager display','member'),(team,runner,'member','Runner display','event_guest'),
+    (team,guest_lead,'member','Guest manager','event_guest'),
     (other_team,outsider,'owner','Outsider','member');
   insert into public.events(team_id,id,name) values(team,event1,'Portal first'),(team,event2,'Portal second');
+  insert into public.event_members(team_id,event_id,user_id,role) values(team,event1,guest_lead,'lead');
   insert into public.venues(team_id,id,name) values(team,venue,'Tokyo');
   insert into public.halls(team_id,id,venue_id,name) values(team,hall,venue,'East');
   insert into private.demand_customers(team_id,id,source_system,customer_ref,display_name) values
-    (team,customer,'external','a','Alice'),(other_team,other_customer,'external','x','Foreign customer');
+    (team,customer,'external','a','Alice'),(team,team_customer,'external','team-only','  A reusable customer  '),
+    (other_team,other_customer,'external','x','Foreign customer');
 
   set local role authenticated;
   perform pg_temp.portal_actor(owner_id);
@@ -159,18 +174,39 @@ begin
     requested_booth_code,item_name,quantity_requested,priority,event_booth_id,customer_id,unit_label,request_images)
     values(req,team,event1,'external','import','{"internal":"raw-payload-marker"}',repeat('a',64),
       'A-01','Imported item',1,'normal',booth,customer,'件',
-      '[{"url":"https://example.test/request"},{"url":"http://unsafe.test"},{"url":"javascript:bad"},{"url":"data:text/plain,bad"},
+      '[{"url":"https://example.test/request?width=800&design=1"},{"url":"http://unsafe.test"},{"url":"javascript:bad"},{"url":"data:text/plain,bad"},
         {"url":"https://example.test:99999/bad"},{"path":"private-storage-path"},{"url":"https://excluded.test/image"},
+        {"url":"https://cdn.test/img?width=800&X-Amz-Signature=test"},{"url":"https://cdn.test/img?token=test"},
+        {"url":"https://cdn.test/img?sig=test"},{"url":"https://cdn.test/img?X-Goog-Credential=test"},
+        {"url":"https://cdn.test/img?apikey=test"},{"url":"https://cdn.test/img?key=test"},{"url":"https://cdn.test/Object/Sign/image"},
+        {"url":"https://user:pass@cdn.test/img.png"},{"url":"https://cdn.test/img?%74oken=test"},
+        {"url":"https://cdn.test/img?design=a?b&sIg=test"},{"url":"https://cdn.test/img?authorization=test"},
         {"url":"https://media.test/storage/v1/object/sign/private/image?token=private-storage-path"}]');
   insert into public.booth_tasks(id,team_id,event_id,source_request_id,event_booth_id,assigned_to) values(imported,team,event1,req,booth,owner_id);
   insert into private.demand_booth_details(team_id,event_id,event_booth_id,images,booth_url)
-    values(team,event1,booth,'[{"url":"https://example.test/request"},{"url":"https://example.test/booth"}]','https://example.test/circle');
+    values(team,event1,booth,'[{"url":"https://example.test/request?width=800&design=1"},{"url":"https://example.test/booth"}]','https://example.test/circle');
   insert into private.booth_task_notes(team_id,event_id,event_booth_id,note,image_paths,version)
     values(team,event1,booth,'staff-only-note','["https://example.test/private-staff-image"]',1);
   insert into private.demand_booth_customer_notes(team_id,event_id,event_booth_id,customer_id,note) values(team,event1,booth,customer,'staff-customer-note');
   insert into private.activity_booth_catalog_exclusions(team_id,event_id,event_booth_id,image_refs) values(team,event1,booth,'["https://excluded.test/image"]');
 
   set local role authenticated;
+  listing:=public.list_customer_portal_links(team,event1);
+  perform pg_temp.check_portal(listing#>>'{customers,0,customerId}'=customer::text and
+    listing->'customers' @> jsonb_build_array(jsonb_build_object('customerId',team_customer,'taskCount',0,'activeLink',null))
+    and not (listing->'customers' @> jsonb_build_array(jsonb_build_object('customerId',other_customer))),'ordered team customer selection');
+  perform pg_temp.portal_actor(guest_lead);
+  listing:=public.list_customer_portal_links(team,event1);
+  perform pg_temp.check_portal(jsonb_array_length(listing->'customers')=1 and listing#>>'{customers,0,customerId}'=customer::text,
+    'event-only manager sees only event customers');
+  perform pg_temp.portal_actor(owner_id);
+  foreach bad in array array['Alice','　Alice  ','A reusable customer','  A reusable customer　'] loop
+    perform pg_temp.manager_error(format('select public.create_customer_portal_link($1,$2,$4,null,%L)',bad),'23505',
+      team,event1,null,expected_message=>duplicate_name);
+  end loop;
+  foreach bad in array array[E'Invalid\nname',repeat('n',201)] loop
+    perform pg_temp.manager_error(format('select public.create_customer_portal_link($1,$2,$4,null,%L)',bad),'22023',team,event1,null);
+  end loop;
   data:=public.create_customer_portal_link(team,event1,op,customer);
   old_token:=data->>'token'; link:=(data#>>'{link,linkId}')::uuid;
   perform pg_temp.check_portal(old_token ~ '^[0-9a-f]{64}$' and data#>>'{link,tokenHint}'=right(old_token,4)
@@ -188,9 +224,12 @@ begin
   customer_b:=(data#>>'{link,customerId}')::uuid; link_b:=(data#>>'{link,linkId}')::uuid; b_token:=data->>'token';
   data:=public.create_customer_portal_link(team,event2,gen_random_uuid(),customer,null,'editable');
   other_link:=(data#>>'{link,linkId}')::uuid; other_token:=data->>'token';
-  data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),null,'Expiry fixture','editable',expiry);
+  data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),team_customer,null,'editable',expiry);
   expired_token:=data->>'token'; current_link:=(data#>>'{link,linkId}')::uuid;
   reset role;
+  perform pg_temp.check_portal((select source_system='stallrun.customer-portal'
+    and customer_ref=encode(sha256(convert_to('Bob private','UTF8')),'hex') from private.demand_customers where id=customer_b),
+    'new portal customer has its own source and stable reference');
   -- A read-only transaction rejects SELECT FOR UPDATE. Roll back just this
   -- subtransaction to restore read-write mode for the remaining fixtures.
   begin
@@ -200,9 +239,23 @@ begin
       perform private.customer_portal_resolve(b_token,true);
       raise exception 'Portal writer resolved without taking its locks';
     exception when read_only_sql_transaction then null; end;
+    begin
+      perform public.customer_portal_snapshot(b_token);
+      raise exception 'First access skipped telemetry';
+    exception when read_only_sql_transaction then
+      get stacked diagnostics lock_context=pg_exception_context;
+      perform pg_temp.check_portal(strpos(lower(lock_context),'for key share')>0,'telemetry locks the event before the link');
+    end;
     raise sqlstate 'ZX001';
   exception when sqlstate 'ZX001' then null; end;
+  stale_link:=private.customer_portal_resolve(expired_token,false);
   update private.customer_portal_links set expires_at=clock_timestamp()-interval '1 second' where id=current_link;
+  begin
+    perform private.customer_portal_lock_for_access(stale_link);
+    raise exception 'Expired link authorized from a stale read';
+  exception when insufficient_privilege then
+    perform pg_temp.check_portal(sqlerrm='This share link is invalid, expired, or has been revoked.','expired locked refresh');
+  end;
   insert into private.customer_portal_events(team_id,event_id,link_id,customer_id,event_kind,actor_kind,occurred_at)
     values(team,event1,link,customer,'portal_accessed','customer_portal',clock_timestamp()-interval '6 minutes');
   set local role anon;
@@ -234,9 +287,23 @@ begin
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,1,''editable'')','42501',team,event1,other_link);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,1)','42501',team,event1,other_link);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,1)','40001',team,event1,link);
-  data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),customer,null,'editable',null,true);
+  perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer);
+  perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer,link=>link);
+  perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer,revision=>2);
+  perform pg_temp.manager_error(rotate_sql,'22023',team,event1,customer,link=>link,revision=>0);
+  perform pg_temp.manager_error(create_sql,'22023',team,event1,customer,link=>link);
+  perform pg_temp.manager_error(create_sql,'22023',team,event1,customer,revision=>2);
+  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>link,revision=>1);
+  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>link_b,revision=>2);
+  op:=gen_random_uuid();
+  data:=public.create_customer_portal_link(team,event1,op,customer,null,'editable',null,true,link,2);
   token:=data->>'token'; current_link:=(data#>>'{link,linkId}')::uuid;
   perform pg_temp.check_portal(token<>old_token and current_link<>link,'rotation issued a new capability');
+  saved:=public.create_customer_portal_link(team,event1,op,customer,null,'editable',null,true,link,2);
+  perform pg_temp.check_portal(saved->'duplicate'='true' and saved->'token'='null' and saved->'link'=data->'link','rotation retry');
+  perform pg_temp.manager_error(rotate_sql,'23505',team,event1,customer,op,link=>link_b,revision=>2);
+  perform pg_temp.manager_error(rotate_sql,'23505',team,event1,customer,op,link=>link,revision=>1);
+  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>link,revision=>2);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,3,''editable'')','23514',team,event1,link);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,3)','23514',team,event1,link);
   foreach bad in array array[runner::text,outsider::text] loop
@@ -262,7 +329,7 @@ begin
     'maxUnitPriceMinor','priority','note','externalImages','executionStatus','resultStatus','provisional','purchase','pendingAllocation',
     'settlementFrozen','settlementLocationLocked','locked','lockReason'],'task property names');
   perform pg_temp.check_portal(item->>'taskId'=imported::text and item->>'boothInfoUrl'='https://example.test/circle'
-    and item->'externalImages'='[{"url":"https://example.test/request","source":"request"},{"url":"https://example.test/booth","source":"booth"}]'
+    and item->'externalImages'='[{"url":"https://example.test/request?width=800&design=1","source":"request"},{"url":"https://example.test/booth","source":"booth"}]'
     and item->'locked'='false' and item->'purchase'='null','scoped images, mapping and purchase');
   foreach bad in array array['Bob private',foreign_task::text,other_task::text,owner_id::text,'assignedTo','assigneeIds','boothTaskNote',
     'boothCustomerNote','staff-only-note','staff-customer-note','private-storage-path','http://','javascript:','data:text','excluded.test',
@@ -277,7 +344,11 @@ begin
   set local role anon;
   perform pg_temp.portal_actor(null);
   perform pg_temp.invalid_token(old_token);
-  perform pg_temp.check_portal(public.customer_portal_snapshot(token)=snap,'anon and authenticated snapshots match');
+  begin
+    set local transaction_read_only=on;
+    perform pg_temp.check_portal(public.customer_portal_snapshot(token)=snap,'throttled anon snapshot requires no locks or writes');
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null; end;
   reset role;
   select last_accessed_at into strict last_access from private.customer_portal_links where id=current_link;
   perform pg_temp.check_portal((select count(*)=2 from private.customer_portal_events where link_id=link and event_kind='portal_accessed'),
@@ -527,6 +598,27 @@ begin
     perform public.customer_portal_add_demand(token,gen_random_uuid(),pg_temp.add_command(booth,open_task,'Still open'));
     set local role authenticated;
     perform pg_temp.portal_actor(owner_id);
+    data:=public.field_formal_settlement_command(team,event1,gen_random_uuid(),jsonb_build_object('type','propose','day',day2,'taskId',day_task,
+      'baseVersionId',version_id,'quantity',0,'unitPriceMinor',null,'cancelled',true,'reason','Cancel the frozen purchase'));
+    proposal:=(data->>'proposalId')::uuid;
+    set local role anon;
+    perform pg_temp.portal_actor(null);
+    item:=pg_temp.check_lock(token,day_task,'day_frozen');
+    perform pg_temp.check_portal(item->>'resultStatus'='purchased' and item->'purchase' @>
+      '{"quantity":1,"unitPriceMinor":100,"amountMinor":100,"resultStatus":"purchased"}','unapproved correction is private');
+    saved:=item#>'{purchase,recordedAt}';
+    set local role authenticated;
+    perform pg_temp.portal_actor(owner_id);
+    data:=public.field_formal_settlement_command(team,event1,gen_random_uuid(),jsonb_build_object('type','approve','proposalId',proposal));
+    version_id:=(data->>'versionId')::uuid;
+    set local role anon;
+    perform pg_temp.portal_actor(null);
+    item:=pg_temp.check_lock(token,day_task,'day_frozen');
+    perform pg_temp.check_portal(item->>'resultStatus'='cancelled' and item->'purchase'=jsonb_build_object(
+      'quantity',0,'unitPriceMinor',null,'amountMinor',0,'resultStatus','cancelled','recordedAt',saved),
+      'approved daily correction immediately replaces live purchase amounts and status');
+    set local role authenticated;
+    perform pg_temp.portal_actor(owner_id);
     data:=public.field_formal_settlement_command(team,event1,gen_random_uuid(),jsonb_build_object('type','propose_transfer',
       'day',day2,'taskId',day_task,'baseVersionId',version_id,'targetDay',day1,'boothCode','A-01','reason','Correct activity day'));
     data:=public.field_formal_settlement_command(team,event1,gen_random_uuid(),jsonb_build_object('type','approve','proposalId',data->>'proposalId'));
@@ -546,6 +638,22 @@ begin
     perform pg_temp.check_portal(item->'settlementLocationLocked'='true','independent pending-arrival lock');
   end;
 
+  reset role;
+  -- Capture the result of an initial read, apply a manager change, and exercise
+  -- the same locked recheck used by a snapshot that waited behind that change.
+  stale_link:=private.customer_portal_resolve(b_token,false);
+  set local role authenticated;
+  perform pg_temp.portal_actor(owner_id);
+  perform public.update_customer_portal_link(team,event1,gen_random_uuid(),link_b,1,'read_only');
+  reset role;
+  perform pg_temp.check_portal(stale_link.access_mode='editable' and
+    (private.customer_portal_lock_for_access(stale_link)).access_mode='read_only','locked refresh sees the downgrade');
+  set local role anon;
+  perform pg_temp.portal_actor(null);
+  snap:=public.customer_portal_snapshot(b_token);
+  perform pg_temp.check_portal(snap#>'{portal,effectiveCanEdit}'='false' and snap->'catalog'='null','downgraded access payload');
+  reset role;
+  stale_link:=private.customer_portal_resolve(token,false);
   set local role authenticated;
   perform pg_temp.portal_actor(owner_id);
   op:=gen_random_uuid();
@@ -555,10 +663,17 @@ begin
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,2)','23505',team,event1,current_link,op);
   perform pg_temp.manager_error('select public.revoke_customer_portal_link($1,$2,$4,$3,2)','23514',team,event1,current_link);
   perform pg_temp.manager_error('select public.update_customer_portal_link($1,$2,$4,$3,2,''editable'')','23514',team,event1,current_link);
+  perform pg_temp.manager_error(rotate_sql,'40001',team,event1,customer,expected_message=>stale_rotation,link=>current_link,revision=>2);
   set local role anon;
   perform pg_temp.portal_actor(null);
   perform pg_temp.invalid_token(token);
   reset role;
+  begin
+    perform private.customer_portal_lock_for_access(stale_link);
+    raise exception 'Revoked link authorized from a stale read';
+  exception when insufficient_privilege then
+    perform pg_temp.check_portal(sqlerrm='This share link is invalid, expired, or has been revoked.','revoked locked refresh');
+  end;
   signed_tokens:=array[token,old_token,b_token,other_token,expired_token];
   select array_append(array_agg('portal:'||l.id),'manager:'||owner_id) into scopes from private.customer_portal_links l where l.team_id=team;
   perform pg_temp.check_portal(not exists(select from private.customer_portal_receipts r cross join unnest(signed_tokens) secret
