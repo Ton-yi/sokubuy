@@ -1,0 +1,43 @@
+.customer-portal-notice__images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(76px, 100%), 1fr));
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.customer-portal-notice__image {
+  position: relative;
+  min-width: 0;
+  max-width: 112px;
+}
+
+.customer-portal-notice__image a {
+  display: block;
+  aspect-ratio: 1;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-low);
+  overflow: hidden;
+}
+
+.customer-portal-notice__image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.customer-portal-notice__image button {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 50%;
+}

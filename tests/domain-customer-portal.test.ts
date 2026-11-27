@@ -5,6 +5,23 @@ import {
   addCustomerPortalDemand,
   buildCustomerPortalUrl,
   createCustomerPortalLink,
+  DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+  CUSTOMER_PORTAL_NOTICE_ACK_PREFIX,
+  CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET,
+  createCustomerPortalNoticeImageDraft,
+  deleteCustomerPortalNoticeImages,
+  resolveCustomerPortalNoticeImageUrl,
+  uploadCustomerPortalNoticeImage,
+  CustomerPortalPolicyError,
+  updateCustomerPortalEventSettings,
+  saveCustomerPortalProfile,
+  deleteCustomerPortalProfile,
+  sameCustomerPortalFieldPolicy,
+  sameCustomerPortalNotice,
+  summarizePortalFieldPolicy,
+  readPortalNoticeAck,
+  writePortalNoticeAck,
+  shouldShowPortalNotice,
   CustomerPortalAccessError,
   CustomerPortalConflictError,
   CustomerPortalLockedError,
@@ -57,6 +74,10 @@ type RpcReply = { data: unknown; error: { code?: string; message?: string } | nu
 function makeLinkSummary(overrides: Partial<CustomerPortalLinkSummary> = {}): CustomerPortalLinkSummary {
   return {
     linkId: LINK_ID,
+    fieldPolicyOverride: null,
+    effectiveFieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+    noticeOverride: null,
+    effectiveNotice: null,
     customerId: CUSTOMER_ID,
     customerName: '小鸟游',
     accessMode: 'editable',
@@ -157,6 +178,8 @@ function makePortalSnapshot(overrides: Partial<CustomerPortalSnapshot> = {}): Cu
   return {
     portal: {
       linkId: LINK_ID,
+      fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+      notice: null,
       eventName: 'C109 冬季同人展',
       eventStatus: 'active',
       eventClosed: false,
@@ -1175,5 +1198,434 @@ test('create and update distinguish temporary orders from invalid settings', asy
       { message: expected });
     await assert.rejects(updateCustomerPortalLink(scope, { linkId: LINK_ID, expectedRevision: 1, accessMode: 'editable' }, OP_ID, signal),
       { message: expected });
+  }
+});
+
+const policy = DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
+const customPolicy = { ...policy, allowRemove: false, priority: 'hidden', note: 'required' } as const;
+const imagePath = `${TEAM_ID}/${EVENT_ID}/${USER_ID}/${OP_ID}.png`;
+const noticeInput = { images: [] as string[], enabled: true, title: '活动公告', body: '第一行\n第二行' };
+const noticeConfig = { ...noticeInput, version: 1 };
+const activeNotice = { images: [] as string[], title: noticeInput.title, body: noticeInput.body, version: 1, contentHash: 'a'.repeat(64) };
+const staffIds = { teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID };
+const signal = new AbortController().signal;
+const profile = {
+  profileId: CUSTOMER_ID, name: '默认模板', description: '', isDefault: true, accessMode: 'editable' as const,
+  defaultExpiryDays: null, fieldPolicy: customPolicy, notice: noticeConfig, revision: 1, updatedAt: '2026-11-28T12:00:00Z',
+};
+const eventSettings = {
+  configured: true, revision: 1, defaultAccessMode: 'read_only' as const, defaultExpiryDays: 30,
+  fieldPolicy: customPolicy, notice: noticeConfig, sourceProfileId: profile.profileId,
+  sourceProfileName: profile.name, updatedAt: profile.updatedAt,
+};
+const emptySettings = {
+  configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
+  fieldPolicy: policy, notice: { enabled: false, title: '', body: '', images: [], version: 0 },
+  sourceProfileId: null, sourceProfileName: null, updatedAt: null,
+};
+function listPortalRows(extra: Record<string, unknown>) {
+  const data = { eventId: EVENT_ID, eventName: '活动', eventStatus: 'active', links: [], customers: [], recentEvents: [], ...extra };
+  const { client } = createMockClient(() => ({ data, error: null }));
+  return loadCustomerPortalLinks({ ...staffIds, client }, signal);
+}
+function readPortalSnapshot(portal: Record<string, unknown>, catalog: CustomerPortalCatalog | null = null) {
+  const data = { ...makePortalSnapshot(), catalog, portal: { ...makePortalSnapshot().portal, ...portal } };
+  const { client } = createMockClient(() => ({ data, error: null }), { failOnAuthGetSession: true });
+  return loadCustomerPortalSnapshot(client, VALID_TOKEN, signal);
+}
+
+test('legacy responses and receipts expose the unconfigured defaults, while configured responses preserve overrides and drafts', async () => {
+  const legacy = { ...makeLinkSummary(), effectiveFieldPolicy: undefined, fieldPolicyOverride: undefined, effectiveNotice: undefined, noticeOverride: undefined };
+  const list = await listPortalRows({ links: [legacy] });
+  assert.deepEqual(list.eventSettings, emptySettings);
+  assert.equal(list.isTeamMember, false);
+  assert.deepEqual(list.profiles, []);
+  assert.deepEqual(list.links, [makeLinkSummary()]);
+  const replayClient = createMockClient(() => ({ data: { duplicate: true, token: null, link: legacy }, error: null })).client;
+  assert.deepEqual((await createCustomerPortalLink({ ...staffIds, client: replayClient },
+    { accessMode: 'editable', customerId: CUSTOMER_ID }, OP_ID, signal)).link, makeLinkSummary());
+  const old = await readPortalSnapshot({ fieldPolicy: undefined, notice: undefined });
+  assert.deepEqual(old.portal.fieldPolicy, policy);
+  assert.equal(old.portal.notice, null);
+
+  const link = makeLinkSummary({ fieldPolicyOverride: customPolicy, effectiveFieldPolicy: customPolicy,
+    noticeOverride: { ...noticeConfig, enabled: false, version: 4 } });
+  const current = await listPortalRows({ links: [link], isTeamMember: false, profiles: [profile], eventSettings });
+  assert.deepEqual(current.links[0], link);
+  assert.deepEqual(current.profiles, [profile]);
+  assert.deepEqual(current.eventSettings, eventSettings);
+  const fresh = await readPortalSnapshot({ fieldPolicy: customPolicy, notice: activeNotice });
+  assert.deepEqual(fresh.portal.fieldPolicy, customPolicy);
+  assert.deepEqual(fresh.portal.notice, activeNotice);
+  assert.deepEqual((await listPortalRows({ links: [makeLinkSummary({ noticeOverride: noticeConfig, effectiveNotice: activeNotice })] }))
+    .links[0].effectiveNotice, activeNotice);
+});
+
+test('present malformed settings, profiles, policies, notices and incompatible projections fail decoding', async () => {
+  for (const extra of [
+    { isTeamMember: null },
+    { profiles: null }, { isTeamMember: true, profiles: [profile, profile] },
+    ...[{ revision: 0 }, { notice: { ...noticeConfig, version: 2 } }, { defaultExpiryDays: 0 }, { description: 5 },
+      { profileId: 'bad' }, { fieldPolicy: {} }, { isDefault: 1 }, { updatedAt: null }].map(overrides =>
+      ({ isTeamMember: true, profiles: [{ ...profile, ...overrides }] })),
+    { eventSettings: null }, ...[{ revision: 0 }, { configured: 'true' }, { defaultExpiryDays: -1 }, { defaultExpiryDays: 365.5 },
+      { defaultExpiryDays: 366 }, { sourceProfileName: null }, { sourceProfileId: 'bad' }, { sourceProfileName: '　' },
+      { notice: { ...noticeConfig, version: 0 } }, { updatedAt: null }, { fieldPolicy: null }].map(overrides =>
+      ({ eventSettings: { ...eventSettings, ...overrides } })),
+    { eventSettings: { ...emptySettings, defaultAccessMode: 'editable' } },
+    ...[{ fieldPolicyOverride: {} }, { effectiveFieldPolicy: null }, { noticeOverride: false }, { effectiveNotice: {} },
+      { noticeOverride: { ...noticeConfig, enabled: false }, effectiveNotice: activeNotice },
+      { noticeOverride: noticeConfig, effectiveNotice: null }, { fieldPolicyOverride: customPolicy, effectiveFieldPolicy: policy }].map(overrides =>
+      ({ links: [{ ...makeLinkSummary(), ...overrides }] })),
+  ]) await assert.rejects(listPortalRows(extra), /分享链接列表资料无法识别/);
+  for (const value of [null, {}, [], { ...policy, allowAdd: 1 }, { ...policy, allowRemove: null },
+    { ...policy, extra: true }, { ...policy, note: 'readonly' }]) {
+    await assert.rejects(readPortalSnapshot({ fieldPolicy: value }));
+  }
+  for (const value of [false, { ...activeNotice, contentHash: 'a'.repeat(63) }, { ...activeNotice, contentHash: 'A'.repeat(64) },
+    { ...activeNotice, version: 0 }, { ...activeNotice, version: 1.5 }, { ...activeNotice, title: '\tx' },
+    { ...activeNotice, title: 'x'.repeat(121) }, { ...activeNotice, body: '　' }, { ...activeNotice, body: 'x'.repeat(4001) },
+    { ...activeNotice, body: 'a\u0085b' }, { ...activeNotice, draft: 'private text' }]) {
+    await assert.rejects(readPortalSnapshot({ notice: value }));
+  }
+  await assert.rejects(readPortalSnapshot({ fieldPolicy: { ...policy, allowAdd: false } }, makePortalCatalog()));
+});
+
+test('activity profile and event settings mutations pin staff identity and encode CAS, nullable expiry and notice inputs', async () => {
+  const archived = { profileId: profile.profileId, archivedAt: profile.updatedAt };
+  const mock = createMockClient(name => ({ error: null, data: {
+    update_customer_portal_event_settings: { eventSettings }, save_customer_portal_profile: { profile }, delete_customer_portal_profile: archived,
+  }[name] }));
+  const scope = { ...staffIds, client: mock.client };
+  const settingsInput = { expectedRevision: 0, defaultAccessMode: 'read_only' as const, defaultExpiryDays: 30,
+    fieldPolicy: customPolicy, notice: noticeInput, sourceProfileId: profile.profileId };
+  const profileInput = { name: '　默认模板　', isDefault: true, accessMode: 'editable' as const, defaultExpiryDays: null,
+    fieldPolicy: customPolicy, notice: noticeConfig };
+  assert.deepEqual(await updateCustomerPortalEventSettings(scope, settingsInput, OP_ID, signal), eventSettings);
+  assert.deepEqual(await saveCustomerPortalProfile(scope, profileInput, OP_ID, signal), profile);
+  assert.deepEqual(await deleteCustomerPortalProfile(scope, { profileId: profile.profileId, expectedRevision: 1 }, OP_ID, signal), archived);
+  assert.deepEqual(mock.calls.map(call => call.args), [
+    { p_team_id: TEAM_ID, p_event_id: EVENT_ID, p_operation_id: OP_ID, p_expected_revision: 0,
+      p_settings: { defaultAccessMode: 'read_only', defaultExpiryDays: 30, sourceProfileId: profile.profileId, fieldPolicy: customPolicy, notice: noticeInput } },
+    { p_team_id: TEAM_ID, p_event_id: EVENT_ID, p_operation_id: OP_ID, p_profile_id: null, p_expected_revision: null,
+      p_payload: { name: profile.name, description: '', isDefault: true, accessMode: 'editable', defaultExpiryDays: null, fieldPolicy: customPolicy, notice: noticeInput } },
+    { p_team_id: TEAM_ID, p_event_id: EVENT_ID, p_operation_id: OP_ID, p_profile_id: profile.profileId, p_expected_revision: 1 },
+  ]);
+  assert.ok(mock.calls.every(call => call.headers.authorization === 'Bearer staff-jwt-token'));
+  assert.equal(mock.state.authCalls, 6);
+  const updateMock = createMockClient(() => ({ data: { profile: { ...profile, revision: 2 } }, error: null }));
+  await saveCustomerPortalProfile({ ...scope, client: updateMock.client }, { ...profileInput, profileId: profile.profileId, expectedRevision: 1 }, OP_ID, signal);
+  assert.equal(updateMock.calls[0].args.p_profile_id, profile.profileId);
+  assert.equal(updateMock.calls[0].args.p_expected_revision, 1);
+  for (const invalid of [{ name: '\tx' }, { name: '　' }, { name: 'a'.repeat(81) }, { description: 'x\u000b' }, { description: 'x'.repeat(301) },
+    { expectedRevision: 0 }, { profileId: profile.profileId }, { profileId: 'invalid', expectedRevision: 2 },
+    { defaultExpiryDays: 366 }, { notice: { ...noticeInput, title: '\nx' } }, { notice: { ...noticeInput, body: '\u0085x' } }]) {
+    await assert.rejects(saveCustomerPortalProfile(scope, { ...profileInput, ...invalid }, OP_ID, signal));
+  }
+  for (const invalid of [{ expectedRevision: -1 }, { defaultExpiryDays: 0 }, { sourceProfileId: 'bad' }, { notice: { ...noticeInput, body: '　' } }]) {
+    await assert.rejects(updateCustomerPortalEventSettings(scope, { ...settingsInput, ...invalid }, OP_ID, signal));
+  }
+  await assert.rejects(deleteCustomerPortalProfile(scope, { profileId: profile.profileId, expectedRevision: 0 }, OP_ID, signal));
+  assert.equal(mock.calls.length, 3);
+  for (const data of [{ profileId: LINK_ID, archivedAt: profile.updatedAt }, { profileId: profile.profileId, archivedAt: 'bad' }]) {
+    const { client } = createMockClient(() => ({ data, error: null }));
+    await assert.rejects(deleteCustomerPortalProfile({ ...scope, client }, { profileId: profile.profileId, expectedRevision: 1 }, OP_ID, signal));
+  }
+  mock.state.beforeResponse = () => { mock.state.userId = OTHER_USER_ID; };
+  await assert.rejects(updateCustomerPortalEventSettings(scope, settingsInput, OP_ID, signal), /登录账号已变化/);
+});
+
+test('event settings omit an undefined source profile and send null for an explicit unlink', async () => {
+  const mock = createMockClient(() => ({ data: { eventSettings }, error: null }));
+  const scope = { ...staffIds, client: mock.client };
+  const input = { expectedRevision: 0, defaultAccessMode: 'editable' as const, defaultExpiryDays: null,
+    fieldPolicy: customPolicy, notice: noticeInput };
+  await updateCustomerPortalEventSettings(scope, { ...input, sourceProfileId: undefined }, OP_ID, signal);
+  await updateCustomerPortalEventSettings(scope, { ...input, sourceProfileId: null }, OP_ID, signal);
+  const expected = { defaultAccessMode: 'editable', defaultExpiryDays: null, fieldPolicy: customPolicy, notice: noticeInput };
+  assert.deepEqual(mock.calls[0].args.p_settings, expected);
+  assert.deepEqual(mock.calls[1].args.p_settings, { ...expected, sourceProfileId: null });
+});
+
+test('link RPCs retain legacy arity and send only valid custom or inheritance overrides', async () => {
+  const mock = createMockClient(() => ({ data: { link: makeLinkSummary(), token: VALID_TOKEN, duplicate: false }, error: null }));
+  const scope = { ...staffIds, client: mock.client };
+  const create = { customerId: CUSTOMER_ID, accessMode: 'editable' as const };
+  const update = { linkId: LINK_ID, expectedRevision: 1, accessMode: 'editable' as const };
+  await createCustomerPortalLink(scope, { ...create, fieldPolicyOverride: null, noticeOverride: null }, OP_ID, signal);
+  await updateCustomerPortalLink(scope, update, OP_ID, signal);
+  assert.equal(Object.keys(mock.calls[0].args).length, 10);
+  assert.equal(Object.keys(mock.calls[1].args).length, 7);
+  await createCustomerPortalLink(scope, { ...create, fieldPolicyOverride: customPolicy, noticeOverride: noticeInput }, OP_ID, signal);
+  assert.deepEqual(mock.calls[2].args.p_field_policy_override, customPolicy);
+  assert.deepEqual(mock.calls[2].args.p_notice_override, noticeInput);
+  await updateCustomerPortalLink(scope, { ...update, policyMode: 'inherit', noticeMode: 'custom', noticeOverride: noticeInput }, OP_ID, signal);
+  await updateCustomerPortalLink(scope, { ...update, policyMode: 'custom', fieldPolicyOverride: customPolicy }, OP_ID, signal);
+  assert.deepEqual(mock.calls[3].args, { ...mock.calls[1].args, p_policy_mode: 'inherit', p_field_policy_override: null, p_notice_mode: 'custom', p_notice_override: noticeInput });
+  assert.deepEqual(mock.calls[4].args, { ...mock.calls[1].args, p_policy_mode: 'custom', p_field_policy_override: customPolicy, p_notice_mode: 'keep', p_notice_override: null });
+  for (const overrides of [{ policyMode: 'custom' }, { noticeMode: 'custom' }, { policyMode: 'keep', fieldPolicyOverride: customPolicy },
+    { noticeMode: 'inherit', noticeOverride: noticeInput }, { policyMode: 'invalid' }, { noticeMode: null }]) {
+    await assert.rejects(updateCustomerPortalLink(scope, { ...update, ...overrides } as typeof update, OP_ID, signal));
+  }
+  await assert.rejects(createCustomerPortalLink(scope, { ...create, noticeOverride: { ...noticeInput, title: '　' } }, OP_ID, signal));
+  await assert.rejects(createCustomerPortalLink(scope, { ...create, fieldPolicyOverride: { ...policy, allowAdd: null } as unknown as typeof policy }, OP_ID, signal));
+  assert.equal(mock.calls.length, 5);
+  for (const overrides of [{}, { fieldPolicyOverride: null, noticeOverride: null }]) {
+    await updateCustomerPortalLink(scope, { ...update, policyMode: 'keep', noticeMode: 'keep', ...overrides }, OP_ID, signal);
+    assert.deepEqual(mock.calls.at(-1)?.args, mock.calls[1].args);
+  }
+});
+
+test('anonymous adds omit undefined policy fields and preserve explicit zero and null prices', async () => {
+  const mock = createMockClient(() => ({ data: { taskIds: [TASK_ID_1, TASK_ID_2], revision: '4' }, error: null }), { failOnAuthGetSession: true });
+  await addCustomerPortalDemand(mock.client, VALID_TOKEN, {
+    boothId: BOOTH_ID_1, priority: undefined, items: [
+      { taskId: TASK_ID_1, name: 'A', quantity: 1, maxUnitPriceMinor: null },
+      { taskId: TASK_ID_2, name: 'B', quantity: 2, referenceUnitPriceMinor: 0, maxUnitPriceMinor: undefined },
+    ],
+  }, OP_ID, signal);
+  assert.deepEqual(mock.calls[0].args.p_command, { boothId: BOOTH_ID_1, items: [
+    { taskId: TASK_ID_1, name: 'A', quantity: 1, maxUnitPriceMinor: null },
+    { taskId: TASK_ID_2, name: 'B', quantity: 2, referenceUnitPriceMinor: 0 },
+  ] });
+});
+
+test('anonymous policy errors preserve the locked error superclass and translate each field precisely', async () => {
+  const cases = [
+    ['23514', 'Adding new demands is disabled for this share link.', '当前分享链接未开放新增需求，请刷新页面核对最新权限。'],
+    ['23514', 'Removing demands is disabled for this share link.', '当前分享链接未开放撤回需求，请刷新页面核对最新权限。'],
+  ];
+  for (const [key, label] of Object.entries({ referenceUnitPriceMinor: '参考单价', maxUnitPriceMinor: '单价上限', priority: '优先级', note: '备注' })) {
+    cases.push(['23514', `Field "${key}" is disabled for this share link.`, `当前分享链接已关闭「${label}」填写，请刷新页面后重试。`],
+      ['22023', `Field "${key}" is required for this share link.`, `请填写必填项「${label}」。`]);
+  }
+  for (const [code, message, translation] of cases) {
+    const mock = createMockClient(() => ({ data: null, error: { code, message } }), { failOnAuthGetSession: true });
+    const checkPolicyError = (e: unknown) => {
+      assert.ok(e instanceof CustomerPortalPolicyError);
+      assert.ok(e instanceof CustomerPortalLockedError);
+      assert.equal(e.name, 'CustomerPortalPolicyError');
+      assert.equal(e.message, translation);
+      return true;
+    };
+    await assert.rejects(addCustomerPortalDemand(mock.client, VALID_TOKEN,
+      { boothId: BOOTH_ID_1, items: [{ name: 'Item', quantity: 1 }] }, OP_ID, signal), checkPolicyError);
+    if (code === '22023') {
+      const edit = createMockClient(() => ({ data: null, error: { code, message: '  ' + message + '\n' } }), { failOnAuthGetSession: true });
+      await assert.rejects(editCustomerPortalTask(edit.client, VALID_TOKEN,
+        { taskId: TASK_ID_1, expectedVersion: '1', quantityRequested: 2 }, OP_ID, signal), checkPolicyError);
+    }
+  }
+});
+
+test('policy summaries include all six choices and notice equality ignores revision metadata', () => {
+  assert.ok(Object.isFrozen(policy));
+  assert.deepEqual(policy, { allowAdd: true, allowRemove: true, referenceUnitPriceMinor: 'optional', maxUnitPriceMinor: 'optional', priority: 'optional', note: 'optional' });
+  assert.equal(sameCustomerPortalFieldPolicy(policy, { ...policy }), true);
+  assert.equal(sameCustomerPortalFieldPolicy(undefined, null), true);
+  assert.equal(sameCustomerPortalFieldPolicy(null, policy), false);
+  for (const different of [
+    { ...policy, allowAdd: false }, { ...policy, allowRemove: false },
+    ...(['referenceUnitPriceMinor', 'maxUnitPriceMinor', 'priority', 'note'] as const).map(key => ({ ...policy, [key]: 'hidden' })),
+  ]) assert.equal(sameCustomerPortalFieldPolicy(policy, different), false);
+  const summary = summarizePortalFieldPolicy(customPolicy);
+  for (const label of ['允许新增', '禁止撤回', '参考单价选填', '单价上限选填', '优先级隐藏', '备注必填']) assert.ok(summary.includes(label));
+  assert.equal(sameCustomerPortalNotice(null, undefined), true);
+  assert.equal(sameCustomerPortalNotice(null, noticeInput), false);
+  assert.equal(sameCustomerPortalNotice(noticeInput, { ...noticeConfig, version: 9 }), true);
+  for (const change of [{ enabled: false }, { title: 'New' }, { body: 'New' }]) {
+    assert.equal(sameCustomerPortalNotice(noticeConfig, { ...noticeConfig, ...change }), false);
+  }
+});
+
+test('notice image galleries accept image-only notices, preserve order and default older notices to empty arrays', async () => {
+  const second = imagePath.replace('.png', '.webp');
+  const images = [imagePath, second];
+  const updated = { ...activeNotice, body: '', images };
+  assert.deepEqual((await readPortalSnapshot({ notice: updated })).portal.notice, updated);
+  assert.deepEqual((await readPortalSnapshot({ notice: { ...activeNotice, images: undefined } })).portal.notice?.images, []);
+  assert.equal(sameCustomerPortalNotice({ ...noticeInput, images }, { ...noticeInput, images: [...images].reverse() }), false);
+  assert.equal(sameCustomerPortalNotice({ ...noticeInput, images }, { ...noticeInput, images: [...images] }), true);
+  const invalidPaths = [imagePath + '/x', imagePath.replace('.png', '.PNG'), imagePath.replace('.png', '.svg'),
+    imagePath.replace(USER_ID, '-'.repeat(36)), imagePath.replace('/' + USER_ID, '/../' + USER_ID)];
+  for (const invalid of [null, 'x', [4], [imagePath, imagePath], ...invalidPaths.map(p => [p]),
+    Array.from({ length: 7 }, (_, i) => imagePath.replace(OP_ID, OP_ID.slice(0, -1) + i))]) {
+    await assert.rejects(readPortalSnapshot({ notice: { ...updated, images: invalid } }));
+  }
+  for (const path of invalidPaths) assert.equal(resolveCustomerPortalNoticeImageUrl(null, path), null);
+});
+
+test('public notice URLs only allow safe HTTPS images or the configured HTTP loopback origin', () => {
+  const suffix = '/storage/v1/object/public/' + CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET + '/' + imagePath;
+  function resolve(url: string, supabaseUrl: string) {
+    const client = { supabaseUrl, storage: { from(bucket: string) {
+      assert.equal(bucket, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET);
+      return { getPublicUrl(path: string) { assert.equal(path, imagePath); return { data: { publicUrl: url } }; } };
+    } } } as unknown as SupabaseClient;
+    return resolveCustomerPortalNoticeImageUrl(client, imagePath);
+  }
+  for (const origin of ['https://project.test', 'http://localhost:54321', 'http://127.0.0.1:54321']) {
+    assert.equal(resolve(origin + suffix, origin), origin + suffix);
+  }
+  for (const url of ['http://project.test' + suffix, 'http://localhost:54321' + suffix, 'javascript:foo',
+    'https://project.test' + suffix + '?token=secret']) assert.equal(resolve(url, 'https://project.test'), null);
+});
+
+const noticeStorageUrl = new URL('https://project.test/storage/v1');
+const noticePng = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'clipboard', { type: '' });
+
+test('notice upload prepares files, uses a fresh scoped path and rechecks the organizer session', async t => {
+  const mock = createMockClient(() => ({ data: null, error: null }));
+  const file = noticePng;
+  const paths: string[] = [];
+  let switchAccount = false;
+  let failure = false;
+  Object.assign(mock.client, { storageUrl: noticeStorageUrl, supabaseKey: 'test-public-key' });
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const prefix = noticeStorageUrl + '/object/' + CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET + '/';
+    assert.ok(url.startsWith(prefix));
+    assert.equal(init.method, 'POST');
+    assert.ok(init.body instanceof Blob);
+    assert.equal(init.body.type, 'image/png');
+    assert.equal(init.signal?.aborted, false);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('authorization'), 'Bearer ' + mock.state.token);
+    assert.equal(headers.get('apikey'), 'test-public-key');
+    assert.equal(headers.get('content-type'), 'image/png');
+    assert.equal(headers.get('x-upsert'), 'false');
+    paths.push(url.slice(prefix.length));
+    if (switchAccount) mock.state.userId = OTHER_USER_ID;
+    return new Response(null, { status: failure ? 500 : 200 });
+  });
+  const scope = { ...staffIds, client: mock.client };
+  const first = await uploadCustomerPortalNoticeImage(scope, file, signal);
+  assert.equal(first, paths[0]);
+  assert.match(first, new RegExp('^' + TEAM_ID + '/' + EVENT_ID + '/' + USER_ID + '/[0-9a-f-]{36}\\.png$'));
+  assert.notEqual(await uploadCustomerPortalNoticeImage(scope, file, signal), first);
+  assert.equal(mock.state.authCalls, 4);
+  await assert.rejects(uploadCustomerPortalNoticeImage({ ...scope, eventId: 'bad' }, file, signal));
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, new File([], 'empty.png'), signal));
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, AbortSignal.abort()));
+  assert.equal(paths.length, 2);
+  failure = true;
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, signal), /上传失败/);
+  failure = false;
+  switchAccount = true;
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, signal));
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, signal));
+  assert.equal(paths.length, 4);
+});
+
+for (const reason of ['caller cancellation', '60 second timeout'] as const) {
+  test('notice upload aborts the in-flight HTTP request on ' + reason, async t => {
+    const mock = createMockClient(() => ({ data: null, error: null }));
+    Object.assign(mock.client, { storageUrl: noticeStorageUrl, supabaseKey: 'test-public-key' });
+    const scope = { ...staffIds, client: mock.client };
+    let started!: (transport: AbortSignal) => void;
+    const sending = new Promise<AbortSignal>(resolve => { started = resolve; });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const request = t.mock.method(globalThis, 'fetch', (_url: string, init: RequestInit) => {
+      const transport = init.signal!;
+      started(transport);
+      return new Promise<Response>((_, reject) => {
+        transport.addEventListener('abort', () => reject(transport.reason), { once: true });
+      });
+    });
+    const controller = new AbortController();
+    const rejection = assert.rejects(uploadCustomerPortalNoticeImage(scope, noticePng, controller.signal),
+      reason === 'caller cancellation' ? /cancelled draft/ : /连接超时/);
+    const transport = await sending;
+    if (reason === 'caller cancellation') {
+      controller.abort(new Error('cancelled draft'));
+    } else {
+      t.mock.timers.tick(59_999);
+      assert.equal(transport.aborted, false);
+      t.mock.timers.tick(1);
+    }
+    await rejection;
+    assert.equal(transport.aborted, true);
+    assert.equal(request.mock.callCount(), 1);
+  });
+}
+
+test('draft removal, preset save, and closing reclaim only this draft’s unsaved uploads', () => {
+  const removed: string[][] = [];
+  const draft = createCustomerPortalNoticeImageDraft(paths => removed.push(paths));
+  const existing = imagePath;
+  const first = imagePath.replace(OP_ID, TASK_ID_1);
+  const second = imagePath.replace(OP_ID, TASK_ID_2);
+  const third = imagePath.replace(OP_ID, LINK_ID);
+  draft.add(first);
+  draft.add(second);
+  draft.retain([existing, second]);
+  assert.deepEqual(removed, [[first]]);
+  draft.commit([existing, second]);
+  draft.add(third);
+  draft.retain();
+  draft.retain();
+  assert.deepEqual(removed, [[first], [third]]);
+});
+
+test('discarded notice images use unique own-draft paths and tolerate Storage and session errors', async () => {
+  const mock = createMockClient(() => ({ data: null, error: null }));
+  const scope = { ...staffIds, client: mock.client };
+  const removals: string[][] = [];
+  let offline = false;
+  Object.assign(mock.client, { storage: { from(bucket: string) {
+    assert.equal(bucket, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET);
+    return { setHeader(name: string, bearer: string) {
+      assert.equal(name, 'Authorization');
+      assert.equal(bearer, 'Bearer ' + mock.state.token);
+      return { async remove(paths: string[]) {
+        removals.push(paths);
+        if (offline) throw new Error('offline');
+        return { error: { message: 'still referenced' } };
+      } };
+    } };
+  } } });
+  const second = imagePath.replace(OP_ID, LINK_ID);
+  await deleteCustomerPortalNoticeImages(scope, [imagePath + '/..', imagePath.replace(TEAM_ID, LINK_ID),
+    imagePath.replace(EVENT_ID, LINK_ID), imagePath.replace(USER_ID, OTHER_USER_ID)]);
+  assert.equal(mock.state.authCalls, 0);
+  await deleteCustomerPortalNoticeImages(scope, [imagePath, second, imagePath]);
+  offline = true;
+  await deleteCustomerPortalNoticeImages(scope, [second]);
+  mock.state.userId = OTHER_USER_ID;
+  await deleteCustomerPortalNoticeImages(scope, [second]);
+  assert.deepEqual(removals, [[imagePath, second], [second]]);
+});
+
+test('notice acknowledgement uses a canonical link ID and requires both version and hash; unavailable storage is harmless', () => {
+  const linkId = 'ABCD0000-0000-4000-8000-000000000001';
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+  };
+  const key = CUSTOMER_PORTAL_NOTICE_ACK_PREFIX + linkId.toLowerCase();
+  assert.equal(key, 'sokubuy.portal-notice-ack.v1:abcd0000-0000-4000-8000-000000000001');
+  assert.equal(shouldShowPortalNotice(linkId, null, storage), false);
+  assert.equal(shouldShowPortalNotice(linkId, activeNotice, storage), true);
+  writePortalNoticeAck(VALID_TOKEN, activeNotice, storage);
+  assert.equal(saved.size, 0);
+  writePortalNoticeAck(linkId, activeNotice, storage);
+  assert.deepEqual([...saved.keys()], [key]);
+  assert.deepEqual(JSON.parse(saved.get(key)!), { version: 1, contentHash: activeNotice.contentHash });
+  assert.deepEqual(readPortalNoticeAck(linkId.toLowerCase(), storage), { version: 1, contentHash: activeNotice.contentHash });
+  assert.equal(readPortalNoticeAck(VALID_TOKEN, storage), null);
+  assert.equal(shouldShowPortalNotice(linkId, activeNotice, storage), false);
+  assert.equal(shouldShowPortalNotice(LINK_ID, activeNotice, storage), true);
+  assert.equal(shouldShowPortalNotice(linkId, { ...activeNotice, version: 2 }, storage), true);
+  assert.equal(shouldShowPortalNotice(linkId, { ...activeNotice, contentHash: 'b'.repeat(64) }, storage), true);
+  for (const invalid of ['bad JSON', 'null', '{}', '{"version":0}', JSON.stringify({ ...activeNotice, version: -1 }),
+    JSON.stringify({ ...activeNotice, contentHash: 'not-a-hash' })]) {
+    saved.set(key, invalid);
+    assert.equal(readPortalNoticeAck(linkId, storage), null);
+  }
+  const broken = { getItem(): never { throw new Error('blocked'); }, setItem(): never { throw new Error('quota'); } };
+  for (const unavailable of [null, broken]) {
+    assert.equal(readPortalNoticeAck(linkId, unavailable), null);
+    writePortalNoticeAck(linkId, activeNotice, unavailable);
+    assert.equal(shouldShowPortalNotice(linkId, activeNotice, unavailable), true);
   }
 });

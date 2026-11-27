@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import {
   AlertTriangle,
+  Bell,
+  ImagePlus,
   Check,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Link2,
   ListTodo,
   MoreHorizontal,
+  Pencil,
   Plus,
   ReceiptText,
   RotateCw,
+  Save,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -23,16 +28,36 @@ import {
   CustomerPortalAccessError,
   CustomerPortalConflictError,
   CustomerPortalLockedError,
+  DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+  CUSTOMER_PORTAL_MAX_NOTICE_IMAGES,
+  uploadCustomerPortalNoticeImage,
+  createCustomerPortalNoticeImageDraft,
+  deleteCustomerPortalNoticeImages,
   loadCustomerPortalLinks,
   portalEventKindLabel,
   revokeCustomerPortalLink,
+  sameCustomerPortalFieldPolicy,
+  sameCustomerPortalNotice,
+  summarizePortalFieldPolicy,
+  updateCustomerPortalEventSettings,
   updateCustomerPortalLink,
   type CustomerPortalAccessMode,
   type CustomerPortalAuditEvent,
+  type CustomerPortalConfigurableFieldKey,
   type CustomerPortalCustomerRow,
+  type CustomerPortalEventSettings,
+  type CustomerPortalFieldMode,
+  type CustomerPortalFieldPolicy,
   type CustomerPortalLinkSummary,
   type CustomerPortalLinksResponse,
+  type CustomerPortalNoticeConfig,
+  type CustomerPortalNoticeInput,
+  type CustomerPortalOverrideMode,
+  type CustomerPortalProfile,
 } from '../lib/customer-portal.ts';
+import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
+import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
 import {
@@ -66,10 +91,13 @@ export type CustomerPortalLinksPageProps = {
   onOpenReconciliation?: () => void;
 };
 
-type PageTab = 'list' | 'history';
+type PageTab = 'list' | 'history' | 'settings';
 type StatusFilter = 'all' | 'active' | 'none' | 'expired' | 'legacy' | 'orphan';
 type Expiry = '7d' | '30d' | 'none' | 'custom';
 type EditExpiry = 'keep' | Expiry;
+type ExpiryDaysChoice = '7d' | '30d' | 'none' | 'custom';
+type OverrideChoice = 'inherit' | 'custom';
+
 type ConfirmTarget = {
   kind: 'rotate' | 'revoke';
   link: CustomerPortalLinkSummary;
@@ -119,6 +147,26 @@ const FIELD_TEMPORARY_SOURCE = 'stallrun.field.temporary';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXPIRING_SOON_WINDOW_MS = 7 * DAY_MS;
 
+const DEFAULT_NOTICE_CONFIG: CustomerPortalNoticeConfig = {
+  enabled: false,
+  title: '',
+  body: '',
+  images: [],
+  version: 0,
+};
+
+const DEFAULT_EVENT_SETTINGS: CustomerPortalEventSettings = {
+  configured: false,
+  revision: 0,
+  defaultAccessMode: 'read_only',
+  defaultExpiryDays: 30,
+  fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+  notice: DEFAULT_NOTICE_CONFIG,
+  sourceProfileId: null,
+  sourceProfileName: null,
+  updatedAt: null,
+};
+
 const TERMINAL_MANAGER_MESSAGES = new Set([
   '已存在同名客户，请从现有客户列表中选择。',
   '该客户已有生效中的分享链接，或此操作编号已使用，请刷新后核对或选择轮换链接。',
@@ -164,7 +212,7 @@ const accessLabels: Record<CustomerPortalAccessMode, string> = {
 
 const accessDescriptions: Record<CustomerPortalAccessMode, string> = {
   read_only: '客户只能查看需求与现场进度，不能修改。',
-  editable: '客户可新增需求，并修改或撤回尚未执行的需求；社团名与摊位资料仍由团队维护。',
+  editable: '客户可按字段规则新增、修改或撤回尚未执行的需求；社团名与摊位资料仍由团队维护。',
 };
 
 const expiryLabels: Record<Expiry, string> = {
@@ -173,6 +221,30 @@ const expiryLabels: Record<Expiry, string> = {
   none: '不设期限',
   custom: '自定义',
 };
+
+const expiryDaysLabels: Record<ExpiryDaysChoice, string> = {
+  '7d': '7 天',
+  '30d': '30 天',
+  none: '不设期限',
+  custom: '自定义天数',
+};
+
+const fieldModeLabels: Record<CustomerPortalFieldMode, string> = {
+  hidden: '关闭',
+  optional: '选填',
+  required: '必填',
+};
+
+const CONFIGURABLE_FIELDS: readonly {
+  key: CustomerPortalConfigurableFieldKey;
+  label: string;
+  description: string;
+}[] = [
+  { key: 'referenceUnitPriceMinor', label: '参考单价', description: '客户填写商品预估单价' },
+  { key: 'maxUnitPriceMinor', label: '单价上限', description: '客户可接受的最高买入单价' },
+  { key: 'priority', label: '优先级', description: '高／普通／低购买优先级' },
+  { key: 'note', label: '备注', description: '商品补充说明或规格要求' },
+];
 
 export function readPortalLinkToken(link: CustomerPortalLinkSummary): string | null {
   const candidate = (link as CustomerPortalLinkSummary & { token?: string | null }).token;
@@ -289,6 +361,98 @@ function resolveExpiry(choice: Expiry, custom: string): string | null {
   return new Date(Date.now() + (choice === '7d' ? 7 : 30) * DAY_MS).toISOString();
 }
 
+function cloneFieldPolicy(policy: CustomerPortalFieldPolicy | null | undefined): CustomerPortalFieldPolicy {
+  const source = policy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
+  return {
+    allowAdd: source.allowAdd,
+    allowRemove: source.allowRemove,
+    referenceUnitPriceMinor: source.referenceUnitPriceMinor,
+    maxUnitPriceMinor: source.maxUnitPriceMinor,
+    priority: source.priority,
+    note: source.note,
+  };
+}
+
+function toNoticeInput(
+  notice: CustomerPortalNoticeConfig | CustomerPortalNoticeInput | null | undefined,
+): CustomerPortalNoticeInput {
+  return {
+    enabled: Boolean(notice?.enabled),
+    title: notice?.title ?? '',
+    body: notice?.body ?? '',
+    images: [...(notice?.images ?? [])],
+  };
+}
+
+function normalizeNoticeInput(notice: CustomerPortalNoticeInput): CustomerPortalNoticeInput {
+  return {
+    enabled: notice.enabled,
+    title: notice.title.trim(),
+    body: notice.body.trim(),
+    images: [...(notice.images ?? [])],
+  };
+}
+
+function validateNoticeInput(notice: CustomerPortalNoticeInput): string | null {
+  if (!notice.enabled) return null;
+  const title = notice.title.trim();
+  const body = notice.body.trim();
+  if (!title) return '开启告知说明时，请填写告知标题。';
+  if ([...title].length > 120) return '告知标题最多 120 个字符。';
+  if (!body && !notice.images?.length) return '请填写告知正文或添加附图。';
+  if ([...body].length > 4000) return '告知正文最多 4000 个字符。';
+  return null;
+}
+
+function expiryDaysToState(days: number | null): { choice: ExpiryDaysChoice; customDays: string } {
+  if (days === null) return { choice: 'none', customDays: '14' };
+  if (days === 7) return { choice: '7d', customDays: '14' };
+  if (days === 30) return { choice: '30d', customDays: '14' };
+  return { choice: 'custom', customDays: String(days) };
+}
+
+function resolveExpiryDays(choice: ExpiryDaysChoice, customDays: string): number | null {
+  if (choice === 'none') return null;
+  if (choice === '7d') return 7;
+  if (choice === '30d') return 30;
+  const trimmed = customDays.trim();
+  if (!/^\d+$/.test(trimmed)) throw new Error('请填写 1 至 365 之间的整数天数。');
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 365) {
+    throw new Error('自定义默认有效期须为 1 至 365 天。');
+  }
+  return parsed;
+}
+
+function tryResolveExpiryDays(choice: ExpiryDaysChoice, customDays: string): number | null | 'invalid' {
+  try {
+    return resolveExpiryDays(choice, customDays);
+  } catch {
+    return 'invalid';
+  }
+}
+
+function defaultExpiryDaysToLinkExpiry(days: number | null): { expiry: Expiry; custom: string } {
+  if (days === null) {
+    return { expiry: 'none', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
+  }
+  if (days === 7) {
+    return { expiry: '7d', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
+  }
+  if (days === 30) {
+    return { expiry: '30d', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
+  }
+  return { expiry: 'custom', custom: localInputValue(new Date(Date.now() + days * DAY_MS)) };
+}
+
+function summarizeNoticeShort(
+  notice: CustomerPortalNoticeConfig | CustomerPortalNoticeInput | null | undefined,
+): string {
+  if (!notice || !notice.enabled) return '未开启告知';
+  const title = notice.title.trim();
+  return title ? `已开启（${title}）` : '已开启告知';
+}
+
 function errorMessage(cause: unknown, fallback: string): string {
   if (cause instanceof DOMException && cause.name === 'AbortError') return '';
   return cause instanceof Error ? cause.message : fallback;
@@ -374,6 +538,33 @@ function eventDetailSummary(event: CustomerPortalAuditEvent): string {
   return parts.join(' · ');
 }
 
+function LinkOverrideBadges({ link }: { link: CustomerPortalLinkSummary }) {
+  const hasFieldOverride = link.fieldPolicyOverride != null;
+  const noticeOverride = link.noticeOverride ?? null;
+  if (!hasFieldOverride && !noticeOverride) return null;
+  return (
+    <>
+      {hasFieldOverride && (
+        <span className="portal-page__badge" data-tone="override" title={summarizePortalFieldPolicy(link.fieldPolicyOverride!)}>
+          自定义字段
+        </span>
+      )}
+      {noticeOverride && (
+        <span
+          className="portal-page__badge"
+          data-tone={noticeOverride.enabled ? 'override' : 'neutral'}
+          title={noticeOverride.enabled ? noticeOverride.title : '此链接已关闭告知弹窗'}
+        >
+          {noticeOverride.enabled ? '自定义告知' : '已关闭告知'}
+        </span>
+      )}
+    </>
+  );
+}
+
+/* --------------------------------------------------------------------------
+   Shared Form Controls: Expiry, DefaultExpiryDays, Access, FieldPolicy, Notice
+   -------------------------------------------------------------------------- */
 function ExpiryControl({
   value,
   onChange,
@@ -428,23 +619,88 @@ function ExpiryControl({
   );
 }
 
+function DefaultExpiryDaysControl({
+  value,
+  onChange,
+  customDays,
+  onCustomDaysChange,
+  idPrefix,
+  label = '默认有效期',
+  disabled = false,
+}: {
+  value: ExpiryDaysChoice;
+  onChange: (value: ExpiryDaysChoice) => void;
+  customDays: string;
+  onCustomDaysChange: (value: string) => void;
+  idPrefix: string;
+  label?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="portal-page__field">
+      <span id={`${idPrefix}-default-expiry`}>{label}</span>
+      <div className="portal-page__segmented-scroll">
+        <SegmentedControl<ExpiryDaysChoice>
+          aria-labelledby={`${idPrefix}-default-expiry`}
+          size="sm"
+          scene="crisp"
+          disabled={disabled}
+          value={value}
+          onValueChange={onChange}
+        >
+          {(Object.keys(expiryDaysLabels) as ExpiryDaysChoice[]).map(key => (
+            <SegmentedControlItem key={key} value={key}>
+              {expiryDaysLabels[key]}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+      {value === 'custom' && (
+        <div className="portal-page__days-input-row">
+          <input
+            id={`${idPrefix}-custom-days`}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={365}
+            step={1}
+            disabled={disabled}
+            value={customDays}
+            aria-label="自定义默认有效天数"
+            onChange={event => onCustomDaysChange(event.currentTarget.value)}
+          />
+          <span className="portal-page__days-suffix">天（1–365）</span>
+        </div>
+      )}
+      {value === 'none' && (
+        <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
+      )}
+    </div>
+  );
+}
+
 function AccessControl({
   value,
   onChange,
   idPrefix,
+  label = '客户权限',
+  disabled = false,
 }: {
   value: CustomerPortalAccessMode;
   onChange: (value: CustomerPortalAccessMode) => void;
   idPrefix: string;
+  label?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="portal-page__field">
-      <span id={`${idPrefix}-access`}>客户权限</span>
+      <span id={`${idPrefix}-access`}>{label}</span>
       <SegmentedControl<CustomerPortalAccessMode>
         aria-labelledby={`${idPrefix}-access`}
         size="sm"
         scene="crisp"
         fullWidth
+        disabled={disabled}
         value={value}
         onValueChange={onChange}
       >
@@ -456,15 +712,350 @@ function AccessControl({
   );
 }
 
+function FieldPolicyEditor({
+  value,
+  onChange,
+  accessMode,
+  idPrefix,
+  compact = false,
+  disabled = false,
+}: {
+  value: CustomerPortalFieldPolicy;
+  onChange: (next: CustomerPortalFieldPolicy) => void;
+  accessMode?: CustomerPortalAccessMode;
+  idPrefix: string;
+  compact?: boolean;
+  disabled?: boolean;
+}) {
+  const readOnly = accessMode === 'read_only';
+  return (
+    <div className="portal-page__policy-editor" data-compact={compact || undefined} data-readonly={readOnly || undefined}>
+      <div className="portal-page__subblock-head">
+        <div>
+          <strong>字段与操作规则</strong>
+          <p className="portal-page__hint">控制客户在可编辑模式下可执行的操作与表单可见／必填字段。</p>
+        </div>
+        <span className="portal-page__fixed-pill">商品名称、需求数量维持必填</span>
+      </div>
+
+      {readOnly && (
+        <p className="portal-page__readonly-note" role="note">
+          当前权限为「只读查看」，以下规则会在切换为「可编辑需求」时生效，仍可预先配置。
+        </p>
+      )}
+
+      <div className="portal-page__policy-rows">
+        <label className="portal-page__policy-row portal-page__policy-row--switch"
+          data-checked={value.allowAdd || undefined}>
+          <span className="portal-page__policy-row-text">
+            <strong>允许客户新增需求</strong>
+            <small>关闭后客户页面将隐藏新增入口，仅可查看或修改既有需求。</small>
+          </span>
+          <span className="portal-page__toggle">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={value.allowAdd}
+              onChange={event => onChange({ ...value, allowAdd: event.currentTarget.checked })}
+            />
+            <span className="portal-page__toggle-track" aria-hidden="true" />
+          </span>
+        </label>
+
+        <label className="portal-page__policy-row portal-page__policy-row--switch"
+          data-checked={value.allowRemove || undefined}>
+          <span className="portal-page__policy-row-text">
+            <strong>允许客户撤回需求</strong>
+            <small>关闭后客户不能自行撤回需求，仍可修改尚未锁定的需求。</small>
+          </span>
+          <span className="portal-page__toggle">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={value.allowRemove}
+              onChange={event => onChange({ ...value, allowRemove: event.currentTarget.checked })}
+            />
+            <span className="portal-page__toggle-track" aria-hidden="true" />
+          </span>
+        </label>
+
+        {CONFIGURABLE_FIELDS.map(field => {
+          const mode = value[field.key];
+          const labelId = `${idPrefix}-field-${field.key}`;
+          return (
+            <div key={field.key} className="portal-page__policy-row" data-mode={mode}>
+              <div className="portal-page__policy-row-text">
+                <strong id={labelId}>{field.label}</strong>
+                <small>{field.description}</small>
+              </div>
+              <SegmentedControl<CustomerPortalFieldMode>
+                aria-labelledby={labelId}
+                size="sm"
+                scene="crisp"
+                disabled={disabled}
+                value={mode}
+                onValueChange={nextMode => onChange({ ...value, [field.key]: nextMode })}
+              >
+                {(['hidden', 'optional', 'required'] as CustomerPortalFieldMode[]).map(option => (
+                  <SegmentedControlItem key={option} value={option}>
+                    {fieldModeLabels[option]}
+                  </SegmentedControlItem>
+                ))}
+              </SegmentedControl>
+            </div>
+          );
+        })}
+      </div>
+
+      <small className="portal-page__hint">
+        设为「关闭」时客户表单隐藏该字段且服务端拒绝写入；设为「必填」时客户新增或编辑需求必须填写。
+      </small>
+    </div>
+  );
+}
+
+// Applying an existing preset never transfers its images into the draft's cleanup set.
+function useDraftNoticeImages(scope: TaskManagementScope) {
+  const uploads = useMemo(() => createCustomerPortalNoticeImageDraft(paths => {
+    void deleteCustomerPortalNoticeImages(scope, paths);
+  }), [scope]);
+  useEffect(() => () => uploads.retain(), [uploads]);
+  return uploads;
+}
+
+function NoticeEditor({
+  scope,
+  uploads,
+  onUploadingChange,
+  value,
+  onChange,
+  version,
+  idPrefix,
+  compact = false,
+  disabled = false,
+}: {
+  scope: TaskManagementScope;
+  uploads: ReturnType<typeof useDraftNoticeImages>;
+  onUploadingChange: (busy: boolean) => void;
+  value: CustomerPortalNoticeInput;
+  onChange: Dispatch<SetStateAction<CustomerPortalNoticeInput>>;
+  version?: number;
+  idPrefix: string;
+  compact?: boolean;
+  disabled?: boolean;
+}) {
+  const images = value.images ?? [];
+  const picker = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const [uploadName, setUploadName] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  useEffect(() => () => { request.current?.abort(); onUploadingChange(false); }, [onUploadingChange]);
+  const hasPreview = Boolean(value.title.trim() || value.body.trim() || images.length);
+  async function handleFiles(files: File[]) {
+    if (!files.length || disabled || request.current) return;
+    const remaining = CUSTOMER_PORTAL_MAX_NOTICE_IMAGES - images.length;
+    if (files.length > remaining) {
+      setUploadError(`最多可附 ${CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张图片，本次还可添加 ${remaining} 张。`);
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    onUploadingChange(true);
+    setUploadError('');
+    const errors: string[] = [];
+    try {
+      for (const file of files) {
+        setUploadName(file.name || '告知附图');
+        try {
+          const path = await uploadCustomerPortalNoticeImage(scope, file, controller.signal);
+          if (controller.signal.aborted) {
+            void deleteCustomerPortalNoticeImages(scope, [path]);
+            return;
+          }
+          uploads.add(path);
+          onChange(previous => ({ ...previous, images: [...(previous.images ?? []), path] }));
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          errors.push(`${file.name}：${errorMessage(cause, '上传失败。')}`);
+        }
+      }
+      setUploadError(errors.join(' ｜ '));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) {
+        setUploadName('');
+        onUploadingChange(false);
+      }
+    }
+  }
+  const versionTag = typeof version === 'number' && version > 0 ? `第 v${version} 版` : null;
+
+  return (
+    <div className="portal-page__notice-editor" data-compact={compact || undefined}>
+      <label className="portal-page__switch-inline" htmlFor={`${idPrefix}-notice-enabled`}
+        data-checked={value.enabled || undefined}>
+        <span className="portal-page__switch-text">
+          <strong>客户打开链接时弹出告知说明</strong>
+          <small>适合说明截单时间、结算规则、限购或联络方式，客户确认阅读后可随时在顶栏重看。</small>
+        </span>
+        <span className="portal-page__switch-inline-end">
+          {versionTag && (
+            <span className="portal-page__badge ui-num" data-tone="info">
+              {versionTag}
+            </span>
+          )}
+          <span className="portal-page__toggle">
+            <input
+              id={`${idPrefix}-notice-enabled`}
+              type="checkbox"
+              disabled={disabled}
+              checked={value.enabled}
+              onChange={event => onChange({ ...value, enabled: event.currentTarget.checked })}
+            />
+            <span className="portal-page__toggle-track" aria-hidden="true" />
+          </span>
+        </span>
+      </label>
+
+      {value.enabled && (
+        <div className="portal-page__notice-fields">
+          <div className="portal-page__field">
+            <div className="portal-page__field-label-row">
+              <label htmlFor={`${idPrefix}-notice-title`}>告知标题</label>
+              <span className="portal-page__char-count ui-num">{[...value.title].length} / 120</span>
+            </div>
+            <input
+              id={`${idPrefix}-notice-title`}
+              value={value.title}
+              disabled={disabled}
+              placeholder="例如：填写前请先确认以下事项"
+              onChange={event => onChange({ ...value, title: event.currentTarget.value })}
+            />
+          </div>
+
+          <div className="portal-page__field">
+            <div className="portal-page__field-label-row">
+              <label htmlFor={`${idPrefix}-notice-body`}>告知正文</label>
+              <span className="portal-page__char-count ui-num">{[...value.body].length} / 4000</span>
+            </div>
+            <div className="portal-page__notice-textarea-wrap" {...imageInputEvents(handleFiles, disabled || Boolean(uploadName))}>
+              <textarea id={`${idPrefix}-notice-body`} value={value.body} disabled={disabled}
+                placeholder="可填写截单时间、结算规则、限购或联络方式；粘贴或拖入的图片会加入告知附图"
+                onChange={event => onChange({ ...value, body: event.currentTarget.value })} />
+              <button type="button" className="portal-page__notice-upload" aria-label="上传告知附图"
+                title="上传告知附图（支持点击选择、粘贴或拖入）"
+                disabled={disabled || images.length >= CUSTOMER_PORTAL_MAX_NOTICE_IMAGES}
+                onClick={() => picker.current?.click()}><ImagePlus size={15} /></button>
+              <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+                multiple hidden onChange={e => {
+                  const files = Array.from(e.currentTarget.files ?? []);
+                  e.currentTarget.value = '';
+                  void handleFiles(files);
+                }} />
+            </div>
+            <small className="portal-page__hint">已附 {images.length} / {CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张</small>
+            <PortalNoticeImages client={scope.client} images={images} disabled={disabled}
+              onRemove={path => {
+                const remaining = images.filter(image => image !== path);
+                uploads.retain(remaining);
+                onChange({ ...value, images: remaining });
+              }} />
+            {uploadName && <span className="portal-page__upload-chip" role="status">正在上传 {uploadName}…</span>}
+            {uploadError && <small className="portal-page__error" role="alert">{uploadError}</small>}
+          </div>
+
+          <small className="portal-page__hint">
+            修改告知内容并保存后，已阅读过的客户再次打开链接时会重新看到新版说明。
+          </small>
+
+          {hasPreview && (
+            <div className="portal-page__notice-preview" aria-label="客户弹窗实时预览">
+              <div className="portal-page__notice-preview-head">
+                <span>
+                  <Bell size={13} aria-hidden="true" />
+                  客户弹窗预览
+                </span>
+                {versionTag && <span className="ui-num">{versionTag}</span>}
+              </div>
+              <strong className="portal-page__notice-preview-title">
+                {value.title.trim() || '（未填写标题）'}
+              </strong>
+              {value.body.trim() && <div className="portal-page__notice-preview-body">{value.body.trim()}</div>}
+              <PortalNoticeImages client={scope.client} images={images} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* --------------------------------------------------------------------------
    Generate Share Link Dialog (Crisp Modal)
    -------------------------------------------------------------------------- */
+function LinkPolicyEditor({ scope, uploads, profiles, loadedPreset, mode, setMode, setLoadedPreset, policy, setPolicy,
+  notice, setNotice, eventSettings, accessMode, id, busy, onProfileChange, onRefresh, onUploadingChange, onPresetBusyChange }: {
+  scope: TaskManagementScope;
+  profiles: readonly CustomerPortalProfile[];
+  uploads: ReturnType<typeof useDraftNoticeImages>;
+  loadedPreset: CustomerPortalProfile | null;
+  mode: OverrideChoice;
+  setMode: (mode: OverrideChoice) => void;
+  setLoadedPreset: (preset: CustomerPortalProfile | null) => void;
+  policy: CustomerPortalFieldPolicy;
+  setPolicy: (policy: CustomerPortalFieldPolicy) => void;
+  notice: CustomerPortalNoticeInput;
+  setNotice: Dispatch<SetStateAction<CustomerPortalNoticeInput>>;
+  eventSettings: CustomerPortalEventSettings;
+  accessMode: CustomerPortalAccessMode;
+  id: string;
+  busy: boolean;
+  onProfileChange: ProfileChange;
+  onRefresh: () => void;
+  onUploadingChange: (busy: boolean) => void;
+  onPresetBusyChange: (busy: boolean) => void;
+}) {
+  const inherit = mode === 'inherit';
+  function select(profile: CustomerPortalProfile | null, useDefaults: boolean) {
+    setLoadedPreset(profile);
+    setMode(useDefaults ? 'inherit' : 'custom');
+    if (profile || inherit || useDefaults) {
+      const source = profile ?? eventSettings;
+      uploads.retain(source.notice.images);
+      setPolicy(cloneFieldPolicy(source.fieldPolicy));
+      setNotice(toNoticeInput(source.notice));
+    }
+  }
+  return <div className="portal-page__override-section">
+    <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={loadedPreset?.profileId ?? null} loadedPreset={loadedPreset} mode={mode}
+      policy={inherit ? eventSettings.fieldPolicy : policy} notice={inherit ? eventSettings.notice : notice}
+      disabled={busy} onChange={onProfileChange} onRefresh={onRefresh} onSelect={select}
+      onBusyChange={onPresetBusyChange} onTrack={profile => {
+        uploads.commit(profile?.notice.images);
+        if (inherit) select(profile, false);
+        else setLoadedPreset(profile);
+      }} />
+    {inherit ? <div className="portal-page__inherit-summary">
+      <span>{summarizePortalFieldPolicy(eventSettings.fieldPolicy)}</span>
+      <span>{summarizeNoticeShort(eventSettings.notice)}</span>
+    </div> : <div className="portal-page__override-panel">
+      <FieldPolicyEditor value={policy} onChange={setPolicy} accessMode={accessMode} idPrefix={id} disabled={busy} compact />
+      <div className="portal-page__divider" />
+      <NoticeEditor scope={scope} uploads={uploads} value={notice} onChange={setNotice} onUploadingChange={onUploadingChange}
+        idPrefix={id} disabled={busy} compact />
+    </div>}
+  </div>;
+}
+
 function GenerateDialog({
   open,
   onClose,
   scope,
   entries,
   preselectCustomerId,
+  eventSettings,
+  profiles,
+  onProfileChange,
   onCreated,
   onDuplicateWithoutToken,
   onRefresh,
@@ -474,6 +1065,9 @@ function GenerateDialog({
   scope: TaskManagementScope;
   entries: readonly NormalCustomerEntry[];
   preselectCustomerId?: string;
+  eventSettings: CustomerPortalEventSettings;
+  profiles: readonly CustomerPortalProfile[];
+  onProfileChange: ProfileChange;
   onCreated: (token: string | null, link: CustomerPortalLinkSummary) => void;
   onDuplicateWithoutToken: () => void;
   onRefresh: () => void;
@@ -488,32 +1082,53 @@ function GenerateDialog({
   );
   const [pickerQuery, setPickerQuery] = useState('');
   const [newName, setNewName] = useState('');
-  const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>('read_only');
-  const [expiry, setExpiry] = useState<Expiry>('30d');
-  const [custom, setCustom] = useState(() => localInputValue(new Date(Date.now() + 14 * DAY_MS)));
-  const [busy, setBusy] = useState(false);
+  const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(eventSettings.defaultAccessMode);
+  const [expiry, setExpiry] = useState<Expiry>(() => defaultExpiryDaysToLinkExpiry(eventSettings.defaultExpiryDays).expiry);
+  const [custom, setCustom] = useState(() => defaultExpiryDaysToLinkExpiry(eventSettings.defaultExpiryDays).custom);
+  const [overrideMode, setOverrideMode] = useState<OverrideChoice>('inherit');
+  const [customPolicy, setCustomPolicy] = useState<CustomerPortalFieldPolicy>(() =>
+    cloneFieldPolicy(eventSettings.fieldPolicy),
+  );
+  const [customNotice, setCustomNotice] = useState<CustomerPortalNoticeInput>(() =>
+    toNoticeInput(eventSettings.notice),
+  );
+  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(null);
+  const [saving, setSaving] = useState(false);
+  const uploads = useDraftNoticeImages(scope);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const busy = saving || uploading || presetBusy;
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
+  const eventSettingsRef = useRef(eventSettings);
+  eventSettingsRef.current = eventSettings;
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
+      uploads.retain();
       wasOpenRef.current = false;
       return;
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
     attempt.current = undefined;
+    const defaults = eventSettingsRef.current;
+    const mappedExpiry = defaultExpiryDaysToLinkExpiry(defaults.defaultExpiryDays);
     setError('');
     setPickerQuery('');
     setNewName('');
-    setAccessMode('read_only');
-    setExpiry('30d');
-    setCustom(localInputValue(new Date(Date.now() + 14 * DAY_MS)));
+    setAccessMode(defaults.defaultAccessMode);
+    setExpiry(mappedExpiry.expiry);
+    setCustom(mappedExpiry.custom);
+    setOverrideMode('inherit');
+    setCustomPolicy(cloneFieldPolicy(defaults.fieldPolicy));
+    setCustomNotice(toNoticeInput(defaults.notice));
+    setLoadedPreset(null);
     const unlinked = entriesRef.current.filter(entry => !entry.link);
     if (preselectCustomerId && unlinked.some(entry => entry.customer.customerId === preselectCustomerId)) {
       setSource('existing');
@@ -525,7 +1140,7 @@ function GenerateDialog({
       setSource('new');
       setCustomerId('');
     }
-  }, [open, preselectCustomerId]);
+  }, [open, preselectCustomerId, uploads]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -565,12 +1180,23 @@ function GenerateDialog({
       setError('请填写客户名称。');
       return;
     }
+    const normalizedNotice = overrideMode === 'custom' ? normalizeNoticeInput(customNotice) : null;
+    if (normalizedNotice) {
+      const noticeErr = validateNoticeInput(normalizedNotice);
+      if (noticeErr) {
+        setError(noticeErr);
+        return;
+      }
+    }
     const key = JSON.stringify([
       source,
       source === 'existing' ? customerId : name,
       accessMode,
       expiry,
       expiry === 'custom' ? custom : '',
+      overrideMode,
+      overrideMode === 'custom' ? customPolicy : null,
+      normalizedNotice,
     ]);
     let expiresAt: string | null;
     let opId: string;
@@ -589,7 +1215,7 @@ function GenerateDialog({
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
-    setBusy(true);
+    setSaving(true);
     try {
       const result = await createCustomerPortalLink(
         scope,
@@ -597,6 +1223,12 @@ function GenerateDialog({
           ...(source === 'existing' ? { customerId } : { customerName: name }),
           accessMode,
           expiresAt,
+          ...(overrideMode === 'custom'
+            ? {
+                fieldPolicyOverride: customPolicy,
+                noticeOverride: normalizedNotice,
+              }
+            : {}),
         },
         opId,
         controller.signal,
@@ -604,6 +1236,7 @@ function GenerateDialog({
       if (controller.signal.aborted) return;
       attempt.current = undefined;
       const resolvedToken = result.token ?? readPortalLinkToken(result.link);
+      uploads.commit(result.link.noticeOverride?.images);
       if (result.duplicate && !resolvedToken) {
         onDuplicateWithoutToken();
       } else {
@@ -617,7 +1250,7 @@ function GenerateDialog({
     } finally {
       if (request.current === controller) request.current = undefined;
       submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -628,12 +1261,12 @@ function GenerateDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent size="md" scene="crisp" closeLabel="关闭新增分享链接">
+      <DialogContent size={overrideMode === 'custom' ? 'lg' : 'md'} scene="crisp" closeLabel="关闭新增分享链接">
         <form className="portal-page__form" onSubmit={submit} noValidate>
           <DialogHeader>
             <DialogTitle>新增客户分享链接</DialogTitle>
             <DialogDescription>
-              生成后可在列表中随时查看完整网址、一键复制或调整编辑权限。
+              已自动带入本活动默认权限与有效期；生成后可在列表中随时查看完整网址、一键复制或调整设置。
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
@@ -749,6 +1382,14 @@ function GenerateDialog({
               onCustomChange={setCustom}
               idPrefix={id}
             />
+
+            <LinkPolicyEditor scope={scope} uploads={uploads} profiles={profiles} loadedPreset={loadedPreset}
+              mode={overrideMode} setMode={setOverrideMode} setLoadedPreset={setLoadedPreset}
+              policy={customPolicy} setPolicy={setCustomPolicy} notice={customNotice} setNotice={setCustomNotice}
+              eventSettings={eventSettings} accessMode={accessMode} id={id} busy={busy}
+              onProfileChange={onProfileChange} onRefresh={onRefresh}
+              onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+
             {error && (
               <p className="portal-page__error" role="alert">
                 {error}
@@ -764,7 +1405,7 @@ function GenerateDialog({
               variant="primary"
               size="md"
               scene="crisp"
-              loading={busy}
+              loading={saving}
               disabled={busy || (source === 'existing' && !hasValidExistingSelection)}
             >
               <Link2 size={14} aria-hidden="true" />
@@ -915,38 +1556,71 @@ function ConfirmDialog({
 }
 
 /* --------------------------------------------------------------------------
-   Adjust Access Mode & Expiry Dialog
+   Adjust Access Mode, Expiry, Field Policy & Notice Dialog
    -------------------------------------------------------------------------- */
 function SettingsDialog({
   link,
   scope,
+  eventSettings,
+  profiles,
+  onProfileChange,
   onClose,
   onSaved,
   onRefresh,
 }: {
   link: CustomerPortalLinkSummary | null;
   scope: TaskManagementScope;
+  eventSettings: CustomerPortalEventSettings;
+  profiles: readonly CustomerPortalProfile[];
+  onProfileChange: ProfileChange;
   onClose: () => void;
   onSaved: (link: CustomerPortalLinkSummary) => void;
   onRefresh: () => void;
 }) {
   const id = useId();
   const keepable = !link?.expiresAt || isFuture(link.expiresAt);
+  const [explicitMode, setExplicitMode] = useState(false);
+  const initialDefaults = useRef(eventSettings);
   const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(link?.accessMode ?? 'read_only');
   const [expiry, setExpiry] = useState<EditExpiry>(keepable ? 'keep' : '30d');
   const [custom, setCustom] = useState(() => localInputValue(new Date(Date.now() + 14 * DAY_MS)));
-  const [busy, setBusy] = useState(false);
+  const [overrideMode, setOverrideMode] = useState<OverrideChoice>('inherit');
+  const [customPolicy, setCustomPolicy] = useState<CustomerPortalFieldPolicy>(() =>
+    cloneFieldPolicy(eventSettings.fieldPolicy),
+  );
+  const [customNotice, setCustomNotice] = useState<CustomerPortalNoticeInput>(() =>
+    toNoticeInput(eventSettings.notice),
+  );
+  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(null);
+  const [saving, setSaving] = useState(false);
+  const uploads = useDraftNoticeImages(scope);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const busy = saving || uploading || presetBusy;
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
+  const eventSettingsRef = useRef(eventSettings);
+  eventSettingsRef.current = eventSettings;
 
   useEffect(() => {
     attempt.current = undefined;
-    setAccessMode(link?.accessMode ?? 'read_only');
-    setExpiry(!link?.expiresAt || isFuture(link.expiresAt) ? 'keep' : '30d');
     setError('');
-  }, [link]);
+    uploads.retain();
+    setLoadedPreset(null);
+    if (!link) return;
+    const defaults = eventSettingsRef.current;
+    setAccessMode(link.accessMode);
+    setExpiry(!link.expiresAt || isFuture(link.expiresAt) ? 'keep' : '30d');
+    setCustom(localInputValue(new Date(Date.now() + 14 * DAY_MS)));
+    initialDefaults.current = defaults;
+    setExplicitMode(false);
+    const hasPolicyOverride = link.fieldPolicyOverride != null;
+    setOverrideMode(hasPolicyOverride || link.noticeOverride ? 'custom' : 'inherit');
+    setCustomPolicy(cloneFieldPolicy(link.fieldPolicyOverride ?? defaults.fieldPolicy));
+    setCustomNotice(toNoticeInput(link.noticeOverride ?? defaults.notice));
+  }, [link, uploads]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -954,7 +1628,40 @@ function SettingsDialog({
     event.preventDefault();
     if (!link || busy || submitting.current) return;
     setError('');
-    const key = JSON.stringify([link.linkId, link.revision, accessMode, expiry, expiry === 'custom' ? custom : '']);
+
+    // A legacy mixed override keeps its inherited half on an unrelated edit.
+    function changedMode(hasOverride: boolean, unchanged: boolean): CustomerPortalOverrideMode {
+      if (overrideMode === 'inherit') return hasOverride ? 'inherit' : 'keep';
+      if (unchanged && (hasOverride || !explicitMode)) return 'keep';
+      return 'custom';
+    }
+    const policyMode = changedMode(link.fieldPolicyOverride != null,
+      sameCustomerPortalFieldPolicy(customPolicy, link.fieldPolicyOverride ?? initialDefaults.current.fieldPolicy));
+
+    const trimmedNotice = normalizeNoticeInput(customNotice);
+    if (overrideMode === 'custom') {
+      const noticeErr = validateNoticeInput(trimmedNotice);
+      if (noticeErr) {
+        setError(noticeErr);
+        return;
+      }
+    }
+
+    const noticeMode = changedMode(link.noticeOverride != null,
+      sameCustomerPortalNotice(trimmedNotice, link.noticeOverride ?? initialDefaults.current.notice));
+
+    const key = JSON.stringify([
+      link.linkId,
+      link.revision,
+      accessMode,
+      expiry,
+      expiry === 'custom' ? custom : '',
+      policyMode,
+      policyMode === 'custom' ? customPolicy : null,
+      noticeMode,
+      noticeMode === 'custom' ? trimmedNotice : null,
+    ]);
+
     let expiresAt: string | null;
     let opId: string;
     if (attempt.current?.key === key) {
@@ -966,17 +1673,23 @@ function SettingsDialog({
         setError(errorMessage(cause, '请核对有效期。'));
         return;
       }
-      if (accessMode === link.accessMode && expiresAt === link.expiresAt) {
+      if (
+        accessMode === link.accessMode &&
+        expiresAt === link.expiresAt &&
+        policyMode === 'keep' &&
+        noticeMode === 'keep'
+      ) {
         setError('设置没有变化。');
         return;
       }
       opId = operationId();
       attempt.current = { key, id: opId, expiresAt };
     }
+
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
-    setBusy(true);
+    setSaving(true);
     try {
       const updated = await updateCustomerPortalLink(
         scope,
@@ -985,12 +1698,17 @@ function SettingsDialog({
           expectedRevision: link.revision,
           accessMode,
           expiresAt,
+          policyMode,
+          ...(policyMode === 'custom' ? { fieldPolicyOverride: customPolicy } : {}),
+          noticeMode,
+          ...(noticeMode === 'custom' ? { noticeOverride: trimmedNotice } : {}),
         },
         opId,
         controller.signal,
       );
       if (controller.signal.aborted) return;
       attempt.current = undefined;
+      uploads.commit(updated.noticeOverride?.images);
       onSaved(updated);
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -1000,7 +1718,7 @@ function SettingsDialog({
     } finally {
       if (request.current === controller) request.current = undefined;
       submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -1011,14 +1729,15 @@ function SettingsDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent size="md" scene="crisp" closeLabel="关闭链接设置">
+      <DialogContent size="lg" scene="crisp" closeLabel="关闭链接设置">
         <form onSubmit={submit} className="portal-page__form" noValidate>
           <DialogHeader>
-            <DialogTitle>调整权限与有效期</DialogTitle>
+            <DialogTitle>调整链接设置</DialogTitle>
             <DialogDescription>
               {link ? (
                 <>
-                  {link.customerName} · 链接末 4 位 <span className="ui-mono">{link.tokenHint}</span>。调整权限与到期时间不会改变链接网址本身。
+                  {link.customerName} · 链接末 4 位 <span className="ui-mono">{link.tokenHint}</span>
+                  。调整权限、到期时间、字段规则或告知说明不会改变链接网址本身。
                 </>
               ) : null}
             </DialogDescription>
@@ -1034,6 +1753,14 @@ function SettingsDialog({
               includeKeep={keepable}
               keepLabel={link?.expiresAt ? `保持（至 ${formatTime(link.expiresAt)}）` : '保持不设期限'}
             />
+
+            <LinkPolicyEditor scope={scope} uploads={uploads} profiles={profiles} loadedPreset={loadedPreset}
+              mode={overrideMode} setMode={mode => { setExplicitMode(true); setOverrideMode(mode); }} setLoadedPreset={setLoadedPreset}
+              policy={customPolicy} setPolicy={setCustomPolicy} notice={customNotice} setNotice={setCustomNotice}
+              eventSettings={eventSettings} accessMode={accessMode} id={id} busy={busy}
+              onProfileChange={onProfileChange} onRefresh={onRefresh}
+              onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+
             {error && (
               <p className="portal-page__error" role="alert">
                 {error}
@@ -1044,7 +1771,7 @@ function SettingsDialog({
             <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" variant="primary" size="md" scene="crisp" loading={busy} disabled={busy}>
+            <Button type="submit" variant="primary" size="md" scene="crisp" loading={saving} disabled={busy}>
               保存设置
             </Button>
           </DialogFooter>
@@ -1054,9 +1781,383 @@ function SettingsDialog({
   );
 }
 
-/* --------------------------------------------------------------------------
-   Standalone Crisp Desktop Customer Portal Links Workspace Page
-   -------------------------------------------------------------------------- */
+function EventSettingsPanel({
+  scope,
+  eventSettings,
+  profiles,
+  onProfileChange,
+  onDirtyChange,
+  onSaved,
+  onRefresh,
+}: {
+  scope: TaskManagementScope;
+  eventSettings: CustomerPortalEventSettings;
+  profiles: readonly CustomerPortalProfile[];
+  onProfileChange: ProfileChange;
+  onDirtyChange: (dirty: boolean) => void;
+  onSaved: (settings: CustomerPortalEventSettings) => void;
+  onRefresh: () => void;
+}) {
+  const id = useId();
+  const [baseSettings, setBaseSettings] = useState<CustomerPortalEventSettings>(eventSettings);
+  const initialExpiry = expiryDaysToState(eventSettings.defaultExpiryDays);
+  const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(eventSettings.defaultAccessMode);
+  const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>(initialExpiry.choice);
+  const [customDays, setCustomDays] = useState<string>(initialExpiry.customDays);
+  const [fieldPolicy, setFieldPolicy] = useState<CustomerPortalFieldPolicy>(() =>
+    cloneFieldPolicy(eventSettings.fieldPolicy),
+  );
+  const [notice, setNotice] = useState<CustomerPortalNoticeInput>(() => toNoticeInput(eventSettings.notice));
+  const [sourceProfileId, setSourceProfileId] = useState<string | null>(
+    eventSettings.sourceProfileId,
+  );
+  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(() =>
+    profiles.find(p => p.profileId === eventSettings.sourceProfileId
+      && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
+      && sameCustomerPortalNotice(p.notice, eventSettings.notice)) ?? null);
+  const [sourceProfileName, setSourceProfileName] = useState<string | null>(
+    eventSettings.sourceProfileName,
+  );
+  const [saving, setSaving] = useState(false);
+  const uploads = useDraftNoticeImages(scope);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const busy = saving || uploading || presetBusy;
+  const [error, setError] = useState('');
+
+  const submitting = useRef(false);
+  const request = useRef<AbortController>(undefined);
+  const attempt = useRef<{ key: string; id: string }>(undefined);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+
+  const resolvedDays = tryResolveExpiryDays(expiryChoice, customDays);
+  const normalizedNotice = useMemo(() => normalizeNoticeInput(notice), [notice]);
+
+  const baseSourceProfileId = baseSettings.sourceProfileId;
+  const isDirty = useMemo(() => {
+    if (accessMode !== baseSettings.defaultAccessMode) return true;
+    if (resolvedDays === 'invalid' || resolvedDays !== baseSettings.defaultExpiryDays) return true;
+    if (!sameCustomerPortalFieldPolicy(fieldPolicy, baseSettings.fieldPolicy)) return true;
+    if (!sameCustomerPortalNotice(normalizedNotice, baseSettings.notice)) return true;
+    if (sourceProfileId !== baseSourceProfileId) return true;
+    return false;
+  }, [
+    accessMode,
+    resolvedDays,
+    fieldPolicy,
+    normalizedNotice,
+    sourceProfileId,
+    baseSourceProfileId,
+    baseSettings,
+  ]);
+
+  const serverDrifted =
+    eventSettings.configured !== baseSettings.configured ||
+    eventSettings.revision !== baseSettings.revision;
+
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  const syncFromSettings = useCallback(
+    (settings: CustomerPortalEventSettings) => {
+      const expiryState = expiryDaysToState(settings.defaultExpiryDays);
+      uploads.retain(settings.notice.images);
+      setLoadedPreset(previous => previous?.profileId === settings.sourceProfileId ? previous : null);
+      setBaseSettings(settings);
+      setAccessMode(settings.defaultAccessMode);
+      setExpiryChoice(expiryState.choice);
+      setCustomDays(expiryState.customDays);
+      setFieldPolicy(cloneFieldPolicy(settings.fieldPolicy));
+      setNotice(toNoticeInput(settings.notice));
+      setSourceProfileId(settings.sourceProfileId);
+      setSourceProfileName(settings.sourceProfileName);
+      setError('');
+      attempt.current = undefined;
+    },
+    [uploads],
+  );
+
+  useEffect(() => {
+    if (!serverDrifted) return;
+    if (!isDirtyRef.current) {
+      syncFromSettings(eventSettings);
+    }
+  }, [serverDrifted, eventSettings, syncFromSettings]);
+
+  const applyProfileToForm = (profile: CustomerPortalProfile) => {
+    uploads.retain(profile.notice.images);
+    setLoadedPreset(profile);
+    setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
+    setNotice(toNoticeInput(profile.notice));
+    setSourceProfileId(profile.profileId);
+    setSourceProfileName(profile.name);
+    setError('');
+    attempt.current = undefined;
+  };
+
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      onDirtyChangeRef.current(false);
+    },
+    [],
+  );
+
+  const sourceProfileArchived =
+    Boolean(sourceProfileId) &&
+    !profiles.some(profile => profile.profileId === sourceProfileId);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || submitting.current || serverDrifted) return;
+    setError('');
+
+    let defaultExpiryDays: number | null;
+    try {
+      defaultExpiryDays = resolveExpiryDays(expiryChoice, customDays);
+    } catch (cause) {
+      setError(errorMessage(cause, '请核对默认有效期天数。'));
+      return;
+    }
+
+    const noticeErr = validateNoticeInput(normalizedNotice);
+    if (noticeErr) {
+      setError(noticeErr);
+      return;
+    }
+
+    const key = JSON.stringify([
+      baseSettings.revision,
+      accessMode,
+      defaultExpiryDays,
+      fieldPolicy,
+      normalizedNotice,
+      sourceProfileId,
+    ]);
+
+    let opId: string;
+    if (attempt.current?.key === key) {
+      opId = attempt.current.id;
+    } else {
+      opId = operationId();
+      attempt.current = { key, id: opId };
+    }
+
+    const controller = new AbortController();
+    request.current = controller;
+    submitting.current = true;
+    setSaving(true);
+    try {
+      const saved = await updateCustomerPortalEventSettings(
+        scope,
+        {
+          expectedRevision: baseSettings.revision,
+          defaultAccessMode: accessMode,
+          defaultExpiryDays,
+          fieldPolicy,
+          notice: normalizedNotice,
+          sourceProfileId,
+        },
+        opId,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      attempt.current = undefined;
+      uploads.commit(saved.notice.images);
+      syncFromSettings(saved);
+      onSaved(saved);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
+      if (cause instanceof CustomerPortalConflictError) {
+        onRefresh();
+        setError('活动默认规则刚刚已被其他成员更新，已为你刷新最新配置，请核对后重新保存。');
+      } else {
+        setError(errorMessage(cause, '暂时无法保存活动默认规则，请稍后重试。'));
+      }
+    } finally {
+      if (request.current === controller) request.current = undefined;
+      submitting.current = false;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
+  return (
+    <form className="portal-page__settings-card portal-page__form" onSubmit={submit} noValidate>
+      <div className="portal-page__settings-head">
+        <div className="portal-page__settings-head-lead">
+          <div className="portal-page__settings-title-row">
+            <h2>本活动默认分享规则</h2>
+            <span className="portal-page__badge" data-tone={baseSettings.configured ? 'accent' : 'neutral'}>
+              {baseSettings.configured ? '已配置' : '使用系统默认'}
+            </span>
+            {sourceProfileName && (
+              <span className="portal-page__badge" data-tone={sourceProfileArchived ? 'neutral' : 'info'}>
+                来源设定档：{sourceProfileName}
+                {sourceProfileArchived ? '（已归档）' : ''}
+              </span>
+            )}
+            {sourceProfileId && (
+              <Button
+                variant="ghost"
+                size="sm"
+                scene="crisp"
+                disabled={busy}
+                onClick={() => {
+                  setLoadedPreset(null);
+                  setSourceProfileId(null);
+                  setSourceProfileName(null);
+                  setError('');
+                  attempt.current = undefined;
+                }}
+              >
+                解除来源关联
+              </Button>
+            )}
+          </div>
+          <p className="portal-page__hint">
+            新建客户分享链接时将自动带入以下默认权限与有效期；未单独覆写的分享链接会实时沿用此处的字段规则与告知说明。
+            {baseSettings.updatedAt ? ` 最近保存于 ${formatTime(baseSettings.updatedAt)}。` : ''}
+          </p>
+        </div>
+
+      </div>
+
+      {serverDrifted && isDirty && (
+        <div className="portal-page__error portal-page__error-row" role="alert">
+          <span>
+            本活动默认规则刚刚在其他页面更新至 v{eventSettings.revision}，你的未保存修改仍保留在下方。
+          </span>
+          <div className="portal-page__banner-actions">
+            <Button
+              variant="secondary"
+              size="sm"
+              scene="crisp"
+              disabled={busy}
+              onClick={() => syncFromSettings(eventSettings)}
+            >
+              载入最新规则
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              scene="crisp"
+              disabled={busy}
+              onClick={() => {
+                setBaseSettings(eventSettings);
+                setError('');
+                attempt.current = undefined;
+              }}
+            >
+              保留我的修改并覆盖保存
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="portal-page__settings-body">
+        <div className="portal-page__form-grid-2">
+          <AccessControl
+            value={accessMode}
+            onChange={setAccessMode}
+            idPrefix={`${id}-event`}
+            label="默认客户权限"
+            disabled={busy}
+          />
+          <DefaultExpiryDaysControl
+            value={expiryChoice}
+            onChange={setExpiryChoice}
+            customDays={customDays}
+            onCustomDaysChange={setCustomDays}
+            idPrefix={`${id}-event`}
+            disabled={busy}
+          />
+        </div>
+
+        <div className="portal-page__divider" />
+
+        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" selectedId={sourceProfileId} loadedPreset={loadedPreset}
+          policy={fieldPolicy} notice={normalizedNotice} disabled={busy} onChange={onProfileChange}
+          onRefresh={onRefresh} onBusyChange={setPresetBusy}
+          onSelect={profile => {
+            if (profile) applyProfileToForm(profile);
+            else { setLoadedPreset(null); setSourceProfileId(null); setSourceProfileName(null); }
+          }}
+          onTrack={profile => {
+            uploads.commit(profile?.notice.images);
+            setLoadedPreset(profile);
+            setSourceProfileId(profile?.profileId ?? null);
+            setSourceProfileName(profile?.name ?? null);
+          }} />
+        <FieldPolicyEditor
+          value={fieldPolicy}
+          onChange={setFieldPolicy}
+          accessMode={accessMode}
+          idPrefix={`${id}-event-policy`}
+          disabled={busy}
+        />
+
+        <div className="portal-page__divider" />
+
+        <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
+          value={notice}
+          onChange={setNotice}
+          version={baseSettings.notice.version}
+          idPrefix={`${id}-event-notice`}
+          disabled={busy}
+        />
+      </div>
+
+      {error && (
+        <p className="portal-page__error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="portal-page__settings-footer">
+        <div className="portal-page__settings-status">
+          {isDirty ? (
+            <span className="portal-page__dirty-dot">有尚未保存的更改</span>
+          ) : (
+            <span className="portal-page__hint">
+              {baseSettings.configured ? '已与服务端配置同步' : '当前为系统默认配置，点击右侧按钮可保存为本活动规则'}
+            </span>
+          )}
+        </div>
+        <div className="portal-page__settings-actions">
+          {isDirty && (
+            <Button
+              variant="ghost"
+              size="sm"
+              scene="crisp"
+              disabled={busy}
+              onClick={() => syncFromSettings(eventSettings)}
+            >
+              放弃更改
+            </Button>
+          )}
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            scene="crisp"
+            loading={saving}
+            disabled={busy || serverDrifted || (!isDirty && baseSettings.configured)}
+          >
+            <Save size={14} aria-hidden="true" />
+            保存活动默认规则
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 export default function CustomerPortalLinksPage({
   scope,
   eventName,
@@ -1090,6 +2191,8 @@ export default function CustomerPortalLinksPage({
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
   const [conflictNotice, setConflictNotice] = useState('');
 
+  // Stage 8E-3 settings & profiles UI state
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const listRequest = useRef<AbortController>(undefined);
   const mutation = useRef<AbortController>(undefined);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -1144,7 +2247,13 @@ export default function CustomerPortalLinksPage({
 
   useEffect(() => {
     const onFocus = () => {
-      if (document.visibilityState === 'visible' && !generateOpen && !confirm && !editing) {
+      if (
+        document.visibilityState === 'visible' &&
+        !generateOpen &&
+        !confirm &&
+        !editing &&
+        !settingsDirty
+      ) {
         void refresh();
       }
     };
@@ -1154,7 +2263,23 @@ export default function CustomerPortalLinksPage({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onFocus);
     };
-  }, [refresh, generateOpen, confirm, editing]);
+  }, [refresh, generateOpen, confirm, editing, settingsDirty]);
+
+  const eventSettings = data?.eventSettings ?? DEFAULT_EVENT_SETTINGS;
+  const profiles = data?.profiles ?? [];
+
+  const onProfileChange: ProfileChange = (id, saved) => {
+    listRequest.current?.abort();
+    setLoading(false);
+    setData(previous => {
+      if (!previous) return previous;
+      const next = previous.profiles.filter(profile => profile.profileId !== id);
+      if (saved) next.push(saved);
+      next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault)
+        || b.updatedAt.localeCompare(a.updatedAt) || a.profileId.localeCompare(b.profileId));
+      return { ...previous, profiles: next };
+    });
+  };
 
   // Defensively exclude field temporary additions from normal customer rows & GenerateDialog
   const eligibleCustomers = useMemo<CustomerPortalCustomerRow[]>(
@@ -1493,7 +2618,7 @@ export default function CustomerPortalLinksPage({
           </div>
           <h1>客户分享</h1>
           <p className="portal-page__subtitle">
-            为每位客户生成免登录专属链接，随时查看完整网址、一键复制或调整编辑权限。
+            为每位客户生成免登录专属链接，随时查看完整网址、一键复制，并统一管理活动字段规则与告知说明。
           </p>
         </div>
 
@@ -1518,7 +2643,7 @@ export default function CustomerPortalLinksPage({
             variant="primary"
             size="sm"
             scene="crisp"
-            disabled={!data && loading}
+            disabled={!data}
             onClick={() => openGenerateDialog()}
           >
             <Plus size={15} aria-hidden="true" />
@@ -1652,7 +2777,7 @@ export default function CustomerPortalLinksPage({
         </dl>
       )}
 
-      {/* C. Sub-Navigation Tabs + Toolbar + Lists */}
+      {/* C. Sub-Navigation Tabs + Toolbar + Lists + Default Settings */}
       <Tabs value={tab} onValueChange={value => setTab(value as PageTab)} scene="crisp" className="portal-page__tabs">
         <div className="portal-page__subnav-row">
           <TabsList variant="underline" aria-label="客户分享视图切换">
@@ -1665,6 +2790,10 @@ export default function CustomerPortalLinksPage({
               {Boolean(data?.recentEvents.length) && (
                 <span className="portal-page__tab-badge ui-num">{data!.recentEvents.length}</span>
               )}
+            </TabsTrigger>
+            <TabsTrigger value="settings">
+              默认规则与设定档
+              {settingsDirty && <span className="portal-page__tab-dot" aria-label="有未保存更改" />}
             </TabsTrigger>
           </TabsList>
         </div>
@@ -1865,6 +2994,7 @@ export default function CustomerPortalLinksPage({
                                     {accessLabels[link.accessMode]}
                                   </span>
                                 )}
+                                <LinkOverrideBadges link={link} />
                                 {customer.sourceSystem && (
                                   <span className="portal-page__source">{customer.sourceSystem}</span>
                                 )}
@@ -1910,7 +3040,7 @@ export default function CustomerPortalLinksPage({
                                       setEditing(link);
                                     }}
                                   >
-                                    调整权限与有效期
+                                    调整权限与规则
                                   </MenuItem>
                                   <MenuSeparator />
                                   <MenuItem
@@ -1988,6 +3118,7 @@ export default function CustomerPortalLinksPage({
                                   {accessLabels[link.accessMode]}
                                 </span>
                               )}
+                              <LinkOverrideBadges link={link} />
                               {customer.sourceSystem && (
                                 <span className="portal-page__source">{customer.sourceSystem}</span>
                               )}
@@ -2034,7 +3165,7 @@ export default function CustomerPortalLinksPage({
                                     setEditing(link);
                                   }}
                                 >
-                                  调整权限与有效期
+                                  调整权限与规则
                                 </MenuItem>
                                 {row.fullUrl && (
                                   <MenuItem
@@ -2198,6 +3329,34 @@ export default function CustomerPortalLinksPage({
             </ol>
           )}
         </TabsContent>
+
+        <TabsContent value="settings" keepMounted className="portal-page__tab-panel">
+          {!data && loading ? (
+            <div className="portal-page__surface portal-page__empty" role="status">
+              正在读取默认规则与设定档…
+            </div>
+          ) : !data ? null : (
+            <div className="portal-page__settings-stack">
+              <EventSettingsPanel
+                scope={stableScope}
+                eventSettings={eventSettings}
+                profiles={profiles}
+                onProfileChange={onProfileChange}
+                onDirtyChange={setSettingsDirty}
+                onRefresh={() => void refresh()}
+                onSaved={saved => {
+                  setData(previous => (previous ? { ...previous, eventSettings: saved } : previous));
+                  setConflictNotice('');
+                  setBanner({
+                    tone: 'ok',
+                    message: '已保存本活动默认分享规则，未单独覆写的客户链接将实时生效。',
+                  });
+                  void refresh();
+                }}
+              />
+            </div>
+          )}
+        </TabsContent>
       </Tabs>
 
       {/* Dialogs */}
@@ -2210,6 +3369,9 @@ export default function CustomerPortalLinksPage({
         scope={stableScope}
         entries={normalEntries}
         preselectCustomerId={preselectCustomerId}
+        eventSettings={eventSettings}
+        profiles={profiles}
+        onProfileChange={onProfileChange}
         onCreated={(token, link) => {
           setGenerateOpen(false);
           setPreselectCustomerId(undefined);
@@ -2232,6 +3394,9 @@ export default function CustomerPortalLinksPage({
       <SettingsDialog
         link={editing}
         scope={stableScope}
+        eventSettings={eventSettings}
+        profiles={profiles}
+        onProfileChange={onProfileChange}
         onClose={() => setEditing(null)}
         onRefresh={() => void refresh()}
         onSaved={updated => {
@@ -2243,13 +3408,14 @@ export default function CustomerPortalLinksPage({
           setConflictNotice('');
           setBanner({
             tone: 'ok',
-            message: `已更新「${updated.customerName}」的权限与有效期设置。`,
+            message: `已更新「${updated.customerName}」的分享链接设置。`,
             linkId: updated.linkId,
             customerName: updated.customerName,
           });
           void refresh();
         }}
       />
+
     </section>
   );
 }
