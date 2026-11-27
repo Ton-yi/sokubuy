@@ -1855,6 +1855,8 @@ function edgeFixture(rejectUpload = false) {
   const calls: { name: string; args: unknown }[] = [];
   const errors = new Map<string, { code: string; message: string }>();
   const authorized = [imagePaths[0]];
+  const pendingCleanup: string[] = [];
+  const preparations: { status: 'cleanup_required'; cleanupPaths: string[] }[] = [];
   const path = imagePaths[0];
   function record(name: string, args: unknown, data: unknown) {
     calls.push({ name, args });
@@ -1864,12 +1866,14 @@ function edgeFixture(rejectUpload = false) {
     rpc(name: string, args: Record<string, unknown>) {
       const rpc = name.replace(/^customer_portal_/, '');
       const data: Record<string, unknown> = {
-        prepare_demand_image_upload: { uploadId: OP_ID, storagePath: path, bucket: CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET },
+        prepare_demand_image_upload: { status: 'ready', uploadId: OP_ID, storagePath: path,
+          bucket: CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET, cleanupPaths: pendingCleanup },
         finalize_demand_image_upload: { storagePath: path },
         authorize_demand_image_reads: { paths: authorized },
-        claim_demand_image_discard: { discardPaths: authorized },
+        claim_demand_image_discard: { discardPaths: authorized, cleanupPaths: [...authorized, ...pendingCleanup] },
+        complete_demand_image_cleanup: 1,
       };
-      return record(rpc, args, data[rpc]);
+      return record(rpc, args, rpc === 'prepare_demand_image_upload' ? preparations.shift() ?? data[rpc] : data[rpc]);
     },
     storage: { from(bucket: string) {
       assert.equal(bucket, CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET);
@@ -1888,7 +1892,7 @@ function edgeFixture(rejectUpload = false) {
       };
     } },
   };
-  return { handler: createDemandImagesHandler(() => client), calls, errors, authorized };
+  return { handler: createDemandImagesHandler(() => client), calls, errors, authorized, pendingCleanup, preparations };
 }
 
 function uploadBody(bytes: number[] | Uint8Array, name: string, type: string, fields: Record<string,string> = { mode: 'add' }) {
@@ -1995,7 +1999,7 @@ test('Edge maps upload failures without exposing internals and cleans up each fa
     assert.deepEqual(calls.slice(calls.findIndex(c => c.name === stage) + 1).map(c => c.name),tail);
     for (const call of calls) {
       if (call.name === 'remove') assert.deepEqual(call.args,[imagePaths[0]]);
-      if (call.name === 'abort_demand_image_upload') assert.deepEqual(call.args,{p_upload_id:OP_ID});
+      if (call.name === 'abort_demand_image_upload') assert.deepEqual(call.args,{p_upload_id:OP_ID,p_storage_deleted:true});
     }
   }
 });
@@ -2005,21 +2009,87 @@ test('Edge removes the reserved object before aborting when the Storage upload p
   await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png'))), 503, 'upload_failed');
   assert.deepEqual(calls.slice(2), [
     { name: 'remove', args: [imagePaths[0]] },
-    { name: 'abort_demand_image_upload', args: { p_upload_id: OP_ID } },
+    { name: 'abort_demand_image_upload', args: { p_upload_id: OP_ID, p_storage_deleted: true } },
   ]);
 });
 
-test('Edge signs only authorized paths and discards only claimed objects, including best-effort removal', async () => {
-  const { handler, errors, calls, authorized } = edgeFixture();
+test('Edge leaves quota pending when cleanup after upload or finalize failure cannot remove the object', async () => {
+  for (const stage of ['upload', 'finalize_demand_image_upload']) {
+    const { handler, errors, calls } = edgeFixture();
+    errors.set(stage, { code: '500', message: serviceSecret });
+    errors.set('remove', { code: '500', message: serviceSecret });
+    await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png'))),
+      503, stage === 'upload' ? 'upload_failed' : 'unavailable');
+    assert.deepEqual(calls.slice(-2), [
+      { name: 'remove', args: [imagePaths[0]] },
+      { name: 'abort_demand_image_upload', args: { p_upload_id: OP_ID, p_storage_deleted: false } },
+    ]);
+  }
+});
+
+test('Edge retries prepare once and only after Storage removal and database acknowledgement succeed', async () => {
+  for (const outcome of ['ready', 'remove failed', 'acknowledgement failed', 'still full']) {
+    const { handler, preparations, calls, errors } = edgeFixture();
+    const cleanup = { status: 'cleanup_required' as const, cleanupPaths: [imagePaths[1]] };
+    preparations.push(cleanup);
+    if (outcome === 'still full') preparations.push(cleanup);
+    if (outcome === 'remove failed') errors.set('remove', { code: '500', message: serviceSecret });
+    if (outcome === 'acknowledgement failed') errors.set('complete_demand_image_cleanup', { code: '500', message: serviceSecret });
+    const response = await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png')));
+    const expected = ['prepare_demand_image_upload', 'remove'];
+    assert.deepEqual(calls[1].args, cleanup.cleanupPaths);
+    if (outcome !== 'remove failed') {
+      expected.push('complete_demand_image_cleanup');
+      assert.deepEqual(calls[2].args, { p_paths: cleanup.cleanupPaths });
+    }
+    if (outcome === 'ready' || outcome === 'still full') {
+      expected.push('prepare_demand_image_upload');
+      assert.deepEqual(calls[3].args, calls[0].args);
+    }
+    if (outcome === 'ready') {
+      assert.equal(response.status, 200);
+      expected.push('upload', 'finalize_demand_image_upload', 'createSignedUrl');
+    } else {
+      await checkEdgeError(response, 429, 'quota_exceeded');
+    }
+    assert.deepEqual(calls.map(call => call.name), expected);
+  }
+});
+
+test('Edge attempts pending cleanup on a ready reservation without blocking the upload on removal failure', async () => {
+  for (const fails of [false, true]) {
+    const { handler, calls, pendingCleanup, errors } = edgeFixture();
+    pendingCleanup.push(imagePaths[1]);
+    if (fails) errors.set('remove', { code: '500', message: serviceSecret });
+    const response = await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png')));
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls.map(call => call.name), ['prepare_demand_image_upload', 'remove',
+      ...(fails ? [] : ['complete_demand_image_cleanup']), 'upload', 'finalize_demand_image_upload', 'createSignedUrl']);
+  }
+});
+
+test('Edge signs only authorized paths and discards only newly claimed objects while retrying pending cleanup', async () => {
+  const { handler, errors, calls, authorized, pendingCleanup } = edgeFixture();
   const send = (action: string, paths: string[]) => handler(edgePost(JSON.stringify({action,paths}),{'Content-Type':'application/json'}));
   const paths = imagePaths.slice(0, 2);
   assert.deepEqual((await (await send('sign',paths)).json()).urls, { [paths[0]]:signedImage(paths[0]) });
   assert.deepEqual(calls[0].args, { p_token:VALID_TOKEN,p_paths:paths });
   assert.deepEqual(calls[1].args, [[paths[0]],600]);
+  pendingCleanup.push(imagePaths[2]);
+  calls.length = 0;
   errors.set('remove', {code:'500',message:serviceSecret});
   assert.deepEqual(await (await send('discard',paths)).json(),{ discarded:[paths[0]] });
-  assert.deepEqual(calls.at(-1)?.args,[paths[0]]);
+  assert.deepEqual(calls.map(call => call.name), ['claim_demand_image_discard', 'remove']);
+  assert.deepEqual(calls[1].args, [paths[0], imagePaths[2]]);
+  errors.delete('remove');
+  pendingCleanup.unshift(paths[0]);
   authorized.length = 0;
+  calls.length = 0;
+  assert.deepEqual(await (await send('discard',[])).json(), { discarded: [] });
+  assert.deepEqual(calls.map(call => call.name), ['claim_demand_image_discard', 'remove', 'complete_demand_image_cleanup']);
+  assert.deepEqual(calls[1].args, pendingCleanup);
+  assert.deepEqual(calls[2].args, { p_paths: pendingCleanup });
+  pendingCleanup.length = 0;
   calls.length = 0;
   assert.deepEqual((await (await send('sign',[])).json()).urls,{});
   assert.deepEqual((await (await send('sign',paths)).json()).urls,{});

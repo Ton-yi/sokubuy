@@ -32,7 +32,8 @@ declare
   services regprocedure[] := array[
     'public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid)'::regprocedure,
     'public.customer_portal_finalize_demand_image_upload(text,uuid)'::regprocedure,
-    'public.customer_portal_abort_demand_image_upload(uuid)'::regprocedure,
+    'public.customer_portal_abort_demand_image_upload(uuid,boolean)'::regprocedure,
+    'public.customer_portal_complete_demand_image_cleanup(jsonb)'::regprocedure,
     'public.customer_portal_authorize_demand_image_reads(text,jsonb)'::regprocedure,
     'public.customer_portal_claim_demand_image_discard(text,jsonb)'::regprocedure];
 begin
@@ -44,6 +45,8 @@ begin
   perform pg_temp.check_image((select relrowsecurity from pg_class where oid=uploads) and exists(select from pg_policies
     where (schemaname,tablename,policyname,cmd)=('private','customer_portal_demand_uploads','deny_clients','ALL')
       and roles @> array['authenticated','anon']::name[] and qual='false' and with_check='false'),'tracking RLS');
+  perform pg_temp.check_image(to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid)') is null,
+    'single abort signature with optional confirmation');
   foreach who in array array['anon','authenticated','service_role'] loop
     perform pg_temp.check_image(not has_table_privilege(who,uploads,'select,insert,update,delete,truncate,references,trigger')
       and not has_any_column_privilege(who,uploads,'select,insert,update,references'),'tracking ACL '||who);
@@ -52,7 +55,8 @@ begin
     where p.oid=any(services) or (n.nspname='private' and p.proname in (
       'customer_portal_demand_image_path','customer_portal_demand_image_in_use','customer_portal_task_demand_images',
       'customer_portal_validate_demand_images','customer_portal_demand_object_exists','customer_portal_check_image_list',
-      'customer_portal_image_event_status','customer_portal_check_upload_scope','field_demand_image_allowed'))
+      'customer_portal_image_event_status','customer_portal_check_upload_scope','customer_portal_pending_demand_image_cleanup',
+      'field_demand_image_allowed'))
   loop
     perform pg_temp.check_image(r.proconfig=array['search_path=""'] and not exists(
       select from aclexplode(coalesce(r.proacl,acldefault('f',r.proowner))) where grantee=0)
@@ -78,6 +82,7 @@ declare prepared jsonb; finished jsonb;
 begin
   prepared:=public.customer_portal_prepare_demand_image_upload(token,case when task is null then 'add' else 'edit' end,
     'image/png',8,task,booth);
+  perform pg_temp.check_image(prepared->>'status'='ready' and jsonb_typeof(prepared->'cleanupPaths')='array','ready upload reservation');
   insert into storage.objects(bucket_id,name) values(prepared->>'bucket',prepared->>'storagePath');
   finished:=public.customer_portal_finalize_demand_image_upload(token,(prepared->>'uploadId')::uuid);
   perform pg_temp.check_image(finished->>'storagePath'=prepared->>'storagePath','finalize returns allocated path');
@@ -339,11 +344,13 @@ begin
   foreach bad in array array['null'::jsonb,'{}','[1]'] loop
     perform pg_temp.expect_failure(format('select pg_temp.reads(%L,%L)',a,bad),'22023');
     perform pg_temp.expect_failure(format('select pg_temp.discard(%L,%L)',a,bad),'22023');
+    perform pg_temp.expect_failure(format('select public.customer_portal_complete_demand_image_cleanup(%L)',bad),'22023');
   end loop;
   select jsonb_agg(draft) into bad from generate_series(1,51);
   perform pg_temp.expect_failure(format('select pg_temp.reads(%L,%L)',a,bad),'22023');
   select jsonb_agg(draft) into bad from generate_series(1,21);
   perform pg_temp.expect_failure(format('select pg_temp.discard(%L,%L)',a,bad),'22023');
+  perform pg_temp.expect_failure(format('select public.customer_portal_complete_demand_image_cleanup(%L)',bad),'22023');
 
   -- Prepare before every state transition so finalize has a real reservation to recheck.
   result:=public.customer_portal_prepare_demand_image_upload(a,'edit','image/jpeg',1,task);
@@ -441,7 +448,7 @@ begin
   -- Exercise each threshold with a fresh link.
   result:=public.create_customer_portal_link(team,event1,gen_random_uuid(),null,'Quota customer','editable');
   quota_token:=result->>'token'; quota_link:=(result#>>'{link,linkId}')::uuid;
-  declare saved text; stale text; new_reservation jsonb;
+  declare saved text; stale text; preparation jsonb;
   begin
     saved:=pg_temp.upload(quota_token);
     perform public.customer_portal_add_demand(quota_token,gen_random_uuid(),jsonb_build_object('boothId',booth,
@@ -452,11 +459,55 @@ begin
       '23514','Portal demand image draft quota exceeded.');
     update private.customer_portal_demand_uploads set created_at=now()-interval '26 hours', uploaded_at=now()-interval '25 hours'
       where storage_path in (saved,stale);
-    new_reservation:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
-    perform pg_temp.check_image(new_reservation->>'uploadId' is not null and
-      (select count(*)=1 from private.customer_portal_demand_uploads where link_id=quota_link and deleted_at is not null)
-      and (select deleted_at is not null from private.customer_portal_demand_uploads where storage_path=stale)
-      and pg_temp.reads(quota_token,jsonb_build_array(stale,saved))=jsonb_build_array(saved),'prepare reclaims only the stale unreferenced draft');
+    preparation:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
+    perform pg_temp.check_image(preparation=jsonb_build_object('status','cleanup_required','cleanupPaths',jsonb_build_array(stale))
+      and (select deleted_at is not null and storage_deleted_at is null from private.customer_portal_demand_uploads where storage_path=stale)
+      and pg_temp.reads(quota_token,jsonb_build_array(stale,saved))=jsonb_build_array(saved),'stale draft access revoked before quota release');
+    cmd:=jsonb_build_object('boothId',booth,'items',jsonb_build_array(pg_temp.item(gen_random_uuid(),jsonb_build_array(stale))));
+    perform pg_temp.expect_failure(format('select public.customer_portal_add_demand(%L,gen_random_uuid(),%L)',quota_token,cmd),'23503');
+    perform pg_temp.check_image(public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1)=preparation,
+      'pending stale draft still occupies the last slot');
+    -- Even a previously claimed path is protected if a historical task references it.
+    update public.booth_tasks set field_order_note_images=jsonb_build_array(stale) where id=single_task;
+    perform pg_temp.check_image(public.customer_portal_complete_demand_image_cleanup(jsonb_build_array(saved,stale))=0,
+      'cleanup ignores live and referenced paths');
+    update public.booth_tasks set field_order_note_images='[]' where id=single_task;
+    set local role service_role;
+    perform pg_temp.check_image(public.customer_portal_complete_demand_image_cleanup(jsonb_build_array(stale,stale,saved))=1,
+      'Storage acknowledgement counts only a distinct claimed path');
+    reset role;
+    perform pg_temp.check_image((select storage_deleted_at is not null from private.customer_portal_demand_uploads where storage_path=stale)
+      and (select deleted_at is null and storage_deleted_at is null from private.customer_portal_demand_uploads where storage_path=saved)
+      and public.customer_portal_complete_demand_image_cleanup(jsonb_build_array(stale))=0,'idempotent Storage acknowledgement');
+    preparation:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
+    perform pg_temp.check_image(preparation->>'status'='ready' and preparation->>'uploadId' is not null
+      and preparation->'cleanupPaths'='[]','acknowledged stale draft releases one slot');
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null; end;
+  -- A predecessor's cleanup can ride along on a ready reservation. It cannot
+  -- unblock a full current link, or displace its own pending work from a batch.
+  declare predecessor text; rotated_token text; current_paths jsonb:='[]'; reservation jsonb;
+  begin
+    predecessor:=pg_temp.upload(quota_token);
+    update private.customer_portal_demand_uploads set created_at=now()-interval '26 hours',uploaded_at=now()-interval '25 hours'
+      where storage_path=predecessor;
+    rotated_token:=public.create_customer_portal_link(team,event1,gen_random_uuid(),
+      (select customer_id from private.customer_portal_links where id=quota_link),null,'editable',null,true,quota_link,
+      (select revision from private.customer_portal_links where id=quota_link))->>'token';
+    for n in 1..20 loop
+      reservation:=public.customer_portal_prepare_demand_image_upload(rotated_token,'add','image/png',1);
+      perform pg_temp.check_image(reservation->>'status'='ready' and reservation->'cleanupPaths'=jsonb_build_array(predecessor),
+        'ready with stale predecessor cleanup');
+      current_paths:=current_paths||jsonb_build_array(reservation->>'storagePath');
+    end loop;
+    perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',rotated_token),
+      '23514','Portal demand image draft quota exceeded.');
+    result:=public.customer_portal_claim_demand_image_discard(rotated_token,current_paths);
+    perform pg_temp.check_image(result=jsonb_build_object('discardPaths',current_paths,'cleanupPaths',current_paths),
+      'twenty new claims fill the cleanup batch');
+    reservation:=public.customer_portal_prepare_demand_image_upload(rotated_token,'add','image/png',1);
+    perform pg_temp.check_image(reservation->>'status'='cleanup_required' and jsonb_array_length(reservation->'cleanupPaths')=20
+      and reservation->'cleanupPaths' @> current_paths,'current link takes priority over older pending work');
     raise sqlstate 'ZX001';
   exception when sqlstate 'ZX001' then null; end;
   foreach candidate in array array['image/svg+xml','image/heic','image/heif','application/pdf','','text/html'] loop
@@ -467,23 +518,51 @@ begin
   end loop;
   foreach n in array array[1,8388608] loop
     result:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/webp',n);
-    perform public.customer_portal_abort_demand_image_upload((result->>'uploadId')::uuid);
+    perform public.customer_portal_abort_demand_image_upload((result->>'uploadId')::uuid,true);
+    perform pg_temp.check_image((select deleted_at is not null and storage_deleted_at is not null
+      from private.customer_portal_demand_uploads where id=(result->>'uploadId')::uuid),'confirmed abort releases quota immediately');
   end loop;
   for n in 1..20 loop
     result:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/gif',1);
   end loop;
   perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',quota_token),
     '23514','Portal demand image draft quota exceeded.');
-  perform public.customer_portal_abort_demand_image_upload((result->>'uploadId')::uuid);
+  candidate:=result->>'storagePath';
+  perform public.customer_portal_abort_demand_image_upload((result->>'uploadId')::uuid,false);
+  perform pg_temp.check_image((select deleted_at is not null and storage_deleted_at is null
+    from private.customer_portal_demand_uploads where storage_path=candidate),'unconfirmed abort stays pending');
+  result:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
+  perform pg_temp.check_image(result=jsonb_build_object('status','cleanup_required','cleanupPaths',jsonb_build_array(candidate)),
+    'unconfirmed abort still consumes draft quota');
+  result:=public.customer_portal_claim_demand_image_discard(quota_token,jsonb_build_array(candidate));
+  perform pg_temp.check_image(result=jsonb_build_object('discardPaths','[]'::jsonb,'cleanupPaths',jsonb_build_array(candidate)),
+    'discard retries pending removal without reporting a new claim');
+  perform public.customer_portal_complete_demand_image_cleanup(result->'cleanupPaths');
   quota_path:=pg_temp.upload(quota_token);
-  perform pg_temp.check_image(pg_temp.discard(quota_token,jsonb_build_array(quota_path))=jsonb_build_array(quota_path),'discard frees draft slot');
+  result:=public.customer_portal_claim_demand_image_discard(quota_token,jsonb_build_array(quota_path));
+  perform pg_temp.check_image(result=jsonb_build_object('discardPaths',jsonb_build_array(quota_path),'cleanupPaths',jsonb_build_array(quota_path)),
+    'discard returns new claim for removal');
+  result:=public.customer_portal_claim_demand_image_discard(quota_token,'[]');
+  perform pg_temp.check_image(result=jsonb_build_object('discardPaths','[]'::jsonb,'cleanupPaths',jsonb_build_array(quota_path)),
+    'failed Storage removal is retried on an empty discard');
+  perform public.customer_portal_complete_demand_image_cleanup(result->'cleanupPaths');
   for quota_id in select id from private.customer_portal_demand_uploads where link_id=quota_link and deleted_at is null loop
-    perform public.customer_portal_abort_demand_image_upload(quota_id);
+    perform public.customer_portal_abort_demand_image_upload(quota_id,true);
   end loop;
-  for n in 2..60 loop
+  for n in 2..59 loop
     quota_path:=pg_temp.upload(quota_token);
-    perform pg_temp.discard(quota_token,jsonb_build_array(quota_path));
+    result:=public.customer_portal_claim_demand_image_discard(quota_token,jsonb_build_array(quota_path));
+    perform public.customer_portal_complete_demand_image_cleanup(result->'cleanupPaths');
   end loop;
+  result:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
+  candidate:=result->>'storagePath';
+  perform public.customer_portal_abort_demand_image_upload((result->>'uploadId')::uuid,false);
+  perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',quota_token),
+    '23514','Portal demand image hourly upload quota exceeded.');
+  perform public.customer_portal_complete_demand_image_cleanup(jsonb_build_array(candidate));
+  quota_path:=pg_temp.upload(quota_token);
+  result:=public.customer_portal_claim_demand_image_discard(quota_token,jsonb_build_array(quota_path));
+  perform public.customer_portal_complete_demand_image_cleanup(result->'cleanupPaths');
   perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',quota_token),
     '23514','Portal demand image hourly upload quota exceeded.');
   update private.customer_portal_demand_uploads set created_at=now()-interval '2 hours' where link_id=quota_link;
@@ -493,6 +572,14 @@ begin
   end loop;
   perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',quota_token),
     '23514','Portal demand image total quota exceeded.');
+  candidate:=result->>'storagePath';
+  perform public.customer_portal_abort_demand_image_upload((result->>'uploadId')::uuid,false);
+  result:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
+  perform pg_temp.check_image(result=jsonb_build_object('status','cleanup_required','cleanupPaths',jsonb_build_array(candidate)),
+    'total quota remains full until Storage confirms removal');
+  perform public.customer_portal_complete_demand_image_cleanup(result->'cleanupPaths');
+  perform pg_temp.check_image(public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1)->>'status'='ready',
+    'confirmed removal releases a total quota slot');
 end $$;
 
 select 'customer portal demand images verified' as verification;

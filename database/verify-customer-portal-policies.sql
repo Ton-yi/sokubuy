@@ -44,7 +44,8 @@ begin
     if r.nspname='public' and r.oid=any(array[
       to_regprocedure('public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid)'),
       to_regprocedure('public.customer_portal_finalize_demand_image_upload(text,uuid)'),
-      to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid)'),
+      to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid,boolean)'),
+      to_regprocedure('public.customer_portal_complete_demand_image_cleanup(jsonb)'),
       to_regprocedure('public.customer_portal_authorize_demand_image_reads(text,jsonb)'),
       to_regprocedure('public.customer_portal_claim_demand_image_discard(text,jsonb)')]) then
       if not r.prosecdef or r.proconfig is distinct from array['search_path=""']

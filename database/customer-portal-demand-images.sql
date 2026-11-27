@@ -83,6 +83,7 @@ create table private.customer_portal_demand_uploads (
   created_at timestamptz not null default now(),
   uploaded_at timestamptz,
   deleted_at timestamptz,
+  storage_deleted_at timestamptz check (storage_deleted_at is null or deleted_at is not null),
   foreign key (team_id, event_id) references public.events(team_id, id),
   foreign key (team_id, customer_id) references private.demand_customers(team_id, id),
   check ((scope_mode = 'add' and target_task_id is null) or (scope_mode = 'edit' and target_task_id is not null and target_booth_id is null))
@@ -90,6 +91,8 @@ create table private.customer_portal_demand_uploads (
 create index customer_portal_demand_uploads_link_created on private.customer_portal_demand_uploads(link_id, created_at desc);
 create index customer_portal_demand_uploads_customer_active on private.customer_portal_demand_uploads(team_id, event_id, customer_id)
   where deleted_at is null;
+create index customer_portal_demand_uploads_pending_cleanup on private.customer_portal_demand_uploads(team_id, event_id, customer_id)
+  where deleted_at is not null and storage_deleted_at is null;
 alter table private.customer_portal_demand_uploads enable row level security;
 revoke all on private.customer_portal_demand_uploads from public, anon, authenticated, service_role;
 create policy deny_clients on private.customer_portal_demand_uploads for all to anon, authenticated using (false) with check (false);
@@ -210,6 +213,19 @@ begin
   end if;
 end $$;
 
+-- Newly claimed paths take the first slots in a discard batch. Prefer the current
+-- link for remaining slots so a blocked upload can recover its own quota first.
+create function private.customer_portal_pending_demand_image_cleanup(p_link private.customer_portal_links, p_claimed jsonb)
+returns table(path text, current_link boolean) language sql stable security invoker set search_path = '' as $$
+  select u.storage_path, u.link_id=p_link.id
+  from private.customer_portal_demand_uploads u
+  where (u.team_id,u.event_id,u.customer_id)=(p_link.team_id,p_link.event_id,p_link.customer_id)
+    and u.deleted_at is not null and u.storage_deleted_at is null and not (p_claimed ? u.storage_path)
+    and not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path)
+  order by (u.link_id=p_link.id) desc,u.deleted_at,u.id
+  limit (20-jsonb_array_length(p_claimed));
+$$;
+
 create function public.customer_portal_prepare_demand_image_upload(p_token text, p_scope_mode text, p_mime_type text,
   p_byte_size integer, p_task_id uuid default null, p_booth_id uuid default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -217,6 +233,7 @@ declare
   v_link private.customer_portal_links := private.customer_portal_resolve(p_token,true);
   v_status text := private.customer_portal_image_event_status(v_link);
   v_id uuid := gen_random_uuid(); v_path text; v_ext text; v_now timestamptz := clock_timestamp();
+  v_cleanup_paths jsonb; v_link_has_cleanup boolean;
 begin
   v_ext:=case p_mime_type when 'image/jpeg' then 'jpg' when 'image/png' then 'png'
     when 'image/webp' then 'webp' when 'image/gif' then 'gif' end;
@@ -225,26 +242,32 @@ begin
   end if;
   perform private.customer_portal_check_upload_scope(v_link,v_status,p_scope_mode,p_task_id,p_booth_id,true);
   update private.customer_portal_demand_uploads u set deleted_at=v_now
-    where u.link_id=v_link.id and u.deleted_at is null
+    where (u.team_id,u.event_id,u.customer_id)=(v_link.team_id,v_link.event_id,v_link.customer_id) and u.deleted_at is null
       and coalesce(u.uploaded_at,u.created_at)<v_now-interval '24 hours'
       and not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path);
-  if (select count(*) from private.customer_portal_demand_uploads u where u.link_id=v_link.id and u.deleted_at is null
-    and (u.uploaded_at is not null or u.created_at>=v_now-interval '5 minutes')
+  select coalesce(jsonb_agg(path order by ordinality),'[]'),coalesce(bool_or(current_link),false)
+    into v_cleanup_paths,v_link_has_cleanup
+    from private.customer_portal_pending_demand_image_cleanup(v_link,'[]') with ordinality;
+  if (select count(*) from private.customer_portal_demand_uploads u where u.link_id=v_link.id and u.storage_deleted_at is null
+    and (u.uploaded_at is not null or u.deleted_at is not null or u.created_at>=v_now-interval '5 minutes')
     and not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path))>=20 then
+    if v_link_has_cleanup then return jsonb_build_object('status','cleanup_required','cleanupPaths',v_cleanup_paths); end if;
     raise exception 'Portal demand image draft quota exceeded.' using errcode='23514';
   end if;
   if (select count(*) from private.customer_portal_demand_uploads u where u.link_id=v_link.id and u.created_at>=v_now-interval '1 hour'
-    and not (u.uploaded_at is null and u.deleted_at is not null))>=60 then
+    and not (u.uploaded_at is null and u.deleted_at is not null and u.storage_deleted_at is not null))>=60 then
     raise exception 'Portal demand image hourly upload quota exceeded.' using errcode='23514';
   end if;
-  if (select count(*) from private.customer_portal_demand_uploads where link_id=v_link.id and deleted_at is null)>=200 then
+  if (select count(*) from private.customer_portal_demand_uploads where link_id=v_link.id and storage_deleted_at is null)>=200 then
+    if v_link_has_cleanup then return jsonb_build_object('status','cleanup_required','cleanupPaths',v_cleanup_paths); end if;
     raise exception 'Portal demand image total quota exceeded.' using errcode='23514';
   end if;
   v_path:=format('portal/%s/%s/%s/%s.%s',v_link.team_id,v_link.event_id,v_link.id,v_id,v_ext);
   insert into private.customer_portal_demand_uploads(id,team_id,event_id,link_id,customer_id,storage_path,mime_type,byte_size,
     scope_mode,target_task_id,target_booth_id,created_at)
     values(v_id,v_link.team_id,v_link.event_id,v_link.id,v_link.customer_id,v_path,p_mime_type,p_byte_size,p_scope_mode,p_task_id,p_booth_id,v_now);
-  return jsonb_build_object('uploadId',v_id,'storagePath',v_path,'bucket','stallrun-demand-images');
+  return jsonb_build_object('status','ready','uploadId',v_id,'storagePath',v_path,'bucket','stallrun-demand-images',
+    'cleanupPaths',v_cleanup_paths);
 end $$;
 
 create function public.customer_portal_finalize_demand_image_upload(p_token text, p_upload_id uuid)
@@ -265,17 +288,34 @@ begin
   return jsonb_build_object('storagePath',u.storage_path);
 end $$;
 
-create function public.customer_portal_abort_demand_image_upload(p_upload_id uuid)
+create function public.customer_portal_abort_demand_image_upload(p_upload_id uuid, p_storage_deleted boolean default false)
 returns void language plpgsql volatile security definer set search_path = '' as $$
 declare u private.customer_portal_demand_uploads;
 begin
   select * into u from private.customer_portal_demand_uploads where id=p_upload_id;
   if not found then return; end if;
   perform 1 from public.events where (team_id,id)=(u.team_id,u.event_id) for update;
-  select * into u from private.customer_portal_demand_uploads where id=p_upload_id and deleted_at is null for update;
+  select * into u from private.customer_portal_demand_uploads where id=p_upload_id and storage_deleted_at is null for update;
   if found and (u.uploaded_at is null or not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path)) then
-    update private.customer_portal_demand_uploads set deleted_at=clock_timestamp() where id=u.id;
+    update private.customer_portal_demand_uploads set deleted_at=coalesce(deleted_at,clock_timestamp()),
+      storage_deleted_at=case when p_storage_deleted then clock_timestamp() else storage_deleted_at end where id=u.id;
   end if;
+end $$;
+
+create function public.customer_portal_complete_demand_image_cleanup(p_paths jsonb)
+returns integer language plpgsql volatile security definer set search_path = '' as $$
+declare v_paths text[]; v_count integer;
+begin
+  perform private.customer_portal_check_image_list(p_paths,20);
+  v_paths:=array(select distinct value from jsonb_array_elements_text(p_paths));
+  perform 1 from public.events e where (e.team_id,e.id) in (
+    select u.team_id,u.event_id from private.customer_portal_demand_uploads u where u.storage_path=any(v_paths)
+  ) order by e.team_id,e.id for update;
+  update private.customer_portal_demand_uploads u set storage_deleted_at=clock_timestamp()
+    where u.storage_path=any(v_paths) and u.deleted_at is not null and u.storage_deleted_at is null
+      and not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path);
+  get diagnostics v_count=row_count;
+  return v_count;
 end $$;
 
 create function public.customer_portal_authorize_demand_image_reads(p_token text, p_paths jsonb)
@@ -300,7 +340,7 @@ end $$;
 
 create function public.customer_portal_claim_demand_image_discard(p_token text, p_paths jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare v_link private.customer_portal_links := private.customer_portal_resolve(p_token,true); v_paths jsonb;
+declare v_link private.customer_portal_links := private.customer_portal_resolve(p_token,true); v_discard_paths jsonb; v_extra jsonb;
 begin
   perform private.customer_portal_image_event_status(v_link);
   perform private.customer_portal_check_image_list(p_paths,20);
@@ -312,8 +352,10 @@ begin
         and u.deleted_at is null and u.storage_path=r.path
         and not private.customer_portal_demand_image_in_use(v_link.team_id,v_link.event_id,u.storage_path)
       returning u.storage_path,r.pos
-  ) select coalesce(jsonb_agg(storage_path order by pos),'[]') into v_paths from claimed;
-  return jsonb_build_object('discardPaths',v_paths);
+  ) select coalesce(jsonb_agg(storage_path order by pos),'[]') into v_discard_paths from claimed;
+  select coalesce(jsonb_agg(path order by ordinality),'[]') into v_extra
+    from private.customer_portal_pending_demand_image_cleanup(v_link,v_discard_paths) with ordinality;
+  return jsonb_build_object('discardPaths',v_discard_paths,'cleanupPaths',v_discard_paths||v_extra);
 end $$;
 
 create or replace function public.customer_portal_snapshot(p_token text) returns jsonb
@@ -636,6 +678,7 @@ begin
 end $$;
 
 revoke all on function private.customer_portal_demand_image_path(text),
+  private.customer_portal_pending_demand_image_cleanup(private.customer_portal_links,jsonb),
   private.customer_portal_demand_image_in_use(uuid,uuid,text),
   private.customer_portal_task_demand_images(public.booth_tasks,private.customer_portal_links),
   private.customer_portal_demand_object_exists(text),
@@ -646,13 +689,15 @@ revoke all on function private.customer_portal_demand_image_path(text),
   from public, anon, authenticated, service_role;
 revoke all on function public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid),
   public.customer_portal_finalize_demand_image_upload(text,uuid),
-  public.customer_portal_abort_demand_image_upload(uuid),
+  public.customer_portal_abort_demand_image_upload(uuid,boolean),
+  public.customer_portal_complete_demand_image_cleanup(jsonb),
   public.customer_portal_authorize_demand_image_reads(text,jsonb),
   public.customer_portal_claim_demand_image_discard(text,jsonb)
   from public, anon, authenticated, service_role;
 grant execute on function public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid),
   public.customer_portal_finalize_demand_image_upload(text,uuid),
-  public.customer_portal_abort_demand_image_upload(uuid),
+  public.customer_portal_abort_demand_image_upload(uuid,boolean),
+  public.customer_portal_complete_demand_image_cleanup(jsonb),
   public.customer_portal_authorize_demand_image_reads(text,jsonb),
   public.customer_portal_claim_demand_image_discard(text,jsonb)
   to service_role;

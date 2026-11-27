@@ -104,6 +104,22 @@ async function bestEffort(run: () => PromiseLike<unknown>) {
   try { await run(); } catch { /* A failed cleanup must not mask the original outcome. */ }
 }
 
+async function removeFromStorage(client: SupabaseClient, paths: string[]): Promise<boolean> {
+  try {
+    const result = await client.storage.from(bucket).remove(paths);
+    return !result.error;
+  } catch { return false; }
+}
+
+async function removeFromStorageAndComplete(client: SupabaseClient, paths: string[]): Promise<boolean> {
+  if (!paths.length) return true;
+  if (!await removeFromStorage(client, paths)) return false;
+  try {
+    const result = await client.rpc('customer_portal_complete_demand_image_cleanup', { p_paths: paths });
+    return !result.error;
+  } catch { return false; }
+}
+
 async function upload(client: SupabaseClient, token: string, request: Request, contentType: string) {
   const body = await cappedBody(request, maxMultipartBytes);
   let form: FormData;
@@ -121,18 +137,36 @@ async function upload(client: SupabaseClient, token: string, request: Request, c
   const bytes = new Uint8Array(await file.arrayBuffer());
   const mime = sniffImageMime(bytes);
   validateUploadMetadata(file, mime);
-  const { data, error } = await client.rpc('customer_portal_prepare_demand_image_upload', {
-    p_token: token, p_scope_mode: mode, p_task_id: taskId, p_booth_id: boothId, p_byte_size: bytes.byteLength, p_mime_type: mime,
-  });
-  if (error) handleRpcError(error);
+  const prepare = async () => {
+    const { data, error } = await client.rpc('customer_portal_prepare_demand_image_upload', {
+      p_token: token, p_scope_mode: mode, p_task_id: taskId, p_booth_id: boothId, p_byte_size: bytes.byteLength, p_mime_type: mime,
+    });
+    if (error) handleRpcError(error);
+    return data;
+  };
+  let data = await prepare();
+  if (data?.status === 'cleanup_required') {
+    const quotaError = new HttpError(429, 'quota_exceeded', 'Image upload quota exceeded.');
+    if (!await removeFromStorageAndComplete(client, data.cleanupPaths ?? [])) throw quotaError;
+    data = await prepare();
+    if (data?.status !== 'ready') throw quotaError;
+  } else if (data?.status !== 'ready') {
+    throw new HttpError(503, 'unavailable', unavailable);
+  } else if (Array.isArray(data.cleanupPaths) && data.cleanupPaths.length) {
+    await removeFromStorageAndComplete(client, data.cleanupPaths);
+  }
   const { uploadId, storagePath } = data;
   const storage = client.storage.from(bucket);
-  const abort = () => bestEffort(() => client.rpc('customer_portal_abort_demand_image_upload', { p_upload_id: uploadId }));
+  const abort = async () => {
+    const removed = await removeFromStorage(client, [storagePath]);
+    await bestEffort(() => client.rpc('customer_portal_abort_demand_image_upload', {
+      p_upload_id: uploadId, p_storage_deleted: removed,
+    }));
+  };
   try {
     const result = await storage.upload(storagePath, bytes, { contentType: mime, upsert: false });
     if (result.error) throw result.error;
   } catch {
-    await bestEffort(() => storage.remove([storagePath]));
     await abort();
     throw new HttpError(503, 'upload_failed', 'Failed to store image. Please retry.');
   }
@@ -143,7 +177,6 @@ async function upload(client: SupabaseClient, token: string, request: Request, c
       throw new HttpError(503, 'unavailable', unavailable);
     }
   } catch (cause) {
-    await bestEffort(() => storage.remove([storagePath]));
     await abort();
     throw cause;
   }
@@ -170,7 +203,8 @@ async function handleJson(client: SupabaseClient, token: string, request: Reques
       handleRpcError(error);
     }
     const discarded: string[] = data.discardPaths;
-    if (discarded.length) await bestEffort(() => client.storage.from(bucket).remove(discarded));
+    const cleanupPaths: string[] = data.cleanupPaths ?? discarded;
+    if (cleanupPaths.length) await removeFromStorageAndComplete(client, cleanupPaths);
     return reply({ discarded });
   }
   const { data, error } = await client.rpc('customer_portal_authorize_demand_image_reads', args);
