@@ -1128,6 +1128,8 @@ test('manager lists validate reversible, legacy, and revoked link summaries', as
     return loadCustomerPortalLinks({ client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID }, signal);
   }
   const revoked = makeLinkSummary({ status: 'revoked', revokedAt: '2026-11-27T09:00:00Z' });
+  const legacy = makeLinkSummary({ token: null });
+  assert.deepEqual((await list({ ...makeLinkSummary(), token: undefined })).links, [legacy]);
   for (const summary of [
     makeLinkSummary(), makeLinkSummary({ status: 'expired' }), makeLinkSummary({ token: null }),
     makeLinkSummary({ status: 'expired', token: null }), revoked,
@@ -1135,7 +1137,7 @@ test('manager lists validate reversible, legacy, and revoked link summaries', as
     assert.deepEqual((await list(summary)).links, [summary]);
   }
   for (const summary of [
-    { ...makeLinkSummary(), token: undefined }, makeLinkSummary({ token: UPPER_TOKEN }),
+    makeLinkSummary({ token: '' }), { ...makeLinkSummary(), token: 123 }, makeLinkSummary({ token: UPPER_TOKEN }),
     makeLinkSummary({ token: VALID_TOKEN.slice(1) }), makeLinkSummary({ token: 'z'.repeat(60) + 'cdef' }),
     { ...revoked, token: VALID_TOKEN }, makeLinkSummary({ tokenHint: 'abcd' }),
   ]) {

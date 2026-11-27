@@ -547,13 +547,14 @@ function decodeNumberingRule(value: unknown, message: string): NumberingRule | u
 
 function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkSummary {
   const row = asRecord(value, message);
+  const rawToken = row.token === undefined ? null : row.token;
   if (!isUuid(row.linkId) || !isUuid(row.customerId)
     || typeof row.customerName !== 'string' || !row.customerName.trim()
     || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || !LINK_STATUSES.has(row.status as CustomerPortalLinkStatus)
     || typeof row.tokenHint !== 'string' || !TOKEN_HINT_RE.test(row.tokenHint)
-    || (row.token !== null && (typeof row.token !== 'string' || !isValidCustomerPortalToken(row.token)
-      || row.token.slice(-4) !== row.tokenHint || row.status === 'revoked'))
+    || (rawToken !== null && (typeof rawToken !== 'string' || !isValidCustomerPortalToken(rawToken)
+      || rawToken.slice(-4) !== row.tokenHint || row.status === 'revoked'))
     || (row.expiresAt !== null && !isTimestamp(row.expiresAt))
     || (row.revokedAt !== null && !isTimestamp(row.revokedAt))
     || !isTimestamp(row.createdAt)
@@ -573,7 +574,7 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
     customerName: row.customerName,
     accessMode: row.accessMode as CustomerPortalAccessMode,
     status,
-    token: row.token,
+    token: rawToken,
     tokenHint: row.tokenHint,
     expiresAt: row.expiresAt as string | null,
     revokedAt: row.revokedAt as string | null,
