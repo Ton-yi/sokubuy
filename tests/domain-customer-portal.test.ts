@@ -542,7 +542,7 @@ test('summarizePortalTasks calculates exact BigInt planned/actual totals, unknow
 
   assert.deepEqual(summarizePortalTasks(tasks), {
     total: 6,
-    recorded: 5,
+    recorded: 4,
     purchased: 1,
     partial: 1,
     unavailable: 1,
@@ -818,27 +818,10 @@ test('anonymous portal RPCs enforce strict runtime validation and reject malform
     { ...makePortalSnapshot(), portal: { ...makePortalSnapshot().portal, accessMode: 'read_only', effectiveCanEdit: false } },
     // effectiveCanEdit mismatch when eventClosed is true
     { ...makePortalSnapshot(), portal: { ...makePortalSnapshot().portal, eventClosed: true, effectiveCanEdit: true } },
-    // Unsafe image schemes, private storage paths, and credential-bearing/signed URLs leaked into externalImages
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'http://cdn.example.com/a.jpg', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'javascript:alert(1)', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'data:image/png;base64,AAA', source: 'booth' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: `${TEAM_ID}/${EVENT_ID}/${TASK_ID_1}/private.jpg`, source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://user:pass@cdn.example.com/a.jpg', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://@cdn.example.com/a.jpg', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proj.supabase.co/storage/v1/object/sign/stallrun-demand-images/a.jpg?token=abc', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proxy.example.com/object/sign/a.jpg', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proj.supabase.co/storage/v1/object/authenticated/stallrun-demand-images/a.jpg', source: 'booth' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://proj.supabase.co/storage/v1/object/private-bucket/a.jpg', source: 'booth' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://s3.amazonaws.com/bucket/a.jpg?X-Amz-Signature=123', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://storage.googleapis.com/bucket/a.jpg?X-Goog-Credential=abc', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?sig=deadbeef', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?key=secret123', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?expires=1893456000', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?apikey=sb_secret', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?auth=bearer', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?secret=xyz', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?access_token=xyz', source: 'request' }] })] },
-    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg?signature=xyz', source: 'request' }] })] },
+    // Structurally invalid externalImages entries still reject the snapshot
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 123 as unknown as string, source: 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [makePortalTask({ externalImages: [{ url: 'https://cdn.example.com/a.jpg', source: 'invalid' as 'request' }] })] },
+    { ...makePortalSnapshot(), tasks: [{ ...makePortalTask(), externalImages: 'not-an-array' }] },
     // Unsafe boothInfoUrl
     { ...makePortalSnapshot(), tasks: [makePortalTask({ boothInfoUrl: 'javascript:alert(1)' })] },
     // Inconsistent lock state
@@ -854,6 +837,45 @@ test('anonymous portal RPCs enforce strict runtime validation and reject malform
     const mock = createMockClient(() => ({ data: badData, error: null }), { failOnAuthGetSession: true });
     await assert.rejects(loadCustomerPortalSnapshot(mock.client, VALID_TOKEN, controller.signal));
   }
+
+  // Non-conforming external image URLs (unsafe schemes, signed/credential URLs, reverse-proxy /media/storage/v1/...) are omitted cleanly without failing the snapshot
+  const unsafeImageUrls = [
+    'http://cdn.example.com/a.jpg',
+    'javascript:alert(1)',
+    'data:image/png;base64,AAA',
+    `${TEAM_ID}/${EVENT_ID}/${TASK_ID_1}/private.jpg`,
+    'https://user:pass@cdn.example.com/a.jpg',
+    'https://@cdn.example.com/a.jpg',
+    'https://proj.supabase.co/storage/v1/object/sign/stallrun-demand-images/a.jpg?token=abc',
+    'https://proxy.example.com/object/sign/a.jpg',
+    'https://proxy.example.com/media/storage/v1/object/public/bucket/a.jpg',
+    'https://proj.supabase.co/storage/v1/object/authenticated/stallrun-demand-images/a.jpg',
+    'https://proj.supabase.co/storage/v1/object/private-bucket/a.jpg',
+    'https://s3.amazonaws.com/bucket/a.jpg?X-Amz-Signature=123',
+    'https://storage.googleapis.com/bucket/a.jpg?X-Goog-Credential=abc',
+    'https://cdn.example.com/a.jpg?sig=deadbeef',
+    'https://cdn.example.com/a.jpg?key=secret123',
+    'https://cdn.example.com/a.jpg?expires=1893456000',
+    'https://cdn.example.com/a.jpg?apikey=sb_secret',
+    'https://cdn.example.com/a.jpg?auth=bearer',
+    'https://cdn.example.com/a.jpg?secret=xyz',
+    'https://cdn.example.com/a.jpg?access_token=xyz',
+    'https://cdn.example.com/a.jpg?signature=xyz',
+  ];
+  const safeImage = { url: 'https://cdn.example.com/kept.jpg?w=600', source: 'request' as const };
+  const mixedImagesSnapshot = makePortalSnapshot({
+    tasks: [
+      makePortalTask({
+        externalImages: [
+          ...unsafeImageUrls.map((url, idx) => ({ url, source: (idx % 2 === 0 ? 'request' : 'booth') as 'request' | 'booth' })),
+          safeImage,
+        ],
+      }),
+    ],
+  });
+  const filteredMock = createMockClient(() => ({ data: mixedImagesSnapshot, error: null }), { failOnAuthGetSession: true });
+  const filteredSnapshot = await loadCustomerPortalSnapshot(filteredMock.client, VALID_TOKEN, controller.signal);
+  assert.deepEqual(filteredSnapshot.tasks[0].externalImages, [safeImage]);
 
   // Malformed add / edit / remove responses
   const badAdd = createMockClient(() => ({ data: { taskIds: [TASK_ID_1, TASK_ID_2], revision: '10' }, error: null }), { failOnAuthGetSession: true });

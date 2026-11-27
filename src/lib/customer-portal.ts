@@ -832,13 +832,16 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     const joinedBoothCodes = decodePairTuple(task.joinedBoothCodes, message);
     const boothInfoUrl = decodeNullableBoothInfoUrl(task.boothInfoUrl, message);
 
-    const externalImages: CustomerPortalExternalImage[] = task.externalImages.map(imageEntry => {
+    const externalImages: CustomerPortalExternalImage[] = [];
+    for (const imageEntry of task.externalImages) {
       const image = asRecord(imageEntry, message);
-      if (!isSafeHttpsImageUrl(image.url) || (image.source !== 'request' && image.source !== 'booth')) {
+      if (typeof image.url !== 'string' || (image.source !== 'request' && image.source !== 'booth')) {
         throw new Error(message);
       }
-      return { url: image.url, source: image.source };
-    });
+      if (isSafeHttpsImageUrl(image.url)) {
+        externalImages.push({ url: image.url, source: image.source });
+      }
+    }
 
     let purchase: CustomerPortalPurchase | null = null;
     if (task.purchase !== null) {
@@ -1245,7 +1248,7 @@ export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): Cust
   const total = tasks.length;
   return {
     total,
-    recorded: total - pending,
+    recorded: purchased + partial + unavailable + cancelled,
     purchased,
     partial,
     unavailable,
