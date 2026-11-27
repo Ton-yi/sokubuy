@@ -27,6 +27,7 @@ export type CustomerPortalLinkSummary = {
   customerName: string;
   accessMode: CustomerPortalAccessMode;
   status: CustomerPortalLinkStatus;
+  token: string | null;
   tokenHint: string;
   expiresAt: string | null;
   revokedAt: string | null;
@@ -551,6 +552,8 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
     || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || !LINK_STATUSES.has(row.status as CustomerPortalLinkStatus)
     || typeof row.tokenHint !== 'string' || !TOKEN_HINT_RE.test(row.tokenHint)
+    || (row.token !== null && (typeof row.token !== 'string' || !isValidCustomerPortalToken(row.token)
+      || row.token.slice(-4) !== row.tokenHint || row.status === 'revoked'))
     || (row.expiresAt !== null && !isTimestamp(row.expiresAt))
     || (row.revokedAt !== null && !isTimestamp(row.revokedAt))
     || !isTimestamp(row.createdAt)
@@ -570,6 +573,7 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
     customerName: row.customerName,
     accessMode: row.accessMode as CustomerPortalAccessMode,
     status,
+    token: row.token,
     tokenHint: row.tokenHint,
     expiresAt: row.expiresAt as string | null,
     revokedAt: row.revokedAt as string | null,
@@ -1022,6 +1026,9 @@ function mapManagerPortalError(
         : '此操作编号已保存过其他内容，请刷新后核对。',
     );
   }
+  if (error.code === '22023' && error.message?.trim() === 'Temporary field additions cannot use share links.') {
+    throw new Error('现场临时追加记录不支持生成或修改客户分享链接。');
+  }
   if (error.code && ['22023', '22P02', '22003'].includes(error.code)) {
     throw new Error('请核对客户信息、权限模式及有效期设置（有效期须晚于当前时间）。');
   }
@@ -1373,7 +1380,8 @@ export async function createCustomerPortalLink(
       if (row.token !== null) throw new Error(message);
       return { link, token: null, duplicate: true };
     }
-    if (typeof row.token !== 'string' || !isValidCustomerPortalToken(row.token)) {
+    if (typeof row.token !== 'string' || !isValidCustomerPortalToken(row.token)
+      || row.token.slice(-4) !== link.tokenHint || (link.token !== null && link.token !== row.token)) {
       throw new Error(message);
     }
     return { link, token: row.token, duplicate: false };

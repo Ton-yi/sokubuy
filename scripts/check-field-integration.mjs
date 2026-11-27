@@ -587,6 +587,17 @@ try {
     await verify(file);
   }
 
+  stage = 'customer portal reversible links';
+  const portalReversibleSource = await readFile(new URL('../database/customer-portal-reversible-links.sql', import.meta.url));
+  const portalReversibleMigration = await readFile(new URL('../supabase/migrations/20261127130000_customer_portal_reversible_links.sql', import.meta.url));
+  assert.deepEqual(portalReversibleMigration, portalReversibleSource, 'Customer portal reversible links migration must be byte-identical to its SQL source.');
+  assert.ok(!portalReversibleMigration.includes(13), 'Customer portal reversible links SQL requires LF line endings.');
+  assert.ok(!portalReversibleMigration.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Customer portal reversible links SQL must omit the BOM.');
+  await db.exec(new TextDecoder('utf-8', { fatal: true }).decode(portalReversibleMigration));
+  for (const file of ['verify-customer-portal-reversible-links.sql', 'verify-customer-portal.sql', 'verify-field-task-activity-log.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',

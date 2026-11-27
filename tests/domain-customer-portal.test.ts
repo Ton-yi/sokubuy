@@ -61,6 +61,7 @@ function makeLinkSummary(overrides: Partial<CustomerPortalLinkSummary> = {}): Cu
     customerName: '小鸟游',
     accessMode: 'editable',
     status: 'active',
+    token: overrides.status === 'revoked' ? null : VALID_TOKEN,
     tokenHint: 'cdef',
     expiresAt: '2026-12-31T15:00:00Z',
     revokedAt: null,
@@ -937,6 +938,8 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   const listFixture = createMockClient(() => ({ data: linksPayload, error: null }));
   const loaded = await loadCustomerPortalLinks({ client: listFixture.client, ...scopeBase }, controller.signal);
   assert.equal(loaded.customers.length, 1);
+  assert.equal(loaded.customers[0].activeLink?.token, VALID_TOKEN);
+  assert.equal(loaded.links[0].token, VALID_TOKEN);
   assert.equal(listFixture.calls[0].headers.authorization, 'Bearer staff-jwt-token');
   assert.deepEqual(listFixture.calls[0].args, { p_team_id: TEAM_ID, p_event_id: EVENT_ID });
 
@@ -962,6 +965,7 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   );
   assert.equal(created.duplicate, false);
   assert.equal(created.token, VALID_TOKEN);
+  assert.equal(created.link.token, VALID_TOKEN);
   assert.equal(createFixture.calls[0].args.p_expected_link_id, null);
   assert.equal(createFixture.calls[0].args.p_expected_revision, null);
 
@@ -1052,6 +1056,7 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
   );
   assert.equal(replayed.duplicate, true);
   assert.equal(replayed.token, null);
+  assert.equal(replayed.link.token, VALID_TOKEN);
 
   // Reject inconsistent create response (duplicate=true with leaked token)
   const badReplay = createMockClient(() => ({
@@ -1111,4 +1116,62 @@ test('manager RPCs pin staff bearer auth, validate payloads, and map errors clea
     revokeCustomerPortalLink({ client: lockedRevoke.client, ...scopeBase }, { linkId: LINK_ID, expectedRevision: 1 }, OP_ID, controller.signal),
     CustomerPortalLockedError,
   );
+});
+
+test('manager lists validate reversible, legacy, and revoked link summaries', async () => {
+  const signal = new AbortController().signal;
+  function list(summary: unknown) {
+    const { client } = createMockClient(() => ({
+      data: { eventId: EVENT_ID, eventName: 'Test event', eventStatus: 'active', customers: [], links: [summary], recentEvents: [] },
+      error: null,
+    }));
+    return loadCustomerPortalLinks({ client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID }, signal);
+  }
+  const revoked = makeLinkSummary({ status: 'revoked', revokedAt: '2026-11-27T09:00:00Z' });
+  for (const summary of [
+    makeLinkSummary(), makeLinkSummary({ status: 'expired' }), makeLinkSummary({ token: null }),
+    makeLinkSummary({ status: 'expired', token: null }), revoked,
+  ]) {
+    assert.deepEqual((await list(summary)).links, [summary]);
+  }
+  for (const summary of [
+    { ...makeLinkSummary(), token: undefined }, makeLinkSummary({ token: UPPER_TOKEN }),
+    makeLinkSummary({ token: VALID_TOKEN.slice(1) }), makeLinkSummary({ token: 'z'.repeat(60) + 'cdef' }),
+    { ...revoked, token: VALID_TOKEN }, makeLinkSummary({ tokenHint: 'abcd' }),
+  ]) {
+    await assert.rejects(list(summary), /分享链接列表资料无法识别/);
+  }
+});
+
+test('create checks the full token and hint, and accepts null nested tokens in legacy responses', async () => {
+  function create(link: CustomerPortalLinkSummary, token: string | null, duplicate: boolean) {
+    const { client } = createMockClient(() => ({ data: { link, token, duplicate }, error: null }));
+    return createCustomerPortalLink({ client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID },
+      { customerId: CUSTOMER_ID, accessMode: 'editable' }, OP_ID, new AbortController().signal);
+  }
+  const legacy = makeLinkSummary({ token: null });
+  assert.deepEqual(await create(legacy, null, true), { link: legacy, token: null, duplicate: true });
+  assert.deepEqual(await create(legacy, VALID_TOKEN, false), { link: legacy, token: VALID_TOKEN, duplicate: false });
+  for (const token of [null, UPPER_TOKEN, VALID_TOKEN.slice(1), 'f'.repeat(64)]) {
+    await assert.rejects(create(legacy, token, false), /分享链接生成结果无法核对/);
+  }
+  await assert.rejects(create(makeLinkSummary(), 'f'.repeat(60) + 'cdef', false), /分享链接生成结果无法核对/);
+});
+
+test('create and update distinguish temporary orders from invalid settings', async () => {
+  const signal = new AbortController().signal;
+  const temporary = 'Temporary field additions cannot use share links.';
+  const generic = '请核对客户信息、权限模式及有效期设置（有效期须晚于当前时间）。';
+  for (const [code, message, expected] of [
+    ['22023', '  ' + temporary + '  ', '现场临时追加记录不支持生成或修改客户分享链接。'],
+    ['22023', 'Choose a valid access mode and future expiry.', generic],
+    ['22P02', temporary, generic], ['22003', temporary, generic],
+  ]) {
+    const { client } = createMockClient(() => ({ data: null, error: { code, message } }));
+    const scope = { client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID };
+    await assert.rejects(createCustomerPortalLink(scope, { customerId: CUSTOMER_ID, accessMode: 'editable' }, OP_ID, signal),
+      { message: expected });
+    await assert.rejects(updateCustomerPortalLink(scope, { linkId: LINK_ID, expectedRevision: 1, accessMode: 'editable' }, OP_ID, signal),
+      { message: expected });
+  }
 });
