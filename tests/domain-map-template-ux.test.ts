@@ -211,6 +211,46 @@ test('Stage 8H template UX components render smart tabs, update banner, hall/loa
     assert.match(managementSource, /onPreview=\{openPreview\}/);
     assert.match(managementSource, /const openApply = \(\) => \{ if \(applicable && selectedHall\) previewActivityTemplate\(template, selectedHall\); \};/);
 
+    // 5b. Activity view renders template delete buttons (both applied & all tabs) for editors, hides them for non-editors and reassigned halls,
+    // and enables HallMapBackgroundLibrary delete in activity view for catalogue managers.
+    const deletableAppliedMarkup = renderToStaticMarkup(createElement(MapManagement, {
+      ...baseManagementProps,
+      templates: [t1Rev3],
+      appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
+      onDeleteTemplate: async () => {},
+    }));
+    assert.match(deletableAppliedMarkup, /aria-label="从团队删除地图模板 模板 6"[^>]*>.*删除<\/button>/);
+
+    const deletableAllMarkup = renderToStaticMarkup(createElement(MapManagement, {
+      ...baseManagementProps,
+      templates: [t1Rev3],
+      appliedActivityTemplates: [],
+      onDeleteTemplate: async () => {},
+    }));
+    assert.match(deletableAllMarkup, /aria-label="从团队删除地图模板 模板 6"[^>]*>.*删除<\/button>/);
+
+    const readOnlyMarkup = renderToStaticMarkup(createElement(MapManagement, {
+      ...baseManagementProps,
+      canEdit: false,
+      templates: [t1Rev3],
+      appliedActivityTemplates: [],
+      onDeleteTemplate: async () => {},
+    }));
+    assert.doesNotMatch(readOnlyMarkup, /从团队删除地图模板/);
+
+    const movedHallMarkup = renderToStaticMarkup(createElement(MapManagement, {
+      ...baseManagementProps,
+      templates: [draft(templateId, 3, { hallId: otherHall })],
+      appliedActivityTemplates: [{ eventDay: '2026-11-13', template: t1Rev1, published: true }],
+      onDeleteTemplate: async () => {},
+    }));
+    assert.doesNotMatch(movedHallMarkup, /从团队删除地图模板/);
+
+    const workbenchSource = readFileSync(new URL('../src/components/MapDraftWorkbench.tsx', import.meta.url), 'utf8');
+    assert.match(workbenchSource, /allowDelete=\{capabilities\.canManageCatalogue\}/);
+    assert.doesNotMatch(workbenchSource, /allowDelete=\{!inActivity && capabilities\.canManageCatalogue\}/);
+    assert.match(workbenchSource, /onDeleteTemplate=\{capabilities\?\.canEditTemplates && capabilities\?\.canManageCatalogue \? deleteManagedTemplate : undefined\}/);
+
     // 6. MapWorkspaceShell renders team template subtitle separately from live event-day status badge and save-and-update CTA.
     const shellMarkup = renderToStaticMarkup(createElement(MapWorkspaceShell, {
       title: '東１２３模板',

@@ -869,7 +869,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
   async function deleteManagedTemplate(template: CloudMapDraft) {
     const current = drafts?.template.find(row => row.id === template.id && row.revision === template.revision);
-    if (!current || !capabilities?.canEditTemplates || dirty) throw new Error('请确认团队模板权限并重新读取目录。');
+    if (!current || !capabilities?.canEditTemplates || (!current.localOnly && !capabilities?.canManageCatalogue) || dirty) {
+      throw new Error('请确认团队模板权限并重新读取目录。');
+    }
     return managementMutation(async signal => {
       if (current.localOnly) await removeLocalMapDraft(templateScope, template.id, template.revision);
       else {
@@ -1357,9 +1359,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       <MapManagement teamName={teamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
         appliedActivityTemplates={appliedActivityTemplates}
         venueChatEditor={venueChatEditor}
-        renderBackgroundLibrary={capabilities?.canReadTemplates ? (hall, disabled, inActivity, onBusyChange) => <HallMapBackgroundLibrary
+        renderBackgroundLibrary={capabilities?.canReadTemplates ? (hall, disabled, _inActivity, onBusyChange) => <HallMapBackgroundLibrary
           key={`${teamId}:${userId}:${hall.id}`} client={client} scope={templateCloudScope} hallId={hall.id} disabled={disabled}
-          allowDelete={!inActivity && capabilities.canManageCatalogue} onBusyChange={onBusyChange}
+          allowDelete={capabilities.canManageCatalogue} onBusyChange={onBusyChange}
           revisionKey={drafts?.template.filter(draft => draft.hallId === hall.id).map(draft => `${draft.id}:${draft.revision}`).join(',') ?? ''}
           onCreate={capabilities.canEditTemplates ? background => createManagedTemplateFromBackground(hall, background) : undefined} /> : undefined}
         loading={catalogLoading || capabilitiesLoading || activityLoading} busy={Boolean(entryDisabled || locked)} error={error || loadWarning}
@@ -1381,7 +1383,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onDeleteHall={capabilities?.canManageCatalogue ? deleteManagedHall : undefined}
         onCreateTemplate={capabilities?.canEditTemplates ? createManagedTemplate : undefined}
         onEditTemplate={openManagedTemplate}
-        onDeleteTemplate={capabilities?.canEditTemplates ? deleteManagedTemplate : undefined}
+        onDeleteTemplate={capabilities?.canEditTemplates && capabilities?.canManageCatalogue ? deleteManagedTemplate : undefined}
         onRemoveActivityVenue={capabilities?.canEditActivity ? venue => removeManagedActivityLocation('venue', venue) : undefined}
         onRemoveActivityHall={capabilities?.canEditActivity ? hall => removeManagedActivityLocation('hall', hall) : undefined}
         onRemoveActivityTemplate={capabilities?.canEditActivity ? removeManagedActivityTemplate : undefined}

@@ -1115,6 +1115,15 @@
   color: var(--ui-danger-fg);
 }
 
+.map-management .map-management-link.map-management-danger {
+  padding: 5px 6px;
+  border-radius: var(--ui-r-xs);
+}
+
+.map-management-dialog-actions .map-management-dialog-delete {
+  margin-right: auto;
+}
+
 .map-management .map-management-danger:hover:not(:disabled),
 .map-management-dialog .map-management-danger:hover:not(:disabled) {
   background-color: var(--ui-danger-bg);

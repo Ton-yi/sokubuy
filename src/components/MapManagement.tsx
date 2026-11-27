@@ -101,7 +101,7 @@ type ModalState = PickerModal
   | { kind: 'remove-activity-hall'; hall: HallRow };
 
 type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void> };
-type DeleteAction = { label: string; onClick: () => void };
+type DeleteAction = { label: string; shortLabel?: string; onClick: () => void };
 
 const blankVenue = { name: '', address: '', description: '' };
 const draftCount = (file: MapTemplateFile) => file.cells.reduce((count, cell) => count + (cell.split === 'double' ? 2 : 1), 0);
@@ -203,7 +203,10 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, deleteAct
     <div className="map-management-template-actions">
       <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>
       {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}><Pencil size={14} />编辑模板<ArrowRight size={13} /></button>}
-      {deleteAction && <DeleteButton action={deleteAction} disabled={blocked} />}
+      {deleteAction && <button type="button" className="map-management-link map-management-danger" disabled={blocked}
+        aria-label={deleteAction.label} title={deleteAction.label} onClick={deleteAction.onClick}>
+        <Trash2 size={14} aria-hidden="true" />{deleteAction.shortLabel ?? '删除'}
+      </button>}
       {apply && <button type="button" className="map-management-button" disabled={blocked} onClick={apply.onClick}><ArrowRight size={14} />{apply.label}</button>}
     </div>
   </article>;
@@ -393,8 +396,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const syncedTeamTemplate = teamTemplate && !('localOnly' in teamTemplate && teamTemplate.localOnly) ? teamTemplate : undefined;
     const sameHallTeamTemplate = teamTemplate && teamTemplate.hallId === template.hallId ? teamTemplate : undefined;
     const syncedHallTeamTemplate = syncedTeamTemplate && selectedHall && syncedTeamTemplate.hallId === selectedHall.id ? syncedTeamTemplate : undefined;
+    const deleteTarget = activityView ? sameHallTeamTemplate : template;
     const editable = Boolean(teamTemplate);
-    const deletable = canEdit && editable && onDeleteTemplate && template.revision > 0;
+    const deletable = Boolean(canEdit && deleteTarget && onDeleteTemplate && deleteTarget.revision > 0);
     const day = activity?.day ?? null;
     const appliedTab = activityView && context?.tab === 'applied';
     const dayUse = appliedUseOnDay(uses, day);
@@ -411,9 +415,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const openApply = () => { if (applicable && selectedHall) previewActivityTemplate(template, selectedHall); };
     let deleteAction: DeleteAction | undefined;
     if (activityView && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
-      deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, onClick: () => openModal({ kind: 'remove-activity-template', template }) };
-    } else if (!activityView && deletable) {
-      deleteAction = { label: `从团队删除地图模板 ${template.file.name}`, onClick: () => openModal({ kind: 'delete-template', template }) };
+      deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, shortLabel: '移除草稿', onClick: () => openModal({ kind: 'remove-activity-template', template }) };
+    } else if (deletable && deleteTarget) {
+      deleteAction = { label: `从团队删除地图模板 ${deleteTarget.file.name}`, shortLabel: '删除', onClick: () => openModal({ kind: 'delete-template', template: deleteTarget }) };
     }
     const canSync = Boolean(newer && selectedHall && newer.hallId === selectedHall.id && canChooseActivityTemplate && availableTeamTemplateIds.has(newer.id));
     const update: RevisionUpdate | undefined = newer && dayUse ? {
@@ -511,6 +515,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     return labels;
   }
   const previewLabels = previewLabelsForModal();
+  const previewDeleteTarget = modal?.kind === 'preview' && !modal.activityDraft && canEdit && onDeleteTemplate
+    ? (activityView
+      ? templates.find(row => row.id === modal.template.id && row.hallId === modal.template.hallId && row.revision > 0)
+      : modal.template.revision > 0 ? modal.template : undefined)
+    : undefined;
 
   return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
     <header className="map-management-header">
@@ -736,6 +745,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           </p>)}
         {localError}
         <div className="map-management-dialog-actions">
+          {previewDeleteTarget && <button className="map-management-button map-management-danger map-management-dialog-delete" type="button" disabled={blocked}
+            aria-label={`从团队删除地图模板 ${previewDeleteTarget.file.name}`}
+            onClick={() => openModal({ kind: 'delete-template', template: previewDeleteTarget })}><Trash2 size={15} />删除模板</button>}
           <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>关闭预览</button>
           {((modal.kind === 'preview' && (modal.activityDraft ? canEditActivity && onOpenActivityDraft : canEdit && modal.editable !== false)) ||
             (modal.kind === 'apply' && applyEmpty && canEdit)) &&
