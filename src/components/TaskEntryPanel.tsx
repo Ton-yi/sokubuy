@@ -19,6 +19,7 @@ type Props = {
   renderCatalogImages?: (images: readonly FieldDemandImage[]) => ReactNode;
   onSave: (draft: TaskEntryDraft, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 type DraftImage = { id: number; file: File };
@@ -84,7 +85,7 @@ function amount(raw: string, label: string, min: number, max = Number.MAX_SAFE_I
 }
 
 export default function TaskEntryPanel({ catalog, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
-  renderCatalogImages, onSave, onClose }: Props) {
+  renderCatalogImages, onSave, onClose, onDirtyChange }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
     ?? (initialBoothId ? catalog.halls.find(hall => hall.booths.some(booth => booth.id === initialBoothId)) : undefined);
@@ -139,9 +140,24 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
+  const hasDraft = customer.trim().length > 0
+    || products.length > 1
+    || products.some(product => product.name.trim().length > 0 || product.price.trim().length > 0
+      || product.cap.trim().length > 0 || product.quantity.trim() !== '1' || product.productImages.length > 0)
+    || priority !== 'normal'
+    || orderNote.trim().length > 0 || orderPictures.length > 0
+    || Boolean((boothName !== undefined && boothName !== existingBoothName) || boothNameError)
+    || boothUrlChanged
+    || Object.values(boothUrlDrafts).some(draft => draft.value !== draft.original)
+    || changedBooth
+    || Object.values(boothDrafts).some(draft => draft.text.trim() !== draft.original.trim() || draft.catalogImages.length > 0);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useEffect(() => { onDirtyChangeRef.current = onDirtyChange; });
+  useEffect(() => { onDirtyChangeRef.current?.(hasDraft); }, [hasDraft]);
   useEffect(() => () => {
     request.current?.abort();
     if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
+    onDirtyChangeRef.current?.(false);
   }, []);
 
   function changeHall(id: string) {
@@ -246,7 +262,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), images: orderPictures.map(image => image.file) } } : {}),
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
-      if (!keepOpen) { onClose(); return; }
+      if (!keepOpen) { onDirtyChangeRef.current?.(false); onClose(); return; }
       boothField.confirm('');
       boothField.clearCircleName();
       setProducts([blankProduct(nextId.current++)]);

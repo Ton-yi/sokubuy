@@ -21,6 +21,7 @@ type Props = {
   dayLabel: (day: string | null) => string;
   onSaved: (taskId: string, signal: AbortSignal) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 type Attempt = {
@@ -32,7 +33,7 @@ type Attempt = {
 const noBooths = [] as const;
 const hallLabel = (hall: TaskEntryHall) => [hall.venueName, hall.name].filter(Boolean).join(' · ');
 
-export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDays, disabled, soleBoothTask, dayLabel, onSaved, onRefresh }: Props) {
+export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDays, disabled, soleBoothTask, dayLabel, onSaved, onRefresh, onDirtyChange }: Props) {
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const sourceDay = row.eventDay ?? null;
@@ -78,7 +79,13 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
   catch (cause) { invalid = cause instanceof Error ? cause.message : '请核对商品资料。'; }
   const changed = !!invalid || Object.keys(patch).length > 0 || locationChanged || nameChanged;
 
-  useEffect(() => () => inFlight.current?.abort(), []);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useEffect(() => { onDirtyChangeRef.current = onDirtyChange; });
+  useEffect(() => { onDirtyChangeRef.current?.(changed); }, [changed]);
+  useEffect(() => () => {
+    inFlight.current?.abort();
+    onDirtyChangeRef.current?.(false);
+  }, []);
 
   function rebase() {
     attempt.current = undefined;
