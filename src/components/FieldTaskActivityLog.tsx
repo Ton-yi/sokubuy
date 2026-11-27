@@ -41,6 +41,9 @@ const commandLabels: Record<string, string> = {
   field_formal_settlement_propose_transfer: '提出结算后移日',
   field_formal_settlement_approve: '批准正式结算更正',
   field_formal_settlement_reject: '驳回正式结算更正',
+  customer_portal_add: '客户自主新增需求',
+  customer_portal_edit: '客户自主编辑需求',
+  customer_portal_remove: '客户自主撤回需求',
 };
 
 function taskContext(task: TaskActivitySubject) {

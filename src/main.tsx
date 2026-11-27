@@ -27,11 +27,29 @@ if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigat
   });
 }
 
-const client = getSupabaseClient();
-client?.auth.onAuthStateChange((event, session) => {
-  if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
-    discardOtherFieldMediaActors(client, session?.user.id ?? null);
-    void syncFieldImageByteActor(client, session?.user.id ?? null);
-    void syncFieldPushActor(session?.user.id ?? null).catch(() => {});
-  }
-});
+let staffSessionSyncStarted = false;
+
+function startStaffSessionSync() {
+  if (staffSessionSyncStarted) return;
+  staffSessionSyncStarted = true;
+  const client = getSupabaseClient();
+  client?.auth.onAuthStateChange((event, session) => {
+    if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+      discardOtherFieldMediaActors(client, session?.user.id ?? null);
+      void syncFieldImageByteActor(client, session?.user.id ?? null);
+      void syncFieldPushActor(session?.user.id ?? null).catch(() => {});
+    }
+  });
+}
+
+// 客户免登录 #portal= 页面只使用无持久会话的匿名客户端；直接打开时不唤醒员工登录态、缓存或推送同步。
+if (!window.location.hash.startsWith('#portal=')) {
+  startStaffSessionSync();
+} else {
+  const onLeavePortal = () => {
+    if (window.location.hash.startsWith('#portal=')) return;
+    window.removeEventListener('hashchange', onLeavePortal);
+    startStaffSessionSync();
+  };
+  window.addEventListener('hashchange', onLeavePortal);
+}

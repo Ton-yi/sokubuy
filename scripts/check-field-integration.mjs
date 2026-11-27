@@ -574,7 +574,22 @@ try {
     await verify(file);
   }
 
-  for (const table of ['public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
+  stage = 'customer portal';
+  const portalSource = await readFile(new URL('../database/customer-portal.sql', import.meta.url));
+  const portalMigration = await readFile(new URL('../supabase/migrations/20261127080000_customer_portal.sql', import.meta.url));
+  assert.deepEqual(portalMigration, portalSource, 'Customer portal migration must be byte-identical to its SQL source.');
+  assert.ok(!portalMigration.includes(13), 'Customer portal SQL requires LF line endings.');
+  assert.ok(!portalMigration.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Customer portal SQL must omit the BOM.');
+  await db.exec(new TextDecoder('utf-8', { fatal: true }).decode(portalMigration));
+  for (const file of ['verify-customer-portal.sql', 'verify-field-task-activity-log.sql', 'verify-task-entry.sql',
+    'verify-task-booth-edit.sql', 'verify-task-single-edit.sql', 'verify-booth-info-url.sql', 'verify-field-formal-settlement.sql',
+    'verify-field-formal-settlement-transfer.sql', 'verify-field-booth-purchase.sql']) {
+    await verify(file);
+  }
+
+  assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
+  for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
+    'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
     'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
