@@ -88,6 +88,18 @@ export const DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY: CustomerPortalFieldPolicy = O
 export const CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET = 'stallrun-portal-notice-images';
 export const CUSTOMER_PORTAL_MAX_NOTICE_IMAGES = 6;
 export const CUSTOMER_PORTAL_NOTICE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+export const CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET = 'stallrun-demand-images';
+export const CUSTOMER_PORTAL_MAX_DEMAND_IMAGES = 6;
+export const CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+export const CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION = 'customer-portal-demand-images';
+export const CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
+
+export type CustomerPortalDemandImageUploadScope = { mode: 'add'; boothId?: string } | { mode: 'edit'; taskId: string };
+export type CustomerPortalDemandImageUploadResult = {
+  path: string; url: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; size: number; expiresAt: string;
+};
+export type CustomerPortalSignedDemandImagesResult = { urls: Record<string, string>; expiresAt: string };
+
 export const CUSTOMER_PORTAL_NOTICE_ACK_PREFIX = 'sokubuy.portal-notice-ack.v1:';
 
 export type CustomerPortalLinkSummary = {
@@ -205,6 +217,7 @@ export type CustomerPortalTask = {
   maxUnitPriceMinor: number | null;
   priority: DemandPriority;
   note: string | null;
+  demandImages: string[];
   externalImages: CustomerPortalExternalImage[];
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
@@ -264,6 +277,7 @@ export type CustomerPortalSnapshot = {
 };
 
 export type CustomerPortalAddItemDraft = {
+  images?: readonly string[];
   taskId?: string;
   name: string;
   quantity: number;
@@ -280,6 +294,7 @@ export type CustomerPortalAddDraft = {
 };
 
 export type CustomerPortalEditPatch = {
+  demandImages?: readonly string[];
   taskId: string;
   expectedVersion: string;
   itemName?: string;
@@ -391,6 +406,13 @@ export class CustomerPortalPolicyError extends CustomerPortalLockedError {
   constructor(message = '当前分享链接的填写规则或权限已调整，请刷新页面后重试。') {
     super(message);
     this.name = 'CustomerPortalPolicyError';
+  }
+}
+
+export class CustomerPortalQuotaError extends Error {
+  constructor(message = '图片上传已达数量或频率上限，请稍后再试或先移除未使用的附图。') {
+    super(message);
+    this.name = 'CustomerPortalQuotaError';
   }
 }
 
@@ -666,8 +688,154 @@ function portalText(value: unknown, max: number, multiline: boolean, trim: boole
   return text;
 }
 
-const noticeImageUuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const noticeImagePath = new RegExp(`^(?:${noticeImageUuid}/){3}${noticeImageUuid}\\.(?:jpg|jpeg|png|webp|gif)$`);
+const imageUuidSegment = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const noticeImagePath = new RegExp(`^(?:${imageUuidSegment}/){3}${imageUuidSegment}\\.(?:jpg|jpeg|png|webp|gif)$`);
+
+const demandImagePath = new RegExp(`^portal/(?:${imageUuidSegment}/){3}${imageUuidSegment}\\.(?:jpg|png|webp|gif)$`);
+const demandImageExtensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' } as const;
+const invalidImageResponse = '附图服务返回的数据无效，请刷新后重试。';
+
+export function isCustomerPortalDemandImagePath(value: unknown): value is string {
+  return typeof value === 'string' && demandImagePath.test(value);
+}
+
+function validateDemandImageList(value: unknown, message = '每项需求最多可附 6 张有效且不重复的图片。'): string[] {
+  if (!Array.isArray(value) || value.length > CUSTOMER_PORTAL_MAX_DEMAND_IMAGES
+    || !Array.from(value).every(isCustomerPortalDemandImagePath) || new Set(value).size !== value.length) throw new Error(message);
+  return [...value];
+}
+
+export function sameCustomerPortalDemandImages(a: readonly string[] | null | undefined, b: readonly string[] | null | undefined) {
+  return (a ?? []).length === (b ?? []).length && (a ?? []).every((path, index) => path === b?.[index]);
+}
+
+export function createCustomerPortalDemandImageDraft(discard: (paths: string[]) => void) {
+  const pending = new Set<string>();
+  return {
+    add(path: string) { if (isCustomerPortalDemandImagePath(path)) pending.add(path); },
+    commit(paths: readonly string[] = []) { for (const path of paths) pending.delete(path); },
+    retain(paths: readonly string[] = []) {
+      const removed = [...pending].filter(path => !paths.includes(path));
+      for (const path of removed) pending.delete(path);
+      if (removed.length) discard(removed);
+    },
+    pending: () => [...pending],
+  };
+}
+
+export function isSafePortalSignedImageUrl(client: SupabaseClient | null, url: unknown, expectedPath?: string): url is string {
+  if (typeof url !== 'string' || url.length > 2048 || /[\s\\\u0000-\u001f\u007f-\u009f]/u.test(url)) return false;
+  const raw = /^https?:\/\/([^/?#]+)(\/[^?#]*)\?/i.exec(url);
+  if (!raw || raw[1].includes('@')) return false;
+  try {
+    const parsed = new URL(url);
+    const base = client?.['supabaseUrl'] || client?.['storageUrl'] || client?.['functionsUrl']
+      || (portalCloudConfig.status === 'configured' ? portalCloudConfig.url : null);
+    if (!base || parsed.origin !== new URL(base).origin || parsed.username || parsed.password) return false;
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) return false;
+    const prefix = '/storage/v1/object/sign/' + CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET + '/';
+    // Compare before URL normalization too, since the parser removes dot segments.
+    if (raw[2] !== parsed.pathname || decodeURIComponent(parsed.pathname) !== parsed.pathname || !parsed.pathname.startsWith(prefix)) return false;
+    const path = parsed.pathname.slice(prefix.length);
+    return isCustomerPortalDemandImagePath(path) && (expectedPath === undefined || path === expectedPath)
+      && !!parsed.searchParams.get('token')?.trim();
+  } catch { return false; }
+}
+
+function validDemandMime(value: unknown): value is keyof typeof demandImageExtensions {
+  return typeof value === 'string' && Object.hasOwn(demandImageExtensions, value);
+}
+
+async function demandImageRequest(client: SupabaseClient, token: string, body: FormData | { action: 'sign' | 'discard'; paths: string[] },
+  signal: AbortSignal, timeout: number) {
+  const functionsUrl = client['functionsUrl'] ?? new URL('functions/v1', client['supabaseUrl'].replace(/\/?$/, '/'));
+  const endpoint = String(functionsUrl).replace(/\/$/, '') + '/' + CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION;
+  return withFieldRequestDeadline(signal, async deadline => {
+    const headers = new Headers({ 'x-customer-portal-token': token });
+    if (client['supabaseKey']) headers.set('apikey', client['supabaseKey']);
+    if (!(body instanceof FormData)) headers.set('Content-Type', 'application/json');
+    const response = await fetch(endpoint, {
+      method: 'POST', headers, signal: deadline, redirect: 'error', credentials: 'omit',
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    });
+    const row: unknown = await response.json().catch(() => null);
+    deadline.throwIfAborted();
+    if (!response.ok) {
+      const code = isRecord(row) ? row.code : null;
+      if (response.status === 403 && !(body instanceof FormData) && body.action === 'sign') throw new CustomerPortalAccessError();
+      if (response.status === 429 || code === 'quota_exceeded') throw new CustomerPortalQuotaError();
+      if (code === 'read_only') throw new CustomerPortalReadOnlyError();
+      if (code === 'policy_disabled') throw new CustomerPortalPolicyError();
+      if (code === 'locked') throw new CustomerPortalLockedError();
+      if (response.status === 403 || code === 'access_denied') throw new CustomerPortalAccessError();
+      if (response.status === 409 || code === 'conflict') throw new CustomerPortalConflictError();
+      if (response.status === 413) throw new Error('附图超过 8 MiB，请缩小后重试。');
+      if (response.status === 415) throw new Error('请选择内容与格式相符的 JPEG、PNG、WebP 或 GIF 图片。');
+      if (response.status === 400) throw new Error('附图请求无效，请检查图片和所选任务。');
+      throw new Error('附图服务暂时不可用，请稍后重试。');
+    }
+    return asRecord(row, invalidImageResponse);
+  }, timeout);
+}
+
+export async function uploadCustomerPortalDemandImage(client: SupabaseClient, token: string, file: File,
+  scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal): Promise<CustomerPortalDemandImageUploadResult> {
+  signal.throwIfAborted();
+  const normalized = normalizeTokenForRpc(token);
+  if (!scope || !(scope.mode === 'add' && !('taskId' in scope) && (scope.boothId === undefined || isUuid(scope.boothId))
+    || scope.mode === 'edit' && !('boothId' in scope) && isUuid(scope.taskId))) throw new Error('请选择有效的摊位或任务。');
+  const prepared = await prepareUploadImage(file, { maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES }, signal);
+  if (!validDemandMime(prepared.type) || prepared.size < 1 || prepared.size > CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES) {
+    throw new Error('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
+  }
+  const form = new FormData();
+  form.set('file', prepared, (prepared.name.replace(/\.[^.]*$/, '') || 'image') + '.' + demandImageExtensions[prepared.type]);
+  form.set('mode', scope.mode);
+  if (scope.mode === 'edit') form.set('taskId', scope.taskId);
+  else if (scope.boothId) form.set('boothId', scope.boothId);
+  const row = await demandImageRequest(client, normalized, form, signal, 60_000);
+  if (!isCustomerPortalDemandImagePath(row.path) || !isSafePortalSignedImageUrl(client, row.url, row.path)
+    || !validDemandMime(row.mimeType) || !isNonNegativeSafeInt(row.size) || row.size < 1 || row.size > CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES
+    || !isTimestamp(row.expiresAt)) throw new Error(invalidImageResponse);
+  return { path: row.path, url: row.url, mimeType: row.mimeType, size: row.size, expiresAt: row.expiresAt };
+}
+
+export async function signCustomerPortalDemandImages(client: SupabaseClient, token: string, paths: readonly string[],
+  signal: AbortSignal): Promise<CustomerPortalSignedDemandImagesResult> {
+  signal.throwIfAborted();
+  const normalized = normalizeTokenForRpc(token);
+  const unique = [...new Set(paths.filter(isCustomerPortalDemandImagePath))];
+  const urls: Record<string, string> = {};
+  let expiresAt: string | undefined;
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50);
+    const row = await demandImageRequest(client, normalized, { action: 'sign', paths: chunk }, signal, 15_000);
+    if (!isRecord(row.urls) || !isTimestamp(row.expiresAt)) throw new Error(invalidImageResponse);
+    for (const path of chunk) {
+      const url = row.urls[path];
+      if (isSafePortalSignedImageUrl(client, url, path)) urls[path] = url;
+    }
+    if (!expiresAt || Date.parse(row.expiresAt) < Date.parse(expiresAt)) expiresAt = row.expiresAt;
+  }
+  return { urls, expiresAt: expiresAt ?? new Date(Date.now() + 600_000).toISOString() };
+}
+
+export async function discardCustomerPortalDemandImages(client: SupabaseClient, token: string, paths: readonly string[],
+  signal: AbortSignal = new AbortController().signal): Promise<string[]> {
+  try {
+    signal.throwIfAborted();
+    const normalized = normalizeTokenForRpc(token);
+    const unique = [...new Set(paths.filter(isCustomerPortalDemandImagePath))];
+    const discarded = new Set<string>();
+    for (let i = 0; i < unique.length; i += 20) {
+      const chunk = unique.slice(i, i + 20);
+      const row = await demandImageRequest(client, normalized, { action: 'discard', paths: chunk }, signal, 15_000);
+      if (!Array.isArray(row.discarded)) return [];
+      for (const path of row.discarded) if (chunk.includes(path)) discarded.add(path);
+    }
+    return [...discarded];
+  } catch { return []; }
+}
 
 function noticeText(row: Record<string, unknown>, enabled: boolean, trim: boolean, message: string) {
   const title = portalText(row.title, 120, false, trim, message);
@@ -1075,6 +1243,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     const joinedBoothCodes = decodePairTuple(task.joinedBoothCodes, message);
     const boothInfoUrl = decodeNullableBoothInfoUrl(task.boothInfoUrl, message);
 
+    const demandImages = task.demandImages === undefined ? [] : validateDemandImageList(task.demandImages, message);
     const externalImages: CustomerPortalExternalImage[] = [];
     for (const imageEntry of task.externalImages) {
       const image = asRecord(imageEntry, message);
@@ -1127,6 +1296,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
       maxUnitPriceMinor: task.maxUnitPriceMinor,
       priority: task.priority as DemandPriority,
       note: task.note as string | null,
+      demandImages,
       externalImages,
       executionStatus: task.executionStatus as CustomerPortalTask['executionStatus'],
       resultStatus: task.resultStatus as CustomerPortalTask['resultStatus'],
@@ -1214,6 +1384,9 @@ function mapAnonPortalError(
   }
   if (error.code === '23514') {
     const serverMessage = error.message?.trim();
+    if (/^Portal demand image (draft|hourly upload|total) quota exceeded\.$/.test(serverMessage ?? '')) {
+      throw new CustomerPortalQuotaError();
+    }
     if (serverMessage === 'Adding new demands is disabled for this share link.') {
       throw new CustomerPortalPolicyError('当前分享链接未开放新增需求，请刷新页面核对最新权限。');
     }
@@ -1229,6 +1402,12 @@ function mapAnonPortalError(
       throw new CustomerPortalLockedError('活动或该活动日当前无法新增需求，请刷新页面核对最新状态。');
     }
     throw new CustomerPortalLockedError();
+  }
+  if (error.code === '23503' && error.message?.trim() === 'This demand image is unavailable or expired.') {
+    throw new Error('部分附图已失效或已移除，请重新上传后再提交。');
+  }
+  if (error.code === '22023' && error.message?.trim() === 'Up to ten product images are allowed per task.') {
+    throw new Error('该商品已有较多图片，单条需求最多保留 10 张商品图。');
   }
   if (error.code === '23P01') {
     throw new CustomerPortalOverlapError(
@@ -1873,6 +2052,7 @@ export async function addCustomerPortalDemand(
       throw new Error('每项商品的任务编号必须唯一且有效。');
     }
     seenTaskIds.add(taskId);
+    const images = item.images === undefined ? [] : validateDemandImageList(item.images);
     const name = validateItemName(item.name);
     if (!isQuantity(item.quantity)) {
       throw new Error('购买数量须为 1 至 1,000,000 的整数。');
@@ -1885,6 +2065,7 @@ export async function addCustomerPortalDemand(
       taskId,
       name,
       quantity: item.quantity,
+      ...(images.length ? { images } : {}),
       ...(item.referenceUnitPriceMinor === undefined ? {} : { referenceUnitPriceMinor: item.referenceUnitPriceMinor }),
       ...(item.maxUnitPriceMinor === undefined ? {} : { maxUnitPriceMinor: item.maxUnitPriceMinor }),
     };
@@ -1944,6 +2125,10 @@ export async function editCustomerPortalTask(
   };
   let changedFieldCount = 0;
 
+  if (patch.demandImages !== undefined) {
+    command.demandImages = validateDemandImageList(patch.demandImages);
+    changedFieldCount += 1;
+  }
   if (patch.itemName !== undefined) {
     command.itemName = validateItemName(patch.itemName);
     changedFieldCount += 1;

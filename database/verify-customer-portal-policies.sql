@@ -41,6 +41,20 @@ begin
   for r in select p.*,n.nspname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ('public','private') and strpos(p.proname,'customer_portal')>0
   loop
+    if r.nspname='public' and r.oid=any(array[
+      to_regprocedure('public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid)'),
+      to_regprocedure('public.customer_portal_finalize_demand_image_upload(text,uuid)'),
+      to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid)'),
+      to_regprocedure('public.customer_portal_authorize_demand_image_reads(text,jsonb)'),
+      to_regprocedure('public.customer_portal_claim_demand_image_discard(text,jsonb)')]) then
+      if not r.prosecdef or r.proconfig is distinct from array['search_path=""']
+        or not has_function_privilege('service_role',r.oid,'execute')
+        or has_function_privilege('anon',r.oid,'execute') or has_function_privilege('authenticated',r.oid,'execute')
+        or exists(select from aclexplode(coalesce(r.proacl,acldefault('f',r.proowner))) where grantee=0) then
+        raise exception 'Invalid service RPC configuration on %',r.proname;
+      end if;
+      continue;
+    end if;
     perform pg_temp.check_policy(r.proconfig=array['search_path=""'] and not has_function_privilege('service_role',r.oid,'execute')
       and not exists(select from aclexplode(coalesce(r.proacl,acldefault('f',r.proowner))) where grantee=0),r.proname||' configuration');
     if starts_with(r.proname,'customer_portal_') and r.oid<>'private.customer_portal_notice_image_in_use(text)'::regprocedure then
