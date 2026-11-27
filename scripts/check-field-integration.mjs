@@ -574,7 +574,20 @@ try {
     await verify(file);
   }
 
-  for (const table of ['public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
+  stage = 'customer portal';
+  const portalSource = await readFile(new URL('../database/customer-portal.sql', import.meta.url));
+  const portalMigration = await readFile(new URL('../supabase/migrations/20261127080000_customer_portal.sql', import.meta.url));
+  assert.deepEqual(portalMigration, portalSource, 'Customer portal migration must be byte-identical to its SQL source.');
+  await db.exec(portalMigration.toString('utf8'));
+  for (const file of ['verify-customer-portal.sql', 'verify-field-task-activity-log.sql', 'verify-task-entry.sql',
+    'verify-task-booth-edit.sql', 'verify-task-single-edit.sql', 'verify-booth-info-url.sql', 'verify-field-formal-settlement.sql',
+    'verify-field-formal-settlement-transfer.sql', 'verify-field-booth-purchase.sql']) {
+    await verify(file);
+  }
+
+  assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
+  for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
+    'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
     'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
