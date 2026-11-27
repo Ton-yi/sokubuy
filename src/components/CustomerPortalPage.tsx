@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
-  AlertTriangle, ChevronRight, ClipboardList, ExternalLink, Info, Lock, Pencil, Plus, RotateCw, Search,
+  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, Info, Lock, Pencil, Plus, ReceiptText, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
 } from 'lucide-react';
 import {
   addCustomerPortalDemand, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
-  CustomerPortalOverlapError, CustomerPortalReadOnlyError, editCustomerPortalTask, getCustomerPortalAnonClient,
+  CustomerPortalOverlapError, CustomerPortalPolicyError, CustomerPortalReadOnlyError,
+  DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, editCustomerPortalTask, getCustomerPortalAnonClient,
   loadCustomerPortalSnapshot, parseCustomerPortalHash, portalCatalogToTaskEntryCatalog, portalLockReasonLabel,
-  portalTaskToManagedTask, removeCustomerPortalTask, summarizePortalTasks,
-  type CustomerPortalAddDraft, type CustomerPortalAddResult, type CustomerPortalEditPatch, type CustomerPortalEditResult,
-  type CustomerPortalExternalImage, type CustomerPortalInfo, type CustomerPortalLockReason, type CustomerPortalSnapshot,
+  portalTaskToManagedTask, removeCustomerPortalTask, shouldShowPortalNotice, summarizePortalTasks, writePortalNoticeAck,
+  type CustomerPortalActiveNotice, type CustomerPortalAddDraft, type CustomerPortalAddItemDraft, type CustomerPortalAddResult,
+  type CustomerPortalEditPatch, type CustomerPortalEditResult, type CustomerPortalExternalImage, type CustomerPortalFieldMode,
+  type CustomerPortalFieldPolicy, type CustomerPortalInfo, type CustomerPortalLockReason, type CustomerPortalSnapshot,
   type CustomerPortalTask,
 } from '../lib/customer-portal.ts';
 import type { DemandPriority } from '../lib/cloud-demand.ts';
@@ -18,7 +20,7 @@ import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/tas
 import { managedTaskStatus, sortManagedTasks, taskBoothGroup, type ManagedTask } from '../lib/task-management.ts';
 import { isInteractiveRowTarget, shouldGuardEditorSwitch } from '../lib/task-management-ux.ts';
 import {
-  AppearanceSwitcher, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  AppearanceSwitcher, Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger, SegmentedControl, SegmentedControlItem,
 } from '../ui/index.ts';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
@@ -55,7 +57,7 @@ type AddSession = {
   boothValue: string;
   boothId?: string;
   partnerId?: string;
-  priority: DemandPriority;
+  priority: DemandPriority | '';
   note: string;
   products: ProductDraft[];
   nextId: number;
@@ -164,10 +166,6 @@ function sameField(key: FieldKey, a: EditFields, b: EditFields): boolean {
   return comparable(key, a[key]) === comparable(key, b[key]);
 }
 
-function sameFields(a: EditFields, b: EditFields): boolean {
-  return fieldKeys.every(key => sameField(key, a, b));
-}
-
 function displayField(key: FieldKey, value: string): string {
   if (key === 'priority') return priorityLabels[value as DemandPriority] ?? value;
   if (key === 'reference' || key === 'max') {
@@ -191,6 +189,30 @@ function useMediaQuery(query: string): boolean {
 
 function blankProduct(id: number): ProductDraft {
   return { id, name: '', quantity: '1', price: '', cap: '' };
+}
+
+function fieldModeOf(key: FieldKey, policy: CustomerPortalFieldPolicy): CustomerPortalFieldMode {
+  switch (key) {
+    case 'itemName':
+    case 'quantity':
+      return 'required';
+    case 'reference':
+      return policy.referenceUnitPriceMinor;
+    case 'max':
+      return policy.maxUnitPriceMinor;
+    case 'priority':
+      return policy.priority;
+    case 'note':
+      return policy.note;
+  }
+}
+
+function priorityInitialFor(mode: CustomerPortalFieldMode): DemandPriority | '' {
+  return mode === 'optional' ? 'normal' : '';
+}
+
+function noticeKeyOf(linkId: string, notice: CustomerPortalActiveNotice): string {
+  return `${linkId}:${notice.version}:${notice.contentHash}`;
 }
 
 /* --------------------------------------------------------------------------
@@ -273,8 +295,9 @@ function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
    Task editor (editable links, unlocked tasks only)
    -------------------------------------------------------------------------- */
 
-function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
+function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChange }: {
   task: CustomerPortalTask;
+  fieldPolicy: CustomerPortalFieldPolicy;
   sessions: MutableRefObject<Map<string, EditSession>>;
   actions: PortalActions;
   onSaved: (taskId: string, message: string) => void;
@@ -296,10 +319,18 @@ function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
   const formId = useId();
   const baseFields = fieldsOf(base);
   const latestFields = fieldsOf(task);
-  const dirty = !sameFields(fields, baseFields);
+  const visibleKeys = useMemo(() => fieldKeys.filter(key => fieldModeOf(key, fieldPolicy) !== 'hidden'), [fieldPolicy]);
+  const showRef = fieldModeOf('reference', fieldPolicy) !== 'hidden';
+  const showMax = fieldModeOf('max', fieldPolicy) !== 'hidden';
+  const showPriority = fieldModeOf('priority', fieldPolicy) !== 'hidden';
+  const showNote = fieldModeOf('note', fieldPolicy) !== 'hidden';
+  const hasHiddenField = visibleKeys.length !== fieldKeys.length;
+  const priceGridCols = 1 + (showRef ? 1 : 0) + (showMax ? 1 : 0);
+  const dirty = visibleKeys.some(key => !sameField(key, fields, baseFields));
   const versionDrift = task.taskVersion !== base.taskVersion;
-  const diffKeys = fieldKeys.filter(key => !sameField(key, fields, latestFields));
+  const diffKeys = visibleKeys.filter(key => !sameField(key, fields, latestFields));
   const capWarning = (() => {
+    if (!showRef || !showMax) return false;
     const reference = softAmount(fields.reference);
     const cap = softAmount(fields.max);
     return reference != null && cap != null && cap < reference;
@@ -363,6 +394,11 @@ function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
       const choice = choices[key] ?? (sameField(key, fields, baseFields) ? 'theirs' : 'mine');
       if (choice === 'theirs') (merged as Record<FieldKey, string>)[key] = latestFields[key];
     }
+    for (const key of fieldKeys) {
+      if (fieldModeOf(key, fieldPolicy) === 'hidden') {
+        (merged as Record<FieldKey, string>)[key] = latestFields[key];
+      }
+    }
     setBase(task);
     setFields(merged);
     setConflict(false);
@@ -379,28 +415,41 @@ function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
     let next: CustomerPortalTask;
     try {
       const itemName = fields.itemName.trim();
-      if (!itemName) throw new Error('请填写商品名称。');
+      if (!itemName) throw new Error('请填写必填项「商品名称」。');
       const minQuantity = base.quantityRequested === 0 ? 0 : 1;
       const quantity = parseAmount(fields.quantity, '需求数量', minQuantity, 1_000_000);
-      if (quantity == null) throw new Error('请填写需求数量。');
+      if (quantity == null) throw new Error('请填写必填项「需求数量」。');
       if (quantity === 0 && quantity !== base.quantityRequested) {
         throw new Error('需求数量须介于 1 至 1,000,000 之间。');
       }
-      const reference = parseAmount(fields.reference, '参考单价', 0);
-      const max = parseAmount(fields.max, '单价上限', 0);
-      const note = fields.note.trim() ? fields.note : null;
+      if (fieldPolicy.referenceUnitPriceMinor === 'required' && !normalizeDigits(fields.reference)) {
+        throw new Error('请填写必填项「参考单价」。');
+      }
+      if (fieldPolicy.maxUnitPriceMinor === 'required' && !normalizeDigits(fields.max)) {
+        throw new Error('请填写必填项「单价上限」。');
+      }
+      if (fieldPolicy.priority === 'required' && !fields.priority) {
+        throw new Error('请选择必填项「优先级」。');
+      }
+      if (fieldPolicy.note === 'required' && !fields.note.trim()) {
+        throw new Error('请填写必填项「备注」。');
+      }
+      const reference = showRef ? parseAmount(fields.reference, '参考单价', 0) : base.referenceUnitPriceMinor;
+      const max = showMax ? parseAmount(fields.max, '单价上限', 0) : base.maxUnitPriceMinor;
+      const priorityValue = showPriority ? (fields.priority as DemandPriority) : base.priority;
+      const note = showNote ? (fields.note.trim() ? fields.note : null) : base.note;
       const baseNote = base.note?.trim() ? base.note : null;
       patch = { taskId: base.taskId, expectedVersion: base.taskVersion };
       if (itemName !== base.itemName) patch.itemName = itemName;
       if (quantity !== base.quantityRequested) patch.quantityRequested = quantity;
-      if (reference !== base.referenceUnitPriceMinor) patch.referenceUnitPriceMinor = reference;
-      if (max !== base.maxUnitPriceMinor) patch.maxUnitPriceMinor = max;
-      if (fields.priority !== base.priority) patch.priority = fields.priority;
-      if (note !== baseNote) patch.note = note;
+      if (showRef && reference !== base.referenceUnitPriceMinor) patch.referenceUnitPriceMinor = reference;
+      if (showMax && max !== base.maxUnitPriceMinor) patch.maxUnitPriceMinor = max;
+      if (showPriority && priorityValue !== base.priority) patch.priority = priorityValue;
+      if (showNote && note !== baseNote) patch.note = note;
       if (Object.keys(patch).length === 2) throw new Error('没有需要保存的修改。');
       next = {
         ...base, itemName, quantityRequested: quantity, referenceUnitPriceMinor: reference, maxUnitPriceMinor: max,
-        priority: fields.priority, note,
+        priority: priorityValue, note,
       };
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '请核对输入内容。');
@@ -430,6 +479,7 @@ function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
         return;
       }
       if (
+        cause instanceof CustomerPortalPolicyError ||
         cause instanceof CustomerPortalLockedError ||
         cause instanceof CustomerPortalAccessError ||
         cause instanceof CustomerPortalReadOnlyError
@@ -489,41 +539,62 @@ function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
         <Button variant="primary" size="sm" scene="crisp" onClick={applyChoices}>按所选内容继续编辑</Button>
       </div>}
     </section>}
+    {hasHiddenField && <p className="customer-portal-detail__hint" role="status">
+      部分字段由主办团队统一维护，此处仅显示允许编辑的项目。
+    </p>}
     <label className="customer-portal-detail__field">
-      <span>{fieldLabels.itemName}</span>
+      <span>{fieldLabels.itemName}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
       <input value={fields.itemName} maxLength={300} required onChange={event => update('itemName', event.currentTarget.value)} />
     </label>
-    <div className="customer-portal-detail__grid">
+    <div className="customer-portal-detail__grid" data-columns={priceGridCols}>
       <label className="customer-portal-detail__field">
-        <span>{fieldLabels.quantity}</span>
+        <span>{fieldLabels.quantity}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
         <input value={fields.quantity} inputMode="numeric" pattern="[0-9]*" required
           onChange={event => update('quantity', event.currentTarget.value)} />
       </label>
-      <label className="customer-portal-detail__field">
-        <span>{fieldLabels.reference}（日元）</span>
-        <input value={fields.reference} inputMode="numeric" pattern="[0-9]*" placeholder="未填写"
+      {showRef && <label className="customer-portal-detail__field">
+        <span>
+          {fieldLabels.reference}（日元）
+          {fieldPolicy.referenceUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+        </span>
+        <input value={fields.reference} inputMode="numeric" pattern="[0-9]*"
+          required={fieldPolicy.referenceUnitPriceMinor === 'required'}
+          placeholder={fieldPolicy.referenceUnitPriceMinor === 'required' ? '必填' : '未填写'}
           onChange={event => update('reference', event.currentTarget.value)} />
-      </label>
-      <label className="customer-portal-detail__field">
-        <span>{fieldLabels.max}（日元）</span>
-        <input value={fields.max} inputMode="numeric" pattern="[0-9]*" placeholder="未填写"
+      </label>}
+      {showMax && <label className="customer-portal-detail__field">
+        <span>
+          {fieldLabels.max}（日元）
+          {fieldPolicy.maxUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+        </span>
+        <input value={fields.max} inputMode="numeric" pattern="[0-9]*"
+          required={fieldPolicy.maxUnitPriceMinor === 'required'}
+          placeholder={fieldPolicy.maxUnitPriceMinor === 'required' ? '必填' : '未填写'}
           aria-invalid={capWarning || undefined} onChange={event => update('max', event.currentTarget.value)} />
-      </label>
+      </label>}
     </div>
     {capWarning && <p className="customer-portal-detail__warn" role="status">单价上限低于参考单价，请确认。</p>}
-    <fieldset className="customer-portal-detail__radio-group">
-      <legend>{fieldLabels.priority}</legend>
+    {showPriority && <fieldset className="customer-portal-detail__radio-group">
+      <legend>
+        {fieldLabels.priority}
+        {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+      </legend>
       {priorityOrder.map(value => <label key={value} data-checked={fields.priority === value || undefined}>
         <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
           onChange={() => update('priority', value)} />
         <span>{priorityLabels[value]}</span>
       </label>)}
-    </fieldset>
-    <label className="customer-portal-detail__field">
-      <span>{fieldLabels.note}</span>
-      <textarea value={fields.note} maxLength={2000} rows={3} placeholder="给主办团队的补充说明"
+    </fieldset>}
+    {showNote && <label className="customer-portal-detail__field">
+      <span>
+        {fieldLabels.note}
+        {fieldPolicy.note === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+      </span>
+      <textarea value={fields.note} maxLength={2000} rows={3}
+        required={fieldPolicy.note === 'required'}
+        placeholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明' : '给主办团队的补充说明'}
         onChange={event => update('note', event.currentTarget.value)} />
-    </label>
+    </label>}
     {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
     <div className="customer-portal-detail__actions">
       <Button variant="ghost" size="md" scene="crisp" disabled={!dirty || busy} onClick={acceptLatest}>还原</Button>
@@ -538,11 +609,13 @@ function TaskEditor({ task, sessions, actions, onSaved, onDirtyChange }: {
    Task detail (view + optional editor)
    -------------------------------------------------------------------------- */
 
-function TaskDetail({ task, managed, portal, canEdit, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
+function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
   task: CustomerPortalTask;
   managed: ManagedTask;
   portal: CustomerPortalInfo;
   canEdit: boolean;
+  canRemove: boolean;
+  fieldPolicy: CustomerPortalFieldPolicy;
   editSessions: MutableRefObject<Map<string, EditSession>>;
   actions: PortalActions;
   onClose: () => void;
@@ -607,15 +680,15 @@ function TaskDetail({ task, managed, portal, canEdit, editSessions, actions, onC
     {task.locked && <p className="customer-portal-detail__lock" role="status">
       <Lock size={14} aria-hidden="true" /><span>{portalLockReasonLabel(task.lockReason) || '该需求当前已锁定，暂不可修改'}</span>
     </p>}
-    {!editable && task.note && <section className="customer-portal-detail__section" aria-label="备注">
+    {(!editable || fieldPolicy.note === 'hidden') && task.note && <section className="customer-portal-detail__section" aria-label="备注">
       <h3>备注</h3>
       <p className="customer-portal-detail__note">{task.note}</p>
     </section>}
     <ImageStrip images={requestImages} label="商品图" />
     <ImageStrip images={boothImages} label="品书图" />
 
-    {editable && <TaskEditor key={task.taskId} task={task} sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
-    {editable && <div className="customer-portal-detail__withdraw">
+    {editable && <TaskEditor key={task.taskId} task={task} fieldPolicy={fieldPolicy} sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
+    {editable && canRemove && <div className="customer-portal-detail__withdraw">
       <div>
         <strong>不再需要这项商品？</strong>
         <p>尚未开始购买的需求可以撤回。</p>
@@ -680,11 +753,12 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPolicy, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   sessionKey: number;
   sessions: MutableRefObject<Map<number, AddSession>>;
   transitioning: boolean;
   catalog: TaskEntryCatalog;
+  fieldPolicy: CustomerPortalFieldPolicy;
   frozenDays: readonly (string | null)[];
   days: readonly string[];
   target: AddTarget;
@@ -719,7 +793,8 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
     boothId: firstBooth?.id,
     partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   }, undefined, hall?.numbering);
-  const [priority, setPriority] = useState<DemandPriority>(() => savedSession?.priority ?? 'normal');
+  const priorityInitial = priorityInitialFor(fieldPolicy.priority);
+  const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
   const [note, setNote] = useState(() => savedSession?.note ?? '');
   const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
   const [busy, setBusy] = useState(() => Boolean(savedSession?.submitting) || transitioning);
@@ -732,9 +807,24 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
   const dirtyReporter = useRef(onDirtyChange);
   dirtyReporter.current = onDirtyChange;
   const selected = field.selected;
-  const dirty = products.length > 1 || priority !== 'normal' || Boolean(note.trim())
-    || products.some(product => product.name.trim() || normalizeDigits(product.price) || normalizeDigits(product.cap)
-      || normalizeDigits(product.quantity) !== '1');
+  const showRef = fieldPolicy.referenceUnitPriceMinor !== 'hidden';
+  const showMax = fieldPolicy.maxUnitPriceMinor !== 'hidden';
+  const showPriority = fieldPolicy.priority !== 'hidden';
+  const showNote = fieldPolicy.note !== 'hidden';
+  const priceGridCols = 1 + (showRef ? 1 : 0) + (showMax ? 1 : 0);
+  useEffect(() => {
+    if (fieldPolicy.priority === 'optional' && priority === '') setPriority('normal');
+  }, [fieldPolicy.priority, priority]);
+  const priorityDirty = showPriority && priority !== priorityInitial;
+  const noteDirty = showNote && Boolean(note.trim());
+  const dirty = products.length > 1 || priorityDirty || noteDirty
+    || products.some(product => {
+      if (product.name.trim()) return true;
+      if (normalizeDigits(product.quantity) !== '1') return true;
+      if (showRef && normalizeDigits(product.price)) return true;
+      if (showMax && normalizeDigits(product.cap)) return true;
+      return false;
+    });
 
   function setAttempt(next: { payload: string; id: string } | undefined) {
     attempt.current = next;
@@ -803,24 +893,40 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
       if (!hall) throw new Error('请选择活动日与展厅。');
       if (!field.booth) throw new Error('请从所选展厅的地图中选择摊位。');
       if (field.locationError) throw new Error(field.locationError);
-      const items = products.map((product, index) => {
+      if (showPriority && fieldPolicy.priority === 'required' && !priority) {
+        throw new Error('请选择必填项「优先级」。');
+      }
+      if (showNote && fieldPolicy.note === 'required' && !note.trim()) {
+        throw new Error('请填写必填项「备注」。');
+      }
+      const items: CustomerPortalAddItemDraft[] = products.map((product, index) => {
         const label = products.length > 1 ? `第 ${index + 1} 项商品的` : '';
         const name = product.name.trim();
         if (!name) throw new Error(`请填写${label}商品名称。`);
         const quantity = parseAmount(product.quantity, `${label}需求数量`, 1, 1_000_000);
         if (quantity == null) throw new Error(`请填写${label}需求数量。`);
-        return {
-          name,
-          quantity,
-          referenceUnitPriceMinor: parseAmount(product.price, `${label}参考单价`, 0),
-          maxUnitPriceMinor: parseAmount(product.cap, `${label}单价上限`, 0),
-        };
+        const item: CustomerPortalAddItemDraft = { name, quantity };
+        if (showRef) {
+          const ref = parseAmount(product.price, `${label}参考单价`, 0);
+          if (fieldPolicy.referenceUnitPriceMinor === 'required' && ref == null) {
+            throw new Error(`请填写${label}必填项「参考单价」。`);
+          }
+          item.referenceUnitPriceMinor = ref;
+        }
+        if (showMax) {
+          const cap = parseAmount(product.cap, `${label}单价上限`, 0);
+          if (fieldPolicy.maxUnitPriceMinor === 'required' && cap == null) {
+            throw new Error(`请填写${label}必填项「单价上限」。`);
+          }
+          item.maxUnitPriceMinor = cap;
+        }
+        return item;
       });
       draft = {
         boothId: field.booth.id,
         ...(field.joined ? { joinedBoothId: field.joined.right.id } : {}),
-        priority,
-        ...(note.trim() ? { note } : {}),
+        ...(showPriority ? { priority: (priority || 'normal') as DemandPriority } : {}),
+        ...(showNote && note.trim() ? { note } : {}),
         items,
       };
     } catch (cause) {
@@ -849,6 +955,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
       if (
         cause instanceof CustomerPortalConflictError ||
         cause instanceof CustomerPortalLockedError ||
+        cause instanceof CustomerPortalPolicyError ||
         cause instanceof CustomerPortalAccessError ||
         cause instanceof CustomerPortalReadOnlyError ||
         cause instanceof CustomerPortalOverlapError
@@ -918,7 +1025,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
           {products.map((product, index) => {
             const price = softAmount(product.price);
             const cap = softAmount(product.cap);
-            const capWarning = price != null && cap != null && cap < price;
+            const capWarning = showRef && showMax && price != null && cap != null && cap < price;
             return <li key={product.id} className="customer-portal-detail__product">
               <div className="customer-portal-detail__product-head">
                 <strong className="ui-num">商品 {index + 1}</strong>
@@ -928,26 +1035,37 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
                 </Button>}
               </div>
               <label className="customer-portal-detail__field">
-                <span>商品名称</span>
+                <span>商品名称<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
                 <input value={product.name} maxLength={300} required data-product-name
                   onChange={event => updateProduct(product.id, { name: event.currentTarget.value })} />
               </label>
-              <div className="customer-portal-detail__grid">
+              <div className="customer-portal-detail__grid" data-columns={priceGridCols}>
                 <label className="customer-portal-detail__field">
-                  <span>需求数量</span>
+                  <span>需求数量<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
                   <input value={product.quantity} inputMode="numeric" pattern="[0-9]*" required
                     onChange={event => updateProduct(product.id, { quantity: event.currentTarget.value })} />
                 </label>
-                <label className="customer-portal-detail__field">
-                  <span>参考单价（日元）</span>
-                  <input value={product.price} inputMode="numeric" pattern="[0-9]*" placeholder="选填"
+                {showRef && <label className="customer-portal-detail__field">
+                  <span>
+                    参考单价（日元）
+                    {fieldPolicy.referenceUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+                  </span>
+                  <input value={product.price} inputMode="numeric" pattern="[0-9]*"
+                    required={fieldPolicy.referenceUnitPriceMinor === 'required'}
+                    placeholder={fieldPolicy.referenceUnitPriceMinor === 'required' ? '必填' : '选填'}
                     onChange={event => updateProduct(product.id, { price: event.currentTarget.value })} />
-                </label>
-                <label className="customer-portal-detail__field">
-                  <span>单价上限（日元）</span>
-                  <input value={product.cap} inputMode="numeric" pattern="[0-9]*" placeholder="选填" aria-invalid={capWarning || undefined}
+                </label>}
+                {showMax && <label className="customer-portal-detail__field">
+                  <span>
+                    单价上限（日元）
+                    {fieldPolicy.maxUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+                  </span>
+                  <input value={product.cap} inputMode="numeric" pattern="[0-9]*"
+                    required={fieldPolicy.maxUnitPriceMinor === 'required'}
+                    placeholder={fieldPolicy.maxUnitPriceMinor === 'required' ? '必填' : '选填'}
+                    aria-invalid={capWarning || undefined}
                     onChange={event => updateProduct(product.id, { cap: event.currentTarget.value })} />
-                </label>
+                </label>}
               </div>
               {capWarning && <p className="customer-portal-detail__warn" role="status">单价上限低于参考单价，请确认。</p>}
             </li>;
@@ -959,18 +1077,26 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
         </Button>
       </fieldset>
 
-      <fieldset className="customer-portal-detail__radio-group" disabled={locked}>
-        <legend>优先级</legend>
+      {showPriority && <fieldset className="customer-portal-detail__radio-group" disabled={locked}>
+        <legend>
+          优先级
+          {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+        </legend>
         {priorityOrder.map(value => <label key={value} data-checked={priority === value || undefined}>
-          <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => setPriority(value)} />
+          <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => { setPriority(value); setError(''); }} />
           <span>{priorityLabels[value]}</span>
         </label>)}
-      </fieldset>
-      <label className="customer-portal-detail__field">
-        <span>备注</span>
-        <textarea value={note} maxLength={2000} rows={3} disabled={locked} placeholder="给主办团队的补充说明（选填）"
-          onChange={event => setNote(event.currentTarget.value)} />
-      </label>
+      </fieldset>}
+      {showNote && <label className="customer-portal-detail__field">
+        <span>
+          备注
+          {fieldPolicy.note === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+        </span>
+        <textarea value={note} maxLength={2000} rows={3} disabled={locked}
+          required={fieldPolicy.note === 'required'}
+          placeholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明' : '给主办团队的补充说明（选填）'}
+          onChange={event => { setNote(event.currentTarget.value); setError(''); }} />
+      </label>}
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
       <div className="customer-portal-detail__actions">
         <Button variant="ghost" size="md" scene="crisp" disabled={locked} onClick={onClose}>取消</Button>
@@ -985,6 +1111,54 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, frozenDay
 /* --------------------------------------------------------------------------
    Page shell states
    -------------------------------------------------------------------------- */
+
+function PortalNoticeDialog({ notice, open, mustRead, updated, onConfirm, onClose }: {
+  notice: CustomerPortalActiveNotice;
+  open: boolean;
+  mustRead: boolean;
+  updated: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return <Dialog open={open} onOpenChange={next => {
+    if (next) return;
+    if (mustRead) return;
+    onClose();
+  }}>
+    <DialogContent size="md" scene="crisp" showClose={!mustRead} closeLabel="关闭填写须知"
+      className="customer-portal-notice-dialog">
+      <DialogHeader className="customer-portal-notice-dialog__head" data-must-read={mustRead || undefined}>
+        <span className="customer-portal-notice-dialog__icon" data-tone={updated ? 'warn' : 'accent'} aria-hidden="true">
+          {updated ? <AlertTriangle size={18} /> : <ReceiptText size={18} />}
+        </span>
+        <div className="customer-portal-notice-dialog__title-wrap">
+          <DialogTitle className="customer-portal-notice-dialog__title">{notice.title || '填写须知'}</DialogTitle>
+          <div className="customer-portal-notice-dialog__meta">
+            <span className="customer-portal-notice-dialog__subtitle">主办团队填写说明</span>
+            <span className={updated ? 'customer-portal-notice-dialog__badge' : 'customer-portal-notice-dialog__version'}
+              data-tone={updated ? 'warn' : undefined}>
+              {updated ? <>说明已更新 · 第 <span className="ui-num">v{notice.version}</span> 版</>
+                : <>第 <span className="ui-num">v{notice.version}</span> 版</>}
+            </span>
+          </div>
+          <DialogDescription className="customer-portal-notice-dialog__desc">
+            {mustRead ? '请先阅读本须知再继续填写需求。' : '以下为主办团队提供的填写说明，可随时回来重看。'}
+          </DialogDescription>
+        </div>
+      </DialogHeader>
+      <DialogBody className="customer-portal-notice-dialog__body">
+        <div className="customer-portal-notice-dialog__content">{notice.body}</div>
+      </DialogBody>
+      <DialogFooter>
+        {mustRead
+          ? <Button variant="primary" size="md" scene="crisp" onClick={onConfirm}>
+            <Check size={14} aria-hidden="true" />我已阅读并知晓
+          </Button>
+          : <Button variant="primary" size="md" scene="crisp" onClick={onClose}>我知道了</Button>}
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
 
 function PortalTopbar({ children }: { children?: ReactNode }) {
   return <header className="customer-portal__topbar">
@@ -1058,6 +1232,10 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const [rowWithdrawId, setRowWithdrawId] = useState<string>();
   const [addingSessionKey, setAddingSessionKey] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [noticeManualOpen, setNoticeManualOpen] = useState(false);
+  const [ackedNotices, setAckedNotices] = useState<ReadonlySet<string>>(() => new Set());
+  const [noticeUpdated, setNoticeUpdated] = useState(false);
+  const seenNoticeRef = useRef<{ linkId: string; version: number; contentHash: string } | null>(null);
   const dirtyRef = useRef(false);
   const editSessions = useRef<Map<string, EditSession>>(new Map());
   const addSessions = useRef<Map<number, AddSession>>(new Map());
@@ -1162,10 +1340,13 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const summary = useMemo(() => summarizePortalTasks(portalTasks ?? []), [portalTasks]);
   const days = portal?.days ?? [];
   const canEdit = Boolean(portal?.effectiveCanEdit);
-  const canAdd = canEdit && Boolean(catalog?.canAdd) && Boolean(catalog?.halls.some(item => item.canAdd !== false
-    && item.booths.length > 0 && !portal?.frozenDays.includes(item.day)));
+  const fieldPolicy: CustomerPortalFieldPolicy = portal?.fieldPolicy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
+  const canAdd = canEdit && fieldPolicy.allowAdd && Boolean(catalog?.canAdd)
+    && Boolean(catalog?.halls.some(item => item.canAdd !== false && item.booths.length > 0
+      && !portal?.frozenDays.includes(item.day)));
+  const canRemove = canEdit && fieldPolicy.allowRemove;
   const panelHasEditor = canEdit && (
-    (panel.kind === 'add' && Boolean(catalog))
+    (panel.kind === 'add' && fieldPolicy.allowAdd && Boolean(catalog))
     || (panel.kind === 'task' && Boolean(taskMap.get(panel.taskId)) && !taskMap.get(panel.taskId)!.locked)
   );
   useEffect(() => {
@@ -1205,6 +1386,49 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const activeTaskId = panel.kind === 'task' ? panel.taskId : undefined;
   const boothAnchor = panel.kind === 'booth' ? managedMap.get(panel.taskId) : undefined;
   const activeBoothId = boothAnchor ? taskBoothGroup(boothAnchor.row) : undefined;
+
+  useEffect(() => {
+    setNoticeManualOpen(false);
+    setNoticeUpdated(false);
+    setAckedNotices(new Set());
+    seenNoticeRef.current = null;
+  }, [token]);
+
+  const activeNotice = portal?.notice ?? null;
+  const activeLinkId = portal?.linkId;
+  useEffect(() => {
+    if (phase !== 'ready' || !activeNotice || !activeLinkId) return;
+    const seen = seenNoticeRef.current;
+    if (seen && seen.linkId === activeLinkId
+      && (seen.version !== activeNotice.version || seen.contentHash !== activeNotice.contentHash)) {
+      setNoticeUpdated(true);
+    }
+    seenNoticeRef.current = { linkId: activeLinkId, version: activeNotice.version, contentHash: activeNotice.contentHash };
+  }, [phase, activeLinkId, activeNotice]);
+
+  useEffect(() => {
+    if (activeNotice) return;
+    seenNoticeRef.current = null;
+    if (noticeUpdated) setNoticeUpdated(false);
+    if (noticeManualOpen) setNoticeManualOpen(false);
+  }, [activeNotice, noticeManualOpen, noticeUpdated]);
+
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    if (canEdit && fieldPolicy.allowAdd) return;
+    if (panel.kind !== 'add') return;
+    if (addingSessionKey === panel.key) return;
+    addSessions.current.clear();
+    dirtyRef.current = false;
+    setDirty(false);
+    setPendingSwitch(undefined);
+    setPanel({ kind: 'none' });
+    setNotice({ tone: 'warn', text: '主办团队已关闭新增需求功能，已自动关闭新增表单。' });
+  }, [phase, canEdit, fieldPolicy.allowAdd, panel, addingSessionKey]);
+
+  useEffect(() => {
+    if (!canRemove && rowWithdrawId) setRowWithdrawId(undefined);
+  }, [canRemove, rowWithdrawId]);
 
   const reportDirty = useCallback((value: boolean) => {
     if (dirtyRef.current === value) return;
@@ -1256,12 +1480,14 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   }
 
   function requestAdd(target: AddTarget = {}) {
+    if (!canAdd) return;
     rememberFocus();
     const label = target.boothId ? `为 ${target.joinedBoothCode ?? '所选摊位'} 新增需求` : '新增需求';
     guardSwitch(label, false, () => setPanel({ kind: 'add', key: ++addKey.current, ...target }));
   }
 
   function requestQuickAdd(location: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) {
+    if (!canAdd) return;
     requestAdd({ day: location.day, hallId: location.id, boothId: booth.id, joinedBoothCode: joinedBoothCode ?? booth.code });
   }
 
@@ -1294,6 +1520,11 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       setNotice({ tone: 'warn', text: cause.message });
       return cause.message;
     }
+    if (cause instanceof CustomerPortalPolicyError) {
+      void load();
+      setNotice({ tone: 'warn', text: cause.message });
+      return cause.message;
+    }
     if (cause instanceof CustomerPortalLockedError || cause instanceof CustomerPortalConflictError) {
       void load();
       return cause.message;
@@ -1316,6 +1547,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   };
 
   async function withdraw(task: CustomerPortalTask): Promise<string | null> {
+    if (!canRemove) return '主办团队已关闭撤回需求功能。';
     if (!client || !token) return INVALID_MESSAGE;
     const key = `${task.taskId}:${task.taskVersion}`;
     const id = removeAttempt.current?.key === key ? removeAttempt.current.id : operationId();
@@ -1336,6 +1568,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       if (
         cause instanceof CustomerPortalConflictError ||
         cause instanceof CustomerPortalLockedError ||
+        cause instanceof CustomerPortalPolicyError ||
         cause instanceof CustomerPortalAccessError ||
         cause instanceof CustomerPortalReadOnlyError
       ) {
@@ -1410,6 +1643,34 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const expiresAt = portal.expiresAt ? new Date(portal.expiresAt) : null;
   const expiresSoon = expiresAt !== null && expiresAt.getTime() - Date.now() < 3 * 24 * 60 * 60 * 1000;
   const rowWithdrawTask = rowWithdrawId ? taskMap.get(rowWithdrawId) : undefined;
+  const noticeKey = activeNotice ? noticeKeyOf(portal.linkId, activeNotice) : null;
+  const noticeAcked = noticeKey ? ackedNotices.has(noticeKey) : false;
+  const needsAutoNotice = activeNotice !== null && !noticeAcked && shouldShowPortalNotice(portal.linkId, activeNotice);
+  const mustReadNotice = needsAutoNotice || noticeUpdated;
+  const noticeOpen = Boolean(activeNotice) && (mustReadNotice || noticeManualOpen);
+
+  function confirmNotice() {
+    if (!activeNotice) return;
+    writePortalNoticeAck(portal.linkId, { version: activeNotice.version, contentHash: activeNotice.contentHash });
+    const key = noticeKeyOf(portal.linkId, activeNotice);
+    setAckedNotices(previous => {
+      const next = new Set(previous);
+      next.add(key);
+      return next;
+    });
+    setNoticeUpdated(false);
+    setNoticeManualOpen(false);
+  }
+
+  function detailPlaceholderText(): string {
+    if (!canEdit) return '可查看每项需求的现场进度与购买结果。';
+    const parts: string[] = ['数量'];
+    if (fieldPolicy.referenceUnitPriceMinor !== 'hidden' || fieldPolicy.maxUnitPriceMinor !== 'hidden') parts.push('价格');
+    if (fieldPolicy.priority !== 'hidden') parts.push('优先级');
+    if (fieldPolicy.note !== 'hidden') parts.push('备注');
+    const withdraw = canRemove ? '，或撤回尚未开始购买的需求' : '';
+    return `可在详情中修改${parts.join('、')}${withdraw}。`;
+  }
 
   function renderRow(task: ManagedTask, meta: TaskRenderMeta) {
     const info = taskMap.get(task.row.taskId);
@@ -1449,10 +1710,10 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
             onClick={() => requestOpenTask(id)}>
             <Pencil size={14} aria-hidden="true" />
           </Button>
-          <Button variant="ghost" size="icon" scene="crisp" className="customer-portal__withdraw-action size-8"
+          {canRemove && <Button variant="ghost" size="icon" scene="crisp" className="customer-portal__withdraw-action size-8"
             aria-label={`撤回 ${info.itemName}`} title="撤回需求" onClick={() => setRowWithdrawId(id)}>
             <Undo2 size={14} aria-hidden="true" />
-          </Button>
+          </Button>}
         </span> : info.locked ? <LockReasonPopover reason={info.lockReason} itemName={info.itemName} />
           : <span className="customer-portal__row-chevron" aria-hidden="true"><ChevronRight size={15} /></span>}
       </td>
@@ -1465,7 +1726,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     const task = taskMap.get(panel.taskId);
     const managedTask = managedMap.get(panel.taskId);
     detailTitle = task ? task.itemName : '需求详情';
-    detail = task && managedTask ? <TaskDetail key={task.taskId} task={task} managed={managedTask} portal={portal} canEdit={canEdit}
+    detail = task && managedTask ? <TaskDetail key={task.taskId} task={task} managed={managedTask} portal={portal}
+      canEdit={canEdit} canRemove={canRemove} fieldPolicy={fieldPolicy}
       editSessions={editSessions} actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
       onRequestWithdraw={() => setRowWithdrawId(task.taskId)} onDirtyChange={reportDirty} />
       : <div className="customer-portal-detail" data-ui-scene="crisp">
@@ -1489,10 +1751,11 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
         onClose={requestClose} onOpenTask={requestOpenTask}
         onAdd={location && booth ? () => requestQuickAdd(location, booth, task.joinedBoothIds ? task.boothCode : undefined) : undefined} />;
     }
-  } else if (panel.kind === 'add' && catalog) {
+  } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
     detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions}
-      transitioning={addingSessionKey === panel.key} catalog={catalog} frozenDays={portal.frozenDays} days={days}
+      transitioning={addingSessionKey === panel.key} catalog={catalog} fieldPolicy={fieldPolicy}
+      frozenDays={portal.frozenDays} days={days}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }
@@ -1540,6 +1803,10 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
         {canEdit ? <Pencil size={12} aria-hidden="true" /> : <Lock size={12} aria-hidden="true" />}
         {canEdit ? '可编辑需求' : '只读查看'}
       </span>
+      {activeNotice && <Button variant="ghost" size="sm" scene="crisp" className="customer-portal__notice-trigger"
+        aria-label="查看填写须知" title="查看填写须知" onClick={() => setNoticeManualOpen(true)}>
+        <ReceiptText size={14} aria-hidden="true" />填写须知
+      </Button>}
       <Button variant="ghost" size="icon" scene="crisp" className="customer-portal__refresh size-9" aria-label="刷新清单"
         title="刷新清单" disabled={refreshing} onClick={() => void load()}>
         <RotateCw size={15} aria-hidden="true" data-spinning={refreshing || undefined} />
@@ -1681,8 +1948,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
           {detail ?? <div className="customer-portal__detail-placeholder">
             <ClipboardList size={24} aria-hidden="true" />
             <strong>选择一项需求查看详情</strong>
-            <p>{canEdit ? '可在详情中修改数量、价格、优先级与备注，或撤回尚未开始购买的需求。'
-              : '可查看每项需求的现场进度与购买结果。'}</p>
+            <p>{detailPlaceholderText()}</p>
             {canAdd && <Button variant="primary" size="md" scene="crisp" onClick={() => requestAdd()}>
               <Plus size={14} aria-hidden="true" />新增需求
             </Button>}
@@ -1709,7 +1975,11 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       </DialogContent>
     </Dialog>}
 
-    <WithdrawDialog task={rowWithdrawTask} open={Boolean(rowWithdrawTask)}
+    <WithdrawDialog task={rowWithdrawTask}
+      open={Boolean(canRemove && rowWithdrawTask && !rowWithdrawTask.locked)}
       onOpenChange={open => { if (!open) setRowWithdrawId(undefined); }} onConfirm={withdraw} />
+
+    {activeNotice && <PortalNoticeDialog notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
+      updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
   </main>;
 }
