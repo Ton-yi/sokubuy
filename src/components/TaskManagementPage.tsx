@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
   ExternalLink, FilterX, Plus, ReceiptText, RotateCw, Search, UserRound, X,
@@ -25,6 +25,9 @@ import {
   isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation, startTaskManagementReview,
   taskManagementReviewKey, writeTaskManagementReview, type TaskManagementReview,
 } from '../lib/task-management-review.ts';
+import {
+  isInteractiveRowTarget, resolveListFocus, shouldGuardEditorSwitch, taskTableColSpan, type TaskManagementEditorMode,
+} from '../lib/task-management-ux.ts';
 import {
   Button, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
 } from '../ui/index.ts';
@@ -57,8 +60,14 @@ type Props = TaskManagementScope & {
 };
 type DetailTab = 'edit' | 'comments' | 'history';
 type ReviewFilter = 'all' | 'pending' | 'confirmed';
-type Editor = 'task' | 'batch' | 'add' | 'booth';
-type EntryContext = { key: number; day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
+type Editor = TaskManagementEditorMode;
+type EntryTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
+type EntryContext = EntryTarget & { key: number };
+type DirtyFlags = { booth: boolean; item: boolean; assignment: boolean; entry: boolean };
+type PendingSwitch = { label: string; run: () => void };
+const cleanEditors: DirtyFlags = { booth: false, item: false, assignment: false, entry: false };
+const detailTabLabels: Record<DetailTab, string> = { edit: '编辑', comments: '评论', history: '变更记录' };
+const subPageLabels: Record<TaskManagementSubPage, string> = { tasks: '任务管理', reconciliation: '对照', log: '操作日志' };
 type Rosters = Map<string | null, EventMember[] | null>;
 const noDay = 'undated';
 const noAssignee = 'unassigned';
@@ -95,13 +104,14 @@ function useTaskManagementRosters({ client, userId, teamId, eventId }: TaskManag
   return rosters;
 }
 
-function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }: {
+function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh, onDirtyChange }: {
   scope: TaskManagementScope;
   task: ManagedTask;
   members: EventMember[] | null | undefined;
   writable: boolean;
   onSaved: () => Promise<void>;
   onRefresh: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const current = task.state.assigneeIds ?? [];
   const { selected: chosen, changed, toggle, reset } = useAssigneeSelection(current);
@@ -109,7 +119,11 @@ function AssignmentEditor({ scope, task, members, writable, onSaved, onRefresh }
   const [error, setError] = useState('');
   const lifetime = useRef<AbortController>(undefined);
   const attempt = useRef<{ payload: string; id: string }>(undefined);
+  const dirtyReporter = useRef(onDirtyChange);
+  dirtyReporter.current = onDirtyChange;
   useEffect(() => () => lifetime.current?.abort(), []);
+  useEffect(() => { dirtyReporter.current?.(changed); }, [changed]);
+  useEffect(() => () => dirtyReporter.current?.(false), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -177,12 +191,13 @@ function TaskSelectionCheck({ checked, indeterminate, disabled, onChange }: {
     onChange={event => onChange(event.currentTarget.checked)} />;
 }
 
-function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
+function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpenBooth }: {
   task: ManagedTask;
   days: readonly string[];
   review: TaskManagementReview | null;
   boothTasks: ManagedTask[];
   onConfirm: (tasks: ManagedTask[], checked: boolean) => void;
+  onOpenBooth: (task: ManagedTask) => void;
 }) {
   const { row } = task;
   const taskStatus = managedTaskStatus(task);
@@ -191,7 +206,12 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm }: {
   return <header className="task-management-detail-heading">
     <div className="task-management-detail-lead">
       <div className="task-management-detail-badges">
-        <span className="task-management-booth-pill ui-mono">{row.boothCode || '未匹配摊位'}</span>
+        <button type="button" className="task-management-booth-pill" onClick={() => onOpenBooth(task)}
+          aria-label={`查看并编辑整摊 ${row.boothCode || '未匹配摊位'}`}>
+          <span className="ui-mono">{row.boothCode || '未匹配摊位'}</span>
+          <span className="task-management-booth-pill-hint">查看整摊</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
         <span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span>
       </div>
       <h2>{row.itemName}</h2>
@@ -256,6 +276,21 @@ function ManagementWorkspace({
   const [itemEditorKey, setItemEditorKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch>();
+  const dirtyRef = useRef<DirtyFlags>(cleanEditors);
+  const [dirty, setDirty] = useState<DirtyFlags>(cleanEditors);
+  const guardRef = useRef<HTMLDivElement>(null);
+  const guardTitleId = useId();
+  const guardDescriptionId = useId();
+  const reportDirty = useCallback((key: keyof DirtyFlags, value: boolean) => {
+    if (dirtyRef.current[key] === value) return;
+    dirtyRef.current = { ...dirtyRef.current, [key]: value };
+    setDirty(dirtyRef.current);
+  }, []);
+  const handleBoothDirtyChange = useCallback((value: boolean) => reportDirty('booth', value), [reportDirty]);
+  const handleItemDirtyChange = useCallback((value: boolean) => reportDirty('item', value), [reportDirty]);
+  const handleAssignmentDirtyChange = useCallback((value: boolean) => reportDirty('assignment', value), [reportDirty]);
+  const handleEntryDirtyChange = useCallback((value: boolean) => reportDirty('entry', value), [reportDirty]);
   const callbacks = useRef({ onPageChange, onDayChange, onDaysLoaded });
   callbacks.current = { onPageChange, onDayChange, onDaysLoaded };
 
@@ -486,10 +521,14 @@ function ManagementWorkspace({
     if (!signal.aborted) setNotice('摊位资料已保存。');
   }
 
-  function openEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string) {
+  function entryTarget(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string): EntryTarget {
     const chosenHall = location ?? (hall && visibleHalls.length === 1 ? visibleHalls[0] : undefined);
     const chosenDay = chosenHall ? chosenHall.day : day ? day === noDay ? null : day : undefined;
-    setEntryContext(previous => ({ key: previous.key + 1, day: chosenDay, hallId: chosenHall?.id, boothId: booth?.id, joinedBoothCode }));
+    return { day: chosenDay, hallId: chosenHall?.id, boothId: booth?.id, joinedBoothCode };
+  }
+
+  function openEntry(target: EntryTarget) {
+    setEntryContext(previous => ({ key: previous.key + 1, ...target }));
     setEditor('add');
     setNotice('');
     void catalogReader.refresh();
@@ -617,12 +656,111 @@ function ManagementWorkspace({
     </div>
   </div>;
 
+  const renderedEditor: Editor = editor === 'add' && catalog ? 'add'
+    : editor === 'booth' && data ? 'booth'
+      : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
+  const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
+
+  function editorDirty(flags: DirtyFlags) {
+    if (renderedEditor === 'booth') return flags.booth;
+    if (renderedEditor === 'task') return flags.item || flags.assignment;
+    if (renderedEditor === 'add') return flags.entry;
+    return false;
+  }
+  const activeEditorDirty = editorDirty(dirty);
+
+  useEffect(() => {
+    if (!activeEditorDirty) setPendingSwitch(undefined);
+  }, [activeEditorDirty]);
+
+  useEffect(() => {
+    if (page === 'tasks') return;
+    dirtyRef.current = cleanEditors;
+    setDirty(cleanEditors);
+  }, [page]);
+
+  useEffect(() => {
+    if (!pendingSwitch) return;
+    guardRef.current?.scrollIntoView({ block: 'nearest' });
+    guardRef.current?.focus({ preventScroll: true });
+  }, [pendingSwitch]);
+
+  function commitSwitch(run: () => void) {
+    dirtyRef.current = cleanEditors;
+    setDirty(cleanEditors);
+    setPendingSwitch(undefined);
+    run();
+  }
+
+  /** 所有右侧编辑切换的统一入口：同一目标直接忽略；当前编辑有未保存修改时先在右侧顶部确认。 */
+  function guardSwitch(label: string, isSameTarget: boolean, run: () => void) {
+    if (isSameTarget) return;
+    if (shouldGuardEditorSwitch(editorDirty(dirtyRef.current), isSameTarget)) {
+      setPendingSwitch({ label, run });
+      showDetail();
+      return;
+    }
+    commitSwitch(run);
+  }
+
+  function requestOpenTask(id: string) {
+    const target = tasks.find(task => task.row.taskId === id);
+    const label = target ? [target.row.boothCode, target.row.itemName].filter(Boolean).join(' · ') : '任务详情';
+    guardSwitch(label, page === 'tasks' && renderedEditor === 'task' && detailTab === 'edit' && current?.row.taskId === id,
+      () => openTask(id));
+  }
+
+  function requestOpenBooth(task: ManagedTask) {
+    const boothId = taskBoothGroup(task.row);
+    guardSwitch(`摊位 ${task.row.boothCode || '未匹配摊位'}`, renderedEditor === 'booth' && editingBooth === boothId,
+      () => openBoothEditor(task));
+  }
+
+  function requestOpenEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string) {
+    const target = entryTarget(location, booth, joinedBoothCode);
+    const same = renderedEditor === 'add' && entryContext.day === target.day && entryContext.hallId === target.hallId
+      && entryContext.boothId === target.boothId && entryContext.joinedBoothCode === target.joinedBoothCode;
+    const label = booth ? `为 ${joinedBoothCode ?? booth.code} 添加客户需求`
+      : location ? `在 ${[location.venueName, location.name].filter(Boolean).join(' · ') || '展厅'} 添加任务` : '添加任务';
+    guardSwitch(label, same, () => openEntry(target));
+  }
+
+  function requestOpenBatch() {
+    guardSwitch('批量改日', renderedEditor === 'batch', () => {
+      setEditor('batch');
+      setNotice('');
+    });
+  }
+
+  function requestCloseEditor() {
+    if (renderedEditor === 'task') {
+      setEditor('task');
+      return;
+    }
+    guardSwitch('任务详情', false, () => setEditor('task'));
+  }
+
+  function requestDetailTab(next: DetailTab) {
+    guardSwitch(`${detailTabLabels[next]}分页`, next === detailTab, () => setDetailTab(next));
+  }
+
+  function requestPage(next: TaskManagementSubPage) {
+    guardSwitch(subPageLabels[next], next === page, () => {
+      if (next === 'reconciliation') openReconciliation();
+      else setPage(next);
+    });
+  }
+
+  function requestReconciliation(taskId: string) {
+    guardSwitch(subPageLabels.reconciliation, false, () => openReconciliation(taskId));
+  }
+
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (editor === 'add' && catalog) {
     detail = <TaskEntryPanel key={entryContext.key} catalog={catalog}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
-      lockedDays={lockedDates} onSave={saveEntry} onClose={() => setEditor('task')}
+      lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
       renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
   } else if (editor === 'booth' && data) {
     const row = editingBoothTasks[0]?.row;
@@ -631,9 +769,10 @@ function ManagementWorkspace({
     const location = row && catalog?.halls.find(item => item.mapId === row.eventMapId && item.canAdd !== false);
     const booth = row && location?.booths.find(item => item.id === (row.joinedBoothIds?.[0] ?? row.eventBoothId));
     detail = row ? <BoothManagementEditor key={editingBooth} scope={scope} tasks={editingBoothTasks}
-      revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onClose={() => setEditor('task')}
-      onOpenTask={openTask} onAddDemand={canAdd && boothWritable && location && booth
-        ? () => openEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined} />
+      revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onClose={requestCloseEditor}
+      onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
+      onAddDemand={canAdd && boothWritable && location && booth
+        ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined} />
       : <p className="task-management-empty">此摊位没有可编辑的任务。</p>;
   } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
@@ -643,28 +782,29 @@ function ManagementWorkspace({
           <h2>批量改日</h2>
           <p className="task-management-muted ui-num">已选择 {selectedTasks.length} 项任务</p>
         </div>
-        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭批量改日" onClick={() => setEditor('task')}>
+        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭批量改日" onClick={requestCloseEditor}>
           <X size={15} aria-hidden="true" />
         </Button>
       </header>
       <FieldTaskLocationEditor {...scope} key={selectedTasks.map(({ row }) => row.taskId).join(',')}
         items={selectedTasks.map(({ state }) => state)} dates={days} lockedDates={lockedDates} saveDisabled={!writable}
         sourceDay={sourceDays.size === 1 ? [...sourceDays][0] : null}
-        onSaved={changedBatch} onCancel={() => setEditor('task')} />
+        onSaved={changedBatch} onCancel={requestCloseEditor} />
     </div>;
   } else if (current) {
     const { row } = current;
     const catalogImages = taskCatalogImages(row);
     const boothPhoto = taskBoothPhoto(row);
     detail = <>
-      <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks} />
+      <DetailHeader task={current} days={days} review={review} boothTasks={boothTasks} onConfirm={confirmTasks}
+        onOpenBooth={requestOpenBooth} />
       <div className="task-management-detail-subbar">
         <span className="task-management-customer-chip">
           <UserRound size={12} aria-hidden="true" />
           <span>{row.customerName || '未指定客户'}</span>
         </span>
         <Button variant="ghost" size="sm" scene="crisp" className="task-management-reconciliation-link"
-          onClick={() => openReconciliation(row.taskId)}>
+          onClick={() => requestReconciliation(row.taskId)}>
           <ReceiptText size={13} aria-hidden="true" />
           <span>在对照中查看</span>
           <ChevronRight size={13} aria-hidden="true" />
@@ -673,7 +813,7 @@ function ManagementWorkspace({
       <Tabs
         scene="crisp"
         value={detailTab}
-        onValueChange={next => setDetailTab(next as DetailTab)}
+        onValueChange={next => requestDetailTab(next as DetailTab)}
         className="task-management-detail-tabs-root"
       >
         <TabsList variant="underline" aria-label="任务详情" className="w-full">
@@ -685,7 +825,7 @@ function ManagementWorkspace({
       {detailTab === 'edit' && <div className="task-management-detail-body">
         <ManagedTaskEditor key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
           lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
-          onSaved={savedItem} onRefresh={refreshTaskEditor} />
+          onSaved={savedItem} onRefresh={refreshTaskEditor} onDirtyChange={handleItemDirtyChange} />
         {row.note && <div className="task-management-booth-note">
           <h3>订单备注</h3>
           <p className="task-management-task-note">{row.note}</p>
@@ -713,7 +853,7 @@ function ManagementWorkspace({
         </section>}
         <AssignmentEditor key={JSON.stringify([row.taskId, row.eventDay])} scope={scope} task={current}
           members={rosters.get(row.eventDay ?? null)} writable={writable}
-          onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} />
+          onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} onDirtyChange={handleAssignmentDirtyChange} />
       </div>}
       {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages} />}
       {detailTab === 'history' && <FieldTaskActivityLog {...scope} taskId={row.taskId} />}
@@ -741,10 +881,7 @@ function ManagementWorkspace({
           <SegmentedControl<TaskManagementSubPage>
             aria-label="任务管理导航"
             value={page}
-            onValueChange={next => {
-              if (next === 'reconciliation') openReconciliation();
-              else setPage(next);
-            }}
+            onValueChange={requestPage}
             size="sm"
             scene="crisp"
           >
@@ -761,7 +898,7 @@ function ManagementWorkspace({
             <ClipboardCheck size={15} aria-hidden="true" />
             {review ? '重新开始核对' : '开始逐项核对'}
           </Button>
-          <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => openEntry()}>
+          <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
             <Plus size={15} aria-hidden="true" />添加任务
           </Button>
         </div>}
@@ -872,10 +1009,13 @@ function ManagementWorkspace({
             <Button variant="tonal" size="sm" scene="crisp" disabled={!writable || !canMoveSelection}
               title={anySelectedLocked ? '已选择受结算保护的任务，请到「对照」调整。'
                 : selectedTasks.length > 100 ? '每次最多调整 100 项任务。' : writable && !canMoveSelection ? '没有可移动到的活动日。' : undefined}
-              onClick={() => { setEditor('batch'); setNotice(''); }}>
+              onClick={requestOpenBatch}>
               <CalendarDays size={14} aria-hidden="true" />批量改日
             </Button>
-            <Button variant="ghost" size="sm" scene="crisp" onClick={() => { setSelected(new Set()); setEditor('task'); }}>清除选择</Button>
+            <Button variant="ghost" size="sm" scene="crisp" onClick={() => {
+              setSelected(new Set());
+              if (editor === 'batch') setEditor('task');
+            }}>清除选择</Button>
           </div>}
         </div>
       </div>
@@ -888,39 +1028,44 @@ function ManagementWorkspace({
                 <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
                   indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
                   disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
-                <th scope="col">摊位</th><th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
+                <th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
                 {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
               </tr></thead>
-              <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={review ? 7 : 6}
-                dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall} activeTaskId={current?.row.taskId}
+              <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review))}
+                dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall}
+                activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
-                onEditBooth={openBoothEditor} editingBoothId={editor === 'booth' ? editingBooth : undefined}
-                onAddBooth={canAdd && editor !== 'add' ? openEntry : undefined}
-                onAddHall={canAdd && editor !== 'add' ? openEntry : undefined} renderTask={task => {
+                onSelectBooth={requestOpenBooth}
+                onQuickAddBooth={canAdd ? requestOpenEntry : undefined}
+                onAddHall={canAdd ? requestOpenEntry : undefined} renderTask={(task, meta) => {
                 const { row, state } = task;
                 const assignees = state.assigneeIds ?? [];
                 const taskStatus = managedTaskStatus(task);
-                const isCurrent = current?.row.taskId === row.taskId;
-                return <tr key={row.taskId} data-current={isCurrent || undefined}>
-                  <td><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + row.itemName}
+                const isCurrent = activeTaskId === row.taskId;
+                return <tr key={row.taskId} className="task-management-task-row" data-current={isCurrent || undefined}
+                  data-last-item={meta.isLastInCustomer || undefined} data-flat-row={meta.hideCustomerRow || undefined}
+                  onClick={event => {
+                    if (isInteractiveRowTarget(event.target)) return;
+                    requestOpenTask(row.taskId);
+                  }}>
+                  <td data-stop-row><input type="checkbox" aria-label={'选中 ' + row.boothCode + ' · ' + row.itemName}
                     checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
-                  <td><button type="button" className="task-management-booth ui-mono" aria-current={isCurrent || undefined}
-                    onClick={() => openTask(row.taskId)}>{row.boothCode || '未匹配'}</button>
-                  </td>
-                  <td><strong className="task-management-item">{row.itemName}</strong>
-                    <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small></td>
+                  <td><button type="button" className="task-management-item-trigger" aria-current={isCurrent ? 'true' : undefined}
+                    onClick={() => requestOpenTask(row.taskId)}>
+                    <strong className="task-management-item">{row.itemName}</strong>
+                    <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small>
+                  </button></td>
                   <td><span className="task-management-status" data-status={taskStatus}>{statusLabels[taskStatus]}</span></td>
                   <td>{assignees.length ? <div className="task-management-assignees">
                     {assignees.map(id => <span key={id}>{memberNames.get(id) ?? '成员'}</span>)}
                   </div> : <span className="task-management-muted">未指派</span>}</td>
-                  {review && <td><label className="task-management-confirm">
+                  {review && <td data-stop-row><label className="task-management-confirm" data-stop-row>
                     <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
                       aria-label={'确认 ' + row.boothCode + ' · ' + row.itemName}
                       onChange={event => confirmTasks([task], event.currentTarget.checked)} />
                     <span>{isTaskManagementConfirmed(review, state) ? '已确认' : '未确认'}</span>
                   </label></td>}
-                  <td><button type="button" className="task-management-row-edit" aria-label={'编辑 ' + row.itemName}
-                    onClick={() => openTask(row.taskId)}><ChevronRight size={16} aria-hidden="true" /></button></td>
+                  <td><span className="task-management-row-chevron" aria-hidden="true"><ChevronRight size={15} /></span></td>
                 </tr>;
               }} />
             </table> : <div className="task-management-empty">
@@ -929,7 +1074,20 @@ function ManagementWorkspace({
             </div>}
           </div>
         </div>
-        <aside ref={detailRef} className="task-management-surface task-management-detail" aria-label="当前任务详情">{detail}</aside>
+        <aside ref={detailRef} className="task-management-surface task-management-detail" aria-label="当前任务详情">
+          {pendingSwitch && activeEditorDirty && <div ref={guardRef} className="task-management-unsaved-guard" role="alertdialog"
+            aria-live="polite" aria-labelledby={guardTitleId} aria-describedby={guardDescriptionId} tabIndex={-1}>
+            <div className="task-management-unsaved-guard-text">
+              <strong id={guardTitleId}>当前编辑有尚未保存的修改</strong>
+              <p id={guardDescriptionId}>切换到「{pendingSwitch.label}」会放弃未保存的内容。</p>
+            </div>
+            <div className="task-management-unsaved-guard-actions">
+              <Button variant="secondary" size="sm" scene="crisp" onClick={() => commitSwitch(pendingSwitch.run)}>放弃修改并切换</Button>
+              <Button variant="ghost" size="sm" scene="crisp" onClick={() => setPendingSwitch(undefined)}>留在当前编辑</Button>
+            </div>
+          </div>}
+          {detail}
+        </aside>
       </div>
     </>}
   </section>;
