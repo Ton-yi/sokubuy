@@ -1650,7 +1650,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const noticeOpen = Boolean(activeNotice) && (mustReadNotice || noticeManualOpen);
 
   function confirmNotice() {
-    if (!activeNotice) return;
+    if (!activeNotice || !portal) return;
     writePortalNoticeAck(portal.linkId, { version: activeNotice.version, contentHash: activeNotice.contentHash });
     const key = noticeKeyOf(portal.linkId, activeNotice);
     setAckedNotices(previous => {
