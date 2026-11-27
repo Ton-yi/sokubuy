@@ -4,6 +4,7 @@ import { extractBoothInfoUrlFromPaste, resolveBoothInfoUrl } from '../lib/booth-
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
@@ -140,17 +141,17 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
-  const hasDraft = customer.trim().length > 0
-    || products.length > 1
-    || products.some(product => product.name.trim().length > 0 || product.price.trim().length > 0
-      || product.cap.trim().length > 0 || product.quantity.trim() !== '1' || product.productImages.length > 0)
-    || priority !== 'normal'
-    || orderNote.trim().length > 0 || orderPictures.length > 0
-    || Boolean((boothName !== undefined && boothName !== existingBoothName) || boothNameError)
-    || boothUrlChanged
-    || Object.values(boothUrlDrafts).some(draft => draft.value !== draft.original)
-    || changedBooth
-    || Object.values(boothDrafts).some(draft => draft.text.trim() !== draft.original.trim() || draft.catalogImages.length > 0);
+  const hasDraft = Boolean(boothNameError) || isTaskEntryDraftDirty({
+    customer,
+    products,
+    priority,
+    orderNote,
+    orderPictures,
+    boothName,
+    existingBoothName,
+    boothDrafts,
+    boothUrlDrafts,
+  });
   const onDirtyChangeRef = useRef(onDirtyChange);
   useEffect(() => { onDirtyChangeRef.current = onDirtyChange; });
   useEffect(() => { onDirtyChangeRef.current?.(hasDraft); }, [hasDraft]);

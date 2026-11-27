@@ -4,6 +4,7 @@ import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
 import { taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
+import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
 import './task-management-groups.css';
 
 export type TaskRenderMeta = {
@@ -61,11 +62,6 @@ export function taskEntryHallFilter(hall: TaskEntryHall): string {
 export function visibleTaskEntryHalls(catalog?: TaskEntryCatalog, selectedDay = '', selectedHall = ''): TaskEntryHall[] {
   return catalog?.halls.filter(hall => (!selectedDay || selectedDay === (hall.day ?? 'undated'))
     && (!selectedHall || selectedHall === taskEntryHallFilter(hall))) ?? [];
-}
-
-function isInteractiveTarget(target: EventTarget | null): boolean {
-  return target instanceof Element
-    && target.closest('button, a, input, select, textarea, label, [data-stop-row]') !== null;
 }
 
 function prefixRanges(booths: readonly TaskEntryBooth[]): string {
@@ -217,7 +213,7 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
               <tr className="task-management-group task-management-group-booth"
                 data-active-booth={isActiveBooth || undefined}
                 onClick={event => {
-                  if (isInteractiveTarget(event.target)) return;
+                  if (isInteractiveRowTarget(event.target)) return;
                   if (representative && onSelectBooth) onSelectBooth(representative);
                 }}>
                 <td colSpan={colSpan}>

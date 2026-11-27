@@ -694,7 +694,10 @@ function ManagementWorkspace({
 
   /** 所有右侧编辑切换的统一入口：同一目标直接忽略；当前编辑有未保存修改时先在右侧顶部确认。 */
   function guardSwitch(label: string, isSameTarget: boolean, run: () => void) {
-    if (isSameTarget) return;
+    if (isSameTarget) {
+      setPendingSwitch(undefined);
+      return;
+    }
     if (shouldGuardEditorSwitch(editorDirty(dirtyRef.current), isSameTarget)) {
       setPendingSwitch({ label, run });
       showDetail();

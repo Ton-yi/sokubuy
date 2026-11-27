@@ -605,6 +605,7 @@
 }
 
 /* 末欄純裝飾 › 導引 */
+.task-management-table thead th:last-child,
 .task-management-table .task-management-task-row td:last-child {
   width: 30px;
   padding-inline: 0 8px;
