@@ -66,6 +66,10 @@ begin
     '{"enabled":true,"title":"　 ","body":"x"}','{"enabled":true,"title":"x","body":"\t\n　"}',
     '{"enabled":false,"title":"\tx","body":""}','{"enabled":false,"title":"","body":"x\u0085"}',
     '{"enabled":false,"title":"","body":null}','{"enabled":false,"title":"","body":"","extra":1}',
+    jsonb_build_object('enabled',true,'title',U&'\00A0','body','Body'),
+    jsonb_build_object('enabled',true,'title','Title','body',U&'\FEFF'),
+    jsonb_build_object('enabled',true,'title',U&'\FEFF','body','Body'),
+    jsonb_build_object('enabled',true,'title','Title','body',U&'\00A0'),
     jsonb_build_object('enabled',false,'title',repeat('x',121),'body',''),
     jsonb_build_object('enabled',false,'title','','body',repeat('x',4001))] loop
     perform pg_temp.expect_error(format('select * from private.customer_portal_parse_notice(%L)',bad),'22023');
@@ -85,7 +89,7 @@ declare
   disabled jsonb:='{"enabled":false,"title":"Draft title","body":"Draft body"}';
   notice jsonb:='{"enabled":true,"title":"　Hello ","body":"　Line 1\nLine 2　"}';
   active_hash text:=encode(sha256(convert_to(E'Hello\nLine 1\nLine 2','UTF8')),'hex');
-  payload jsonb:=jsonb_build_object('name','　Team template ','isDefault',true,'accessMode','editable','fieldPolicy',policy,'notice',disabled);
+  payload jsonb:=jsonb_build_object('name',U&'\00A0　Team template \FEFF','isDefault',true,'accessMode','editable','fieldPolicy',policy,'notice',disabled);
   settings jsonb:=jsonb_build_object('defaultAccessMode','editable','defaultExpiryDays',30,'fieldPolicy',policy,'notice',notice);
   save_op uuid:=gen_random_uuid(); settings_op uuid:=gen_random_uuid(); delete_op uuid:=gen_random_uuid();
   add_op uuid:=gen_random_uuid(); edit_op uuid:=gen_random_uuid(); remove_op uuid:=gen_random_uuid();
@@ -94,6 +98,7 @@ declare
   task uuid:=gen_random_uuid(); extra_task uuid:=gen_random_uuid(); sibling uuid:=gen_random_uuid();
   saved jsonb; data jsonb; listing jsonb; snap jsonb; first_settings jsonb; result jsonb; bad jsonb;
   custom jsonb; item jsonb; cmd jsonb; edit_cmd jsonb; field text; missing_cmd jsonb; receipt jsonb; i integer;
+  blank_note text;
 begin
   insert into auth.users(id) values(owner_id),(admin_id),(member_id),(guest_lead),(runner),(outsider),(other_lead);
   insert into public.teams(id,name,created_by) values(team,'Policy fixtures',owner_id),(foreign_team,'Other team',outsider);
@@ -172,6 +177,12 @@ begin
   perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),'40001');
   data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),1,settings);
   perform pg_temp.check_policy(data#>'{eventSettings,revision}'='2' and data#>'{eventSettings,notice,version}'='1','unchanged notice version');
+  reset role;
+  update public.team_members set membership_kind='event_guest' where (team_id,user_id)=(team,member_id);
+  set local role authenticated;
+  data:=public.update_customer_portal_event_settings(team,event1,settings_op,0,settings);
+  perform pg_temp.check_policy(data=jsonb_set(first_settings,'{eventSettings}',(first_settings->'eventSettings') ||
+    '{"sourceProfileId":null,"sourceProfileName":null}'::jsonb),'old member receipt respects current guest visibility');
   perform pg_temp.actor(owner_id);
   data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),null,'Policy customer','editable');
   link:=(data#>>'{link,linkId}')::uuid; customer:=(data#>>'{link,customerId}')::uuid; token:=data->>'token';
@@ -191,28 +202,45 @@ begin
   perform pg_temp.check_policy(listing#>>'{eventSettings,sourceProfileName}'='Team template'
     and listing#>>'{eventSettings,sourceProfileId}'=profile::text and jsonb_array_length(listing->'teamProfiles')=1
     and listing#>>'{links,0,effectiveNotice,contentHash}'=active_hash,'source snapshot and link survive archive');
-  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),2,%L)',team,event1,settings),'42501');
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),2,settings);
+  perform pg_temp.check_policy(data#>>'{eventSettings,sourceProfileId}'=profile::text
+    and data#>>'{eventSettings,sourceProfileName}'='Team template','existing archived source retains its snapshotted name');
   for i in 1..29 loop
     perform public.save_customer_portal_profile(team,gen_random_uuid(),null,null,payload||jsonb_build_object('name','Template '||i,'isDefault',false));
   end loop;
   perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),null,null,%L)',team,payload),'23514',
     'A team can have at most 30 active portal profiles.');
   perform pg_temp.actor(guest_lead);
-  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),2,%L)',team,event1,
-    settings||jsonb_build_object('sourceProfileId',second_profile)),'42501');
-  settings:=settings||'{"sourceProfileId":null}';
-  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),2,settings||jsonb_build_object('notice',notice||'{"body":"Changed"}'));
-  perform pg_temp.check_policy(data#>'{eventSettings,notice,version}'='2','event notice edit');
-  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),3,settings||jsonb_build_object('notice',disabled));
+  listing:=public.list_customer_portal_links(team,event1);
+  perform pg_temp.check_policy(listing->'eventSettings' @> '{"sourceProfileId":null,"sourceProfileName":null}','guest list masks attached source');
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),
+    '42501','Only team members may select a profile.');
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),3,%L)',team,event1,
+    settings||jsonb_build_object('sourceProfileId',second_profile)),'42501','Only team members may select a profile.');
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),3,
+    (settings-'sourceProfileId')||jsonb_build_object('notice',notice||'{"body":"Changed"}'));
+  perform pg_temp.check_policy(data->'eventSettings' @> '{"sourceProfileId":null,"sourceProfileName":null,"notice":{"version":2}}',
+    'guest edit masks the preserved source');
+  perform pg_temp.actor(owner_id);
+  listing:=public.list_customer_portal_links(team,event1);
+  perform pg_temp.check_policy(listing#>>'{eventSettings,sourceProfileId}'=profile::text
+    and listing#>>'{eventSettings,sourceProfileName}'='Team template','guest edit preserved archived provenance');
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),4,(settings-'sourceProfileId')||jsonb_build_object('notice',disabled));
+  perform pg_temp.check_policy(data#>>'{eventSettings,sourceProfileId}'=profile::text
+    and data#>>'{eventSettings,sourceProfileName}'='Team template','member omission retains archived provenance');
   perform pg_temp.check_policy(data#>'{eventSettings,notice,version}'='2','event notice disabled');
   set local role anon;
   perform pg_temp.actor(null);
   snap:=public.customer_portal_snapshot(token);
   perform pg_temp.check_policy(snap#>'{portal,notice}'='null' and strpos(snap::text,'Draft')=0 and strpos(snap::text,'Template')=0,'disabled event notice');
   set local role authenticated;
-  perform pg_temp.actor(guest_lead);
-  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),4,settings);
-  perform pg_temp.check_policy(data#>'{eventSettings,notice,version}'='3','event notice republished');
+  perform pg_temp.actor(owner_id);
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),5,settings||'{"sourceProfileId":null}');
+  perform pg_temp.check_policy(data->'eventSettings' @> '{"sourceProfileId":null,"sourceProfileName":null,"notice":{"version":3}}',
+    'explicit unlink and event notice republication');
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),6,%L)',team,event1,settings),
+    '42501','This portal profile is unavailable.');
+  settings:=settings-'sourceProfileId';
 
   reset role;
   perform pg_temp.check_policy((select archived_at is not null and not is_default from private.customer_portal_profiles where id=profile),'soft archive');
@@ -286,8 +314,19 @@ begin
   perform pg_temp.check_policy(snap#>'{tasks,0}' @> '{"priority":"normal","note":null,"referenceUnitPriceMinor":null,"maxUnitPriceMinor":null}',
     'optional omitted fields');
   item:=item||jsonb_build_object('taskId',extra_task);
-  perform public.customer_portal_add_demand(token,gen_random_uuid(),jsonb_build_object('boothId',booth,'items',jsonb_build_array(item),'priority',null));
+  perform public.customer_portal_add_demand(token,gen_random_uuid(),jsonb_build_object('boothId',booth,'items',jsonb_build_array(item),
+    'priority',null,'note',U&'\00A0\FEFF'));
+  perform pg_temp.check_policy(public.customer_portal_snapshot(token)->'tasks' @>
+    jsonb_build_array(jsonb_build_object('taskId',extra_task,'note',null)),'optional Unicode whitespace note becomes null on add');
   edit_cmd:=jsonb_build_object('taskId',extra_task,'expectedVersion','1');
+  data:=public.customer_portal_edit_task(token,gen_random_uuid(),edit_cmd||jsonb_build_object('note',E'  Line 1\nLine 2  '));
+  perform pg_temp.check_policy(public.customer_portal_snapshot(token)->'tasks' @>
+    jsonb_build_array(jsonb_build_object('taskId',extra_task,'note',E'  Line 1\nLine 2  ')),'nonblank multiline note retains formatting');
+  edit_cmd:=edit_cmd||jsonb_build_object('expectedVersion',data->>'taskVersion');
+  data:=public.customer_portal_edit_task(token,gen_random_uuid(),edit_cmd||jsonb_build_object('note',U&'\FEFF\00A0'));
+  perform pg_temp.check_policy(public.customer_portal_snapshot(token)->'tasks' @>
+    jsonb_build_array(jsonb_build_object('taskId',extra_task,'note',null)),'optional Unicode whitespace note becomes null on edit');
+  edit_cmd:=edit_cmd||jsonb_build_object('expectedVersion',data->>'taskVersion');
   saved:=public.customer_portal_remove_task(token,remove_op,edit_cmd);
   set local role authenticated;
   perform pg_temp.actor(owner_id);
@@ -319,8 +358,12 @@ begin
   end loop;
   perform pg_temp.expect_error(format('select public.customer_portal_edit_task(%L,gen_random_uuid(),%L)',token,edit_cmd||'{"priority":null}'),'22023',
     'Field "priority" is required for this share link.');
-  perform pg_temp.expect_error(format('select public.customer_portal_edit_task(%L,gen_random_uuid(),%L)',token,edit_cmd||'{"note":"　 "}'),'22023',
-    'Field "note" is required for this share link.');
+  foreach blank_note in array array['　 ',U&'\00A0',U&'\FEFF',U&'\00A0\1680\2009\2028\2029\202F\205F\3000\FEFF'] loop
+    perform pg_temp.expect_error(format('select public.customer_portal_add_demand(%L,gen_random_uuid(),%L)',token,cmd||jsonb_build_object('note',blank_note)),
+      '22023','Field "note" is required for this share link.');
+    perform pg_temp.expect_error(format('select public.customer_portal_edit_task(%L,gen_random_uuid(),%L)',token,edit_cmd||jsonb_build_object('note',blank_note)),
+      '22023','Field "note" is required for this share link.');
+  end loop;
   result:=public.customer_portal_edit_task(token,edit_op,edit_cmd);
   perform public.customer_portal_add_demand(token,gen_random_uuid(),cmd);
   set local role authenticated;
@@ -347,7 +390,7 @@ begin
   set local role authenticated;
   perform pg_temp.actor(owner_id);
   custom:=policy||'{"allowAdd":false,"note":"required"}';
-  perform public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),5,settings||jsonb_build_object('fieldPolicy',custom));
+  perform public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),6,settings||jsonb_build_object('fieldPolicy',custom));
   perform public.update_customer_portal_link(team,event1,gen_random_uuid(),link,5,'editable',null,'inherit',null,'inherit');
   data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),customer,null,'editable',null,true,link,6,null,null);
   link:=(data#>>'{link,linkId}')::uuid; token:=data->>'token';

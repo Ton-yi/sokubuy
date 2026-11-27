@@ -1231,7 +1231,9 @@ function mapAnonPortalError(
     if (error.code === '22023') {
       const serverMessage = error.message?.trim();
       for (const key of FIELD_KEYS) {
-        if (serverMessage === `Field "${key}" is required for this share link.`) throw new Error(`请填写必填项「${FIELD_LABELS[key]}」。`);
+        if (serverMessage === `Field "${key}" is required for this share link.`) {
+          throw new CustomerPortalPolicyError(`请填写必填项「${FIELD_LABELS[key]}」。`);
+        }
       }
     }
     throw new Error('请核对摊位、商品名称、数量、价格或备注后再提交。');
@@ -1639,12 +1641,12 @@ export async function createCustomerPortalLink(
 
 function linkOverrideParams(input: CustomerPortalUpdateLinkInput): Record<string, unknown> {
   const { policyMode = 'keep', noticeMode = 'keep', fieldPolicyOverride, noticeOverride } = input;
-  if (input.policyMode === undefined && input.noticeMode === undefined && fieldPolicyOverride === undefined && noticeOverride === undefined) return {};
   const modes = ['keep', 'inherit', 'custom'];
   if (!modes.includes(policyMode) || !modes.includes(noticeMode)
     || (policyMode === 'custom') !== (fieldPolicyOverride != null) || (noticeMode === 'custom') !== (noticeOverride != null)) {
     throw new Error('请核对链接覆盖模式与对应的字段策略或公告。');
   }
+  if (policyMode === 'keep' && noticeMode === 'keep') return {};
   return {
     p_policy_mode: policyMode,
     p_field_policy_override: fieldPolicyOverride == null ? null : decodeFieldPolicy(fieldPolicyOverride, '字段策略无效。'),
@@ -2001,7 +2003,7 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
     p_settings: {
       defaultAccessMode: input.defaultAccessMode, defaultExpiryDays: expiryDays(input.defaultExpiryDays, message),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
-      sourceProfileId: input.sourceProfileId ?? null,
+      ...(input.sourceProfileId === undefined ? {} : { sourceProfileId: input.sourceProfileId }),
     },
   }, operationId, signal);
   const settings = decodeEventSettings(row.eventSettings, message);

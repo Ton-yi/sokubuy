@@ -1331,6 +1331,18 @@ test('team profile and event settings mutations pin staff identity and encode CA
   await assert.rejects(updateCustomerPortalEventSettings(scope, settingsInput, OP_ID, signal), /登录账号已变化/);
 });
 
+test('event settings omit an undefined source profile and send null for an explicit unlink', async () => {
+  const mock = createMockClient(() => ({ data: { eventSettings }, error: null }));
+  const scope = { ...staffIds, client: mock.client };
+  const input = { expectedRevision: 0, defaultAccessMode: 'editable' as const, defaultExpiryDays: null,
+    fieldPolicy: customPolicy, notice: noticeInput };
+  await updateCustomerPortalEventSettings(scope, { ...input, sourceProfileId: undefined }, OP_ID, signal);
+  await updateCustomerPortalEventSettings(scope, { ...input, sourceProfileId: null }, OP_ID, signal);
+  const expected = { defaultAccessMode: 'editable', defaultExpiryDays: null, fieldPolicy: customPolicy, notice: noticeInput };
+  assert.deepEqual(mock.calls[0].args.p_settings, expected);
+  assert.deepEqual(mock.calls[1].args.p_settings, { ...expected, sourceProfileId: null });
+});
+
 test('link RPCs retain legacy arity and send only valid custom or inheritance overrides', async () => {
   const mock = createMockClient(() => ({ data: { link: makeLinkSummary(), token: VALID_TOKEN, duplicate: false }, error: null }));
   const scope = { ...staffIds, client: mock.client };
@@ -1354,6 +1366,10 @@ test('link RPCs retain legacy arity and send only valid custom or inheritance ov
   await assert.rejects(createCustomerPortalLink(scope, { ...create, noticeOverride: { ...noticeInput, title: '　' } }, OP_ID, signal));
   await assert.rejects(createCustomerPortalLink(scope, { ...create, fieldPolicyOverride: { ...policy, allowAdd: null } as unknown as typeof policy }, OP_ID, signal));
   assert.equal(mock.calls.length, 5);
+  for (const overrides of [{}, { fieldPolicyOverride: null, noticeOverride: null }]) {
+    await updateCustomerPortalLink(scope, { ...update, policyMode: 'keep', noticeMode: 'keep', ...overrides }, OP_ID, signal);
+    assert.deepEqual(mock.calls.at(-1)?.args, mock.calls[1].args);
+  }
 });
 
 test('anonymous adds omit undefined policy fields and preserve explicit zero and null prices', async () => {
@@ -1381,15 +1397,20 @@ test('anonymous policy errors preserve the locked error superclass and translate
   }
   for (const [code, message, translation] of cases) {
     const mock = createMockClient(() => ({ data: null, error: { code, message } }), { failOnAuthGetSession: true });
-    await assert.rejects(addCustomerPortalDemand(mock.client, VALID_TOKEN,
-      { boothId: BOOTH_ID_1, items: [{ name: 'Item', quantity: 1 }] }, OP_ID, signal), e => {
-      assert.ok(e instanceof Error);
+    const checkPolicyError = (e: unknown) => {
+      assert.ok(e instanceof CustomerPortalPolicyError);
+      assert.ok(e instanceof CustomerPortalLockedError);
+      assert.equal(e.name, 'CustomerPortalPolicyError');
       assert.equal(e.message, translation);
-      assert.equal(e instanceof CustomerPortalPolicyError, code === '23514');
-      assert.equal(e instanceof CustomerPortalLockedError, code === '23514');
-      assert.equal(e.name, code === '23514' ? 'CustomerPortalPolicyError' : 'Error');
       return true;
-    });
+    };
+    await assert.rejects(addCustomerPortalDemand(mock.client, VALID_TOKEN,
+      { boothId: BOOTH_ID_1, items: [{ name: 'Item', quantity: 1 }] }, OP_ID, signal), checkPolicyError);
+    if (code === '22023') {
+      const edit = createMockClient(() => ({ data: null, error: { code, message: '  ' + message + '\n' } }), { failOnAuthGetSession: true });
+      await assert.rejects(editCustomerPortalTask(edit.client, VALID_TOKEN,
+        { taskId: TASK_ID_1, expectedVersion: '1', quantityRequested: 2 }, OP_ID, signal), checkPolicyError);
+    }
   }
 });
 

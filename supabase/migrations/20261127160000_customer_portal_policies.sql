@@ -33,9 +33,9 @@ begin
   if title collate "C" ~ U&'[\0001-\001F\007F-\009F]' or body collate "C" ~ U&'[\0001-\0008\000B\000C\000E-\001F\007F-\009F]' then
     raise exception 'Invalid control character in portal notice.' using errcode='22023';
   end if;
-  title := regexp_replace(title,'^[[:space:]　]+|[[:space:]　]+$','','g');
-  body := regexp_replace(body,'^[[:space:]　]+|[[:space:]　]+$','','g');
-  if length(title)>120 or length(body)>4000 or (enabled and (btrim(title)='' or btrim(body)='')) then
+  title := private.task_entry_customer_name(title);
+  body := private.task_entry_customer_name(body);
+  if length(title)>120 or length(body)>4000 or (enabled and (title='' or body='')) then
     raise exception 'Invalid portal notice title or body.' using errcode='22023';
   end if;
   return next;
@@ -53,7 +53,7 @@ begin
   if name collate "C" ~ U&'[\0001-\001F\007F-\009F]' or description collate "C" ~ U&'[\0001-\0008\000B\000C\000E-\001F\007F-\009F]' then
     raise exception 'Invalid control character in portal profile.' using errcode='22023';
   end if;
-  name := regexp_replace(name,'^[[:space:]　]+|[[:space:]　]+$','','g');
+  name := private.task_entry_customer_name(name);
   if length(name) not between 1 and 80 or length(btrim(name)) not between 1 and 80 or length(description)>300 then
     raise exception 'Invalid profile name or description.' using errcode='22023';
   end if;
@@ -151,7 +151,7 @@ language sql stable security invoker set search_path = '' as $$
   ) notice;
 $$;
 
-create function private.customer_portal_event_settings_json(p_team_id uuid,p_event_id uuid) returns jsonb
+create function private.customer_portal_event_settings_json(p_team_id uuid,p_event_id uuid,p_include_source_profile boolean default true) returns jsonb
 language sql stable security invoker set search_path = '' as $$
   select jsonb_build_object('configured',s.event_id is not null,'revision',coalesce(s.revision,0),
     'defaultAccessMode',coalesce(s.default_access_mode,'read_only'),
@@ -159,7 +159,8 @@ language sql stable security invoker set search_path = '' as $$
     'fieldPolicy',coalesce(s.field_policy,private.customer_portal_default_field_policy()),
     'notice',jsonb_build_object('enabled',coalesce(s.notice_enabled,false),'title',coalesce(s.notice_title,''),
       'body',coalesce(s.notice_body,''),'version',coalesce(s.notice_version,0)),
-    'sourceProfileId',s.source_profile_id,'sourceProfileName',s.source_profile_name,'updatedAt',s.updated_at)
+    'sourceProfileId',case when p_include_source_profile then s.source_profile_id end,
+    'sourceProfileName',case when p_include_source_profile then s.source_profile_name end,'updatedAt',s.updated_at)
   from (values (p_team_id,p_event_id)) target(team_id,event_id)
   left join private.customer_portal_event_settings s using (team_id,event_id);
 $$;
@@ -194,6 +195,7 @@ declare
   v_hash text := private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_expected_revision,p_settings));
   v_result jsonb;
   v_existing private.customer_portal_event_settings;
+  v_team_member boolean;
   v_notice record;
   v_notice_version integer;
   v_expiry integer;
@@ -201,7 +203,15 @@ declare
   v_profile_name text;
 begin
   v_result := private.customer_portal_replay(v_scope,p_operation_id,'event_settings_updated',v_hash);
-  if v_result is not null then return v_result; end if;
+  v_team_member := exists (select from public.team_members where (team_id,user_id)=(p_team_id,v_actor)
+    and membership_kind='member' and status='active');
+  if v_result is not null then
+    -- A former team member may still manage the event as a guest.
+    if not v_team_member then
+      return jsonb_set(v_result,'{eventSettings}',(v_result->'eventSettings') || '{"sourceProfileId":null,"sourceProfileName":null}'::jsonb);
+    end if;
+    return v_result;
+  end if;
   if p_expected_revision is null or p_expected_revision<0 or jsonb_typeof(p_settings) is distinct from 'object'
     or p_settings-array['defaultAccessMode','defaultExpiryDays','fieldPolicy','notice','sourceProfileId']<>'{}'::jsonb
     or not (p_settings ?& array['defaultAccessMode','fieldPolicy','notice'])
@@ -213,20 +223,31 @@ begin
     v_expiry := private.field_integer(p_settings->'defaultExpiryDays',1,365);
   end if;
   select * into strict v_notice from private.customer_portal_parse_notice(p_settings->'notice');
-  if p_settings->'sourceProfileId'<>'null'::jsonb then
+  if p_settings ? 'sourceProfileId' and p_settings->'sourceProfileId'<>'null'::jsonb then
     v_profile_id := private.customer_portal_uuid(p_settings->'sourceProfileId');
-    if not exists (select from public.team_members where (team_id,user_id)=(p_team_id,v_actor)
-      and membership_kind='member' and status='active') then
-      raise exception 'Only team members may select a profile.' using errcode='42501';
-    end if;
-    select name into v_profile_name from private.customer_portal_profiles
-      where (team_id,id)=(p_team_id,v_profile_id) and archived_at is null for key share;
-    if not found then raise exception 'This portal profile is unavailable.' using errcode='42501'; end if;
   end if;
 
   -- customer_portal_manager holds the event lock, including on the first insert.
   select * into v_existing from private.customer_portal_event_settings
     where (team_id,event_id)=(p_team_id,p_event_id) for update;
+  if not (p_settings ? 'sourceProfileId') then
+    v_profile_id := v_existing.source_profile_id;
+    v_profile_name := v_existing.source_profile_name;
+  elsif p_settings->'sourceProfileId'='null'::jsonb then
+    v_profile_id := null;
+    v_profile_name := null;
+  else
+    if not v_team_member then
+      raise exception 'Only team members may select a profile.' using errcode='42501';
+    end if;
+    if v_existing.event_id is not null and v_existing.source_profile_id is not distinct from v_profile_id then
+      v_profile_name := v_existing.source_profile_name;
+    else
+      select name into v_profile_name from private.customer_portal_profiles
+        where (team_id,id)=(p_team_id,v_profile_id) and archived_at is null for key share;
+      if not found then raise exception 'This portal profile is unavailable.' using errcode='42501'; end if;
+    end if;
+  end if;
   if coalesce(v_existing.revision,0) is distinct from p_expected_revision then
     raise exception 'Portal event settings changed. Refresh before saving.' using errcode='40001';
   end if;
@@ -244,7 +265,7 @@ begin
       notice_title=excluded.notice_title,notice_body=excluded.notice_body,notice_version=excluded.notice_version,
       source_profile_id=excluded.source_profile_id,source_profile_name=excluded.source_profile_name,revision=excluded.revision,
       updated_by=excluded.updated_by,updated_at=excluded.updated_at;
-  v_result := jsonb_build_object('eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id));
+  v_result := jsonb_build_object('eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id,v_team_member));
   insert into private.customer_portal_receipts(scope_key,operation_id,command_type,payload_hash,response)
     values(v_scope,p_operation_id,'event_settings_updated',v_hash,v_result);
   return v_result;
@@ -400,7 +421,7 @@ begin
   -- The five-state portal API presents a still-open legacy settling event as active.
   select jsonb_build_object('eventId',e.id,'eventName',e.name,'eventStatus',case when e.status='settling' then 'active' else e.status end,
     'isTeamMember',v_team_member,'canManageTeamProfiles',v_can_manage_profiles,
-    'eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id),
+    'eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id,v_team_member),
     'teamProfiles',case when v_team_member then coalesce((select jsonb_agg(private.customer_portal_profile_json(p)
       order by p.is_default desc,p.updated_at desc,p.id) from private.customer_portal_profiles p
       where p.team_id=p_team_id and p.archived_at is null),'[]'::jsonb) else '[]'::jsonb end,
@@ -832,7 +853,8 @@ begin
     v_ids:=array_append(v_ids,v_task_id);
   end loop;
   if p_command ? 'note' and p_command->'note'<>'null'::jsonb then
-    v_note:=nullif(regexp_replace(private.demand_text(p_command->'note',0,2000,'note'),'^[[:space:]　]+$',''),'');
+    v_note:=private.demand_text(p_command->'note',0,2000,'note');
+    if private.task_entry_customer_name(v_note)='' then v_note:=null; end if;
   end if;
   if v_policy->>'note'='required' and v_note is null then
     raise exception 'Field "note" is required for this share link.' using errcode='22023';
@@ -959,15 +981,16 @@ begin
       if (v_row.task).id=v_task_id then
         if v_patch ? 'note' then
           v_effective.note:=case when v_patch->'note'<>'null'::jsonb then
-            nullif(regexp_replace(private.demand_text(v_patch->'note',0,2000,'note'),'^[[:space:]　]+$',''),'') end;
+            private.demand_text(v_patch->'note',0,2000,'note') end;
         end if;
+        if private.task_entry_customer_name(v_effective.note)='' then v_effective.note:=null; end if;
         if v_policy->>'referenceUnitPriceMinor'='required' and v_effective.reference_unit_price_minor is null then
           raise exception 'Field "referenceUnitPriceMinor" is required for this share link.' using errcode='22023';
         end if;
         if v_policy->>'maxUnitPriceMinor'='required' and v_effective.max_unit_price_minor is null then
           raise exception 'Field "maxUnitPriceMinor" is required for this share link.' using errcode='22023';
         end if;
-        if v_policy->>'note'='required' and (v_effective.note is null or regexp_replace(v_effective.note,'^[[:space:]　]+|[[:space:]　]+$','','g')='') then
+        if v_policy->>'note'='required' and v_effective.note is null then
           raise exception 'Field "note" is required for this share link.' using errcode='22023';
         end if;
       end if;
@@ -993,7 +1016,7 @@ revoke all on function private.customer_portal_default_field_policy(),
   private.customer_portal_parse_profile_text(jsonb,jsonb),
   private.customer_portal_effective_field_policy(private.customer_portal_links),
   private.customer_portal_effective_notice(private.customer_portal_links),
-  private.customer_portal_event_settings_json(uuid,uuid),
+  private.customer_portal_event_settings_json(uuid,uuid,boolean),
   private.customer_portal_profile_json(private.customer_portal_profiles),
   private.customer_portal_team_admin(uuid),
   private.customer_portal_link_summary(private.customer_portal_links,boolean),
