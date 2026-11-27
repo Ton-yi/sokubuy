@@ -118,7 +118,7 @@ declare
   team uuid:=gen_random_uuid(); event1 uuid:=gen_random_uuid(); event2 uuid:=gen_random_uuid();
   other_team uuid:=gen_random_uuid(); other_customer uuid:=gen_random_uuid();
   customer uuid:=gen_random_uuid(); customer_b uuid; venue uuid:=gen_random_uuid(); hall uuid:=gen_random_uuid();
-  team_customer uuid:=gen_random_uuid(); guest_lead uuid:=gen_random_uuid();
+  team_customer uuid:=gen_random_uuid(); event2_customer uuid; guest_lead uuid:=gen_random_uuid();
   duplicate_name constant text:='A customer with this name already exists. Select the customer from the list.';
   stale_rotation constant text:='The share link changed. Refresh before rotating.';
   rotate_sql constant text:='select public.create_customer_portal_link($1,$2,$4,$3,null,''editable'',null,true,$5,$6)';
@@ -181,7 +181,14 @@ begin
         {"url":"https://cdn.test/img?apikey=test"},{"url":"https://cdn.test/img?key=test"},{"url":"https://cdn.test/Object/Sign/image"},
         {"url":"https://user:pass@cdn.test/img.png"},{"url":"https://cdn.test/img?%74oken=test"},
         {"url":"https://cdn.test/img?design=a?b&sIg=test"},{"url":"https://cdn.test/img?authorization=test"},
-        {"url":"https://media.test/storage/v1/object/sign/private/image?token=private-storage-path"}]');
+        {"url":"https://media.test/storage/v1/object/sign/private/image?token=private-storage-path"},
+        {"url":"https://cdn.test/media/storage/v1/object/public/catalog/cover.jpg"},
+        {"url":"https://media.test/storage/v1/object/public/catalog/../cover.jpg"},
+        {"url":"https://media.test/storage/v1/render/image/public/catalog/./cover.jpg"},
+        {"url":"https://media.test/storage/v1/object/public/catalog//cover.jpg"},
+        {"url":"https://media.test/storage/v1/object/public/catalog/%2e%2e/cover.jpg"},
+        {"url":"https://media.test/storage/v1/object/public/catalog/cover.jpg?width=100"},
+        {"url":"https://media.test/storage/v1/object/public/catalog/cover.jpg"}]');
   insert into public.booth_tasks(id,team_id,event_id,source_request_id,event_booth_id,assigned_to) values(imported,team,event1,req,booth,owner_id);
   insert into private.demand_booth_details(team_id,event_id,event_booth_id,images,booth_url)
     values(team,event1,booth,'[{"url":"https://example.test/request?width=800&design=1"},{"url":"https://example.test/booth"}]','https://example.test/circle');
@@ -191,6 +198,8 @@ begin
   insert into private.activity_booth_catalog_exclusions(team_id,event_id,event_booth_id,image_refs) values(team,event1,booth,'["https://excluded.test/image"]');
 
   set local role authenticated;
+  data:=public.create_customer_portal_link(team,event2,gen_random_uuid(),null,'Second event only');
+  event2_customer:=(data#>>'{link,customerId}')::uuid;
   listing:=public.list_customer_portal_links(team,event1);
   perform pg_temp.check_portal(listing#>>'{customers,0,customerId}'=customer::text and
     listing->'customers' @> jsonb_build_array(jsonb_build_object('customerId',team_customer,'taskCount',0,'activeLink',null))
@@ -199,6 +208,14 @@ begin
   listing:=public.list_customer_portal_links(team,event1);
   perform pg_temp.check_portal(jsonb_array_length(listing->'customers')=1 and listing#>>'{customers,0,customerId}'=customer::text,
     'event-only manager sees only event customers');
+  foreach bad in array array['Second event only','New guest customer'] loop
+    perform pg_temp.manager_error(format('select public.create_customer_portal_link($1,$2,$4,null,%L)',bad),'42501',
+      team,event1,null,expected_message=>'Only team members can create new customer records.');
+  end loop;
+  perform pg_temp.manager_error('select public.create_customer_portal_link($1,$2,$4,$3)','42501',
+    team,event1,event2_customer,expected_message=>'This customer is unavailable.');
+  perform pg_temp.manager_error('select public.create_customer_portal_link($1,$2,$4,null,'' Alice '')','23505',
+    team,event1,null,expected_message=>duplicate_name);
   perform pg_temp.portal_actor(owner_id);
   foreach bad in array array['Alice','　Alice  ','A reusable customer','  A reusable customer　'] loop
     perform pg_temp.manager_error(format('select public.create_customer_portal_link($1,$2,$4,null,%L)',bad),'23505',
@@ -227,9 +244,9 @@ begin
   data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),team_customer,null,'editable',expiry);
   expired_token:=data->>'token'; current_link:=(data#>>'{link,linkId}')::uuid;
   reset role;
-  perform pg_temp.check_portal((select source_system='stallrun.customer-portal'
+  perform pg_temp.check_portal((select source_system='stallrun.task-entry'
     and customer_ref=encode(sha256(convert_to('Bob private','UTF8')),'hex') from private.demand_customers where id=customer_b),
-    'new portal customer has its own source and stable reference');
+    'new portal customer shares the staff task-entry source and reference');
   -- A read-only transaction rejects SELECT FOR UPDATE. Roll back just this
   -- subtransaction to restore read-write mode for the remaining fixtures.
   begin
@@ -329,7 +346,8 @@ begin
     'maxUnitPriceMinor','priority','note','externalImages','executionStatus','resultStatus','provisional','purchase','pendingAllocation',
     'settlementFrozen','settlementLocationLocked','locked','lockReason'],'task property names');
   perform pg_temp.check_portal(item->>'taskId'=imported::text and item->>'boothInfoUrl'='https://example.test/circle'
-    and item->'externalImages'='[{"url":"https://example.test/request?width=800&design=1","source":"request"},{"url":"https://example.test/booth","source":"booth"}]'
+    and item->'externalImages'='[{"url":"https://example.test/request?width=800&design=1","source":"request"},
+      {"url":"https://media.test/storage/v1/object/public/catalog/cover.jpg","source":"request"},{"url":"https://example.test/booth","source":"booth"}]'
     and item->'locked'='false' and item->'purchase'='null','scoped images, mapping and purchase');
   foreach bad in array array['Bob private',foreign_task::text,other_task::text,owner_id::text,'assignedTo','assigneeIds','boothTaskNote',
     'boothCustomerNote','staff-only-note','staff-customer-note','private-storage-path','http://','javascript:','data:text','excluded.test',
@@ -694,6 +712,35 @@ begin
     delete from private.customer_portal_receipts where scope_key='portal:'||current_link;
     raise exception 'Mutable portal receipt';
   exception when check_violation then null; end;
+
+  -- A legacy event has one NULL day. Two tasks on it share the same head,
+  -- while only the task and request named on a merchandise line receive its purchase.
+  declare
+    undated_event uuid:=gen_random_uuid(); undated_map uuid; undated_booth uuid;
+    settled_task uuid:=gen_random_uuid(); unsettled_task uuid:=gen_random_uuid(); undated_token text;
+  begin
+    insert into public.events(team_id,id,name) values(team,undated_event,'Undated portal');
+    set local role authenticated;
+    perform pg_temp.portal_actor(owner_id);
+    undated_map:=(public.apply_activity_map_for_day(team,undated_event,hall,template,1,0,gen_random_uuid(),null)->>'published_map_id')::uuid;
+    select id into strict undated_booth from public.event_booths where event_map_id=undated_map and normalized_booth_code='A-01';
+    undated_token:=public.create_customer_portal_link(team,undated_event,gen_random_uuid(),customer,null,'editable')->>'token';
+    set local role anon;
+    perform pg_temp.portal_actor(null);
+    perform public.customer_portal_add_demand(undated_token,gen_random_uuid(),jsonb_build_object('boothId',undated_booth,'priority','normal',
+      'items',jsonb_build_array(pg_temp.portal_item(settled_task,'Settled'),pg_temp.portal_item(unsettled_task,'Unsettled'))));
+    reset role;
+    insert into private.field_settlement_versions(team_id,event_id,day,version,kind,created_by,created_by_name,event_name,lines,adjustments,actual_minor)
+      select team,undated_event,null,1,'freeze',owner_id,'Manager','Undated portal',jsonb_build_array(jsonb_build_object(
+        'taskId',t.id,'requestId',t.source_request_id,'quantity',1,'unitPriceMinor',90,'actualMinor','90','resultStatus','purchased')),'[]',90
+      from public.booth_tasks t where t.id=settled_task;
+    set local role anon;
+    snap:=public.customer_portal_snapshot(undated_token);
+    perform pg_temp.check_portal(jsonb_array_length(snap->'tasks')=2 and snap->'tasks' @> jsonb_build_array(
+      jsonb_build_object('taskId',settled_task,'eventDay',null,'resultStatus','purchased','purchase',jsonb_build_object('amountMinor',90)),
+      jsonb_build_object('taskId',unsettled_task,'eventDay',null,'resultStatus','not_recorded','purchase',null)),'undated settlement line matching');
+    reset role;
+  end;
 end $$;
 
 set constraints all immediate;

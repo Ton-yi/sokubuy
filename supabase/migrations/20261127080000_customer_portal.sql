@@ -248,6 +248,7 @@ declare
   v_scope text:='manager:'||v_actor;
   v_name text:=nullif(private.task_entry_customer_name(p_customer_name),'');
   v_duplicate_name constant text:='A customer with this name already exists. Select the customer from the list.';
+  v_team_member boolean;
   v_hash text:=private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_customer_id,p_customer_name,
     p_access_mode,p_expires_at at time zone 'UTC',p_rotate,p_expected_link_id,p_expected_revision));
   v_result jsonb;
@@ -267,14 +268,35 @@ begin
   elsif not p_rotate and (p_expected_link_id is not null or p_expected_revision is not null) then
     raise exception 'Link expectations apply only to rotation.' using errcode='22023';
   end if;
+  v_team_member:=exists(select from public.team_members tm where (tm.team_id,tm.user_id)=(p_team_id,v_actor)
+    and tm.membership_kind='member' and tm.status='active');
   if p_customer_id is null then
     v_name:=nullif(private.task_entry_customer_name(private.demand_text(to_jsonb(p_customer_name),1,200,'customer name')),'');
+  end if;
+  if not v_team_member then
+    with event_customers as (
+      select q.customer_id from public.booth_tasks t join private.task_booth_effective_requests q
+        on (q.team_id,q.event_id,q.id)=(t.team_id,t.event_id,t.source_request_id)
+      where (t.team_id,t.event_id)=(p_team_id,p_event_id) and t.archived_at is null
+      union
+      select l.customer_id from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team_id,p_event_id)
+    )
+    select c.id into v_customer from event_customers ec join private.demand_customers c on (c.team_id,c.id)=(p_team_id,ec.customer_id)
+    where c.id=p_customer_id or (p_customer_id is null and private.task_entry_customer_name(c.display_name)=v_name)
+    limit 1;
+    if p_customer_id is null then
+      if found then raise exception using errcode='23505',message=v_duplicate_name; end if;
+      raise exception 'Only team members can create new customer records.' using errcode='42501';
+    elsif not found then
+      raise exception 'This customer is unavailable.' using errcode='42501';
+    end if;
+  elsif p_customer_id is null then
     if exists(select from private.demand_customers c where c.team_id=p_team_id
       and private.task_entry_customer_name(c.display_name)=v_name) then
       raise exception using errcode='23505',message=v_duplicate_name;
     end if;
     insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
-      values(p_team_id,'stallrun.customer-portal',encode(sha256(convert_to(v_name,'UTF8')),'hex'),v_name)
+      values(p_team_id,'stallrun.task-entry',encode(sha256(convert_to(v_name,'UTF8')),'hex'),v_name)
       on conflict (team_id,source_system,customer_ref) do nothing returning id into v_customer;
     if v_customer is null then raise exception using errcode='23505',message=v_duplicate_name; end if;
   elsif not exists(select from private.demand_customers where (team_id,id)=(p_team_id,p_customer_id)) then
@@ -392,11 +414,16 @@ $$;
 
 create function private.customer_portal_image_url(p_image jsonb) returns text
 language plpgsql immutable set search_path='' as $$
-declare v_url text:=p_image->>'url'; v_query text; v_name text;
+declare v_url text:=p_image->>'url'; v_path text; v_query text; v_name text;
 begin
   if p_image ? 'path' or v_url is null or v_url not like 'https://%' or
-    v_url ~ '^https://[^/?#]*@' or v_url ~* '/object/sign/' or
-    v_url ~* '/storage/v1/(object|render/image)/(?!public/)' then return null; end if;
+    v_url ~ '^https://[^/?#]*@' or v_url ~* '/object/sign/' then return null; end if;
+  if v_url ~* '/storage/v1/' then
+    if v_url !~* '^https://[^/?#]+/storage/v1/(object|render/image)/public/[^/?#]+/[^?#]+$' then return null; end if;
+    v_path:=substring(v_url from '^https://[^/?#]+(/.*)$');
+    v_path:=replace(replace(lower(v_path),'%2e','.'),'%2f','/');
+    if v_path ~ '/\.{1,2}(/|$)|//' then return null; end if;
+  end if;
   v_url:=private.booth_info_url_value(p_image->'url');
   v_query:=substring(split_part(v_url,'#',1) from '[?](.*)$');
   for v_name in select split_part(param,'=',1) from unnest(string_to_array(v_query,'&')) param loop
@@ -480,44 +507,55 @@ begin
   select coalesce(jsonb_agg(day order by day),'[]'::jsonb) into v_frozen from jsonb_array_elements_text(v_catalog_days) d(day)
     where private.field_settlement_day_frozen(v_link.team_id,v_link.event_id,day::date);
 
+  with customer_tasks as materialized (
+    select t,r,l,q.item_name,q.quantity_requested,q.reference_unit_price_minor,q.max_unit_price_minor,q.priority,q.note
+    from public.booth_tasks t join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+    join private.task_booth_effective_requests q on (q.team_id,q.event_id,q.id)=(r.team_id,r.event_id,r.id)
+    join private.field_task_locations l on (l.team_id,l.event_id,l.task_id)=(t.team_id,t.event_id,t.id)
+    where (t.team_id,t.event_id,q.customer_id)=(v_link.team_id,v_link.event_id,v_link.customer_id) and t.archived_at is null
+  ), settled_days as (
+    select distinct (ct.l).event_day from customer_tasks ct
+  ), settled_heads as materialized (
+    select d.event_day,h.lines,h.created_at from settled_days d
+    cross join lateral private.field_settlement_head(v_link.team_id,v_link.event_id,d.event_day) h
+  ), settled_lines as materialized (
+    select h.event_day,h.created_at,(line->>'taskId')::uuid task_id,(line->>'requestId')::uuid request_id,line
+    from settled_heads h cross join lateral jsonb_array_elements(h.lines) as entries(line)
+    where not (line ?| array['boothExpenseId','unallocatedItemId'])
+  )
   select coalesce(jsonb_agg(jsonb_build_object(
-    'taskId',t.id,'taskVersion',t.version::text,'requestId',r.id,'eventBoothId',l.booth_group_id,'eventMapId',coalesce(l.map_id::text,''),
-    'boothIsMapped',l.mapped_booth_id is not null,'eventDay',l.event_day,'venueName',v.name,'hallName',h.name,
-    'boothCode',l.booth_code,'boothName',c.booth_name,'boothInfoUrl',case when l.mapped_booth_id is not null then
-      private.booth_group_info_url(l.team_id,l.event_id,l.booth_group_id) end,
-    'itemName',q.item_name,'quantityRequested',q.quantity_requested,'unitLabel',coalesce(r.unit_label,'件'),
-    'referenceUnitPriceMinor',q.reference_unit_price_minor,'maxUnitPriceMinor',q.max_unit_price_minor,'priority',q.priority,'note',q.note,
-    'externalImages',private.customer_portal_images(t,r,l),'executionStatus',t.execution_status,
-    'resultStatus',case when sl.line is not null then sl.line->>'resultStatus' else t.result_status end,'provisional',t.provisional_result,
+    'taskId',(ct.t).id,'taskVersion',(ct.t).version::text,'requestId',(ct.r).id,'eventBoothId',(ct.l).booth_group_id,'eventMapId',coalesce((ct.l).map_id::text,''),
+    'boothIsMapped',(ct.l).mapped_booth_id is not null,'eventDay',(ct.l).event_day,'venueName',v.name,'hallName',h.name,
+    'boothCode',(ct.l).booth_code,'boothName',c.booth_name,'boothInfoUrl',case when (ct.l).mapped_booth_id is not null then
+      private.booth_group_info_url((ct.l).team_id,(ct.l).event_id,(ct.l).booth_group_id) end,
+    'itemName',ct.item_name,'quantityRequested',ct.quantity_requested,'unitLabel',coalesce((ct.r).unit_label,'件'),
+    'referenceUnitPriceMinor',ct.reference_unit_price_minor,'maxUnitPriceMinor',ct.max_unit_price_minor,'priority',ct.priority,'note',ct.note,
+    'externalImages',private.customer_portal_images(ct.t,ct.r,ct.l),'executionStatus',(ct.t).execution_status,
+    'resultStatus',case when sl.line is not null then sl.line->>'resultStatus' else (ct.t).result_status end,'provisional',(ct.t).provisional_result,
     'purchase',case when sl.line is not null then jsonb_build_object('quantity',(sl.line->>'quantity')::integer,
       'unitPriceMinor',(sl.line->>'unitPriceMinor')::bigint,'amountMinor',(sl.line->>'actualMinor')::bigint,
-      'resultStatus',sl.line->>'resultStatus','recordedAt',coalesce(p.recorded_at,(sl.line->>'boughtAt')::timestamptz,sh.created_at))
+      'resultStatus',sl.line->>'resultStatus','recordedAt',coalesce(p.recorded_at,(sl.line->>'boughtAt')::timestamptz,sl.created_at))
     when p.id is not null then jsonb_build_object('quantity',coalesce(x.quantity,p.quantity),
       'unitPriceMinor',case when x.revision is not null then x.unit_price_minor else p.unit_price_minor end,
       'amountMinor',case when x.revision is not null then x.amount_minor else p.amount_minor end,
       'resultStatus',coalesce(x.result_status,p.result_status),'recordedAt',p.recorded_at) end,
     'pendingAllocation',exists(select from private.field_booth_purchase_members m join private.field_booth_purchase_receipts b on b.id=m.receipt_id
-      where (b.team_id,b.event_id,m.task_id)=(t.team_id,t.event_id,t.id) and m.active and m.quantity is null),
-    'settlementFrozen',private.field_settlement_day_frozen(t.team_id,t.event_id,l.event_day),
-    'settlementLocationLocked',private.field_settlement_pending_arrival(t.team_id,t.event_id,t.id,l.event_day),
+      where (b.team_id,b.event_id,m.task_id)=((ct.t).team_id,(ct.t).event_id,(ct.t).id) and m.active and m.quantity is null),
+    'settlementFrozen',private.field_settlement_day_frozen((ct.t).team_id,(ct.t).event_id,(ct.l).event_day),
+    'settlementLocationLocked',private.field_settlement_pending_arrival((ct.t).team_id,(ct.t).event_id,(ct.t).id,(ct.l).event_day),
     'locked',reason.value is not null,'lockReason',reason.value)
-    || case when l.joined_booth_id is null then '{}'::jsonb else jsonb_build_object('joinedBoothIds',l.joined_booth_ids,
-      'joinedBoothCodes',l.joined_booth_codes) end order by l.event_day,h.name,l.booth_code,t.id),'[]'::jsonb) into v_tasks
-  from public.booth_tasks t join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
-  join private.task_booth_effective_requests q on (q.team_id,q.event_id,q.id)=(r.team_id,r.event_id,r.id)
-  join private.field_task_locations l on (l.team_id,l.event_id,l.task_id)=(t.team_id,t.event_id,t.id)
-  join public.halls h on (h.team_id,h.id)=(l.team_id,l.hall_id) join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id)
-  left join private.activity_booth_circles c on (c.team_id,c.event_id,c.event_booth_id)=(l.team_id,l.event_id,l.mapped_booth_id)
-    and c.joined_booth_id is not distinct from l.joined_booth_id
-  left join private.field_latest_purchases(v_link.team_id,v_link.event_id) p on p.task_id=t.id
-  left join lateral private.field_settlement_head(v_link.team_id,v_link.event_id,l.event_day) sh on true
-  left join lateral jsonb_array_elements(sh.lines) sl(line) on sl.line->>'taskId'=t.id::text
-    and sl.line->>'requestId'=r.id::text and not (sl.line ?| array['boothExpenseId','unallocatedItemId'])
+    || case when (ct.l).joined_booth_id is null then '{}'::jsonb else jsonb_build_object('joinedBoothIds',(ct.l).joined_booth_ids,
+      'joinedBoothCodes',(ct.l).joined_booth_codes) end order by (ct.l).event_day,h.name,(ct.l).booth_code,(ct.t).id),'[]'::jsonb) into v_tasks
+  from customer_tasks ct
+  join public.halls h on (h.team_id,h.id)=((ct.l).team_id,(ct.l).hall_id) join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id)
+  left join private.activity_booth_circles c on (c.team_id,c.event_id,c.event_booth_id)=((ct.l).team_id,(ct.l).event_id,(ct.l).mapped_booth_id)
+    and c.joined_booth_id is not distinct from (ct.l).joined_booth_id
+  left join private.field_latest_purchases(v_link.team_id,v_link.event_id) p on p.task_id=(ct.t).id
+  left join settled_lines sl on sl.event_day is not distinct from (ct.l).event_day and sl.task_id=(ct.t).id and sl.request_id=(ct.r).id
   left join lateral (select e.* from private.field_reconciliation_entries e where
-    (e.team_id,e.event_id,e.task_id,e.purchase_record_id)=(t.team_id,t.event_id,t.id,p.id) and e.action='confirm'
+    (e.team_id,e.event_id,e.task_id,e.purchase_record_id)=((ct.t).team_id,(ct.t).event_id,(ct.t).id,p.id) and e.action='confirm'
     order by e.revision desc limit 1) x on true
-  cross join lateral (select private.customer_portal_task_lock_reason(t.team_id,t.event_id,t,l.event_day) value) reason
-  where (t.team_id,t.event_id,q.customer_id)=(v_link.team_id,v_link.event_id,v_link.customer_id) and t.archived_at is null;
+  cross join lateral (select private.customer_portal_task_lock_reason((ct.t).team_id,(ct.t).event_id,ct.t,(ct.l).event_day) value) reason;
 
   return jsonb_build_object('portal',jsonb_build_object('linkId',v_link.id,'eventName',v_event.name,
     'eventStatus',case when v_event.status='settling' then 'active' else v_event.status end,
