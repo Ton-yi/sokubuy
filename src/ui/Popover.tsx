@@ -41,7 +41,7 @@ export function PopoverContent({
         align={align}
         alignOffset={alignOffset}
         collisionPadding={collisionPadding}
-        className={mergeBaseClassName('z-[90] outline-none', positionerClassName)}
+        className={mergeBaseClassName('z-[110] outline-none', positionerClassName)}
       >
         <BasePopover.Popup
           data-ui-root=""
