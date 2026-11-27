@@ -24,13 +24,28 @@ begin
       end if;
     end if;
   end loop;
-  for r in select p.oid,p.proname,p.prosecdef,n.nspname,p.proconfig from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  for r in select p.oid,p.proname,p.prosecdef,n.nspname,p.proconfig,p.proacl,p.proowner from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='private' or (n.nspname='public' and p.proname like '%customer_portal%')
   loop
     if r.nspname='private' and has_function_privilege('anon',r.oid,'execute') then
       raise exception 'Unexpected anon function ACL on %',r.proname;
     end if;
     if strpos(r.proname,'customer_portal')=0 then continue; end if;
+    if r.nspname='public' and r.oid=any(array[
+      to_regprocedure('public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid)'),
+      to_regprocedure('public.customer_portal_finalize_demand_image_upload(text,uuid)'),
+      to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid,boolean)'),
+      to_regprocedure('public.customer_portal_complete_demand_image_cleanup(jsonb)'),
+      to_regprocedure('public.customer_portal_authorize_demand_image_reads(text,jsonb)'),
+      to_regprocedure('public.customer_portal_claim_demand_image_discard(text,jsonb)')]) then
+      if not r.prosecdef or r.proconfig is distinct from array['search_path=""']
+        or not has_function_privilege('service_role',r.oid,'execute')
+        or has_function_privilege('anon',r.oid,'execute') or has_function_privilege('authenticated',r.oid,'execute')
+        or exists(select from aclexplode(coalesce(r.proacl,acldefault('f',r.proowner))) where grantee=0) then
+        raise exception 'Invalid service RPC configuration on %',r.proname;
+      end if;
+      continue;
+    end if;
     if r.nspname='private' and r.proname like 'customer_portal_%'
       and r.oid is distinct from to_regprocedure('private.customer_portal_notice_image_in_use(text)') then
       if has_function_privilege('authenticated',r.oid,'execute') then raise exception 'Exposed internal helper %',r.proname; end if;

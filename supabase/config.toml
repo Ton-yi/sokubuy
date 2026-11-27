@@ -1,0 +1,5 @@
+[functions.customer-portal-demand-images]
+verify_jwt = false
+
+[functions.stallrun-field-push]
+verify_jwt = false

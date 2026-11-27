@@ -3,6 +3,16 @@ import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   addCustomerPortalDemand,
+  CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET,
+  CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION,
+  CustomerPortalQuotaError,
+  createCustomerPortalDemandImageDraft,
+  isCustomerPortalDemandImagePath,
+  isSafePortalSignedImageUrl,
+  sameCustomerPortalDemandImages,
+  uploadCustomerPortalDemandImage,
+  signCustomerPortalDemandImages,
+  discardCustomerPortalDemandImages,
   buildCustomerPortalUrl,
   createCustomerPortalLink,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
@@ -116,6 +126,7 @@ function makePortalTask(overrides: Partial<CustomerPortalTask> = {}): CustomerPo
     maxUnitPriceMinor: 2000,
     priority: 'high',
     note: '请附带先着特典',
+    demandImages: [],
     externalImages: [
       { url: 'https://cdn.example.com/item-1.jpg', source: 'request' },
       { url: 'https://cdn.example.com/menu-1.png', source: 'booth' },
@@ -1628,4 +1639,464 @@ test('notice acknowledgement uses a canonical link ID and requires both version 
     writePortalNoticeAck(linkId, activeNotice, unavailable);
     assert.equal(shouldShowPortalNotice(linkId, activeNotice, unavailable), true);
   }
+});
+
+const imageOrigin = 'https://images.example.test';
+const imageEndpoint = imageOrigin + '/functions/v1/' + CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION;
+const imagePaths = Array.from({ length: 53 }, (_, index) =>
+  'portal/' + [TEAM_ID, EVENT_ID, LINK_ID, '00000000-0000-0000-0000-' + String(index).padStart(12, '0')].join('/') + '.png');
+const signedImage = (path: string, origin = imageOrigin) =>
+  origin + '/storage/v1/object/sign/' + CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET + '/' + path + '?token=signed-fixture';
+const imageExpiry = '2099-01-01T00:00:00Z';
+
+function imageClient(origin = imageOrigin) {
+  const mock = createMockClient(() => assert.fail('Unexpected portal RPC'), { failOnAuthGetSession: true });
+  Object.assign(mock.client, { supabaseUrl: origin, functionsUrl: origin + '/functions/v1', supabaseKey: 'public-key' });
+  return mock;
+}
+
+test('demand image paths, signed URLs, and ordered draft ownership', () => {
+  const [first, second, third] = imagePaths;
+  const { client } = imageClient();
+  for (const ext of ['jpg','png','webp','gif']) assert.ok(isCustomerPortalDemandImagePath(first.replace('.png', '.' + ext)));
+  for (const bad of [first.replace('portal', 'Portal'), first + '?v=1', first + '\n', imagePath, first.replace('.png', '.heic'), null]) {
+    assert.equal(isCustomerPortalDemandImagePath(bad), false);
+  }
+  assert.ok(sameCustomerPortalDemandImages(null, []));
+  assert.ok(sameCustomerPortalDemandImages(undefined, null));
+  assert.ok(sameCustomerPortalDemandImages([first,second], [first,second]));
+  assert.equal(sameCustomerPortalDemandImages([first,second], [second,first]), false);
+  const url = signedImage(first);
+  assert.ok(isSafePortalSignedImageUrl(client, url, first));
+  for (const bad of [signedImage(first, 'https://other.test'), url.replace('/portal/', '/x/../portal/'),
+    url.replace('/portal/', '/%2e%2e/sign/portal/'), url.replace('/portal/', '//portal/'),
+    url.replace('portal/', 'portal%2f'), url.replace('/sign/', '/public/'), url.split('?')[0],
+    url.replace('?token=signed-fixture', '?token='), url.replace('https://', 'https://@'), url + '\n', url + 'x'.repeat(2048)]) {
+    assert.equal(isSafePortalSignedImageUrl(client, bad, first), false);
+  }
+  assert.equal(isSafePortalSignedImageUrl(client, url, second), false);
+  for (const origin of ['http://localhost:54321','http://127.0.0.1:54321','http://remote.test']) {
+    assert.equal(isSafePortalSignedImageUrl(imageClient(origin).client, signedImage(first, origin)), !origin.includes('remote'));
+  }
+  const removed: string[][] = [];
+  const draft = createCustomerPortalDemandImageDraft(paths => removed.push(paths));
+  for (const path of [first, first, second, 'invalid', third]) draft.add(path);
+  assert.deepEqual(draft.pending(), [first,second,third]);
+  draft.commit([first]);
+  draft.retain([second]);
+  draft.retain([second]);
+  draft.retain();
+  draft.retain();
+  assert.deepEqual(removed, [[third],[second]]);
+  assert.deepEqual(draft.pending(), []);
+});
+
+test('portal snapshots validate saved images separately from external URLs and accept legacy tasks', async () => {
+  const read = async (demandImages: unknown) => {
+    const tasks = [{ ...makePortalTask(), demandImages, externalImages: [{ url: signedImage(imagePaths[0]), source: 'request' }] }];
+    const mock = createMockClient(() => ({ data: { ...makePortalSnapshot(), tasks }, error: null }), { failOnAuthGetSession: true });
+    return (await loadCustomerPortalSnapshot(mock.client, VALID_TOKEN, signal)).tasks[0];
+  };
+  assert.deepEqual((await read(undefined)).demandImages, []);
+  const task = await read(imagePaths.slice(0, 6).reverse());
+  assert.deepEqual(task.demandImages, imagePaths.slice(0, 6).reverse());
+  assert.deepEqual(task.externalImages, []);
+  for (const bad of [null, {}, [imagePath], [1], [imagePaths[0],imagePaths[0]], imagePaths.slice(0, 7)]) await assert.rejects(read(bad));
+});
+
+test('portal add and edit pass only valid ordered demand images and translate image SQL errors', async () => {
+  let error: RpcReply['error'] = null;
+  const mock = createMockClient(name => ({ data: name.endsWith('add_demand') ? { taskIds: [TASK_ID_1], revision: '1' }
+    : { taskId: TASK_ID_1, revision: '2', taskVersion: '2' }, error }), { failOnAuthGetSession: true });
+  const add = (images: string[]) => addCustomerPortalDemand(mock.client, VALID_TOKEN, {
+    boothId: BOOTH_ID_1, items: [{ taskId: TASK_ID_1, name: 'Book', quantity: 1, images }],
+  }, OP_ID, signal);
+  const edit = (demandImages: string[]) => editCustomerPortalTask(mock.client, VALID_TOKEN, {
+    taskId: TASK_ID_1, expectedVersion: '1', demandImages,
+  }, OP_ID, signal);
+  const paths = imagePaths.slice(0, 2);
+  await add(paths);
+  await edit([]);
+  assert.deepEqual(mock.calls[0].args.p_command, { boothId: BOOTH_ID_1, items: [{ taskId: TASK_ID_1, name: 'Book', quantity: 1, images: paths }] });
+  assert.deepEqual(mock.calls[1].args.p_command, { taskId: TASK_ID_1, expectedVersion: '1', demandImages: [] });
+  for (const bad of [[...paths,...paths], [imagePath], imagePaths.slice(0, 7)]) {
+    await assert.rejects(add(bad)); await assert.rejects(edit(bad));
+  }
+  assert.equal(mock.calls.length, 2);
+  for (const run of [add, edit]) {
+    error = { code: '23514', message: 'Portal demand image hourly upload quota exceeded.' };
+    await assert.rejects(run(paths), CustomerPortalQuotaError);
+    error = { code: '23503', message: 'This demand image is unavailable or expired.' };
+    await assert.rejects(run(paths), /部分附图已失效/);
+    error = { code: '22023', message: 'Up to ten product images are allowed per task.' };
+    await assert.rejects(run(paths), /最多保留 10 张/);
+  }
+  assert.equal(mock.state.authCalls, 0);
+});
+
+test('customer uploads normalize image metadata, send the link header, and validate and map responses', async t => {
+  const mock = imageClient();
+  const path = imagePaths[0];
+  const success = { path, url: signedImage(path), size: 8, mimeType: 'image/png', expiresAt: imageExpiry };
+  let response = Response.json(success);
+  const fetchMock = t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    assert.equal(url, imageEndpoint);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('x-customer-portal-token'), VALID_TOKEN);
+    assert.equal(headers.get('apikey'), 'public-key');
+    assert.equal(headers.has('authorization'), false);
+    assert.equal(headers.has('content-type'), false);
+    assert.ok(init.body instanceof FormData);
+    const file = init.body.get('file');
+    assert.ok(file instanceof File);
+    assert.equal(file.name, 'clipboard.png');
+    assert.equal(file.type, 'image/png');
+    assert.equal(init.body.get('mode'), 'edit');
+    assert.equal(init.body.get('taskId'), TASK_ID_1);
+    return response.clone();
+  });
+  const send = (s = signal) => uploadCustomerPortalDemandImage(mock.client, UPPER_TOKEN, noticePng, { mode: 'edit', taskId: TASK_ID_1 }, s);
+  assert.deepEqual(await send(), success);
+  for (const [key, value] of Object.entries({ path: imagePath, url: signedImage(imagePaths[1]), size: 8388609, mimeType: 'image/heic', expiresAt: 'bad' })) {
+    response = Response.json({ ...success, [key]: value });
+    await assert.rejects(send(), /数据无效/);
+  }
+  for (const [status, code, expected] of [
+    [429,'quota_exceeded',CustomerPortalQuotaError], [403,'read_only',CustomerPortalReadOnlyError],
+    [403,'policy_disabled',CustomerPortalPolicyError], [403,'locked',CustomerPortalLockedError],
+    [403,'access_denied',CustomerPortalAccessError], [409,'conflict',CustomerPortalConflictError],
+    [413,'file_too_large',/8 MiB/], [415,'unsupported_media_type',/图片/], [400,'invalid_request',/无效/], [503,'unavailable',/暂时不可用/],
+  ] as const) {
+    response = Response.json({ code, error: 'untrusted' }, { status });
+    await assert.rejects(send(), expected);
+  }
+  const count = fetchMock.mock.callCount();
+  await assert.rejects(send(AbortSignal.abort()));
+  await assert.rejects(uploadCustomerPortalDemandImage(mock.client, 'bad', noticePng, { mode: 'add' }, signal));
+  await assert.rejects(uploadCustomerPortalDemandImage(mock.client, VALID_TOKEN, noticePng, { mode: 'edit', taskId: '' }, signal));
+  assert.equal(fetchMock.mock.callCount(), count);
+  assert.equal(mock.state.authCalls, 0);
+});
+
+for (const timeout of [false, true]) {
+  test('customer upload cancels an active fetch on ' + (timeout ? 'deadline' : 'caller abort'), async t => {
+    const { client } = imageClient();
+    const controller = new AbortController();
+    let started!: (transport: AbortSignal) => void;
+    const sending = new Promise<AbortSignal>(resolve => { started = resolve; });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(globalThis, 'fetch', (_url: string, init: RequestInit) => {
+      started(init.signal!);
+      return new Promise<Response>(() => {});
+    });
+    const rejection = assert.rejects(uploadCustomerPortalDemandImage(client, VALID_TOKEN, noticePng, { mode: 'add' }, controller.signal),
+      timeout ? /连接超时/ : { name: 'AbortError' });
+    const transport = await sending;
+    if (timeout) t.mock.timers.tick(60_000);
+    else controller.abort();
+    await rejection;
+    assert.ok(transport.aborted);
+  });
+}
+
+test('sign and discard batch only requested images, omit unsafe URLs, and handle rejected links and offline cleanup', async t => {
+  const mock = imageClient();
+  let failure = 0;
+  const batches: string[][] = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    assert.equal(url, imageEndpoint);
+    assert.equal(new Headers(init.headers).get('x-customer-portal-token'), VALID_TOKEN);
+    const { action, paths }: { action: string; paths: string[] } = JSON.parse(String(init.body));
+    batches.push(paths);
+    if (failure === -1) throw new Error('offline');
+    if (failure) return Response.json({ code: 'access_denied' }, { status: failure });
+    if (action === 'discard') return Response.json({ discarded: [...paths, 'invalid', imagePaths[52]] });
+    const urls = Object.fromEntries(paths.map(path => [path, signedImage(path)]));
+    urls[imagePaths[0]] = signedImage(imagePaths[1]);
+    urls[imagePaths[1]] = signedImage(imagePaths[1], 'https://untrusted.test');
+    urls[imagePaths[52]] = signedImage(imagePaths[52]);
+    return Response.json({ urls, expiresAt: paths.length === 50 ? '2099-01-02T00:00:00Z' : imageExpiry });
+  });
+  const sign = (paths: string[]) => signCustomerPortalDemandImages(mock.client, UPPER_TOKEN, paths, signal);
+  const discard = (paths: string[]) => discardCustomerPortalDemandImages(mock.client, UPPER_TOKEN, paths, signal);
+  assert.deepEqual((await sign(['bad'])).urls, {});
+  assert.deepEqual(await discard([]), []);
+  assert.deepEqual(await discardCustomerPortalDemandImages(mock.client, 'invalid', imagePaths), []);
+  assert.deepEqual(await discardCustomerPortalDemandImages(mock.client, VALID_TOKEN, imagePaths, AbortSignal.abort()), []);
+  assert.equal(batches.length, 0);
+  const result = await sign([...imagePaths.slice(0,52), imagePaths[3], 'invalid']);
+  assert.deepEqual(Object.keys(result.urls), imagePaths.slice(2,52));
+  assert.equal(result.expiresAt, imageExpiry);
+  assert.deepEqual(batches.map(chunk => chunk.length), [50,2]);
+  batches.length = 0;
+  assert.deepEqual(await discard([...imagePaths.slice(0,42), imagePaths[0], 'invalid']), imagePaths.slice(0,42));
+  assert.deepEqual(batches.map(chunk => chunk.length), [20,20,2]);
+  failure = 403;
+  await assert.rejects(sign(imagePaths), CustomerPortalAccessError);
+  assert.deepEqual(await discard(imagePaths), []);
+  failure = -1;
+  assert.deepEqual(await discard(imagePaths), []);
+  assert.equal(mock.state.authCalls, 0);
+});
+
+// Node 24 strips the handler's type-only npm: import. Its Deno adapter is inactive here.
+const edgeModule = new URL('../supabase/functions/customer-portal-demand-images/index.ts', import.meta.url);
+const { createDemandImagesHandler }: {
+  createDemandImagesHandler: (getClient: () => unknown) => (request: Request) => Promise<Response>;
+} = await import(edgeModule.href);
+const edgeToken = 'x-customer-portal-token';
+const serviceSecret = 'fixture-service-secret';
+const magic = {
+  'image/jpeg': [255,216,255], 'image/png': [137,80,78,71,13,10,26,10],
+  'image/webp': [82,73,70,70,0,0,0,0,87,69,66,80], 'image/gif': [71,73,70,56,57,97],
+};
+
+function edgeFixture(rejectUpload = false) {
+  const calls: { name: string; args: unknown }[] = [];
+  const errors = new Map<string, { code: string; message: string }>();
+  const authorized = [imagePaths[0]];
+  const pendingCleanup: string[] = [];
+  const preparations: { status: 'cleanup_required'; cleanupPaths: string[] }[] = [];
+  const path = imagePaths[0];
+  function record(name: string, args: unknown, data: unknown) {
+    calls.push({ name, args });
+    return { data, error: errors.get(name) ?? null };
+  }
+  const client = {
+    rpc(name: string, args: Record<string, unknown>) {
+      const rpc = name.replace(/^customer_portal_/, '');
+      const data: Record<string, unknown> = {
+        prepare_demand_image_upload: { status: 'ready', uploadId: OP_ID, storagePath: path,
+          bucket: CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET, cleanupPaths: pendingCleanup },
+        finalize_demand_image_upload: { storagePath: path },
+        authorize_demand_image_reads: { paths: authorized },
+        claim_demand_image_discard: { discardPaths: authorized, cleanupPaths: [...authorized, ...pendingCleanup] },
+        complete_demand_image_cleanup: 1,
+      };
+      return record(rpc, args, rpc === 'prepare_demand_image_upload' ? preparations.shift() ?? data[rpc] : data[rpc]);
+    },
+    storage: { from(bucket: string) {
+      assert.equal(bucket, CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET);
+      return {
+        upload: async (...args: unknown[]) => {
+          const result = record('upload', args, {});
+          if (rejectUpload) throw new Error('Storage timed out after writing the object.');
+          return result;
+        },
+        remove: (args: string[]) => record('remove', args, {}),
+        createSignedUrl: (...args: unknown[]) => record('createSignedUrl', args, { signedUrl: signedImage(path) }),
+        createSignedUrls: (...args: unknown[]) => record('createSignedUrls', args, [
+          { path, signedUrl: signedImage(path), error: null },
+          { path: imagePaths[1], signedUrl: '', error: 'unavailable' },
+        ]),
+      };
+    } },
+  };
+  return { handler: createDemandImagesHandler(() => client), calls, errors, authorized, pendingCleanup, preparations };
+}
+
+function uploadBody(bytes: number[] | Uint8Array, name: string, type: string, fields: Record<string,string> = { mode: 'add' }) {
+  const form = new FormData();
+  form.set('file', new File([new Uint8Array(bytes)], name, { type }));
+  for (const [key,value] of Object.entries(fields)) form.set(key,value);
+  return form;
+}
+
+function edgePost(body: BodyInit, headers: Record<string,string> = {}) {
+  return new Request(imageEndpoint, { method: 'POST', headers: { [edgeToken]: UPPER_TOKEN, ...headers }, body });
+}
+
+async function checkEdgeError(response: Response, status: number, code: string) {
+  assert.equal(response.status, status);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+  const body = await response.json();
+  assert.equal(body.code, code);
+  assert.deepEqual(Object.keys(body).sort(), ['code','error']);
+  for (const secret of [VALID_TOKEN, UPPER_TOKEN, serviceSecret, 'internal SQL']) assert.ok(!JSON.stringify(body).includes(secret));
+}
+
+test('Edge handler enforces method, token header, media type, bounded JSON and CORS', async () => {
+  const { handler, calls } = edgeFixture();
+  const preflight = await handler(new Request(imageEndpoint, { method: 'OPTIONS' }));
+  assert.equal(preflight.status, 204);
+  assert.equal(await preflight.text(), '');
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'content-type, apikey, authorization, x-client-info, x-customer-portal-token');
+  assert.equal(preflight.headers.get('Access-Control-Allow-Methods'), 'POST, OPTIONS');
+  await checkEdgeError(await handler(new Request(imageEndpoint)), 405, 'method_not_allowed');
+  for (const token of ['', 'short', 'z'.repeat(64)]) {
+    await checkEdgeError(await handler(new Request(imageEndpoint + '?token=' + VALID_TOKEN, { method: 'POST',
+      headers: token ? { [edgeToken]: token } : {} })), 403, 'access_denied');
+  }
+  await checkEdgeError(await createDemandImagesHandler(() => null)(edgePost('')), 503, 'unavailable');
+  await checkEdgeError(await handler(edgePost('plain text')), 415, 'unsupported_media_type');
+  for (const value of ['{','null','{}','{"action":"unknown"}',JSON.stringify({action:'sign',paths:[1]}),
+    JSON.stringify({action:'sign',paths:imagePaths}),JSON.stringify({action:'discard',paths:imagePaths})]) {
+    await checkEdgeError(await handler(edgePost(value, { 'Content-Type': 'application/json' })), 400, 'invalid_request');
+  }
+  await checkEdgeError(await handler(edgePost('x'.repeat(65_537), { 'Content-Type': 'application/json' })), 413, 'file_too_large');
+  assert.equal(calls.length, 0);
+});
+
+test('Edge verifies real file headers, declared MIME and filename, and both size limits before preparing an upload', async () => {
+  const { handler, calls } = edgeFixture();
+  for (const data of ['<svg/>','<html>','%PDF-1.5','....ftypheic','RIFF','GIF89']) {
+    await checkEdgeError(await handler(edgePost(uploadBody(new TextEncoder().encode(data), 'x.png', 'image/png'))), 415, 'unsupported_media_type');
+  }
+  await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/jpeg'))), 415, 'unsupported_media_type');
+  await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.svg', 'image/png'))), 415, 'unsupported_media_type');
+  await checkEdgeError(await handler(edgePost(uploadBody([], 'x.png', 'image/png'))), 400, 'invalid_request');
+  await checkEdgeError(await handler(edgePost(uploadBody(new Uint8Array(8388609), 'x.png', 'image/png'))), 413, 'file_too_large');
+  await checkEdgeError(await handler(edgePost('small', { 'Content-Type': 'multipart/form-data', 'Content-Length': String(9*1024*1024+1) })), 413, 'file_too_large');
+  const chunks = new ReadableStream<Uint8Array>({ pull(c) { c.enqueue(new Uint8Array(1024 * 1024)); } });
+  const chunked = new Request(imageEndpoint, { method: 'POST', headers: { [edgeToken]: VALID_TOKEN, 'Content-Type': 'multipart/form-data', 'Content-Length': '1' },
+    body: chunks, duplex: 'half' } as RequestInit);
+  await checkEdgeError(await handler(chunked), 413, 'file_too_large');
+  for (const fields of [{ mode: 'edit' },{ mode: 'edit',taskId: 'bad' },{ mode: 'add',taskId: TASK_ID_1 },
+    { mode: 'add',boothId: 'bad' },{ mode: 'edit',taskId: TASK_ID_1,boothId: BOOTH_ID_1 },{mode:'other'}]) {
+    await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png', fields as Record<string,string>))), 400, 'invalid_request');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('Edge uploads canonical JPEG, PNG, WebP and GIF and signs for ten minutes after finalizing', async () => {
+  for (const [mime, name, type, bytes] of [
+    ['image/jpeg','x.jfif','image/jpg',magic['image/jpeg']], ['image/png','x.PNG','application/octet-stream',magic['image/png']],
+    ['image/webp','clipboard','image/webp',magic['image/webp']], ['image/gif','x.gif','image/gif',magic['image/gif']],
+    ['image/gif','x.gif','image/gif',[71,73,70,56,55,97]],
+  ] as const) {
+    const { handler, calls } = edgeFixture();
+    const response = await handler(edgePost(uploadBody([...bytes],name,type,{ mode:'edit', taskId:TASK_ID_1 })));
+    assert.equal(response.status, 200);
+    const row = await response.json();
+    assert.equal(row.path, imagePaths[0]);
+    assert.equal(row.mimeType, mime);
+    assert.equal(row.size, bytes.length);
+    assert.equal(row.url, signedImage(imagePaths[0]));
+    assert.ok(Math.abs(Date.parse(row.expiresAt) - Date.now() - 600_000) < 5000);
+    assert.deepEqual(calls.map(c => c.name), ['prepare_demand_image_upload','upload','finalize_demand_image_upload','createSignedUrl']);
+    assert.deepEqual(calls[0].args, { p_token: VALID_TOKEN, p_scope_mode:'edit',p_task_id:TASK_ID_1,p_booth_id:null,p_byte_size:bytes.length,p_mime_type:mime });
+    assert.deepEqual(calls[1].args, [imagePaths[0],new Uint8Array(bytes),{ contentType:mime,upsert:false }]);
+    assert.deepEqual(calls[2].args, { p_upload_id:OP_ID,p_token:VALID_TOKEN });
+    assert.deepEqual(calls[3].args, [imagePaths[0],600]);
+  }
+});
+
+test('Edge maps upload failures without exposing internals and cleans up each failed stage', async () => {
+  for (const [stage, sqlstate, message, status, code, tail] of [
+    ['prepare_demand_image_upload','23514','Portal demand image draft quota exceeded.',429,'quota_exceeded',[]],
+    ['prepare_demand_image_upload','23514','Adding new demands is disabled for this share link.',403,'policy_disabled',[]],
+    ['prepare_demand_image_upload','40001','internal SQL',409,'conflict',[]],
+    ['upload','500',serviceSecret,503,'upload_failed',['remove','abort_demand_image_upload']],
+    ['finalize_demand_image_upload','42501',VALID_TOKEN,403,'access_denied',['remove','abort_demand_image_upload']],
+    ['finalize_demand_image_upload','42501','This share link is read-only.',403,'read_only',['remove','abort_demand_image_upload']],
+    ['finalize_demand_image_upload','23514','This task is locked.',403,'locked',['remove','abort_demand_image_upload']],
+    ['createSignedUrl','500',serviceSecret,503,'sign_failed',[]],
+  ] as const) {
+    const { handler, errors, calls } = edgeFixture();
+    errors.set(stage, { code: sqlstate, message });
+    await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'],'x.png','image/png'))),status,code);
+    assert.deepEqual(calls.slice(calls.findIndex(c => c.name === stage) + 1).map(c => c.name),tail);
+    for (const call of calls) {
+      if (call.name === 'remove') assert.deepEqual(call.args,[imagePaths[0]]);
+      if (call.name === 'abort_demand_image_upload') assert.deepEqual(call.args,{p_upload_id:OP_ID,p_storage_deleted:true});
+    }
+  }
+});
+
+test('Edge removes the reserved object before aborting when the Storage upload promise rejects', async () => {
+  const { handler, calls } = edgeFixture(true);
+  await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png'))), 503, 'upload_failed');
+  assert.deepEqual(calls.slice(2), [
+    { name: 'remove', args: [imagePaths[0]] },
+    { name: 'abort_demand_image_upload', args: { p_upload_id: OP_ID, p_storage_deleted: true } },
+  ]);
+});
+
+test('Edge leaves quota pending when cleanup after upload or finalize failure cannot remove the object', async () => {
+  for (const stage of ['upload', 'finalize_demand_image_upload']) {
+    const { handler, errors, calls } = edgeFixture();
+    errors.set(stage, { code: '500', message: serviceSecret });
+    errors.set('remove', { code: '500', message: serviceSecret });
+    await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png'))),
+      503, stage === 'upload' ? 'upload_failed' : 'unavailable');
+    assert.deepEqual(calls.slice(-2), [
+      { name: 'remove', args: [imagePaths[0]] },
+      { name: 'abort_demand_image_upload', args: { p_upload_id: OP_ID, p_storage_deleted: false } },
+    ]);
+  }
+});
+
+test('Edge retries prepare once and only after Storage removal and database acknowledgement succeed', async () => {
+  for (const outcome of ['ready', 'remove failed', 'acknowledgement failed', 'still full']) {
+    const { handler, preparations, calls, errors } = edgeFixture();
+    const cleanup = { status: 'cleanup_required' as const, cleanupPaths: [imagePaths[1]] };
+    preparations.push(cleanup);
+    if (outcome === 'still full') preparations.push(cleanup);
+    if (outcome === 'remove failed') errors.set('remove', { code: '500', message: serviceSecret });
+    if (outcome === 'acknowledgement failed') errors.set('complete_demand_image_cleanup', { code: '500', message: serviceSecret });
+    const response = await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png')));
+    const expected = ['prepare_demand_image_upload', 'remove'];
+    assert.deepEqual(calls[1].args, cleanup.cleanupPaths);
+    if (outcome !== 'remove failed') {
+      expected.push('complete_demand_image_cleanup');
+      assert.deepEqual(calls[2].args, { p_paths: cleanup.cleanupPaths });
+    }
+    if (outcome === 'ready' || outcome === 'still full') {
+      expected.push('prepare_demand_image_upload');
+      assert.deepEqual(calls[3].args, calls[0].args);
+    }
+    if (outcome === 'ready') {
+      assert.equal(response.status, 200);
+      expected.push('upload', 'finalize_demand_image_upload', 'createSignedUrl');
+    } else {
+      await checkEdgeError(response, 429, 'quota_exceeded');
+    }
+    assert.deepEqual(calls.map(call => call.name), expected);
+  }
+});
+
+test('Edge attempts pending cleanup on a ready reservation without blocking the upload on removal failure', async () => {
+  for (const fails of [false, true]) {
+    const { handler, calls, pendingCleanup, errors } = edgeFixture();
+    pendingCleanup.push(imagePaths[1]);
+    if (fails) errors.set('remove', { code: '500', message: serviceSecret });
+    const response = await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png')));
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls.map(call => call.name), ['prepare_demand_image_upload', 'remove',
+      ...(fails ? [] : ['complete_demand_image_cleanup']), 'upload', 'finalize_demand_image_upload', 'createSignedUrl']);
+  }
+});
+
+test('Edge signs only authorized paths and discards only newly claimed objects while retrying pending cleanup', async () => {
+  const { handler, errors, calls, authorized, pendingCleanup } = edgeFixture();
+  const send = (action: string, paths: string[]) => handler(edgePost(JSON.stringify({action,paths}),{'Content-Type':'application/json'}));
+  const paths = imagePaths.slice(0, 2);
+  assert.deepEqual((await (await send('sign',paths)).json()).urls, { [paths[0]]:signedImage(paths[0]) });
+  assert.deepEqual(calls[0].args, { p_token:VALID_TOKEN,p_paths:paths });
+  assert.deepEqual(calls[1].args, [[paths[0]],600]);
+  pendingCleanup.push(imagePaths[2]);
+  calls.length = 0;
+  errors.set('remove', {code:'500',message:serviceSecret});
+  assert.deepEqual(await (await send('discard',paths)).json(),{ discarded:[paths[0]] });
+  assert.deepEqual(calls.map(call => call.name), ['claim_demand_image_discard', 'remove']);
+  assert.deepEqual(calls[1].args, [paths[0], imagePaths[2]]);
+  errors.delete('remove');
+  pendingCleanup.unshift(paths[0]);
+  authorized.length = 0;
+  calls.length = 0;
+  assert.deepEqual(await (await send('discard',[])).json(), { discarded: [] });
+  assert.deepEqual(calls.map(call => call.name), ['claim_demand_image_discard', 'remove', 'complete_demand_image_cleanup']);
+  assert.deepEqual(calls[1].args, pendingCleanup);
+  assert.deepEqual(calls[2].args, { p_paths: pendingCleanup });
+  pendingCleanup.length = 0;
+  calls.length = 0;
+  assert.deepEqual((await (await send('sign',[])).json()).urls,{});
+  assert.deepEqual((await (await send('sign',paths)).json()).urls,{});
+  assert.deepEqual(await (await send('discard',paths)).json(),{ discarded:[] });
+  assert.deepEqual(calls.map(c=>c.name),['authorize_demand_image_reads','authorize_demand_image_reads','claim_demand_image_discard']);
+  errors.set('authorize_demand_image_reads',{code:'42501',message:serviceSecret});
+  await checkEdgeError(await send('sign',[]),403,'access_denied');
+  errors.set('claim_demand_image_discard',{code:'42501',message:'This share link is read-only.'});
+  await checkEdgeError(await send('discard',[]),403,'read_only');
 });
