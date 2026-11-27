@@ -1851,7 +1851,7 @@ const magic = {
   'image/webp': [82,73,70,70,0,0,0,0,87,69,66,80], 'image/gif': [71,73,70,56,57,97],
 };
 
-function edgeFixture() {
+function edgeFixture(rejectUpload = false) {
   const calls: { name: string; args: unknown }[] = [];
   const errors = new Map<string, { code: string; message: string }>();
   const authorized = [imagePaths[0]];
@@ -1874,7 +1874,11 @@ function edgeFixture() {
     storage: { from(bucket: string) {
       assert.equal(bucket, CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET);
       return {
-        upload: (...args: unknown[]) => record('upload', args, {}),
+        upload: async (...args: unknown[]) => {
+          const result = record('upload', args, {});
+          if (rejectUpload) throw new Error('Storage timed out after writing the object.');
+          return result;
+        },
         remove: (args: string[]) => record('remove', args, {}),
         createSignedUrl: (...args: unknown[]) => record('createSignedUrl', args, { signedUrl: signedImage(path) }),
         createSignedUrls: (...args: unknown[]) => record('createSignedUrls', args, [
@@ -1979,7 +1983,7 @@ test('Edge maps upload failures without exposing internals and cleans up each fa
     ['prepare_demand_image_upload','23514','Portal demand image draft quota exceeded.',429,'quota_exceeded',[]],
     ['prepare_demand_image_upload','23514','Adding new demands is disabled for this share link.',403,'policy_disabled',[]],
     ['prepare_demand_image_upload','40001','internal SQL',409,'conflict',[]],
-    ['upload','500',serviceSecret,503,'upload_failed',['abort_demand_image_upload']],
+    ['upload','500',serviceSecret,503,'upload_failed',['remove','abort_demand_image_upload']],
     ['finalize_demand_image_upload','42501',VALID_TOKEN,403,'access_denied',['remove','abort_demand_image_upload']],
     ['finalize_demand_image_upload','42501','This share link is read-only.',403,'read_only',['remove','abort_demand_image_upload']],
     ['finalize_demand_image_upload','23514','This task is locked.',403,'locked',['remove','abort_demand_image_upload']],
@@ -1994,6 +1998,15 @@ test('Edge maps upload failures without exposing internals and cleans up each fa
       if (call.name === 'abort_demand_image_upload') assert.deepEqual(call.args,{p_upload_id:OP_ID});
     }
   }
+});
+
+test('Edge removes the reserved object before aborting when the Storage upload promise rejects', async () => {
+  const { handler, calls } = edgeFixture(true);
+  await checkEdgeError(await handler(edgePost(uploadBody(magic['image/png'], 'x.png', 'image/png'))), 503, 'upload_failed');
+  assert.deepEqual(calls.slice(2), [
+    { name: 'remove', args: [imagePaths[0]] },
+    { name: 'abort_demand_image_upload', args: { p_upload_id: OP_ID } },
+  ]);
 });
 
 test('Edge signs only authorized paths and discards only claimed objects, including best-effort removal', async () => {

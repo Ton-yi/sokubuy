@@ -132,6 +132,7 @@ async function upload(client: SupabaseClient, token: string, request: Request, c
     const result = await storage.upload(storagePath, bytes, { contentType: mime, upsert: false });
     if (result.error) throw result.error;
   } catch {
+    await bestEffort(() => storage.remove([storagePath]));
     await abort();
     throw new HttpError(503, 'upload_failed', 'Failed to store image. Please retry.');
   }

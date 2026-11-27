@@ -202,7 +202,7 @@ begin
       raise exception 'This task is locked.' using errcode='23514';
     end if;
     if p_check_capacity and (select count(*) from jsonb_array_elements(private.task_product_images(v_row.task,v_row.request)) i
-      where private.customer_portal_demand_image_path(coalesce(i->>'path',i->>'url')) is null)>=10 then
+      where not ((select private.customer_portal_task_demand_images(v_row.task,p_link)) ? coalesce(i->>'path',i->>'url')))>=10 then
       raise exception 'This task already has the maximum number of product images.' using errcode='23514';
     end if;
   else
@@ -224,6 +224,10 @@ begin
     raise exception 'Invalid image type or byte size.' using errcode='22023';
   end if;
   perform private.customer_portal_check_upload_scope(v_link,v_status,p_scope_mode,p_task_id,p_booth_id,true);
+  update private.customer_portal_demand_uploads u set deleted_at=v_now
+    where u.link_id=v_link.id and u.deleted_at is null
+      and coalesce(u.uploaded_at,u.created_at)<v_now-interval '24 hours'
+      and not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path);
   if (select count(*) from private.customer_portal_demand_uploads u where u.link_id=v_link.id and u.deleted_at is null
     and (u.uploaded_at is not null or u.created_at>=v_now-interval '5 minutes')
     and not private.customer_portal_demand_image_in_use(u.team_id,u.event_id,u.storage_path))>=20 then
@@ -304,7 +308,8 @@ begin
     select path,min(ord) pos from jsonb_array_elements_text(p_paths) with ordinality as i(path,ord) group by path
   ), claimed as (
     update private.customer_portal_demand_uploads u set deleted_at=clock_timestamp() from requested r
-      where u.link_id=v_link.id and u.deleted_at is null and u.storage_path=r.path
+      where (u.team_id,u.event_id,u.customer_id)=(v_link.team_id,v_link.event_id,v_link.customer_id)
+        and u.deleted_at is null and u.storage_path=r.path
         and not private.customer_portal_demand_image_in_use(v_link.team_id,v_link.event_id,u.storage_path)
       returning u.storage_path,r.pos
   ) select coalesce(jsonb_agg(storage_path order by pos),'[]') into v_paths from claimed;
@@ -574,7 +579,7 @@ begin
       select coalesce(jsonb_agg(ref order by pos),'[]') || v_new_demand_images into v_combined_images
       from jsonb_array_elements(private.task_product_images(v_task,v_request)) with ordinality as images(i,pos)
       cross join lateral (select coalesce(i->>'path',i->>'url') ref) existing
-      where ref is not null and private.customer_portal_demand_image_path(ref) is null;
+      where ref is not null and not ((select private.customer_portal_task_demand_images(v_task,v_link)) ? ref);
       if jsonb_array_length(v_combined_images)>10 then
         raise exception 'Up to ten product images are allowed per task.' using errcode='22023';
       end if;

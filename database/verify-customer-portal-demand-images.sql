@@ -236,6 +236,33 @@ begin
     raise sqlstate 'ZX001';
   exception when sqlstate 'ZX001' then null; end;
 
+  -- Reassign a single-item demand through the staff editor. The previous customer's
+  -- image still belongs to the task for staff viewing and for the column limit.
+  begin
+    perform pg_temp.actor(owner_id);
+    perform public.task_booth_edit(team,event1,gen_random_uuid(),jsonb_build_object('boothId',booth,
+      'expectedEventRevision',public.field_snapshot(team,event1)->>'revision',
+      'items',jsonb_build_array(jsonb_build_object('taskId',single_task,'customerName','Customer B',
+        'version',(select version::text from public.booth_tasks where id=single_task)))));
+    select i into strict row_data from jsonb_array_elements(public.customer_portal_snapshot(b)->'tasks') i
+      where i->>'taskId'=single_task::text;
+    perform pg_temp.check_image(row_data->'demandImages'='[]' and row_data->'externalImages'='[]'
+      and pg_temp.reads(b,jsonb_build_array(single_path))='[]','reassigned task hides previous customer image');
+    candidate:=pg_temp.upload(b,null,single_task);
+    perform pg_temp.edit_images(b,single_task,jsonb_build_array(candidate));
+    perform pg_temp.check_image((select field_product_images=jsonb_build_array(single_path,candidate)
+      from public.booth_tasks where id=single_task),'reassignment preserves hidden image on edit');
+    perform pg_temp.check_image(pg_temp.reads(b,jsonb_build_array(single_path,candidate))=jsonb_build_array(candidate)
+      and private.field_demand_image_allowed(single_path,false),'only staff retain access to the previous customer image through this task');
+    update public.booth_tasks set field_product_images=jsonb_build_array(single_path) ||
+      (select jsonb_agg('https://example.test/'||i order by i) from generate_series(1,9) i) where id=single_task;
+    perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''edit'',''image/png'',1,%L)',b,single_task),
+      '23514','This task already has the maximum number of product images.');
+    perform pg_temp.expect_failure(format('select pg_temp.edit_images(%L,%L,%L)',b,single_task,jsonb_build_array(candidate)),
+      '22023','Up to ten product images are allowed per task.');
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null; end;
+
   -- Each outsider has a valid booth and an independently editable task as a positive control.
   foreach foreign_token in array array[b,c] loop
     foreign_booth:=case when foreign_token=b then booth else other_booth end;
@@ -398,9 +425,40 @@ begin
   cmd:=jsonb_build_object('boothId',booth,'items',jsonb_build_array(pg_temp.item(gen_random_uuid(),jsonb_build_array(draft))));
   perform pg_temp.expect_failure(format('select public.customer_portal_add_demand(%L,gen_random_uuid(),%L)',a,cmd),'23503');
 
-  -- Exercise each threshold with a fresh link. Time is backdated only for the lifetime-cap test.
+  -- Rotation preserves ownership of detached files, but still checks references and tenant scope.
+  perform pg_temp.edit_images(a,single_task,'[]');
+  declare
+    same_event_foreign text:=pg_temp.upload(b);
+    other_event_foreign text:=pg_temp.upload(c);
+  begin
+    perform pg_temp.check_image(pg_temp.discard(a,jsonb_build_array(first_path,same_event_foreign,single_path,other_event_foreign))
+      =jsonb_build_array(single_path),'rotated link claims only its detached predecessor image');
+    perform pg_temp.check_image((select deleted_at is not null from private.customer_portal_demand_uploads where storage_path=single_path)
+      and (select count(*)=3 from private.customer_portal_demand_uploads where deleted_at is null and
+        storage_path in (first_path,same_event_foreign,other_event_foreign)),'in-use and foreign uploads survive rotated discard');
+  end;
+
+  -- Exercise each threshold with a fresh link.
   result:=public.create_customer_portal_link(team,event1,gen_random_uuid(),null,'Quota customer','editable');
   quota_token:=result->>'token'; quota_link:=(result#>>'{link,linkId}')::uuid;
+  declare saved text; stale text; new_reservation jsonb;
+  begin
+    saved:=pg_temp.upload(quota_token);
+    perform public.customer_portal_add_demand(quota_token,gen_random_uuid(),jsonb_build_object('boothId',booth,
+      'items',jsonb_build_array(pg_temp.item(gen_random_uuid(),jsonb_build_array(saved)))));
+    stale:=pg_temp.upload(quota_token);
+    for n in 2..20 loop perform pg_temp.upload(quota_token); end loop;
+    perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',1)',quota_token),
+      '23514','Portal demand image draft quota exceeded.');
+    update private.customer_portal_demand_uploads set created_at=now()-interval '26 hours', uploaded_at=now()-interval '25 hours'
+      where storage_path in (saved,stale);
+    new_reservation:=public.customer_portal_prepare_demand_image_upload(quota_token,'add','image/png',1);
+    perform pg_temp.check_image(new_reservation->>'uploadId' is not null and
+      (select count(*)=1 from private.customer_portal_demand_uploads where link_id=quota_link and deleted_at is not null)
+      and (select deleted_at is not null from private.customer_portal_demand_uploads where storage_path=stale)
+      and pg_temp.reads(quota_token,jsonb_build_array(stale,saved))=jsonb_build_array(saved),'prepare reclaims only the stale unreferenced draft');
+    raise sqlstate 'ZX001';
+  exception when sqlstate 'ZX001' then null; end;
   foreach candidate in array array['image/svg+xml','image/heic','image/heif','application/pdf','','text/html'] loop
     perform pg_temp.expect_failure(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',%L,8)',quota_token,candidate),'22023');
   end loop;
