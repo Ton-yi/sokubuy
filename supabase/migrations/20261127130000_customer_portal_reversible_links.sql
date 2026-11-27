@@ -72,6 +72,24 @@ $$;
 revoke all on function private.customer_portal_link_summary(private.customer_portal_links, boolean)
   from public, anon, authenticated, service_role;
 
+create function private.customer_portal_is_temporary_customer(p_team_id uuid, p_customer_id uuid, p_source_system text)
+returns boolean language sql stable security invoker set search_path = '' as $$
+  select p_source_system = 'stallrun.field.temporary'
+    and not exists (
+      select from private.customer_demands d where (d.team_id,d.customer_id)=(p_team_id,p_customer_id)
+    )
+    and not exists (
+      select from public.booth_tasks t
+      join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+      left join private.task_booth_request_edits e on (e.team_id,e.event_id,e.source_request_id)=(r.team_id,r.event_id,r.id)
+      where t.team_id=p_team_id and t.archived_at is null and coalesce(e.customer_id,r.customer_id)=p_customer_id
+        and (r.source_system <> 'stallrun.field.temporary'
+          or (e.customer_id is not null and e.customer_id is distinct from r.customer_id))
+    );
+$$;
+revoke all on function private.customer_portal_is_temporary_customer(uuid,uuid,text)
+  from public, anon, authenticated, service_role;
+
 create or replace function private.list_customer_portal_links(p_team_id uuid,p_event_id uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare
@@ -102,11 +120,13 @@ begin
   select jsonb_build_object('eventId',e.id,'eventName',e.name,'eventStatus',case when e.status='settling' then 'active' else e.status end,
     'links',coalesce((select jsonb_agg(summary order by created_at desc,id) from links),'[]'::jsonb),
     'customers',coalesce((select jsonb_agg(jsonb_build_object('customerId',c.id,'customerName',c.display_name,
-      'sourceSystem',c.source_system,'taskCount',coalesce(n.tasks,0),'recordedCount',coalesce(n.recorded,0),
+      'sourceSystem',case when c.source_system='stallrun.field.temporary' then 'stallrun.task-entry' else c.source_system end,
+      'taskCount',coalesce(n.tasks,0),'recordedCount',coalesce(n.recorded,0),
       'activeLink',(select summary from links l where l.customer_id=c.id and l.revoked_at is null))
       order by scope.in_event desc,c.display_name,c.id) from private.demand_customers c left join counts n on n.customer_id=c.id
       cross join lateral (select coalesce(n.tasks,0)>0 or exists(select from links l where l.customer_id=c.id) as in_event) scope
-      where c.team_id=p_team_id and c.source_system <> 'stallrun.field.temporary' and (v_team_member or scope.in_event)),'[]'::jsonb),
+      where c.team_id=p_team_id and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)
+        and (v_team_member or scope.in_event)),'[]'::jsonb),
     'recentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
       'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
       'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from recent),'[]'::jsonb))
@@ -167,7 +187,7 @@ begin
     )
     select c.id,c.source_system into v_customer,v_source_system
     from event_customers ec join private.demand_customers c on (c.team_id,c.id)=(p_team_id,ec.customer_id)
-    where c.id=p_customer_id or (p_customer_id is null and c.source_system <> 'stallrun.field.temporary'
+    where c.id=p_customer_id or (p_customer_id is null and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)
       and private.task_entry_customer_name(c.display_name)=v_name)
     limit 1;
     if p_customer_id is null then
@@ -178,7 +198,8 @@ begin
     end if;
   elsif p_customer_id is null then
     if exists(select from private.demand_customers c where c.team_id=p_team_id
-      and c.source_system <> 'stallrun.field.temporary' and private.task_entry_customer_name(c.display_name)=v_name) then
+      and private.task_entry_customer_name(c.display_name)=v_name
+      and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)) then
       raise exception using errcode='23505',message=v_duplicate_name;
     end if;
     insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
@@ -190,7 +211,7 @@ begin
       where (c.team_id,c.id)=(p_team_id,p_customer_id);
     if not found then raise exception 'This customer is unavailable.' using errcode='42501'; end if;
   end if;
-  if v_source_system = 'stallrun.field.temporary' then
+  if private.customer_portal_is_temporary_customer(p_team_id,v_customer,v_source_system) then
     raise exception 'Temporary field additions cannot use share links.' using errcode='22023';
   end if;
   select * into v_existing from private.customer_portal_links where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_customer)
@@ -242,7 +263,8 @@ begin
   if not found then raise exception 'This link is unavailable.' using errcode='42501'; end if;
   if v_link.revoked_at is not null then raise exception 'This link has been revoked.' using errcode='23514'; end if;
   if p_kind <> 'link_revoked' and exists(select from private.demand_customers c
-    where (c.team_id,c.id)=(p_team,v_link.customer_id) and c.source_system='stallrun.field.temporary') then
+    where (c.team_id,c.id)=(p_team,v_link.customer_id)
+      and private.customer_portal_is_temporary_customer(p_team,c.id,c.source_system)) then
     raise exception 'Temporary field additions cannot use share links.' using errcode='22023';
   end if;
   if v_link.revision is distinct from p_version then raise exception 'Refresh this link before saving.' using errcode='40001'; end if;

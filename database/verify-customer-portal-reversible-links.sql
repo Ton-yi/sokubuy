@@ -28,7 +28,8 @@ begin
     'obsolete summary overload removed');
   foreach helper in array array[
     'private.customer_portal_encrypt(text)'::regprocedure, 'private.customer_portal_decrypt(bytea)'::regprocedure,
-    'private.customer_portal_link_summary(private.customer_portal_links,boolean)'::regprocedure
+    'private.customer_portal_link_summary(private.customer_portal_links,boolean)'::regprocedure,
+    'private.customer_portal_is_temporary_customer(uuid,uuid,text)'::regprocedure
   ] loop
     perform pg_temp.check_link((select not prosecdef and proconfig=array['search_path=""']
       and not exists(select from aclexplode(coalesce(proacl,acldefault('f',proowner)))
@@ -72,16 +73,20 @@ declare
   outsider uuid := gen_random_uuid(); other_lead uuid := gen_random_uuid(); actor uuid;
   team uuid := gen_random_uuid(); other_team uuid := gen_random_uuid();
   event1 uuid := gen_random_uuid(); event2 uuid := gen_random_uuid();
-  temp_customer uuid := gen_random_uuid(); other_temp uuid := gen_random_uuid(); foreign_temp uuid := gen_random_uuid();
+  temp_customer uuid; namesake uuid := gen_random_uuid(); other_temp uuid := gen_random_uuid(); foreign_temp uuid := gen_random_uuid();
+  venue uuid := gen_random_uuid(); hall uuid := gen_random_uuid(); template uuid := gen_random_uuid();
+  event_day date := '2099-12-02'; published_map uuid; booth uuid; field_task uuid; formal_task uuid := gen_random_uuid();
+  map_file constant jsonb := '{"format":"stallrun.map-template.v1","name":"Portal fixture","numbering":{"format":"hyphenated","numberWidth":2},
+    "cells":[{"id":"one","prefix":"A","number":1,"split":"single","geometry":{"x":0.1,"y":0.1,"width":0.2,"height":0.2}}]}';
   legacy_customer uuid := gen_random_uuid(); real_customer uuid;
   historical_id uuid := gen_random_uuid(); legacy_id uuid := gen_random_uuid(); link_id1 uuid; link_id2 uuid;
   create_op uuid := gen_random_uuid(); update_op uuid := gen_random_uuid(); rotate_op uuid := gen_random_uuid();
   revoke_op uuid := gen_random_uuid(); legacy_op uuid := gen_random_uuid(); cleanup_op uuid := gen_random_uuid();
   historical_token text := private.customer_portal_random(); legacy_token text := private.customer_portal_random();
-  token1 text; token2 text; ciphertext bytea; constraint_name_seen text;
+  token1 text; token2 text; promoted_token text; ciphertext bytea; constraint_name_seen text;
   created jsonb; replay jsonb; updated jsonb; listing jsonb; snapshot jsonb; revoked jsonb;
   create_id_sql constant text := 'select public.create_customer_portal_link($1,$2,gen_random_uuid(),$3)';
-  create_name_sql constant text := 'select public.create_customer_portal_link($1,$2,gen_random_uuid(),null,''Temp buyer'')';
+  create_name_sql constant text := 'select public.create_customer_portal_link($1,$2,gen_random_uuid(),null,''Returning buyer'')';
   rotate_sql constant text := 'select public.create_customer_portal_link($1,$2,gen_random_uuid(),$3,null,''read_only'',null,true,$4,1)';
   update_sql constant text := 'select public.update_customer_portal_link($1,$2,gen_random_uuid(),$4,1,''editable'')';
   reject_temp constant text := 'Temporary field additions cannot use share links.';
@@ -97,11 +102,34 @@ begin
   insert into public.event_members(team_id,event_id,user_id,role) values
     (team,event1,guest_lead,'lead'),(team,event1,runner,'runner'),(team,event2,other_lead,'lead');
   insert into private.demand_customers(team_id,id,source_system,customer_ref,display_name) values
-    (team,temp_customer,'stallrun.field.temporary','temp','Temp buyer'),
+    (team,namesake,'stallrun.field.temporary','temp','Temp buyer'),
     (team,other_temp,'stallrun.field.temporary','other','Other event buyer'),
     (other_team,foreign_temp,'stallrun.field.temporary','foreign','Other team buyer'),
     (team,legacy_customer,'external','legacy','Legacy buyer');
-  -- Links establish event-only customer scope even when there are no tasks.
+  insert into public.venues(team_id,id,name) values(team,venue,'Venue');
+  insert into public.halls(team_id,id,venue_id,name) values(team,hall,venue,'Hall');
+  set local role authenticated;
+  perform pg_temp.set_actor(owner_id);
+  perform public.set_event_days(team,event1,array[event_day],0);
+  perform public.save_map_draft(team,null,template,0,map_file,
+    jsonb_build_object('venueId',venue,'venueName','Venue','hallId',hall,'hallName','Hall'),null,gen_random_uuid());
+  published_map := (public.apply_activity_map_for_day(team,event1,hall,template,1,0,gen_random_uuid(),event_day)->>'published_map_id')::uuid;
+  select id into strict booth from public.event_booths where event_map_id=published_map;
+  field_task := (public.field_command(team,event1,gen_random_uuid(),jsonb_build_object('type','add','boothId',booth,
+    'itemName','Field item','quantity',1,'unitPriceMinor',100,'customerName','Returning buyer','note',''))->>'taskId')::uuid;
+  reset role;
+  select r.customer_id into strict temp_customer from public.booth_tasks t join public.source_requests r
+    on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+    where (t.team_id,t.event_id,t.id)=(team,event1,field_task) and r.source_system='stallrun.field.temporary';
+  set local role authenticated;
+  listing := public.list_customer_portal_links(team,event1);
+  perform pg_temp.check_link(pg_temp.listed_customer(listing,temp_customer) is null, 'unedited field addition hidden');
+  perform pg_temp.expect_error(create_id_sql,'22023',reject_temp,team,event1,temp_customer,null);
+  perform public.field_task_location_command(team,event1,gen_random_uuid(),jsonb_build_object('type','edit',
+    'items',jsonb_build_array(jsonb_build_object('taskId',field_task,'version','1')),
+    'product',jsonb_build_object('itemName','Edited field item','referenceUnitPriceMinor',120)));
+  reset role;
+
   insert into private.customer_portal_links(id,team_id,event_id,customer_id,access_mode,token_hash,token_hint,
     token_ciphertext,created_by,updated_by) values
     (historical_id,team,event1,temp_customer,'read_only',private.customer_portal_digest(historical_token),right(historical_token,4),
@@ -172,7 +200,7 @@ begin
     and pg_temp.listed_customer(listing,real_customer)->'activeLink'=created->'link'
     and pg_temp.listed_customer(listing,real_customer)->>'sourceSystem'='stallrun.task-entry'
     and pg_temp.listed_customer(listing,real_customer)->>'customerName'='Temp buyer'
-    and real_customer<>temp_customer and pg_temp.listed_customer(listing,temp_customer) is null, 'same-name real customer');
+    and real_customer<>namesake and pg_temp.listed_customer(listing,namesake) is null, 'same-name real customer');
   replay := public.create_customer_portal_link(team,event1,create_op,null,'Temp buyer');
   perform pg_temp.check_link(replay=jsonb_build_object('duplicate',true,'token',null,'link',created->'link'), 'hydrated create replay');
   perform pg_temp.check_link(pg_temp.listed_link(listing,legacy_id)->'token'='null'
@@ -242,14 +270,49 @@ begin
   perform pg_temp.check_link(revoked#>>'{link,status}'='revoked' and revoked#>'{link,token}'='null'
     and revoked=public.revoke_customer_portal_link(team,event1,cleanup_op,historical_id,1), 'historical temporary link revoked');
 
+  perform pg_temp.set_actor(owner_id);
+  perform public.task_entry_add(team,event1,gen_random_uuid(),jsonb_build_object('boothId',booth,'customerName','Returning buyer',
+    'priority','normal','items',jsonb_build_array(jsonb_build_object('taskId',formal_task,'name','Desktop item','quantity',1,
+      'referenceUnitPriceMinor',150,'maxUnitPriceMinor',200,'images','[]'::jsonb))));
+  foreach actor in array array[owner_id,guest_lead] loop
+    perform pg_temp.set_actor(actor);
+    listing := public.list_customer_portal_links(team,event1);
+    perform pg_temp.check_link(pg_temp.listed_customer(listing,temp_customer) @>
+      '{"customerName":"Returning buyer","sourceSystem":"stallrun.task-entry","taskCount":2}', 'formal entry reused field customer');
+    perform pg_temp.expect_error(create_name_sql,'23505','A customer with this name already exists. Select the customer from the list.',
+      team,event1,null,null);
+  end loop;
+  created := public.create_customer_portal_link(team,event1,gen_random_uuid(),temp_customer);
+  promoted_token := created->>'token';
+  perform pg_temp.check_link(promoted_token collate "C" ~ '^[0-9a-f]{64}$' and created#>>'{link,token}'=promoted_token
+    and created#>>'{link,customerId}'=temp_customer::text, 'reversible link for reused field customer');
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  snapshot := public.customer_portal_snapshot(promoted_token);
+  perform pg_temp.check_link(snapshot#>>'{portal,customerName}'='Returning buyer' and jsonb_array_length(snapshot->'tasks')=2
+    and snapshot->'tasks' @> jsonb_build_array(jsonb_build_object('taskId',field_task,'itemName','Edited field item'),
+      jsonb_build_object('taskId',formal_task,'itemName','Desktop item')), 'promoted customer bearer snapshot');
+
+  -- A desktop reassignment can also promote its destination without a customer_demands row.
+  set local role authenticated;
+  perform pg_temp.set_actor(owner_id);
+  perform public.task_booth_edit(team,event1,gen_random_uuid(),jsonb_build_object('boothId',booth,
+    'expectedEventRevision',public.field_snapshot(team,event1)->>'revision',
+    'items',jsonb_build_array(jsonb_build_object('taskId',field_task,'version','2','customerName','Other event buyer'))));
+  listing := public.list_customer_portal_links(team,event1);
+  perform pg_temp.check_link(pg_temp.listed_customer(listing,other_temp) @> '{"sourceSystem":"stallrun.task-entry","taskCount":1}'
+    and pg_temp.listed_customer(listing,temp_customer)->>'taskCount'='1', 'desktop reassignment counts the effective customer');
+
   reset role;
+  perform pg_temp.check_link((select source_system='stallrun.field.temporary' from private.demand_customers
+    where (team_id,id)=(team,temp_customer)), 'promotion preserved original customer source');
   perform pg_temp.check_link(not exists(select from private.customer_portal_links where id in (link_id2,historical_id)
     and (revoked_at is null or token_ciphertext is not null)), 'revoked ciphertext cleared');
   perform pg_temp.check_link(not exists(select from private.customer_portal_receipts
     where scope_key in ('manager:'||owner_id,'manager:'||guest_lead)
       and operation_id<>legacy_op and response#>'{link,token}' is distinct from 'null'::jsonb), 'stored summaries redacted');
   perform pg_temp.check_link(not exists(
-    select from private.customer_portal_receipts r cross join unnest(array[token1,token2,legacy_token,historical_token]) t(value)
+    select from private.customer_portal_receipts r cross join unnest(array[token1,token2,legacy_token,historical_token,promoted_token]) t(value)
     where r.scope_key in ('manager:'||owner_id,'manager:'||guest_lead) and strpos(r.response::text,t.value)>0),
     'no plaintext in receipts');
 end $$;
