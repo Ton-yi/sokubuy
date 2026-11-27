@@ -21,7 +21,11 @@ type Props = {
   onSave: (draft: TaskEntryDraft, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** 表单内当前选定的位置（活动日、展厅、摊位、合摊号）变化时回报，供外层判断快捷新增是否为同一目标。 */
+  onTargetChange?: (target: TaskEntryTarget) => void;
 };
+
+export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
 
 type DraftImage = { id: number; file: File };
 type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[] };
@@ -86,7 +90,7 @@ function amount(raw: string, label: string, min: number, max = Number.MAX_SAFE_I
 }
 
 export default function TaskEntryPanel({ catalog, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
-  renderCatalogImages, onSave, onClose, onDirtyChange }: Props) {
+  renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
     ?? (initialBoothId ? catalog.halls.find(hall => hall.booths.some(booth => booth.id === initialBoothId)) : undefined);
@@ -112,6 +116,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const [orderNote, setOrderNote] = useState('');
   const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
   const [customer, setCustomer] = useState('');
+  const [baselineCustomer, setBaselineCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
   const [priority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
   const [boothDrafts, setBoothDrafts] = useState<Record<string, BoothDraft>>({});
@@ -143,6 +148,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
   const hasDraft = Boolean(boothNameError) || isTaskEntryDraftDirty({
     customer,
+    baselineCustomer,
     products,
     priority,
     orderNote,
@@ -155,6 +161,13 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const onDirtyChangeRef = useRef(onDirtyChange);
   useEffect(() => { onDirtyChangeRef.current = onDirtyChange; });
   useEffect(() => { onDirtyChangeRef.current?.(hasDraft); }, [hasDraft]);
+  const onTargetChangeRef = useRef(onTargetChange);
+  useEffect(() => { onTargetChangeRef.current = onTargetChange; });
+  const liveBoothId = booth?.id;
+  const liveJoinedCode = joinedMatch?.code;
+  useEffect(() => {
+    onTargetChangeRef.current?.({ day, hallId: hallId || undefined, boothId: liveBoothId, joinedBoothCode: liveJoinedCode });
+  }, [day, hallId, liveBoothId, liveJoinedCode]);
   useEffect(() => () => {
     request.current?.abort();
     if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
@@ -264,6 +277,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       if (!keepOpen) { onDirtyChangeRef.current?.(false); onClose(); return; }
+      setBaselineCustomer(customer.trim());
       boothField.confirm('');
       boothField.clearCircleName();
       setProducts([blankProduct(nextId.current++)]);

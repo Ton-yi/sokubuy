@@ -258,7 +258,8 @@ function ManagementWorkspace({
   const [catalog, setCatalog] = useState<TaskEntryCatalog>();
   const [catalogError, setCatalogError] = useState('');
   const [internalPage, setInternalPage] = useState<TaskManagementSubPage>(controlledPage ?? 'tasks');
-  const page = controlledPage ?? internalPage;
+  // 实际渲染页一律以内部状态为准；宿主切换 controlledPage 时经未保存保护后才同步，避免直接卸载编辑器丢稿。
+  const page = internalPage;
   const [reconciliationOpened, setReconciliationOpened] = useState(() => (controlledPage ?? 'tasks') === 'reconciliation');
   const [query, setQuery] = useState('');
   const [day, setDayState] = useState(externalDay ?? '');
@@ -273,6 +274,8 @@ function ManagementWorkspace({
   const [editor, setEditor] = useState<Editor>('task');
   const [editingBooth, setEditingBooth] = useState<string>();
   const [entryContext, setEntryContext] = useState<EntryContext>({ key: 0 });
+  const liveEntryTargetRef = useRef<EntryTarget>({});
+  const handleEntryTargetChange = useCallback((target: EntryTarget) => { liveEntryTargetRef.current = target; }, []);
   const [itemEditorKey, setItemEditorKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
@@ -304,13 +307,6 @@ function ManagementWorkspace({
     setDayState(next);
     callbacks.current.onDayChange?.(next);
   }
-
-  useEffect(() => {
-    if (controlledPage) {
-      if (controlledPage === 'reconciliation') setReconciliationOpened(true);
-      setInternalPage(controlledPage);
-    }
-  }, [controlledPage]);
 
   useEffect(() => {
     if (externalDay !== undefined) setDayState(externalDay);
@@ -528,6 +524,7 @@ function ManagementWorkspace({
   }
 
   function openEntry(target: EntryTarget) {
+    liveEntryTargetRef.current = target;
     setEntryContext(previous => ({ key: previous.key + 1, ...target }));
     setEditor('add');
     setNotice('');
@@ -669,6 +666,12 @@ function ManagementWorkspace({
   }
   const activeEditorDirty = editorDirty(dirty);
 
+  // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
+  const currentTaskId = current?.row.taskId;
+  useEffect(() => {
+    if ((dirty.item || dirty.assignment) && !activeId && currentTaskId) setActiveId(currentTaskId);
+  }, [dirty.item, dirty.assignment, activeId, currentTaskId]);
+
   useEffect(() => {
     if (!activeEditorDirty) setPendingSwitch(undefined);
   }, [activeEditorDirty]);
@@ -709,8 +712,15 @@ function ManagementWorkspace({
   function requestOpenTask(id: string) {
     const target = tasks.find(task => task.row.taskId === id);
     const label = target ? [target.row.boothCode, target.row.itemName].filter(Boolean).join(' · ') : '任务详情';
-    guardSwitch(label, page === 'tasks' && renderedEditor === 'task' && detailTab === 'edit' && current?.row.taskId === id,
-      () => openTask(id));
+    const isSameTarget = page === 'tasks' && renderedEditor === 'task' && detailTab === 'edit' && current?.row.taskId === id;
+    if (isSameTarget) {
+      // 同一目标：保留未保存草稿，只补钉 activeId（首次进页时为回退的首项），窄屏仍捲动到详情面板。
+      setPendingSwitch(undefined);
+      if (activeId !== id) setActiveId(id);
+      if (window.matchMedia('(max-width: 850px)').matches) detailRef.current?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    guardSwitch(label, false, () => openTask(id));
   }
 
   function requestOpenBooth(task: ManagedTask) {
@@ -721,8 +731,10 @@ function ManagementWorkspace({
 
   function requestOpenEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string) {
     const target = entryTarget(location, booth, joinedBoothCode);
-    const same = renderedEditor === 'add' && entryContext.day === target.day && entryContext.hallId === target.hallId
-      && entryContext.boothId === target.boothId && entryContext.joinedBoothCode === target.joinedBoothCode;
+    // 与表单内即时位置比对：开窗后在表单中改选其他摊位，再点原摊位的「+」不会被误判为同一目标。
+    const live = liveEntryTargetRef.current;
+    const same = renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
+      && live.boothId === target.boothId && live.joinedBoothCode === target.joinedBoothCode;
     const label = booth ? `为 ${joinedBoothCode ?? booth.code} 添加客户需求`
       : location ? `在 ${[location.venueName, location.name].filter(Boolean).join(' · ') || '展厅'} 添加任务` : '添加任务';
     guardSwitch(label, same, () => openEntry(target));
@@ -758,12 +770,35 @@ function ManagementWorkspace({
     guardSwitch(subPageLabels.reconciliation, false, () => openReconciliation(taskId));
   }
 
+  // 宿主（嵌入模式侧栏）切换 controlledPage：任务编辑有未保存修改时，先让宿主高亮留在任务管理，
+  // 再以右侧统一的未保存提示确认，确认放弃后才真正切页；否则直接同步。
+  useEffect(() => {
+    if (!controlledPage || controlledPage === internalPage) return;
+    if (internalPage === 'tasks' && editorDirty(dirtyRef.current) && callbacks.current.onPageChange) {
+      const next = controlledPage;
+      callbacks.current.onPageChange('tasks');
+      setPendingSwitch({
+        label: subPageLabels[next],
+        run: () => {
+          if (next === 'reconciliation') openReconciliation();
+          else setPage(next);
+        },
+      });
+      showDetail();
+      return;
+    }
+    if (controlledPage === 'reconciliation') setReconciliationOpened(true);
+    setInternalPage(controlledPage);
+    // 仅在宿主改变 controlledPage 时处理；内部切页会经 onPageChange 同步回宿主。
+  }, [controlledPage]);
+
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (editor === 'add' && catalog) {
     detail = <TaskEntryPanel key={entryContext.key} catalog={catalog}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
+      onTargetChange={handleEntryTargetChange}
       renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
   } else if (editor === 'booth' && data) {
     const row = editingBoothTasks[0]?.row;

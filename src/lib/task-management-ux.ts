@@ -67,6 +67,8 @@ export type TaskEntryDirtyBoothUrlDraft = {
 
 export type TaskEntryDirtyInput = {
   customer: string;
+  /** 「添加并继续」后沿用的客户名；当前客户名与其一致时不视为修改（默认空字符串）。 */
+  baselineCustomer?: string;
   products: readonly TaskEntryDirtyProduct[];
   priority: string;
   orderNote: string;
@@ -78,7 +80,13 @@ export type TaskEntryDirtyInput = {
   boothUrlDrafts?: Readonly<Record<string, TaskEntryDirtyBoothUrlDraft>>;
 };
 
-function normalized(value: string | null | undefined): string {
+/** 自由文字：只去除首尾空白，保留全半形差异，与新增任务保存时的取值一致。 */
+function trimmed(value: string | null | undefined): string {
+  return (value ?? '').trim();
+}
+
+/** 数字栏（参考价、上限、数量）：保存时会先做 NFKC 正规化，全角数字与半角数字视为相同。 */
+function normalizedNumber(value: string | null | undefined): string {
   return (value ?? '').normalize('NFKC').trim();
 }
 
@@ -93,25 +101,25 @@ function count(value: readonly unknown[] | number | undefined): number {
  * 订单备注／附图，以及摊位社团名、资讯链接、摊位备注或品书图的修改均视为未保存内容。
  */
 export function isTaskEntryDraftDirty(input: TaskEntryDirtyInput): boolean {
-  if (normalized(input.customer)) return true;
+  if (trimmed(input.customer) !== trimmed(input.baselineCustomer)) return true;
   if (input.products.length > 1) return true;
   for (const product of input.products) {
-    if (normalized(product.name) || normalized(product.price) || normalized(product.cap)) return true;
-    const quantity = normalized(product.quantity);
+    if (trimmed(product.name) || normalizedNumber(product.price) || normalizedNumber(product.cap)) return true;
+    const quantity = normalizedNumber(product.quantity);
     if (quantity !== '1') return true;
     if (count(product.productImages) > 0) return true;
   }
   if (input.priority !== 'normal') return true;
-  if (normalized(input.orderNote)) return true;
+  if (trimmed(input.orderNote)) return true;
   if (count(input.orderPictures) > 0) return true;
-  const boothName = normalized(input.boothName);
-  if (boothName && boothName !== normalized(input.existingBoothName)) return true;
+  const boothName = trimmed(input.boothName);
+  if (boothName && boothName !== trimmed(input.existingBoothName)) return true;
   for (const draft of Object.values(input.boothDrafts ?? {})) {
-    if (normalized(draft.text) !== normalized(draft.original)) return true;
+    if (trimmed(draft.text) !== trimmed(draft.original)) return true;
     if (count(draft.catalogImages) > 0) return true;
   }
   for (const draft of Object.values(input.boothUrlDrafts ?? {})) {
-    if (normalized(draft.value) !== normalized(draft.original)) return true;
+    if (trimmed(draft.value) !== trimmed(draft.original)) return true;
   }
   return false;
 }

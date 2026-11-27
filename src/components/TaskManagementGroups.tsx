@@ -129,7 +129,10 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
     }
     if (!booth.boothName && row.boothName) booth.boothName = row.boothName;
     if (!booth.boothInfoUrl) {
-      const resolved = resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(location?.booth);
+      // 任务行带有 boothInfoUrl 栏位时以任务行为准（含显式清空的 null），不回退目录；
+      // 仅旧资料缺少该栏位时才回退目录，合摊使用合摊记录而不是第一半摊。
+      const resolved = Object.hasOwn(row, 'boothInfoUrl') ? resolveBoothInfoUrl(row)
+        : resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(row.joinedBoothIds ? location?.booth.joinedBooth : location?.booth);
       if (resolved) booth.boothInfoUrl = resolved;
     }
     booth.count += 1;

@@ -90,6 +90,32 @@ test('isTaskEntryDraftDirty detects every kind of user input', () => {
   for (const [label, input] of dirtyCases) assert.equal(isTaskEntryDraftDirty(input), true, label);
 });
 
+test('isTaskEntryDraftDirty keeps full-width and half-width text distinct', () => {
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ boothName: 'Ａ社', existingBoothName: 'A社' })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ boothName: 'A社', existingBoothName: 'Ａ社' })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ boothName: ' A社 ', existingBoothName: 'A社' })), false);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({
+    boothDrafts: { b: { text: 'ＡＢＣ备注', original: 'ABC备注', catalogImages: [] } },
+  })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({
+    boothUrlDrafts: { b: { value: 'https://example.com/Ａ', original: 'https://example.com/A' } },
+  })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ products: [{ name: '', price: '５００', quantity: '1', cap: '' }] })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ products: [{ name: '', price: '', quantity: ' １ ', cap: '' }] })), false);
+});
+
+test('isTaskEntryDraftDirty treats the kept customer after add-and-continue as clean', () => {
+  const product = { name: '', price: '', quantity: '1', cap: '', productImages: [] };
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ customer: '小林', baselineCustomer: '小林' })), false);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ customer: ' 小林 ', baselineCustomer: '小林' })), false);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ customer: '小林', baselineCustomer: '' })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ customer: '佐藤', baselineCustomer: '小林' })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({ customer: '', baselineCustomer: '小林' })), true);
+  assert.equal(isTaskEntryDraftDirty(blankDraft({
+    customer: '小林', baselineCustomer: '小林', products: [{ ...product, name: '新刊' }],
+  })), true);
+});
+
 test('shouldGuardEditorSwitch only blocks dirty switches to a different target', () => {
   assert.equal(shouldGuardEditorSwitch(true, true), false);
   assert.equal(shouldGuardEditorSwitch(false, true), false);
