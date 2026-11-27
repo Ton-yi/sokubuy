@@ -7,6 +7,11 @@ import {
   createCustomerPortalLink,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
   CUSTOMER_PORTAL_NOTICE_ACK_PREFIX,
+  CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET,
+  createCustomerPortalNoticeImageDraft,
+  deleteCustomerPortalNoticeImages,
+  resolveCustomerPortalNoticeImageUrl,
+  uploadCustomerPortalNoticeImage,
   CustomerPortalPolicyError,
   updateCustomerPortalEventSettings,
   saveCustomerPortalProfile,
@@ -1198,9 +1203,10 @@ test('create and update distinguish temporary orders from invalid settings', asy
 
 const policy = DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
 const customPolicy = { ...policy, allowRemove: false, priority: 'hidden', note: 'required' } as const;
-const noticeInput = { enabled: true, title: '活动公告', body: '第一行\n第二行' };
+const imagePath = `${TEAM_ID}/${EVENT_ID}/${USER_ID}/${OP_ID}.png`;
+const noticeInput = { images: [] as string[], enabled: true, title: '活动公告', body: '第一行\n第二行' };
 const noticeConfig = { ...noticeInput, version: 1 };
-const activeNotice = { title: noticeInput.title, body: noticeInput.body, version: 1, contentHash: 'a'.repeat(64) };
+const activeNotice = { images: [] as string[], title: noticeInput.title, body: noticeInput.body, version: 1, contentHash: 'a'.repeat(64) };
 const staffIds = { teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID };
 const signal = new AbortController().signal;
 const profile = {
@@ -1214,7 +1220,7 @@ const eventSettings = {
 };
 const emptySettings = {
   configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
-  fieldPolicy: policy, notice: { enabled: false, title: '', body: '', version: 0 },
+  fieldPolicy: policy, notice: { enabled: false, title: '', body: '', images: [], version: 0 },
   sourceProfileId: null, sourceProfileName: null, updatedAt: null,
 };
 function listPortalRows(extra: Record<string, unknown>) {
@@ -1233,8 +1239,7 @@ test('legacy responses and receipts expose the unconfigured defaults, while conf
   const list = await listPortalRows({ links: [legacy] });
   assert.deepEqual(list.eventSettings, emptySettings);
   assert.equal(list.isTeamMember, false);
-  assert.equal(list.canManageTeamProfiles, false);
-  assert.deepEqual(list.teamProfiles, []);
+  assert.deepEqual(list.profiles, []);
   assert.deepEqual(list.links, [makeLinkSummary()]);
   const replayClient = createMockClient(() => ({ data: { duplicate: true, token: null, link: legacy }, error: null })).client;
   assert.deepEqual((await createCustomerPortalLink({ ...staffIds, client: replayClient },
@@ -1245,11 +1250,10 @@ test('legacy responses and receipts expose the unconfigured defaults, while conf
 
   const link = makeLinkSummary({ fieldPolicyOverride: customPolicy, effectiveFieldPolicy: customPolicy,
     noticeOverride: { ...noticeConfig, enabled: false, version: 4 } });
-  const current = await listPortalRows({ links: [link], isTeamMember: true, canManageTeamProfiles: true, teamProfiles: [profile], eventSettings });
+  const current = await listPortalRows({ links: [link], isTeamMember: false, profiles: [profile], eventSettings });
   assert.deepEqual(current.links[0], link);
-  assert.deepEqual(current.teamProfiles, [profile]);
+  assert.deepEqual(current.profiles, [profile]);
   assert.deepEqual(current.eventSettings, eventSettings);
-  assert.equal(current.canManageTeamProfiles, true);
   const fresh = await readPortalSnapshot({ fieldPolicy: customPolicy, notice: activeNotice });
   assert.deepEqual(fresh.portal.fieldPolicy, customPolicy);
   assert.deepEqual(fresh.portal.notice, activeNotice);
@@ -1259,11 +1263,11 @@ test('legacy responses and receipts expose the unconfigured defaults, while conf
 
 test('present malformed settings, profiles, policies, notices and incompatible projections fail decoding', async () => {
   for (const extra of [
-    { isTeamMember: null }, { canManageTeamProfiles: 'true' }, { isTeamMember: false, canManageTeamProfiles: true },
-    { teamProfiles: null }, { teamProfiles: [profile] }, { isTeamMember: true, teamProfiles: [profile, profile] },
+    { isTeamMember: null },
+    { profiles: null }, { isTeamMember: true, profiles: [profile, profile] },
     ...[{ revision: 0 }, { notice: { ...noticeConfig, version: 2 } }, { defaultExpiryDays: 0 }, { description: 5 },
       { profileId: 'bad' }, { fieldPolicy: {} }, { isDefault: 1 }, { updatedAt: null }].map(overrides =>
-      ({ isTeamMember: true, teamProfiles: [{ ...profile, ...overrides }] })),
+      ({ isTeamMember: true, profiles: [{ ...profile, ...overrides }] })),
     { eventSettings: null }, ...[{ revision: 0 }, { configured: 'true' }, { defaultExpiryDays: -1 }, { defaultExpiryDays: 365.5 },
       { defaultExpiryDays: 366 }, { sourceProfileName: null }, { sourceProfileId: 'bad' }, { sourceProfileName: '　' },
       { notice: { ...noticeConfig, version: 0 } }, { updatedAt: null }, { fieldPolicy: null }].map(overrides =>
@@ -1287,7 +1291,7 @@ test('present malformed settings, profiles, policies, notices and incompatible p
   await assert.rejects(readPortalSnapshot({ fieldPolicy: { ...policy, allowAdd: false } }, makePortalCatalog()));
 });
 
-test('team profile and event settings mutations pin staff identity and encode CAS, nullable expiry and notice inputs', async () => {
+test('activity profile and event settings mutations pin staff identity and encode CAS, nullable expiry and notice inputs', async () => {
   const archived = { profileId: profile.profileId, archivedAt: profile.updatedAt };
   const mock = createMockClient(name => ({ error: null, data: {
     update_customer_portal_event_settings: { eventSettings }, save_customer_portal_profile: { profile }, delete_customer_portal_profile: archived,
@@ -1303,9 +1307,9 @@ test('team profile and event settings mutations pin staff identity and encode CA
   assert.deepEqual(mock.calls.map(call => call.args), [
     { p_team_id: TEAM_ID, p_event_id: EVENT_ID, p_operation_id: OP_ID, p_expected_revision: 0,
       p_settings: { defaultAccessMode: 'read_only', defaultExpiryDays: 30, sourceProfileId: profile.profileId, fieldPolicy: customPolicy, notice: noticeInput } },
-    { p_team_id: TEAM_ID, p_operation_id: OP_ID, p_profile_id: null, p_expected_revision: null,
+    { p_team_id: TEAM_ID, p_event_id: EVENT_ID, p_operation_id: OP_ID, p_profile_id: null, p_expected_revision: null,
       p_payload: { name: profile.name, description: '', isDefault: true, accessMode: 'editable', defaultExpiryDays: null, fieldPolicy: customPolicy, notice: noticeInput } },
-    { p_team_id: TEAM_ID, p_operation_id: OP_ID, p_profile_id: profile.profileId, p_expected_revision: 1 },
+    { p_team_id: TEAM_ID, p_event_id: EVENT_ID, p_operation_id: OP_ID, p_profile_id: profile.profileId, p_expected_revision: 1 },
   ]);
   assert.ok(mock.calls.every(call => call.headers.authorization === 'Bearer staff-jwt-token'));
   assert.equal(mock.state.authCalls, 6);
@@ -1432,6 +1436,163 @@ test('policy summaries include all six choices and notice equality ignores revis
   for (const change of [{ enabled: false }, { title: 'New' }, { body: 'New' }]) {
     assert.equal(sameCustomerPortalNotice(noticeConfig, { ...noticeConfig, ...change }), false);
   }
+});
+
+test('notice image galleries accept image-only notices, preserve order and default older notices to empty arrays', async () => {
+  const second = imagePath.replace('.png', '.webp');
+  const images = [imagePath, second];
+  const updated = { ...activeNotice, body: '', images };
+  assert.deepEqual((await readPortalSnapshot({ notice: updated })).portal.notice, updated);
+  assert.deepEqual((await readPortalSnapshot({ notice: { ...activeNotice, images: undefined } })).portal.notice?.images, []);
+  assert.equal(sameCustomerPortalNotice({ ...noticeInput, images }, { ...noticeInput, images: [...images].reverse() }), false);
+  assert.equal(sameCustomerPortalNotice({ ...noticeInput, images }, { ...noticeInput, images: [...images] }), true);
+  const invalidPaths = [imagePath + '/x', imagePath.replace('.png', '.PNG'), imagePath.replace('.png', '.svg'),
+    imagePath.replace(USER_ID, '-'.repeat(36)), imagePath.replace('/' + USER_ID, '/../' + USER_ID)];
+  for (const invalid of [null, 'x', [4], [imagePath, imagePath], ...invalidPaths.map(p => [p]),
+    Array.from({ length: 7 }, (_, i) => imagePath.replace(OP_ID, OP_ID.slice(0, -1) + i))]) {
+    await assert.rejects(readPortalSnapshot({ notice: { ...updated, images: invalid } }));
+  }
+  for (const path of invalidPaths) assert.equal(resolveCustomerPortalNoticeImageUrl(null, path), null);
+});
+
+test('public notice URLs only allow safe HTTPS images or the configured HTTP loopback origin', () => {
+  const suffix = '/storage/v1/object/public/' + CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET + '/' + imagePath;
+  function resolve(url: string, supabaseUrl: string) {
+    const client = { supabaseUrl, storage: { from(bucket: string) {
+      assert.equal(bucket, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET);
+      return { getPublicUrl(path: string) { assert.equal(path, imagePath); return { data: { publicUrl: url } }; } };
+    } } } as unknown as SupabaseClient;
+    return resolveCustomerPortalNoticeImageUrl(client, imagePath);
+  }
+  for (const origin of ['https://project.test', 'http://localhost:54321', 'http://127.0.0.1:54321']) {
+    assert.equal(resolve(origin + suffix, origin), origin + suffix);
+  }
+  for (const url of ['http://project.test' + suffix, 'http://localhost:54321' + suffix, 'javascript:foo',
+    'https://project.test' + suffix + '?token=secret']) assert.equal(resolve(url, 'https://project.test'), null);
+});
+
+const noticeStorageUrl = new URL('https://project.test/storage/v1');
+const noticePng = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'clipboard', { type: '' });
+
+test('notice upload prepares files, uses a fresh scoped path and rechecks the organizer session', async t => {
+  const mock = createMockClient(() => ({ data: null, error: null }));
+  const file = noticePng;
+  const paths: string[] = [];
+  let switchAccount = false;
+  let failure = false;
+  Object.assign(mock.client, { storageUrl: noticeStorageUrl, supabaseKey: 'test-public-key' });
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const prefix = noticeStorageUrl + '/object/' + CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET + '/';
+    assert.ok(url.startsWith(prefix));
+    assert.equal(init.method, 'POST');
+    assert.ok(init.body instanceof Blob);
+    assert.equal(init.body.type, 'image/png');
+    assert.equal(init.signal?.aborted, false);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('authorization'), 'Bearer ' + mock.state.token);
+    assert.equal(headers.get('apikey'), 'test-public-key');
+    assert.equal(headers.get('content-type'), 'image/png');
+    assert.equal(headers.get('x-upsert'), 'false');
+    paths.push(url.slice(prefix.length));
+    if (switchAccount) mock.state.userId = OTHER_USER_ID;
+    return new Response(null, { status: failure ? 500 : 200 });
+  });
+  const scope = { ...staffIds, client: mock.client };
+  const first = await uploadCustomerPortalNoticeImage(scope, file, signal);
+  assert.equal(first, paths[0]);
+  assert.match(first, new RegExp('^' + TEAM_ID + '/' + EVENT_ID + '/' + USER_ID + '/[0-9a-f-]{36}\\.png$'));
+  assert.notEqual(await uploadCustomerPortalNoticeImage(scope, file, signal), first);
+  assert.equal(mock.state.authCalls, 4);
+  await assert.rejects(uploadCustomerPortalNoticeImage({ ...scope, eventId: 'bad' }, file, signal));
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, new File([], 'empty.png'), signal));
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, AbortSignal.abort()));
+  assert.equal(paths.length, 2);
+  failure = true;
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, signal), /上传失败/);
+  failure = false;
+  switchAccount = true;
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, signal));
+  await assert.rejects(uploadCustomerPortalNoticeImage(scope, file, signal));
+  assert.equal(paths.length, 4);
+});
+
+for (const reason of ['caller cancellation', '60 second timeout'] as const) {
+  test('notice upload aborts the in-flight HTTP request on ' + reason, async t => {
+    const mock = createMockClient(() => ({ data: null, error: null }));
+    Object.assign(mock.client, { storageUrl: noticeStorageUrl, supabaseKey: 'test-public-key' });
+    const scope = { ...staffIds, client: mock.client };
+    let started!: (transport: AbortSignal) => void;
+    const sending = new Promise<AbortSignal>(resolve => { started = resolve; });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const request = t.mock.method(globalThis, 'fetch', (_url: string, init: RequestInit) => {
+      const transport = init.signal!;
+      started(transport);
+      return new Promise<Response>((_, reject) => {
+        transport.addEventListener('abort', () => reject(transport.reason), { once: true });
+      });
+    });
+    const controller = new AbortController();
+    const rejection = assert.rejects(uploadCustomerPortalNoticeImage(scope, noticePng, controller.signal),
+      reason === 'caller cancellation' ? /cancelled draft/ : /连接超时/);
+    const transport = await sending;
+    if (reason === 'caller cancellation') {
+      controller.abort(new Error('cancelled draft'));
+    } else {
+      t.mock.timers.tick(59_999);
+      assert.equal(transport.aborted, false);
+      t.mock.timers.tick(1);
+    }
+    await rejection;
+    assert.equal(transport.aborted, true);
+    assert.equal(request.mock.callCount(), 1);
+  });
+}
+
+test('draft removal, preset save, and closing reclaim only this draft’s unsaved uploads', () => {
+  const removed: string[][] = [];
+  const draft = createCustomerPortalNoticeImageDraft(paths => removed.push(paths));
+  const existing = imagePath;
+  const first = imagePath.replace(OP_ID, TASK_ID_1);
+  const second = imagePath.replace(OP_ID, TASK_ID_2);
+  const third = imagePath.replace(OP_ID, LINK_ID);
+  draft.add(first);
+  draft.add(second);
+  draft.retain([existing, second]);
+  assert.deepEqual(removed, [[first]]);
+  draft.commit([existing, second]);
+  draft.add(third);
+  draft.retain();
+  draft.retain();
+  assert.deepEqual(removed, [[first], [third]]);
+});
+
+test('discarded notice images use unique own-draft paths and tolerate Storage and session errors', async () => {
+  const mock = createMockClient(() => ({ data: null, error: null }));
+  const scope = { ...staffIds, client: mock.client };
+  const removals: string[][] = [];
+  let offline = false;
+  Object.assign(mock.client, { storage: { from(bucket: string) {
+    assert.equal(bucket, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET);
+    return { setHeader(name: string, bearer: string) {
+      assert.equal(name, 'Authorization');
+      assert.equal(bearer, 'Bearer ' + mock.state.token);
+      return { async remove(paths: string[]) {
+        removals.push(paths);
+        if (offline) throw new Error('offline');
+        return { error: { message: 'still referenced' } };
+      } };
+    } };
+  } } });
+  const second = imagePath.replace(OP_ID, LINK_ID);
+  await deleteCustomerPortalNoticeImages(scope, [imagePath + '/..', imagePath.replace(TEAM_ID, LINK_ID),
+    imagePath.replace(EVENT_ID, LINK_ID), imagePath.replace(USER_ID, OTHER_USER_ID)]);
+  assert.equal(mock.state.authCalls, 0);
+  await deleteCustomerPortalNoticeImages(scope, [imagePath, second, imagePath]);
+  offline = true;
+  await deleteCustomerPortalNoticeImages(scope, [second]);
+  mock.state.userId = OTHER_USER_ID;
+  await deleteCustomerPortalNoticeImages(scope, [second]);
+  assert.deepEqual(removals, [[imagePath, second], [second]]);
 });
 
 test('notice acknowledgement uses a canonical link ID and requires both version and hash; unavailable storage is harmless', () => {

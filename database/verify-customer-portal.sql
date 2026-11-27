@@ -31,7 +31,8 @@ begin
       raise exception 'Unexpected anon function ACL on %',r.proname;
     end if;
     if strpos(r.proname,'customer_portal')=0 then continue; end if;
-    if r.nspname='private' and r.proname like 'customer_portal_%' then
+    if r.nspname='private' and r.proname like 'customer_portal_%'
+      and r.oid is distinct from to_regprocedure('private.customer_portal_notice_image_in_use(text)') then
       if has_function_privilege('authenticated',r.oid,'execute') then raise exception 'Exposed internal helper %',r.proname; end if;
     elsif r.nspname='public' and r.proname like 'customer_portal_%' then
       if not r.prosecdef or not has_function_privilege('anon',r.oid,'execute') or not has_function_privilege('authenticated',r.oid,'execute')

@@ -43,7 +43,7 @@ begin
   loop
     perform pg_temp.check_policy(r.proconfig=array['search_path=""'] and not has_function_privilege('service_role',r.oid,'execute')
       and not exists(select from aclexplode(coalesce(r.proacl,acldefault('f',r.proowner))) where grantee=0),r.proname||' configuration');
-    if starts_with(r.proname,'customer_portal_') then
+    if starts_with(r.proname,'customer_portal_') and r.oid<>'private.customer_portal_notice_image_in_use(text)'::regprocedure then
       perform pg_temp.check_policy(r.prosecdef=(r.nspname='public') and
         has_function_privilege('authenticated',r.oid,'execute')=(r.nspname='public') and
         has_function_privilege('anon',r.oid,'execute')=(r.nspname='public'),r.proname||' portal ACL');
@@ -51,6 +51,24 @@ begin
       perform pg_temp.check_policy(r.prosecdef=(r.nspname='private') and has_function_privilege('authenticated',r.oid,'execute')
         and not has_function_privilege('anon',r.oid,'execute'),r.proname||' manager ACL');
     end if;
+  end loop;
+  perform pg_temp.check_policy((select public and file_size_limit=8388608
+    and allowed_mime_types=array['image/jpeg','image/png','image/webp','image/gif']
+    from storage.buckets where id='stallrun-portal-notice-images'), 'public notice bucket');
+  perform pg_temp.check_policy((select prosecdef and provolatile='s' and proconfig=array['search_path=""']
+    and has_function_privilege('authenticated',oid,'execute') and not has_function_privilege('anon',oid,'execute')
+    and not has_function_privilege('service_role',oid,'execute')
+    from pg_proc where oid='private.can_manage_portal_notice_image(text,boolean)'::regprocedure), 'storage helper ACL');
+  for r in select * from (values
+    ('customer_portal_notice_images_select','SELECT'),
+    ('customer_portal_notice_images_insert','INSERT'),
+    ('customer_portal_notice_images_delete','DELETE')) expected(policy_name,command)
+  loop
+    perform pg_temp.check_policy(exists(select from pg_policies p
+      where (p.schemaname,p.tablename,p.policyname,p.cmd)=('storage','objects',r.policy_name,r.command)
+        and p.roles=array['authenticated']::name[]
+        and (r.command<>'DELETE' or lower(p.qual) like '%not %customer_portal_notice_image_in_use(name)%')),
+      r.policy_name||' scope and predicate');
   end loop;
   foreach name in array array['private','public'] loop
     perform pg_temp.check_policy(to_regprocedure(name||'.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer)') is null
@@ -72,7 +90,7 @@ begin
     jsonb_build_object('enabled',true,'title','Title','body',U&'\00A0'),
     jsonb_build_object('enabled',false,'title',repeat('x',121),'body',''),
     jsonb_build_object('enabled',false,'title','','body',repeat('x',4001))] loop
-    perform pg_temp.expect_error(format('select * from private.customer_portal_parse_notice(%L)',bad),'22023');
+    perform pg_temp.expect_error(format('select * from private.customer_portal_parse_notice(%L,gen_random_uuid(),gen_random_uuid(),gen_random_uuid())',bad),'22023');
   end loop;
 end $$;
 
@@ -88,7 +106,7 @@ declare
   policy jsonb:=private.customer_portal_default_field_policy();
   disabled jsonb:='{"enabled":false,"title":"Draft title","body":"Draft body"}';
   notice jsonb:='{"enabled":true,"title":"　Hello ","body":"　Line 1\nLine 2　"}';
-  active_hash text:=encode(sha256(convert_to(E'Hello\nLine 1\nLine 2','UTF8')),'hex');
+  active_hash text:=encode(sha256(convert_to(E'Hello\nLine 1\nLine 2\n[]','UTF8')),'hex');
   payload jsonb:=jsonb_build_object('name',U&'\00A0　Team template \FEFF','isDefault',true,'accessMode','editable','fieldPolicy',policy,'notice',disabled);
   settings jsonb:=jsonb_build_object('defaultAccessMode','editable','defaultExpiryDays',30,'fieldPolicy',policy,'notice',notice);
   save_op uuid:=gen_random_uuid(); settings_op uuid:=gen_random_uuid(); delete_op uuid:=gen_random_uuid();
@@ -98,7 +116,11 @@ declare
   task uuid:=gen_random_uuid(); extra_task uuid:=gen_random_uuid(); sibling uuid:=gen_random_uuid();
   saved jsonb; data jsonb; listing jsonb; snap jsonb; first_settings jsonb; result jsonb; bad jsonb;
   custom jsonb; item jsonb; cmd jsonb; edit_cmd jsonb; field text; missing_cmd jsonb; receipt jsonb; i integer;
-  blank_note text;
+  blank_note text; foreign_event uuid:=gen_random_uuid(); other_profile uuid;
+  image_bucket constant text:='stallrun-portal-notice-images';
+  image_path text:=format('%s/%s/%s/%s.png',team,event1,owner_id,gen_random_uuid());
+  extra_path text:=format('%s/%s/%s/%s.gif',team,event1,guest_lead,gen_random_uuid());
+  candidate text; image_notice jsonb; image_link uuid; image_customer uuid; image_token text; image_hash text; profile_revision integer; event_revision integer; image_version integer;
 begin
   insert into auth.users(id) values(owner_id),(admin_id),(member_id),(guest_lead),(runner),(outsider),(other_lead);
   insert into public.teams(id,name,created_by) values(team,'Policy fixtures',owner_id),(foreign_team,'Other team',outsider);
@@ -106,15 +128,16 @@ begin
     (team,owner_id,'owner','Owner','member'),(team,admin_id,'admin','Admin','member'),(team,member_id,'member','Member','member'),
     (team,guest_lead,'member','Guest','event_guest'),(team,runner,'member','Runner','event_guest'),(team,other_lead,'member','Other lead','event_guest'),
     (foreign_team,outsider,'owner','Other owner','member');
-  insert into public.events(team_id,id,name,membership_mode) values(team,event1,'Policies','selected'),(team,event2,'Other activity','selected');
+  insert into public.events(team_id,id,name,membership_mode) values(team,event1,'Policies','selected'),(team,event2,'Other activity','selected'),
+    (foreign_team,foreign_event,'Separate team activity','selected');
   insert into public.event_members(team_id,event_id,user_id,role) values(team,event1,owner_id,'owner'),(team,event1,admin_id,'lead'),
-    (team,event1,member_id,'lead'),(team,event1,guest_lead,'lead'),(team,event1,runner,'runner'),(team,event2,other_lead,'lead');
+    (team,event1,member_id,'lead'),(team,event1,guest_lead,'lead'),(team,event1,runner,'runner'),(team,event2,other_lead,'lead'),(foreign_team,foreign_event,outsider,'owner');
   insert into public.venues(team_id,id,name) values(team,venue,'Venue');
   insert into public.halls(team_id,id,venue_id,name) values(team,hall,venue,'Hall');
 
   set local role authenticated;
   perform pg_temp.actor(outsider);
-  foreign_profile:=(public.save_customer_portal_profile(foreign_team,gen_random_uuid(),null,null,payload)#>>'{profile,profileId}')::uuid;
+  foreign_profile:=(public.save_customer_portal_profile(foreign_team,foreign_event,gen_random_uuid(),null,null,payload)#>>'{profile,profileId}')::uuid;
   perform pg_temp.actor(owner_id);
   perform public.set_event_days(team,event1,array[fixture_day],0);
   perform public.save_map_draft(team,null,template,0,mapfile,jsonb_build_object('venueId',venue,'venueName','Venue','hallId',hall,'hallName','Hall'),null,gen_random_uuid());
@@ -123,42 +146,52 @@ begin
   listing:=public.list_customer_portal_links(team,event1);
   perform pg_temp.check_policy(listing->'eventSettings' @> '{"configured":false,"revision":0,"defaultExpiryDays":30,"defaultAccessMode":"read_only",
     "sourceProfileId":null,"sourceProfileName":null,"updatedAt":null,"notice":{"enabled":false,"version":0,"title":"","body":""}}'
-    and listing#>'{eventSettings,fieldPolicy}'=policy and listing->'teamProfiles'='[]','unconfigured event');
-  saved:=public.save_customer_portal_profile(team,save_op,null,null,payload);
+    and listing#>'{eventSettings,fieldPolicy}'=policy and listing->'profiles'='[]','unconfigured event');
+  saved:=public.save_customer_portal_profile(team,event1,save_op,null,null,payload);
   profile:=(saved#>>'{profile,profileId}')::uuid;
-  perform pg_temp.check_policy(saved=public.save_customer_portal_profile(team,save_op,null,null,payload)
+  perform pg_temp.check_policy(saved=public.save_customer_portal_profile(team,event1,save_op,null,null,payload)
     and saved->'profile' @> '{"revision":1,"name":"Team template","description":"","defaultExpiryDays":null,"isDefault":true}','profile creation and replay');
-  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,null,null,%L)',team,save_op,payload-'name'),'23505');
-  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),null,null,%L)',team,payload||'{"name":" TEAM TEMPLATE "}'),'23505');
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,%L,null,null,%L)',team,event1,save_op,payload-'name'),'23505');
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),null,null,%L)',team,event1,payload||'{"name":" TEAM TEMPLATE "}'),'23505');
   foreach bad in array array[payload||'{"name":"\tX"}',payload||'{"name":null}',payload||'{"description":"x\u000b"}',
     payload||'{"description":42}',payload||'{"accessMode":null}',payload||'{"isDefault":"false"}',payload||'{"defaultExpiryDays":0}',
     payload||'{"defaultExpiryDays":1.5}',payload||'{"fieldPolicy":{}}',payload-'notice',payload||'{"unknown":1}'] loop
-    perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),null,null,%L)',team,bad),'22023');
+    perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),null,null,%L)',team,event1,bad),'22023');
   end loop;
   perform pg_temp.actor(admin_id);
-  data:=public.save_customer_portal_profile(team,gen_random_uuid(),null,null,payload||'{"name":"Second"}');
+  data:=public.save_customer_portal_profile(team,event1,gen_random_uuid(),null,null,payload||'{"name":"Second"}');
   second_profile:=(data#>>'{profile,profileId}')::uuid;
   listing:=public.list_customer_portal_links(team,event1);
-  perform pg_temp.check_policy(listing @> '{"isTeamMember":true,"canManageTeamProfiles":true}'
-    and listing#>>'{teamProfiles,0,profileId}'=second_profile::text and listing#>'{teamProfiles,1,isDefault}'='false'
-    and listing#>'{teamProfiles,1,revision}'='2' and jsonb_array_length(listing->'teamProfiles')=2,'exclusive team default and profile isolation');
-  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),%L,1,%L)',team,profile,payload),'40001');
-  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),%L,1,%L)',team,foreign_profile,payload),'42501');
-  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,gen_random_uuid(),%L,1)',team,foreign_profile),'42501');
+  perform pg_temp.check_policy(listing @> '{"isTeamMember":true}'
+    and listing#>>'{profiles,0,profileId}'=second_profile::text and listing#>'{profiles,1,isDefault}'='false'
+    and listing#>'{profiles,1,revision}'='2' and jsonb_array_length(listing->'profiles')=2,'exclusive event default and profile isolation');
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1,%L)',team,event1,profile,payload),'40001');
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1,%L)',team,event1,foreign_profile,payload),'42501');
+  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1)',team,event1,foreign_profile),'42501');
 
-  foreach actor_id in array array[member_id,guest_lead,runner,outsider,other_lead,null::uuid] loop
+  perform pg_temp.actor(other_lead);
+  listing:=public.list_customer_portal_links(team,event2);
+  perform pg_temp.check_policy(listing->'profiles'='[]','event two cannot list event one profiles');
+  other_profile:=(public.save_customer_portal_profile(team,event2,gen_random_uuid(),null,null,payload)#>>'{profile,profileId}')::uuid;
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1,%L)',team,event2,profile,payload),'42501');
+  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,1)',team,event2,profile),'42501');
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event2,
+    settings||jsonb_build_object('sourceProfileId',profile)),'42501');
+  perform pg_temp.actor(guest_lead);
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),null,null,%L)',team,event2,payload),'42501');
+  data:=public.save_customer_portal_profile(team,event1,gen_random_uuid(),null,null,(payload-array['isDefault','accessMode'])||'{"name":"Guest test"}');
+  perform pg_temp.check_policy(data->'profile' @> '{"isDefault":false,"accessMode":"editable"}','guest profile defaults');
+  other_profile:=(data#>>'{profile,profileId}')::uuid;
+  perform public.save_customer_portal_profile(team,event1,gen_random_uuid(),other_profile,1,(payload-'isDefault')||'{"name":"Guest rename"}');
+  perform public.delete_customer_portal_profile(team,event1,gen_random_uuid(),other_profile,2);
+
+  foreach actor_id in array array[runner,outsider,other_lead,null::uuid] loop
     if actor_id is null then set local role anon; end if;
     perform pg_temp.actor(actor_id);
-    perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),null,null,%L)',team,payload),'42501');
-    perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,gen_random_uuid(),%L,2)',team,profile),'42501');
-    if actor_id=member_id or actor_id=guest_lead then
-      listing:=public.list_customer_portal_links(team,event1);
-      perform pg_temp.check_policy(listing->'canManageTeamProfiles'='false' and (listing->>'isTeamMember')::boolean=(actor_id=member_id)
-        and jsonb_array_length(listing->'teamProfiles')=case when actor_id=member_id then 2 else 0 end,'manager visibility');
-    else
-      perform pg_temp.expect_error(format('select public.list_customer_portal_links(%L,%L)',team,event1),'42501');
-      perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),'42501');
-    end if;
+    perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),null,null,%L)',team,event1,payload),'42501');
+    perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,2)',team,event1,profile),'42501');
+    perform pg_temp.expect_error(format('select public.list_customer_portal_links(%L,%L)',team,event1),'42501');
+    perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),'42501');
   end loop;
   set local role authenticated;
   perform pg_temp.actor(member_id);
@@ -181,8 +214,7 @@ begin
   update public.team_members set membership_kind='event_guest' where (team_id,user_id)=(team,member_id);
   set local role authenticated;
   data:=public.update_customer_portal_event_settings(team,event1,settings_op,0,settings);
-  perform pg_temp.check_policy(data=jsonb_set(first_settings,'{eventSettings}',(first_settings->'eventSettings') ||
-    '{"sourceProfileId":null,"sourceProfileName":null}'::jsonb),'old member receipt respects current guest visibility');
+  perform pg_temp.check_policy(data=first_settings,'event manager replay retains source');
   perform pg_temp.actor(owner_id);
   data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),null,'Policy customer','editable');
   link:=(data#>>'{link,linkId}')::uuid; customer:=(data#>>'{link,customerId}')::uuid; token:=data->>'token';
@@ -191,36 +223,35 @@ begin
   perform pg_temp.actor(other_lead);
   perform pg_temp.expect_error(format('select public.update_customer_portal_link(%L,%L,gen_random_uuid(),%L,1,''editable'')',team,event2,link),'42501');
   perform pg_temp.actor(owner_id);
-  data:=public.save_customer_portal_profile(team,gen_random_uuid(),profile,2,payload||'{"name":"Renamed"}');
+  data:=public.save_customer_portal_profile(team,event1,gen_random_uuid(),profile,2,payload||'{"name":"Renamed"}');
   perform pg_temp.check_policy(data#>'{profile,revision}'='3','profile update');
-  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,gen_random_uuid(),%L,2)',team,profile),'40001');
-  data:=public.delete_customer_portal_profile(team,delete_op,profile,3);
-  perform pg_temp.check_policy(data=public.delete_customer_portal_profile(team,delete_op,profile,3)
+  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,gen_random_uuid(),%L,2)',team,event1,profile),'40001');
+  data:=public.delete_customer_portal_profile(team,event1,delete_op,profile,3);
+  perform pg_temp.check_policy(data=public.delete_customer_portal_profile(team,event1,delete_op,profile,3)
     and (data->>'archivedAt')::timestamptz is not null,'archive replay');
-  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,%L,2)',team,delete_op,profile),'23505');
+  perform pg_temp.expect_error(format('select public.delete_customer_portal_profile(%L,%L,%L,%L,2)',team,event1,delete_op,profile),'23505');
   listing:=public.list_customer_portal_links(team,event1);
   perform pg_temp.check_policy(listing#>>'{eventSettings,sourceProfileName}'='Team template'
-    and listing#>>'{eventSettings,sourceProfileId}'=profile::text and jsonb_array_length(listing->'teamProfiles')=1
+    and listing#>>'{eventSettings,sourceProfileId}'=profile::text and jsonb_array_length(listing->'profiles')=1
     and listing#>>'{links,0,effectiveNotice,contentHash}'=active_hash,'source snapshot and link survive archive');
   data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),2,settings);
   perform pg_temp.check_policy(data#>>'{eventSettings,sourceProfileId}'=profile::text
     and data#>>'{eventSettings,sourceProfileName}'='Team template','existing archived source retains its snapshotted name');
   for i in 1..29 loop
-    perform public.save_customer_portal_profile(team,gen_random_uuid(),null,null,payload||jsonb_build_object('name','Template '||i,'isDefault',false));
+    perform public.save_customer_portal_profile(team,event1,gen_random_uuid(),null,null,payload||jsonb_build_object('name','Template '||i,'isDefault',false));
   end loop;
-  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,gen_random_uuid(),null,null,%L)',team,payload),'23514',
-    'A team can have at most 30 active portal profiles.');
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),null,null,%L)',team,event1,payload),'23514',
+    'An event can have at most 30 active portal profiles.');
+  perform pg_temp.actor(other_lead);
+  perform public.save_customer_portal_profile(team,event2,gen_random_uuid(),null,null,payload||'{"name":"Second"}');
   perform pg_temp.actor(guest_lead);
   listing:=public.list_customer_portal_links(team,event1);
-  perform pg_temp.check_policy(listing->'eventSettings' @> '{"sourceProfileId":null,"sourceProfileName":null}','guest list masks attached source');
-  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),0,%L)',team,event1,settings),
-    '42501','Only team members may select a profile.');
-  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),3,%L)',team,event1,
-    settings||jsonb_build_object('sourceProfileId',second_profile)),'42501','Only team members may select a profile.');
+  perform pg_temp.check_policy(listing#>>'{eventSettings,sourceProfileId}'=profile::text
+    and jsonb_array_length(listing->'profiles')=30,'guest sees activity profiles and source');
   data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),3,
     (settings-'sourceProfileId')||jsonb_build_object('notice',notice||'{"body":"Changed"}'));
-  perform pg_temp.check_policy(data->'eventSettings' @> '{"sourceProfileId":null,"sourceProfileName":null,"notice":{"version":2}}',
-    'guest edit masks the preserved source');
+  perform pg_temp.check_policy(data#>>'{eventSettings,sourceProfileId}'=profile::text and data#>'{eventSettings,notice,version}'='2',
+    'guest edit retains archived source');
   perform pg_temp.actor(owner_id);
   listing:=public.list_customer_portal_links(team,event1);
   perform pg_temp.check_policy(listing#>>'{eventSettings,sourceProfileId}'=profile::text
@@ -278,7 +309,7 @@ begin
   perform pg_temp.actor(null);
   snap:=public.customer_portal_snapshot(token);
   perform pg_temp.check_policy(snap#>'{portal,notice}'='null' and snap#>'{portal,fieldPolicy}'=custom and snap->'catalog'='null'
-    and strpos(snap::text,'Draft')=0 and not (snap->'portal' ?| array['teamProfiles','eventSettings','sourceProfileId','noticeOverride']),
+    and strpos(snap::text,'Draft')=0 and not (snap->'portal' ?| array['profiles','eventSettings','sourceProfileId','noticeOverride']),
     'disabled override hides event notice, drafts and catalog');
   perform pg_temp.expect_error(format('select public.customer_portal_add_demand(%L,gen_random_uuid(),null)',token),'23514',
     'Adding new demands is disabled for this share link.');
@@ -297,7 +328,7 @@ begin
   perform pg_temp.check_policy(data#>'{link,noticeOverride,version}'='2' and data#>'{link,effectiveNotice}'='null','disabled custom version');
   data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),customer,null,'editable',null,true,link,5);
   link:=(data#>>'{link,linkId}')::uuid; token:=data->>'token';
-  perform pg_temp.check_policy(data#>'{link,fieldPolicyOverride}'=custom and data#>'{link,noticeOverride}'=disabled||'{"version":2}'::jsonb,
+  perform pg_temp.check_policy(data#>'{link,fieldPolicyOverride}'=custom and data#>'{link,noticeOverride}'=disabled||'{"version":2,"images":[]}'::jsonb,
     'rotation preserved disabled draft and counter');
   data:=public.update_customer_portal_link(team,event1,gen_random_uuid(),link,1,'editable',null,'inherit',null,'inherit');
   perform pg_temp.check_policy(data#>'{link,fieldPolicyOverride}'='null' and data#>'{link,noticeOverride}'='null'
@@ -427,6 +458,116 @@ begin
   data:=public.customer_portal_edit_task(token,gen_random_uuid(),
     jsonb_build_object('taskId',sibling,'expectedVersion','2','itemName','Price repaired','referenceUnitPriceMinor',0));
   perform pg_temp.check_policy(data->>'taskVersion'='3','legacy sibling edit rolled back before repair and succeeded once filled');
+  set local role authenticated;
+  perform pg_temp.actor(owner_id);
+  insert into storage.objects(bucket_id,name,owner_id) values(image_bucket,image_path,owner_id::text);
+  perform pg_temp.check_policy((select count(*)=1 from storage.objects where bucket_id=image_bucket and name=image_path),
+    'event manager can list the uploaded image');
+  perform pg_temp.check_policy(not private.customer_portal_notice_image_in_use(image_path)
+    and not private.customer_portal_notice_image_in_use('invalid/path'),'unused upload and malformed path');
+  foreach candidate in array array[replace(image_path,event1::text,event2::text),replace(image_path,team::text,foreign_team::text),
+    replace(image_path,owner_id::text,guest_lead::text),upper(image_path),image_path||'/extra',image_path||'.svg',replace(image_path,'/','//')] loop
+    perform pg_temp.expect_error(format('insert into storage.objects(bucket_id,name,owner_id) values(%L,%L,%L)',image_bucket,candidate,owner_id),'42501');
+  end loop;
+  perform pg_temp.expect_error(format('insert into storage.objects(bucket_id,name,owner_id) values(%L,%L,%L)',
+    image_bucket,replace(image_path,'.png','.gif'),runner),'42501');
+  foreach actor_id in array array[runner,other_lead,outsider,null::uuid] loop
+    if actor_id is null then set local role anon; end if;
+    perform pg_temp.actor(actor_id);
+    perform pg_temp.check_policy((select count(*)=0 from storage.objects where bucket_id=image_bucket
+      and (actor_id is null or name=image_path)),'image listing isolated from other actors');
+    candidate:=replace(image_path,owner_id::text,coalesce(actor_id,owner_id)::text);
+    perform pg_temp.expect_error(format('insert into storage.objects(bucket_id,name,owner_id) values(%L,%L,%L)',
+      image_bucket,replace(candidate,'.png','.webp'),actor_id),'42501');
+  end loop;
+
+  set local role authenticated;
+  perform pg_temp.actor(guest_lead);
+  insert into storage.objects(bucket_id,name,owner_id) values(image_bucket,extra_path,guest_lead::text);
+  image_notice:=jsonb_build_object('enabled',true,'title','Illustrations','body','','images',jsonb_build_array(image_path));
+  listing:=public.list_customer_portal_links(team,event1);
+  event_revision:=(listing#>>'{eventSettings,revision}')::int;
+  select (p->>'revision')::int into strict profile_revision from jsonb_array_elements(listing->'profiles') p
+    where p->>'profileId'=second_profile::text;
+  perform pg_temp.expect_error(format('select public.save_customer_portal_profile(%L,%L,gen_random_uuid(),%L,%s,%L)',
+    team,event1,second_profile,profile_revision,payload||jsonb_build_object('notice',image_notice)),'42501');
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),%s,%L)',
+    team,event1,event_revision,settings||jsonb_build_object('notice',image_notice)),'42501');
+  perform pg_temp.actor(owner_id);
+  foreach bad in array array['null'::jsonb,'{}','[42]',jsonb_build_array(image_path,image_path),
+    jsonb_build_array(replace(image_path,event1::text,event2::text)),jsonb_build_array(replace(image_path,team::text,foreign_team::text)),
+    (select jsonb_agg(format('%s/%s/%s/%s.jpg',team,event1,owner_id,gen_random_uuid())) from generate_series(1,7))] loop
+    perform pg_temp.expect_error(format('select public.create_customer_portal_link(%L,%L,gen_random_uuid(),null,''Invalid image'',''editable'',null,false,null,null,null,%L)',
+      team,event1,image_notice||jsonb_build_object('images',bad)),'22023');
+  end loop;
+  perform pg_temp.expect_error(format('select public.update_customer_portal_link(%L,%L,gen_random_uuid(),%L,3,''editable'',null,''keep'',null,''custom'',%L)',
+    team,event1,link,image_notice||jsonb_build_object('images',jsonb_build_array(replace(image_path,'.png','.jpeg')))),'42501');
+
+  data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),null,'Image customer','editable',null,false,null,null,null,image_notice);
+  image_link:=(data#>>'{link,linkId}')::uuid;
+  image_customer:=(data#>>'{link,customerId}')::uuid;
+  image_hash:=data#>>'{link,effectiveNotice,contentHash}';
+  perform pg_temp.check_policy(data#>'{link,noticeOverride,images}'=jsonb_build_array(image_path) and image_hash=
+    encode(sha256(convert_to(E'Illustrations\n\n'||(image_notice->'images')::text,'UTF8')),'hex'),'image-only notice hash');
+  perform pg_temp.actor(guest_lead);
+  data:=public.create_customer_portal_link(team,event1,gen_random_uuid(),image_customer,null,'editable',null,true,image_link,1);
+  image_link:=(data#>>'{link,linkId}')::uuid;
+  image_token:=data->>'token';
+  perform pg_temp.check_policy(data#>'{link,noticeOverride,images}'=image_notice->'images'
+    and data#>>'{link,effectiveNotice,contentHash}'=image_hash,'rotation keeps images');
+  set local role anon;
+  perform pg_temp.actor(null);
+  perform pg_temp.check_policy(public.customer_portal_snapshot(image_token)#>'{portal,notice,images}'=image_notice->'images','public snapshot gallery');
+  set local role authenticated;
+  perform pg_temp.actor(guest_lead);
+  perform pg_temp.check_policy(private.customer_portal_notice_image_in_use(image_path),'live link protects attached image');
+  -- The owner's image is shared only through a live link at this point.
+  data:=public.save_customer_portal_profile(team,event1,gen_random_uuid(),second_profile,profile_revision,
+    payload||jsonb_build_object('name','Illustrated','notice',image_notice));
+  perform pg_temp.check_policy(data#>'{profile,notice,images}'=image_notice->'images'
+    and data#>'{profile,notice,version}'='1','reuse image from link');
+  data:=public.save_customer_portal_profile(team,event1,gen_random_uuid(),second_profile,profile_revision+1,
+    payload||jsonb_build_object('name','Illustrated','notice',image_notice||jsonb_build_object('images',jsonb_build_array(image_path,extra_path))));
+  perform pg_temp.check_policy(data#>'{profile,notice,version}'='2','image edit bumps profile notice version');
+  perform public.update_customer_portal_link(team,event1,gen_random_uuid(),image_link,1,'editable',null,'keep',null,'inherit');
+  perform pg_temp.check_policy(private.customer_portal_notice_image_in_use(image_path),'active profile protects attached image');
+  -- Now the active profile is its only reference.
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),event_revision,
+    settings||jsonb_build_object('sourceProfileId',second_profile,'notice',image_notice));
+  image_version:=(data#>>'{eventSettings,notice,version}')::int;
+  perform pg_temp.check_policy(data#>'{eventSettings,notice,images}'=image_notice->'images'
+    and data#>>'{eventSettings,sourceProfileId}'=second_profile::text,'guest applies profile and images');
+  perform public.save_customer_portal_profile(team,event1,gen_random_uuid(),second_profile,profile_revision+2,
+    payload||jsonb_build_object('name','Illustrated','notice',image_notice||jsonb_build_object('images',jsonb_build_array(extra_path))));
+  perform public.delete_customer_portal_profile(team,event1,gen_random_uuid(),second_profile,profile_revision+3);
+  perform pg_temp.check_policy(private.customer_portal_notice_image_in_use(image_path),'event default protects attached image');
+  -- The event default is now the only active reference to the owner's image.
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),event_revision+1,settings||
+    jsonb_build_object('notice',image_notice||jsonb_build_object('images',jsonb_build_array(image_path,extra_path))));
+  perform pg_temp.check_policy((data#>>'{eventSettings,notice,version}')::int=image_version+1
+    and public.customer_portal_snapshot(image_token)#>>'{portal,notice,contentHash}'<>image_hash,'adding image changes event version and hash');
+  data:=public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),event_revision+2,settings||jsonb_build_object('notice',image_notice));
+  perform pg_temp.check_policy((data#>>'{eventSettings,notice,version}')::int=image_version+2
+    and public.customer_portal_snapshot(image_token)#>>'{portal,notice,contentHash}'=image_hash,'removing image changes version and restores hash');
+  data:=public.update_customer_portal_link(team,event1,gen_random_uuid(),image_link,2,'editable',null,'keep',null,'custom',image_notice);
+  image_version:=(data#>>'{link,noticeOverride,version}')::int;
+  data:=public.update_customer_portal_link(team,event1,gen_random_uuid(),image_link,3,'editable',null,'keep',null,'custom',
+    image_notice||jsonb_build_object('images',jsonb_build_array(extra_path,image_path)));
+  perform pg_temp.check_policy((data#>>'{link,noticeOverride,version}')::int=image_version+1
+    and data#>>'{link,effectiveNotice,contentHash}'<>image_hash,'image edit bumps override version');
+  perform public.update_customer_portal_link(team,event1,gen_random_uuid(),image_link,4,'editable',null,'keep',null,'custom',image_notice||'{"enabled":false}');
+  perform pg_temp.check_policy(public.customer_portal_snapshot(image_token)#>'{portal,notice}'='null','disabled image notice is private');
+  -- Archival and revocation must end permission to copy a fellow organizer's private draft.
+  perform public.update_customer_portal_link(team,event1,gen_random_uuid(),image_link,5,'editable',null,'keep',null,'custom',
+    image_notice||jsonb_build_object('images',jsonb_build_array(extra_path)));
+  perform public.revoke_customer_portal_link(team,event1,gen_random_uuid(),image_link,6);
+  perform pg_temp.actor(owner_id);
+  perform pg_temp.expect_error(format('select public.update_customer_portal_event_settings(%L,%L,gen_random_uuid(),%s,%L)',
+    team,event1,event_revision+3,settings||jsonb_build_object('notice',image_notice||jsonb_build_object('images',jsonb_build_array(extra_path)))),'42501');
+  perform pg_temp.actor(guest_lead);
+  perform public.update_customer_portal_event_settings(team,event1,gen_random_uuid(),event_revision+3,settings);
+  perform pg_temp.check_policy(not private.customer_portal_notice_image_in_use(image_path),'cleared references release image');
+  perform pg_temp.check_policy(private.customer_portal_notice_image_in_use(extra_path),'archived profile still protects image');
   reset role;
 end $$;
 

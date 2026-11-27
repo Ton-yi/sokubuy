@@ -16,12 +16,67 @@ language sql immutable security invoker set search_path = '' as $$
   end;
 $$;
 
-create function private.customer_portal_parse_notice(p_notice jsonb)
-returns table(enabled boolean, title text, body text)
-language plpgsql immutable security invoker set search_path = '' as $$
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values ('stallrun-portal-notice-images','stallrun-portal-notice-images',true,8388608,
+  array['image/jpeg','image/png','image/webp','image/gif'])
+on conflict (id) do update set public=excluded.public,file_size_limit=excluded.file_size_limit,
+  allowed_mime_types=excluded.allowed_mime_types;
+
+create function private.customer_portal_valid_image_path(p_name text) returns boolean
+language sql immutable strict security invoker set search_path='' as $$
+  select p_name collate "C" ~ format('^(%s/){3}%s\.(jpg|jpeg|png|webp|gif)$',u,u)
+  from (values ('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')) pattern(u);
+$$;
+
+create function private.can_manage_portal_notice_image(p_name text,p_require_owner boolean) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+declare parts text[] := string_to_array(p_name,'/');
+begin
+  if private.customer_portal_valid_image_path(p_name) is not true then return false; end if;
+  return private.can_manage_event(parts[1]::uuid,parts[2]::uuid)
+    and (not p_require_owner or parts[3]::uuid=(select auth.uid()));
+end $$;
+revoke all on function private.can_manage_portal_notice_image(text,boolean) from public,anon,authenticated,service_role;
+grant execute on function private.can_manage_portal_notice_image(text,boolean) to authenticated;
+
+drop policy if exists customer_portal_notice_images_insert on storage.objects;
+create policy customer_portal_notice_images_insert on storage.objects for insert to authenticated
+  with check (bucket_id='stallrun-portal-notice-images' and owner_id=(select auth.uid())::text
+    and private.can_manage_portal_notice_image(name,true));
+drop policy if exists customer_portal_notice_images_select on storage.objects;
+create policy customer_portal_notice_images_select on storage.objects for select to authenticated
+  using (bucket_id='stallrun-portal-notice-images' and private.can_manage_portal_notice_image(name,false));
+
+create function private.customer_portal_valid_notice_images(p_images jsonb,p_team uuid,p_event uuid) returns boolean
+language sql immutable security invoker set search_path='' as $$
+  select case when jsonb_typeof(p_images) is distinct from 'array' then false else
+    jsonb_array_length(p_images)<=6 and (select count(*)=count(distinct image)
+      and coalesce(bool_and(jsonb_typeof(image)='string' and private.customer_portal_valid_image_path(image #>> '{}')
+        and starts_with(image #>> '{}',p_team::text||'/'||p_event::text||'/')),true)
+      from jsonb_array_elements(p_images) image)
+  end;
+$$;
+
+create function private.customer_portal_check_image_access(p_images jsonb,p_team uuid,p_event uuid,p_actor uuid) returns void
+language plpgsql stable security invoker set search_path='' as $$
+begin
+  if exists (select from jsonb_array_elements_text(p_images) path where not exists (
+    select from storage.objects o where o.bucket_id='stallrun-portal-notice-images' and o.name=path and (
+      o.owner_id=p_actor::text
+      or exists (select from private.customer_portal_event_settings s where (s.team_id,s.event_id)=(p_team,p_event) and s.notice_images ? path)
+      or exists (select from private.customer_portal_profiles p where (p.team_id,p.event_id)=(p_team,p_event) and p.archived_at is null and p.notice_images ? path)
+      or exists (select from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team,p_event) and l.revoked_at is null and l.notice_override_images ? path)
+    ))) then
+    raise exception 'This portal notice image is unavailable.' using errcode='42501';
+  end if;
+end $$;
+
+create function private.customer_portal_parse_notice(p_notice jsonb,p_team uuid,p_event uuid,p_actor uuid)
+returns table(enabled boolean, title text, body text, images jsonb)
+language plpgsql stable security invoker set search_path = '' as $$
 begin
   if jsonb_typeof(p_notice) is distinct from 'object'
-    or not (p_notice ?& array['enabled','title','body']) or p_notice - array['enabled','title','body'] <> '{}'::jsonb
+    or not (p_notice ?& array['enabled','title','body']) or p_notice - array['enabled','title','body','images'] <> '{}'::jsonb
     or jsonb_typeof(p_notice->'enabled') is distinct from 'boolean'
     or jsonb_typeof(p_notice->'title') is distinct from 'string'
     or jsonb_typeof(p_notice->'body') is distinct from 'string' then
@@ -35,7 +90,12 @@ begin
   end if;
   title := private.task_entry_customer_name(title);
   body := private.task_entry_customer_name(body);
-  if length(title)>120 or length(body)>4000 or (enabled and (title='' or body='')) then
+  images := coalesce(p_notice->'images','[]'::jsonb);
+  if not private.customer_portal_valid_notice_images(images,p_team,p_event) then
+    raise exception 'Invalid portal notice images.' using errcode='22023';
+  end if;
+  perform private.customer_portal_check_image_access(images,p_team,p_event,p_actor);
+  if length(title)>120 or length(body)>4000 or (enabled and (title='' or (body='' and images='[]'::jsonb))) then
     raise exception 'Invalid portal notice title or body.' using errcode='22023';
   end if;
   return next;
@@ -62,7 +122,8 @@ end $$;
 
 create table private.customer_portal_profiles (
   id uuid primary key default gen_random_uuid(),
-  team_id uuid not null references public.teams(id),
+  team_id uuid not null,
+  event_id uuid not null,
   name text not null check (length(btrim(name)) between 1 and 80),
   description text not null default '' check (length(description)<=300),
   is_default boolean not null default false,
@@ -72,21 +133,24 @@ create table private.customer_portal_profiles (
   notice_enabled boolean not null default false,
   notice_title text not null default '' check (length(notice_title)<=120),
   notice_body text not null default '' check (length(notice_body)<=4000),
+  notice_images jsonb not null default '[]'::jsonb check (private.customer_portal_valid_notice_images(notice_images,team_id,event_id)),
+  notice_version integer not null default 0 check (notice_version>=0),
   revision integer not null default 1 check (revision>0),
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null default now(),
   updated_by uuid not null references auth.users(id),
   updated_at timestamptz not null default now(),
   archived_at timestamptz,
-  unique (team_id,id),
-  check (not notice_enabled or (length(btrim(notice_title))>0 and length(btrim(notice_body))>0)),
+  foreign key (team_id,event_id) references public.events(team_id,id),
+  unique (team_id,event_id,id),
+  check (not notice_enabled or (private.task_entry_customer_name(notice_title)<>'' and (private.task_entry_customer_name(notice_body)<>'' or jsonb_array_length(notice_images)>0) and notice_version>=1)),
   check (archived_at is null or not is_default)
 );
-create unique index customer_portal_profiles_one_default on private.customer_portal_profiles(team_id)
+create unique index customer_portal_profiles_one_default on private.customer_portal_profiles(team_id,event_id)
   where is_default and archived_at is null;
-create unique index customer_portal_profiles_unique_name on private.customer_portal_profiles(team_id,lower(btrim(name)))
+create unique index customer_portal_profiles_unique_name on private.customer_portal_profiles(team_id,event_id,lower(btrim(name)))
   where archived_at is null;
-create index customer_portal_profiles_team_idx on private.customer_portal_profiles(team_id,is_default desc,updated_at desc)
+create index customer_portal_profiles_event_idx on private.customer_portal_profiles(team_id,event_id,is_default desc,updated_at desc)
   where archived_at is null;
 alter table private.customer_portal_profiles enable row level security;
 revoke all on private.customer_portal_profiles from public, anon, authenticated, service_role;
@@ -101,6 +165,7 @@ create table private.customer_portal_event_settings (
   notice_enabled boolean not null default false,
   notice_title text not null default '' check (length(notice_title)<=120),
   notice_body text not null default '' check (length(notice_body)<=4000),
+  notice_images jsonb not null default '[]'::jsonb check (private.customer_portal_valid_notice_images(notice_images,team_id,event_id)),
   notice_version integer not null default 0 check (notice_version>=0),
   source_profile_id uuid,
   source_profile_name text,
@@ -109,11 +174,11 @@ create table private.customer_portal_event_settings (
   updated_at timestamptz not null default now(),
   primary key (team_id,event_id),
   foreign key (team_id,event_id) references public.events(team_id,id),
-  foreign key (team_id,source_profile_id) references private.customer_portal_profiles(team_id,id),
-  check (not notice_enabled or (length(btrim(notice_title))>0 and length(btrim(notice_body))>0 and notice_version>=1)),
+  foreign key (team_id,event_id,source_profile_id) references private.customer_portal_profiles(team_id,event_id,id),
+  check (not notice_enabled or (private.task_entry_customer_name(notice_title)<>'' and (private.task_entry_customer_name(notice_body)<>'' or jsonb_array_length(notice_images)>0) and notice_version>=1)),
   check ((source_profile_id is null)=(source_profile_name is null))
 );
-create index customer_portal_event_settings_profile_idx on private.customer_portal_event_settings(team_id,source_profile_id)
+create index customer_portal_event_settings_profile_idx on private.customer_portal_event_settings(team_id,event_id,source_profile_id)
   where source_profile_id is not null;
 alter table private.customer_portal_event_settings enable row level security;
 revoke all on private.customer_portal_event_settings from public, anon, authenticated, service_role;
@@ -124,13 +189,42 @@ alter table private.customer_portal_links
   add column notice_override_enabled boolean,
   add column notice_override_title text,
   add column notice_override_body text,
+  add column notice_override_images jsonb,
   add column notice_override_version integer not null default 0 check (notice_override_version>=0),
   add constraint customer_portal_links_notice_override_check check (
-    (notice_override_enabled is null and notice_override_title is null and notice_override_body is null)
+    (notice_override_enabled is null and notice_override_title is null and notice_override_body is null and notice_override_images is null)
     or (notice_override_enabled is not null and notice_override_title is not null and notice_override_body is not null
+      and private.customer_portal_valid_notice_images(notice_override_images,team_id,event_id)
       and length(notice_override_title)<=120 and length(notice_override_body)<=4000
-      and (not notice_override_enabled or (length(btrim(notice_override_title))>0 and length(btrim(notice_override_body))>0
+      and (not notice_override_enabled or (private.task_entry_customer_name(notice_override_title)<>''
+        and (private.task_entry_customer_name(notice_override_body)<>'' or jsonb_array_length(notice_override_images)>0)
         and notice_override_version>=1))));
+
+create function private.customer_portal_notice_image_in_use(p_name text) returns boolean
+language plpgsql volatile security definer set search_path='' as $$
+declare
+  v_team uuid;
+  v_event uuid;
+begin
+  if private.can_manage_portal_notice_image(p_name,false) is not true then return false; end if;
+  v_team := split_part(p_name,'/',1)::uuid;
+  v_event := split_part(p_name,'/',2)::uuid;
+  -- Notice writes hold FOR UPDATE on this event. Check references after any pending write commits.
+  perform 1 from public.events where (team_id,id)=(v_team,v_event) for key share;
+  return exists(select from private.customer_portal_event_settings s
+      where (s.team_id,s.event_id)=(v_team,v_event) and s.notice_images ? p_name)
+    or exists(select from private.customer_portal_profiles p
+      where (p.team_id,p.event_id)=(v_team,v_event) and p.notice_images ? p_name)
+    or exists(select from private.customer_portal_links l
+      where (l.team_id,l.event_id)=(v_team,v_event) and l.revoked_at is null and l.notice_override_images ? p_name);
+end $$;
+revoke all on function private.customer_portal_notice_image_in_use(text) from public,anon,authenticated,service_role;
+grant execute on function private.customer_portal_notice_image_in_use(text) to authenticated;
+
+drop policy if exists customer_portal_notice_images_delete on storage.objects;
+create policy customer_portal_notice_images_delete on storage.objects for delete to authenticated
+  using (bucket_id='stallrun-portal-notice-images' and private.can_manage_portal_notice_image(name,false)
+    and not private.customer_portal_notice_image_in_use(name));
 
 create function private.customer_portal_effective_field_policy(l private.customer_portal_links) returns jsonb
 language sql stable security invoker set search_path = '' as $$
@@ -140,27 +234,27 @@ $$;
 
 create function private.customer_portal_effective_notice(l private.customer_portal_links) returns jsonb
 language sql stable security invoker set search_path = '' as $$
-  select jsonb_build_object('title',title,'body',body,'version',version,
-    'contentHash',encode(sha256(convert_to(title || E'\n' || body,'UTF8')),'hex'))
+  select jsonb_build_object('title',title,'body',body,'images',images,'version',version,
+    'contentHash',encode(sha256(convert_to(title || E'\n' || body || E'\n' || images::text,'UTF8')),'hex'))
   from (
-    select l.notice_override_title as title,l.notice_override_body as body,l.notice_override_version as version
+    select l.notice_override_title as title,l.notice_override_body as body,l.notice_override_images as images,l.notice_override_version as version
     where l.notice_override_enabled
     union all
-    select s.notice_title,s.notice_body,s.notice_version from private.customer_portal_event_settings s
+    select s.notice_title,s.notice_body,s.notice_images,s.notice_version from private.customer_portal_event_settings s
     where l.notice_override_enabled is null and (s.team_id,s.event_id)=(l.team_id,l.event_id) and s.notice_enabled
   ) notice;
 $$;
 
-create function private.customer_portal_event_settings_json(p_team_id uuid,p_event_id uuid,p_include_source_profile boolean default true) returns jsonb
+create function private.customer_portal_event_settings_json(p_team_id uuid,p_event_id uuid) returns jsonb
 language sql stable security invoker set search_path = '' as $$
   select jsonb_build_object('configured',s.event_id is not null,'revision',coalesce(s.revision,0),
     'defaultAccessMode',coalesce(s.default_access_mode,'read_only'),
     'defaultExpiryDays',case when s.event_id is null then 30 else s.default_expiry_days end,
     'fieldPolicy',coalesce(s.field_policy,private.customer_portal_default_field_policy()),
     'notice',jsonb_build_object('enabled',coalesce(s.notice_enabled,false),'title',coalesce(s.notice_title,''),
-      'body',coalesce(s.notice_body,''),'version',coalesce(s.notice_version,0)),
-    'sourceProfileId',case when p_include_source_profile then s.source_profile_id end,
-    'sourceProfileName',case when p_include_source_profile then s.source_profile_name end,'updatedAt',s.updated_at)
+      'body',coalesce(s.notice_body,''),'images',coalesce(s.notice_images,'[]'::jsonb),'version',coalesce(s.notice_version,0)),
+    'sourceProfileId',s.source_profile_id,
+    'sourceProfileName',s.source_profile_name,'updatedAt',s.updated_at)
   from (values (p_team_id,p_event_id)) target(team_id,event_id)
   left join private.customer_portal_event_settings s using (team_id,event_id);
 $$;
@@ -169,22 +263,9 @@ create function private.customer_portal_profile_json(p private.customer_portal_p
 language sql stable security invoker set search_path = '' as $$
   select jsonb_build_object('profileId',p.id,'name',p.name,'description',p.description,'isDefault',p.is_default,
     'accessMode',p.access_mode,'defaultExpiryDays',p.default_expiry_days,'fieldPolicy',p.field_policy,
-    'notice',jsonb_build_object('enabled',p.notice_enabled,'title',p.notice_title,'body',p.notice_body,
-      'version',case when p.notice_enabled then 1 else 0 end),'revision',p.revision,'updatedAt',p.updated_at);
+    'notice',jsonb_build_object('enabled',p.notice_enabled,'title',p.notice_title,'body',p.notice_body,'images',p.notice_images,
+      'version',p.notice_version),'revision',p.revision,'updatedAt',p.updated_at);
 $$;
-
-create function private.customer_portal_team_admin(p_team_id uuid) returns uuid
-language plpgsql volatile security invoker set search_path = '' as $$
-declare v_actor uuid := private.member_actor();
-begin
-  perform 1 from public.teams where id=p_team_id for no key update;
-  if found then
-    perform 1 from public.team_members where (team_id,user_id)=(p_team_id,v_actor)
-      and membership_kind='member' and status='active' and role in ('owner','admin') for update;
-    if found then return v_actor; end if;
-  end if;
-  raise exception 'A team administrator is required.' using errcode='42501';
-end $$;
 
 create function private.update_customer_portal_event_settings(p_team_id uuid,p_event_id uuid,p_operation_id uuid,
   p_expected_revision integer,p_settings jsonb) returns jsonb
@@ -195,7 +276,6 @@ declare
   v_hash text := private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_expected_revision,p_settings));
   v_result jsonb;
   v_existing private.customer_portal_event_settings;
-  v_team_member boolean;
   v_notice record;
   v_notice_version integer;
   v_expiry integer;
@@ -203,15 +283,7 @@ declare
   v_profile_name text;
 begin
   v_result := private.customer_portal_replay(v_scope,p_operation_id,'event_settings_updated',v_hash);
-  v_team_member := exists (select from public.team_members where (team_id,user_id)=(p_team_id,v_actor)
-    and membership_kind='member' and status='active');
-  if v_result is not null then
-    -- A former team member may still manage the event as a guest.
-    if not v_team_member then
-      return jsonb_set(v_result,'{eventSettings}',(v_result->'eventSettings') || '{"sourceProfileId":null,"sourceProfileName":null}'::jsonb);
-    end if;
-    return v_result;
-  end if;
+  if v_result is not null then return v_result; end if;
   if p_expected_revision is null or p_expected_revision<0 or jsonb_typeof(p_settings) is distinct from 'object'
     or p_settings-array['defaultAccessMode','defaultExpiryDays','fieldPolicy','notice','sourceProfileId']<>'{}'::jsonb
     or not (p_settings ?& array['defaultAccessMode','fieldPolicy','notice'])
@@ -222,7 +294,7 @@ begin
   if p_settings->'defaultExpiryDays'<>'null'::jsonb then
     v_expiry := private.field_integer(p_settings->'defaultExpiryDays',1,365);
   end if;
-  select * into strict v_notice from private.customer_portal_parse_notice(p_settings->'notice');
+  select * into strict v_notice from private.customer_portal_parse_notice(p_settings->'notice',p_team_id,p_event_id,v_actor);
   if p_settings ? 'sourceProfileId' and p_settings->'sourceProfileId'<>'null'::jsonb then
     v_profile_id := private.customer_portal_uuid(p_settings->'sourceProfileId');
   end if;
@@ -237,14 +309,11 @@ begin
     v_profile_id := null;
     v_profile_name := null;
   else
-    if not v_team_member then
-      raise exception 'Only team members may select a profile.' using errcode='42501';
-    end if;
     if v_existing.event_id is not null and v_existing.source_profile_id is not distinct from v_profile_id then
       v_profile_name := v_existing.source_profile_name;
     else
       select name into v_profile_name from private.customer_portal_profiles
-        where (team_id,id)=(p_team_id,v_profile_id) and archived_at is null for key share;
+        where (team_id,event_id,id)=(p_team_id,p_event_id,v_profile_id) and archived_at is null for key share;
       if not found then raise exception 'This portal profile is unavailable.' using errcode='42501'; end if;
     end if;
   end if;
@@ -253,31 +322,31 @@ begin
   end if;
   v_notice_version := coalesce(v_existing.notice_version,0);
   if v_notice.enabled and (v_existing.notice_enabled is distinct from true or v_notice_version=0
-    or (v_existing.notice_title,v_existing.notice_body) is distinct from (v_notice.title,v_notice.body)) then
+    or (v_existing.notice_title,v_existing.notice_body,v_existing.notice_images) is distinct from (v_notice.title,v_notice.body,v_notice.images)) then
     v_notice_version := v_notice_version+1;
   end if;
   insert into private.customer_portal_event_settings(team_id,event_id,default_access_mode,default_expiry_days,field_policy,
-    notice_enabled,notice_title,notice_body,notice_version,source_profile_id,source_profile_name,revision,updated_by,updated_at)
+    notice_enabled,notice_title,notice_body,notice_images,notice_version,source_profile_id,source_profile_name,revision,updated_by,updated_at)
     values(p_team_id,p_event_id,p_settings->>'defaultAccessMode',v_expiry,p_settings->'fieldPolicy',
-      v_notice.enabled,v_notice.title,v_notice.body,v_notice_version,v_profile_id,v_profile_name,p_expected_revision+1,v_actor,clock_timestamp())
+      v_notice.enabled,v_notice.title,v_notice.body,v_notice.images,v_notice_version,v_profile_id,v_profile_name,p_expected_revision+1,v_actor,clock_timestamp())
     on conflict (team_id,event_id) do update set default_access_mode=excluded.default_access_mode,
       default_expiry_days=excluded.default_expiry_days,field_policy=excluded.field_policy,notice_enabled=excluded.notice_enabled,
-      notice_title=excluded.notice_title,notice_body=excluded.notice_body,notice_version=excluded.notice_version,
+      notice_title=excluded.notice_title,notice_body=excluded.notice_body,notice_images=excluded.notice_images,notice_version=excluded.notice_version,
       source_profile_id=excluded.source_profile_id,source_profile_name=excluded.source_profile_name,revision=excluded.revision,
       updated_by=excluded.updated_by,updated_at=excluded.updated_at;
-  v_result := jsonb_build_object('eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id,v_team_member));
+  v_result := jsonb_build_object('eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id));
   insert into private.customer_portal_receipts(scope_key,operation_id,command_type,payload_hash,response)
     values(v_scope,p_operation_id,'event_settings_updated',v_hash,v_result);
   return v_result;
 end $$;
 
-create function private.save_customer_portal_profile(p_team_id uuid,p_operation_id uuid,p_profile_id uuid default null,
+create function private.save_customer_portal_profile(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_profile_id uuid default null,
   p_expected_revision integer default null,p_payload jsonb default '{}'::jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
-  v_actor uuid := private.customer_portal_team_admin(p_team_id);
+  v_actor uuid := private.customer_portal_manager(p_team_id,p_event_id);
   v_scope text := 'manager:'||v_actor;
-  v_hash text := private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_profile_id,p_expected_revision,p_payload));
+  v_hash text := private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_profile_id,p_expected_revision,p_payload));
   v_result jsonb;
   v_profile private.customer_portal_profiles;
   v_notice record;
@@ -292,50 +361,52 @@ begin
     or (p_profile_id is not null and coalesce(p_expected_revision,0)<1)
     or jsonb_typeof(p_payload) is distinct from 'object'
     or p_payload-array['name','description','isDefault','accessMode','defaultExpiryDays','fieldPolicy','notice']<>'{}'::jsonb
-    or not (p_payload ?& array['name','isDefault','accessMode','fieldPolicy','notice'])
-    or jsonb_typeof(p_payload->'isDefault') is distinct from 'boolean'
-    or (p_payload->>'accessMode' in ('read_only','editable')) is not true
+    or not (p_payload ?& array['name','fieldPolicy','notice'])
+    or (p_payload ? 'isDefault' and jsonb_typeof(p_payload->'isDefault') is distinct from 'boolean')
+    or (p_payload ? 'accessMode' and (p_payload->>'accessMode' in ('read_only','editable')) is not true)
     or not private.customer_portal_valid_field_policy(p_payload->'fieldPolicy') then
     raise exception 'Invalid portal profile.' using errcode='22023';
   end if;
   select t.name,t.description into strict v_name,v_description
     from private.customer_portal_parse_profile_text(p_payload->'name',p_payload->'description') t;
-  v_is_default := (p_payload->>'isDefault')::boolean;
+  v_is_default := coalesce((p_payload->>'isDefault')::boolean,false);
   if p_payload->'defaultExpiryDays'<>'null'::jsonb then
     v_expiry := private.field_integer(p_payload->'defaultExpiryDays',1,365);
   end if;
-  select * into strict v_notice from private.customer_portal_parse_notice(p_payload->'notice');
+  select * into strict v_notice from private.customer_portal_parse_notice(p_payload->'notice',p_team_id,p_event_id,v_actor);
 
   if p_profile_id is null then
-    if (select count(*) from private.customer_portal_profiles where team_id=p_team_id and archived_at is null)>=30 then
-      raise exception 'A team can have at most 30 active portal profiles.' using errcode='23514';
+    if (select count(*) from private.customer_portal_profiles where (team_id,event_id)=(p_team_id,p_event_id) and archived_at is null)>=30 then
+      raise exception 'An event can have at most 30 active portal profiles.' using errcode='23514';
     end if;
   else
     select * into v_profile from private.customer_portal_profiles
-      where (team_id,id)=(p_team_id,p_profile_id) and archived_at is null for update;
+      where (team_id,event_id,id)=(p_team_id,p_event_id,p_profile_id) and archived_at is null for update;
     if not found then raise exception 'This portal profile is unavailable.' using errcode='42501'; end if;
     if v_profile.revision is distinct from p_expected_revision then
       raise exception 'This portal profile changed. Refresh before saving.' using errcode='40001';
     end if;
   end if;
-  if exists (select from private.customer_portal_profiles where team_id=p_team_id and archived_at is null
+  if exists (select from private.customer_portal_profiles where (team_id,event_id)=(p_team_id,p_event_id) and archived_at is null
     and id is distinct from p_profile_id and lower(btrim(name))=lower(v_name)) then
     raise exception 'A portal profile with this name already exists.' using errcode='23505';
   end if;
   if v_is_default then
     update private.customer_portal_profiles set is_default=false,revision=revision+1,updated_by=v_actor,updated_at=clock_timestamp()
-      where team_id=p_team_id and archived_at is null and is_default and id is distinct from p_profile_id;
+      where (team_id,event_id)=(p_team_id,p_event_id) and archived_at is null and is_default and id is distinct from p_profile_id;
   end if;
   if p_profile_id is null then
-    insert into private.customer_portal_profiles(team_id,name,description,is_default,access_mode,default_expiry_days,
-      field_policy,notice_enabled,notice_title,notice_body,created_by,updated_by)
-      values(p_team_id,v_name,v_description,v_is_default,p_payload->>'accessMode',v_expiry,
-        p_payload->'fieldPolicy',v_notice.enabled,v_notice.title,v_notice.body,v_actor,v_actor) returning * into v_profile;
+    insert into private.customer_portal_profiles(team_id,event_id,name,description,is_default,access_mode,default_expiry_days,
+      field_policy,notice_enabled,notice_title,notice_body,notice_images,notice_version,created_by,updated_by)
+      values(p_team_id,p_event_id,v_name,v_description,v_is_default,coalesce(p_payload->>'accessMode','editable'),v_expiry,
+        p_payload->'fieldPolicy',v_notice.enabled,v_notice.title,v_notice.body,v_notice.images,v_notice.enabled::integer,v_actor,v_actor) returning * into v_profile;
   else
     update private.customer_portal_profiles set name=v_name,description=v_description,is_default=v_is_default,
-      access_mode=p_payload->>'accessMode',default_expiry_days=v_expiry,field_policy=p_payload->'fieldPolicy',
-      notice_enabled=v_notice.enabled,notice_title=v_notice.title,notice_body=v_notice.body,
-      revision=revision+1,updated_by=v_actor,updated_at=clock_timestamp() where id=p_profile_id returning * into v_profile;
+      access_mode=coalesce(p_payload->>'accessMode','editable'),default_expiry_days=v_expiry,field_policy=p_payload->'fieldPolicy',
+      notice_version=notice_version + case when v_notice.enabled and (not notice_enabled or notice_version=0
+        or (notice_title,notice_body,notice_images) is distinct from (v_notice.title,v_notice.body,v_notice.images)) then 1 else 0 end,
+      notice_enabled=v_notice.enabled,notice_title=v_notice.title,notice_body=v_notice.body,notice_images=v_notice.images,
+      revision=revision+1,updated_by=v_actor,updated_at=clock_timestamp() where (team_id,event_id,id)=(p_team_id,p_event_id,p_profile_id) returning * into v_profile;
   end if;
   v_result := jsonb_build_object('profile',private.customer_portal_profile_json(v_profile));
   insert into private.customer_portal_receipts(scope_key,operation_id,command_type,payload_hash,response)
@@ -343,13 +414,13 @@ begin
   return v_result;
 end $$;
 
-create function private.delete_customer_portal_profile(p_team_id uuid,p_operation_id uuid,p_profile_id uuid,
+create function private.delete_customer_portal_profile(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_profile_id uuid,
   p_expected_revision integer) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
-  v_actor uuid := private.customer_portal_team_admin(p_team_id);
+  v_actor uuid := private.customer_portal_manager(p_team_id,p_event_id);
   v_scope text := 'manager:'||v_actor;
-  v_hash text := private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_profile_id,p_expected_revision));
+  v_hash text := private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_profile_id,p_expected_revision));
   v_result jsonb;
   v_profile private.customer_portal_profiles;
 begin
@@ -359,13 +430,13 @@ begin
     raise exception 'Invalid portal profile or revision.' using errcode='22023';
   end if;
   select * into v_profile from private.customer_portal_profiles
-    where (team_id,id)=(p_team_id,p_profile_id) and archived_at is null for update;
+    where (team_id,event_id,id)=(p_team_id,p_event_id,p_profile_id) and archived_at is null for update;
   if not found then raise exception 'This portal profile is unavailable.' using errcode='42501'; end if;
   if v_profile.revision is distinct from p_expected_revision then
     raise exception 'This portal profile changed. Refresh before saving.' using errcode='40001';
   end if;
   update private.customer_portal_profiles set archived_at=clock_timestamp(),is_default=false,revision=revision+1,
-    updated_by=v_actor,updated_at=clock_timestamp() where id=p_profile_id returning * into v_profile;
+    updated_by=v_actor,updated_at=clock_timestamp() where (team_id,event_id,id)=(p_team_id,p_event_id,p_profile_id) returning * into v_profile;
   v_result := jsonb_build_object('profileId',v_profile.id,'archivedAt',v_profile.archived_at);
   insert into private.customer_portal_receipts(scope_key,operation_id,command_type,payload_hash,response)
     values(v_scope,p_operation_id,'profile_deleted',v_hash,v_result);
@@ -384,7 +455,7 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     'lastEditedAt', l.last_edited_at, 'revision', l.revision,
     'fieldPolicyOverride', l.field_policy_override, 'effectiveFieldPolicy', private.customer_portal_effective_field_policy(l),
     'noticeOverride', case when l.notice_override_enabled is not null then jsonb_build_object('enabled',l.notice_override_enabled,
-      'title',l.notice_override_title,'body',l.notice_override_body,'version',l.notice_override_version) end,
+      'title',l.notice_override_title,'body',l.notice_override_body,'images',l.notice_override_images,'version',l.notice_override_version) end,
     'effectiveNotice', private.customer_portal_effective_notice(l))
   from private.demand_customers c where (c.team_id, c.id) = (l.team_id, l.customer_id);
 $$;
@@ -394,13 +465,10 @@ language plpgsql volatile security definer set search_path='' as $$
 declare
   v_actor uuid:=private.customer_portal_manager(p_team_id,p_event_id);
   v_team_member boolean;
-  v_can_manage_profiles boolean;
   v_result jsonb;
 begin
   v_team_member:=exists(select from public.team_members m where (m.team_id,m.user_id)=(p_team_id,v_actor)
     and m.membership_kind='member' and m.status='active');
-  v_can_manage_profiles:=v_team_member and exists(select from public.team_members m
-    where (m.team_id,m.user_id)=(p_team_id,v_actor) and m.role in ('owner','admin'));
   with links as materialized (
     select l.customer_id,l.created_at,l.id,l.revoked_at,private.customer_portal_link_summary(l,true) summary
     from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team_id,p_event_id)
@@ -420,11 +488,11 @@ begin
   )
   -- The five-state portal API presents a still-open legacy settling event as active.
   select jsonb_build_object('eventId',e.id,'eventName',e.name,'eventStatus',case when e.status='settling' then 'active' else e.status end,
-    'isTeamMember',v_team_member,'canManageTeamProfiles',v_can_manage_profiles,
-    'eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id,v_team_member),
-    'teamProfiles',case when v_team_member then coalesce((select jsonb_agg(private.customer_portal_profile_json(p)
+    'isTeamMember',v_team_member,
+    'eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id),
+    'profiles',coalesce((select jsonb_agg(private.customer_portal_profile_json(p)
       order by p.is_default desc,p.updated_at desc,p.id) from private.customer_portal_profiles p
-      where p.team_id=p_team_id and p.archived_at is null),'[]'::jsonb) else '[]'::jsonb end,
+      where (p.team_id,p.event_id)=(p_team_id,p_event_id) and p.archived_at is null),'[]'::jsonb),
     'links',coalesce((select jsonb_agg(summary order by created_at desc,id) from links),'[]'::jsonb),
     'customers',coalesce((select jsonb_agg(jsonb_build_object('customerId',c.id,'customerName',c.display_name,
       'sourceSystem',case when c.source_system='stallrun.field.temporary' then 'stallrun.task-entry' else c.source_system end,
@@ -487,7 +555,7 @@ begin
     raise exception 'Invalid field policy override.' using errcode='22023';
   end if;
   if p_notice_override is not null then
-    select * into strict v_notice from private.customer_portal_parse_notice(p_notice_override);
+    select * into strict v_notice from private.customer_portal_parse_notice(p_notice_override,p_team_id,p_event_id,v_actor);
   end if;
   perform private.customer_portal_settings(p_access_mode,p_expires_at);
   if (p_customer_id is null)=(v_name is null) or p_rotate is null then
@@ -546,6 +614,9 @@ begin
     if not found or (v_existing.id,v_existing.revision) is distinct from (p_expected_link_id,p_expected_revision) then
       raise exception 'The share link changed. Refresh before rotating.' using errcode='40001';
     end if;
+    if p_notice_override is null then
+      perform private.customer_portal_check_image_access(v_existing.notice_override_images,p_team_id,p_event_id,v_actor);
+    end if;
     update private.customer_portal_links set revoked_at=clock_timestamp(),revoked_by=v_actor,token_ciphertext=null,
       updated_at=clock_timestamp(),updated_by=v_actor,revision=revision+1 where id=v_existing.id;
   elsif found then
@@ -554,18 +625,23 @@ begin
   v_policy_override:=coalesce(p_field_policy_override,case when p_rotate then v_existing.field_policy_override end);
   -- The predecessor's counter also survives rotation from a disabled or inherited notice.
   if p_notice_override is not null then
+    if v_notice.enabled and (v_existing.notice_override_enabled is distinct from true or coalesce(v_existing.notice_override_version,0)=0
+      or (v_existing.notice_override_title,v_existing.notice_override_body,v_existing.notice_override_images)
+        is distinct from (v_notice.title,v_notice.body,v_notice.images)) then
+      v_existing.notice_override_version:=coalesce(v_existing.notice_override_version,0)+1;
+    end if;
     v_existing.notice_override_enabled:=v_notice.enabled;
     v_existing.notice_override_title:=v_notice.title;
     v_existing.notice_override_body:=v_notice.body;
-    v_existing.notice_override_version:=case when v_notice.enabled then 1 else 0 end;
+    v_existing.notice_override_images:=v_notice.images;
   end if;
   v_token:=private.customer_portal_random();
   insert into private.customer_portal_links(team_id,event_id,customer_id,access_mode,expires_at,token_hash,token_hint,
       token_ciphertext,created_by,updated_by,field_policy_override,
-      notice_override_enabled,notice_override_title,notice_override_body,notice_override_version)
+      notice_override_enabled,notice_override_title,notice_override_body,notice_override_images,notice_override_version)
     values(p_team_id,p_event_id,v_customer,p_access_mode,p_expires_at,private.customer_portal_digest(v_token),right(v_token,4),
       private.customer_portal_encrypt(v_token),v_actor,v_actor,v_policy_override,
-      v_existing.notice_override_enabled,v_existing.notice_override_title,v_existing.notice_override_body,coalesce(v_existing.notice_override_version,0))
+      v_existing.notice_override_enabled,v_existing.notice_override_title,v_existing.notice_override_body,v_existing.notice_override_images,coalesce(v_existing.notice_override_version,0))
     returning * into v_link;
   perform private.customer_portal_audit(v_link,case when p_rotate then 'link_rotated' else 'link_created' end,v_actor,
     jsonb_strip_nulls(jsonb_build_object('replacedLinkId',v_existing.id,'accessMode',p_access_mode,'expiresAt',p_expires_at)));
@@ -629,18 +705,22 @@ begin
       v_link.field_policy_override:=null;
     end if;
     if p_notice_mode='custom' then
-      select * into strict v_notice from private.customer_portal_parse_notice(p_notice_override);
+      select * into strict v_notice from private.customer_portal_parse_notice(p_notice_override,p_team,p_event,v_actor);
       if v_notice.enabled and (v_link.notice_override_enabled is distinct from true or v_link.notice_override_version=0
-        or (v_link.notice_override_title,v_link.notice_override_body) is distinct from (v_notice.title,v_notice.body)) then
+        or (v_link.notice_override_title,v_link.notice_override_body,v_link.notice_override_images) is distinct from (v_notice.title,v_notice.body,v_notice.images)) then
         v_link.notice_override_version:=v_link.notice_override_version+1;
       end if;
       v_link.notice_override_enabled:=v_notice.enabled;
       v_link.notice_override_title:=v_notice.title;
       v_link.notice_override_body:=v_notice.body;
+      v_link.notice_override_images:=v_notice.images;
     elsif p_notice_mode='inherit' then
       v_link.notice_override_enabled:=null;
       v_link.notice_override_title:=null;
       v_link.notice_override_body:=null;
+      v_link.notice_override_images:=null;
+    else
+      perform private.customer_portal_check_image_access(v_link.notice_override_images,p_team,p_event,v_actor);
     end if;
     v_link.access_mode:=p_mode;
     v_link.expires_at:=p_expires;
@@ -648,7 +728,7 @@ begin
   update private.customer_portal_links set revoked_at=v_link.revoked_at,revoked_by=v_link.revoked_by,
     token_ciphertext=v_link.token_ciphertext,field_policy_override=v_link.field_policy_override,
     notice_override_enabled=v_link.notice_override_enabled,notice_override_title=v_link.notice_override_title,
-    notice_override_body=v_link.notice_override_body,notice_override_version=v_link.notice_override_version,
+    notice_override_body=v_link.notice_override_body,notice_override_images=v_link.notice_override_images,notice_override_version=v_link.notice_override_version,
     access_mode=v_link.access_mode,expires_at=v_link.expires_at,updated_at=clock_timestamp(),updated_by=v_actor,revision=revision+1
     where id=p_id returning * into v_link;
   perform private.customer_portal_audit(v_link,p_kind,v_actor,jsonb_build_object('accessMode',v_link.access_mode,'expiresAt',v_link.expires_at));
@@ -699,16 +779,16 @@ language sql volatile security invoker set search_path = '' as $$
   select private.update_customer_portal_event_settings($1,$2,$3,$4,$5);
 $$;
 
-create function public.save_customer_portal_profile(p_team_id uuid,p_operation_id uuid,p_profile_id uuid default null,
+create function public.save_customer_portal_profile(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_profile_id uuid default null,
   p_expected_revision integer default null,p_payload jsonb default '{}'::jsonb) returns jsonb
 language sql volatile security invoker set search_path = '' as $$
-  select private.save_customer_portal_profile($1,$2,$3,$4,$5);
+  select private.save_customer_portal_profile($1,$2,$3,$4,$5,$6);
 $$;
 
-create function public.delete_customer_portal_profile(p_team_id uuid,p_operation_id uuid,p_profile_id uuid,
+create function public.delete_customer_portal_profile(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_profile_id uuid,
   p_expected_revision integer) returns jsonb
 language sql volatile security invoker set search_path = '' as $$
-  select private.delete_customer_portal_profile($1,$2,$3,$4);
+  select private.delete_customer_portal_profile($1,$2,$3,$4,$5);
 $$;
 
 create or replace function public.customer_portal_snapshot(p_token text) returns jsonb
@@ -1012,13 +1092,15 @@ end $$;
 
 revoke all on function private.customer_portal_default_field_policy(),
   private.customer_portal_valid_field_policy(jsonb),
-  private.customer_portal_parse_notice(jsonb),
+  private.customer_portal_parse_notice(jsonb,uuid,uuid,uuid),
   private.customer_portal_parse_profile_text(jsonb,jsonb),
   private.customer_portal_effective_field_policy(private.customer_portal_links),
   private.customer_portal_effective_notice(private.customer_portal_links),
-  private.customer_portal_event_settings_json(uuid,uuid,boolean),
+  private.customer_portal_event_settings_json(uuid,uuid),
   private.customer_portal_profile_json(private.customer_portal_profiles),
-  private.customer_portal_team_admin(uuid),
+  private.customer_portal_check_image_access(jsonb,uuid,uuid,uuid),
+  private.customer_portal_valid_image_path(text),
+  private.customer_portal_valid_notice_images(jsonb,uuid,uuid),
   private.customer_portal_link_summary(private.customer_portal_links,boolean),
   private.customer_portal_change_link(uuid,uuid,uuid,uuid,integer,text,text,timestamptz,text,jsonb,text,jsonb),
   private.customer_portal_change_task(private.customer_portal_links,uuid,jsonb,boolean)
@@ -1032,10 +1114,10 @@ revoke all on function private.list_customer_portal_links(uuid,uuid),
   public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb),
   private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
   public.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
-  private.save_customer_portal_profile(uuid,uuid,uuid,integer,jsonb),
-  public.save_customer_portal_profile(uuid,uuid,uuid,integer,jsonb),
-  private.delete_customer_portal_profile(uuid,uuid,uuid,integer),
-  public.delete_customer_portal_profile(uuid,uuid,uuid,integer),
+  private.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb),
+  public.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb),
+  private.delete_customer_portal_profile(uuid,uuid,uuid,uuid,integer),
+  public.delete_customer_portal_profile(uuid,uuid,uuid,uuid,integer),
   private.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb),
   public.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb)
   from public, anon, authenticated, service_role;
@@ -1047,10 +1129,10 @@ grant execute on function private.list_customer_portal_links(uuid,uuid),
   public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb),
   private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
   public.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
-  private.save_customer_portal_profile(uuid,uuid,uuid,integer,jsonb),
-  public.save_customer_portal_profile(uuid,uuid,uuid,integer,jsonb),
-  private.delete_customer_portal_profile(uuid,uuid,uuid,integer),
-  public.delete_customer_portal_profile(uuid,uuid,uuid,integer),
+  private.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb),
+  public.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb),
+  private.delete_customer_portal_profile(uuid,uuid,uuid,uuid,integer),
+  public.delete_customer_portal_profile(uuid,uuid,uuid,uuid,integer),
   private.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb),
   public.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb)
   to authenticated;

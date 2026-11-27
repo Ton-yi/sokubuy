@@ -23,6 +23,7 @@ import {
   AppearanceSwitcher, Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger, SegmentedControl, SegmentedControlItem,
 } from '../ui/index.ts';
+import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import './customer-portal.css';
@@ -1112,7 +1113,8 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
    Page shell states
    -------------------------------------------------------------------------- */
 
-function PortalNoticeDialog({ notice, open, mustRead, updated, onConfirm, onClose }: {
+function PortalNoticeDialog({ client, notice, open, mustRead, updated, onConfirm, onClose }: {
+  client: ReturnType<typeof getCustomerPortalAnonClient>;
   notice: CustomerPortalActiveNotice;
   open: boolean;
   mustRead: boolean;
@@ -1147,7 +1149,8 @@ function PortalNoticeDialog({ notice, open, mustRead, updated, onConfirm, onClos
         </div>
       </DialogHeader>
       <DialogBody className="customer-portal-notice-dialog__body">
-        <div className="customer-portal-notice-dialog__content">{notice.body}</div>
+        {notice.body && <div className="customer-portal-notice-dialog__content">{notice.body}</div>}
+        <PortalNoticeImages client={client} images={notice.images} />
       </DialogBody>
       <DialogFooter>
         {mustRead
@@ -1979,7 +1982,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       open={Boolean(canRemove && rowWithdrawTask && !rowWithdrawTask.locked)}
       onOpenChange={open => { if (!open) setRowWithdrawId(undefined); }} onConfirm={withdraw} />
 
-    {activeNotice && <PortalNoticeDialog notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
+    {activeNotice && <PortalNoticeDialog client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
       updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
   </main>;
 }

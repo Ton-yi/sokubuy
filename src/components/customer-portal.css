@@ -1834,15 +1834,26 @@
   margin: 0;
 }
 
+.customer-portal-notice-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+}
+
 .customer-portal-notice-dialog__body {
+  min-width: 0;
+  min-height: 0;
   margin-top: 14px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.customer-portal-notice-dialog__body .customer-portal-notice__images {
+  margin-block-start: 8px;
 }
 
 .customer-portal-notice-dialog__content {
-  max-height: min(52dvh, 420px);
   padding: 12px 14px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-low);

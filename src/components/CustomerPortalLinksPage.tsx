@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import {
   AlertTriangle,
   Bell,
-  Bookmark,
+  ImagePlus,
   Check,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
   FileText,
-  Layers,
   Link2,
   ListTodo,
   MoreHorizontal,
@@ -20,8 +19,6 @@ import {
   Save,
   Search,
   SlidersHorizontal,
-  Sparkles,
-  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,13 +29,15 @@ import {
   CustomerPortalConflictError,
   CustomerPortalLockedError,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
-  deleteCustomerPortalProfile,
+  CUSTOMER_PORTAL_MAX_NOTICE_IMAGES,
+  uploadCustomerPortalNoticeImage,
+  createCustomerPortalNoticeImageDraft,
+  deleteCustomerPortalNoticeImages,
   loadCustomerPortalLinks,
   portalEventKindLabel,
   revokeCustomerPortalLink,
   sameCustomerPortalFieldPolicy,
   sameCustomerPortalNotice,
-  saveCustomerPortalProfile,
   summarizePortalFieldPolicy,
   updateCustomerPortalEventSettings,
   updateCustomerPortalLink,
@@ -56,6 +55,9 @@ import {
   type CustomerPortalOverrideMode,
   type CustomerPortalProfile,
 } from '../lib/customer-portal.ts';
+import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
+import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
 import {
@@ -114,16 +116,6 @@ type NormalCustomerEntry = {
   link: CustomerPortalLinkSummary | null;
 };
 
-type ProfileDraftSeed = {
-  name?: string;
-  description?: string;
-  isDefault?: boolean;
-  accessMode: CustomerPortalAccessMode;
-  defaultExpiryDays: number | null;
-  fieldPolicy: CustomerPortalFieldPolicy;
-  notice: CustomerPortalNoticeInput;
-};
-
 export type PortalListRow =
   | {
       key: string;
@@ -159,6 +151,7 @@ const DEFAULT_NOTICE_CONFIG: CustomerPortalNoticeConfig = {
   enabled: false,
   title: '',
   body: '',
+  images: [],
   version: 0,
 };
 
@@ -387,6 +380,7 @@ function toNoticeInput(
     enabled: Boolean(notice?.enabled),
     title: notice?.title ?? '',
     body: notice?.body ?? '',
+    images: [...(notice?.images ?? [])],
   };
 }
 
@@ -395,6 +389,7 @@ function normalizeNoticeInput(notice: CustomerPortalNoticeInput): CustomerPortal
     enabled: notice.enabled,
     title: notice.title.trim(),
     body: notice.body.trim(),
+    images: [...(notice.images ?? [])],
   };
 }
 
@@ -404,7 +399,7 @@ function validateNoticeInput(notice: CustomerPortalNoticeInput): string | null {
   const body = notice.body.trim();
   if (!title) return '开启告知说明时，请填写告知标题。';
   if ([...title].length > 120) return '告知标题最多 120 个字符。';
-  if (!body) return '开启告知说明时，请填写告知正文内容。';
+  if (!body && !notice.images?.length) return '请填写告知正文或添加附图。';
   if ([...body].length > 4000) return '告知正文最多 4000 个字符。';
   return null;
 }
@@ -435,10 +430,6 @@ function tryResolveExpiryDays(choice: ExpiryDaysChoice, customDays: string): num
   } catch {
     return 'invalid';
   }
-}
-
-function formatExpiryDaysLabel(days: number | null): string {
-  return days === null ? '不设期限' : `${days} 天`;
 }
 
 function defaultExpiryDaysToLinkExpiry(days: number | null): { expiry: Expiry; custom: string } {
@@ -822,7 +813,19 @@ function FieldPolicyEditor({
   );
 }
 
+// Applying an existing preset never transfers its images into the draft's cleanup set.
+function useDraftNoticeImages(scope: TaskManagementScope) {
+  const uploads = useMemo(() => createCustomerPortalNoticeImageDraft(paths => {
+    void deleteCustomerPortalNoticeImages(scope, paths);
+  }), [scope]);
+  useEffect(() => () => uploads.retain(), [uploads]);
+  return uploads;
+}
+
 function NoticeEditor({
+  scope,
+  uploads,
+  onUploadingChange,
   value,
   onChange,
   version,
@@ -831,15 +834,61 @@ function NoticeEditor({
   disableHint,
   disabled = false,
 }: {
+  scope: TaskManagementScope;
+  uploads: ReturnType<typeof useDraftNoticeImages>;
+  onUploadingChange: (busy: boolean) => void;
   value: CustomerPortalNoticeInput;
-  onChange: (next: CustomerPortalNoticeInput) => void;
+  onChange: Dispatch<SetStateAction<CustomerPortalNoticeInput>>;
   version?: number;
   idPrefix: string;
   compact?: boolean;
   disableHint?: string;
   disabled?: boolean;
 }) {
-  const hasPreview = Boolean(value.title.trim() || value.body.trim());
+  const images = value.images ?? [];
+  const picker = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const [uploadName, setUploadName] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  useEffect(() => () => { request.current?.abort(); onUploadingChange(false); }, [onUploadingChange]);
+  const hasPreview = Boolean(value.title.trim() || value.body.trim() || images.length);
+  async function handleFiles(files: File[]) {
+    if (!files.length || disabled || request.current) return;
+    const remaining = CUSTOMER_PORTAL_MAX_NOTICE_IMAGES - images.length;
+    if (files.length > remaining) {
+      setUploadError(`最多可附 ${CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张图片，本次还可添加 ${remaining} 张。`);
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    onUploadingChange(true);
+    setUploadError('');
+    const errors: string[] = [];
+    try {
+      for (const file of files) {
+        setUploadName(file.name || '告知附图');
+        try {
+          const path = await uploadCustomerPortalNoticeImage(scope, file, controller.signal);
+          if (controller.signal.aborted) {
+            void deleteCustomerPortalNoticeImages(scope, [path]);
+            return;
+          }
+          uploads.add(path);
+          onChange(previous => ({ ...previous, images: [...(previous.images ?? []), path] }));
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          errors.push(`${file.name}：${errorMessage(cause, '上传失败。')}`);
+        }
+      }
+      setUploadError(errors.join(' ｜ '));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) {
+        setUploadName('');
+        onUploadingChange(false);
+      }
+    }
+  }
   const versionTag = typeof version === 'number' && version > 0 ? `第 v${version} 版` : null;
 
   return (
@@ -891,14 +940,30 @@ function NoticeEditor({
               <label htmlFor={`${idPrefix}-notice-body`}>告知正文</label>
               <span className="portal-page__char-count ui-num">{[...value.body].length} / 4000</span>
             </div>
-            <textarea
-              id={`${idPrefix}-notice-body`}
-              value={value.body}
-              disabled={disabled}
-              rows={compact ? 4 : 5}
-              placeholder="可填写截单时间、汇率与结算方式、限购规则、修改截止说明等，支持换行…"
-              onChange={event => onChange({ ...value, body: event.currentTarget.value })}
-            />
+            <div className="portal-page__notice-textarea-wrap" {...imageInputEvents(handleFiles, disabled || Boolean(uploadName))}>
+              <textarea id={`${idPrefix}-notice-body`} value={value.body} disabled={disabled}
+                placeholder="可填写截单时间、结算规则、限购或联络方式；粘贴或拖入的图片会加入告知附图"
+                onChange={event => onChange({ ...value, body: event.currentTarget.value })} />
+              <button type="button" className="portal-page__notice-upload" aria-label="上传告知附图"
+                title="上传告知附图（支持点击选择、粘贴或拖入）"
+                disabled={disabled || images.length >= CUSTOMER_PORTAL_MAX_NOTICE_IMAGES}
+                onClick={() => picker.current?.click()}><ImagePlus size={15} /></button>
+              <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+                multiple hidden onChange={e => {
+                  const files = Array.from(e.currentTarget.files ?? []);
+                  e.currentTarget.value = '';
+                  void handleFiles(files);
+                }} />
+            </div>
+            <small className="portal-page__hint">已附 {images.length} / {CUSTOMER_PORTAL_MAX_NOTICE_IMAGES} 张</small>
+            <PortalNoticeImages client={scope.client} images={images} disabled={disabled}
+              onRemove={path => {
+                const remaining = images.filter(image => image !== path);
+                uploads.retain(remaining);
+                onChange({ ...value, images: remaining });
+              }} />
+            {uploadName && <span className="portal-page__upload-chip" role="status">正在上传 {uploadName}…</span>}
+            {uploadError && <small className="portal-page__error" role="alert">{uploadError}</small>}
           </div>
 
           <small className="portal-page__hint">
@@ -917,9 +982,8 @@ function NoticeEditor({
               <strong className="portal-page__notice-preview-title">
                 {value.title.trim() || '（未填写标题）'}
               </strong>
-              <div className="portal-page__notice-preview-body">
-                {value.body.trim() || '（未填写正文内容）'}
-              </div>
+              {value.body.trim() && <div className="portal-page__notice-preview-body">{value.body.trim()}</div>}
+              <PortalNoticeImages client={scope.client} images={images} />
             </div>
           )}
         </div>
@@ -931,6 +995,60 @@ function NoticeEditor({
 /* --------------------------------------------------------------------------
    Generate Share Link Dialog (Crisp Modal)
    -------------------------------------------------------------------------- */
+function LinkPolicyEditor({ scope, uploads, profiles, loadedPreset, mode, setMode, setLoadedPreset, policy, setPolicy,
+  notice, setNotice, eventSettings, accessMode, id, busy, onProfileChange, onRefresh, onUploadingChange, onPresetBusyChange }: {
+  scope: TaskManagementScope;
+  profiles: readonly CustomerPortalProfile[];
+  uploads: ReturnType<typeof useDraftNoticeImages>;
+  loadedPreset: CustomerPortalProfile | null;
+  mode: OverrideChoice;
+  setMode: (mode: OverrideChoice) => void;
+  setLoadedPreset: (preset: CustomerPortalProfile | null) => void;
+  policy: CustomerPortalFieldPolicy;
+  setPolicy: (policy: CustomerPortalFieldPolicy) => void;
+  notice: CustomerPortalNoticeInput;
+  setNotice: Dispatch<SetStateAction<CustomerPortalNoticeInput>>;
+  eventSettings: CustomerPortalEventSettings;
+  accessMode: CustomerPortalAccessMode;
+  id: string;
+  busy: boolean;
+  onProfileChange: ProfileChange;
+  onRefresh: () => void;
+  onUploadingChange: (busy: boolean) => void;
+  onPresetBusyChange: (busy: boolean) => void;
+}) {
+  const inherit = mode === 'inherit';
+  function select(profile: CustomerPortalProfile | null, useDefaults: boolean) {
+    setLoadedPreset(profile);
+    setMode(useDefaults ? 'inherit' : 'custom');
+    if (profile || inherit || useDefaults) {
+      const source = profile ?? eventSettings;
+      uploads.retain(source.notice.images);
+      setPolicy(cloneFieldPolicy(source.fieldPolicy));
+      setNotice(toNoticeInput(source.notice));
+    }
+  }
+  return <div className="portal-page__override-section">
+    <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={loadedPreset?.profileId ?? null} loadedPreset={loadedPreset} mode={mode}
+      policy={inherit ? eventSettings.fieldPolicy : policy} notice={inherit ? eventSettings.notice : notice}
+      disabled={busy} onChange={onProfileChange} onRefresh={onRefresh} onSelect={select}
+      onBusyChange={onPresetBusyChange} onTrack={profile => {
+        uploads.commit(profile?.notice.images);
+        if (inherit) select(profile, false);
+        else setLoadedPreset(profile);
+      }} />
+    {inherit ? <div className="portal-page__inherit-summary">
+      <span>{summarizePortalFieldPolicy(eventSettings.fieldPolicy)}</span>
+      <span>{summarizeNoticeShort(eventSettings.notice)}</span>
+    </div> : <div className="portal-page__override-panel">
+      <FieldPolicyEditor value={policy} onChange={setPolicy} accessMode={accessMode} idPrefix={id} disabled={busy} compact />
+      <div className="portal-page__divider" />
+      <NoticeEditor scope={scope} uploads={uploads} value={notice} onChange={setNotice} onUploadingChange={onUploadingChange}
+        idPrefix={id} disabled={busy} compact disableHint="关闭后，此链接不会弹出客户告知。" />
+    </div>}
+  </div>;
+}
+
 function GenerateDialog({
   open,
   onClose,
@@ -938,8 +1056,8 @@ function GenerateDialog({
   entries,
   preselectCustomerId,
   eventSettings,
-  isTeamMember,
-  teamProfiles,
+  profiles,
+  onProfileChange,
   onCreated,
   onDuplicateWithoutToken,
   onRefresh,
@@ -950,8 +1068,8 @@ function GenerateDialog({
   entries: readonly NormalCustomerEntry[];
   preselectCustomerId?: string;
   eventSettings: CustomerPortalEventSettings;
-  isTeamMember: boolean;
-  teamProfiles: readonly CustomerPortalProfile[];
+  profiles: readonly CustomerPortalProfile[];
+  onProfileChange: ProfileChange;
   onCreated: (token: string | null, link: CustomerPortalLinkSummary) => void;
   onDuplicateWithoutToken: () => void;
   onRefresh: () => void;
@@ -976,8 +1094,12 @@ function GenerateDialog({
   const [customNotice, setCustomNotice] = useState<CustomerPortalNoticeInput>(() =>
     toNoticeInput(eventSettings.notice),
   );
-  const [selectedProfileId, setSelectedProfileId] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(null);
+  const [saving, setSaving] = useState(false);
+  const uploads = useDraftNoticeImages(scope);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const busy = saving || uploading || presetBusy;
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
@@ -990,6 +1112,7 @@ function GenerateDialog({
 
   useEffect(() => {
     if (!open) {
+      uploads.retain();
       wasOpenRef.current = false;
       return;
     }
@@ -1007,7 +1130,7 @@ function GenerateDialog({
     setOverrideMode('inherit');
     setCustomPolicy(cloneFieldPolicy(defaults.fieldPolicy));
     setCustomNotice(toNoticeInput(defaults.notice));
-    setSelectedProfileId('');
+    setLoadedPreset(null);
     const unlinked = entriesRef.current.filter(entry => !entry.link);
     if (preselectCustomerId && unlinked.some(entry => entry.customer.customerId === preselectCustomerId)) {
       setSource('existing');
@@ -1019,7 +1142,7 @@ function GenerateDialog({
       setSource('new');
       setCustomerId('');
     }
-  }, [open, preselectCustomerId]);
+  }, [open, preselectCustomerId, uploads]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -1045,18 +1168,6 @@ function GenerateDialog({
     const nextId = selectableFilteredEntries[0]?.customer.customerId ?? '';
     if (customerId !== nextId) setCustomerId(nextId);
   }, [open, source, selectableFilteredEntries, customerId]);
-
-  function applyTeamProfile(profileId: string) {
-    const profile = teamProfiles.find(item => item.profileId === profileId);
-    if (!profile) return;
-    const mappedExpiry = defaultExpiryDaysToLinkExpiry(profile.defaultExpiryDays);
-    setAccessMode(profile.accessMode);
-    setExpiry(mappedExpiry.expiry);
-    setCustom(mappedExpiry.custom);
-    setCustomPolicy(cloneFieldPolicy(profile.fieldPolicy));
-    setCustomNotice(toNoticeInput(profile.notice));
-    setError('');
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1106,7 +1217,7 @@ function GenerateDialog({
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
-    setBusy(true);
+    setSaving(true);
     try {
       const result = await createCustomerPortalLink(
         scope,
@@ -1127,6 +1238,7 @@ function GenerateDialog({
       if (controller.signal.aborted) return;
       attempt.current = undefined;
       const resolvedToken = result.token ?? readPortalLinkToken(result.link);
+      uploads.commit(result.link.noticeOverride?.images);
       if (result.duplicate && !resolvedToken) {
         onDuplicateWithoutToken();
       } else {
@@ -1140,7 +1252,7 @@ function GenerateDialog({
     } finally {
       if (request.current === controller) request.current = undefined;
       submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -1273,86 +1385,12 @@ function GenerateDialog({
               idPrefix={id}
             />
 
-            <div className="portal-page__override-section">
-              <div className="portal-page__field">
-                <span id={`${id}-override-mode`}>字段规则与告知说明</span>
-                <SegmentedControl<OverrideChoice>
-                  aria-labelledby={`${id}-override-mode`}
-                  size="sm"
-                  scene="crisp"
-                  fullWidth
-                  value={overrideMode}
-                  onValueChange={next => {
-                    setOverrideMode(next);
-                    setError('');
-                  }}
-                >
-                  <SegmentedControlItem value="inherit">沿用本活动默认规则</SegmentedControlItem>
-                  <SegmentedControlItem value="custom">为此链接单独设置</SegmentedControlItem>
-                </SegmentedControl>
-              </div>
-
-              {overrideMode === 'inherit' ? (
-                <div className="portal-page__inherit-summary">
-                  <div>
-                    <strong>字段规则：</strong>
-                    <span>{summarizePortalFieldPolicy(eventSettings.fieldPolicy)}</span>
-                  </div>
-                  <div>
-                    <strong>客户告知：</strong>
-                    <span>{summarizeNoticeShort(eventSettings.notice)}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="portal-page__override-panel">
-                  {isTeamMember && teamProfiles.length > 0 && (
-                    <div className="portal-page__profile-apply-bar">
-                      <label htmlFor={`${id}-quick-profile`}>从团队设定档带入</label>
-                      <div className="portal-page__profile-apply-controls">
-                        <select
-                          id={`${id}-quick-profile`}
-                          value={selectedProfileId}
-                          onChange={event => setSelectedProfileId(event.currentTarget.value)}
-                        >
-                          <option value="">选择团队设定档…</option>
-                          {teamProfiles.map(profile => (
-                            <option key={profile.profileId} value={profile.profileId}>
-                              {profile.name}
-                              {profile.isDefault ? '（团队默认）' : ''}
-                            </option>
-                          ))}
-                        </select>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          scene="crisp"
-                          disabled={!selectedProfileId}
-                          onClick={() => applyTeamProfile(selectedProfileId)}
-                        >
-                          带入
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  <FieldPolicyEditor
-                    value={customPolicy}
-                    onChange={setCustomPolicy}
-                    accessMode={accessMode}
-                    idPrefix={`${id}-gen-policy`}
-                    compact
-                  />
-                  <div className="portal-page__divider" />
-                  <NoticeEditor
-                    value={customNotice}
-                    onChange={setCustomNotice}
-                    idPrefix={`${id}-gen-notice`}
-                    compact
-                    disableHint="关闭后将覆盖本活动默认告知，此客户打开链接时不会看到弹窗。"
-                  />
-                </div>
-              )}
-            </div>
+            <LinkPolicyEditor scope={scope} uploads={uploads} profiles={profiles} loadedPreset={loadedPreset}
+              mode={overrideMode} setMode={setOverrideMode} setLoadedPreset={setLoadedPreset}
+              policy={customPolicy} setPolicy={setCustomPolicy} notice={customNotice} setNotice={setCustomNotice}
+              eventSettings={eventSettings} accessMode={accessMode} id={id} busy={busy}
+              onProfileChange={onProfileChange} onRefresh={onRefresh}
+              onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
 
             {error && (
               <p className="portal-page__error" role="alert">
@@ -1369,7 +1407,7 @@ function GenerateDialog({
               variant="primary"
               size="md"
               scene="crisp"
-              loading={busy}
+              loading={saving}
               disabled={busy || (source === 'existing' && !hasValidExistingSelection)}
             >
               <Link2 size={14} aria-hidden="true" />
@@ -1526,8 +1564,8 @@ function SettingsDialog({
   link,
   scope,
   eventSettings,
-  isTeamMember,
-  teamProfiles,
+  profiles,
+  onProfileChange,
   onClose,
   onSaved,
   onRefresh,
@@ -1535,27 +1573,32 @@ function SettingsDialog({
   link: CustomerPortalLinkSummary | null;
   scope: TaskManagementScope;
   eventSettings: CustomerPortalEventSettings;
-  isTeamMember: boolean;
-  teamProfiles: readonly CustomerPortalProfile[];
+  profiles: readonly CustomerPortalProfile[];
+  onProfileChange: ProfileChange;
   onClose: () => void;
   onSaved: (link: CustomerPortalLinkSummary) => void;
   onRefresh: () => void;
 }) {
   const id = useId();
   const keepable = !link?.expiresAt || isFuture(link.expiresAt);
+  const [explicitMode, setExplicitMode] = useState(false);
+  const initialDefaults = useRef(eventSettings);
   const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(link?.accessMode ?? 'read_only');
   const [expiry, setExpiry] = useState<EditExpiry>(keepable ? 'keep' : '30d');
   const [custom, setCustom] = useState(() => localInputValue(new Date(Date.now() + 14 * DAY_MS)));
-  const [policyChoice, setPolicyChoice] = useState<OverrideChoice>('inherit');
+  const [overrideMode, setOverrideMode] = useState<OverrideChoice>('inherit');
   const [customPolicy, setCustomPolicy] = useState<CustomerPortalFieldPolicy>(() =>
     cloneFieldPolicy(eventSettings.fieldPolicy),
   );
-  const [noticeChoice, setNoticeChoice] = useState<OverrideChoice>('inherit');
   const [customNotice, setCustomNotice] = useState<CustomerPortalNoticeInput>(() =>
     toNoticeInput(eventSettings.notice),
   );
-  const [selectedProfileId, setSelectedProfileId] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(null);
+  const [saving, setSaving] = useState(false);
+  const uploads = useDraftNoticeImages(scope);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const busy = saving || uploading || presetBusy;
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
@@ -1566,50 +1609,39 @@ function SettingsDialog({
   useEffect(() => {
     attempt.current = undefined;
     setError('');
-    setSelectedProfileId('');
+    uploads.retain();
+    setLoadedPreset(null);
     if (!link) return;
     const defaults = eventSettingsRef.current;
     setAccessMode(link.accessMode);
     setExpiry(!link.expiresAt || isFuture(link.expiresAt) ? 'keep' : '30d');
     setCustom(localInputValue(new Date(Date.now() + 14 * DAY_MS)));
+    initialDefaults.current = defaults;
+    setExplicitMode(false);
     const hasPolicyOverride = link.fieldPolicyOverride != null;
-    setPolicyChoice(hasPolicyOverride ? 'custom' : 'inherit');
+    setOverrideMode(hasPolicyOverride || link.noticeOverride ? 'custom' : 'inherit');
     setCustomPolicy(cloneFieldPolicy(link.fieldPolicyOverride ?? defaults.fieldPolicy));
-    const hasNoticeOverride = link.noticeOverride != null;
-    setNoticeChoice(hasNoticeOverride ? 'custom' : 'inherit');
     setCustomNotice(toNoticeInput(link.noticeOverride ?? defaults.notice));
-  }, [link]);
+  }, [link, uploads]);
 
   useEffect(() => () => request.current?.abort(), []);
-
-  function applyTeamProfile(profileId: string) {
-    const profile = teamProfiles.find(item => item.profileId === profileId);
-    if (!profile) return;
-    setAccessMode(profile.accessMode);
-    setPolicyChoice('custom');
-    setCustomPolicy(cloneFieldPolicy(profile.fieldPolicy));
-    setNoticeChoice('custom');
-    setCustomNotice(toNoticeInput(profile.notice));
-    setError('');
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!link || busy || submitting.current) return;
     setError('');
 
-    const hadPolicyOverride = link.fieldPolicyOverride != null;
-    const policyMode: CustomerPortalOverrideMode =
-      policyChoice === 'inherit'
-        ? hadPolicyOverride
-          ? 'inherit'
-          : 'keep'
-        : hadPolicyOverride && sameCustomerPortalFieldPolicy(customPolicy, link.fieldPolicyOverride!)
-          ? 'keep'
-          : 'custom';
+    // A legacy mixed override keeps its inherited half on an unrelated edit.
+    function changedMode(hasOverride: boolean, unchanged: boolean): CustomerPortalOverrideMode {
+      if (overrideMode === 'inherit') return hasOverride ? 'inherit' : 'keep';
+      if (unchanged && (hasOverride || !explicitMode)) return 'keep';
+      return 'custom';
+    }
+    const policyMode = changedMode(link.fieldPolicyOverride != null,
+      sameCustomerPortalFieldPolicy(customPolicy, link.fieldPolicyOverride ?? initialDefaults.current.fieldPolicy));
 
     const trimmedNotice = normalizeNoticeInput(customNotice);
-    if (noticeChoice === 'custom') {
+    if (overrideMode === 'custom') {
       const noticeErr = validateNoticeInput(trimmedNotice);
       if (noticeErr) {
         setError(noticeErr);
@@ -1617,15 +1649,8 @@ function SettingsDialog({
       }
     }
 
-    const hadNoticeOverride = link.noticeOverride != null;
-    const noticeMode: CustomerPortalOverrideMode =
-      noticeChoice === 'inherit'
-        ? hadNoticeOverride
-          ? 'inherit'
-          : 'keep'
-        : hadNoticeOverride && sameCustomerPortalNotice(trimmedNotice, link.noticeOverride!)
-          ? 'keep'
-          : 'custom';
+    const noticeMode = changedMode(link.noticeOverride != null,
+      sameCustomerPortalNotice(trimmedNotice, link.noticeOverride ?? initialDefaults.current.notice));
 
     const key = JSON.stringify([
       link.linkId,
@@ -1666,7 +1691,7 @@ function SettingsDialog({
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
-    setBusy(true);
+    setSaving(true);
     try {
       const updated = await updateCustomerPortalLink(
         scope,
@@ -1685,6 +1710,7 @@ function SettingsDialog({
       );
       if (controller.signal.aborted) return;
       attempt.current = undefined;
+      uploads.commit(updated.noticeOverride?.images);
       onSaved(updated);
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -1694,7 +1720,7 @@ function SettingsDialog({
     } finally {
       if (request.current === controller) request.current = undefined;
       submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -1719,36 +1745,6 @@ function SettingsDialog({
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
-            {isTeamMember && teamProfiles.length > 0 && (
-              <div className="portal-page__profile-apply-bar">
-                <label htmlFor={`${id}-settings-profile`}>从团队设定档带入规则</label>
-                <div className="portal-page__profile-apply-controls">
-                  <select
-                    id={`${id}-settings-profile`}
-                    value={selectedProfileId}
-                    onChange={event => setSelectedProfileId(event.currentTarget.value)}
-                  >
-                    <option value="">选择团队设定档…</option>
-                    {teamProfiles.map(profile => (
-                      <option key={profile.profileId} value={profile.profileId}>
-                        {profile.name}
-                        {profile.isDefault ? '（团队默认）' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    scene="crisp"
-                    disabled={!selectedProfileId}
-                    onClick={() => applyTeamProfile(selectedProfileId)}
-                  >
-                    带入
-                  </Button>
-                </div>
-              </div>
-            )}
-
             <AccessControl value={accessMode} onChange={setAccessMode} idPrefix={id} />
             <ExpiryControl
               value={expiry}
@@ -1760,82 +1756,12 @@ function SettingsDialog({
               keepLabel={link?.expiresAt ? `保持（至 ${formatTime(link.expiresAt)}）` : '保持不设期限'}
             />
 
-            <div className="portal-page__override-section">
-              <div className="portal-page__field">
-                <span id={`${id}-link-policy-mode`}>字段规则</span>
-                <SegmentedControl<OverrideChoice>
-                  aria-labelledby={`${id}-link-policy-mode`}
-                  size="sm"
-                  scene="crisp"
-                  fullWidth
-                  value={policyChoice}
-                  onValueChange={next => {
-                    setPolicyChoice(next);
-                    setError('');
-                  }}
-                >
-                  <SegmentedControlItem value="inherit">沿用活动默认</SegmentedControlItem>
-                  <SegmentedControlItem value="custom">单独自定义</SegmentedControlItem>
-                </SegmentedControl>
-              </div>
-              {policyChoice === 'inherit' ? (
-                <div className="portal-page__inherit-summary">
-                  <div>
-                    <strong>当前活动默认：</strong>
-                    <span>{summarizePortalFieldPolicy(eventSettings.fieldPolicy)}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="portal-page__override-panel">
-                  <FieldPolicyEditor
-                    value={customPolicy}
-                    onChange={setCustomPolicy}
-                    accessMode={accessMode}
-                    idPrefix={`${id}-edit-policy`}
-                    compact
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="portal-page__override-section">
-              <div className="portal-page__field">
-                <span id={`${id}-link-notice-mode`}>客户告知说明</span>
-                <SegmentedControl<OverrideChoice>
-                  aria-labelledby={`${id}-link-notice-mode`}
-                  size="sm"
-                  scene="crisp"
-                  fullWidth
-                  value={noticeChoice}
-                  onValueChange={next => {
-                    setNoticeChoice(next);
-                    setError('');
-                  }}
-                >
-                  <SegmentedControlItem value="inherit">沿用活动默认</SegmentedControlItem>
-                  <SegmentedControlItem value="custom">单独自定义</SegmentedControlItem>
-                </SegmentedControl>
-              </div>
-              {noticeChoice === 'inherit' ? (
-                <div className="portal-page__inherit-summary">
-                  <div>
-                    <strong>当前活动默认：</strong>
-                    <span>{summarizeNoticeShort(eventSettings.notice)}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="portal-page__override-panel">
-                  <NoticeEditor
-                    value={customNotice}
-                    onChange={setCustomNotice}
-                    version={link?.noticeOverride?.version}
-                    idPrefix={`${id}-edit-notice`}
-                    compact
-                    disableHint="关闭后将覆盖本活动默认告知，此客户打开链接时不会看到告知弹窗。"
-                  />
-                </div>
-              )}
-            </div>
+            <LinkPolicyEditor scope={scope} uploads={uploads} profiles={profiles} loadedPreset={loadedPreset}
+              mode={overrideMode} setMode={mode => { setExplicitMode(true); setOverrideMode(mode); }} setLoadedPreset={setLoadedPreset}
+              policy={customPolicy} setPolicy={setCustomPolicy} notice={customNotice} setNotice={setCustomNotice}
+              eventSettings={eventSettings} accessMode={accessMode} id={id} busy={busy}
+              onProfileChange={onProfileChange} onRefresh={onRefresh}
+              onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
 
             {error && (
               <p className="portal-page__error" role="alert">
@@ -1847,7 +1773,7 @@ function SettingsDialog({
             <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" variant="primary" size="md" scene="crisp" loading={busy} disabled={busy}>
+            <Button type="submit" variant="primary" size="md" scene="crisp" loading={saving} disabled={busy}>
               保存设置
             </Button>
           </DialogFooter>
@@ -1857,572 +1783,21 @@ function SettingsDialog({
   );
 }
 
-/* --------------------------------------------------------------------------
-   Team Profile Create / Edit Dialog
-   -------------------------------------------------------------------------- */
-function ProfileEditorDialog({
-  open,
-  editingProfile,
-  latestProfile,
-  seedDraft,
-  scope,
-  onClose,
-  onSaved,
-  onRefresh,
-}: {
-  open: boolean;
-  editingProfile: CustomerPortalProfile | null;
-  latestProfile: CustomerPortalProfile | null;
-  seedDraft: ProfileDraftSeed | null;
-  scope: TaskManagementScope;
-  onClose: () => void;
-  onSaved: (profile: CustomerPortalProfile, isNew: boolean) => void;
-  onRefresh: () => void;
-}) {
-  const id = useId();
-  const [baseProfile, setBaseProfile] = useState<CustomerPortalProfile | null>(editingProfile);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [isDefault, setIsDefault] = useState(false);
-  const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>('read_only');
-  const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>('30d');
-  const [customDays, setCustomDays] = useState('14');
-  const [fieldPolicy, setFieldPolicy] = useState<CustomerPortalFieldPolicy>(() =>
-    cloneFieldPolicy(DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY),
-  );
-  const [notice, setNotice] = useState<CustomerPortalNoticeInput>(() => toNoticeInput(DEFAULT_NOTICE_CONFIG));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [hadConflict, setHadConflict] = useState(false);
-  const submitting = useRef(false);
-  const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ key: string; id: string }>(undefined);
-  const wasOpenRef = useRef(false);
-
-  const loadFromProfile = useCallback((profile: CustomerPortalProfile) => {
-    const expiryState = expiryDaysToState(profile.defaultExpiryDays);
-    setBaseProfile(profile);
-    setName(profile.name);
-    setDescription(profile.description);
-    setIsDefault(profile.isDefault);
-    setAccessMode(profile.accessMode);
-    setExpiryChoice(expiryState.choice);
-    setCustomDays(expiryState.customDays);
-    setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
-    setNotice(toNoticeInput(profile.notice));
-    setHadConflict(false);
-    setError('');
-    attempt.current = undefined;
-  }, []);
-
-  useEffect(() => {
-    if (!open) {
-      wasOpenRef.current = false;
-      return;
-    }
-    if (wasOpenRef.current) return;
-    wasOpenRef.current = true;
-    attempt.current = undefined;
-    setHadConflict(false);
-    setError('');
-    if (editingProfile) {
-      loadFromProfile(editingProfile);
-    } else if (seedDraft) {
-      const expiryState = expiryDaysToState(seedDraft.defaultExpiryDays);
-      setBaseProfile(null);
-      setName(seedDraft.name ?? '');
-      setDescription(seedDraft.description ?? '');
-      setIsDefault(Boolean(seedDraft.isDefault));
-      setAccessMode(seedDraft.accessMode);
-      setExpiryChoice(expiryState.choice);
-      setCustomDays(expiryState.customDays);
-      setFieldPolicy(cloneFieldPolicy(seedDraft.fieldPolicy));
-      setNotice(toNoticeInput(seedDraft.notice));
-    } else {
-      setBaseProfile(null);
-      setName('');
-      setDescription('');
-      setIsDefault(false);
-      setAccessMode('read_only');
-      setExpiryChoice('30d');
-      setCustomDays('14');
-      setFieldPolicy(cloneFieldPolicy(DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY));
-      setNotice(toNoticeInput(DEFAULT_NOTICE_CONFIG));
-    }
-  }, [open, editingProfile, seedDraft, loadFromProfile]);
-
-  useEffect(() => () => request.current?.abort(), []);
-
-  const archivedExternally = Boolean(baseProfile && !latestProfile);
-  const versionChanged = Boolean(baseProfile && latestProfile && latestProfile.revision !== baseProfile.revision);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || submitting.current || archivedExternally) return;
-    setError('');
-
-    const trimmedName = name.trim();
-    const trimmedDescription = description.trim();
-    if (!trimmedName) {
-      setError('请填写设定档名称。');
-      return;
-    }
-    if ([...trimmedName].length > 80) {
-      setError('设定档名称最多 80 个字符。');
-      return;
-    }
-    if ([...trimmedDescription].length > 300) {
-      setError('设定档说明最多 300 个字符。');
-      return;
-    }
-
-    let defaultExpiryDays: number | null;
-    try {
-      defaultExpiryDays = resolveExpiryDays(expiryChoice, customDays);
-    } catch (cause) {
-      setError(errorMessage(cause, '请核对默认有效期天数。'));
-      return;
-    }
-
-    const normalizedNotice = normalizeNoticeInput(notice);
-    const noticeErr = validateNoticeInput(normalizedNotice);
-    if (noticeErr) {
-      setError(noticeErr);
-      return;
-    }
-
-    const key = JSON.stringify([
-      baseProfile?.profileId ?? null,
-      baseProfile?.revision ?? null,
-      trimmedName,
-      trimmedDescription,
-      isDefault,
-      accessMode,
-      defaultExpiryDays,
-      fieldPolicy,
-      normalizedNotice,
-    ]);
-
-    let opId: string;
-    if (attempt.current?.key === key) {
-      opId = attempt.current.id;
-    } else {
-      opId = operationId();
-      attempt.current = { key, id: opId };
-    }
-
-    const controller = new AbortController();
-    request.current = controller;
-    submitting.current = true;
-    setBusy(true);
-    try {
-      const saved = await saveCustomerPortalProfile(
-        scope,
-        {
-          ...(baseProfile
-            ? { profileId: baseProfile.profileId, expectedRevision: baseProfile.revision }
-            : {}),
-          name: trimmedName,
-          description: trimmedDescription,
-          isDefault,
-          accessMode,
-          defaultExpiryDays,
-          fieldPolicy,
-          notice: normalizedNotice,
-        },
-        opId,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      attempt.current = undefined;
-      onSaved(saved, !baseProfile);
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
-      if (cause instanceof CustomerPortalConflictError) {
-        setHadConflict(true);
-        onRefresh();
-      }
-      setError(errorMessage(cause, '暂时无法保存团队设定档，请稍后重试。'));
-    } finally {
-      if (request.current === controller) request.current = undefined;
-      submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={next => {
-        if (!next && !busy) onClose();
-      }}
-    >
-      <DialogContent size="lg" scene="crisp" closeLabel="关闭设定档编辑">
-        <form className="portal-page__form" onSubmit={submit} noValidate>
-          <DialogHeader>
-            <DialogTitle>
-              {baseProfile ? '编辑团队设定档' : seedDraft ? '另存为团队设定档' : '新建团队设定档'}
-            </DialogTitle>
-            <DialogDescription>
-              团队设定档可在任意活动中一键套用，修改设定档不会自动覆盖已保存的活动默认规则或既有链接。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="portal-page__dialog-body">
-            {archivedExternally && (
-              <div className="portal-page__error portal-page__error-row" role="alert">
-                <span>该设定档已被其他成员归档，无法继续覆盖保存。可关闭此弹窗后重新新建设定档。</span>
-              </div>
-            )}
-
-            {!archivedExternally && (hadConflict || versionChanged) && (
-              <div className="portal-page__error portal-page__error-row" role="alert">
-                <span>
-                  {versionChanged && latestProfile
-                    ? `该设定档已更新至 v${latestProfile.revision}，你的未保存输入仍保留在下方。`
-                    : '该设定档刚刚被其他成员更新，正在刷新最新版本…'}
-                </span>
-                {versionChanged && latestProfile && (
-                  <div className="portal-page__banner-actions">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      scene="crisp"
-                      disabled={busy}
-                      onClick={() => loadFromProfile(latestProfile)}
-                    >
-                      载入最新版
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      scene="crisp"
-                      disabled={busy}
-                      onClick={() => {
-                        setBaseProfile(latestProfile);
-                        setHadConflict(false);
-                        setError('');
-                        attempt.current = undefined;
-                      }}
-                    >
-                      保留草稿覆盖 v{latestProfile.revision}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="portal-page__form-grid-2">
-              <div className="portal-page__field">
-                <div className="portal-page__field-label-row">
-                  <label htmlFor={`${id}-profile-name`}>设定档名称</label>
-                  <span className="portal-page__char-count ui-num">{[...name].length} / 80</span>
-                </div>
-                <input
-                  id={`${id}-profile-name`}
-                  value={name}
-                  disabled={busy || archivedExternally}
-                  placeholder="例如：标准预售可自助补单模板"
-                  onChange={event => {
-                    setName(event.currentTarget.value);
-                    setError('');
-                  }}
-                />
-              </div>
-
-              <div className="portal-page__field">
-                <div className="portal-page__field-label-row">
-                  <label htmlFor={`${id}-profile-desc`}>简短说明（选填）</label>
-                  <span className="portal-page__char-count ui-num">{[...description].length} / 300</span>
-                </div>
-                <input
-                  id={`${id}-profile-desc`}
-                  value={description}
-                  disabled={busy || archivedExternally}
-                  placeholder="例如：适用于大型即卖会前期收集需求"
-                  onChange={event => {
-                    setDescription(event.currentTarget.value);
-                    setError('');
-                  }}
-                />
-              </div>
-            </div>
-
-            <label className="portal-page__switch-card" data-checked={isDefault || undefined}>
-              <span className="portal-page__switch-text">
-                <strong>设为团队默认设定档</strong>
-                <small>新活动尚未单独保存默认规则时，会在设置页顶部提示一键套用此设定档。</small>
-              </span>
-              <span className="portal-page__toggle">
-                <input
-                  type="checkbox"
-                  disabled={busy || archivedExternally}
-                  checked={isDefault}
-                  onChange={event => setIsDefault(event.currentTarget.checked)}
-                />
-                <span className="portal-page__toggle-track" aria-hidden="true" />
-              </span>
-            </label>
-
-            <div className="portal-page__form-grid-2">
-              <AccessControl
-                value={accessMode}
-                onChange={setAccessMode}
-                idPrefix={`${id}-prof`}
-                label="默认客户权限"
-                disabled={busy || archivedExternally}
-              />
-              <DefaultExpiryDaysControl
-                value={expiryChoice}
-                onChange={setExpiryChoice}
-                customDays={customDays}
-                onCustomDaysChange={setCustomDays}
-                idPrefix={`${id}-prof`}
-                disabled={busy || archivedExternally}
-              />
-            </div>
-
-            <div className="portal-page__divider" />
-
-            <FieldPolicyEditor
-              value={fieldPolicy}
-              onChange={setFieldPolicy}
-              accessMode={accessMode}
-              idPrefix={`${id}-prof-policy`}
-              compact
-              disabled={busy || archivedExternally}
-            />
-
-            <div className="portal-page__divider" />
-
-            <NoticeEditor
-              value={notice}
-              onChange={setNotice}
-              version={baseProfile?.notice.version}
-              idPrefix={`${id}-prof-notice`}
-              compact
-              disabled={busy || archivedExternally}
-            />
-
-            {error && (
-              <p className="portal-page__error" role="alert">
-                {error}
-              </p>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="md"
-              scene="crisp"
-              loading={busy}
-              disabled={busy || archivedExternally || versionChanged}
-            >
-              <Save size={14} aria-hidden="true" />
-              {baseProfile ? '保存设定档' : '创建设定档'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   Delete (Archive) Team Profile Confirmation Dialog
-   -------------------------------------------------------------------------- */
-function DeleteProfileConfirmDialog({
-  profile,
-  latestProfile,
-  scope,
-  onClose,
-  onDeleted,
-  onRefresh,
-}: {
-  profile: CustomerPortalProfile | null;
-  latestProfile: CustomerPortalProfile | null;
-  scope: TaskManagementScope;
-  onClose: () => void;
-  onDeleted: (profile: CustomerPortalProfile) => void;
-  onRefresh: () => void;
-}) {
-  const [baseProfile, setBaseProfile] = useState<CustomerPortalProfile | null>(profile);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [hadConflict, setHadConflict] = useState(false);
-  const submitting = useRef(false);
-  const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ key: string; id: string }>(undefined);
-
-  useEffect(() => {
-    setBaseProfile(profile);
-    attempt.current = undefined;
-    setHadConflict(false);
-    setError('');
-  }, [profile]);
-
-  useEffect(() => () => request.current?.abort(), []);
-
-  const archivedExternally = Boolean(baseProfile && !latestProfile);
-  const versionChanged = Boolean(baseProfile && latestProfile && latestProfile.revision !== baseProfile.revision);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!baseProfile || busy || submitting.current || archivedExternally || versionChanged) return;
-    setError('');
-    const key = `${baseProfile.profileId}:${baseProfile.revision}`;
-    let opId: string;
-    if (attempt.current?.key === key) {
-      opId = attempt.current.id;
-    } else {
-      opId = operationId();
-      attempt.current = { key, id: opId };
-    }
-    const controller = new AbortController();
-    request.current = controller;
-    submitting.current = true;
-    setBusy(true);
-    try {
-      await deleteCustomerPortalProfile(
-        scope,
-        { profileId: baseProfile.profileId, expectedRevision: baseProfile.revision },
-        opId,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      attempt.current = undefined;
-      onDeleted(baseProfile);
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
-      if (cause instanceof CustomerPortalConflictError) {
-        setHadConflict(true);
-        onRefresh();
-      }
-      setError(errorMessage(cause, '暂时无法删除该设定档，请刷新后重试。'));
-    } finally {
-      if (request.current === controller) request.current = undefined;
-      submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={Boolean(profile)}
-      onOpenChange={next => {
-        if (!next && !busy) onClose();
-      }}
-    >
-      <DialogContent size="sm" scene="crisp" closeLabel="取消删除设定档">
-        <form onSubmit={submit} className="portal-page__confirm" noValidate>
-          <DialogHeader>
-            <DialogTitle>删除（归档）团队设定档？</DialogTitle>
-            <DialogDescription>
-              确定要归档设定档「{baseProfile?.name ?? ''}」吗？
-            </DialogDescription>
-          </DialogHeader>
-
-          {baseProfile && (
-            <div className="portal-page__confirm-target" data-kind="revoke">
-              <AlertTriangle size={16} aria-hidden="true" />
-              <div>
-                <strong>{baseProfile.name}</strong>
-                <span>{baseProfile.isDefault ? '当前团队默认设定档' : accessLabels[baseProfile.accessMode]}</span>
-              </div>
-            </div>
-          )}
-
-          {archivedExternally && (
-            <p className="portal-page__error" role="status">
-              该设定档已被其他成员归档，无需重复操作。
-            </p>
-          )}
-
-          {!archivedExternally && (hadConflict || versionChanged) && latestProfile && (
-            <div className="portal-page__error portal-page__error-row" role="alert">
-              <span>该设定档已更新至 v{latestProfile.revision}，请确认最新状态后再归档。</span>
-              <Button
-                variant="secondary"
-                size="sm"
-                scene="crisp"
-                disabled={busy}
-                onClick={() => {
-                  setBaseProfile(latestProfile);
-                  setHadConflict(false);
-                  setError('');
-                  attempt.current = undefined;
-                }}
-              >
-                同步最新版
-              </Button>
-            </div>
-          )}
-
-          <ul className="portal-page__confirm-points">
-            <li>归档后该设定档将从团队复用列表中移除。</li>
-            <li>已套用过该设定档的活动默认规则与既有客户分享链接不会受影响。</li>
-          </ul>
-
-          {error && (
-            <p className="portal-page__error" role="alert">
-              {error}
-            </p>
-          )}
-
-          <DialogFooter>
-            <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
-              {archivedExternally ? '关闭' : '取消'}
-            </Button>
-            {!archivedExternally && (
-              <Button
-                type="submit"
-                variant="danger"
-                size="md"
-                scene="crisp"
-                loading={busy}
-                disabled={busy || versionChanged}
-              >
-                确认归档
-              </Button>
-            )}
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   Event Default Settings Panel (Tab Section A)
-   -------------------------------------------------------------------------- */
 function EventSettingsPanel({
   scope,
   eventSettings,
-  isTeamMember,
-  canManageTeamProfiles,
-  teamProfiles,
-  pendingApplyProfile,
-  onConsumePendingProfile,
+  profiles,
+  onProfileChange,
   onDirtyChange,
   onSaved,
-  onSaveAsProfile,
   onRefresh,
 }: {
   scope: TaskManagementScope;
   eventSettings: CustomerPortalEventSettings;
-  isTeamMember: boolean;
-  canManageTeamProfiles: boolean;
-  teamProfiles: readonly CustomerPortalProfile[];
-  pendingApplyProfile: { profile: CustomerPortalProfile; nonce: number } | null;
-  onConsumePendingProfile: () => void;
+  profiles: readonly CustomerPortalProfile[];
+  onProfileChange: ProfileChange;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (settings: CustomerPortalEventSettings) => void;
-  onSaveAsProfile: (seed: ProfileDraftSeed) => void;
   onRefresh: () => void;
 }) {
   const id = useId();
@@ -2436,40 +1811,44 @@ function EventSettingsPanel({
   );
   const [notice, setNotice] = useState<CustomerPortalNoticeInput>(() => toNoticeInput(eventSettings.notice));
   const [sourceProfileId, setSourceProfileId] = useState<string | null>(
-    isTeamMember ? eventSettings.sourceProfileId : null,
+    eventSettings.sourceProfileId,
   );
+  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(() =>
+    profiles.find(p => p.profileId === eventSettings.sourceProfileId
+      && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
+      && sameCustomerPortalNotice(p.notice, eventSettings.notice)) ?? null);
   const [sourceProfileName, setSourceProfileName] = useState<string | null>(
-    isTeamMember ? eventSettings.sourceProfileName : null,
+    eventSettings.sourceProfileName,
   );
-  const [pickerProfileId, setPickerProfileId] = useState('');
-  const [appliedHint, setAppliedHint] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const uploads = useDraftNoticeImages(scope);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const busy = saving || uploading || presetBusy;
   const [error, setError] = useState('');
 
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ key: string; id: string }>(undefined);
-  const lastAppliedNonceRef = useRef<number>(0);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
 
   const resolvedDays = tryResolveExpiryDays(expiryChoice, customDays);
   const normalizedNotice = useMemo(() => normalizeNoticeInput(notice), [notice]);
 
-  const baseSourceProfileId = isTeamMember ? baseSettings.sourceProfileId : null;
+  const baseSourceProfileId = baseSettings.sourceProfileId;
   const isDirty = useMemo(() => {
     if (accessMode !== baseSettings.defaultAccessMode) return true;
     if (resolvedDays === 'invalid' || resolvedDays !== baseSettings.defaultExpiryDays) return true;
     if (!sameCustomerPortalFieldPolicy(fieldPolicy, baseSettings.fieldPolicy)) return true;
     if (!sameCustomerPortalNotice(normalizedNotice, baseSettings.notice)) return true;
-    if (isTeamMember && sourceProfileId !== baseSourceProfileId) return true;
+    if (sourceProfileId !== baseSourceProfileId) return true;
     return false;
   }, [
     accessMode,
     resolvedDays,
     fieldPolicy,
     normalizedNotice,
-    isTeamMember,
     sourceProfileId,
     baseSourceProfileId,
     baseSettings,
@@ -2489,19 +1868,20 @@ function EventSettingsPanel({
   const syncFromSettings = useCallback(
     (settings: CustomerPortalEventSettings) => {
       const expiryState = expiryDaysToState(settings.defaultExpiryDays);
+      uploads.retain(settings.notice.images);
+      setLoadedPreset(previous => previous?.profileId === settings.sourceProfileId ? previous : null);
       setBaseSettings(settings);
       setAccessMode(settings.defaultAccessMode);
       setExpiryChoice(expiryState.choice);
       setCustomDays(expiryState.customDays);
       setFieldPolicy(cloneFieldPolicy(settings.fieldPolicy));
       setNotice(toNoticeInput(settings.notice));
-      setSourceProfileId(isTeamMember ? settings.sourceProfileId : null);
-      setSourceProfileName(isTeamMember ? settings.sourceProfileName : null);
-      setAppliedHint('');
+      setSourceProfileId(settings.sourceProfileId);
+      setSourceProfileName(settings.sourceProfileName);
       setError('');
       attempt.current = undefined;
     },
-    [isTeamMember],
+    [uploads],
   );
 
   useEffect(() => {
@@ -2511,26 +1891,16 @@ function EventSettingsPanel({
     }
   }, [serverDrifted, eventSettings, syncFromSettings]);
 
-  const applyProfileToForm = useCallback((profile: CustomerPortalProfile) => {
-    const expiryState = expiryDaysToState(profile.defaultExpiryDays);
-    setAccessMode(profile.accessMode);
-    setExpiryChoice(expiryState.choice);
-    setCustomDays(expiryState.customDays);
+  const applyProfileToForm = (profile: CustomerPortalProfile) => {
+    uploads.retain(profile.notice.images);
+    setLoadedPreset(profile);
     setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
     setNotice(toNoticeInput(profile.notice));
     setSourceProfileId(profile.profileId);
     setSourceProfileName(profile.name);
-    setAppliedHint(`已载入设定档「${profile.name}」至表单，请确认后点击「保存活动默认规则」。`);
     setError('');
     attempt.current = undefined;
-  }, []);
-
-  useEffect(() => {
-    if (!pendingApplyProfile || pendingApplyProfile.nonce === lastAppliedNonceRef.current) return;
-    lastAppliedNonceRef.current = pendingApplyProfile.nonce;
-    applyProfileToForm(pendingApplyProfile.profile);
-    onConsumePendingProfile();
-  }, [pendingApplyProfile, applyProfileToForm, onConsumePendingProfile]);
+  };
 
   useEffect(
     () => () => {
@@ -2540,15 +1910,9 @@ function EventSettingsPanel({
     [],
   );
 
-  const defaultTeamProfile = useMemo(
-    () => (isTeamMember ? teamProfiles.find(profile => profile.isDefault) ?? null : null),
-    [isTeamMember, teamProfiles],
-  );
-
   const sourceProfileArchived =
-    isTeamMember &&
     Boolean(sourceProfileId) &&
-    !teamProfiles.some(profile => profile.profileId === sourceProfileId);
+    !profiles.some(profile => profile.profileId === sourceProfileId);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -2569,14 +1933,13 @@ function EventSettingsPanel({
       return;
     }
 
-    const submittedSourceProfileId = isTeamMember ? sourceProfileId : undefined;
     const key = JSON.stringify([
       baseSettings.revision,
       accessMode,
       defaultExpiryDays,
       fieldPolicy,
       normalizedNotice,
-      submittedSourceProfileId ?? '__omit__',
+      sourceProfileId,
     ]);
 
     let opId: string;
@@ -2590,7 +1953,7 @@ function EventSettingsPanel({
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
-    setBusy(true);
+    setSaving(true);
     try {
       const saved = await updateCustomerPortalEventSettings(
         scope,
@@ -2600,13 +1963,14 @@ function EventSettingsPanel({
           defaultExpiryDays,
           fieldPolicy,
           notice: normalizedNotice,
-          ...(isTeamMember ? { sourceProfileId } : {}),
+          sourceProfileId,
         },
         opId,
         controller.signal,
       );
       if (controller.signal.aborted) return;
       attempt.current = undefined;
+      uploads.commit(saved.notice.images);
       syncFromSettings(saved);
       onSaved(saved);
     } catch (cause) {
@@ -2621,30 +1985,8 @@ function EventSettingsPanel({
     } finally {
       if (request.current === controller) request.current = undefined;
       submitting.current = false;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setSaving(false);
     }
-  }
-
-  function handleSaveAsProfile() {
-    setError('');
-    let defaultExpiryDays: number | null;
-    try {
-      defaultExpiryDays = resolveExpiryDays(expiryChoice, customDays);
-    } catch (cause) {
-      setError(errorMessage(cause, '请先修正默认有效期天数。'));
-      return;
-    }
-    const noticeErr = validateNoticeInput(normalizedNotice);
-    if (noticeErr) {
-      setError(noticeErr);
-      return;
-    }
-    onSaveAsProfile({
-      accessMode,
-      defaultExpiryDays,
-      fieldPolicy: cloneFieldPolicy(fieldPolicy),
-      notice: normalizedNotice,
-    });
   }
 
   return (
@@ -2656,19 +1998,20 @@ function EventSettingsPanel({
             <span className="portal-page__badge" data-tone={baseSettings.configured ? 'accent' : 'neutral'}>
               {baseSettings.configured ? '已配置' : '使用系统默认'}
             </span>
-            {isTeamMember && sourceProfileName && (
+            {sourceProfileName && (
               <span className="portal-page__badge" data-tone={sourceProfileArchived ? 'neutral' : 'info'}>
                 来源设定档：{sourceProfileName}
                 {sourceProfileArchived ? '（已归档）' : ''}
               </span>
             )}
-            {isTeamMember && sourceProfileId && (
+            {sourceProfileId && (
               <Button
                 variant="ghost"
                 size="sm"
                 scene="crisp"
                 disabled={busy}
                 onClick={() => {
+                  setLoadedPreset(null);
                   setSourceProfileId(null);
                   setSourceProfileName(null);
                   setError('');
@@ -2685,39 +2028,6 @@ function EventSettingsPanel({
           </p>
         </div>
 
-        {isTeamMember && teamProfiles.length > 0 && (
-          <div className="portal-page__settings-head-apply">
-            <label htmlFor={`${id}-apply-profile`} className="portal-page__sr">
-              从团队设定档套用
-            </label>
-            <select
-              id={`${id}-apply-profile`}
-              value={pickerProfileId}
-              disabled={busy}
-              onChange={event => setPickerProfileId(event.currentTarget.value)}
-            >
-              <option value="">从团队设定档套用…</option>
-              {teamProfiles.map(profile => (
-                <option key={profile.profileId} value={profile.profileId}>
-                  {profile.name}
-                  {profile.isDefault ? '（团队默认）' : ''}
-                </option>
-              ))}
-            </select>
-            <Button
-              variant="secondary"
-              size="sm"
-              scene="crisp"
-              disabled={!pickerProfileId || busy}
-              onClick={() => {
-                const chosen = teamProfiles.find(item => item.profileId === pickerProfileId);
-                if (chosen) applyProfileToForm(chosen);
-              }}
-            >
-              套用到表单
-            </Button>
-          </div>
-        )}
       </div>
 
       {serverDrifted && isDirty && (
@@ -2752,32 +2062,6 @@ function EventSettingsPanel({
         </div>
       )}
 
-      {!baseSettings.configured && defaultTeamProfile && (
-        <div className="portal-page__guide-bar" role="region" aria-label="团队默认设定档建议">
-          <div className="portal-page__guide-bar-text">
-            <Sparkles size={15} aria-hidden="true" />
-            <span>
-              本活动尚未保存专属默认规则，可一键套用团队默认设定档「<strong>{defaultTeamProfile.name}</strong>」并确认保存。
-            </span>
-          </div>
-          <Button
-            variant="tonal"
-            size="sm"
-            scene="crisp"
-            disabled={busy}
-            onClick={() => applyProfileToForm(defaultTeamProfile)}
-          >
-            套用团队默认设定档
-          </Button>
-        </div>
-      )}
-
-      {appliedHint && (
-        <div className="portal-page__soft-callout" role="status">
-          {appliedHint}
-        </div>
-      )}
-
       <div className="portal-page__settings-body">
         <div className="portal-page__form-grid-2">
           <AccessControl
@@ -2799,6 +2083,19 @@ function EventSettingsPanel({
 
         <div className="portal-page__divider" />
 
+        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" selectedId={sourceProfileId} loadedPreset={loadedPreset}
+          policy={fieldPolicy} notice={normalizedNotice} disabled={busy} onChange={onProfileChange}
+          onRefresh={onRefresh} onBusyChange={setPresetBusy}
+          onSelect={profile => {
+            if (profile) applyProfileToForm(profile);
+            else { setLoadedPreset(null); setSourceProfileId(null); setSourceProfileName(null); }
+          }}
+          onTrack={profile => {
+            uploads.commit(profile?.notice.images);
+            setLoadedPreset(profile);
+            setSourceProfileId(profile?.profileId ?? null);
+            setSourceProfileName(profile?.name ?? null);
+          }} />
         <FieldPolicyEditor
           value={fieldPolicy}
           onChange={setFieldPolicy}
@@ -2809,7 +2106,7 @@ function EventSettingsPanel({
 
         <div className="portal-page__divider" />
 
-        <NoticeEditor
+        <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
           value={notice}
           onChange={setNotice}
           version={baseSettings.notice.version}
@@ -2846,24 +2143,12 @@ function EventSettingsPanel({
               放弃更改
             </Button>
           )}
-          {canManageTeamProfiles && (
-            <Button
-              variant="secondary"
-              size="sm"
-              scene="crisp"
-              disabled={busy}
-              onClick={handleSaveAsProfile}
-            >
-              <Bookmark size={14} aria-hidden="true" />
-              另存为团队设定档
-            </Button>
-          )}
           <Button
             type="submit"
             variant="primary"
             size="sm"
             scene="crisp"
-            loading={busy}
+            loading={saving}
             disabled={busy || serverDrifted || (!isDirty && baseSettings.configured)}
           >
             <Save size={14} aria-hidden="true" />
@@ -2875,179 +2160,6 @@ function EventSettingsPanel({
   );
 }
 
-/* --------------------------------------------------------------------------
-   Team Reusable Profiles Section (Tab Section B — Team Members Only)
-   -------------------------------------------------------------------------- */
-function TeamProfilesSection({
-  profiles,
-  canManage,
-  settingDefaultId,
-  onApplyToEvent,
-  onCreate,
-  onEdit,
-  onSetDefault,
-  onDelete,
-}: {
-  profiles: readonly CustomerPortalProfile[];
-  canManage: boolean;
-  settingDefaultId: string | null;
-  onApplyToEvent: (profile: CustomerPortalProfile) => void;
-  onCreate: () => void;
-  onEdit: (profile: CustomerPortalProfile) => void;
-  onSetDefault: (profile: CustomerPortalProfile) => void;
-  onDelete: (profile: CustomerPortalProfile) => void;
-}) {
-  const orderedProfiles = useMemo(() => {
-    return [...profiles].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
-  }, [profiles]);
-
-  return (
-    <section className="portal-page__settings-card" aria-label="团队可复用设定档">
-      <div className="portal-page__settings-head">
-        <div className="portal-page__settings-head-lead">
-          <div className="portal-page__settings-title-row">
-            <h2>团队可复用设定档</h2>
-            <span className="portal-page__tab-badge ui-num">{profiles.length}</span>
-          </div>
-          <p className="portal-page__hint">
-            将常用分享权限、字段必填策略与客户告知文案保存为团队模板，在每场活动中一键复用。
-          </p>
-        </div>
-
-        {canManage && (
-          <Button variant="secondary" size="sm" scene="crisp" onClick={onCreate}>
-            <Plus size={14} aria-hidden="true" />
-            新建设定档
-          </Button>
-        )}
-      </div>
-
-      {orderedProfiles.length === 0 ? (
-        <div className="portal-page__empty portal-page__empty--compact">
-          <Layers size={20} aria-hidden="true" />
-          <p>团队尚未创建可复用设定档。</p>
-          {canManage && (
-            <Button variant="tonal" size="sm" scene="crisp" onClick={onCreate}>
-              <Plus size={14} aria-hidden="true" />
-              新建第一个团队设定档
-            </Button>
-          )}
-        </div>
-      ) : (
-        <ul className="portal-page__profile-grid" role="list">
-          {orderedProfiles.map(profile => {
-            const isSettingDefault = settingDefaultId === profile.profileId;
-            return (
-              <li
-                key={profile.profileId}
-                className="portal-page__profile-card"
-                data-default={profile.isDefault || undefined}
-              >
-                <div className="portal-page__profile-head">
-                  <div className="portal-page__profile-title-row">
-                    <strong>{profile.name}</strong>
-                    {profile.isDefault && (
-                      <span className="portal-page__badge" data-tone="accent">
-                        <Star size={11} aria-hidden="true" />
-                        团队默认
-                      </span>
-                    )}
-                  </div>
-                  {profile.description && (
-                    <p className="portal-page__profile-desc">{profile.description}</p>
-                  )}
-                </div>
-
-                <div className="portal-page__profile-tags ui-num">
-                  <span
-                    className="portal-page__badge"
-                    data-tone={profile.accessMode === 'editable' ? 'accent' : 'info'}
-                  >
-                    {accessLabels[profile.accessMode]}
-                  </span>
-                  <span className="portal-page__badge" data-tone="neutral">
-                    有效期 {formatExpiryDaysLabel(profile.defaultExpiryDays)}
-                  </span>
-                  <span
-                    className="portal-page__badge"
-                    data-tone={profile.notice.enabled ? 'override' : 'neutral'}
-                  >
-                    <FileText size={11} aria-hidden="true" />
-                    {profile.notice.enabled
-                      ? profile.notice.version > 0
-                        ? `含告知 v${profile.notice.version}`
-                        : '含告知说明'
-                      : '未开启告知'}
-                  </span>
-                </div>
-
-                <p className="portal-page__profile-summary">
-                  {summarizePortalFieldPolicy(profile.fieldPolicy)}
-                </p>
-
-                <div className="portal-page__profile-footer">
-                  <span className="portal-page__profile-updated ui-num">
-                    更新于 {formatTime(profile.updatedAt)}
-                  </span>
-                  <div className="portal-page__profile-actions">
-                    <Button
-                      variant="tonal"
-                      size="sm"
-                      scene="crisp"
-                      onClick={() => onApplyToEvent(profile)}
-                    >
-                      套用到本活动
-                    </Button>
-                    {canManage && (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          scene="crisp"
-                          onClick={() => onEdit(profile)}
-                        >
-                          <Pencil size={13} aria-hidden="true" />
-                          编辑
-                        </Button>
-                        {!profile.isDefault && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            scene="crisp"
-                            loading={isSettingDefault}
-                            disabled={Boolean(settingDefaultId)}
-                            onClick={() => onSetDefault(profile)}
-                          >
-                            设为默认
-                          </Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          scene="crisp"
-                          className="portal-page__danger-ghost"
-                          disabled={Boolean(settingDefaultId)}
-                          onClick={() => onDelete(profile)}
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                          删除
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   Standalone Crisp Desktop Customer Portal Links Workspace Page
-   -------------------------------------------------------------------------- */
 export default function CustomerPortalLinksPage({
   scope,
   eventName,
@@ -3083,23 +2195,10 @@ export default function CustomerPortalLinksPage({
 
   // Stage 8E-3 settings & profiles UI state
   const [settingsDirty, setSettingsDirty] = useState(false);
-  const [pendingApplyProfile, setPendingApplyProfile] = useState<{
-    profile: CustomerPortalProfile;
-    nonce: number;
-  } | null>(null);
-  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
-  const [editingProfile, setEditingProfile] = useState<CustomerPortalProfile | null>(null);
-  const [profileSeedDraft, setProfileSeedDraft] = useState<ProfileDraftSeed | null>(null);
-  const [deleteProfileTarget, setDeleteProfileTarget] = useState<CustomerPortalProfile | null>(null);
-  const [settingDefaultProfileId, setSettingDefaultProfileId] = useState<string | null>(null);
-
   const listRequest = useRef<AbortController>(undefined);
   const mutation = useRef<AbortController>(undefined);
-  const defaultProfileRequest = useRef<AbortController>(undefined);
-  const defaultProfileAttempt = useRef<{ key: string; id: string }>(undefined);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const codeRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const settingsTopRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
     listRequest.current?.abort();
@@ -3144,7 +2243,6 @@ export default function CustomerPortalLinksPage({
     return () => {
       listRequest.current?.abort();
       mutation.current?.abort();
-      defaultProfileRequest.current?.abort();
       if (copyTimer.current) clearTimeout(copyTimer.current);
     };
   }, [refresh]);
@@ -3156,8 +2254,6 @@ export default function CustomerPortalLinksPage({
         !generateOpen &&
         !confirm &&
         !editing &&
-        !profileDialogOpen &&
-        !deleteProfileTarget &&
         !settingsDirty
       ) {
         void refresh();
@@ -3169,12 +2265,23 @@ export default function CustomerPortalLinksPage({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onFocus);
     };
-  }, [refresh, generateOpen, confirm, editing, profileDialogOpen, deleteProfileTarget, settingsDirty]);
+  }, [refresh, generateOpen, confirm, editing, settingsDirty]);
 
   const eventSettings = data?.eventSettings ?? DEFAULT_EVENT_SETTINGS;
-  const isTeamMember = Boolean(data?.isTeamMember);
-  const canManageTeamProfiles = Boolean(data?.canManageTeamProfiles);
-  const teamProfiles = data?.teamProfiles ?? [];
+  const profiles = data?.profiles ?? [];
+
+  const onProfileChange: ProfileChange = (id, saved) => {
+    listRequest.current?.abort();
+    setLoading(false);
+    setData(previous => {
+      if (!previous) return previous;
+      const next = previous.profiles.filter(profile => profile.profileId !== id);
+      if (saved) next.push(saved);
+      next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault)
+        || b.updatedAt.localeCompare(a.updatedAt) || a.profileId.localeCompare(b.profileId));
+      return { ...previous, profiles: next };
+    });
+  };
 
   // Defensively exclude field temporary additions from normal customer rows & GenerateDialog
   const eligibleCustomers = useMemo<CustomerPortalCustomerRow[]>(
@@ -3490,69 +2597,6 @@ export default function CustomerPortalLinksPage({
       };
     } finally {
       if (mutation.current === controller) mutation.current = undefined;
-    }
-  }
-
-  async function handleSetDefaultProfile(profile: CustomerPortalProfile) {
-    if (settingDefaultProfileId) return;
-    defaultProfileRequest.current?.abort();
-    const controller = new AbortController();
-    defaultProfileRequest.current = controller;
-    const key = `default:${profile.profileId}:${profile.revision}`;
-    let opId: string;
-    if (defaultProfileAttempt.current?.key === key) {
-      opId = defaultProfileAttempt.current.id;
-    } else {
-      opId = operationId();
-      defaultProfileAttempt.current = { key, id: opId };
-    }
-    setSettingDefaultProfileId(profile.profileId);
-    setConflictNotice('');
-    try {
-      const saved = await saveCustomerPortalProfile(
-        stableScope,
-        {
-          profileId: profile.profileId,
-          expectedRevision: profile.revision,
-          name: profile.name,
-          description: profile.description,
-          isDefault: true,
-          accessMode: profile.accessMode,
-          defaultExpiryDays: profile.defaultExpiryDays,
-          fieldPolicy: cloneFieldPolicy(profile.fieldPolicy),
-          notice: normalizeNoticeInput(toNoticeInput(profile.notice)),
-        },
-        opId,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      defaultProfileAttempt.current = undefined;
-      setData(previous => {
-        if (!previous) return previous;
-        return {
-          ...previous,
-          teamProfiles: previous.teamProfiles.map(item =>
-            item.profileId === saved.profileId ? saved : { ...item, isDefault: false },
-          ),
-        };
-      });
-      setBanner({
-        tone: 'ok',
-        message: `已将「${saved.name}」设为团队默认设定档。`,
-      });
-      void refresh();
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) defaultProfileAttempt.current = undefined;
-      if (cause instanceof CustomerPortalConflictError) {
-        setConflictNotice(errorMessage(cause, '团队设定档刚刚有变更，已为你刷新最新列表。'));
-        void refresh();
-      } else {
-        setConflictNotice(errorMessage(cause, '暂时无法更新团队默认设定档，请稍后重试。'));
-      }
-    } finally {
-      if (defaultProfileRequest.current === controller) defaultProfileRequest.current = undefined;
-      if (!controller.signal.aborted) setSettingDefaultProfileId(null);
     }
   }
 
@@ -4294,15 +3338,12 @@ export default function CustomerPortalLinksPage({
               正在读取默认规则与设定档…
             </div>
           ) : !data ? null : (
-            <div className="portal-page__settings-stack" ref={settingsTopRef}>
+            <div className="portal-page__settings-stack">
               <EventSettingsPanel
                 scope={stableScope}
                 eventSettings={eventSettings}
-                isTeamMember={isTeamMember}
-                canManageTeamProfiles={canManageTeamProfiles}
-                teamProfiles={teamProfiles}
-                pendingApplyProfile={pendingApplyProfile}
-                onConsumePendingProfile={() => setPendingApplyProfile(null)}
+                profiles={profiles}
+                onProfileChange={onProfileChange}
                 onDirtyChange={setSettingsDirty}
                 onRefresh={() => void refresh()}
                 onSaved={saved => {
@@ -4314,43 +3355,7 @@ export default function CustomerPortalLinksPage({
                   });
                   void refresh();
                 }}
-                onSaveAsProfile={seed => {
-                  setEditingProfile(null);
-                  setProfileSeedDraft(seed);
-                  setProfileDialogOpen(true);
-                }}
               />
-
-              {isTeamMember && (
-                <TeamProfilesSection
-                  profiles={teamProfiles}
-                  canManage={canManageTeamProfiles}
-                  settingDefaultId={settingDefaultProfileId}
-                  onApplyToEvent={profile => {
-                    setPendingApplyProfile({ profile, nonce: Date.now() });
-                    setBanner({
-                      tone: 'info',
-                      message: `已将设定档「${profile.name}」载入本活动表单，请确认后点击「保存活动默认规则」。`,
-                    });
-                    settingsTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  onCreate={() => {
-                    setEditingProfile(null);
-                    setProfileSeedDraft(null);
-                    setProfileDialogOpen(true);
-                  }}
-                  onEdit={profile => {
-                    setEditingProfile(profile);
-                    setProfileSeedDraft(null);
-                    setProfileDialogOpen(true);
-                  }}
-                  onSetDefault={profile => void handleSetDefaultProfile(profile)}
-                  onDelete={profile => {
-                    setConflictNotice('');
-                    setDeleteProfileTarget(profile);
-                  }}
-                />
-              )}
             </div>
           )}
         </TabsContent>
@@ -4367,8 +3372,8 @@ export default function CustomerPortalLinksPage({
         entries={normalEntries}
         preselectCustomerId={preselectCustomerId}
         eventSettings={eventSettings}
-        isTeamMember={isTeamMember}
-        teamProfiles={teamProfiles}
+        profiles={profiles}
+        onProfileChange={onProfileChange}
         onCreated={(token, link) => {
           setGenerateOpen(false);
           setPreselectCustomerId(undefined);
@@ -4392,8 +3397,8 @@ export default function CustomerPortalLinksPage({
         link={editing}
         scope={stableScope}
         eventSettings={eventSettings}
-        isTeamMember={isTeamMember}
-        teamProfiles={teamProfiles}
+        profiles={profiles}
+        onProfileChange={onProfileChange}
         onClose={() => setEditing(null)}
         onRefresh={() => void refresh()}
         onSaved={updated => {
@@ -4413,74 +3418,6 @@ export default function CustomerPortalLinksPage({
         }}
       />
 
-      <ProfileEditorDialog
-        open={profileDialogOpen}
-        editingProfile={editingProfile}
-        latestProfile={
-          editingProfile
-            ? (teamProfiles.find(item => item.profileId === editingProfile.profileId) ?? null)
-            : null
-        }
-        seedDraft={profileSeedDraft}
-        scope={stableScope}
-        onClose={() => {
-          setProfileDialogOpen(false);
-          setEditingProfile(null);
-          setProfileSeedDraft(null);
-        }}
-        onRefresh={() => void refresh()}
-        onSaved={(saved, isNew) => {
-          setProfileDialogOpen(false);
-          setEditingProfile(null);
-          setProfileSeedDraft(null);
-          setConflictNotice('');
-          setData(previous => {
-            if (!previous) return previous;
-            const others = previous.teamProfiles
-              .filter(item => item.profileId !== saved.profileId)
-              .map(item => (saved.isDefault ? { ...item, isDefault: false } : item));
-            return {
-              ...previous,
-              teamProfiles: [saved, ...others],
-            };
-          });
-          setBanner({
-            tone: 'ok',
-            message: isNew
-              ? `已创建团队设定档「${saved.name}」。`
-              : `已更新团队设定档「${saved.name}」。`,
-          });
-          void refresh();
-        }}
-      />
-
-      <DeleteProfileConfirmDialog
-        profile={deleteProfileTarget}
-        latestProfile={
-          deleteProfileTarget
-            ? (teamProfiles.find(item => item.profileId === deleteProfileTarget.profileId) ?? null)
-            : null
-        }
-        scope={stableScope}
-        onClose={() => setDeleteProfileTarget(null)}
-        onRefresh={() => void refresh()}
-        onDeleted={deleted => {
-          setDeleteProfileTarget(null);
-          setConflictNotice('');
-          setData(previous => {
-            if (!previous) return previous;
-            return {
-              ...previous,
-              teamProfiles: previous.teamProfiles.filter(item => item.profileId !== deleted.profileId),
-            };
-          });
-          setBanner({
-            tone: 'info',
-            message: `已归档团队设定档「${deleted.name}」。`,
-          });
-          void refresh();
-        }}
-      />
     </section>
   );
 }

@@ -1,6 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { NumberingRule } from '../domain/types.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
+import { prepareUploadImage } from './upload-image.ts';
+import { operationId } from './id.ts';
 import { parseCloudConfig } from './cloud-config.ts';
 import type { CloudDemandTask, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { withFieldRequestDeadline, type FieldTaskState } from './field-operations.ts';
@@ -31,9 +33,9 @@ export type CustomerPortalFieldPolicy = {
   priority: CustomerPortalFieldMode;
   note: CustomerPortalFieldMode;
 };
-export type CustomerPortalNoticeInput = { enabled: boolean; title: string; body: string };
-export type CustomerPortalNoticeConfig = CustomerPortalNoticeInput & { version: number };
-export type CustomerPortalActiveNotice = { title: string; body: string; version: number; contentHash: string };
+export type CustomerPortalNoticeInput = { enabled: boolean; title: string; body: string; images?: readonly string[] };
+export type CustomerPortalNoticeConfig = CustomerPortalNoticeInput & { version: number; images: string[] };
+export type CustomerPortalActiveNotice = { title: string; body: string; images: string[]; version: number; contentHash: string };
 export type CustomerPortalEventSettings = {
   configured: boolean;
   revision: number;
@@ -71,9 +73,9 @@ export type CustomerPortalSaveProfileInput = {
   expectedRevision?: number | null;
   name: string;
   description?: string;
-  isDefault: boolean;
-  accessMode: CustomerPortalAccessMode;
-  defaultExpiryDays: number | null;
+  isDefault?: boolean;
+  accessMode?: CustomerPortalAccessMode;
+  defaultExpiryDays?: number | null;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
 };
@@ -83,6 +85,9 @@ export const DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY: CustomerPortalFieldPolicy = O
   allowAdd: true, allowRemove: true, referenceUnitPriceMinor: 'optional', maxUnitPriceMinor: 'optional',
   priority: 'optional', note: 'optional',
 });
+export const CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET = 'stallrun-portal-notice-images';
+export const CUSTOMER_PORTAL_MAX_NOTICE_IMAGES = 6;
+export const CUSTOMER_PORTAL_NOTICE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const CUSTOMER_PORTAL_NOTICE_ACK_PREFIX = 'sokubuy.portal-notice-ack.v1:';
 
 export type CustomerPortalLinkSummary = {
@@ -137,9 +142,8 @@ export type CustomerPortalAuditEvent = {
 
 export type CustomerPortalLinksResponse = {
   isTeamMember: boolean;
-  canManageTeamProfiles: boolean;
   eventSettings: CustomerPortalEventSettings;
-  teamProfiles: CustomerPortalProfile[];
+  profiles: CustomerPortalProfile[];
   eventId: string;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
@@ -662,16 +666,23 @@ function portalText(value: unknown, max: number, multiline: boolean, trim: boole
   return text;
 }
 
+const noticeImageUuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const noticeImagePath = new RegExp(`^(?:${noticeImageUuid}/){3}${noticeImageUuid}\\.(?:jpg|jpeg|png|webp|gif)$`);
+
 function noticeText(row: Record<string, unknown>, enabled: boolean, trim: boolean, message: string) {
   const title = portalText(row.title, 120, false, trim, message);
   const body = portalText(row.body, 4000, true, trim, message);
-  if (enabled && (!title.trim() || !body.trim())) throw new Error(message);
-  return { title, body };
+  const images = row.images === undefined ? [] : row.images;
+  if (!Array.isArray(images) || images.length > CUSTOMER_PORTAL_MAX_NOTICE_IMAGES
+    || images.some(path => typeof path !== 'string' || !noticeImagePath.test(path))
+    || new Set(images).size !== images.length) throw new Error(message);
+  if (enabled && (!title.trim() || (!body.trim() && !images.length))) throw new Error(message);
+  return { title, body, images: [...images] as string[] };
 }
 
 function noticeInput(value: unknown, message: string): CustomerPortalNoticeInput {
   const row = asRecord(value, message);
-  if (typeof row.enabled !== 'boolean' || Object.keys(row).some(key => !['enabled', 'title', 'body', 'version'].includes(key))) {
+  if (typeof row.enabled !== 'boolean' || Object.keys(row).some(key => !['enabled', 'title', 'body', 'version', 'images'].includes(key))) {
     throw new Error(message);
   }
   return { enabled: row.enabled, ...noticeText(row, row.enabled, true, message) };
@@ -679,7 +690,7 @@ function noticeInput(value: unknown, message: string): CustomerPortalNoticeInput
 
 function decodeNotice(value: unknown, message: string): CustomerPortalNoticeConfig {
   const row = asRecord(value, message);
-  if (Object.keys(row).length !== 4 || typeof row.enabled !== 'boolean' || !isPortalCounter(row.version)
+  if (Object.keys(row).some(key => !['enabled', 'title', 'body', 'version', 'images'].includes(key)) || typeof row.enabled !== 'boolean' || !isPortalCounter(row.version)
     || (row.enabled && row.version === 0)) throw new Error(message);
   return { enabled: row.enabled, ...noticeText(row, row.enabled, false, message), version: row.version };
 }
@@ -696,9 +707,9 @@ function isNoticeAck(value: unknown): value is Pick<CustomerPortalActiveNotice, 
 function decodeActiveNotice(value: unknown, message: string): CustomerPortalActiveNotice | null {
   if (value == null) return null;
   const row = asRecord(value, message);
-  const { title, body } = noticeText(row, true, false, message);
-  if (!isNoticeAck(row) || Object.keys(row).length !== 4) throw new Error(message);
-  return { title, body, version: row.version, contentHash: row.contentHash };
+  const content = noticeText(row, true, false, message);
+  if (!isNoticeAck(row) || Object.keys(row).some(key => !['title', 'body', 'version', 'contentHash', 'images'].includes(key))) throw new Error(message);
+  return { ...content, version: row.version, contentHash: row.contentHash };
 }
 
 function expiryDays(value: unknown, message: string): number | null {
@@ -715,7 +726,7 @@ function profileName(value: unknown, message: string, trim = false): string {
 function defaultEventSettings(): CustomerPortalEventSettings {
   return {
     configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
-    fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, notice: { enabled: false, title: '', body: '', version: 0 },
+    fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, notice: { enabled: false, title: '', body: '', images: [], version: 0 },
     sourceProfileId: null, sourceProfileName: null, updatedAt: null,
   };
 }
@@ -735,7 +746,7 @@ function decodeEventSettings(value: unknown, message: string): CustomerPortalEve
   };
   if (!result.configured && (result.defaultAccessMode !== 'read_only' || result.defaultExpiryDays !== 30 || result.sourceProfileId !== null
     || !sameCustomerPortalFieldPolicy(result.fieldPolicy, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY)
-    || result.notice.version !== 0 || result.notice.enabled || result.notice.title || result.notice.body)) throw new Error(message);
+    || result.notice.version !== 0 || result.notice.enabled || result.notice.title || result.notice.body || result.notice.images.length)) throw new Error(message);
   return result;
 }
 
@@ -744,7 +755,7 @@ function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
   const notice = decodeNotice(row.notice, message);
   if (!isUuid(row.profileId) || typeof row.isDefault !== 'boolean' || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || !isPortalCounter(row.revision) || row.revision < 1 || !isTimestamp(row.updatedAt)
-    || notice.version !== Number(notice.enabled)) throw new Error(message);
+    || notice.version > row.revision) throw new Error(message);
   return {
     profileId: row.profileId, name: profileName(row.name, message), description: portalText(row.description, 300, true, false, message),
     isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: expiryDays(row.defaultExpiryDays, message),
@@ -784,7 +795,7 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
   }
   if (noticeOverride && row.effectiveNotice !== undefined && (noticeOverride.enabled !== (effectiveNotice !== null)
     || (effectiveNotice && (noticeOverride.version !== effectiveNotice.version || noticeOverride.title !== effectiveNotice.title
-      || noticeOverride.body !== effectiveNotice.body)))) throw new Error(message);
+      || !sameCustomerPortalNotice(noticeOverride, { ...effectiveNotice, enabled: true }))))) throw new Error(message);
   return {
     fieldPolicyOverride, effectiveFieldPolicy, noticeOverride, effectiveNotice,
     linkId: row.linkId,
@@ -877,14 +888,13 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     };
   });
 
-  const { isTeamMember = false, canManageTeamProfiles = false, teamProfiles: rawProfiles = [] } = row;
-  if (typeof isTeamMember !== 'boolean' || typeof canManageTeamProfiles !== 'boolean' || !Array.isArray(rawProfiles)
-    || rawProfiles.length > 30 || (!isTeamMember && (canManageTeamProfiles || rawProfiles.length))) throw new Error(message);
-  const teamProfiles = rawProfiles.map(profile => decodeProfile(profile, message));
-  if (new Set(teamProfiles.map(profile => profile.profileId)).size !== teamProfiles.length
-    || teamProfiles.filter(profile => profile.isDefault).length > 1) throw new Error(message);
+  const { isTeamMember = false, profiles: rawProfiles = [] } = row;
+  if (typeof isTeamMember !== 'boolean' || !Array.isArray(rawProfiles) || rawProfiles.length > 30) throw new Error(message);
+  const profiles = rawProfiles.map(profile => decodeProfile(profile, message));
+  if (new Set(profiles.map(profile => profile.profileId)).size !== profiles.length
+    || profiles.filter(profile => profile.isDefault).length > 1) throw new Error(message);
   return {
-    isTeamMember, canManageTeamProfiles, teamProfiles,
+    isTeamMember, profiles,
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,
     eventName: row.eventName,
@@ -1545,6 +1555,81 @@ function validateManagerScope(scope: TaskManagementScope): void {
   }
 }
 
+export async function uploadCustomerPortalNoticeImage(scope: TaskManagementScope, file: File, signal: AbortSignal): Promise<string> {
+  validateManagerScope(scope);
+  const prepared = await prepareUploadImage(file, { maxBytes: CUSTOMER_PORTAL_NOTICE_IMAGE_MAX_BYTES }, signal);
+  const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' } as Record<string, string>)[prepared.type];
+  if (!extension) throw new Error('请选择 JPEG、PNG、WebP 或 GIF 图片。');
+  const path = `${scope.teamId}/${scope.eventId}/${scope.userId}/${operationId()}.${extension}`.toLowerCase();
+  let dispatched = false;
+  try {
+    return await withFieldRequestDeadline(signal, async deadline => {
+      const bearer = await mapRequestBearer(scope.client, scope.userId, deadline);
+      // storage-js upload() has no signal option. POST the prepared bytes to the same Storage endpoint.
+      const endpoint = scope.client['storageUrl'] + '/object/' + CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET + '/' + path;
+      dispatched = true;
+      const response = await fetch(endpoint, {
+        method: 'POST', body: prepared, signal: deadline,
+        headers: { Authorization: bearer, apikey: scope.client['supabaseKey'], 'Content-Type': prepared.type, 'x-upsert': 'false' },
+      });
+      if (!response.ok) throw new Error('告知附图上传失败，请重试。');
+      await mapRequestBearer(scope.client, scope.userId, deadline);
+      return path;
+    }, 60_000);
+  } catch (cause) {
+    // Storage may have accepted the bytes before the connection or session was lost.
+    if (dispatched) void deleteCustomerPortalNoticeImages(scope, [path]);
+    throw cause;
+  }
+}
+
+export function createCustomerPortalNoticeImageDraft(discard: (paths: string[]) => void) {
+  const pending = new Set<string>();
+  return {
+    add(path: string) { pending.add(path); },
+    commit(paths: readonly string[] = []) {
+      for (const path of paths) pending.delete(path);
+    },
+    retain(paths: readonly string[] = []) {
+      const discarded = [...pending].filter(path => !paths.includes(path));
+      for (const path of discarded) pending.delete(path);
+      if (discarded.length) discard(discarded);
+    },
+  };
+}
+
+export async function deleteCustomerPortalNoticeImages(scope: TaskManagementScope, paths: readonly string[]): Promise<void> {
+  try {
+    validateManagerScope(scope);
+    const ownPrefix = `${scope.teamId}/${scope.eventId}/${scope.userId}/`.toLowerCase();
+    const unique = [...new Set(paths.filter(path => typeof path === 'string' && noticeImagePath.test(path) && path.startsWith(ownPrefix)))];
+    if (!unique.length) return;
+    const bearer = await mapRequestBearer(scope.client, scope.userId);
+    await scope.client.storage.from(CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET).setHeader('Authorization', bearer).remove(unique);
+  } catch {
+    // Draft cleanup is best effort. Storage refuses to remove images referenced by saved notices.
+  }
+}
+
+export function resolveCustomerPortalNoticeImageUrl(client: SupabaseClient | null, path: string): string | null {
+  if (typeof path !== 'string' || !noticeImagePath.test(path)) return null;
+  const publicPath = `/storage/v1/object/public/${CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET}/${path}`;
+  const configuredUrl = portalCloudConfig.status === 'configured' ? portalCloudConfig.url : null;
+  const url = client ? client.storage.from(CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl
+    : configuredUrl && configuredUrl + publicPath;
+  if (isSafeHttpsImageUrl(url)) return url;
+  // The SDK builds the public URL from its configured Storage endpoint.
+  if (url && client && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(url)) {
+    try {
+      const localOrigin = new URL(url).origin;
+      if (url === localOrigin + publicPath && localOrigin === new URL(client['supabaseUrl']).origin) return url;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function loadCustomerPortalLinks(
   scope: TaskManagementScope,
   signal: AbortSignal,
@@ -1966,25 +2051,25 @@ export async function removeCustomerPortalTask(
   });
 }
 
-type PortalTeamScope = Pick<TaskManagementScope, 'client' | 'teamId' | 'userId'>;
 type SettingsRpc = 'save_customer_portal_profile' | 'delete_customer_portal_profile' | 'update_customer_portal_event_settings';
 
-async function portalSettingsRequest(scope: PortalTeamScope, rpc: SettingsRpc, params: Record<string, unknown>,
+async function portalSettingsRequest(scope: TaskManagementScope, rpc: SettingsRpc, params: Record<string, unknown>,
   operationId: string, signal: AbortSignal): Promise<Record<string, unknown>> {
   signal.throwIfAborted();
-  if (!isUuid(scope.teamId) || !isUuid(scope.userId) || !isUuid(operationId)) throw new Error('团队、账号或操作编号无效。');
+  validateManagerScope(scope);
+  if (!isUuid(operationId)) throw new Error('团队、账号或操作编号无效。');
   const { client, teamId, userId } = scope;
   return withFieldRequestDeadline(signal, async deadline => {
     const bearer = await mapRequestBearer(client, userId, deadline);
-    const { data, error } = await client.rpc(rpc, { p_team_id: teamId, p_operation_id: operationId, ...params })
+    const { data, error } = await client.rpc(rpc, { p_team_id: teamId, p_event_id: scope.eventId, p_operation_id: operationId, ...params })
       .setHeader('Authorization', bearer).abortSignal(deadline);
     deadline.throwIfAborted();
     await mapRequestBearer(client, userId, deadline);
     if (error) {
-      if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无权管理所选的活动设置或团队模板。');
+      if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无权管理所选的活动设置或活动设定档。');
       if (error.code === '40001') throw new CustomerPortalConflictError('设置已更新，请刷新后重试。');
-      if (error.code === '23514' && rpc === 'save_customer_portal_profile') throw new Error('每个团队最多可保存 30 个模板。');
-      if (error.code === '23505' && error.message?.trim() === 'A portal profile with this name already exists.') throw new Error('已有同名团队模板。');
+      if (error.code === '23514' && rpc === 'save_customer_portal_profile') throw new Error('每个活动最多可保存 30 个设定档。');
+      if (error.code === '23505' && error.message?.trim() === 'A portal profile with this name already exists.') throw new Error('已有同名活动设定档。');
       if (error.code === '23505') throw new Error('此操作编号已保存过其他内容，请刷新后核对。');
       throw new Error('暂时无法保存更改，请核对设置后重试。');
     }
@@ -1999,7 +2084,7 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
   if (!isPortalCounter(input.expectedRevision) || !ACCESS_MODES.has(input.defaultAccessMode)
     || (input.sourceProfileId != null && !isUuid(input.sourceProfileId))) throw new Error(message);
   const row = await portalSettingsRequest(scope, 'update_customer_portal_event_settings', {
-    p_event_id: scope.eventId, p_expected_revision: input.expectedRevision,
+    p_expected_revision: input.expectedRevision,
     p_settings: {
       defaultAccessMode: input.defaultAccessMode, defaultExpiryDays: expiryDays(input.defaultExpiryDays, message),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
@@ -2011,18 +2096,19 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
   return settings;
 }
 
-export async function saveCustomerPortalProfile(scope: PortalTeamScope, input: CustomerPortalSaveProfileInput,
+export async function saveCustomerPortalProfile(scope: TaskManagementScope, input: CustomerPortalSaveProfileInput,
   operationId: string, signal: AbortSignal): Promise<CustomerPortalProfile> {
-  const message = '团队模板资料无效。';
+  const message = '活动设定档资料无效。';
   const { profileId = null, expectedRevision = null } = input;
   if (profileId === null ? expectedRevision !== null
     : !isUuid(profileId) || !isPortalCounter(expectedRevision) || expectedRevision < 1) throw new Error(message);
-  if (typeof input.isDefault !== 'boolean' || !ACCESS_MODES.has(input.accessMode)) throw new Error(message);
+  const { isDefault = false, accessMode = 'editable', defaultExpiryDays = null } = input;
+  if (typeof isDefault !== 'boolean' || !ACCESS_MODES.has(accessMode)) throw new Error(message);
   const row = await portalSettingsRequest(scope, 'save_customer_portal_profile', {
     p_profile_id: profileId, p_expected_revision: expectedRevision,
     p_payload: {
       name: profileName(input.name, message, true), description: portalText(input.description ?? '', 300, true, false, message),
-      isDefault: input.isDefault, accessMode: input.accessMode, defaultExpiryDays: expiryDays(input.defaultExpiryDays, message),
+      isDefault, accessMode, defaultExpiryDays: expiryDays(defaultExpiryDays, message),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
     },
   }, operationId, signal);
@@ -2032,9 +2118,9 @@ export async function saveCustomerPortalProfile(scope: PortalTeamScope, input: C
   return profile;
 }
 
-export async function deleteCustomerPortalProfile(scope: PortalTeamScope, input: CustomerPortalDeleteProfileInput,
+export async function deleteCustomerPortalProfile(scope: TaskManagementScope, input: CustomerPortalDeleteProfileInput,
   operationId: string, signal: AbortSignal): Promise<{ profileId: string; archivedAt: string }> {
-  const message = '团队模板编号或版本无效。';
+  const message = '活动设定档编号或版本无效。';
   if (!isUuid(input.profileId) || !isPortalCounter(input.expectedRevision) || input.expectedRevision < 1) throw new Error(message);
   const row = await portalSettingsRequest(scope, 'delete_customer_portal_profile', {
     p_profile_id: input.profileId, p_expected_revision: input.expectedRevision,
@@ -2054,7 +2140,9 @@ export function sameCustomerPortalFieldPolicy(a: CustomerPortalFieldPolicy | nul
 export function sameCustomerPortalNotice(a: CustomerPortalNoticeInput | CustomerPortalNoticeConfig | null | undefined,
   b: CustomerPortalNoticeInput | CustomerPortalNoticeConfig | null | undefined): boolean {
   if (a == null || b == null) return a == null && b == null;
-  return a.enabled === b.enabled && a.title === b.title && a.body === b.body;
+  return a.enabled === b.enabled && a.title === b.title && a.body === b.body
+    && (a.images?.length ?? 0) === (b.images?.length ?? 0)
+    && (a.images ?? []).every((path, i) => path === b.images?.[i]);
 }
 
 export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy): string {
