@@ -5,7 +5,10 @@ import {
 } from 'lucide-react';
 import {
   addCustomerPortalDemand, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
-  CustomerPortalOverlapError, CustomerPortalPolicyError, CustomerPortalReadOnlyError,
+  CustomerPortalOverlapError, CustomerPortalPolicyError, CustomerPortalQuotaError, CustomerPortalReadOnlyError,
+  createCustomerPortalDemandImageDraft, discardCustomerPortalDemandImages, isCustomerPortalDemandImagePath,
+  sameCustomerPortalDemandImages, signCustomerPortalDemandImages, uploadCustomerPortalDemandImage,
+  type CustomerPortalDemandImageUploadResult, type CustomerPortalDemandImageUploadScope,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, editCustomerPortalTask, getCustomerPortalAnonClient,
   loadCustomerPortalSnapshot, parseCustomerPortalHash, portalCatalogToTaskEntryCatalog, portalLockReasonLabel,
   portalTaskToManagedTask, removeCustomerPortalTask, shouldShowPortalNotice, summarizePortalTasks, writePortalNoticeAck,
@@ -23,6 +26,10 @@ import {
   AppearanceSwitcher, Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger, SegmentedControl, SegmentedControlItem,
 } from '../ui/index.ts';
+import {
+  PortalDemandImageField, PortalDemandImages, PortalImageLightbox, PortalRowImageStrip,
+  type DemandImageDraft, type PortalImagePreviewItem, type SignedDemandImageEntry,
+} from './PortalDemandImages.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
@@ -39,7 +46,10 @@ type Panel =
   | ({ kind: 'add'; key: number } & AddTarget);
 type PendingSwitch = { label: string; run: () => void };
 type Notice = { tone: 'ok' | 'warn' | 'danger'; text: string };
-type EditFields = { itemName: string; quantity: string; reference: string; max: string; priority: DemandPriority; note: string };
+type EditFields = {
+  itemName: string; quantity: string; reference: string; max: string; priority: DemandPriority; note: string;
+  demandImages: string[];
+};
 type FieldKey = keyof EditFields;
 type Choice = 'mine' | 'theirs';
 type ProductDraft = { id: number; name: string; quantity: string; price: string; cap: string };
@@ -60,6 +70,7 @@ type AddSession = {
   partnerId?: string;
   priority: DemandPriority | '';
   note: string;
+  demandImages: string[];
   products: ProductDraft[];
   nextId: number;
   error: string;
@@ -70,6 +81,14 @@ type AddSession = {
 type PortalActions = {
   edit: (patch: CustomerPortalEditPatch, opId: string, signal: AbortSignal) => Promise<CustomerPortalEditResult>;
   add: (draft: CustomerPortalAddDraft, opId: string, signal: AbortSignal) => Promise<CustomerPortalAddResult>;
+  uploadDemandImage: (file: File, scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal) => Promise<CustomerPortalDemandImageUploadResult>;
+  discardDemandImages: (paths: readonly string[]) => void;
+  getEditDraft: (taskId: string) => DemandImageDraft;
+  signedUrls: ReadonlyMap<string, SignedDemandImageEntry>;
+  failedImagePaths: ReadonlySet<string>;
+  onImageError: (path: string) => void;
+  onRetryImage: (path: string) => void;
+  onOpenPreview: (title: string, items: readonly PortalImagePreviewItem[], index: number) => void;
   reportError: (cause: unknown) => string;
   reload: () => void;
 };
@@ -102,9 +121,29 @@ const priorityLabels: Record<DemandPriority, string> = { high: '高优先', norm
 const priorityOrder: readonly DemandPriority[] = ['high', 'normal', 'low'];
 const fieldLabels: Record<FieldKey, string> = {
   itemName: '商品名称', quantity: '需求数量', reference: '参考单价', max: '单价上限', priority: '优先级', note: '备注',
+  demandImages: '需求附图',
 };
-const fieldKeys: readonly FieldKey[] = ['itemName', 'quantity', 'reference', 'max', 'priority', 'note'];
+const fieldKeys: readonly FieldKey[] = ['itemName', 'quantity', 'reference', 'max', 'priority', 'note', 'demandImages'];
 const MAX_PRODUCTS = 50;
+const SIGN_BATCH_SIZE = 50;
+const DISCARD_BATCH_SIZE = 20;
+
+function demandPreviewItems(paths: readonly string[]): PortalImagePreviewItem[] {
+  return paths.map((path, i) => ({ key: path, kind: 'demand', path, alt: `需求附图 ${i + 1}` }));
+}
+
+function discardPathsFor(client: ReturnType<typeof getCustomerPortalAnonClient>, token: ReturnType<typeof parseCustomerPortalHash>,
+  paths: readonly string[]) {
+  if (!client || !token) return;
+  for (let i = 0; i < paths.length; i += DISCARD_BATCH_SIZE) {
+    void discardCustomerPortalDemandImages(client, token, paths.slice(i, i + DISCARD_BATCH_SIZE)).catch(() => undefined);
+  }
+}
+
+function imageExpiryMs(expiresAt: string) {
+  const parsed = Date.parse(expiresAt);
+  return Number.isFinite(parsed) ? parsed : Date.now() + 5 * 60_000;
+}
 
 function money(value: number | bigint | null | undefined): string {
   return value == null ? '—' : yen.format(value);
@@ -155,6 +194,7 @@ function fieldsOf(task: CustomerPortalTask): EditFields {
     max: task.maxUnitPriceMinor == null ? '' : String(task.maxUnitPriceMinor),
     priority: task.priority,
     note: task.note ?? '',
+    demandImages: [...task.demandImages],
   };
 }
 
@@ -164,11 +204,14 @@ function comparable(key: FieldKey, value: string): string {
 }
 
 function sameField(key: FieldKey, a: EditFields, b: EditFields): boolean {
+  if (key === 'demandImages') return sameCustomerPortalDemandImages(a.demandImages, b.demandImages);
   return comparable(key, a[key]) === comparable(key, b[key]);
 }
 
-function displayField(key: FieldKey, value: string): string {
-  if (key === 'priority') return priorityLabels[value as DemandPriority] ?? value;
+function displayField(key: FieldKey, fields: EditFields): string {
+  if (key === 'demandImages') return fields.demandImages.length ? `已附 ${fields.demandImages.length} 张` : '无附图';
+  if (key === 'priority') return priorityLabels[fields.priority];
+  const value = fields[key];
   if (key === 'reference' || key === 'max') {
     const amount = softAmount(value);
     return amount == null ? '未填写' : money(amount);
@@ -205,6 +248,8 @@ function fieldModeOf(key: FieldKey, policy: CustomerPortalFieldPolicy): Customer
       return policy.priority;
     case 'note':
       return policy.note;
+    case 'demandImages':
+      return 'optional';
   }
 }
 
@@ -296,8 +341,9 @@ function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
    Task editor (editable links, unlocked tasks only)
    -------------------------------------------------------------------------- */
 
-function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChange }: {
+function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDirtyChange }: {
   task: CustomerPortalTask;
+  draft: DemandImageDraft;
   fieldPolicy: CustomerPortalFieldPolicy;
   sessions: MutableRefObject<Map<string, EditSession>>;
   actions: PortalActions;
@@ -311,6 +357,7 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
   const [showDiff, setShowDiff] = useState(() => savedSession?.showDiff ?? false);
   const [choices, setChoices] = useState<Partial<Record<FieldKey, Choice>>>(() => savedSession?.choices ?? {});
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(() => savedSession?.error ?? '');
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
@@ -366,6 +413,7 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
     // 保存成功后本地基准已是新版本；重新读取完成前收到的旧快照不应把基准倒退。
     if (BigInt(task.taskVersion) < BigInt(base.taskVersion)) return;
     if (!dirty) {
+      draft.retain();
       setBase(task);
       setFields(fieldsOf(task));
       setConflict(false);
@@ -373,14 +421,15 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
       return;
     }
     setConflict(true);
-  }, [task, base, dirty]);
+  }, [task, base, dirty, draft]);
 
-  function update(key: FieldKey, value: string) {
+  function update<K extends Exclude<FieldKey, 'demandImages'>>(key: K, value: EditFields[K]) {
     setFields(previous => ({ ...previous, [key]: value }));
     setError('');
   }
 
   function acceptLatest() {
+    draft.retain();
     setBase(task);
     setFields(fieldsOf(task));
     setConflict(false);
@@ -390,16 +439,16 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
   }
 
   function applyChoices() {
-    const merged = { ...fields };
-    for (const key of diffKeys) {
-      const choice = choices[key] ?? (sameField(key, fields, baseFields) ? 'theirs' : 'mine');
-      if (choice === 'theirs') (merged as Record<FieldKey, string>)[key] = latestFields[key];
-    }
+    const merged = { ...fields, demandImages: [...fields.demandImages] };
     for (const key of fieldKeys) {
-      if (fieldModeOf(key, fieldPolicy) === 'hidden') {
-        (merged as Record<FieldKey, string>)[key] = latestFields[key];
-      }
+      const hidden = fieldModeOf(key, fieldPolicy) === 'hidden';
+      const choice = choices[key] ?? (sameField(key, fields, baseFields) ? 'theirs' : 'mine');
+      if (!hidden && (!diffKeys.includes(key) || choice !== 'theirs')) continue;
+      if (key === 'demandImages') merged.demandImages = [...latestFields.demandImages];
+      else if (key === 'priority') merged.priority = latestFields.priority;
+      else merged[key] = latestFields[key];
     }
+    draft.retain(merged.demandImages);
     setBase(task);
     setFields(merged);
     setConflict(false);
@@ -410,7 +459,7 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || conflict || submitting.current) return;
+    if (busy || uploading || conflict || submitting.current) return;
     setError('');
     let patch: CustomerPortalEditPatch;
     let next: CustomerPortalTask;
@@ -447,10 +496,11 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
       if (showMax && max !== base.maxUnitPriceMinor) patch.maxUnitPriceMinor = max;
       if (showPriority && priorityValue !== base.priority) patch.priority = priorityValue;
       if (showNote && note !== baseNote) patch.note = note;
+      if (!sameCustomerPortalDemandImages(fields.demandImages, base.demandImages)) patch.demandImages = [...fields.demandImages];
       if (Object.keys(patch).length === 2) throw new Error('没有需要保存的修改。');
       next = {
         ...base, itemName, quantityRequested: quantity, referenceUnitPriceMinor: reference, maxUnitPriceMinor: max,
-        priority: priorityValue, note,
+        priority: priorityValue, note, demandImages: [...fields.demandImages],
       };
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '请核对输入内容。');
@@ -465,6 +515,8 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
     setBusy(true);
     try {
       const result = await actions.edit(patch, id, controller.signal);
+      draft.commit(next.demandImages);
+      draft.retain();
       if (controller.signal.aborted) return;
       setAttempt(undefined);
       const saved = { ...next, taskVersion: result.taskVersion };
@@ -509,7 +561,7 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
         <Button variant="tonal" size="sm" scene="crisp" aria-expanded={showDiff} onClick={() => setShowDiff(value => !value)}>
           {showDiff ? '收起差异' : '查看差异'}
         </Button>
-        <Button variant="secondary" size="sm" scene="crisp" onClick={acceptLatest}>载入最新状态</Button>
+        <Button variant="secondary" size="sm" scene="crisp" disabled={uploading} onClick={acceptLatest}>载入最新状态</Button>
       </div> : <div className="customer-portal-detail__conflict-actions">
         <span className="customer-portal-detail__hint" role="status">正在载入最新状态…</span>
         <Button variant="ghost" size="sm" scene="crisp" onClick={actions.reload}><RotateCw size={13} aria-hidden="true" />重新载入</Button>
@@ -523,10 +575,10 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
                 <span className="customer-portal-detail__diff-label">{fieldLabels[key]}</span>
                 <div className="customer-portal-detail__diff-values">
                   <span data-side="mine" data-chosen={choice === 'mine' || undefined}>
-                    <small>我的修改</small>{displayField(key, fields[key])}
+                    <small>我的修改</small>{displayField(key, fields)}
                   </span>
                   <span data-side="theirs" data-chosen={choice === 'theirs' || undefined}>
-                    <small>最新内容</small>{displayField(key, latestFields[key])}
+                    <small>最新内容</small>{displayField(key, latestFields)}
                   </span>
                 </div>
                 <SegmentedControl<Choice> aria-label={`${fieldLabels[key]}保留哪一方`} size="sm" scene="crisp" value={choice}
@@ -537,7 +589,7 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
               </li>;
             })}
           </ul>}
-        <Button variant="primary" size="sm" scene="crisp" onClick={applyChoices}>按所选内容继续编辑</Button>
+        <Button variant="primary" size="sm" scene="crisp" disabled={uploading} onClick={applyChoices}>按所选内容继续编辑</Button>
       </div>}
     </section>}
     {hasHiddenField && <p className="customer-portal-detail__hint" role="status">
@@ -586,20 +638,22 @@ function TaskEditor({ task, fieldPolicy, sessions, actions, onSaved, onDirtyChan
         <span>{priorityLabels[value]}</span>
       </label>)}
     </fieldset>}
-    {showNote && <label className="customer-portal-detail__field">
-      <span>
-        {fieldLabels.note}
-        {fieldPolicy.note === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
-      </span>
-      <textarea value={fields.note} maxLength={2000} rows={3}
-        required={fieldPolicy.note === 'required'}
-        placeholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明' : '给主办团队的补充说明'}
-        onChange={event => update('note', event.currentTarget.value)} />
-    </label>}
+    <PortalDemandImageField idPrefix={formId} showNote={showNote} noteRequired={fieldPolicy.note === 'required'}
+      noteValue={fields.note} onNoteChange={value => update('note', value)}
+      notePlaceholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明；粘贴或拖入的图片会加入需求附图' : '给主办团队的补充说明；粘贴或拖入的图片会加入需求附图'}
+      images={fields.demandImages} onImagesChange={updater => {
+        setFields(prev => ({ ...prev, demandImages: updater(prev.demandImages) }));
+        setError('');
+      }}
+      draft={draft} scope={{ mode: 'edit', taskId: base.taskId }} upload={actions.uploadDemandImage}
+      discard={actions.discardDemandImages} reportError={actions.reportError} signedUrls={actions.signedUrls}
+      failedPaths={actions.failedImagePaths} onImageError={actions.onImageError} onRetry={actions.onRetryImage}
+      onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(fields.demandImages), index)}
+      onUploadingChange={setUploading} disabled={busy} />
     {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
     <div className="customer-portal-detail__actions">
-      <Button variant="ghost" size="md" scene="crisp" disabled={!dirty || busy} onClick={acceptLatest}>还原</Button>
-      <Button type="submit" variant="primary" size="md" scene="crisp" loading={busy} disabled={!dirty || busy || conflict}>
+      <Button variant="ghost" size="md" scene="crisp" disabled={!dirty || busy || uploading} onClick={acceptLatest}>还原</Button>
+      <Button type="submit" variant="primary" size="md" scene="crisp" loading={busy} disabled={!dirty || busy || uploading || conflict}>
         {busy ? '正在保存…' : '保存修改'}
       </Button>
     </div>
@@ -687,8 +741,15 @@ function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, ed
     </section>}
     <ImageStrip images={requestImages} label="商品图" />
     <ImageStrip images={boothImages} label="品书图" />
+    {!editable && task.demandImages.length > 0 && <section className="customer-portal-detail__section" aria-label="需求附图">
+      <h3>需求附图</h3>
+      <PortalDemandImages images={task.demandImages} signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths}
+        onImageError={actions.onImageError} onRetry={actions.onRetryImage}
+        onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(task.demandImages), index)} />
+    </section>}
 
-    {editable && <TaskEditor key={task.taskId} task={task} fieldPolicy={fieldPolicy} sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
+    {editable && <TaskEditor key={task.taskId} task={task} draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
+      sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
     {editable && canRemove && <div className="customer-portal-detail__withdraw">
       <div>
         <strong>不再需要这项商品？</strong>
@@ -754,8 +815,9 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPolicy, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fieldPolicy, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   sessionKey: number;
+  draft: DemandImageDraft;
   sessions: MutableRefObject<Map<number, AddSession>>;
   transitioning: boolean;
   catalog: TaskEntryCatalog;
@@ -797,12 +859,15 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
   const priorityInitial = priorityInitialFor(fieldPolicy.priority);
   const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
   const [note, setNote] = useState(() => savedSession?.note ?? '');
+  const [demandImages, setDemandImages] = useState<string[]>(() => savedSession?.demandImages ?? []);
+  const [uploading, setUploading] = useState(false);
   const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
   const [busy, setBusy] = useState(() => Boolean(savedSession?.submitting) || transitioning);
   const [error, setError] = useState(() => savedSession?.error ?? '');
   const nextId = useRef(savedSession?.nextId ?? 1);
   const submitting = useRef(Boolean(savedSession?.submitting) || transitioning);
   const locked = busy || transitioning;
+  const formLocked = locked || uploading;
   const request = useRef<AbortController>(undefined);
   const attempt = useRef<{ payload: string; id: string }>(savedSession?.attempt);
   const dirtyReporter = useRef(onDirtyChange);
@@ -818,7 +883,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
   }, [fieldPolicy.priority, priority]);
   const priorityDirty = showPriority && priority !== priorityInitial;
   const noteDirty = showNote && Boolean(note.trim());
-  const dirty = products.length > 1 || priorityDirty || noteDirty
+  const dirty = products.length > 1 || priorityDirty || noteDirty || demandImages.length > 0
     || products.some(product => {
       if (product.name.trim()) return true;
       if (normalizeDigits(product.quantity) !== '1') return true;
@@ -851,13 +916,14 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
       partnerId: selectedPartnerId,
       priority,
       note,
+      demandImages,
       products,
       nextId: nextId.current,
       error,
       submitting: submitting.current || transitioning,
       attempt: attempt.current,
     });
-  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, error, transitioning]);
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, demandImages, error, transitioning]);
 
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
   useEffect(() => () => {
@@ -887,9 +953,9 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || submitting.current) return;
+    if (formLocked || submitting.current) return;
     setError('');
-    let draft: CustomerPortalAddDraft;
+    let submission: CustomerPortalAddDraft;
     try {
       if (!hall) throw new Error('请选择活动日与展厅。');
       if (!field.booth) throw new Error('请从所选展厅的地图中选择摊位。');
@@ -906,7 +972,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
         if (!name) throw new Error(`请填写${label}商品名称。`);
         const quantity = parseAmount(product.quantity, `${label}需求数量`, 1, 1_000_000);
         if (quantity == null) throw new Error(`请填写${label}需求数量。`);
-        const item: CustomerPortalAddItemDraft = { name, quantity };
+        const item: CustomerPortalAddItemDraft = { name, quantity, ...(demandImages.length ? { images: [...demandImages] } : {}) };
         if (showRef) {
           const ref = parseAmount(product.price, `${label}参考单价`, 0);
           if (fieldPolicy.referenceUnitPriceMinor === 'required' && ref == null) {
@@ -923,7 +989,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
         }
         return item;
       });
-      draft = {
+      submission = {
         boothId: field.booth.id,
         ...(field.joined ? { joinedBoothId: field.joined.right.id } : {}),
         ...(showPriority ? { priority: (priority || 'normal') as DemandPriority } : {}),
@@ -934,7 +1000,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
       setError(cause instanceof Error ? cause.message : '请核对输入内容。');
       return;
     }
-    const payload = JSON.stringify(draft);
+    const payload = JSON.stringify(submission);
     const id = attempt.current?.payload === payload ? attempt.current.id : operationId();
     setAttempt({ payload, id });
     const controller = new AbortController();
@@ -943,7 +1009,9 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
     setBusy(true);
     let rpcSucceeded = false;
     try {
-      const result = await actions.add(draft, id, controller.signal);
+      const result = await actions.add(submission, id, controller.signal);
+      draft.commit(demandImages);
+      draft.retain();
       if (controller.signal.aborted) return;
       rpcSucceeded = true;
       setSessionSubmitting(true);
@@ -979,7 +1047,7 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
     aria-labelledby={`${formId}-title`} noValidate>
     <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={locked} onClick={onClose}>
+      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>
     </header>
@@ -1088,20 +1156,19 @@ function AddDemandForm({ sessionKey, sessions, transitioning, catalog, fieldPoli
           <span>{priorityLabels[value]}</span>
         </label>)}
       </fieldset>}
-      {showNote && <label className="customer-portal-detail__field">
-        <span>
-          备注
-          {fieldPolicy.note === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
-        </span>
-        <textarea value={note} maxLength={2000} rows={3} disabled={locked}
-          required={fieldPolicy.note === 'required'}
-          placeholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明' : '给主办团队的补充说明（选填）'}
-          onChange={event => { setNote(event.currentTarget.value); setError(''); }} />
-      </label>}
+      <PortalDemandImageField idPrefix={formId} showNote={showNote} noteRequired={fieldPolicy.note === 'required'}
+        noteValue={note} onNoteChange={value => { setNote(value); setError(''); }}
+        notePlaceholder={fieldPolicy.note === 'required' ? '必填：给主办团队的补充说明；粘贴或拖入的图片会加入需求附图' : '给主办团队的补充说明（选填）；粘贴或拖入的图片会加入需求附图'}
+        images={demandImages} onImagesChange={updater => { setDemandImages(updater); setError(''); }} draft={draft}
+        scope={{ mode: 'add', ...(field.booth && !field.locationError ? { boothId: field.booth.id } : {}) }}
+        upload={actions.uploadDemandImage} discard={actions.discardDemandImages} reportError={actions.reportError}
+        signedUrls={actions.signedUrls} failedPaths={actions.failedImagePaths} onImageError={actions.onImageError}
+        onRetry={actions.onRetryImage} onPreview={index => actions.onOpenPreview('需求附图', demandPreviewItems(demandImages), index)}
+        onUploadingChange={setUploading} disabled={locked} multiProductHint={products.length > 1 && demandImages.length > 0} />
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
       <div className="customer-portal-detail__actions">
-        <Button variant="ghost" size="md" scene="crisp" disabled={locked} onClick={onClose}>取消</Button>
-        <Button type="submit" variant="primary" size="md" scene="crisp" loading={locked} disabled={locked}>
+        <Button variant="ghost" size="md" scene="crisp" disabled={formLocked} onClick={onClose}>取消</Button>
+        <Button type="submit" variant="primary" size="md" scene="crisp" loading={locked} disabled={formLocked}>
           {locked ? '正在提交…' : '提交需求'}
         </Button>
       </div>
@@ -1218,6 +1285,11 @@ function PortalStateCard({ tone, title, message, action }: { tone: 'danger' | 'w
 
 export default function CustomerPortalPage({ hash }: { hash: string }) {
   const token = useMemo(() => parseCustomerPortalHash(hash), [hash]);
+  // Each link owns its snapshot, drafts and signed URLs, including during the first render after a switch.
+  return <CustomerPortalSession key={token ?? ''} token={token} />;
+}
+
+function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustomerPortalHash> }) {
   const client = useMemo(() => getCustomerPortalAnonClient(), []);
   const [phase, setPhase] = useState<Phase>(token ? 'loading' : 'invalid');
   const [snapshot, setSnapshot] = useState<CustomerPortalSnapshot>();
@@ -1242,6 +1314,15 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const dirtyRef = useRef(false);
   const editSessions = useRef<Map<string, EditSession>>(new Map());
   const addSessions = useRef<Map<number, AddSession>>(new Map());
+  const editDrafts = useRef<Map<string, DemandImageDraft>>(new Map());
+  const addDrafts = useRef<Map<number, DemandImageDraft>>(new Map());
+  const [signedUrls, setSignedUrls] = useState<ReadonlyMap<string, SignedDemandImageEntry>>(() => new Map());
+  const signedUrlsRef = useRef(signedUrls);
+  const [failedImagePaths, setFailedImagePaths] = useState<ReadonlySet<string>>(() => new Set());
+  const signingInFlightRef = useRef<Set<string>>(new Set());
+  const retriedFailedUrlRef = useRef<Map<string, string>>(new Map());
+  const signControllersRef = useRef<Set<AbortController>>(new Set());
+  const [lightbox, setLightbox] = useState<{ title: string; items: readonly PortalImagePreviewItem[]; index: number } | null>(null);
   const loadSeq = useRef(0);
   const loadRequest = useRef<AbortController>(undefined);
   const removeAttempt = useRef<{ key: string; id: string }>(undefined);
@@ -1252,6 +1333,52 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   const guardTitleId = useId();
   const guardDescriptionId = useId();
   const compact = useMediaQuery('(max-width: 959px)');
+
+  function getEditDraft(taskId: string) {
+    let draft = editDrafts.current.get(taskId);
+    if (!draft) {
+      draft = createCustomerPortalDemandImageDraft(paths => discardPathsFor(client, token, paths));
+      editDrafts.current.set(taskId, draft);
+    }
+    return draft;
+  }
+
+  function getAddDraft(sessionKey: number) {
+    let draft = addDrafts.current.get(sessionKey);
+    if (!draft) {
+      draft = createCustomerPortalDemandImageDraft(paths => discardPathsFor(client, token, paths));
+      addDrafts.current.set(sessionKey, draft);
+    }
+    return draft;
+  }
+
+  const discardAllDrafts = useCallback(() => {
+    for (const draft of editDrafts.current.values()) draft.retain();
+    for (const draft of addDrafts.current.values()) draft.retain();
+    editDrafts.current.clear();
+    addDrafts.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const controllers = signControllersRef.current;
+    return () => {
+      for (const controller of controllers) controller.abort();
+      discardAllDrafts();
+    };
+  }, [token, discardAllDrafts]);
+
+  function seedSignedUrl(path: string, url: string, expiresAt: string) {
+    const next = new Map(signedUrlsRef.current).set(path, { url, expiresAtMs: imageExpiryMs(expiresAt) });
+    signedUrlsRef.current = next;
+    setSignedUrls(next);
+    retriedFailedUrlRef.current.delete(path);
+    setFailedImagePaths(prev => {
+      if (!prev.has(path)) return prev;
+      const remaining = new Set(prev);
+      remaining.delete(path);
+      return remaining;
+    });
+  }
 
   const load = useCallback(async (): Promise<CustomerPortalSnapshot | null> => {
     if (!token) { setPhase('invalid'); return null; }
@@ -1275,6 +1402,10 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
         setPanel({ kind: 'none' });
         editSessions.current.clear();
         addSessions.current.clear();
+        editDrafts.current.clear();
+        addDrafts.current.clear();
+        for (const controller of signControllersRef.current) controller.abort();
+        setLightbox(null);
         dirtyRef.current = false;
         setDirty(false);
         setPhase('invalid');
@@ -1287,6 +1418,106 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       if (seq === loadSeq.current) setRefreshing(false);
     }
   }, [client, token]);
+
+  const ensureSignedUrls = useCallback(async (paths: readonly string[], force = false) => {
+    if (!client || !token) return;
+    const now = Date.now();
+    const needed = [...new Set(paths)].filter(path => {
+      if (!isCustomerPortalDemandImagePath(path) || signingInFlightRef.current.has(path)) return false;
+      const entry = signedUrlsRef.current.get(path);
+      return force || !entry || entry.expiresAtMs - now <= 60_000;
+    });
+    if (!needed.length) return;
+    const controller = new AbortController();
+    signControllersRef.current.add(controller);
+    for (const path of needed) signingInFlightRef.current.add(path);
+    let processed = 0;
+    try {
+      for (let i = 0; i < needed.length; i += SIGN_BATCH_SIZE) {
+        if (controller.signal.aborted) break;
+        const chunk = needed.slice(i, i + SIGN_BATCH_SIZE);
+        try {
+          const result = await signCustomerPortalDemandImages(client, token, chunk, controller.signal);
+          if (controller.signal.aborted) break;
+          const next = new Map(signedUrlsRef.current);
+          const expiresAtMs = imageExpiryMs(result.expiresAt);
+          for (const path of chunk) {
+            const url = result.urls[path];
+            if (!url) continue;
+            next.set(path, { url, expiresAtMs });
+            // A replacement URL gets one display attempt, even if the signer rotates it on every call.
+            if (retriedFailedUrlRef.current.has(path)) retriedFailedUrlRef.current.set(path, url);
+          }
+          signedUrlsRef.current = next;
+          setSignedUrls(next);
+          setFailedImagePaths(prev => {
+            const failed = new Set(prev);
+            for (const path of chunk) {
+              if (result.urls[path]) failed.delete(path);
+              else failed.add(path);
+            }
+            return failed;
+          });
+        } catch (cause) {
+          if (controller.signal.aborted) break;
+          if (cause instanceof CustomerPortalAccessError) {
+            void load();
+            break;
+          }
+          setFailedImagePaths(prev => new Set([...prev, ...chunk]));
+        } finally {
+          for (const path of chunk) signingInFlightRef.current.delete(path);
+          processed += chunk.length;
+        }
+      }
+    } finally {
+      // Release queued chunks if the link expired or the page closed before their turn.
+      for (const path of needed.slice(processed)) signingInFlightRef.current.delete(path);
+      signControllersRef.current.delete(controller);
+    }
+  }, [client, token, load]);
+
+  useEffect(() => {
+    const allPaths = (snapshot?.tasks ?? []).flatMap(task => task.demandImages);
+    for (const session of editSessions.current.values()) allPaths.push(...session.fields.demandImages);
+    for (const session of addSessions.current.values()) allPaths.push(...session.demandImages);
+    void ensureSignedUrls(allPaths);
+  }, [snapshot?.tasks, token, client, ensureSignedUrls]);
+
+  function handleSignedImageError(path: string) {
+    const url = signedUrlsRef.current.get(path)?.url ?? '';
+    if (!url && signingInFlightRef.current.has(path)) return;
+    if (retriedFailedUrlRef.current.get(path) !== url) {
+      retriedFailedUrlRef.current.set(path, url);
+      const next = new Map(signedUrlsRef.current);
+      next.delete(path);
+      signedUrlsRef.current = next;
+      setSignedUrls(next);
+      void ensureSignedUrls([path], true);
+    } else if (!signingInFlightRef.current.has(path)) {
+      setFailedImagePaths(prev => new Set(prev).add(path));
+    }
+  }
+
+  function handleRetrySignedImage(path: string) {
+    retriedFailedUrlRef.current.delete(path);
+    const cache = new Map(signedUrlsRef.current);
+    cache.delete(path);
+    signedUrlsRef.current = cache;
+    setSignedUrls(cache);
+    setFailedImagePaths(prev => {
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+    void ensureSignedUrls([path], true);
+  }
+
+  function openPreview(title: string, items: readonly PortalImagePreviewItem[], index: number) {
+    if (!items.length) return;
+    void ensureSignedUrls(items.flatMap(item => item.kind === 'demand' ? [item.path] : []));
+    setLightbox({ title, items, index });
+  }
 
   useEffect(() => {
     void load();
@@ -1354,13 +1585,14 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   );
   useEffect(() => {
     if (panelHasEditor) return;
+    discardAllDrafts();
     editSessions.current.clear();
     addSessions.current.clear();
     if (dirtyRef.current) {
       dirtyRef.current = false;
       setDirty(false);
     }
-  }, [panelHasEditor]);
+  }, [panelHasEditor, discardAllDrafts]);
   const statusFilters = summary.pendingAllocation > 0 || status === 'pending_allocation'
     ? statusFiltersWithAllocation
     : baseStatusFilters;
@@ -1419,8 +1651,14 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   useEffect(() => {
     if (phase !== 'ready') return;
     if (canEdit && fieldPolicy.allowAdd) return;
-    if (panel.kind !== 'add') return;
+    if (panel.kind !== 'add') {
+      for (const draft of addDrafts.current.values()) draft.retain();
+      addDrafts.current.clear();
+      return;
+    }
     if (addingSessionKey === panel.key) return;
+    for (const draft of addDrafts.current.values()) draft.retain();
+    addDrafts.current.clear();
     addSessions.current.clear();
     dirtyRef.current = false;
     setDirty(false);
@@ -1440,6 +1678,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
   }, []);
 
   function commitSwitch(run: () => void) {
+    discardAllDrafts();
     editSessions.current.clear();
     addSessions.current.clear();
     dirtyRef.current = false;
@@ -1532,7 +1771,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       void load();
       return cause.message;
     }
-    if (cause instanceof CustomerPortalOverlapError) return cause.message;
+    if (cause instanceof CustomerPortalQuotaError || cause instanceof CustomerPortalOverlapError) return cause.message;
     return cause instanceof Error ? cause.message : '暂时无法确认提交结果，可保留当前输入稍后重试。';
   }
 
@@ -1545,6 +1784,19 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       if (!client || !token) throw new CustomerPortalAccessError(INVALID_MESSAGE);
       return addCustomerPortalDemand(client, token, draft, opId, signal);
     },
+    uploadDemandImage: async (file, scope, signal) => {
+      if (!client || !token) throw new CustomerPortalAccessError(INVALID_MESSAGE);
+      const result = await uploadCustomerPortalDemandImage(client, token, file, scope, signal);
+      seedSignedUrl(result.path, result.url, result.expiresAt);
+      return result;
+    },
+    discardDemandImages: paths => discardPathsFor(client, token, paths),
+    getEditDraft,
+    signedUrls,
+    failedImagePaths,
+    onImageError: handleSignedImageError,
+    onRetryImage: handleRetrySignedImage,
+    onOpenPreview: openPreview,
     reportError,
     reload: () => { void load(); },
   };
@@ -1559,6 +1811,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
       await removeCustomerPortalTask(client, token, { taskId: task.taskId, expectedVersion: task.taskVersion }, id,
         new AbortController().signal);
       removeAttempt.current = undefined;
+      editDrafts.current.get(task.taskId)?.retain();
+      editDrafts.current.delete(task.taskId);
       editSessions.current.delete(task.taskId);
       if (panel.kind !== 'none' && (panel.kind === 'task' || panel.kind === 'booth') && panel.taskId === task.taskId) {
         commitSwitch(() => setPanel({ kind: 'none' }));
@@ -1601,6 +1855,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     try {
       await load();
     } finally {
+      if (activeKey !== null) addDrafts.current.delete(activeKey);
       addSessions.current.clear();
       setAddingSessionKey(null);
       dirtyRef.current = false;
@@ -1683,6 +1938,12 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     const current = activeTaskId === id;
     const editable = canEdit && !info.locked;
     const purchase = info.purchase;
+    const rowImages: PortalImagePreviewItem[] = [
+      ...demandPreviewItems(info.demandImages),
+      ...info.externalImages.filter(image => image.source === 'request').map((image, i) => ({
+        key: `request-${i}-${image.url}`, kind: 'external' as const, url: image.url, alt: `商品图 ${i + 1}`,
+      })),
+    ];
     return <tr className="task-management-task-row customer-portal__row" data-flat-row={meta.hideCustomerRow || undefined}
       data-last-item={meta.isLastInCustomer || undefined} data-locked={info.locked || undefined}
       data-current={current || undefined} data-highlight={highlight.has(id) || undefined}
@@ -1697,6 +1958,8 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
           </span>
           {info.note && <small className="customer-portal__note-preview">{info.note}</small>}
         </button>
+        <PortalRowImageStrip items={rowImages} signedUrls={signedUrls} failedPaths={failedImagePaths}
+          onImageError={handleSignedImageError} onOpenPreview={(items, index) => openPreview(info.itemName, items, index)} />
       </td>
       <td>
         <span className="customer-portal__status" data-status={rowStatus}>{statusLabels[rowStatus]}</span>
@@ -1756,7 +2019,7 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
     }
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
-    detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions}
+    detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
       transitioning={addingSessionKey === panel.key} catalog={catalog} fieldPolicy={fieldPolicy}
       frozenDays={portal.frozenDays} days={days}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}
@@ -1984,5 +2247,9 @@ export default function CustomerPortalPage({ hash }: { hash: string }) {
 
     {activeNotice && <PortalNoticeDialog client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
       updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
+    <PortalImageLightbox open={lightbox !== null} title={lightbox?.title ?? '图片预览'} items={lightbox?.items ?? []}
+      index={lightbox?.index ?? 0} signedUrls={signedUrls} failedPaths={failedImagePaths} onImageError={handleSignedImageError}
+      onRetry={handleRetrySignedImage} onIndexChange={next => setLightbox(prev => prev ? { ...prev, index: next } : null)}
+      onOpenChange={open => { if (!open) setLightbox(null); }} />
   </main>;
 }
