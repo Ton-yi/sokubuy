@@ -7,7 +7,16 @@ export const TASK_UNDATED_FILTER = 'undated';
 export type WorkspaceScope = 'personal' | 'team' | 'event';
 export type PersonalWorkspaceSection = 'home' | 'appearance';
 export type TeamWorkspaceSection = 'events' | 'maps' | 'members';
-export type EventWorkspaceSection = 'maps' | 'tasks' | 'reconciliation' | 'import' | 'members' | 'schedule';
+export const EVENT_WORKSPACE_SECTIONS = [
+  'maps',
+  'tasks',
+  'reconciliation',
+  'portal',
+  'import',
+  'members',
+  'schedule',
+] as const;
+export type EventWorkspaceSection = (typeof EVENT_WORKSPACE_SECTIONS)[number];
 export type TaskManagementTab = 'tasks' | 'reconciliation' | 'log';
 
 export type TaskManagementLocation = {
@@ -187,6 +196,22 @@ export function resolveSharedEventDayState(input: {
     taskDayFilter,
     fieldDay,
   };
+}
+
+export function shouldShowEventTopbarDays(input: {
+  managementOnly: boolean;
+  hasSelectedEvent: boolean;
+  activeScope: WorkspaceScope;
+  taskManagement: boolean;
+  eventSection: Exclude<EventWorkspaceSection, 'tasks' | 'reconciliation'>;
+}): boolean {
+  if (input.managementOnly || !input.hasSelectedEvent || input.activeScope !== 'event') {
+    return false;
+  }
+  if (!input.taskManagement && input.eventSection === 'portal') {
+    return false;
+  }
+  return true;
 }
 
 function getBrowserStorage(): Storage | null {

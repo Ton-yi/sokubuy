@@ -34,7 +34,6 @@ import {
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
-import CustomerPortalLinksDialog from './CustomerPortalLinksDialog.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
 import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
@@ -57,6 +56,7 @@ type Props = TaskManagementScope & {
   externalDay?: string;
   onDayChange?: (day: string) => void;
   onDaysLoaded?: (days: readonly string[]) => void;
+  onOpenPortalLinks?: () => void;
   embedded?: boolean;
 };
 type DetailTab = 'edit' | 'comments' | 'history';
@@ -245,7 +245,7 @@ function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpenBooth }
 
 function ManagementWorkspace({
   client, teamId, eventId, userId, eventName, onBack,
-  controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, embedded = false,
+  controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, embedded = false,
 }: Props) {
   const scope = { client, teamId, eventId, userId };
   const [data, setData] = useState<ManagedTasks>();
@@ -281,7 +281,6 @@ function ManagementWorkspace({
   const [notice, setNotice] = useState('');
   const [persistenceError, setPersistenceError] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch>();
-  const [portalLinksOpen, setPortalLinksOpen] = useState(false);
   const dirtyRef = useRef<DirtyFlags>(cleanEditors);
   const [dirty, setDirty] = useState<DirtyFlags>(cleanEditors);
   const guardRef = useRef<HTMLDivElement>(null);
@@ -772,6 +771,11 @@ function ManagementWorkspace({
     guardSwitch(subPageLabels.reconciliation, false, () => openReconciliation(taskId));
   }
 
+  function requestOpenPortalLinks() {
+    if (!onOpenPortalLinks) return;
+    guardSwitch('客户分享', false, onOpenPortalLinks);
+  }
+
   // 宿主（嵌入模式侧栏）切换 controlledPage：任务编辑有未保存修改时，先让宿主高亮留在任务管理，
   // 再以右侧统一的未保存提示确认，确认放弃后才真正切页；否则直接同步。
   useEffect(() => {
@@ -934,15 +938,20 @@ function ManagementWorkspace({
           </Button>
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
-          <Button variant="secondary" size="sm" scene="crisp" onClick={() => setPortalLinksOpen(true)}>
-            <Link2 size={15} aria-hidden="true" />客户分享链接
-          </Button>
+          {onOpenPortalLinks && <Button variant="secondary" size="sm" scene="crisp" onClick={requestOpenPortalLinks}>
+            <Link2 size={15} aria-hidden="true" />客户分享
+          </Button>}
           <Button variant="secondary" size="sm" scene="crisp" disabled={!tasks.length} onClick={startReview}>
             <ClipboardCheck size={15} aria-hidden="true" />
             {review ? '重新开始核对' : '开始逐项核对'}
           </Button>
           <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
             <Plus size={15} aria-hidden="true" />添加任务
+          </Button>
+        </div>}
+        {page === 'reconciliation' && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
+          <Button variant="secondary" size="sm" scene="crisp" onClick={requestOpenPortalLinks}>
+            <Link2 size={15} aria-hidden="true" />客户分享
           </Button>
         </div>}
       </div>
@@ -1133,8 +1142,6 @@ function ManagementWorkspace({
         </aside>
       </div>
     </>}
-    {authorized && <CustomerPortalLinksDialog open={portalLinksOpen} onOpenChange={setPortalLinksOpen}
-      scope={scope} eventName={eventName} />}
   </section>;
 }
 
