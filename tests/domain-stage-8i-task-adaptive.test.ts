@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { isCommentDraftDirty } from '../src/lib/field-task-comments.ts';
 import {
-  buildAdaptiveTaskGroups, countSecondaryFilters, mobileSheetTitle, planEditorTransition,
+  buildAdaptiveTaskGroups, cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, mobileTaskBudget, planEditorTransition,
   resolveTaskManagementViewport, TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY,
 } from '../src/lib/task-management-adaptive.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../src/lib/task-entry.ts';
@@ -121,4 +122,42 @@ test('sheet navigation preserves same-target drafts, guards dirty closes and res
   assert.equal(planEditorTransition(true, 'close').requiresConfirmation, true);
   assert.equal(planEditorTransition(false, 'switch').requiresConfirmation, false);
   assert.deepEqual(planEditorTransition(false, 'close'), { intent: 'close', requiresConfirmation: false, open: false, editor: 'task' });
+});
+
+test('unsaved comments and batch dates guard dismissal and switches only in their own editor', () => {
+  for (const [flag, editor, other] of [['comment', 'task', 'batch'], ['batch', 'batch', 'task']] as const) {
+    const flags = { ...cleanEditors, [flag]: true };
+    const dirty = editorDirty(editor, flags);
+    assert.equal(planEditorTransition(dirty, 'close').requiresConfirmation, true);
+    assert.equal(planEditorTransition(dirty, 'switch').requiresConfirmation, true);
+    assert.equal(planEditorTransition(dirty, 'same').requiresConfirmation, false);
+    assert.equal(editorDirty(other, flags), false);
+    assert.equal(editorDirty(editor, { ...flags, [flag]: false }), false);
+  }
+});
+
+test('new and edited comments become clean when text and attachments match their saved state', () => {
+  const empty = { body: '', files: [], keptImages: [] };
+  assert.equal(isCommentDraftDirty(empty), false);
+  assert.equal(isCommentDraftDirty({ ...empty, body: '草稿' }), true);
+  assert.equal(isCommentDraftDirty({ ...empty, files: [new File([], 'draft.png')] }), true);
+  const original = { body: '已保存', images: ['original.png'] };
+  const draft = { ...empty, body: original.body, keptImages: [...original.images] };
+  assert.equal(isCommentDraftDirty(draft, original), false);
+  assert.equal(isCommentDraftDirty({ ...draft, body: '' }, original), true);
+  assert.equal(isCommentDraftDirty({ ...draft, keptImages: [] }, original), true);
+  assert.equal(isCommentDraftDirty({ ...draft, keptImages: ['replacement.png'] }, original), true);
+});
+
+test('mobile budget identifies missing reference prices alongside the known subtotal and in the breakdown', () => {
+  const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
+  assert.deepEqual(mobileTaskBudget({ plannedMinor: 0n, plannedUnknown: 0 }), {
+    label: `预算 ${yen.format(0n)}`, pending: '',
+  });
+  assert.deepEqual(mobileTaskBudget({ plannedMinor: 1200n, plannedUnknown: 2 }), {
+    label: `预算 ${yen.format(1200n)}（2 项参考价待定）`, pending: '2 项参考价待定',
+  });
+  assert.deepEqual(mobileTaskBudget({ plannedMinor: null, plannedUnknown: 1 }), {
+    label: '预算 —（1 项参考价待定）', pending: '1 项参考价待定',
+  });
 });

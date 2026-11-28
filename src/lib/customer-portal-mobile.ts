@@ -5,6 +5,10 @@ import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
 import type { ManagedTask } from './task-management.ts';
 
 export const MOBILE_PORTAL_MEDIA_QUERY = '(max-width: 859px)';
+export function isPortalSheetOpen(kind: 'none' | 'task' | 'booth' | 'add', hasDetail: boolean) {
+  return kind !== 'none' && hasDetail;
+}
+
 export function resolvePortalScene(matchesMobileQuery: boolean) {
   return matchesMobileQuery ? 'expressive' : 'crisp';
 }

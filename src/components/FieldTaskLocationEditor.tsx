@@ -22,6 +22,7 @@ type Props = FieldTaskLocationScope & {
   saveDisabled?: boolean;
   onSaved: (type: FieldTaskLocationCommand['type']) => void;
   onCancel: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 type ImageSelection = { value: string; file?: File; label: string };
 
@@ -77,7 +78,7 @@ export function FieldDemandGallery({ images, client, teamId, eventId, userId, la
 }
 
 export default function FieldTaskLocationEditor({ items, sourceDay, dates, boothCode, images, allowRemove, lockLocation, lockedDates, saveDisabled,
-  client, teamId, eventId, userId, onSaved, onCancel }: Props) {
+  client, teamId, eventId, userId, onSaved, onCancel, onDirtyChange }: Props) {
   const scope = { client, teamId, eventId, userId };
   const [initialItems] = useState(items);
   const [day, setDay] = useState(sourceDay ?? '');
@@ -96,6 +97,9 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
   const changed = (!lockLocation && (day !== (sourceDay ?? '') || code.trim() !== (boothCode ?? ''))) || picturesChanged;
   const targetLocked = !lockLocation && day !== (sourceDay ?? '') && Boolean(lockedDates?.includes(day || null));
   const withinLimit = initialItems.length > 0 && initialItems.length <= 100;
+
+  useEffect(() => { onDirtyChange?.(changed); }, [onDirtyChange, changed]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   useEffect(() => () => request.current?.abort(), []);
 

@@ -545,7 +545,7 @@
     min-height: calc(100dvh - var(--portal-mobile-topbar-h, 52px));
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
   }
-  .customer-portal[data-active-tab='chat'] .customer-portal__chat-pane { position: relative; flex: 1 0 460px; }
+  .customer-portal[data-active-tab='chat'] .customer-portal__chat-pane { position: relative; flex: 1 0 240px; }
   .customer-portal[data-active-tab='chat'] .customer-portal__footer { display: none; }
   .portal-chat[data-mobile-shell] {
     display: flex;
@@ -557,11 +557,11 @@
   .portal-chat[data-mobile-shell] .portal-chat__rooms { flex: none; scrollbar-width: none; }
   .portal-chat[data-mobile-shell] .portal-chat__rooms::-webkit-scrollbar { display: none; }
   .portal-chat[data-mobile-shell] .portal-chat__room-pill { min-height: 40px; padding-inline: 14px; }
-  .portal-chat[data-mobile-shell] .portal-chat__shell { flex: 1; min-height: 0; }
+  .portal-chat[data-mobile-shell] .portal-chat__shell { flex: 1; min-height: 0; overflow-y: auto; }
   .portal-chat[data-mobile-shell] .portal-chat__transcript {
-    height: calc(100dvh - 250px);
-    min-height: 240px;
-    flex: 1 1 auto;
+    height: auto;
+    min-height: 110px;
+    flex: 1 1 0;
   }
   .portal-chat[data-mobile-shell] .portal-chat__footer { flex: none; padding: 8px 12px; }
   .portal-chat[data-mobile-shell] .portal-chat__composer { flex-direction: row; align-items: flex-end; gap: 8px; }

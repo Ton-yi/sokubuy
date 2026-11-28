@@ -1,7 +1,8 @@
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
 import { resolveBoothInfoUrl } from './booth-info-url.ts';
+import { ledgerMoney } from './field-reconciliation.ts';
 import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
-import type { ManagedTask } from './task-management.ts';
+import type { ManagedTask, ManagedTaskSummary } from './task-management.ts';
 import { shouldGuardEditorSwitch, type TaskManagementEditorMode } from './task-management-ux.ts';
 
 export const TASK_MANAGEMENT_MOBILE_QUERY = '(max-width: 859px)';
@@ -13,6 +14,23 @@ export function resolveTaskManagementViewport(width: number) {
 }
 
 export type ReviewFilter = 'all' | 'pending' | 'confirmed';
+
+export const cleanEditors = { booth: false, item: false, assignment: false, entry: false, comment: false, batch: false };
+export type DirtyFlags = typeof cleanEditors;
+
+export function editorDirty(editor: TaskManagementEditorMode, flags: DirtyFlags) {
+  switch (editor) {
+    case 'task': return flags.item || flags.assignment || flags.comment;
+    case 'booth': return flags.booth;
+    case 'add': return flags.entry;
+    case 'batch': return flags.batch;
+  }
+}
+
+export function mobileTaskBudget({ plannedMinor, plannedUnknown }: Pick<ManagedTaskSummary, 'plannedMinor' | 'plannedUnknown'>) {
+  const pending = plannedUnknown > 0 ? `${plannedUnknown} 项参考价待定` : '';
+  return { label: `预算 ${ledgerMoney(plannedMinor)}${pending ? `（${pending}）` : ''}`, pending };
+}
 
 export function countSecondaryFilters(filters: {
   day: string; hall: string; member: string; customer: string; reviewFilter: ReviewFilter;

@@ -35,7 +35,7 @@ import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import type { AppearanceScene } from '../lib/appearance.ts';
-import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
+import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
 import { MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar } from './CustomerPortalMobileShell.tsx';
 import './customer-portal.css';
 import './customer-portal-mobile.css';
@@ -1617,6 +1617,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
   const portalTasks = snapshot?.tasks;
   const taskMap = useMemo(() => new Map((portalTasks ?? []).map(task => [task.taskId, task] as const)), [portalTasks]);
+  useEffect(() => {
+    if (panel.kind === 'booth' && !taskMap.has(panel.taskId)) setPanel({ kind: 'none' });
+  }, [panel, taskMap]);
   const managed = useMemo(() => (portalTasks ?? []).map(task => portalTaskToManagedTask(task, portal?.customerName ?? ''))
     .sort(sortManagedTasks), [portalTasks, portal?.customerName]);
   const managedMap = useMemo(() => new Map(managed.map(task => [task.row.taskId, task] as const)), [managed]);
@@ -2100,6 +2103,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }
 
+  const mobileSheetOpen = isPortalSheetOpen(panel.kind, detail !== null);
   const guard = pendingSwitch && dirty ? <div ref={guardRef} className="customer-portal-detail__guard" role="alertdialog"
     aria-labelledby={guardTitleId} aria-describedby={guardDescriptionId} tabIndex={-1}>
     <div>
@@ -2377,14 +2381,14 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       </footer>
     </div>
 
-    {isMobileTouch && panel.kind === 'none' && <MobilePortalThumbBar scene={portalScene} tabs={viewTabs}
+    {isMobileTouch && !mobileSheetOpen && <MobilePortalThumbBar scene={portalScene} tabs={viewTabs}
       count={summary.total} recorded={summary.recorded} onAdd={effectiveTab === 'demands' && canAdd ? () => requestAdd() : undefined} />}
     {!isMobileTouch && compact && effectiveTab === 'demands' && canAdd && panel.kind === 'none' && <Button variant="primary" size="lg" scene={portalScene} className="customer-portal__fab"
       aria-label="新增需求" onClick={() => requestAdd()}>
       <Plus size={18} aria-hidden="true" />新增需求
     </Button>}
 
-    {compact && <Dialog open={panel.kind !== 'none' && detail !== null} onOpenChange={open => { if (!open) requestClose(); }}>
+    {compact && <Dialog open={mobileSheetOpen} onOpenChange={open => { if (!open) requestClose(); }}>
       <DialogContent size="lg" scene={portalScene} showClose={false} className="customer-portal-sheet">
         <DialogTitle className="customer-portal__sr">{detailTitle}</DialogTitle>
         {guard}

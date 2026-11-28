@@ -6,7 +6,7 @@ import { ledgerMoney } from '../lib/field-reconciliation.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
 import { managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTaskSummary } from '../lib/task-management.ts';
-import { buildAdaptiveTaskGroups } from '../lib/task-management-adaptive.ts';
+import { buildAdaptiveTaskGroups, mobileTaskBudget } from '../lib/task-management-adaptive.ts';
 import { isTaskManagementConfirmed, type TaskManagementReview } from '../lib/task-management-review.ts';
 import { Button } from '../ui/index.ts';
 
@@ -31,6 +31,7 @@ export function TaskManagementMobileSummary({ summary, progressPercent, confirme
   summary: ManagedTaskSummary; progressPercent: number; confirmed?: number; total: number;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const budget = mobileTaskBudget(summary);
   return <section className="tm-summary" aria-label="任务范围概览">
     <div className="tm-summary-line">
       <strong className="ui-num">进度 {summary.recorded}/{summary.total} ({progressPercent}%)</strong>
@@ -40,12 +41,13 @@ export function TaskManagementMobileSummary({ summary, progressPercent, confirme
     </div>
     <div className="task-management-kpi-bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
     <div className="tm-summary-line">
-      <span className="ui-mono">{summary.boothCount} 摊 · {summary.customerCount} 位客户 · 预算 {ledgerMoney(summary.plannedMinor)}</span>
+      <span className="ui-mono">{summary.boothCount} 摊 · {summary.customerCount} 位客户 · {budget.label}</span>
       <button type="button" className="tm-disclosure" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         明细 <ChevronDown size={14} />
       </button>
     </div>
-    {expanded && <small className="ui-num">待处理 {summary.pending} · 买全 {summary.purchased} · 少货 {summary.partial} · 无货 {summary.unavailable} · 已取消 {summary.cancelled}</small>}
+    {expanded && <small className="ui-num">待处理 {summary.pending} · 买全 {summary.purchased} · 少货 {summary.partial} · 无货 {summary.unavailable} · 已取消 {summary.cancelled}
+      {budget.pending && ` · ${budget.pending}`}</small>}
   </section>;
 }
 

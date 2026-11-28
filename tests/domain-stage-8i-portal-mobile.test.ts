@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, summarizePortalTasks } from '../src/lib/customer-portal.ts';
-import { activePortalSecondaryFilters, compactPortalSummary, groupPortalMobileTasks,
+import { activePortalSecondaryFilters, compactPortalSummary, groupPortalMobileTasks, isPortalSheetOpen,
   MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../src/lib/customer-portal-mobile.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../src/lib/task-entry.ts';
 import type { ManagedTask } from '../src/lib/task-management.ts';
@@ -77,6 +77,16 @@ test('secondary filter count includes undated, counts only day and hall', () => 
   assert.equal(activePortalSecondaryFilters('undated', ''), 1);
   assert.equal(activePortalSecondaryFilters('', 'hall'), 1);
   assert.equal(activePortalSecondaryFilters(first, 'hall'), 2);
+});
+
+test('mobile navigation returns immediately when a booth loses its detail', () => {
+  assert.equal(isPortalSheetOpen('booth', true), true);
+  assert.equal(isPortalSheetOpen('booth', false), false);
+  assert.equal(isPortalSheetOpen('none', false), false);
+  assert.equal(isPortalSheetOpen('none', true), false);
+  assert.equal(isPortalSheetOpen('add', false), false);
+  assert.equal(isPortalSheetOpen('add', true), true);
+  assert.equal(isPortalSheetOpen('task', true), true);
 });
 
 test('compact metrics handle empty totals, unknown prices, zero and large exact yen amounts', () => {

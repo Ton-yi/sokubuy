@@ -8,7 +8,7 @@
     padding: env(safe-area-inset-top) 12px 0;
   }
   .customer-portal__brand-mark { width: 24px; height: 24px; }
-  .customer-portal__brand > span, .customer-portal__customer { display: none; }
+  .customer-portal__customer { display: none; }
   .customer-portal__topbar-main { order: 0; flex: 1 1 0; gap: 3px; padding: 0; border: 0; }
   .customer-portal__topbar button { min-width: 40px; min-height: 40px; }
   .customer-portal__topbar-actions { margin-left: auto; }

@@ -43,7 +43,7 @@ import ManagedTaskEditor from './ManagedTaskEditor.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
 import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
-import { countSecondaryFilters, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport,
+import { cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
   TASK_MANAGEMENT_MOBILE_QUERY, TASK_MANAGEMENT_TABLET_QUERY, type ReviewFilter } from '../lib/task-management-adaptive.ts';
 import { TaskManagementMobileFilters, TaskManagementMobileList, TaskManagementMobileSheet,
   TaskManagementMobileSummary } from './TaskManagementMobileShell.tsx';
@@ -69,9 +69,7 @@ type DetailTab = 'edit' | 'comments' | 'history';
 type Editor = TaskManagementEditorMode;
 type EntryTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
 type EntryContext = EntryTarget & { key: number };
-type DirtyFlags = { booth: boolean; item: boolean; assignment: boolean; entry: boolean };
 type PendingSwitch = { label: string; run: () => void };
-const cleanEditors: DirtyFlags = { booth: false, item: false, assignment: false, entry: false };
 const detailTabLabels: Record<DetailTab, string> = { edit: '编辑', comments: '评论', history: '变更记录' };
 const subPageLabels: Record<TaskManagementSubPage, string> = { tasks: '任务管理', reconciliation: '对照', log: '操作日志' };
 type Rosters = Map<string | null, EventMember[] | null>;
@@ -322,6 +320,8 @@ function ManagementWorkspace({
   const handleItemDirtyChange = useCallback((value: boolean) => reportDirty('item', value), [reportDirty]);
   const handleAssignmentDirtyChange = useCallback((value: boolean) => reportDirty('assignment', value), [reportDirty]);
   const handleEntryDirtyChange = useCallback((value: boolean) => reportDirty('entry', value), [reportDirty]);
+  const handleCommentDirtyChange = useCallback((value: boolean) => reportDirty('comment', value), [reportDirty]);
+  const handleBatchDirtyChange = useCallback((value: boolean) => reportDirty('batch', value), [reportDirty]);
   const callbacks = useRef({ onPageChange, onDayChange, onDaysLoaded });
   callbacks.current = { onPageChange, onDayChange, onDaysLoaded };
 
@@ -691,19 +691,13 @@ function ManagementWorkspace({
       : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
-  function editorDirty(flags: DirtyFlags) {
-    if (renderedEditor === 'booth') return flags.booth;
-    if (renderedEditor === 'task') return flags.item || flags.assignment;
-    if (renderedEditor === 'add') return flags.entry;
-    return false;
-  }
-  const activeEditorDirty = editorDirty(dirty);
+  const activeEditorDirty = editorDirty(renderedEditor, dirty);
 
   // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
   const currentTaskId = current?.row.taskId;
   useEffect(() => {
-    if ((dirty.item || dirty.assignment) && !activeId && currentTaskId) setActiveId(currentTaskId);
-  }, [dirty.item, dirty.assignment, activeId, currentTaskId]);
+    if ((dirty.item || dirty.assignment || dirty.comment) && !activeId && currentTaskId) setActiveId(currentTaskId);
+  }, [dirty.item, dirty.assignment, dirty.comment, activeId, currentTaskId]);
 
   useEffect(() => {
     if (!activeEditorDirty) setPendingSwitch(undefined);
@@ -731,7 +725,7 @@ function ManagementWorkspace({
   /** 所有右侧编辑切换的统一入口：同一目标直接忽略；当前编辑有未保存修改时先在右侧顶部确认。 */
   function guardSwitch(label: string, isSameTarget: boolean, target: (() => void) | 'close') {
     const intent = target === 'close' ? 'close' : isSameTarget ? 'same' : 'switch';
-    const transition = planEditorTransition(editorDirty(dirtyRef.current), intent);
+    const transition = planEditorTransition(editorDirty(renderedEditor, dirtyRef.current), intent);
     if (transition.intent === 'same') {
       setPendingSwitch(undefined);
       return;
@@ -833,7 +827,7 @@ function ManagementWorkspace({
   // 再以右侧统一的未保存提示确认，确认放弃后才真正切页；否则直接同步。
   useEffect(() => {
     if (!controlledPage || controlledPage === internalPage) return;
-    if (internalPage === 'tasks' && editorDirty(dirtyRef.current) && callbacks.current.onPageChange) {
+    if (internalPage === 'tasks' && editorDirty(renderedEditor, dirtyRef.current) && callbacks.current.onPageChange) {
       const next = controlledPage;
       callbacks.current.onPageChange('tasks');
       setPendingSwitch({
@@ -887,7 +881,7 @@ function ManagementWorkspace({
       <FieldTaskLocationEditor {...scope} key={selectedTasks.map(({ row }) => row.taskId).join(',')}
         items={selectedTasks.map(({ state }) => state)} dates={days} lockedDates={lockedDates} saveDisabled={!writable}
         sourceDay={sourceDays.size === 1 ? [...sourceDays][0] : null}
-        onSaved={changedBatch} onCancel={requestCloseEditor} />
+        onSaved={changedBatch} onCancel={requestCloseEditor} onDirtyChange={handleBatchDirtyChange} />
     </div>;
   } else if (current) {
     const { row } = current;
@@ -953,7 +947,8 @@ function ManagementWorkspace({
           members={rosters.get(row.eventDay ?? null)} writable={writable}
           onSaved={() => saved('任务指派已保存。')} onRefresh={refreshAll} onDirtyChange={handleAssignmentDirtyChange} />
       </div>}
-      {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages} />}
+      {detailTab === 'comments' && <FieldTaskComments {...scope} taskId={row.taskId} canWrite={!error} imageJobs={commentImages}
+        onDirtyChange={handleCommentDirtyChange} />}
       {detailTab === 'history' && <FieldTaskActivityLog {...scope} taskId={row.taskId} />}
     </>;
   }
@@ -1024,7 +1019,7 @@ function ManagementWorkspace({
           <Button variant="secondary" size="sm" scene={viewport.scene} disabled={!tasks.length} onClick={startReview}
             aria-label={review ? '重新开始核对' : '开始逐项核对'} title={review ? '重新开始核对' : '开始逐项核对'}>
             <ClipboardCheck size={15} aria-hidden="true" />
-            {isMobile ? '核对' : review ? '重新开始核对' : '开始逐项核对'}
+            {isMobile ? (review ? '重新核对' : '核对') : (review ? '重新开始核对' : '开始逐项核对')}
           </Button>
           {!isMobile && <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
             <Plus size={15} aria-hidden="true" />添加任务

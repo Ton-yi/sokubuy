@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
+import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { compactPortalSummary, groupPortalMobileTasks, type MobileBooth } from '../lib/customer-portal-mobile.ts';
 import type { CustomerPortalTaskSummary } from '../lib/customer-portal.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
@@ -73,6 +74,7 @@ function MobileBoothCard({ booth, activeTaskId, onOpenBooth, onAdd, renderProduc
   const [collapsed, setCollapsed] = useState(false);
   const expanded = !collapsed || booth.tasks.some(task => task.row.taskId === activeTaskId);
   const label = booth.code || '未匹配摊位';
+  const infoUrl = booth.infoUrl;
   return <article className="portal-mobile-booth">
     <header className="portal-mobile-booth__head">
       <button type="button" className="portal-mobile-booth__title" onClick={() => onOpenBooth(booth.tasks[0]!)}>
@@ -81,7 +83,12 @@ function MobileBoothCard({ booth, activeTaskId, onOpenBooth, onAdd, renderProduc
         <small>{booth.tasks.length} 项 · 已记录 {booth.recorded}/{booth.tasks.length}</small>
       </button>
       <div className="portal-mobile-booth__actions" onClick={event => event.stopPropagation()}>
-        {booth.infoUrl && <a href={booth.infoUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+        {infoUrl && <a href={infoUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+          onClick={event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            openBoothInfoUrl(infoUrl);
+          }}
           aria-label={`打开 ${label} 摊位资讯`}><ExternalLink size={16} /></a>}
         {onAdd && <button type="button" aria-label={`为 ${label} 新增需求`} onClick={onAdd}><Plus size={18} /></button>}
         <button type="button" aria-expanded={expanded} aria-label={`${expanded ? '收起' : '展开'}摊位 ${label}`}
