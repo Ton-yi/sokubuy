@@ -224,7 +224,8 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
       if (!canAppend || !booth.booth) throw new Error('请选择可添加任务的地图摊位。');
       const writeEntry = createTaskEntryWriter(scope);
       const draft: TaskEntryDraft = { boothId: booth.booth.id, joinedBoothId: booth.joined?.right.id,
-        customerName: row.customerName, customerId: row.orderNoteCustomerId, priority: priorityLocked ? row.priority : priority, items: appended.map((item, index) => {
+        anchorTaskId: row.taskId, customerId: row.orderNoteCustomerId, customerName: row.customerName,
+        priority: priorityLocked ? row.priority : priority, items: appended.map((item, index) => {
           const name = item.itemName.trim();
           if (!name) throw new Error(`请输入追加商品 ${index + 1} 的名称。`);
           return { name, quantity: taskEntryAmount(item.quantity, '需求数量', 1, 1_000_000)!,

@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createBoothManagementWriter } from '../src/lib/booth-management.ts';
 import { createTaskEntryWriter } from '../src/lib/task-entry.ts';
 import { saveBoothPurchase } from '../src/lib/field-booth-purchase.ts';
+import { saveFieldPhoto } from '../src/lib/field-photos.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { MissingTaskImageError, saveTaskLocation, STORAGE_UPLOAD_TIMEOUT_MS, uploadPreparedDemandImage } from '../src/lib/field-task-location.ts';
 import { uploadStorageBinary } from '../src/lib/storage-upload.ts';
@@ -103,6 +104,50 @@ test('Storage recognizes duplicate response bodies and preserves service codes o
     { status: 400, statusCode: '403', message: 'Forbidden' });
 });
 
+const purchaseRow = { taskId: 'task', taskVersion: '1', itemName: 'book', quantityRequested: 1,
+  unitLabel: '册', maxUnitPriceMinor: 100 } as CloudDemandTask;
+const pngPhoto = new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0,73,68,65,84)], 'note.png', { type: 'image/png' });
+
+test('each upload bounds both session checks independently of the binary transfer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const signal = new AbortController().signal;
+  const saves = [
+    (client: SupabaseClient) => uploadPreparedDemandImage({ ...scope, client }, 'task/note.png', pngPhoto, signal),
+    (client: SupabaseClient) => saveFieldPhoto(client, { ...scope, taskId: 'task' }, pngPhoto, 'id', signal),
+    (client: SupabaseClient) => saveBoothPurchase(client, scope, 'op', [purchaseRow], new Map(), {
+      outcome: 'purchased', products: [], amountMinor: 100, note: '', images: [{ id: 'one', file: pngPhoto }],
+    }, signal),
+  ];
+  for (const save of saves) {
+    for (const stallAt of [1, 2]) {
+      let markStarted!: () => void;
+      const started = new Promise<void>(resolve => { markStarted = resolve; });
+      let checks = 0;
+      let uploads = 0;
+      const client = { auth: { getSession() {
+        if (++checks !== stallAt) return auth.getSession();
+        markStarted();
+        return new Promise(() => {});
+      } }, storage: { url: 'https://example.test/storage/v1', fetch: async () => {
+        uploads++;
+        t.mock.timers.tick(55_000);
+        return new Response(null, { status: 200 });
+      } } } as unknown as SupabaseClient;
+      const saving = save(client);
+      await Promise.race([started, saving.then(() => assert.fail('save bypassed stalled auth'))]);
+      let timedOut = false;
+      const rejected = assert.rejects(saving, /超时/).then(() => { timedOut = true; });
+      t.mock.timers.tick(14_999);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(timedOut, false);
+      t.mock.timers.tick(1);
+      await rejected;
+      assert.equal(uploads, stallAt - 1);
+      assert.equal(signal.aborted, false);
+    }
+  }
+});
+
 test('the booth purchase RPC has a separate 30-second deadline after sequential uploads', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const rpc = observeFetch();
@@ -119,12 +164,9 @@ test('the booth purchase RPC has a separate 30-second deadline after sequential 
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
     } }) };
   } } as unknown as SupabaseClient;
-  const row = { taskId: 'task', taskVersion: '1', itemName: 'book', quantityRequested: 1,
-    unitLabel: '册', maxUnitPriceMinor: 100 } as CloudDemandTask;
-  const file = new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0,73,68,65,84)], 'note.png', { type: 'image/png' });
   const signal = new AbortController().signal;
-  const save = saveBoothPurchase(client, scope, 'operation', [row], new Map(), {
-    outcome: 'purchased', products: [], amountMinor: 100, note: '', images: [{ id: 'one', file }, { id: 'two', file }],
+  const save = saveBoothPurchase(client, scope, 'operation', [purchaseRow], new Map(), {
+    outcome: 'purchased', products: [], amountMinor: 100, note: '', images: [{ id: 'one', file: pngPhoto }, { id: 'two', file: pngPhoto }],
   }, signal);
   const deadline = await Promise.race([rpc.signal, save.then(() => assert.fail('RPC did not start'))]);
   assert.equal(uploads.length, 2);
@@ -136,11 +178,17 @@ test('the booth purchase RPC has a separate 30-second deadline after sequential 
   assert.equal(signal.aborted, false);
 });
 
-test('a missing Storage object during a task location edit signals a re-upload', async () => {
-  const client = { auth, rpc: () => ({ setHeader: () => ({ abortSignal: async () => ({ error: { code: '23503' } }) }) }) } as unknown as SupabaseClient;
-  await assert.rejects(saveTaskLocation({ ...scope, client }, {
-    type: 'edit', items: [{ taskId: 'task', version: '1' }], productImages: ['path'],
-  }, 'operation', new AbortController().signal), MissingTaskImageError);
+test('a task location edit distinguishes missing images from unrelated permission denials', async () => {
+  function edit(error: { code: string; message: string }) {
+    const client = { auth, rpc: () => ({ setHeader: () => ({ abortSignal: async () => ({ error }) }) }) } as unknown as SupabaseClient;
+    return saveTaskLocation({ ...scope, client }, {
+      type: 'edit', items: [{ taskId: 'task', version: '1' }], productImages: ['path'],
+    }, 'operation', new AbortController().signal);
+  }
+  await assert.rejects(edit({ code: '23503', message: 'Missing object' }), MissingTaskImageError);
+  await assert.rejects(edit({ code: '42501', message: 'The product image is unavailable.' }), MissingTaskImageError);
+  await assert.rejects(edit({ code: '42501', message: 'Activity day unavailable.' }), error =>
+    error instanceof Error && !(error instanceof MissingTaskImageError) && error.message.includes('无法编辑'));
 });
 
 for (const writer of ['entry', 'booth'] as const) {
@@ -190,7 +238,7 @@ for (const writer of ['entry', 'booth'] as const) {
     const entry = createTaskEntryWriter({ ...scope, client });
     const booth = createBoothManagementWriter({ ...scope, client });
     const save = writer === 'entry' ? () => entry({
-      boothId: 'booth', customerName: 'customer', customerId: userId, priority: 'normal', boothNote: { text: '', version: null },
+      boothId: 'booth', customerName: 'customer', customerId: userId, anchorTaskId: 'anchor', priority: 'normal', boothNote: { text: '', version: null },
       catalogImages: [png], orderNote: { text: '', images: [png] },
       items: [{ name: 'book', referenceUnitPriceMinor: null, maxUnitPriceMinor: null, quantity: 1, productImages: [png] }],
     }, signal) : () => booth({ boothId: 'booth', expectedEventRevision: '1', catalogImages: [png],
@@ -207,7 +255,11 @@ for (const writer of ['entry', 'booth'] as const) {
     assert.equal(requests[1].path, requests[0].path);
     assert.equal(commands.length, 3);
     assert.deepEqual(commands[2], commands[0]);
-    if (writer === 'entry') assert.equal((commands[0].p_command as { customerId: string }).customerId, userId);
+    if (writer === 'entry') {
+      const command = commands[0].p_command as { customerId: string; anchorTaskId: string };
+      assert.equal(command.customerId, userId);
+      assert.equal(command.anchorTaskId, 'anchor');
+    }
     assert.deepEqual(commands[1], commands[0]);
     assert.deepEqual(qualities, [0.86, 0.82]);
     for (const { path, file } of requests) {

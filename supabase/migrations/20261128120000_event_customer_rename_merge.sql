@@ -117,7 +117,7 @@ begin
     where (t.team_id,t.event_id)=(p_team_id,p_event_id) and t.archived_at is null
       and (coalesce(e.customer_id,r.customer_id)=p_source_customer_id
         or coalesce(e.imported_note_customer_id,r.customer_id)=p_source_customer_id
-        or (v_mode='merge' and coalesce(e.customer_id,r.customer_id)=v_target.id and (
+        or (v_mode='merge' and coalesce(e.imported_note_customer_id,r.customer_id)=v_target.id and (
           exists(select from private.demand_booth_customer_notes n where r.joined_booth_id is null
             and (n.team_id,n.event_id,n.event_booth_id,n.customer_id)=(r.team_id,r.event_id,r.event_booth_id,p_source_customer_id))
           or exists(select from private.demand_joined_booth_customer_notes n where
@@ -161,6 +161,7 @@ declare
   v_source_link uuid;
   v_target_link uuid;
   v_tasks integer:=0;
+  v_pending_receipt_ids uuid[];
   v_revision bigint;
 begin
   v_result:=private.customer_portal_replay(v_scope,p_operation_id,v_command,v_hash);
@@ -203,8 +204,10 @@ begin
     ), pending as (
       update private.field_booth_purchase_members m set customer_id=v_target,customer_name=v_target_name
         from bumped where m.task_id=bumped.id and m.active and m.quantity is null
+        returning m.receipt_id
     )
-    select count(*) into v_tasks from bumped;
+    select (select count(*) from bumped),array(select distinct receipt_id from pending)
+      into v_tasks,v_pending_receipt_ids;
     -- A single-item reassignment may have separated the item buyer from the
     -- imported note owner. Only the former participates in task versioning.
     update private.task_booth_request_edits e set imported_note_customer_id=v_target
@@ -258,6 +261,8 @@ begin
     insert into public.event_changes(team_id,event_id,op_id,command_type,changes)
       values(p_team_id,p_event_id,p_operation_id,v_command,jsonb_build_array(jsonb_build_object(
         'entity',v_command,'entityId',v_target,'action','upsert'))) returning revision into v_revision;
+    update private.field_booth_purchase_receipts set revision=v_revision
+      where (team_id,event_id)=(p_team_id,p_event_id) and id=any(v_pending_receipt_ids);
   end if;
   v_result:=v_plan || jsonb_build_object('targetCustomerId',v_target,'changedTaskCount',v_tasks,
     'targetName',(select display_name from private.demand_customers where (team_id,id)=(p_team_id,v_target)));
@@ -310,6 +315,7 @@ declare
   v_name text;
   v_name_ref text;
   v_customer_id uuid;
+  v_anchor_task_id uuid;
   v_priority text;
   v_note_command jsonb:=p_command->'boothNote';
   v_note_text text;
@@ -461,8 +467,8 @@ begin
     end if;
   end if;
 
-  if p_command ? 'customerId' then
-    if jsonb_typeof(p_command->'customerId')<>'string' then
+  if p_command ? 'customerId' or p_command ? 'anchorTaskId' then
+    if jsonb_typeof(p_command->'customerId') is distinct from 'string' then
       raise exception 'Invalid customer ID.' using errcode='22023';
     end if;
     begin
@@ -470,7 +476,26 @@ begin
     exception when invalid_text_representation then
       raise exception 'Invalid customer ID.' using errcode='22023';
     end;
-    if not exists(select from private.demand_customers c where (c.team_id,c.id)=(p_team_id,v_customer_id)
+    if p_command ? 'anchorTaskId' then
+      if jsonb_typeof(p_command->'anchorTaskId') is distinct from 'string' then
+        raise exception 'Invalid anchor task ID.' using errcode='22023';
+      end if;
+      begin
+        v_anchor_task_id:=(p_command->>'anchorTaskId')::uuid;
+      exception when invalid_text_representation then
+        raise exception 'Invalid anchor task ID.' using errcode='22023';
+      end;
+      perform 1 from public.booth_tasks t
+        join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+        left join private.task_booth_request_edits e on (e.team_id,e.event_id,e.source_request_id)=(r.team_id,r.event_id,r.id)
+        join private.demand_customers c on (c.team_id,c.id)=(t.team_id,coalesce(e.customer_id,r.customer_id))
+        where (t.team_id,t.event_id,t.id)=(p_team_id,p_event_id,v_anchor_task_id) and t.archived_at is null
+          and c.id=v_customer_id and private.task_entry_customer_name(c.display_name)=v_name
+        for update of t;
+      if not found then
+        raise exception 'The task customer changed. Refresh before saving.' using errcode='40001';
+      end if;
+    elsif not exists(select from private.demand_customers c where (c.team_id,c.id)=(p_team_id,v_customer_id)
       and private.task_entry_customer_name(c.display_name)=v_name) then
       raise exception 'The selected customer no longer matches.' using errcode='40001';
     end if;

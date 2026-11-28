@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldDemandImage } from './cloud-demand.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import { prepareUploadImage } from './upload-image.ts';
+import { withFieldRequestDeadline } from './field-operations.ts';
 import { STORAGE_UPLOAD_TIMEOUT_MS, uploadStorageBinary } from './storage-upload.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
@@ -84,7 +85,7 @@ export async function uploadPreparedDemandImage(
   signal: AbortSignal,
   timeoutMs = STORAGE_UPLOAD_TIMEOUT_MS,
 ) {
-  const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
+  const bearer = await withFieldRequestDeadline(signal, active => mapRequestBearer(scope.client, scope.userId, active));
   try {
     await uploadStorageBinary(scope.client, bucket, path, prepared, signal, {
       contentType: prepared.type, upsert: false, headers: { Authorization: bearer }, timeoutMs,
@@ -93,7 +94,7 @@ export async function uploadPreparedDemandImage(
     signal.throwIfAborted();
     throw new Error('图片上传未确认。可重试同一次操作。', { cause });
   }
-  await mapRequestBearer(scope.client, scope.userId, signal);
+  await withFieldRequestDeadline(signal, active => mapRequestBearer(scope.client, scope.userId, active));
 }
 
 export async function uploadDemandImage(scope: FieldTaskLocationScope, path: string, file: File, signal: AbortSignal) {
@@ -121,7 +122,9 @@ export async function saveTaskLocation(scope: FieldTaskLocationScope, command: F
     if (error?.code === '40001') throw new ManagedTaskEditConflictError(error.message === 'The booth circle name changed. Refresh before saving.'
       ? '目标摊位的社团名刚刚有更新，请核对后再保存。' : '任务或目标摊位刚刚有更新，请核对后再保存。');
     if (error?.code === '23514') throw new Error('商品资料或摊位受购买或结算状态保护。');
-    if (error?.code === '23503') throw new MissingTaskImageError('部分图片尚未保存，请重试。');
+    if (error?.code === '23503' || (error?.code === '42501' && error.message === 'The product image is unavailable.')) {
+      throw new MissingTaskImageError('部分图片尚未保存，请重试。');
+    }
     if (error && ['22023', '22P02'].includes(error.code)) throw new Error('请核对商品资料、摊位和图片。');
     if (!error && (typeof data?.revision !== 'string' || data.updatedCount !== 1)) {
       throw new Error('任务编辑尚未确认。可重试同一次操作。');

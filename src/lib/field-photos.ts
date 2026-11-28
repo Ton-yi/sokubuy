@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { prepareUploadImage } from './upload-image.ts';
+import { withFieldRequestDeadline } from './field-operations.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { FieldImageResource } from './field-image-bytes.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -11,21 +12,21 @@ const bucket = 'stallrun-field-photos';
 const folder = (scope: PhotoScope) => [scope.teamId, scope.eventId, scope.taskId].join('/');
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 
-export async function saveFieldPhoto(client: SupabaseClient, scope: PhotoScope, file: File, id: string, signal?: AbortSignal) {
+export async function saveFieldPhoto(client: SupabaseClient, scope: PhotoScope, file: File, id: string, signal = new AbortController().signal) {
   if (file.type && !imageTypes.has(file.type)) {
     throw new Error('请选择 10 MB 以内的 JPEG、PNG、WebP 或 HEIC 照片。');
   }
   const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
   if (!imageTypes.has(prepared.type)) throw new Error('请选择 JPEG、PNG、WebP 或 HEIC 照片。');
-  const bearer = await mapRequestBearer(client, scope.userId, signal);
+  const bearer = await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
   const path = folder(scope) + '/' + scope.userId + '-' + id;
   try {
     await uploadStorageBinary(client, bucket, path, prepared, signal, { headers: { Authorization: bearer } });
   } catch (cause) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     throw new Error('照片上传未确认。请重试这张照片。', { cause });
   }
-  await mapRequestBearer(client, scope.userId, signal);
+  await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
 }
 
 export async function loadFieldPhotos(client: SupabaseClient, scope: PhotoScope, signal?: AbortSignal): Promise<FieldPhoto[]> {

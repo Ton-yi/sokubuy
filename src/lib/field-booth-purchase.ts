@@ -185,7 +185,7 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
     uploads.push({ path, prepared });
   }
   for (const { path, prepared } of uploads) {
-    const bearer = await mapRequestBearer(client, scope.userId, signal);
+    const bearer = await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
     try {
       await uploadStorageBinary(client, bucket, path, prepared, signal, { headers: { Authorization: bearer } });
     } catch (cause) {
@@ -195,7 +195,7 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
       }
       throw new Error('备注图片上传未确认，请重试。', { cause });
     }
-    await mapRequestBearer(client, scope.userId, signal);
+    await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
   }
   const data = await withFieldRequestDeadline(signal, deadline => request(client, scope, 'record_field_booth_purchase', {
     p_operation_id: operationId,
