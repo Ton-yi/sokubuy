@@ -22,6 +22,7 @@ import {
   Save,
   Search,
   SlidersHorizontal,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -37,6 +38,10 @@ import {
   createCustomerPortalNoticeImageDraft,
   deleteCustomerPortalNoticeImages,
   loadCustomerPortalLinks,
+  executeEventCustomerRenameMerge,
+  previewEventCustomerRenameMerge,
+  type EventCustomerRenamePreview,
+  type EventCustomerRenameResult,
   portalEventKindLabel,
   revokeCustomerPortalLink,
   sameCustomerPortalFieldPolicy,
@@ -66,6 +71,7 @@ import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetB
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
+import { normalizeCustomerName, syncRenamedCustomerSelectionMemory } from '../lib/customer-selection-memory.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
 import {
   Button,
@@ -1478,6 +1484,103 @@ function GenerateDialog({
   );
 }
 
+function RenameCustomerDialog({ scope, customer, candidates, onClose, onSaved }: {
+  scope: TaskManagementScope;
+  customer: CustomerPortalCustomerRow;
+  candidates: string[];
+  onClose: () => void;
+  onSaved: (result: EventCustomerRenameResult) => void;
+}) {
+  const listId = useId();
+  const [name, setName] = useState('');
+  const [preview, setPreview] = useState<EventCustomerRenamePreview | null>(null);
+  const [error, setError] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const save = useRef<AbortController | null>(null);
+  const attempt = useRef<{ key: string; id: string } | null>(null);
+  const sourceCustomerId = customer.customerId;
+  useEffect(() => () => save.current?.abort(), []);
+  useEffect(() => {
+    if (!name.trim()) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const next = await previewEventCustomerRenameMerge(scope, { sourceCustomerId, targetName: name }, controller.signal);
+        if (!controller.signal.aborted) setPreview(next);
+      } catch (cause) {
+        if (!controller.signal.aborted) setPreviewError(errorMessage(cause, '无法读取改名预览。'));
+      }
+    }, 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [scope, sourceCustomerId, name, refreshKey]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!preview || preview.mode === 'noop' || save.current) return;
+    const controller = new AbortController();
+    save.current = controller;
+    setBusy(true);
+    setError('');
+    try {
+      if (attempt.current?.key !== preview.previewKey) attempt.current = { key: preview.previewKey, id: operationId() };
+      const result = await executeEventCustomerRenameMerge(scope, { sourceCustomerId, targetName: name,
+        allowMerge: preview.mode === 'merge', previewKey: preview.previewKey }, attempt.current.id, controller.signal);
+      if (!controller.signal.aborted) {
+        syncRenamedCustomerSelectionMemory(scope, customer.customerName, result.targetName);
+        onSaved(result);
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setError(errorMessage(cause, '无法确认操作结果，请重试。'));
+      if (cause instanceof CustomerPortalConflictError) {
+        setPreview(null);
+        setRefreshKey(value => value + 1);
+      }
+    } finally {
+      save.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return <Dialog open onOpenChange={open => { if (!open && !save.current) onClose(); }}>
+    <DialogContent size="sm" scene="crisp" closeLabel="关闭客户名修改">
+      <form className="portal-page__form" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>修改／合并客户名</DialogTitle>
+          <DialogDescription>修改「{displayCustomerName(customer.customerName)}」在本活动中的名称。</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="portal-page__dialog-body">
+          <label className="portal-page__field"><span>目标客户名</span>
+            <input autoFocus list={listId} value={name} disabled={busy} placeholder="输入新名，或选择本活动客户"
+              onChange={event => { setName(event.target.value); setPreview(null); setPreviewError(''); setError(''); }} />
+          </label>
+          <datalist id={listId}>{candidates.map(candidate => <option key={candidate} value={candidate} />)}</datalist>
+          <div className="portal-page__rename-preview" role="status" aria-live="polite">
+            {preview ? <>
+              {preview.mode === 'noop' ? '客户名称相同，无需修改。' : preview.mode === 'merge'
+                ? <>将 {preview.sourceTaskCount} 项任务并入「{preview.targetName}」（已有 {preview.targetTaskCount} 项）。同摊备注重复时保留目标客户的备注。</>
+                : <>将本活动的 {preview.sourceTaskCount} 项任务改挂到「{preview.targetName}」。</>}
+              {preview.linkAction === 'transfer' && <p>原分享网址继续有效。</p>}
+              {preview.linkAction === 'revoke' && <p>原分享网址将失效。保留目标客户的网址，并补入尚未授权的聊天室。</p>}
+            </> : name.trim() && !previewError ? '正在读取预览…' : null}
+          </div>
+          {(previewError || error) && <p className="portal-page__error" role="alert">{previewError || error}</p>}
+          {previewError && <Button type="button" variant="ghost" onClick={() => {
+            setPreviewError(''); setRefreshKey(value => value + 1);
+          }}>重新预览</Button>}
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="submit" variant={preview?.mode === 'merge' ? 'danger' : 'primary'} loading={busy}
+            disabled={!preview || preview.mode === 'noop' || busy}>{preview?.mode === 'merge' ? '确认合并' : '确认改名'}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}
+
 /* --------------------------------------------------------------------------
    Barrier-Free Rotate & Revoke Confirmation Dialog (No 4-Char Typing Puzzle)
    -------------------------------------------------------------------------- */
@@ -2874,6 +2977,7 @@ export default function CustomerPortalLinksPage({
 
   const [generateOpen, setGenerateOpen] = useState(false);
   const [preselectCustomerId, setPreselectCustomerId] = useState<string>();
+  const [renaming, setRenaming] = useState<CustomerPortalCustomerRow | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [editing, setEditing] = useState<CustomerPortalLinkSummary | null>(null);
   const [controlsLinkId, setControlsLinkId] = useState<string | null>(null);
@@ -2940,6 +3044,7 @@ export default function CustomerPortalLinksPage({
       if (
         document.visibilityState === 'visible' &&
         !generateOpen &&
+        !renaming &&
         !confirm &&
         !editing &&
         !controlsLinkId &&
@@ -2955,7 +3060,7 @@ export default function CustomerPortalLinksPage({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onFocus);
     };
-  }, [refresh, generateOpen, confirm, editing, controlsLinkId, chatPermLinkId, settingsDirty]);
+  }, [refresh, generateOpen, renaming, confirm, editing, controlsLinkId, chatPermLinkId, settingsDirty]);
 
   const eventSettings = data?.eventSettings ?? DEFAULT_EVENT_SETTINGS;
   const profiles = data?.profiles ?? [];
@@ -2987,6 +3092,14 @@ export default function CustomerPortalLinksPage({
     () => (data?.customers ?? []).filter(customer => customer.sourceSystem !== FIELD_TEMPORARY_SOURCE),
     [data],
   );
+
+  const eventCustomerIds = useMemo(() => new Set([
+    ...eligibleCustomers.filter(customer => customer.taskCount > 0).map(customer => customer.customerId),
+    ...(data?.links ?? []).map(link => link.customerId),
+  ]), [data, eligibleCustomers]);
+  const renameCandidates = useMemo(() => [...new Set(eligibleCustomers
+    .filter(customer => customer.customerId !== renaming?.customerId && eventCustomerIds.has(customer.customerId))
+    .map(customer => normalizeCustomerName(customer.customerName)).filter(Boolean))], [eligibleCustomers, eventCustomerIds, renaming]);
 
   const normalEntries = useMemo<NormalCustomerEntry[]>(
     () =>
@@ -3658,6 +3771,8 @@ export default function CustomerPortalLinksPage({
                                 <Plus size={14} aria-hidden="true" />
                                 生成链接
                               </Button>
+                              {eventCustomerIds.has(customer.customerId) && <Button variant="ghost" size="sm" scene="crisp"
+                                onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />修改／合并客户名</Button>}
                             </div>
                           </div>
                         </li>
@@ -3749,6 +3864,7 @@ export default function CustomerPortalLinksPage({
                                   <MoreHorizontal size={16} aria-hidden="true" />
                                 </MenuTrigger>
                                 <MenuContent scene="crisp" align="end">
+                                  <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />修改／合并客户名</MenuItem>
                                   <MenuItem
                                     onClick={() => {
                                       setConflictNotice('');
@@ -3910,6 +4026,7 @@ export default function CustomerPortalLinksPage({
                                 <MoreHorizontal size={16} aria-hidden="true" />
                               </MenuTrigger>
                               <MenuContent scene="crisp" align="end">
+                                <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />修改／合并客户名</MenuItem>
                                 <MenuItem
                                   onClick={() => {
                                     setConflictNotice('');
@@ -4134,6 +4251,15 @@ export default function CustomerPortalLinksPage({
       </Tabs>
 
       {/* Dialogs */}
+      {renaming && <RenameCustomerDialog key={`${teamId}/${eventId}/${renaming.customerId}`} scope={stableScope}
+        customer={renaming} candidates={renameCandidates} onClose={() => setRenaming(null)} onSaved={result => {
+          setRenaming(null);
+          setConflictNotice('');
+          setBanner({ tone: 'ok', message: result.mode === 'merge'
+            ? `已合并到「${result.targetName}」，更新了 ${result.changedTaskCount} 项任务。`
+            : `已改名为「${result.targetName}」，更新了 ${result.changedTaskCount} 项任务。` });
+          void refresh();
+        }} />}
       <GenerateDialog
         open={generateOpen}
         onClose={() => {
