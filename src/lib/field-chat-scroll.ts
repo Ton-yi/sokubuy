@@ -1,8 +1,22 @@
-import type { FieldChatMessage } from './field-chat.ts';
+import type { FieldChatAuthorKind, FieldChatMessage } from './field-chat.ts';
 
-export function endsAuthorGroup(messages: readonly { authorId: string }[], index: number) {
+export type FieldChatAuthorGroupEntry = {
+  authorId: string | null;
+  authorKind?: FieldChatAuthorKind;
+  portalCustomerId?: string | null;
+  authorName?: string;
+};
+
+export function fieldChatAuthorGroupKey(message: FieldChatAuthorGroupEntry): string {
+  return message.authorKind === 'customer_portal'
+    ? 'customer:' + (message.portalCustomerId ?? message.authorName ?? '')
+    : 'member:' + (message.authorId ?? '');
+}
+
+export function endsAuthorGroup(messages: readonly FieldChatAuthorGroupEntry[], index: number) {
   const message = messages[index];
-  return !!message && messages[index + 1]?.authorId !== message.authorId;
+  const next = messages[index + 1];
+  return !!message && (!next || fieldChatAuthorGroupKey(next) !== fieldChatAuthorGroupKey(message));
 }
 
 /** Refreshing mention metadata must not retrigger scroll-to-end for identical rows. */

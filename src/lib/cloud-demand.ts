@@ -5,6 +5,7 @@ import { mapRequestBearer } from './map-request-auth.ts';
 export type { CloudDemandImage } from './cloud-demand-file.ts';
 export type FieldDemandImage = CloudDemandImage & { path?: string };
 export type DemandPriority = 'high' | 'normal' | 'low';
+export type DemandSourceType = 'manual' | 'portal' | 'external_hub';
 export type BoothTaskNote = { text: string; images: FieldDemandImage[]; version: string };
 export type CloudDemandMatch = {
   eventBoothId: string;
@@ -50,6 +51,9 @@ export type CloudDemandTask = CloudDemandMatch & {
   requestId: string;
   eventMapId: string;
   sourceSystem?: string;
+  sourceType?: DemandSourceType;
+  externalOrderId?: string | null;
+  externalItemId?: string | null;
   customerRef: string;
   customerName: string;
   itemName: string;

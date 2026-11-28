@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, Info, Lock, Pencil, Plus, ReceiptText, RotateCw, Search,
+  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, Info, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
 } from 'lucide-react';
 import {
@@ -31,6 +31,7 @@ import {
   type DemandImageDraft, type PortalImagePreviewItem, type SignedDemandImageEntry,
 } from './PortalDemandImages.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import './customer-portal.css';
@@ -1318,6 +1319,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const [noticeManualOpen, setNoticeManualOpen] = useState(false);
   const [ackedNotices, setAckedNotices] = useState<ReadonlySet<string>>(() => new Set());
   const [noticeUpdated, setNoticeUpdated] = useState(false);
+  const [activeTab, setActiveTab] = useState<'demands' | 'chat'>('demands');
   const seenNoticeRef = useRef<{ linkId: string; version: number; contentHash: string } | null>(null);
   const dirtyRef = useRef(false);
   const editSessions = useRef<Map<string, EditSession>>(new Map());
@@ -1527,20 +1529,30 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     setLightbox({ title, items, index });
   }
 
+  const portal = snapshot?.portal;
+  const isLiveDirectThrough = Boolean(
+    portal?.effectiveCanEdit && portal.allowRealtimeImport && portal.eventStatus === 'active',
+  );
+  const pollIntervalMs = isLiveDirectThrough ? 15_000 : 60_000;
+
   useEffect(() => {
     void load();
     const refresh = () => { if (document.visibilityState === 'visible') void load(); };
-    const timer = window.setInterval(refresh, 60_000);
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       loadSeq.current += 1;
       loadRequest.current?.abort();
     };
   }, [load]);
+
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void load(); };
+    const timer = window.setInterval(refresh, pollIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [load, pollIntervalMs]);
 
   useEffect(() => {
     const previous = document.title;
@@ -1550,7 +1562,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     };
   }, []);
 
-  const portal = snapshot?.portal;
   useEffect(() => {
     document.title = phase === 'ready' && portal ? `${portal.eventName} · 我的需求清单 · 即売会オーダーメイド`
       : phase === 'invalid' ? '分享链接不可用 · 即売会オーダーメイド' : '客户需求清单 · 即売会オーダーメイド';
@@ -1634,8 +1645,14 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     setNoticeManualOpen(false);
     setNoticeUpdated(false);
     setAckedNotices(new Set());
+    setActiveTab('demands');
     seenNoticeRef.current = null;
   }, [token]);
+
+  const hasChatRooms = (portal?.chatRooms.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasChatRooms && activeTab === 'chat') setActiveTab('demands');
+  }, [hasChatRooms, activeTab]);
 
   const activeNotice = portal?.notice ?? null;
   const activeLinkId = portal?.linkId;
@@ -2064,18 +2081,34 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     </label>
   </>;
 
+  const effectiveTab = hasChatRooms ? activeTab : 'demands';
+  const modePillLabel = canEdit
+    ? '可编辑需求'
+    : portal.writeLockReason === 'cutoff_locked'
+      ? '已截单锁定'
+      : portal.writeLockReason === 'realtime_import_disabled'
+        ? '活动期只读'
+        : '只读查看';
+  const displayCustomerName = portal.customerName.trim() || '未命名客户';
+
   return <main className="customer-portal" data-ui-root="" data-ui-scene="crisp" data-portal-mode={portal.accessMode}
     data-portal-state={portalState}>
     <PortalTopbar>
       <div className="customer-portal__identity">
         <strong className="customer-portal__event" title={portal.eventName}>{portal.eventName}</strong>
         <span className="customer-portal__customer">
-          <span title={portal.customerName}>{portal.customerName}</span> 的需求清单
+          <span title={displayCustomerName}>{displayCustomerName}</span> 的需求清单
         </span>
       </div>
+      {isLiveDirectThrough && (
+        <span className="customer-portal__live-pill" role="status">
+          <i className="customer-portal__live-dot" aria-hidden="true" />
+          即时直通中
+        </span>
+      )}
       <span className="customer-portal__mode-pill" data-mode={canEdit ? 'editable' : 'read_only'}>
         {canEdit ? <Pencil size={12} aria-hidden="true" /> : <Lock size={12} aria-hidden="true" />}
-        {canEdit ? '可编辑需求' : '只读查看'}
+        {modePillLabel}
       </span>
       {activeNotice && <Button variant="ghost" size="sm" scene="crisp" className="customer-portal__notice-trigger"
         aria-label="查看填写须知" title="查看填写须知" onClick={() => setNoticeManualOpen(true)}>
@@ -2095,6 +2128,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         <Lock size={15} aria-hidden="true" /><span>活动已结束，清单仅供查看。如有疑问，请联系主办团队。</span>
       </section> : portal.accessMode === 'read_only' ? <section className="customer-portal__banner" data-tone="info" role="status">
         <Info size={15} aria-hidden="true" /><span>此链接为只读查看，可随时了解现场进度。如需修改需求，请联系主办团队。</span>
+      </section> : portal.writeLockReason === 'cutoff_locked' ? <section className="customer-portal__banner" data-tone="warn" role="status">
+        <Lock size={15} aria-hidden="true" /><span>主办团队已开启截单锁定，当前仅供查看进度，暂不可修改需求。</span>
+      </section> : portal.writeLockReason === 'realtime_import_disabled' ? <section className="customer-portal__banner" data-tone="warn" role="status">
+        <Lock size={15} aria-hidden="true" /><span>活动进行中已暂停即时直通改单，未锁定需求暂不可修改，可实时查看现场进度。</span>
       </section> : null}
       {expiresSoon && expiresAt && <section className="customer-portal__banner" data-tone="info" role="status">
         <Info size={15} aria-hidden="true" /><span>此链接将于 <span className="ui-num">{formatTime(portal.expiresAt)}</span> 到期。</span>
@@ -2110,6 +2147,48 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         </Button>
       </section>}
 
+      {hasChatRooms && (
+        <nav className="customer-portal__view-tabs" role="tablist" aria-label="客户页视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'demands'}
+            className="customer-portal__view-tab"
+            data-active={effectiveTab === 'demands' || undefined}
+            onClick={() => setActiveTab('demands')}
+          >
+            <ClipboardList size={15} aria-hidden="true" />
+            <span>需求清单</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'chat'}
+            className="customer-portal__view-tab"
+            data-active={effectiveTab === 'chat' || undefined}
+            onClick={() => setActiveTab('chat')}
+          >
+            <MessageSquare size={15} aria-hidden="true" />
+            <span>现场聊天</span>
+            <span className="customer-portal__view-tab-count ui-num">{portal.chatRooms.length}</span>
+          </button>
+        </nav>
+      )}
+
+      {hasChatRooms && client && token && (
+        <div className="customer-portal__chat-pane" hidden={effectiveTab !== 'chat'}>
+          <CustomerPortalChatPanel
+            client={client}
+            token={token}
+            portal={portal}
+            days={portal.days}
+            active={effectiveTab === 'chat'}
+            onReloadPortal={() => void load()}
+          />
+        </div>
+      )}
+
+      <div className="customer-portal__demands-pane" hidden={effectiveTab !== 'demands'}>
       <section className="customer-portal__kpi" aria-label="需求概览">
         <article className="customer-portal__kpi-card">
           <h2>需求总数</h2>
@@ -2229,6 +2308,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           </div>}
         </aside>}
       </div>
+      </div>
 
       <footer className="customer-portal__footer">
         <span>即売会オーダーメイド / ソクバイ</span>
@@ -2236,7 +2316,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       </footer>
     </div>
 
-    {compact && canAdd && panel.kind === 'none' && <Button variant="primary" size="lg" scene="crisp" className="customer-portal__fab"
+    {compact && effectiveTab === 'demands' && canAdd && panel.kind === 'none' && <Button variant="primary" size="lg" scene="crisp" className="customer-portal__fab"
       aria-label="新增需求" onClick={() => requestAdd()}>
       <Plus size={18} aria-hidden="true" />新增需求
     </Button>}

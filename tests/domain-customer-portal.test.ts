@@ -88,6 +88,11 @@ function makeLinkSummary(overrides: Partial<CustomerPortalLinkSummary> = {}): Cu
     effectiveFieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
     noticeOverride: null,
     effectiveNotice: null,
+    allowRealtimeImportOverride: null,
+    effectiveAllowRealtimeImport: true,
+    cutoffLocked: false,
+    effectiveCutoffLocked: false,
+    chatPermissions: [],
     customerId: CUSTOMER_ID,
     customerName: '小鸟游',
     accessMode: 'editable',
@@ -191,6 +196,11 @@ function makePortalSnapshot(overrides: Partial<CustomerPortalSnapshot> = {}): Cu
       linkId: LINK_ID,
       fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
       notice: null,
+      allowRealtimeImport: true,
+      cutoffLocked: false,
+      writeLockReason: null,
+      hasValidCustomerName: true,
+      chatRooms: [],
       eventName: 'C109 冬季同人展',
       eventStatus: 'active',
       eventClosed: false,
@@ -438,6 +448,8 @@ test('portalLockReasonLabel and portalEventKindLabel cover every enum value', ()
   const reasons: CustomerPortalLockReason[] = [
     'event_closed',
     'event_finalized',
+    'cutoff_locked',
+    'realtime_import_disabled',
     'day_frozen',
     'task_done',
     'purchase_recorded',
@@ -458,6 +470,8 @@ test('portalLockReasonLabel and portalEventKindLabel cover every enum value', ()
     'demand_added',
     'demand_edited',
     'demand_removed',
+    'chat_permissions_updated',
+    'chat_message_sent',
   ];
   const eventLabels = eventKinds.map(kind => portalEventKindLabel(kind));
   assert.ok(eventLabels.every(label => label.length > 0));
@@ -1222,15 +1236,18 @@ const staffIds = { teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID };
 const signal = new AbortController().signal;
 const profile = {
   profileId: CUSTOMER_ID, name: '默认模板', description: '', isDefault: true, accessMode: 'editable' as const,
-  defaultExpiryDays: null, fieldPolicy: customPolicy, notice: noticeConfig, revision: 1, updatedAt: '2026-11-28T12:00:00Z',
+  defaultExpiryDays: null, allowRealtimeImport: true, cutoffLocked: false,
+  fieldPolicy: customPolicy, notice: noticeConfig, revision: 1, updatedAt: '2026-11-28T12:00:00Z',
 };
 const eventSettings = {
   configured: true, revision: 1, defaultAccessMode: 'read_only' as const, defaultExpiryDays: 30,
+  allowRealtimeImport: true, cutoffLocked: false,
   fieldPolicy: customPolicy, notice: noticeConfig, sourceProfileId: profile.profileId,
   sourceProfileName: profile.name, updatedAt: profile.updatedAt,
 };
 const emptySettings = {
   configured: false, revision: 0, defaultAccessMode: 'read_only', defaultExpiryDays: 30,
+  allowRealtimeImport: true, cutoffLocked: false,
   fieldPolicy: policy, notice: { enabled: false, title: '', body: '', images: [], version: 0 },
   sourceProfileId: null, sourceProfileName: null, updatedAt: null,
 };

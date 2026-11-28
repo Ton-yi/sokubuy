@@ -1800,6 +1800,39 @@ label.portal-page__radio {
   line-height: 1.5;
 }
 
+/* Stage 8F: Chat permission authorization dialog */
+.portal-page__chat-groups {
+  display: grid;
+  gap: 12px;
+}
+
+.portal-page__chat-group {
+  display: grid;
+  gap: 6px;
+}
+
+.portal-page__chat-group-title {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.portal-page__chat-perm-seg [data-perm='none'][data-pressed] {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.portal-page__chat-perm-seg [data-perm='read'][data-pressed] {
+  background-color: var(--ui-canvas);
+  color: var(--ui-ink);
+}
+
+.portal-page__chat-perm-seg [data-perm='write'][data-pressed] {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
 /* --------------------------------------------------------------------------
    I. Responsive Breakpoints & Reduced Motion
    -------------------------------------------------------------------------- */

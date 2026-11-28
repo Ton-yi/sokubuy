@@ -9,7 +9,7 @@ import { useFieldChatImageOutbox, type ChatImageOutbox } from './useFieldChatIma
 import type { ChatImageJob } from '../lib/field-chat-image-outbox.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { operationId } from '../lib/id.ts';
-import { endsAuthorGroup, fieldChatAtEnd, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
+import { endsAuthorGroup, fieldChatAtEnd, fieldChatAuthorGroupKey, mergeFieldChatMessages } from '../lib/field-chat-scroll.ts';
 import {
   createFieldChatBoothIndex, editFieldChatBoothPicks, fieldChatBoothKey, fieldChatBoothPlainText,
   filterFieldChatBooths, findFieldChatBoothQuery, rebaseFieldChatBoothPicks, resolveFieldChatBooth,
@@ -568,8 +568,10 @@ function ChatRoom({
   [boothLookup, query, eventDay, preferredBoothMapId, boothLimit]);
   const boothChoices = filteredBooths.slice(0, boothLimit);
   const hasMoreBooths = filteredBooths.length > boothLimit;
-  const avatarAuthors = useMemo(() => visibleMessages.filter((_, index) => endsAuthorGroup(visibleMessages, index))
-    .map(message => message.authorId), [visibleMessages]);
+  const avatarAuthors = useMemo(() => visibleMessages
+    .filter((message, index) => endsAuthorGroup(visibleMessages, index)
+      && message.authorKind !== 'customer_portal' && message.authorId !== null)
+    .map(message => message.authorId as string), [visibleMessages]);
   const avatarUrls = useFieldChatAvatarUrls(client, scope, avatarAuthors);
 
   // Keep the native editor in charge of selection, IME, keyboard and scrolling.
@@ -851,7 +853,8 @@ function ChatRoom({
   }, []);
 
   useEffect(() => {
-    if (sending || !pending || !messages.some(message => message.id === pending.input.operationId && message.authorId === userId)) return;
+    if (sending || !pending || !messages.some(message =>
+      message.id === pending.input.operationId && message.authorKind !== 'customer_portal' && message.authorId === userId)) return;
     // The stream can confirm a message whose original HTTP response was lost.
     finishSend(pending.source);
   }, [finishSend, messages, pending, sending, userId]);
@@ -1002,7 +1005,7 @@ function ChatRoom({
   }
   function mentionAuthor(message: FieldChatMessage, focus: boolean) {
     const editor = input.current;
-    if (!editor) return false;
+    if (!editor || message.authorKind === 'customer_portal' || !message.authorId) return false;
     const queryRange = query?.kind === 'mention' && query.end === editor.selectionStart ? query : undefined;
     const label = mentions.find(member => member.userId === message.authorId)?.displayName ?? message.authorName;
     return writeMention({ kind: 'user', id: message.authorId, label },
@@ -1262,16 +1265,23 @@ function ChatRoom({
           }
           return piece.text;
         });
+        const isCustomer = message.authorKind === 'customer_portal';
+        const isOwn = !isCustomer && message.authorId === userId;
+        const previousMessage = visibleMessages[index - 1];
+        const isContinuation = Boolean(previousMessage && fieldChatAuthorGroupKey(previousMessage) === fieldChatAuthorGroupKey(message));
         return <article key={message.id}
-          className={`field-chat-message${message.authorId === userId ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
+          className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
+          data-author-kind={isCustomer ? 'customer_portal' : undefined}
           data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
           tabIndex={highlightedMessage === message.id || jump?.id === message.id ? -1 : undefined}
-          data-continuation={visibleMessages[index - 1]?.authorId === message.authorId || undefined}>
-          {showAvatar ? <FieldChatAvatar url={avatarUrls.get(message.authorId)} authorName={message.authorName}
-            onMention={!editorDisabled && message.authorId !== userId ? focus => mentionAuthor(message, focus) : undefined}
+          data-continuation={isContinuation || undefined}>
+          {showAvatar ? <FieldChatAvatar url={!isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined} authorName={message.authorName}
+            onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthor(message, focus) : undefined}
             onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
             : <span className="field-chat-avatar-space" aria-hidden="true" />}
-          <FieldMessageBubble author={message.authorName} dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
+          <FieldMessageBubble author={message.authorName}
+            authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
+            dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
             {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
             {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
               const key = `${mark.mapId}/${mark.boothId ?? ''}`;

@@ -20,11 +20,14 @@ export type FieldChatMainGrant = FieldChatMember & { granted: boolean };
 export type FieldChatVenue = { id: string; name: string };
 export type FieldChatHall = { id: string; name: string; venueName: string };
 export type FieldChatReferenceKind = 'booth';
+export type FieldChatAuthorKind = 'member' | 'customer_portal';
 export type FieldChatMessage = {
   id: string;
   roomId?: string;
   sequence: string;
-  authorId: string;
+  authorId: string | null;
+  authorKind?: FieldChatAuthorKind;
+  portalCustomerId?: string | null;
   authorName: string;
   kind: 'message' | 'rescue';
   body: string;
@@ -113,16 +116,25 @@ function strings(value: unknown): value is string[] {
 function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
   if (!value || typeof value !== 'object') throw new FieldChatError('无法核对活动消息，请重新读取。');
   const m = value as Record<string, unknown>;
+  const authorKind = m.authorKind === undefined ? 'member' : m.authorKind;
+  if (authorKind !== 'member' && authorKind !== 'customer_portal') {
+    throw new FieldChatError('无法核对活动消息，请重新读取。');
+  }
+  const validAuthor = authorKind === 'customer_portal'
+    ? typeof m.portalCustomerId === 'string' && id.test(m.portalCustomerId)
+      && (m.authorId === null || m.authorId === m.portalCustomerId)
+    : typeof m.authorId === 'string' && id.test(m.authorId) && (m.portalCustomerId === undefined || m.portalCustomerId === null);
   if (typeof m.id !== 'string' || !id.test(m.id) ||
     (scope.roomId !== undefined && m.roomId !== scope.roomId) ||
     typeof m.sequence !== 'string' || !/^[1-9]\d*$/.test(m.sequence) ||
-    typeof m.authorId !== 'string' || !id.test(m.authorId) || typeof m.authorName !== 'string' ||
+    !validAuthor || typeof m.authorName !== 'string' ||
     (m.kind !== 'message' && m.kind !== 'rescue') || typeof m.body !== 'string' ||
     (m.taskId !== null && (typeof m.taskId !== 'string' || !id.test(m.taskId))) ||
     (m.taskLabel !== null && typeof m.taskLabel !== 'string') ||
     (m.referenceKind != null && (m.referenceKind !== 'booth' || m.taskId === null)) ||
     (m.taskRestricted !== undefined && typeof m.taskRestricted !== 'boolean') ||
-    !strings(m.images) || m.images.length > 3 || !strings(m.mentionLabels) ||
+    !strings(m.images) || m.images.length > 3 || (authorKind === 'customer_portal' && m.images.length > 0) ||
+    !strings(m.mentionLabels) ||
     (m.hallMentionLabels !== undefined && !strings(m.hallMentionLabels)) ||
     typeof m.mentioned !== 'boolean' || typeof m.createdAt !== 'string' || !Number.isFinite(Date.parse(m.createdAt))) {
     throw new FieldChatError('无法核对活动消息，请重新读取。');
@@ -144,7 +156,9 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
   }
   return {
     id: m.id, roomId: typeof m.roomId === 'string' ? m.roomId : undefined,
-    sequence: m.sequence, authorId: m.authorId, authorName: m.authorName, kind: m.kind, body: m.body,
+    sequence: m.sequence, authorId: m.authorId as string | null, authorName: m.authorName, kind: m.kind, body: m.body,
+    ...(m.authorKind !== undefined ? { authorKind } : {}),
+    ...(m.portalCustomerId !== undefined ? { portalCustomerId: m.portalCustomerId as string | null } : {}),
     taskId: m.taskId, taskLabel: m.taskLabel, taskRestricted: m.taskRestricted,
     ...(m.referenceKind === 'booth' ? { referenceKind: m.referenceKind } : {}),
     ...(mark ? { mark } : {}),
