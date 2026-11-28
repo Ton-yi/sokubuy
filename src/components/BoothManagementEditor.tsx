@@ -5,6 +5,8 @@ import {
 } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
+import { customerNameKey } from '../lib/customer-selection-memory.ts';
+import { classifyTasksForDeletion, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
@@ -12,7 +14,7 @@ import { managedTaskStatus, type ManagedTask, type TaskManagementScope } from '.
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
-import ManagedProductFields, { managedProductChanges, managedProductLocked, managedProductValues, managementImageTypes,
+import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, managedProductLocked, managedProductValues, managementImageTypes,
   managementImageValue, ManagementPicturePreviews, sameManagementPictures, useManagementPictures,
   type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
 import './booth-management-editor.css';
@@ -24,13 +26,15 @@ type Props = {
   writable: boolean;
   onSave: (draft: BoothManagementDraft, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
+  onDelete: (tasks: readonly ManagedTask[]) => void;
   onOpenTask: (taskId: string) => void;
   onAddDemand?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 };
 
-type ItemValues = ManagedProductValues & { note: string; noteImages: ManagementPicture[] };
-type CustomerValues = { customerName: string; priority: DemandPriority };
+type ItemValues = ManagedProductValues;
+type OrderNoteValues = { note: string; noteImages: ManagementPicture[] };
+type CustomerValues = OrderNoteValues & { customerName: string; priority: DemandPriority | '' };
 type Values = {
   boothName: string;
   boothInfoUrl: string;
@@ -39,40 +43,39 @@ type Values = {
   customers: Record<string, CustomerValues>;
   items: Record<string, ItemValues>;
 };
-type CustomerGroup = { id: string; tasks: ManagedTask[]; locked: boolean };
+type CustomerGroup = { id: string; tasks: ManagedTask[]; locked: boolean; pictures: ReturnType<typeof customerOrderPictures> };
 type Snapshot = { signature: string; tasks: readonly ManagedTask[]; groups: CustomerGroup[]; values: Values };
 type Editing = { base: Snapshot; values: Values };
 type ChangesResult = { draft?: BoothManagementDraft; invalid?: string; invalidTaskId?: string; invalidCustomerGroupId?: string };
 
 const statusLabels = Object.fromEntries(purchaseFilters) as Record<PurchaseFilter, string>;
 const yenFormatter = new Intl.NumberFormat('ja-JP');
-const groupId = ({ row }: ManagedTask) => row.customerDemandId || row.taskId;
+const groupId = ({ row }: ManagedTask) => customerNameKey(row.customerName) || 'unnamed';
 
 function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   const first = tasks[0]?.row;
   const boothInfoUrl = resolveBoothInfoUrl(first) ?? '';
   const catalogImages = first ? taskCatalogImages(first).map(managementImageValue) : [];
-  const groups = new Map<string, CustomerGroup>();
-  const customers: Values['customers'] = {};
+  const customers: Values['customers'] = Object.create(null);
   const items: Values['items'] = {};
-  for (const task of tasks) {
-    const { row } = task;
-    const id = groupId(task);
-    let group = groups.get(id);
-    if (!group) {
-      group = { id, tasks: [], locked: false };
-      groups.set(id, group);
-      customers[id] = { customerName: row.customerName, priority: row.priority };
+  const groups = groupBoothTasksByCustomer(tasks).map(group => {
+    const notes = new Set<string>();
+    const priorities = new Set<DemandPriority>();
+    const pictures = customerOrderPictures(group.tasks);
+    for (const { row } of group.tasks) {
+      if (row.note) notes.add(row.note);
+      priorities.add(row.priority);
+      items[row.taskId] = managedProductValues(row);
     }
-    group.tasks.push(task);
-    group.locked ||= managedProductLocked(task);
-    items[row.taskId] = { ...managedProductValues(row), note: row.note ?? '', noteImages: (row.orderNoteImages ?? []).map(managementImageValue) };
-  }
+    customers[group.key] = { customerName: group.customerName, priority: priorities.size === 1 ? group.priority : '',
+      note: [...notes].join('\n'), noteImages: pictures.images.map(managementImageValue) };
+    return { id: group.key, tasks: group.tasks, locked: group.tasks.some(managedProductLocked), pictures };
+  });
   return {
     signature: JSON.stringify([first?.eventBoothId, first?.boothName, boothInfoUrl, first?.boothTaskNote?.version, catalogImages,
       tasks.map(({ row, state }) => [row.taskId, state.version, managedProductLocked({ row, state }), state.settlementFrozen]).sort()]),
     tasks,
-    groups: [...groups.values()],
+    groups,
     values: {
       boothName: first?.boothName ?? '',
       boothInfoUrl,
@@ -107,6 +110,7 @@ function evaluateChanges({ base, values }: Editing, revision: string): ChangesRe
   } catch (cause) {
     return { invalid: cause instanceof Error ? cause.message : '请核对摊位资料。' };
   }
+  const groupsByKey = new Map(base.groups.map(group => [group.id, group]));
   const items: BoothManagementItem[] = [];
   for (const { row, state } of base.tasks) {
     const item = values.items[row.taskId];
@@ -126,9 +130,17 @@ function evaluateChanges({ base, values }: Editing, revision: string): ChangesRe
       }
       patch.customerName = customer.customerName.trim();
     }
-    if (customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
-    if (!sameManagementPictures(item.noteImages, original.noteImages)) patch.noteImages = item.noteImages;
-    if (item.note !== original.note) patch.note = item.note.trim() ? item.note : null;
+    if (customer.priority && customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
+    if (customer.note !== previousCustomer.note) patch.note = customer.note.trim() || null;
+    if (!sameManagementPictures(customer.noteImages, previousCustomer.noteImages)) {
+      // Retained Storage paths belong to their original task. Upload each new file for each task.
+      const own = (row.orderNoteImages ?? []).map(managementImageValue);
+      const next = groupsByKey.get(customerKey)!.pictures.forTask(row.taskId, customer.noteImages);
+      if (!sameManagementPictures(next, own)) patch.noteImages = next;
+    }
+    if ((patch.note !== undefined || patch.priority) && !patch.noteImages) {
+      patch.noteImages = (row.orderNoteImages ?? []).map(managementImageValue);
+    }
     if (Object.keys(patch).length > 2) items.push(patch);
   }
   if (items.length > 200) return { invalid: '一次最多修改 200 项需求，请分次保存。' };
@@ -142,9 +154,7 @@ function itemIsDirty(current: ItemValues, original: ItemValues): boolean {
     || current.quantity !== original.quantity
     || current.referencePrice !== original.referencePrice
     || current.maxPrice !== original.maxPrice
-    || !sameManagementPictures(current.productImages, original.productImages)
-    || current.note !== original.note
-    || !sameManagementPictures(current.noteImages, original.noteImages);
+    || !sameManagementPictures(current.productImages, original.productImages);
 }
 
 function formatPriceLine(item: ItemValues): string {
@@ -159,17 +169,17 @@ function formatPriceLine(item: ItemValues): string {
   return `${priceRaw} × ${qtyDisplay}`;
 }
 
-function BoothPictures({ scope, original, value, label, disabled, countUploaded, onChange, children }: {
+function BoothPictures({ scope, original, value, label, disabled, countImages, onChange, children }: {
   scope: TaskManagementScope;
   original: readonly FieldDemandImage[];
   value: ManagementPicture[];
   label: string;
   disabled: boolean;
-  countUploaded?: (value: ManagementPicture) => boolean;
+  countImages?: (value: readonly ManagementPicture[]) => number;
   onChange: (value: ManagementPicture[]) => void;
   children?: ReactNode;
 }) {
-  const pictures = useManagementPictures({ scope, value, label, disabled, countUploaded, onChange });
+  const pictures = useManagementPictures({ scope, value, label, disabled, countImages, onChange });
   return <div className="booth-edit-pictures" {...imageInputEvents(pictures.add, disabled)}>
     {children}
     <ManagementPicturePreviews scope={scope} original={original} value={value} label={label} disabled={disabled} onRemove={pictures.remove} />
@@ -183,66 +193,7 @@ function BoothPictures({ scope, original, value, label, disabled, countUploaded,
   </div>;
 }
 
-function ItemNoteField({ scope, original, note, noteImages, disabled, onChange }: {
-  scope: TaskManagementScope;
-  original: readonly FieldDemandImage[];
-  note: string;
-  noteImages: ManagementPicture[];
-  disabled: boolean;
-  onChange: (values: Partial<Pick<ItemValues, 'note' | 'noteImages'>>) => void;
-}) {
-  const noteId = useId();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const pictures = useManagementPictures({
-    scope,
-    value: noteImages,
-    label: '订单备注图',
-    disabled,
-    onChange: nextImages => onChange({ noteImages: nextImages }),
-  });
-  return <div className="booth-edit-note" {...imageInputEvents(pictures.add, disabled)}>
-    <label htmlFor={noteId}>需求备注</label>
-    <div className="booth-edit-note-input">
-      <textarea
-        id={noteId}
-        rows={2}
-        maxLength={2000}
-        value={note}
-        disabled={disabled}
-        placeholder={disabled ? undefined : '粘贴或拖入的图片会加入订单备注图'}
-        onChange={event => onChange({ note: event.currentTarget.value })}
-      />
-      {!disabled && <>
-        <button
-          type="button"
-          className="booth-edit-note-upload"
-          aria-label="上传订单备注图"
-          title="上传订单备注图"
-          onClick={() => fileInput.current?.click()}
-        >
-          <ImagePlus size={15} aria-hidden="true" />
-        </button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept={managementImageTypes}
-          multiple
-          hidden
-          disabled={disabled}
-          onChange={event => {
-            pictures.add(Array.from(event.currentTarget.files ?? []));
-            event.currentTarget.value = '';
-          }}
-        />
-      </>}
-    </div>
-    <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label="订单备注图"
-      disabled={disabled} onRemove={pictures.remove} />
-    {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
-  </div>;
-}
-
-function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, onChange, onOpenTask, navigationDisabled }: {
+function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
   scope: TaskManagementScope;
   task: ManagedTask;
   item: ItemValues;
@@ -252,6 +203,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, on
   onToggle: () => void;
   onChange: (values: Partial<ItemValues>) => void;
   onOpenTask: (taskId: string) => void;
+  onDelete: () => void;
   navigationDisabled: boolean;
 }) {
   const { row, state } = task;
@@ -279,14 +231,13 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, on
     {expanded && <div className="booth-edit-item-body" id={bodyId}>
       {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
       <ManagedProductFields scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} onChange={onChange} />
-      <ItemNoteField scope={scope} original={row.orderNoteImages ?? []} note={item.note} noteImages={item.noteImages}
-        disabled={noteDisabled} onChange={onChange} />
+      {classifyTasksForDeletion([task]).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>删除此需求…</Button>}
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </div>}
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ scope, tasks, revision, writable, onSave, onClose, onOpenTask, onAddDemand, onDirtyChange }: Props) {
+export default function BoothManagementEditor({ scope, tasks, revision, writable, onSave, onClose, onDelete, onOpenTask, onAddDemand, onDirtyChange }: Props) {
   const circleInputId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
   const [editing, setEditing] = useState<Editing>();
@@ -492,7 +443,7 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
         />
       </div>
       <BoothPictures scope={scope} original={taskCatalogImages(first)} value={values.catalogImages} label="品书图"
-        countUploaded={image => typeof image !== 'string' || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note')}
+        countImages={images => images.filter(image => typeof image !== 'string' || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note')).length}
         disabled={inputsDisabled} onChange={catalogImages => update(previous => ({ ...previous, catalogImages }))}>
         <label>摊位备注<textarea rows={3} maxLength={2000} value={values.boothNote} disabled={inputsDisabled}
           placeholder="粘贴或拖入的图片会加入品书图"
@@ -521,17 +472,21 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
         <div className="booth-edit-customer-fields">
           <label>客户名<input value={customer.customerName} maxLength={200} disabled={inputsDisabled || group.locked}
             onChange={event => changeCustomer({ customerName: event.target.value })} /></label>
-          <label>优先级<select value={customer.priority} disabled={inputsDisabled || group.locked}
+          <label>优先级<select value={customer.priority} disabled={inputsDisabled}
             onChange={event => changeCustomer({ priority: event.target.value as DemandPriority })}>
+            {!customer.priority && <option value="" disabled>优先级不同</option>}
             <option value="normal">普通</option><option value="high">高</option><option value="low">低</option>
           </select></label>
         </div>
+        <CustomerOrderNoteField scope={scope} original={group.pictures.images} note={customer.note} noteImages={customer.noteImages}
+          countImages={selected => group.tasks.reduce((max, task) => Math.max(max, group.pictures.forTask(task.row.taskId, selected).length), 0)}
+          disabled={inputsDisabled} onChange={changeCustomer} />
         {group.tasks.map(task => {
           const item = values.items[task.row.taskId];
           const original = base.values.items[task.row.taskId];
           const dirtyItem = itemIsDirty(item, original) || invalidTaskId === task.row.taskId;
           return <ItemEditor key={task.row.taskId} scope={scope} task={task} item={item}
-            writable={!inputsDisabled} dirty={dirtyItem}
+            onDelete={() => onDelete([task])} writable={!inputsDisabled} dirty={dirtyItem}
             expanded={expandedTaskIds.has(task.row.taskId)}
             onToggle={() => toggleExpanded(task.row.taskId)}
             navigationDisabled={navigationDisabled} onOpenTask={onOpenTask} onChange={next => update(previous => ({
@@ -558,6 +513,7 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     {saved && <p className="task-management-success" role="status">已保存摊位修改。</p>}
     <footer className="booth-edit-actions">
+      <Button variant="danger" size="sm" disabled={busy || stale} onClick={() => onDelete(tasks)}>删除此摊位全部任务…</Button>
       <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy}
         disabled={!canEdit || busy || conflict || (!dirty && !attempted.current) || (stale && !attempted.current)}>
         {busy ? '正在保存…' : '保存摊位修改'}

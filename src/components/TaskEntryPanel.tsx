@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
+import { customerNameKey, readLastSelectedCustomerName, sortCustomerCandidates, writeLastSelectedCustomerName, type CustomerSelectionScope } from '../lib/customer-selection-memory.ts';
+import { taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
@@ -12,6 +14,8 @@ import './task-entry.css';
 
 type Props = {
   catalog: TaskEntryCatalog;
+  scope?: CustomerSelectionScope;
+  customerTaskCounts?: ReadonlyMap<string, number>;
   initialDay?: string | null;
   initialHallId?: string;
   initialBoothId?: string;
@@ -79,17 +83,7 @@ function DraftImages({ images, onRemove }: { images: DraftImage[]; onRemove: (id
   </ul>;
 }
 
-function amount(raw: string, label: string, min: number, max = Number.MAX_SAFE_INTEGER) {
-  const text = raw.normalize('NFKC').trim();
-  if (!text && !min) return null;
-  const value = Number(text);
-  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < min || value > max) {
-    throw new Error(`请填写有效的${label}。`);
-  }
-  return value;
-}
-
-export default function TaskEntryPanel({ catalog, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
+export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
   renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
@@ -115,6 +109,11 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const existingBoothInfoUrl = resolveBoothInfoUrl(selectedBooth);
   const [orderNote, setOrderNote] = useState('');
   const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
+  const [lastSelectedCustomer, setLastSelectedCustomer] = useState(() => scope ? readLastSelectedCustomerName(scope) : '');
+  function rememberCustomer(name: string) {
+    if (scope) writeLastSelectedCustomerName(scope, name);
+    setLastSelectedCustomer(name.trim());
+  }
   const [customer, setCustomer] = useState('');
   const [baselineCustomer, setBaselineCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
@@ -135,7 +134,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
   const notesId = useId();
   const circleId = useId();
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
-  const customers = [...new Set(catalog.customers)].filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
+  const rankedCustomers = useMemo(() => sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer),
+    [catalog.customers, customerTaskCounts, lastSelectedCustomer]);
+  const customers = rankedCustomers.filter(name => name.normalize('NFKC').toLowerCase().includes(normalizedCustomer));
   const previousDraft = boothNoteKey ? boothDrafts[boothNoteKey] : undefined;
   const changedBooth = !!previousDraft && (previousDraft.text.trim() !== previousDraft.original.trim() || previousDraft.catalogImages.length > 0);
   const sameNoteVersion = previousDraft?.version === (boothNote?.version ?? null);
@@ -261,9 +262,9 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       const items = products.map((product, index) => {
         const name = product.name.trim();
         if (!name) throw new Error(`请填写第 ${index + 1} 项商品的名称。`);
-        return { name, referenceUnitPriceMinor: amount(product.price, `第 ${index + 1} 项商品的参考单价`, 0),
-          quantity: amount(product.quantity, `第 ${index + 1} 项商品的需求数量`, 1, 1_000_000)!,
-          maxUnitPriceMinor: amount(product.cap, `第 ${index + 1} 项商品的单价上限`, 0),
+        return { name, referenceUnitPriceMinor: taskEntryAmount(product.price, `第 ${index + 1} 项商品的参考单价`, 0),
+          quantity: taskEntryAmount(product.quantity, `第 ${index + 1} 项商品的需求数量`, 1, 1_000_000)!,
+          maxUnitPriceMinor: taskEntryAmount(product.cap, `第 ${index + 1} 项商品的单价上限`, 0),
           productImages: product.productImages.map(image => image.file) };
       });
       const draftNote = boothDraft && changedBooth ? { text: boothDraft.text.trim(), version: boothDraft.version } : undefined;
@@ -277,6 +278,7 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
         ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), images: orderPictures.map(image => image.file) } } : {}),
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
+      rememberCustomer(customer);
       if (!keepOpen) { onDirtyChangeRef.current?.(false); onClose(); return; }
       setBaselineCustomer(customer.trim());
       boothField.confirm('');
@@ -437,8 +439,8 @@ export default function TaskEntryPanel({ catalog, initialDay, initialHallId, ini
       <TaskEntryCombobox label="客户" value={customer} maxLength={200} placeholder="输入或选择客户名" disabled={busy || locked}
         suggestions={customers.map(name => ({ key: name, label: name }))}
         emptyText="输入客户名可新增"
-        newValueHint={customer.trim() && !customers.includes(customer.trim()) ? `保存时添加「${customer.trim()}」` : undefined}
-        onChange={setCustomer} onChoose={option => setCustomer(option.label)} />
+        newValueHint={customer.trim() && !rankedCustomers.some(name => customerNameKey(name) === customerNameKey(customer)) ? `保存时添加「${customer.trim()}」` : undefined}
+        onChange={setCustomer} onChoose={option => { setCustomer(option.label); rememberCustomer(option.label); }} />
       <div className="task-entry-products">
         {products.map((product, index) => {
           const nameId = `${notesId}-product-${product.id}`;
