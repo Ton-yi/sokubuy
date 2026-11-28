@@ -1,0 +1,203 @@
+@media (max-width: 859px) {
+  .customer-portal { --portal-mobile-topbar-h: calc(52px + env(safe-area-inset-top)); }
+  .customer-portal__topbar {
+    height: var(--portal-mobile-topbar-h);
+    min-height: var(--portal-mobile-topbar-h);
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: env(safe-area-inset-top) 12px 0;
+  }
+  .customer-portal__brand-mark { width: 24px; height: 24px; }
+  .customer-portal__brand > span, .customer-portal__customer { display: none; }
+  .customer-portal__topbar-main { order: 0; flex: 1 1 0; gap: 3px; padding: 0; border: 0; }
+  .customer-portal__topbar button { min-width: 40px; min-height: 40px; }
+  .customer-portal__topbar-actions { margin-left: auto; }
+  .customer-portal__main {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 12px calc(84px + env(safe-area-inset-bottom));
+  }
+  .customer-portal__demands-pane { min-width: 0; }
+
+  .portal-mobile-summary {
+    display: grid;
+    gap: 7px;
+    padding: 10px 14px 12px;
+    background: var(--ui-surface-lowest);
+    border: 1px solid var(--ui-border-subtle);
+    border-radius: var(--ui-r-lg);
+  }
+  .portal-mobile-summary__head, .portal-mobile-summary__metrics {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .portal-mobile-summary__head strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1rem;
+  }
+  .portal-mobile-summary__head button {
+    display: grid;
+    place-items: center;
+    min-width: 34px;
+    height: 34px;
+    margin-left: auto;
+    color: var(--ui-ink-secondary);
+  }
+  .portal-mobile-summary__head [aria-expanded=true] svg { transform: rotate(180deg); }
+  .portal-mobile-summary__metrics {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    color: var(--ui-ink-secondary);
+    font-size: .76rem;
+    overflow-wrap: anywhere;
+  }
+  .portal-mobile-summary .customer-portal__kpi-bar { height: 4px; }
+  .portal-mobile-summary .customer-portal__kpi-bar span { background: var(--ui-accent); }
+  .portal-mobile-summary__details { display: grid; gap: 4px; color: var(--ui-ink-muted); }
+
+  .customer-portal__toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+  .customer-portal__search input { height: 42px; font-size: 16px; border-radius: var(--ui-r-md); }
+  .customer-portal__search-clear { right: 0; width: 36px; height: 40px; }
+  .portal-mobile-filter-trigger, .portal-mobile-status button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 1px solid var(--ui-border-subtle);
+    color: var(--ui-ink-secondary);
+    background: var(--ui-surface-lowest);
+  }
+  .portal-mobile-filter-trigger { min-height: 42px; padding: 0 12px; border-radius: var(--ui-r-md); }
+  .portal-mobile-filter-trigger b {
+    min-width: 18px;
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+    border-radius: var(--ui-r-pill);
+  }
+  .portal-mobile-status {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .portal-mobile-status::-webkit-scrollbar { display: none; }
+  .portal-mobile-status button { flex: none; min-height: 34px; padding: 0 13px; border-radius: var(--ui-r-pill); }
+  .portal-mobile-status [aria-pressed=true] {
+    color: var(--ui-accent-soft-fg);
+    background: var(--ui-accent-soft);
+    border-color: var(--ui-accent-soft-border);
+    font-weight: 600;
+  }
+
+  .customer-portal__table-wrap:has(.portal-mobile-stream) {
+    overflow: visible;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .portal-mobile-stream, .portal-mobile-stream__section { display: grid; gap: 10px; min-width: 0; }
+  .portal-mobile-stream__section h2 {
+    position: sticky;
+    z-index: 10;
+    top: var(--portal-mobile-topbar-h, 52px);
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 8px 2px;
+    background: color-mix(in oklch, var(--ui-canvas) 92%, transparent);
+    backdrop-filter: blur(10px);
+    font-size: .82rem;
+  }
+  .portal-mobile-stream__section h2 span { flex: none; color: var(--ui-ink-secondary); }
+  .portal-mobile-stream__section h2 strong { overflow-wrap: anywhere; }
+  .portal-mobile-stream__section h2 small { flex: none; margin-left: auto; color: var(--ui-ink-muted); }
+  .portal-mobile-booth {
+    min-width: 0;
+    background: var(--ui-surface-lowest);
+    border: 1px solid var(--ui-border-subtle);
+    border-radius: var(--ui-r-md);
+    box-shadow: var(--ui-card-shadow);
+    overflow: clip;
+  }
+  .portal-mobile-booth__head, .portal-mobile-booth__actions, .portal-mobile-booth__title > span {
+    display: flex;
+    align-items: center;
+  }
+  .portal-mobile-booth__head { gap: 4px; padding: 4px 6px 4px 12px; background: var(--ui-surface-low); }
+  .portal-mobile-booth__title { flex: 1; min-width: 0; min-height: 44px; text-align: start; }
+  .portal-mobile-booth__title > span { flex-wrap: wrap; gap: 2px 6px; overflow-wrap: anywhere; }
+  .portal-mobile-booth__title strong { padding: 0 5px; border-radius: var(--ui-r-xs); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+  .portal-mobile-booth__title small { font-size: .72rem; color: var(--ui-ink-muted); }
+  .portal-mobile-booth__actions > * { display: grid; place-items: center; width: 36px; height: 36px; color: var(--ui-ink-secondary); }
+  .portal-mobile-booth__actions [aria-expanded=false] svg { transform: rotate(-90deg); }
+  .portal-mobile-product { border-top: 1px solid var(--ui-border-hairline); }
+  .portal-mobile-product > button {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    min-height: 54px;
+    padding: 10px 12px;
+    text-align: start;
+  }
+  .portal-mobile-product > button:active, .portal-mobile-product > button[aria-current=true] { background: var(--ui-accent-soft); }
+  .portal-mobile-product__heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .portal-mobile-product__heading > span:last-child { flex: none; text-align: end; }
+  .portal-mobile-product__heading .customer-portal__item-line strong {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .portal-mobile-product .customer-portal__note-preview {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ui-ink-muted);
+  }
+  .portal-mobile-product .customer-portal__exec { display: block; color: var(--ui-ink-muted); }
+  .portal-mobile-product__prices { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .78rem; color: var(--ui-ink-secondary); }
+  .portal-mobile-product__prices [data-kind=actual] { color: var(--ui-ok-fg); }
+  .portal-mobile-product > :not(button) { margin: 0 12px 8px; }
+  .portal-mobile-product[data-highlight=true] { animation: customer-portal-flash 1.4s var(--ui-ease-snappy); }
+  @media (prefers-reduced-motion: reduce) {
+    .portal-mobile-product[data-highlight=true] { animation: none; background: var(--ui-accent-soft); }
+  }
+
+  .portal-mobile-thumb {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 30;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--ui-border-hairline);
+    background: color-mix(in oklch, var(--ui-surface-lowest) 92%, transparent);
+    backdrop-filter: blur(14px);
+  }
+  .portal-mobile-thumb .customer-portal__view-tabs { flex: 1; min-width: 0; padding: 0; gap: 2px; }
+  .portal-mobile-thumb .customer-portal__view-tab { flex: 1; justify-content: center; min-height: 44px; padding: 0 4px; gap: 3px; }
+  .portal-mobile-thumb > button { min-height: 44px; border-radius: var(--ui-r-cta); }
+  .portal-mobile-thumb > span { color: var(--ui-ink-secondary); font-size: .82rem; }
+}
+
+@media (max-width: 370px) {
+  .portal-mobile-thumb .customer-portal__view-tab svg { display: none; }
+}

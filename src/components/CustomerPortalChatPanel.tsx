@@ -36,6 +36,8 @@ import { Button } from '../ui/index.ts';
 import './customer-portal-chat.css';
 
 export type CustomerPortalChatPanelProps = {
+  scene?: 'crisp' | 'expressive';
+  mobileShell?: boolean;
   client: SupabaseClient;
   token: string;
   portal: CustomerPortalInfo;
@@ -103,6 +105,8 @@ function roomKindLabel(room: CustomerPortalAuthorizedChatRoom): string {
 }
 
 export default function CustomerPortalChatPanel({
+  scene = 'crisp',
+  mobileShell = false,
   client,
   token,
   portal,
@@ -141,7 +145,7 @@ export default function CustomerPortalChatPanel({
 
   if (!rooms.length || !currentRoom) {
     return (
-      <section className="portal-chat portal-chat--empty" aria-label="现场聊天">
+      <section data-ui-scene={scene} data-mobile-shell={mobileShell || undefined} className="portal-chat portal-chat--empty" aria-label="现场聊天">
         <MessageSquare size={22} aria-hidden="true" />
         <p>当前未授权任何现场聊天室。</p>
       </section>
@@ -149,7 +153,7 @@ export default function CustomerPortalChatPanel({
   }
 
   return (
-    <section className="portal-chat" aria-label="现场聊天" data-ui-scene="crisp">
+    <section data-mobile-shell={mobileShell || undefined} className="portal-chat" aria-label="现场聊天" data-ui-scene={scene}>
       <div className="portal-chat__rooms" role="tablist" aria-label="已授权聊天室">
         {rooms.map(room => {
           const selected = room.roomId === currentRoom.roomId;
@@ -184,7 +188,7 @@ export default function CustomerPortalChatPanel({
         })}
       </div>
 
-      <PortalChatRoomView
+      <PortalChatRoomView scene={scene}
         key={currentRoom.roomId}
         client={client}
         token={token}
@@ -202,6 +206,7 @@ export default function CustomerPortalChatPanel({
 }
 
 function PortalChatRoomView({
+  scene,
   client,
   token,
   portal,
@@ -213,6 +218,7 @@ function PortalChatRoomView({
   onSendingChange,
   onReloadPortal,
 }: {
+  scene: NonNullable<CustomerPortalChatPanelProps['scene']>;
   client: SupabaseClient;
   token: string;
   portal: CustomerPortalInfo;
@@ -533,7 +539,7 @@ function PortalChatRoomView({
         <Button
           variant="ghost"
           size="sm"
-          scene="crisp"
+          scene={scene}
           disabled={status === 'loading'}
           onClick={() => (status === 'denied' ? onReloadRef.current() : refreshRef.current())}
         >
@@ -549,7 +555,7 @@ function PortalChatRoomView({
           <Button
             variant="ghost"
             size="sm"
-            scene="crisp"
+            scene={scene}
             onClick={() => (status === 'denied' ? onReloadRef.current() : refreshRef.current())}
           >
             {status === 'denied' ? '重新载入' : '重试'}
@@ -574,7 +580,7 @@ function PortalChatRoomView({
             <Button
               variant="ghost"
               size="sm"
-              scene="crisp"
+              scene={scene}
               disabled={loadingOlder}
               onClick={() => void loadOlder()}
             >
@@ -683,7 +689,7 @@ function PortalChatRoomView({
                 aria-label="聊天输入框（已禁用）"
                 placeholder="请联系主办团队完善客户名称后再发言…"
               />
-              <Button type="button" variant="primary" size="md" scene="crisp" disabled>
+              <Button type="button" variant="primary" size="md" scene={scene} disabled>
                 <Send size={14} aria-hidden="true" />
                 发送
               </Button>
@@ -700,7 +706,7 @@ function PortalChatRoomView({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    scene="crisp"
+                    scene={scene}
                     disabled={sending || draftOverLimit}
                     onClick={() => void submitMessage(draft)}
                   >
@@ -735,7 +741,7 @@ function PortalChatRoomView({
                 type="submit"
                 variant="primary"
                 size="md"
-                scene="crisp"
+                scene={scene}
                 loading={sending}
                 disabled={!canSendNow || sending || !draft.trim() || draftOverLimit}
               >

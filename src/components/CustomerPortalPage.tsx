@@ -34,7 +34,11 @@ import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
+import type { AppearanceScene } from '../lib/appearance.ts';
+import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
+import { MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar } from './CustomerPortalMobileShell.tsx';
 import './customer-portal.css';
+import './customer-portal-mobile.css';
 
 type Phase = 'loading' | 'ready' | 'invalid' | 'unavailable';
 type StatusFilter = 'all' | 'pending' | 'pending_allocation' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
@@ -53,7 +57,7 @@ type EditFields = {
 };
 type FieldKey = keyof EditFields;
 type Choice = 'mine' | 'theirs';
-type ProductDraft = { id: number; name: string; quantity: string; price: string; cap: string };
+type ProductDraft = ReturnType<typeof blankProduct>;
 type EditSession = {
   base: CustomerPortalTask;
   fields: EditFields;
@@ -76,6 +80,7 @@ type AddSession = {
   nextId: number;
   error: string;
   submitting: boolean;
+  feedback?: string;
   attempt?: { payload: string; id: string };
 };
 
@@ -232,10 +237,6 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-function blankProduct(id: number): ProductDraft {
-  return { id, name: '', quantity: '1', price: '', cap: '' };
-}
-
 function fieldModeOf(key: FieldKey, policy: CustomerPortalFieldPolicy): CustomerPortalFieldMode {
   switch (key) {
     case 'itemName':
@@ -254,10 +255,6 @@ function fieldModeOf(key: FieldKey, policy: CustomerPortalFieldPolicy): Customer
   }
 }
 
-function priorityInitialFor(mode: CustomerPortalFieldMode): DemandPriority | '' {
-  return mode === 'optional' ? 'normal' : '';
-}
-
 function noticeKeyOf(linkId: string, notice: CustomerPortalActiveNotice): string {
   return `${linkId}:${notice.version}:${notice.contentHash}`;
 }
@@ -266,13 +263,13 @@ function noticeKeyOf(linkId: string, notice: CustomerPortalActiveNotice): string
    Small presentational pieces
    -------------------------------------------------------------------------- */
 
-function LockReasonPopover({ reason, itemName }: { reason: CustomerPortalLockReason | null; itemName: string }) {
+function LockReasonPopover({ scene: portalScene, reason, itemName }: { scene: AppearanceScene; reason: CustomerPortalLockReason | null; itemName: string }) {
   const label = portalLockReasonLabel(reason) || '该需求当前已锁定，暂不可修改';
   return <Popover>
     <PopoverTrigger className="customer-portal__lock-trigger" aria-label={`查看锁定原因：${itemName}`} title="查看锁定原因">
       <Lock size={14} aria-hidden="true" />
     </PopoverTrigger>
-    <PopoverContent scene="crisp" side="top" align="end" className="max-w-[260px]">
+    <PopoverContent scene={portalScene} side="top" align="end" className="max-w-[260px]">
       <PopoverTitle>暂不可修改</PopoverTitle>
       <PopoverDescription>{label}</PopoverDescription>
     </PopoverContent>
@@ -299,7 +296,8 @@ function BoothInfoLink({ url, label }: { url: string | null | undefined; label: 
   </a>;
 }
 
-function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
+function WithdrawDialog({ scene: portalScene, task, open, onOpenChange, onConfirm }: {
+  scene: AppearanceScene;
   task?: CustomerPortalTask;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -320,7 +318,7 @@ function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
   }
 
   return <Dialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}>
-    <DialogContent size="sm" scene="crisp" closeLabel="取消撤回">
+    <DialogContent size="sm" scene={portalScene} closeLabel="取消撤回">
       <DialogHeader>
         <DialogTitle>撤回这项需求？</DialogTitle>
         <DialogDescription>
@@ -329,8 +327,8 @@ function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
       </DialogHeader>
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
       <DialogFooter>
-        <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
-        <Button variant="danger" size="md" scene="crisp" loading={busy} onClick={() => void confirm()}>
+        <Button variant="ghost" size="md" scene={portalScene} disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
+        <Button variant="danger" size="md" scene={portalScene} loading={busy} onClick={() => void confirm()}>
           <Undo2 size={14} aria-hidden="true" />撤回需求
         </Button>
       </DialogFooter>
@@ -342,7 +340,8 @@ function WithdrawDialog({ task, open, onOpenChange, onConfirm }: {
    Task editor (editable links, unlocked tasks only)
    -------------------------------------------------------------------------- */
 
-function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDirtyChange }: {
+function TaskEditor({ scene: portalScene, task, draft, fieldPolicy, sessions, actions, onSaved, onDirtyChange }: {
+  scene: AppearanceScene;
   task: CustomerPortalTask;
   draft: DemandImageDraft;
   fieldPolicy: CustomerPortalFieldPolicy;
@@ -561,13 +560,13 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
         </div>
       </div>
       {versionDrift ? <div className="customer-portal-detail__conflict-actions">
-        <Button variant="tonal" size="sm" scene="crisp" aria-expanded={showDiff} onClick={() => setShowDiff(value => !value)}>
+        <Button variant="tonal" size="sm" scene={portalScene} aria-expanded={showDiff} onClick={() => setShowDiff(value => !value)}>
           {showDiff ? '收起差异' : '查看差异'}
         </Button>
-        <Button variant="secondary" size="sm" scene="crisp" disabled={uploading} onClick={acceptLatest}>载入最新状态</Button>
+        <Button variant="secondary" size="sm" scene={portalScene} disabled={uploading} onClick={acceptLatest}>载入最新状态</Button>
       </div> : <div className="customer-portal-detail__conflict-actions">
         <span className="customer-portal-detail__hint" role="status">正在载入最新状态…</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={actions.reload}><RotateCw size={13} aria-hidden="true" />重新载入</Button>
+        <Button variant="ghost" size="sm" scene={portalScene} onClick={actions.reload}><RotateCw size={13} aria-hidden="true" />重新载入</Button>
       </div>}
       {showDiff && versionDrift && <div className="customer-portal-detail__diff">
         {diffKeys.length === 0 ? <p className="customer-portal-detail__hint">最新内容与你的修改一致，可直接继续。</p>
@@ -590,7 +589,7 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
                     </div>;
                   })}
                 </div>
-                <SegmentedControl<Choice> aria-label={`${fieldLabels[key]}保留哪一方`} size="sm" scene="crisp" value={choice}
+                <SegmentedControl<Choice> aria-label={`${fieldLabels[key]}保留哪一方`} size="sm" scene={portalScene} value={choice}
                   onValueChange={value => setChoices(previous => ({ ...previous, [key]: value }))}>
                   <SegmentedControlItem value="mine">保留我的</SegmentedControlItem>
                   <SegmentedControlItem value="theirs">采用最新</SegmentedControlItem>
@@ -598,7 +597,7 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
               </li>;
             })}
           </ul>}
-        <Button variant="primary" size="sm" scene="crisp" disabled={uploading} onClick={applyChoices}>按所选内容继续编辑</Button>
+        <Button variant="primary" size="sm" scene={portalScene} disabled={uploading} onClick={applyChoices}>按所选内容继续编辑</Button>
       </div>}
     </section>}
     {hasHiddenField && <p className="customer-portal-detail__hint" role="status">
@@ -661,8 +660,8 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
       onUploadingChange={setUploading} disabled={busy} />
     {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
     <div className="customer-portal-detail__actions">
-      <Button variant="ghost" size="md" scene="crisp" disabled={!dirty || busy || uploading} onClick={acceptLatest}>还原</Button>
-      <Button type="submit" variant="primary" size="md" scene="crisp" loading={busy} disabled={!dirty || busy || uploading || conflict}>
+      <Button variant="ghost" size="md" scene={portalScene} disabled={!dirty || busy || uploading} onClick={acceptLatest}>还原</Button>
+      <Button type="submit" variant="primary" size="md" scene={portalScene} loading={busy} disabled={!dirty || busy || uploading || conflict}>
         {busy ? '正在保存…' : '保存修改'}
       </Button>
     </div>
@@ -673,7 +672,8 @@ function TaskEditor({ task, draft, fieldPolicy, sessions, actions, onSaved, onDi
    Task detail (view + optional editor)
    -------------------------------------------------------------------------- */
 
-function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
+function TaskDetail({ scene: portalScene, task, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
+  scene: AppearanceScene;
   task: CustomerPortalTask;
   managed: ManagedTask;
   portal: CustomerPortalInfo;
@@ -696,7 +696,7 @@ function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, ed
   const boothImages = task.externalImages.filter(image => image.source === 'booth');
   const boothCode = task.boothCode;
 
-  return <div className="customer-portal-detail" data-ui-scene="crisp">
+  return <div className="customer-portal-detail" data-ui-scene={portalScene}>
     <header className="customer-portal-detail__head">
       <div className="customer-portal-detail__badges">
         <button type="button" className="customer-portal-detail__booth-pill" onClick={onOpenBooth}
@@ -708,7 +708,7 @@ function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, ed
         <span className="customer-portal__status" data-status={status}>{statusLabels[status]}</span>
         {task.priority !== 'normal' && <span className="customer-portal__priority" data-priority={task.priority}>{priorityLabels[task.priority]}</span>}
       </div>
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭需求详情" onClick={onClose}>
+      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭需求详情" onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>
     </header>
@@ -757,14 +757,14 @@ function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, ed
         onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(task.demandImages), index)} />
     </section>}
 
-    {editable && <TaskEditor key={task.taskId} task={task} draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
+    {editable && <TaskEditor scene={portalScene} key={task.taskId} task={task} draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
       sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
     {editable && canRemove && <div className="customer-portal-detail__withdraw">
       <div>
         <strong>不再需要这项商品？</strong>
         <p>尚未开始购买的需求可以撤回。</p>
       </div>
-      <Button variant="danger" size="sm" scene="crisp" onClick={onRequestWithdraw}>
+      <Button variant="danger" size="sm" scene={portalScene} onClick={onRequestWithdraw}>
         <Trash2 size={13} aria-hidden="true" />撤回需求
       </Button>
     </div>}
@@ -775,7 +775,8 @@ function TaskDetail({ task, managed, portal, canEdit, canRemove, fieldPolicy, ed
    Booth detail
    -------------------------------------------------------------------------- */
 
-function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
+function BoothDetail({ scene: portalScene, task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
+  scene: AppearanceScene;
   task: CustomerPortalTask;
   boothTasks: readonly CustomerPortalTask[];
   canAdd: boolean;
@@ -785,13 +786,13 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
 }) {
   const images = [...new Map(boothTasks.flatMap(item => item.externalImages.filter(image => image.source === 'booth'))
     .map(image => [image.url, image] as const)).values()];
-  return <div className="customer-portal-detail" data-ui-scene="crisp">
+  return <div className="customer-portal-detail" data-ui-scene={portalScene}>
     <header className="customer-portal-detail__head">
       <div className="customer-portal-detail__badges">
         <span className="customer-portal-detail__booth-code ui-mono">{task.boothCode || '未匹配摊位'}</span>
         {task.joinedBoothCodes && <span className="customer-portal-detail__tag" title={task.joinedBoothCodes.join(' ＋ ')}>合摊</span>}
       </div>
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭摊位详情" onClick={onClose}>
+      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭摊位详情" onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>
     </header>
@@ -815,7 +816,7 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
     <ImageStrip images={images} label="品书图" />
     <p className="customer-portal-detail__hint">社团名、摊位链接与品书图由主办团队维护，此处仅供核对。</p>
     {canAdd && onAdd && <div className="customer-portal-detail__actions">
-      <Button variant="primary" size="md" scene="crisp" onClick={onAdd}><Plus size={14} aria-hidden="true" />为此摊位新增需求</Button>
+      <Button variant="primary" size="md" scene={portalScene} onClick={onAdd}><Plus size={14} aria-hidden="true" />为此摊位新增需求</Button>
     </div>}
   </div>;
 }
@@ -824,7 +825,8 @@ function BoothDetail({ task, boothTasks, canAdd, onClose, onOpenTask, onAdd }: {
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fieldPolicy, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transitioning, catalog, fieldPolicy, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+  scene: AppearanceScene;
   sessionKey: number;
   draft: DemandImageDraft;
   sessions: MutableRefObject<Map<number, AddSession>>;
@@ -836,11 +838,13 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
   target: AddTarget;
   actions: PortalActions;
   onClose: () => void;
-  onAdded: (taskIds: readonly string[], message: string) => Promise<void>;
+  onAdded: (taskIds: readonly string[], message: string, options?: { keepOpen: boolean }) => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const formId = useId();
   const savedSession = sessions.current.get(sessionKey);
+  const boothInput = useRef<HTMLDivElement>(null);
+  const [feedback, setFeedback] = useState(savedSession?.feedback ?? '');
   const usableHalls = useMemo(() => catalog.halls.filter(hall => hall.canAdd !== false && hall.booths.length > 0
     && !frozenDays.includes(hall.day)), [catalog, frozenDays]);
   const dayOptions = useMemo(() => [...new Set(usableHalls.map(hall => hall.day))]
@@ -865,7 +869,7 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
     boothId: firstBooth?.id,
     partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   }, undefined, hall?.numbering);
-  const priorityInitial = priorityInitialFor(fieldPolicy.priority);
+  const priorityInitial = initialPortalPriority(fieldPolicy.priority);
   const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
   const [note, setNote] = useState(() => savedSession?.note ?? '');
   const [demandImages, setDemandImages] = useState<string[]>(() => savedSession?.demandImages ?? []);
@@ -921,6 +925,7 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
       day,
       hallId,
       boothValue,
+      feedback,
       boothId: selectedBoothId,
       partnerId: selectedPartnerId,
       priority,
@@ -932,7 +937,7 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
       submitting: submitting.current || transitioning,
       attempt: attempt.current,
     });
-  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, demandImages, error, transitioning]);
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, demandImages, error, feedback, transitioning]);
 
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
   useEffect(() => () => {
@@ -963,6 +968,8 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (formLocked || submitting.current) return;
+    const keepOpen = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'continue';
+    setFeedback('');
     setError('');
     let submission: CustomerPortalAddDraft;
     try {
@@ -1023,6 +1030,25 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
       draft.retain();
       if (controller.signal.aborted) return;
       rpcSucceeded = true;
+      if (keepOpen) {
+        const reset = nextPortalAddDraft(day, hallId, nextId.current++, fieldPolicy);
+        const message = '已新增 ' + result.taskIds.length + ' 项需求，可以继续录入。';
+        sessions.current.set(sessionKey, { ...reset, feedback: message });
+        field.reset();
+        setProducts(reset.products);
+        setNote(reset.note);
+        setDemandImages(reset.demandImages);
+        setPriority(reset.priority);
+        setError(reset.error);
+        setAttempt(reset.attempt);
+        setSessionSubmitting(false);
+        setBusy(false);
+        dirtyReporter.current(reset.dirty);
+        setFeedback(message);
+        void onAdded(result.taskIds, message, { keepOpen: true });
+        requestAnimationFrame(() => boothInput.current?.querySelector('input')?.focus());
+        return;
+      }
       setSessionSubmitting(true);
       dirtyReporter.current(false);
       await onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。`);
@@ -1052,14 +1078,15 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
 
   const boothName = selected?.boothName;
   const boothInfoUrl = selected?.boothInfoUrl ?? null;
-  return <form className="customer-portal-detail customer-portal-detail__form" data-ui-scene="crisp" onSubmit={submit}
+  return <form className="customer-portal-detail customer-portal-detail__form" data-ui-scene={portalScene} onSubmit={submit}
     aria-labelledby={`${formId}-title`} noValidate>
     <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
+      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
         <X size={15} aria-hidden="true" />
       </Button>
     </header>
+    {feedback && <p className="customer-portal-detail__hint" role="status">{feedback}</p>}
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>摊位</legend>
@@ -1078,7 +1105,7 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
             </select>
           </label>
         </div>
-        <div className="customer-portal-detail__booth-input">
+        <div ref={boothInput} className="customer-portal-detail__booth-input">
           <TaskEntryCombobox label="摊位编号" value={field.value} maxLength={40} required disabled={!hall || locked}
             placeholder={hall ? '例如 A-01、A-01a 或合摊 A-01ab' : '请先选择展厅'} emptyText="没有匹配的摊位"
             hideOptions={field.hideOptions} message={field.locationError}
@@ -1107,7 +1134,7 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
             return <li key={product.id} className="customer-portal-detail__product">
               <div className="customer-portal-detail__product-head">
                 <strong className="ui-num">商品 {index + 1}</strong>
-                {products.length > 1 && <Button variant="ghost" size="sm" scene="crisp" disabled={locked} aria-label={`移除商品 ${index + 1}`}
+                {products.length > 1 && <Button variant="ghost" size="sm" scene={portalScene} disabled={locked} aria-label={`移除商品 ${index + 1}`}
                   onClick={() => setProducts(previous => previous.filter(item => item.id !== product.id))}>
                   <X size={13} aria-hidden="true" />移除
                 </Button>}
@@ -1149,7 +1176,7 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
             </li>;
           })}
         </ol>
-        <Button variant="secondary" size="sm" scene="crisp" disabled={locked || products.length >= MAX_PRODUCTS}
+        <Button variant="secondary" size="sm" scene={portalScene} disabled={locked || products.length >= MAX_PRODUCTS}
           onClick={() => setProducts(previous => [...previous, blankProduct(nextId.current++)])}>
           <Plus size={13} aria-hidden="true" />再加一项商品
         </Button>
@@ -1176,10 +1203,11 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
         onUploadingChange={setUploading} disabled={locked} multiProductHint={products.length > 1 && demandImages.length > 0} />
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
       <div className="customer-portal-detail__actions">
-        <Button variant="ghost" size="md" scene="crisp" disabled={formLocked} onClick={onClose}>取消</Button>
-        <Button type="submit" variant="primary" size="md" scene="crisp" loading={locked} disabled={formLocked}>
+        <Button variant="ghost" size="md" scene={portalScene} disabled={formLocked} onClick={onClose}>取消</Button>
+        <Button type="submit" variant="primary" size="md" scene={portalScene} loading={locked} disabled={formLocked}>
           {locked ? '正在提交…' : '提交需求'}
         </Button>
+        <Button type="submit" value="continue" variant="secondary" size="md" scene={portalScene} disabled={formLocked}>添加并继续</Button>
       </div>
     </>}
   </form>;
@@ -1189,7 +1217,8 @@ function AddDemandForm({ sessionKey, sessions, draft, transitioning, catalog, fi
    Page shell states
    -------------------------------------------------------------------------- */
 
-function PortalNoticeDialog({ client, notice, open, mustRead, updated, onConfirm, onClose }: {
+function PortalNoticeDialog({ scene: portalScene, client, notice, open, mustRead, updated, onConfirm, onClose }: {
+  scene: AppearanceScene;
   client: ReturnType<typeof getCustomerPortalAnonClient>;
   notice: CustomerPortalActiveNotice;
   open: boolean;
@@ -1203,7 +1232,7 @@ function PortalNoticeDialog({ client, notice, open, mustRead, updated, onConfirm
     if (mustRead) return;
     onClose();
   }}>
-    <DialogContent size="md" scene="crisp" showClose={!mustRead} closeLabel="关闭填写须知"
+    <DialogContent size="md" scene={portalScene} showClose={!mustRead} closeLabel="关闭填写须知"
       className="customer-portal-notice-dialog">
       <DialogHeader className="customer-portal-notice-dialog__head" data-must-read={mustRead || undefined}>
         <span className="customer-portal-notice-dialog__icon" data-tone={updated ? 'warn' : 'accent'} aria-hidden="true">
@@ -1230,24 +1259,24 @@ function PortalNoticeDialog({ client, notice, open, mustRead, updated, onConfirm
       </DialogBody>
       <DialogFooter>
         {mustRead
-          ? <Button variant="primary" size="md" scene="crisp" onClick={onConfirm}>
+          ? <Button variant="primary" size="md" scene={portalScene} onClick={onConfirm}>
             <Check size={14} aria-hidden="true" />我已阅读并知晓
           </Button>
-          : <Button variant="primary" size="md" scene="crisp" onClick={onClose}>我知道了</Button>}
+          : <Button variant="primary" size="md" scene={portalScene} onClick={onClose}>我知道了</Button>}
       </DialogFooter>
     </DialogContent>
   </Dialog>;
 }
 
-function PortalTopbar({ children }: { children?: ReactNode }) {
+function PortalTopbar({ scene: portalScene, children }: { scene: AppearanceScene; children?: ReactNode }) {
   return <header className="customer-portal__topbar">
     <div className="customer-portal__brand">
       <img src="/icon.svg" alt="" width="28" height="28" className="customer-portal__brand-mark" />
       <span>ソクバイ</span>
     </div>
     <div className="customer-portal__topbar-main">{children}</div>
-    <div className="customer-portal__topbar-actions" data-ui-root="" data-ui-scene="crisp">
-      <AppearanceSwitcher variant="popover" scene="crisp" side="bottom" align="end" />
+    <div className="customer-portal__topbar-actions" data-ui-root="" data-ui-scene={portalScene}>
+      <AppearanceSwitcher compact={portalScene === 'expressive'} variant="popover" scene={portalScene} side="bottom" align="end" />
     </div>
   </header>;
 }
@@ -1342,6 +1371,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const addKey = useRef(0);
   const guardTitleId = useId();
   const guardDescriptionId = useId();
+  const isMobileTouch = useMediaQuery(MOBILE_PORTAL_MEDIA_QUERY);
+  const portalScene = resolvePortalScene(isMobileTouch);
   const compact = useMediaQuery('(max-width: 959px)');
 
   function getEditDraft(taskId: string) {
@@ -1633,7 +1664,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
     return true;
   });
-  const activeFilterCount = [day, hall, status !== 'all' ? status : ''].filter(Boolean).length;
+  const secondaryFilterCount = activePortalSecondaryFilters(day, hall);
+  const activeFilterCount = secondaryFilterCount + Number(status !== 'all');
   const hasFilters = Boolean(activeFilterCount || terms.length);
   const progressPercent = summary.total ? Math.round((summary.recorded / summary.total) * 100) : 0;
 
@@ -1867,7 +1899,12 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     void load();
   }
 
-  async function handleAdded(taskIds: readonly string[], message: string) {
+  async function handleAdded(taskIds: readonly string[], message: string, options?: { keepOpen: boolean }) {
+    if (options?.keepOpen) {
+      setPendingSwitch(undefined);
+      void load();
+      return;
+    }
     const activeKey = panel.kind === 'add' ? panel.key : null;
     if (activeKey !== null) {
       const current = addSessions.current.get(activeKey);
@@ -1898,26 +1935,26 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   }
 
   if (phase === 'invalid') {
-    return <main className="customer-portal" data-ui-root="" data-ui-scene="crisp" data-portal-state="invalid">
-      <PortalTopbar />
+    return <main className="customer-portal" data-ui-root="" data-ui-scene={portalScene} data-portal-state="invalid">
+      <PortalTopbar scene={portalScene} />
       <PortalStateCard tone="danger" title="分享链接不可用" message={INVALID_MESSAGE} />
     </main>;
   }
 
   if (phase === 'unavailable' || (phase === 'loading' && !client)) {
-    return <main className="customer-portal" data-ui-root="" data-ui-scene="crisp" data-portal-state="unavailable">
-      <PortalTopbar />
+    return <main className="customer-portal" data-ui-root="" data-ui-scene={portalScene} data-portal-state="unavailable">
+      <PortalTopbar scene={portalScene} />
       <PortalStateCard tone="warn" title="暂时无法打开需求清单"
         message={client ? '暂时无法读取客户清单，请检查网络后重试。' : '服务暂时不可用，请稍后再试。'}
-        action={client ? <Button variant="primary" size="md" scene="crisp" loading={refreshing} onClick={() => void load()}>
+        action={client ? <Button variant="primary" size="md" scene={portalScene} loading={refreshing} onClick={() => void load()}>
           <RotateCw size={14} aria-hidden="true" />重新读取
         </Button> : undefined} />
     </main>;
   }
 
   if (phase === 'loading' || !snapshot || !portal) {
-    return <main className="customer-portal" data-ui-root="" data-ui-scene="crisp" data-portal-state="loading">
-      <PortalTopbar />
+    return <main className="customer-portal" data-ui-root="" data-ui-scene={portalScene} data-portal-state="loading">
+      <PortalTopbar scene={portalScene} />
       <PortalSkeleton />
     </main>;
   }
@@ -1955,7 +1992,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     return `可在详情中修改${parts.join('、')}${withdraw}。`;
   }
 
-  function renderRow(task: ManagedTask, meta: TaskRenderMeta) {
+  function renderRow(task: ManagedTask, meta?: TaskRenderMeta) {
     const info = taskMap.get(task.row.taskId);
     if (!info) return null;
     const id = info.taskId;
@@ -1969,6 +2006,26 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         key: `request-${i}-${image.url}`, kind: 'external' as const, url: image.url, alt: `商品图 ${i + 1}`,
       })),
     ];
+    const itemHeading = <span className="customer-portal__item-line">
+      <strong>{info.itemName}</strong>
+      {info.priority !== 'normal' && <span className="customer-portal__priority" data-priority={info.priority}>{priorityLabels[info.priority]}</span>}
+      {info.locked && <span className="customer-portal__lock-chip"><Lock size={10} aria-hidden="true" />已锁定</span>}
+    </span>;
+    const images = <PortalRowImageStrip items={rowImages} signedUrls={signedUrls} failedPaths={failedImagePaths}
+      onImageError={handleSignedImageError} onOpenPreview={(items, index) => openPreview(info.itemName, items, index)} />;
+    const statusBadge = <><span className="customer-portal__status" data-status={rowStatus}>{statusLabels[rowStatus]}</span>
+        {rowStatus === 'pending' && info.executionStatus !== 'assigned' && <small className="customer-portal__exec">{executionLabels[info.executionStatus]}</small>}</>;
+    const prices = <><span className="ui-mono">{money(info.referenceUnitPriceMinor)} × {info.quantityRequested}</span>
+        {purchase ? <span className="ui-mono" data-kind="actual">实 {money(purchase.unitPriceMinor)} × {purchase.quantity}</span>
+          : info.maxUnitPriceMinor != null && <span className="ui-mono" data-kind="cap">上限 {money(info.maxUnitPriceMinor)}</span>}</>;
+    if (!meta) return <div className="portal-mobile-product" data-highlight={highlight.has(id) || undefined}>
+      <button type="button" data-task-trigger={id} aria-current={current || undefined} onClick={() => requestOpenTask(id)}>
+        <span className="portal-mobile-product__heading">{itemHeading}<span>{statusBadge}</span></span>
+        <span className="portal-mobile-product__prices ui-mono">{prices}</span>
+        {info.note && <small className="customer-portal__note-preview">{info.note}</small>}
+      </button>
+      {images}
+    </div>;
     return <tr className="task-management-task-row customer-portal__row" data-flat-row={meta.hideCustomerRow || undefined}
       data-last-item={meta.isLastInCustomer || undefined} data-locked={info.locked || undefined}
       data-current={current || undefined} data-highlight={highlight.has(id) || undefined}
@@ -1976,36 +2033,28 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       <td>
         <button type="button" className="customer-portal__item-trigger" data-task-trigger={id}
           aria-current={current ? 'true' : undefined} onClick={() => requestOpenTask(id)}>
-          <span className="customer-portal__item-line">
-            <strong>{info.itemName}</strong>
-            {info.priority !== 'normal' && <span className="customer-portal__priority" data-priority={info.priority}>{priorityLabels[info.priority]}</span>}
-            {info.locked && <span className="customer-portal__lock-chip"><Lock size={10} aria-hidden="true" />已锁定</span>}
-          </span>
+          {itemHeading}
           {info.note && <small className="customer-portal__note-preview">{info.note}</small>}
         </button>
-        <PortalRowImageStrip items={rowImages} signedUrls={signedUrls} failedPaths={failedImagePaths}
-          onImageError={handleSignedImageError} onOpenPreview={(items, index) => openPreview(info.itemName, items, index)} />
+        {images}
       </td>
       <td>
-        <span className="customer-portal__status" data-status={rowStatus}>{statusLabels[rowStatus]}</span>
-        {rowStatus === 'pending' && info.executionStatus !== 'assigned' && <small className="customer-portal__exec">{executionLabels[info.executionStatus]}</small>}
+        {statusBadge}
       </td>
       <td className="customer-portal__money">
-        <span className="ui-mono">{money(info.referenceUnitPriceMinor)} × {info.quantityRequested}</span>
-        {purchase ? <span className="ui-mono" data-kind="actual">实 {money(purchase.unitPriceMinor)} × {purchase.quantity}</span>
-          : info.maxUnitPriceMinor != null && <span className="ui-mono" data-kind="cap">上限 {money(info.maxUnitPriceMinor)}</span>}
+        {prices}
       </td>
       <td data-stop-row className="customer-portal__actions">
         {editable ? <span className="customer-portal__action-group">
-          <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label={`编辑 ${info.itemName}`} title="编辑需求"
+          <Button variant="ghost" size="icon" scene={portalScene} className="size-8" aria-label={`编辑 ${info.itemName}`} title="编辑需求"
             onClick={() => requestOpenTask(id)}>
             <Pencil size={14} aria-hidden="true" />
           </Button>
-          {canRemove && <Button variant="ghost" size="icon" scene="crisp" className="customer-portal__withdraw-action size-8"
+          {canRemove && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal__withdraw-action size-8"
             aria-label={`撤回 ${info.itemName}`} title="撤回需求" onClick={() => setRowWithdrawId(id)}>
             <Undo2 size={14} aria-hidden="true" />
           </Button>}
-        </span> : info.locked ? <LockReasonPopover reason={info.lockReason} itemName={info.itemName} />
+        </span> : info.locked ? <LockReasonPopover scene={portalScene} reason={info.lockReason} itemName={info.itemName} />
           : <span className="customer-portal__row-chevron" aria-hidden="true"><ChevronRight size={15} /></span>}
       </td>
     </tr>;
@@ -2017,14 +2066,14 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     const task = taskMap.get(panel.taskId);
     const managedTask = managedMap.get(panel.taskId);
     detailTitle = task ? task.itemName : '需求详情';
-    detail = task && managedTask ? <TaskDetail key={task.taskId} task={task} managed={managedTask} portal={portal}
+    detail = task && managedTask ? <TaskDetail scene={portalScene} key={task.taskId} task={task} managed={managedTask} portal={portal}
       canEdit={canEdit} canRemove={canRemove} fieldPolicy={fieldPolicy}
       editSessions={editSessions} actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
       onRequestWithdraw={() => setRowWithdrawId(task.taskId)} onDirtyChange={reportDirty} />
-      : <div className="customer-portal-detail" data-ui-scene="crisp">
+      : <div className="customer-portal-detail" data-ui-scene={portalScene}>
         <p className="customer-portal-detail__hint" role="status">这项需求已不在清单中，可能已被撤回或调整。</p>
         <div className="customer-portal-detail__actions">
-          <Button variant="secondary" size="md" scene="crisp" onClick={requestClose}>返回清单</Button>
+          <Button variant="secondary" size="md" scene={portalScene} onClick={requestClose}>返回清单</Button>
         </div>
       </div>;
   } else if (panel.kind === 'booth') {
@@ -2038,13 +2087,13 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         && item.booths.some(booth => booth.id === (task.joinedBoothIds?.[0] ?? task.eventBoothId)));
       const booth = location?.booths.find(item => item.id === (task.joinedBoothIds?.[0] ?? task.eventBoothId));
       detailTitle = `摊位 ${task.boothCode || '未匹配摊位'}`;
-      detail = <BoothDetail key={boothKey} task={task} boothTasks={boothTasks} canAdd={canAdd && Boolean(location && booth)}
+      detail = <BoothDetail scene={portalScene} key={boothKey} task={task} boothTasks={boothTasks} canAdd={canAdd && Boolean(location && booth)}
         onClose={requestClose} onOpenTask={requestOpenTask}
         onAdd={location && booth ? () => requestQuickAdd(location, booth, task.joinedBoothIds ? task.boothCode : undefined) : undefined} />;
     }
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
-    detail = <AddDemandForm key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
+    detail = <AddDemandForm scene={portalScene} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
       transitioning={addingSessionKey === panel.key} catalog={catalog} fieldPolicy={fieldPolicy}
       frozenDays={portal.frozenDays} days={days}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}
@@ -2058,8 +2107,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       <p id={guardDescriptionId}>切换到「{pendingSwitch.label}」会放弃未保存的内容。</p>
     </div>
     <div className="customer-portal-detail__guard-actions">
-      <Button variant="secondary" size="sm" scene="crisp" onClick={() => commitSwitch(pendingSwitch.run)}>放弃修改并切换</Button>
-      <Button variant="ghost" size="sm" scene="crisp" onClick={() => setPendingSwitch(undefined)}>留在当前编辑</Button>
+      <Button variant="secondary" size="sm" scene={portalScene} onClick={() => commitSwitch(pendingSwitch.run)}>放弃修改并切换</Button>
+      <Button variant="ghost" size="sm" scene={portalScene} onClick={() => setPendingSwitch(undefined)}>留在当前编辑</Button>
     </div>
   </div> : null;
 
@@ -2091,15 +2140,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         : '只读查看';
   const displayCustomerName = portal.customerName.trim() || '未命名客户';
 
-  return <main className="customer-portal" data-ui-root="" data-ui-scene="crisp" data-portal-mode={portal.accessMode}
-    data-portal-state={portalState}>
-    <PortalTopbar>
-      <div className="customer-portal__identity">
-        <strong className="customer-portal__event" title={portal.eventName}>{portal.eventName}</strong>
-        <span className="customer-portal__customer">
-          <span title={displayCustomerName}>{displayCustomerName}</span> 的需求清单
-        </span>
-      </div>
+  const modeBadges = <>
       {isLiveDirectThrough && (
         <span className="customer-portal__live-pill" role="status">
           <i className="customer-portal__live-dot" aria-hidden="true" />
@@ -2110,44 +2151,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         {canEdit ? <Pencil size={12} aria-hidden="true" /> : <Lock size={12} aria-hidden="true" />}
         {modePillLabel}
       </span>
-      {activeNotice && <Button variant="ghost" size="sm" scene="crisp" className="customer-portal__notice-trigger"
-        aria-label="查看填写须知" title="查看填写须知" onClick={() => setNoticeManualOpen(true)}>
-        <ReceiptText size={14} aria-hidden="true" />填写须知
-      </Button>}
-      <Button variant="ghost" size="icon" scene="crisp" className="customer-portal__refresh size-9" aria-label="刷新清单"
-        title="刷新清单" disabled={refreshing} onClick={() => void load()}>
-        <RotateCw size={15} aria-hidden="true" data-spinning={refreshing || undefined} />
-      </Button>
-    </PortalTopbar>
-
-    <div className="customer-portal__main">
-      <p className="customer-portal__sr" role="status" aria-live="polite">{announcement}</p>
-      {portal.eventFinalized ? <section className="customer-portal__banner" data-tone="danger" role="status">
-        <Lock size={15} aria-hidden="true" /><span>活动已完成最终结算，清单仅供查看。</span>
-      </section> : portal.eventClosed ? <section className="customer-portal__banner" data-tone="warn" role="status">
-        <Lock size={15} aria-hidden="true" /><span>活动已结束，清单仅供查看。如有疑问，请联系主办团队。</span>
-      </section> : portal.accessMode === 'read_only' ? <section className="customer-portal__banner" data-tone="info" role="status">
-        <Info size={15} aria-hidden="true" /><span>此链接为只读查看，可随时了解现场进度。如需修改需求，请联系主办团队。</span>
-      </section> : portal.writeLockReason === 'cutoff_locked' ? <section className="customer-portal__banner" data-tone="warn" role="status">
-        <Lock size={15} aria-hidden="true" /><span>主办团队已开启截单锁定，当前仅供查看进度，暂不可修改需求。</span>
-      </section> : portal.writeLockReason === 'realtime_import_disabled' ? <section className="customer-portal__banner" data-tone="warn" role="status">
-        <Lock size={15} aria-hidden="true" /><span>活动进行中已暂停即时直通改单，未锁定需求暂不可修改，可实时查看现场进度。</span>
-      </section> : null}
-      {expiresSoon && expiresAt && <section className="customer-portal__banner" data-tone="info" role="status">
-        <Info size={15} aria-hidden="true" /><span>此链接将于 <span className="ui-num">{formatTime(portal.expiresAt)}</span> 到期。</span>
-      </section>}
-      {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
-        <AlertTriangle size={15} aria-hidden="true" /><span>{refreshError}</span>
-        <Button variant="ghost" size="sm" scene="crisp" onClick={() => void load()}>重试</Button>
-      </section>}
-      {notice && <section className="customer-portal__notice" data-tone={notice.tone} role="status">
-        <span>{notice.text}</span>
-        <Button variant="ghost" size="icon" scene="crisp" className="size-7" aria-label="关闭提示" onClick={() => setNotice(undefined)}>
-          <X size={13} aria-hidden="true" />
-        </Button>
-      </section>}
-
-      {hasChatRooms && (
+  </>;
+  const viewTabs = hasChatRooms ? (
         <nav className="customer-portal__view-tabs" role="tablist" aria-label="客户页视图切换">
           <button
             type="button"
@@ -2173,11 +2178,60 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             <span className="customer-portal__view-tab-count ui-num">{portal.chatRooms.length}</span>
           </button>
         </nav>
-      )}
+      ) : null;
+
+  return <main className="customer-portal" data-ui-root="" data-ui-scene={portalScene} data-portal-mode={portal.accessMode}
+    data-portal-state={portalState} data-active-tab={effectiveTab}>
+    <PortalTopbar scene={portalScene}>
+      <div className="customer-portal__identity">
+        <strong className="customer-portal__event" title={portal.eventName}>{portal.eventName}</strong>
+        <span className="customer-portal__customer">
+          <span title={displayCustomerName}>{displayCustomerName}</span> 的需求清单
+        </span>
+      </div>
+      {!isMobileTouch && modeBadges}
+      {activeNotice && <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
+        aria-label="查看填写须知" title="查看填写须知" onClick={() => setNoticeManualOpen(true)}>
+        <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && '填写须知'}
+      </Button>}
+      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal__refresh size-9" aria-label="刷新清单"
+        title="刷新清单" disabled={refreshing} onClick={() => void load()}>
+        <RotateCw size={15} aria-hidden="true" data-spinning={refreshing || undefined} />
+      </Button>
+    </PortalTopbar>
+
+    <div className="customer-portal__main">
+      <p className="customer-portal__sr" role="status" aria-live="polite">{announcement}</p>
+      {portal.eventFinalized ? <section className="customer-portal__banner" data-tone="danger" role="status">
+        <Lock size={15} aria-hidden="true" /><span>活动已完成最终结算，清单仅供查看。</span>
+      </section> : portal.eventClosed ? <section className="customer-portal__banner" data-tone="warn" role="status">
+        <Lock size={15} aria-hidden="true" /><span>活动已结束，清单仅供查看。如有疑问，请联系主办团队。</span>
+      </section> : portal.accessMode === 'read_only' ? <section className="customer-portal__banner" data-tone="info" role="status">
+        <Info size={15} aria-hidden="true" /><span>此链接为只读查看，可随时了解现场进度。如需修改需求，请联系主办团队。</span>
+      </section> : portal.writeLockReason === 'cutoff_locked' ? <section className="customer-portal__banner" data-tone="warn" role="status">
+        <Lock size={15} aria-hidden="true" /><span>主办团队已开启截单锁定，当前仅供查看进度，暂不可修改需求。</span>
+      </section> : portal.writeLockReason === 'realtime_import_disabled' ? <section className="customer-portal__banner" data-tone="warn" role="status">
+        <Lock size={15} aria-hidden="true" /><span>活动进行中已暂停即时直通改单，未锁定需求暂不可修改，可实时查看现场进度。</span>
+      </section> : null}
+      {expiresSoon && expiresAt && <section className="customer-portal__banner" data-tone="info" role="status">
+        <Info size={15} aria-hidden="true" /><span>此链接将于 <span className="ui-num">{formatTime(portal.expiresAt)}</span> 到期。</span>
+      </section>}
+      {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
+        <AlertTriangle size={15} aria-hidden="true" /><span>{refreshError}</span>
+        <Button variant="ghost" size="sm" scene={portalScene} onClick={() => void load()}>重试</Button>
+      </section>}
+      {notice && <section className="customer-portal__notice" data-tone={notice.tone} role="status">
+        <span>{notice.text}</span>
+        <Button variant="ghost" size="icon" scene={portalScene} className="size-7" aria-label="关闭提示" onClick={() => setNotice(undefined)}>
+          <X size={13} aria-hidden="true" />
+        </Button>
+      </section>}
+
+      {!isMobileTouch && viewTabs}
 
       {hasChatRooms && client && token && (
         <div className="customer-portal__chat-pane" hidden={effectiveTab !== 'chat'}>
-          <CustomerPortalChatPanel
+          <CustomerPortalChatPanel scene={portalScene} mobileShell={isMobileTouch}
             client={client}
             token={token}
             portal={portal}
@@ -2189,7 +2243,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       )}
 
       <div className="customer-portal__demands-pane" hidden={effectiveTab !== 'demands'}>
-      <section className="customer-portal__kpi" aria-label="需求概览">
+      {isMobileTouch ? <MobilePortalSummary customer={displayCustomerName} badges={modeBadges} summary={summary} /> : <section className="customer-portal__kpi" aria-label="需求概览">
         <article className="customer-portal__kpi-card">
           <h2>需求总数</h2>
           <p className="customer-portal__kpi-value ui-num"><strong>{summary.total}</strong><span>项</span></p>
@@ -2218,7 +2272,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             {summary.actualUnknown > 0 ? ` · ${summary.actualUnknown} 项实付待定` : ''}
           </small>
         </article>
-      </section>
+      </section>}
 
       <section className="customer-portal__toolbar" aria-label="筛选需求">
         <label className="customer-portal__search">
@@ -2229,11 +2283,12 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             <X size={13} aria-hidden="true" />
           </button>}
         </label>
-        {compact ? <Popover>
+        {isMobileTouch ? <MobilePortalFilters scene={portalScene} count={secondaryFilterCount} fields={filterFields}
+          reset={() => { setDay(''); setHall(''); }} /> : compact ? <Popover>
           <PopoverTrigger className="customer-portal__filter-trigger" aria-label={`筛选${activeFilterCount ? `（已选 ${activeFilterCount} 项）` : ''}`}>
             <SlidersHorizontal size={14} aria-hidden="true" />筛选{activeFilterCount > 0 && <span className="ui-num">（{activeFilterCount}）</span>}
           </PopoverTrigger>
-          <PopoverContent scene="crisp" side="bottom" align="end" className="customer-portal-filter-popover w-[280px]">
+          <PopoverContent scene={portalScene} side="bottom" align="end" className="customer-portal-filter-popover w-[280px]">
             <PopoverTitle>筛选需求</PopoverTitle>
             <div className="customer-portal-filter-popover__fields">
               <label className="customer-portal__filter">
@@ -2243,19 +2298,23 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
                 </select>
               </label>
               {filterFields}
-              {hasFilters && <Button variant="ghost" size="sm" scene="crisp" onClick={clearFilters}>重置筛选</Button>}
+              {hasFilters && <Button variant="ghost" size="sm" scene={portalScene} onClick={clearFilters}>重置筛选</Button>}
             </div>
           </PopoverContent>
         </Popover> : <>
           <div className="customer-portal__status-scroll">
-            <SegmentedControl<StatusFilter> aria-label="购买状态" size="sm" scene="crisp" value={status} onValueChange={setStatus}>
+            <SegmentedControl<StatusFilter> aria-label="购买状态" size="sm" scene={portalScene} value={status} onValueChange={setStatus}>
               {statusFilters.map(([value, label]) => <SegmentedControlItem key={value} value={value}>{label}</SegmentedControlItem>)}
             </SegmentedControl>
           </div>
           <div className="customer-portal__filters">{filterFields}</div>
-          {hasFilters && <Button variant="ghost" size="sm" scene="crisp" onClick={clearFilters}>重置筛选</Button>}
+          {hasFilters && <Button variant="ghost" size="sm" scene={portalScene} onClick={clearFilters}>重置筛选</Button>}
         </>}
-        {canAdd && <Button variant="primary" size="md" scene="crisp" className="customer-portal__add" onClick={() => requestAdd()}>
+        {isMobileTouch && <div className="portal-mobile-status" role="group" aria-label="购买状态">
+          {statusFilters.map(([value, label]) => <button key={value} type="button" aria-pressed={status === value}
+            onClick={() => setStatus(value)}>{label}</button>)}
+        </div>}
+        {!isMobileTouch && canAdd && <Button variant="primary" size="md" scene={portalScene} className="customer-portal__add" onClick={() => requestAdd()}>
           <Plus size={15} aria-hidden="true" />新增需求
         </Button>}
       </section>
@@ -2267,7 +2326,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             {hasFilters && <span>共 {managed.length} 项</span>}
           </div>
           <div className="customer-portal__table-wrap">
-            {filtered.length ? <table className="task-management-table customer-portal__table" aria-label="我的需求清单">
+            {filtered.length && isMobileTouch ? <MobilePortalStream tasks={filtered} halls={catalog?.halls} frozenDays={portal.frozenDays}
+              dayLabel={value => dayLabel(value, days)} activeTaskId={activeTaskId} onOpenBooth={requestOpenBooth}
+              onQuickAdd={canAdd ? requestQuickAdd : undefined} renderProduct={task => renderRow(task)} /> : filtered.length ? <table className="task-management-table customer-portal__table" aria-label="我的需求清单">
               <thead><tr>
                 <th scope="col">商品</th>
                 <th scope="col">状态</th>
@@ -2282,8 +2343,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             </table> : <div className="customer-portal__empty">
               <ClipboardList size={22} aria-hidden="true" />
               <p>{managed.length ? '没有符合筛选条件的需求。' : '目前还没有需求。'}</p>
-              {managed.length > 0 ? <Button variant="tonal" size="sm" scene="crisp" onClick={clearFilters}>清除筛选</Button>
-                : canAdd && <Button variant="primary" size="sm" scene="crisp" onClick={() => requestAdd()}>
+              {managed.length > 0 ? <Button variant="tonal" size="sm" scene={portalScene} onClick={clearFilters}>清除筛选</Button>
+                : canAdd && <Button variant="primary" size="sm" scene={portalScene} onClick={() => requestAdd()}>
                   <Plus size={14} aria-hidden="true" />新增需求
                 </Button>}
             </div>}
@@ -2302,7 +2363,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             <ClipboardList size={24} aria-hidden="true" />
             <strong>选择一项需求查看详情</strong>
             <p>{detailPlaceholderText()}</p>
-            {canAdd && <Button variant="primary" size="md" scene="crisp" onClick={() => requestAdd()}>
+            {canAdd && <Button variant="primary" size="md" scene={portalScene} onClick={() => requestAdd()}>
               <Plus size={14} aria-hidden="true" />新增需求
             </Button>}
           </div>}
@@ -2316,24 +2377,26 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       </footer>
     </div>
 
-    {compact && effectiveTab === 'demands' && canAdd && panel.kind === 'none' && <Button variant="primary" size="lg" scene="crisp" className="customer-portal__fab"
+    {isMobileTouch && panel.kind === 'none' && <MobilePortalThumbBar scene={portalScene} tabs={viewTabs}
+      count={summary.total} recorded={summary.recorded} onAdd={effectiveTab === 'demands' && canAdd ? () => requestAdd() : undefined} />}
+    {!isMobileTouch && compact && effectiveTab === 'demands' && canAdd && panel.kind === 'none' && <Button variant="primary" size="lg" scene={portalScene} className="customer-portal__fab"
       aria-label="新增需求" onClick={() => requestAdd()}>
       <Plus size={18} aria-hidden="true" />新增需求
     </Button>}
 
     {compact && <Dialog open={panel.kind !== 'none' && detail !== null} onOpenChange={open => { if (!open) requestClose(); }}>
-      <DialogContent size="lg" scene="crisp" showClose={false} className="customer-portal-sheet">
+      <DialogContent size="lg" scene={portalScene} showClose={false} className="customer-portal-sheet">
         <DialogTitle className="customer-portal__sr">{detailTitle}</DialogTitle>
         {guard}
         {detail}
       </DialogContent>
     </Dialog>}
 
-    <WithdrawDialog task={rowWithdrawTask}
+    <WithdrawDialog scene={portalScene} task={rowWithdrawTask}
       open={Boolean(canRemove && rowWithdrawTask && !rowWithdrawTask.locked)}
       onOpenChange={open => { if (!open) setRowWithdrawId(undefined); }} onConfirm={withdraw} />
 
-    {activeNotice && <PortalNoticeDialog client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
+    {activeNotice && <PortalNoticeDialog scene={portalScene} client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
       updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
     <PortalImageLightbox open={lightbox !== null} title={lightbox?.title ?? '图片预览'} items={lightbox?.items ?? []}
       index={lightbox?.index ?? 0} signedUrls={signedUrls} failedPaths={failedImagePaths} onImageError={handleSignedImageError}
