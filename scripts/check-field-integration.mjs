@@ -614,7 +614,7 @@ try {
     grant select,insert,delete on storage.objects to anon;
     create function storage.protect_delete() returns trigger language plpgsql as $$
     begin
-      raise exception 'Use the Storage API to delete objects.';
+      raise exception 'Use the Storage API to delete objects.' using errcode = '42501';
     end $$;
     create trigger protect_delete before delete on storage.objects
       for each statement execute function storage.protect_delete();
@@ -642,9 +642,28 @@ try {
     await verify(file);
   }
 
+  stage = 'customer portal realtime and chat';
+  const realtimeChatSource = await readFile(new URL('../database/customer-portal-realtime-and-chat.sql', import.meta.url));
+  const realtimeChatMigration = await readFile(new URL('../supabase/migrations/20261128080000_customer_portal_realtime_and_chat.sql', import.meta.url));
+  const realtimeChatFixture = await readFile(new URL('../database/verify-customer-portal-realtime-and-chat.sql', import.meta.url));
+  assert.deepEqual(realtimeChatMigration, realtimeChatSource, 'Stage 8F SQL and migration must match byte for byte.');
+  for (const bytes of [realtimeChatMigration, realtimeChatFixture]) {
+    assert.ok(!bytes.includes(13), 'Stage 8F SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Stage 8F SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(realtimeChatMigration));
+  await verify('verify-customer-portal-realtime-and-chat.sql', decoder.decode(realtimeChatFixture));
+  for (const file of ['verify-customer-portal-demand-images.sql', 'verify-customer-portal-policies.sql',
+    'verify-customer-portal-reversible-links.sql', 'verify-customer-portal.sql',
+    'verify-field-chat-rooms.sql', 'verify-field-chat-avatars.sql', 'verify-field-chat-hall-labels.sql',
+    'verify-field-chat-hall-mentions.sql', 'verify-field-chat-room-settings.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
-    'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads', 'storage.objects',
+    'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
+    'private.customer_portal_chat_permissions', 'storage.objects',
     'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
