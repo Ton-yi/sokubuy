@@ -33,6 +33,9 @@ export type ManagedTaskEditCommand = {
 
 export class ManagedTaskEditConflictError extends Error {}
 
+export const STORAGE_UPLOAD_TIMEOUT_MS = 60_000;
+export type DemandImageProfile = 'default' | 'catalog';
+
 const bucket = 'stallrun-demand-images';
 const extensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['image/heic', 'heic'], ['image/heif', 'heif'],
@@ -46,8 +49,21 @@ export function demandImagePath(scope: FieldTaskLocationScope, taskId: string, f
   return [scope.teamId, scope.eventId, taskId, `${scope.userId}-${uploadId}.${extension}`].join('/');
 }
 
-export async function uploadDemandImage(scope: FieldTaskLocationScope, path: string, file: File, signal: AbortSignal) {
-  const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: true }, signal);
+export async function prepareDemandImage(
+  file: File,
+  signal?: AbortSignal,
+  _options?: { profile?: DemandImageProfile },
+): Promise<File> {
+  return prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false }, signal);
+}
+
+export async function uploadPreparedDemandImage(
+  scope: FieldTaskLocationScope,
+  path: string,
+  prepared: File,
+  signal: AbortSignal,
+  _timeoutMs = STORAGE_UPLOAD_TIMEOUT_MS,
+) {
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
   const { error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer)
     .upload(path, prepared, { contentType: prepared.type, upsert: false });
@@ -55,6 +71,11 @@ export async function uploadDemandImage(scope: FieldTaskLocationScope, path: str
   if (error && error.statusCode !== '409' && error.status !== 409) {
     throw new Error('图片上传未确认。可重试同一次操作。');
   }
+}
+
+export async function uploadDemandImage(scope: FieldTaskLocationScope, path: string, file: File, signal: AbortSignal) {
+  const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: true }, signal);
+  await uploadPreparedDemandImage(scope, path, prepared, signal);
 }
 
 export async function signDemandImages(scope: FieldTaskLocationScope, images: readonly FieldDemandImage[], signal: AbortSignal) {
