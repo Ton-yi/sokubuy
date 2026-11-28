@@ -154,6 +154,20 @@ revoke all on private.customer_portal_chat_permissions from public, anon, authen
 create policy deny_clients on private.customer_portal_chat_permissions
   for all to anon, authenticated using (false) with check (false);
 
+create function private.clear_portal_chat_permissions_on_day_delete() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from private.customer_portal_chat_permissions cp
+  using private.field_chat_rooms r
+  where (cp.team_id,cp.event_id,cp.room_id)=(r.team_id,r.event_id,r.id)
+    and (r.team_id,r.event_id)=(old.team_id,old.event_id)
+    and r.event_day=old.day;
+  return old;
+end $$;
+create trigger customer_portal_chat_permissions_after_day_removed
+  after delete on public.event_days
+  for each row execute function private.clear_portal_chat_permissions_on_day_delete();
+
 do $$
 declare v_name text;
 begin
@@ -267,6 +281,58 @@ begin
   return v_link;
 end $$;
 
+create function private.customer_portal_valid_customer_name(p_name text) returns text
+language sql immutable security invoker set search_path = '' as $$
+  select case
+    when p_name is null or p_name collate "C" ~ U&'[\0001-\001F\007F-\009F]' then null
+    else nullif(private.task_entry_customer_name(p_name), '')
+  end;
+$$;
+
+create function private.customer_portal_plain_chat_body(p_body text) returns text
+language plpgsql immutable security invoker set search_path = '' as $$
+declare
+  v_pat constant text := '([@＠]{2}\[([^][:space:]]+)\]\(([^()[:space:]]+)\))';
+  v_rest text := p_body;
+  v_out text := '';
+  v_match text[];
+  v_pos integer;
+  v_code text;
+  v_decoded text;
+begin
+  if p_body is null or p_body !~ v_pat then
+    return p_body;
+  end if;
+  loop
+    v_match := regexp_match(v_rest, v_pat);
+    exit when v_match is null;
+    v_pos := strpos(v_rest, v_match[1]);
+    v_code := v_match[2];
+    if length(v_code) > 960 or length(v_match[3]) > 2400 then
+      v_out := v_out || substr(v_rest, 1, v_pos + 1);
+      v_rest := substr(v_rest, v_pos + 2);
+      continue;
+    end if;
+    if strpos(v_code, '%') > 0 and v_code !~ '%([^[:xdigit:]]|[[:xdigit:]]([^[:xdigit:]]|$)|$)' then
+      begin
+        select convert_from(decode(string_agg(
+          case when length(piece[1]) = 3 then right(piece[1], 2)
+               else encode(convert_to(piece[1], 'UTF8'), 'hex') end,
+          '' order by pos), 'hex'), 'UTF8')
+        into v_decoded
+        from regexp_matches(v_code, '(%[[:xdigit:]]{2}|.)', 'g') with ordinality as parts(piece, pos);
+      exception when invalid_parameter_value or character_not_in_repertoire then
+        v_decoded := v_code;
+      end;
+    else
+      v_decoded := v_code;
+    end if;
+    v_out := v_out || substr(v_rest, 1, v_pos - 1) || coalesce(v_decoded, v_code);
+    v_rest := substr(v_rest, v_pos + length(v_match[1]));
+  end loop;
+  return v_out || v_rest;
+end $$;
+
 create function private.customer_portal_chat_message_json(m public.field_chat_messages, p_customer_id uuid)
 returns jsonb language sql immutable security invoker set search_path = '' as $$
   select jsonb_build_object(
@@ -277,7 +343,7 @@ returns jsonb language sql immutable security invoker set search_path = '' as $$
     'authorName', m.author_name,
     'isOwn', (m.author_kind='customer_portal' and m.portal_customer_id=p_customer_id),
     'kind', m.kind,
-    'body', m.body,
+    'body', private.customer_portal_plain_chat_body(m.body),
     'imageCount', cardinality(m.image_paths),
     'createdAt', m.created_at
   );
@@ -287,7 +353,7 @@ $$;
 create or replace function private.field_chat_message_json(m public.field_chat_messages,p_actor uuid) returns jsonb
 language sql stable security invoker set search_path='' as $$
   select jsonb_build_object(
-    'id',m.id,'roomId',m.room_id,'sequence',m.sequence::text,'authorId',m.author_id,'authorName',m.author_name,
+    'id',m.id,'roomId',m.room_id,'sequence',m.sequence::text,'authorId',coalesce(m.author_id,m.portal_customer_id),'authorName',m.author_name,
     'authorKind',m.author_kind,'portalCustomerId',m.portal_customer_id,
     'body',m.body,'kind',m.kind,
     'taskId',case when scope.can_read_task then m.task_id end,
@@ -797,8 +863,10 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     'chatPermissions', coalesce((
       select jsonb_agg(jsonb_build_object('roomId', cp.room_id, 'permission', cp.permission) order by cp.room_id)
       from private.customer_portal_chat_permissions cp
+      join private.field_chat_rooms r on (r.team_id, r.event_id, r.id) = (cp.team_id, cp.event_id, cp.room_id)
       where (cp.team_id, cp.event_id, cp.link_id) = (l.team_id, l.event_id, l.id)
         and cp.permission in ('read','write')
+        and private.customer_portal_chat_room_active(r)
     ), '[]'::jsonb),
     'fieldPolicyOverride', l.field_policy_override, 'effectiveFieldPolicy', private.customer_portal_effective_field_policy(l),
     'noticeOverride', case when l.notice_override_enabled is not null then jsonb_build_object('enabled',l.notice_override_enabled,
@@ -831,7 +899,18 @@ begin
     from private.customer_portal_events a
     join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
     left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
-    where (a.team_id,a.event_id)=(p_team_id,p_event_id) order by a.occurred_at desc,a.id limit 50
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+      and a.event_kind in ('link_created','link_rotated','link_updated','link_revoked',
+        'portal_accessed','demand_added','demand_edited','demand_removed')
+    order by a.occurred_at desc,a.id limit 50
+  ), extended_recent as (
+    select a.*,c.display_name customer_name,case when a.actor_kind='manager' then coalesce(nullif(tm.display_name,''),'成员')
+      else '客户自主维护（'||coalesce(nullif(c.display_name,''),'客户')||'）' end actor_name
+    from private.customer_portal_events a
+    join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
+    left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+    order by a.occurred_at desc,a.id limit 50
   )
   select jsonb_build_object('eventId',e.id,'eventName',e.name,'eventStatus',case when e.status='settling' then 'active' else e.status end,
     'isTeamMember',v_team_member,
@@ -856,7 +935,10 @@ begin
         and (v_team_member or scope.in_event)),'[]'::jsonb),
     'recentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
       'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
-      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from recent),'[]'::jsonb))
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from recent),'[]'::jsonb),
+    'extendedRecentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
+      'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from extended_recent),'[]'::jsonb))
     into strict v_result from public.events e where (e.team_id,e.id)=(p_team_id,p_event_id);
   return v_result;
 end $$;
@@ -992,8 +1074,10 @@ begin
     insert into private.customer_portal_chat_permissions(team_id,event_id,link_id,room_id,permission,updated_by,updated_at)
     select cp.team_id,cp.event_id,v_link.id,cp.room_id,cp.permission,v_actor,clock_timestamp()
     from private.customer_portal_chat_permissions cp
+    join private.field_chat_rooms r on (r.team_id,r.event_id,r.id)=(cp.team_id,cp.event_id,cp.room_id)
     where (cp.team_id,cp.event_id,cp.link_id)=(p_team_id,p_event_id,v_existing.id)
-      and cp.permission in ('read','write');
+      and cp.permission in ('read','write')
+      and private.customer_portal_chat_room_active(r);
   end if;
   perform private.customer_portal_audit(v_link,case when p_rotate then 'link_rotated' else 'link_created' end,v_actor,
     jsonb_strip_nulls(jsonb_build_object('replacedLinkId',v_existing.id,'accessMode',p_access_mode,'expiresAt',p_expires_at)));
@@ -1102,7 +1186,9 @@ begin
     if v_perm not in ('none','read','write') or v_room_id=any(v_seen) then
       raise exception 'Invalid or duplicate chat room permission.' using errcode='22023';
     end if;
-    if not exists(select 1 from private.field_chat_rooms r where (r.team_id,r.event_id,r.id)=(p_team_id,p_event_id,v_room_id)) then
+    if not exists(select 1 from private.field_chat_rooms r
+      where (r.team_id,r.event_id,r.id)=(p_team_id,p_event_id,v_room_id)
+        and (v_perm='none' or private.customer_portal_chat_room_active(r))) then
       raise exception 'Chat room does not belong to this activity.' using errcode='22023';
     end if;
     v_seen:=array_append(v_seen,v_room_id);
@@ -1141,23 +1227,64 @@ create function public.set_customer_portal_chat_permissions(
   select private.set_customer_portal_chat_permissions($1,$2,$3,$4,$5,$6);
 $$;
 
--- 8. Enforce Link Write Lock in Image & Demand Write RPCs + Update Snapshot
-create or replace function private.customer_portal_image_event_status(p_link private.customer_portal_links)
-returns text language plpgsql stable security invoker set search_path = '' as $$
-declare v_status text; v_write_lock text;
+-- 8. Enforce Link Write Lock in Upload Scope & Demand Write RPCs + Update Snapshot
+create or replace function private.customer_portal_check_upload_scope(p_link private.customer_portal_links, p_status text, p_mode text,
+  p_task_id uuid, p_booth_id uuid, p_check_capacity boolean)
+returns void language plpgsql stable security invoker set search_path = '' as $$
+declare v_day date; v_row record; v_write_lock text;
 begin
-  select status into strict v_status from public.events where (team_id,id)=(p_link.team_id,p_link.event_id);
-  if v_status in ('closed','archived') then raise exception 'This activity is closed.' using errcode='23514'; end if;
-  if exists(select from public.settlement_versions where (team_id,event_id)=(p_link.team_id,p_link.event_id) and status='finalized') then
-    raise exception 'This activity has been finalized.' using errcode='23514';
-  end if;
   v_write_lock:=private.customer_portal_link_write_lock_reason(p_link);
   if v_write_lock='cutoff_locked' then
     raise exception 'This share link is cutoff locked.' using errcode='23514';
   elsif v_write_lock='realtime_import_disabled' then
     raise exception 'Realtime import is disabled while the event is active.' using errcode='23514';
   end if;
-  return v_status;
+  if p_mode='add' then
+    if not coalesce((private.customer_portal_effective_field_policy(p_link)->>'allowAdd')::boolean,true) then
+      raise exception 'Adding new demands is disabled for this share link.' using errcode='23514';
+    end if;
+    if p_task_id is not null then raise exception 'Task ID is not allowed when adding demands.' using errcode='22023'; end if;
+    if p_status not in ('draft','prepared','active') then raise exception 'This activity no longer accepts requests.' using errcode='23514'; end if;
+    if p_booth_id is not null then
+      select m.event_day into v_day from public.event_booths b
+        join public.event_maps m on (m.team_id,m.event_id,m.id)=(b.team_id,b.event_id,b.event_map_id)
+        join public.halls h on (h.team_id,h.id)=(m.team_id,m.hall_id) and h.archived_at is null
+        join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id) and v.archived_at is null
+        where (b.team_id,b.event_id,b.id)=(p_link.team_id,p_link.event_id,p_booth_id) and private.task_entry_current_booth(b,m);
+      if not found then raise exception 'Choose a booth from the current activity map.' using errcode='40001'; end if;
+      if not private.task_entry_day_open(p_link.team_id,p_link.event_id,v_day) then
+        raise exception 'This activity day no longer accepts requests.' using errcode='23514';
+      end if;
+    else
+      if exists(select 1 from public.event_days d where (d.team_id,d.event_id)=(p_link.team_id,p_link.event_id)) then
+        if not exists(select 1 from public.event_days d
+          where (d.team_id,d.event_id)=(p_link.team_id,p_link.event_id)
+            and private.task_entry_day_open(p_link.team_id,p_link.event_id,d.day)) then
+          raise exception 'This activity no longer accepts requests.' using errcode='23514';
+        end if;
+      elsif not private.task_entry_day_open(p_link.team_id,p_link.event_id,null) then
+        raise exception 'This activity no longer accepts requests.' using errcode='23514';
+      end if;
+    end if;
+  elsif p_mode='edit' then
+    if p_task_id is null or p_booth_id is not null then raise exception 'Provide a task ID when editing demand images.' using errcode='22023'; end if;
+    select t as task,r as request,l.event_day into v_row from public.booth_tasks t
+      join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+      join private.task_booth_effective_requests q on (q.team_id,q.event_id,q.id)=(r.team_id,r.event_id,r.id)
+      join private.field_task_locations l on (l.team_id,l.event_id,l.task_id)=(t.team_id,t.event_id,t.id)
+      where (t.team_id,t.event_id,q.customer_id,t.id)=(p_link.team_id,p_link.event_id,p_link.customer_id,p_task_id)
+        and t.archived_at is null;
+    if not found then raise exception 'This task is unavailable.' using errcode='42501'; end if;
+    if private.customer_portal_task_lock_reason(p_link.team_id,p_link.event_id,v_row.task,v_row.event_day) is not null then
+      raise exception 'This task is locked.' using errcode='23514';
+    end if;
+    if p_check_capacity and (select count(*) from jsonb_array_elements(private.task_product_images(v_row.task,v_row.request)) i
+      where not ((select private.customer_portal_task_demand_images(v_row.task,p_link)) ? coalesce(i->>'path',i->>'url')))>=10 then
+      raise exception 'This task already has the maximum number of product images.' using errcode='23514';
+    end if;
+  else
+    raise exception 'Invalid upload scope.' using errcode='22023';
+  end if;
 end $$;
 
 create or replace function public.customer_portal_authorize_demand_image_reads(p_token text, p_paths jsonb)
@@ -1208,8 +1335,13 @@ begin
   v_finalized:=exists(select from public.settlement_versions where (team_id,event_id)=(v_link.team_id,v_link.event_id) and status='finalized');
   v_allow_realtime:=private.customer_portal_effective_allow_realtime_import(v_link);
   v_cutoff_locked:=private.customer_portal_effective_cutoff_locked(v_link);
-  v_write_lock:=private.customer_portal_link_write_lock_reason(v_link);
-  v_has_valid_name:=nullif(private.task_entry_customer_name(v_customer),'') is not null;
+  v_write_lock:=case
+    when v_closed then 'event_closed'
+    when v_finalized then 'event_finalized'
+    when v_cutoff_locked then 'cutoff_locked'
+    when v_event.status in ('active','settling') and not v_allow_realtime then 'realtime_import_disabled'
+  end;
+  v_has_valid_name:=private.customer_portal_valid_customer_name(v_customer) is not null;
   v_edit:=v_link.access_mode='editable' and v_write_lock is null;
   select coalesce(jsonb_agg(day order by day),'[]'::jsonb) into v_days from public.event_days where (team_id,event_id)=(v_link.team_id,v_link.event_id);
   v_catalog_days:=case when v_days='[]'::jsonb then '[null]'::jsonb else v_days end;
@@ -1280,7 +1412,7 @@ begin
   left join lateral (select e.* from private.field_reconciliation_entries e where
     (e.team_id,e.event_id,e.task_id,e.purchase_record_id)=((ct.t).team_id,(ct.t).event_id,(ct.t).id,p.id) and e.action='confirm'
     order by e.revision desc limit 1) x on true
-  cross join lateral (select private.customer_portal_task_lock_reason(v_link,ct.t,(ct.l).event_day) value) reason;
+  cross join lateral (select private.customer_portal_task_lock_reason((ct.t).team_id,(ct.t).event_id,ct.t,(ct.l).event_day) value) reason;
 
   return jsonb_build_object('portal',jsonb_build_object('linkId',v_link.id,'eventName',v_event.name,
     'eventStatus',case when v_event.status='settling' then 'active' else v_event.status end,
@@ -1595,7 +1727,7 @@ begin
   end if;
   select display_name into strict v_customer_name from private.demand_customers
     where (team_id,id)=(v_link.team_id,v_link.customer_id);
-  v_author_name:=nullif(private.task_entry_customer_name(v_customer_name),'');
+  v_author_name:=private.customer_portal_valid_customer_name(v_customer_name);
   if v_author_name is null then
     raise exception 'A customer display name is required before sending chat messages.' using errcode='23514';
   end if;
@@ -1639,12 +1771,15 @@ end $$;
 
 -- 10. Strict Function ACLs
 revoke all on function
+  private.clear_portal_chat_permissions_on_day_delete(),
   private.customer_portal_effective_allow_realtime_import(private.customer_portal_links),
   private.customer_portal_effective_cutoff_locked(private.customer_portal_links),
   private.customer_portal_link_write_lock_reason(private.customer_portal_links),
   private.customer_portal_task_lock_reason(private.customer_portal_links,public.booth_tasks,date),
   private.customer_portal_chat_room_active(private.field_chat_rooms),
   private.customer_portal_resolve_locked(text),
+  private.customer_portal_valid_customer_name(text),
+  private.customer_portal_plain_chat_body(text),
   private.customer_portal_chat_message_json(public.field_chat_messages,uuid)
   from public, anon, authenticated, service_role;
 
