@@ -14,6 +14,7 @@ import {
   sortCustomerCandidates,
   type CustomerSelectionScope,
 } from '../src/lib/customer-selection-memory.ts';
+import { fieldOrderNotes } from '../src/lib/field-order-notes.ts';
 import type { ManagedTask } from '../src/lib/task-management.ts';
 
 function createMockTask(overrides: {
@@ -154,6 +155,17 @@ test('Item #5: groupBoothTasksByCustomer merges multiple batches for the same cu
   assert.deepEqual(groups[1].tasks.map(t => t.row.itemName), ['Book A', 'Book B']);
 });
 
+test('distinct customer identities and fallback batches stay separate even with identical display names', () => {
+  const tasks = ['import', 'entry', 'import', null, null, null].map((id, i) => {
+    const task = createMockTask({ taskId: String(i), customerName: 'Alice' });
+    task.row.orderNoteCustomerId = id ?? undefined;
+    task.row.customerDemandId = i === 5 ? null : String(i);
+    return task;
+  });
+  assert.deepEqual(groupBoothTasksByCustomer(tasks).map(group => group.tasks.map(task => task.row.taskId)),
+    [['0', '2'], ['1'], ['3'], ['4'], ['5']]);
+});
+
 test('Item #6: inlineAddSubmitButtonLabel adapts dynamically to edit and append states', () => {
   assert.equal(inlineAddSubmitButtonLabel(false, 0), '保存商品修改');
   assert.equal(inlineAddSubmitButtonLabel(true, 0), '保存商品修改');
@@ -183,6 +195,9 @@ test('group attachments retain each task-owned path and apply new files to every
   const secondOnly = 'team/event/second/actor-another.webp';
   first.row.orderNoteImages = [{ url: '', alt: '', path: sharedA }];
   second.row.orderNoteImages = [{ url: '', alt: '', path: sharedB }, { url: '', alt: '', path: secondOnly }];
+  first.row.orderNoteCustomerId = second.row.orderNoteCustomerId = 'customer';
+  const [fieldNote] = fieldOrderNotes([first.row, second.row]);
+  assert.deepEqual(fieldNote.images.map(image => image.path), [sharedA, secondOnly]);
   const pictures = customerOrderPictures([first, second]);
   assert.deepEqual(pictures.images.map(image => image.path), [sharedA, secondOnly]);
   const added = new File(['new'], 'new.jpg');

@@ -5,8 +5,7 @@ import {
 } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
-import { customerNameKey } from '../lib/customer-selection-memory.ts';
-import { classifyTasksForDeletion, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
+import { classifyTasksForDeletion, customerGroupKey, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
@@ -50,7 +49,6 @@ type ChangesResult = { draft?: BoothManagementDraft; invalid?: string; invalidTa
 
 const statusLabels = Object.fromEntries(purchaseFilters) as Record<PurchaseFilter, string>;
 const yenFormatter = new Intl.NumberFormat('ja-JP');
-const groupId = ({ row }: ManagedTask) => customerNameKey(row.customerName) || 'unnamed';
 
 function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   const first = tasks[0]?.row;
@@ -115,7 +113,8 @@ function evaluateChanges({ base, values }: Editing, revision: string): ChangesRe
   for (const { row, state } of base.tasks) {
     const item = values.items[row.taskId];
     const original = before.items[row.taskId];
-    const customerKey = groupId({ row, state });
+    const customerKey = customerGroupKey(row);
+    const group = groupsByKey.get(customerKey)!;
     const customer = values.customers[customerKey];
     const previousCustomer = before.customers[customerKey];
     let patch: BoothManagementItem;
@@ -130,12 +129,12 @@ function evaluateChanges({ base, values }: Editing, revision: string): ChangesRe
       }
       patch.customerName = customer.customerName.trim();
     }
-    if (customer.priority && customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
+    if (!group.locked && customer.priority && customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
     if (customer.note !== previousCustomer.note) patch.note = customer.note.trim() || null;
     if (!sameManagementPictures(customer.noteImages, previousCustomer.noteImages)) {
       // Retained Storage paths belong to their original task. Upload each new file for each task.
       const own = (row.orderNoteImages ?? []).map(managementImageValue);
-      const next = groupsByKey.get(customerKey)!.pictures.forTask(row.taskId, customer.noteImages);
+      const next = group.pictures.forTask(row.taskId, customer.noteImages);
       if (!sameManagementPictures(next, own)) patch.noteImages = next;
     }
     if ((patch.note !== undefined || patch.priority) && !patch.noteImages) {
@@ -472,7 +471,7 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
         <div className="booth-edit-customer-fields">
           <label>客户名<input value={customer.customerName} maxLength={200} disabled={inputsDisabled || group.locked}
             onChange={event => changeCustomer({ customerName: event.target.value })} /></label>
-          <label>优先级<select value={customer.priority} disabled={inputsDisabled}
+          <label>优先级<select value={customer.priority} disabled={inputsDisabled || group.locked}
             onChange={event => changeCustomer({ priority: event.target.value as DemandPriority })}>
             {!customer.priority && <option value="" disabled>优先级不同</option>}
             <option value="normal">普通</option><option value="high">高</option><option value="low">低</option>

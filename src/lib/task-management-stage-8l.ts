@@ -1,5 +1,6 @@
 import type { DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { customerNameKey, normalizeCustomerName } from './customer-selection-memory.ts';
+import { orderPictureKey } from './field-order-notes.ts';
 import type { LocationTask } from './field-task-location.ts';
 import type { ManagedTask } from './task-management.ts';
 
@@ -79,8 +80,7 @@ export function customerOrderPictures(tasks: readonly ManagedTask[]) {
     const paths = new Map<string, string>();
     for (const image of row.orderNoteImages ?? []) {
       const path = image.path || image.url;
-      const parts = image.path?.split('/');
-      const key = parts?.at(-2) === row.taskId ? parts.slice(0, 2).join('/') + '/' + parts.at(-1) : path;
+      const key = orderPictureKey(image, row.taskId);
       const display = images.get(key) ?? image;
       images.set(key, display);
       paths.set(display.path || display.url, path);
@@ -111,10 +111,12 @@ export type MergedCustomerGroup = {
   allTasksLocked: boolean;
 };
 
-/**
- * Group booth tasks by normalized customer name key, merging multiple demand batches
- * for the same customer at the same booth into a single group.
- */
+export function customerGroupKey(row: ManagedTask['row']): string {
+  if (row.orderNoteCustomerId) return `id:${row.orderNoteCustomerId}`;
+  if (row.customerDemandId) return `demand:${row.customerDemandId}`;
+  return `name:${customerNameKey(row.customerName)}`;
+}
+
 export function groupBoothTasksByCustomer(
   tasks: readonly ManagedTask[],
 ): MergedCustomerGroup[] {
@@ -123,7 +125,7 @@ export function groupBoothTasksByCustomer(
   for (const task of tasks) {
     const { row, state } = task;
     const cleanName = normalizeCustomerName(row.customerName) || '未指定客户';
-    const key = customerNameKey(row.customerName) || 'unnamed';
+    const key = customerGroupKey(row);
 
     let group = groups.get(key);
     if (!group) {

@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
-import { customerNameKey, normalizeCustomerName } from '../lib/customer-selection-memory.ts';
+import { customerGroupKey } from '../lib/task-management-stage-8l.ts';
+import { normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
 import { sortManagedTasks, taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
@@ -138,7 +139,7 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
     }
     booth.count += 1;
     if (task.state.resultStatus !== 'not_recorded') booth.recorded += 1;
-    const customerId = JSON.stringify([booth.id, customerNameKey(row.customerName) || 'unnamed']);
+    const customerId = JSON.stringify([booth.id, customerGroupKey(row)]);
     let customer = booth.customers.get(customerId);
     if (!customer) {
       customer = { id: customerId, name: normalizeCustomerName(row.customerName), tasks: [] };

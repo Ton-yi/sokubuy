@@ -7,10 +7,32 @@ begin
   if ok is not true then raise exception 'Customer rename verification failed: %',label; end if;
 end $$;
 
+create function pg_temp.actor(user_id uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub',user_id::text,true);
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',user_id,'role','authenticated','is_anonymous',false)::text,true);
+end $$;
+
+create function pg_temp.expect_rejection(team uuid, ev uuid, customer uuid, target text, expected text)
+returns void language plpgsql as $$
+begin
+  begin
+    perform public.preview_event_customer_rename_merge(team,ev,customer,target);
+    raise exception 'Preview unexpectedly accepted %',target;
+  exception when others then if sqlstate<>expected then raise; end if; end;
+  begin
+    perform public.execute_event_customer_rename_merge(team,ev,customer,target,gen_random_uuid(),true);
+    raise exception 'Execution unexpectedly accepted %',target;
+  exception when others then if sqlstate<>expected then raise; end if; end;
+end $$;
+
 do $$
 declare
   team uuid:=gen_random_uuid(); current_event uuid:=gen_random_uuid(); past uuid:=gen_random_uuid();
-  manager uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid();
+  manager uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); runner uuid:=gen_random_uuid();
+  other_team uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid(); other_customer uuid; other_token text;
+  archived_task uuid:=gen_random_uuid(); archived_req uuid; imported uuid:=gen_random_uuid(); appended uuid:=gen_random_uuid();
+  entry jsonb; allocation uuid; sig text; ev_status text;
   venue uuid:=gen_random_uuid(); hall uuid:=gen_random_uuid(); template uuid:=gen_random_uuid();
   m uuid; b uuid; b2 uuid; joined_id uuid; past_booth uuid;
   mapfile jsonb:='{"format":"stallrun.map-template.v1","name":"Tag test","numbering":{"format":"hyphenated","numberWidth":2},
@@ -21,20 +43,30 @@ declare
   req uuid; room uuid; day_room uuid; msg uuid:=gen_random_uuid(); upload uuid;
   rename_op uuid:=gen_random_uuid(); merge_op uuid:=gen_random_uuid(); noop_op uuid:=gen_random_uuid();
   plan jsonb; result jsonb; saved jsonb; past_snapshot jsonb; e uuid;
-  legacy_sig text:='public.execute_event_customer_rename_merge(uuid,uuid,uuid,text,uuid,boolean,text)';
 begin
-  perform pg_temp.require(not has_function_privilege('anon',legacy_sig,'execute')
-    and not has_function_privilege('service_role',legacy_sig,'execute')
-    and has_function_privilege('authenticated',legacy_sig,'execute')
-    and not has_function_privilege('authenticated','private.event_customer_rename_plan(uuid,uuid,uuid,text)','execute'),'RPC ACL');
-  insert into auth.users(id) values(manager),(outsider);
-  insert into public.teams(id,name,created_by) values(team,'Rename rollback fixture',manager);
-  insert into public.team_members(team_id,user_id,role,membership_kind,display_name) values(team,manager,'owner','member','Manager');
-  insert into public.events(team_id,id,name) values(team,current_event,'Tag current'),(team,past,'Tag historical');
+  foreach sig in array array['public.preview_event_customer_rename_merge(uuid,uuid,uuid,text)',
+    'private.preview_event_customer_rename_merge(uuid,uuid,uuid,text)',
+    'public.execute_event_customer_rename_merge(uuid,uuid,uuid,text,uuid,boolean,text)',
+    'private.execute_event_customer_rename_merge(uuid,uuid,uuid,text,uuid,boolean,text)',
+    'private.task_entry_add(uuid,uuid,uuid,jsonb)','private.list_demand_tasks(uuid,uuid,uuid)',
+    'private.guard_portal_customer_reassignment()','private.event_customer_rename_plan(uuid,uuid,uuid,text)'] loop
+    perform pg_temp.require(not has_function_privilege('anon',sig,'execute')
+      and not has_function_privilege('service_role',sig,'execute')
+      and has_function_privilege('authenticated',sig,'execute') =
+        (sig not in ('private.guard_portal_customer_reassignment()','private.event_customer_rename_plan(uuid,uuid,uuid,text)')),sig);
+  end loop;
+  insert into auth.users(id) values(manager),(runner),(outsider);
+  insert into public.teams(id,name,created_by) values(team,'Rename rollback fixture',manager),(other_team,'Other team',outsider);
+  insert into public.team_members(team_id,user_id,role,membership_kind,display_name) values
+    (team,manager,'owner','member','Manager'),(team,runner,'member','member','Runner'),(other_team,outsider,'owner','member','Other manager');
+  insert into public.events(team_id,id,name) values(team,current_event,'Tag current'),(team,past,'Tag historical'),(other_team,other_event,'Other event');
+  insert into public.event_members(team_id,event_id,user_id,role) values(team,current_event,runner,'runner');
+  perform pg_temp.actor(outsider);
+  result:=public.create_customer_portal_link(other_team,other_event,gen_random_uuid(),null,'Source','editable');
+  other_customer:=(result#>>'{link,customerId}')::uuid; other_token:=result->>'token';
   insert into public.venues(team_id,id,name) values(team,venue,'Tag venue');
   insert into public.halls(team_id,id,venue_id,name) values(team,hall,venue,'Tag hall');
-  perform set_config('request.jwt.claim.sub',manager::text,true);
-  perform set_config('request.jwt.claims',jsonb_build_object('sub',manager,'role','authenticated','is_anonymous',false)::text,true);
+  perform pg_temp.actor(manager);
   perform public.save_map_draft(team,null,template,0,mapfile,jsonb_build_object('venueId',venue,'venueName','Tag venue',
     'hallId',hall,'hallName','Tag hall'),null,gen_random_uuid());
   foreach e in array array[current_event,past] loop
@@ -66,6 +98,40 @@ begin
   set local role service_role;
   upload:=(public.customer_portal_prepare_demand_image_upload(token_a,'add','image/png',8,null,b)->>'uploadId')::uuid;
   reset role;
+  -- Two distinct customers named Source. Explicit append must bypass legacy name preference.
+  insert into private.demand_customers(team_id,id,source_system,customer_ref,display_name)
+    values(team,imported,'external','imported-source','Source');
+  entry:=jsonb_build_object('boothId',b,'customerName','　Source ','priority','normal','items',
+    jsonb_build_array(jsonb_build_object('taskId',appended,'name','Appended','quantity',1,
+      'referenceUnitPriceMinor',null,'maxUnitPriceMinor',null,'images','[]'::jsonb)));
+  set local role authenticated;
+  begin
+    perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||jsonb_build_object('customerId',other_customer));
+    raise exception 'Cross-team customerId accepted';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||jsonb_build_object('customerId',dest));
+    raise exception 'Mismatched customer name accepted';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||'{"customerId":"invalid"}');
+    raise exception 'Malformed customerId accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.task_entry_add(team,current_event,gen_random_uuid(),entry||jsonb_build_object('customerId',imported));
+  perform public.task_entry_add(team,current_event,gen_random_uuid(),jsonb_set(entry,'{items,0,taskId}',to_jsonb(archived_task)));
+  reset role;
+  select source_request_id into strict archived_req from public.booth_tasks where id=archived_task;
+  perform pg_temp.require((select e.customer_id=imported from private.task_booth_effective_requests e join public.booth_tasks t
+    on t.source_request_id=e.id where t.id=appended) and
+    (select customer_id=src from public.source_requests where id=archived_req),'exact append and legacy name resolution');
+  update public.booth_tasks set archived_at=clock_timestamp() where id in (archived_task,appended);
+  perform pg_temp.expect_rejection(team,current_event,imported,'Archived only','42501');
+  insert into private.field_booth_purchase_receipts(team_id,event_id,event_day,booth_group_id,hall_id,booth_code,actor_id,
+    outcome,note,products,image_paths) values(team,current_event,date '2099-12-01',b,hall,'A-01a',manager,'partial','','[]','{}')
+    returning id into allocation;
+  insert into private.field_booth_purchase_members(receipt_id,task_id,product_key,customer_id,customer_name,requested,quantity)
+    values(allocation,task_a,'book',src,'Source',2,null),(allocation,task_b,'badge',dest,'Target',1,1);
+
   select source_request_id into strict req from public.booth_tasks where id=task_a;
   insert into private.task_booth_request_edits(team_id,event_id,source_request_id,customer_id,item_name,quantity_requested,
     has_reference_price,reference_unit_price_minor,max_unit_price_minor,priority,note)
@@ -79,16 +145,12 @@ begin
       (team,current_event,dest_link,day_room,'read',manager);
   perform public.customer_portal_send_chat_message(token_a,msg,room,'Original message');
   set local role authenticated;
-  perform set_config('request.jwt.claim.sub',outsider::text,true);
-  begin
-    perform public.preview_event_customer_rename_merge(team,current_event,src,'Denied');
-    raise exception 'Unauthorized preview succeeded';
-  exception when insufficient_privilege then null; end;
-  begin
-    perform public.execute_event_customer_rename_merge(team,current_event,src,'Denied',gen_random_uuid());
-    raise exception 'Unauthorized write succeeded';
-  exception when insufficient_privilege then null; end;
-  perform set_config('request.jwt.claim.sub',manager::text,true);
+  perform pg_temp.actor(runner);
+  perform pg_temp.expect_rejection(team,current_event,src,'Denied to runner','42501');
+  perform pg_temp.actor(outsider);
+  perform pg_temp.expect_rejection(team,current_event,src,'Denied to other manager','42501');
+  perform pg_temp.actor(manager);
+  perform pg_temp.expect_rejection(other_team,other_event,other_customer,'Denied across teams','42501');
   begin
     perform public.preview_event_customer_rename_merge(team,past,dest,'Unavailable');
     raise exception 'Customer from another event accepted';
@@ -135,6 +197,40 @@ begin
     perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,'stale');
     raise exception 'Stale preview accepted';
   exception when serialization_failure then null; end;
+  -- Simulate expiration after preview. Reconfirm using the updated plan.
+  reset role;
+  begin
+    update private.customer_portal_links set expires_at=now() where id=dest_link;
+    begin
+      perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,plan->>'previewKey');
+      raise exception 'Expired target accepted old confirmation';
+    exception when serialization_failure then null; end;
+    result:=public.preview_event_customer_rename_merge(team,current_event,renamed,'Target');
+    perform pg_temp.require(result->>'linkAction'='replace_expired','expired target replacement preview');
+    perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,result->>'previewKey');
+    perform pg_temp.require(public.customer_portal_snapshot(token_a)#>>'{portal,customerName}'='Target'
+      and jsonb_array_length(public.customer_portal_snapshot(token_a)->'tasks')=2
+      and (select revoked_by=manager and token_ciphertext is null and revoked_at is not null from private.customer_portal_links where id=dest_link)
+      and exists(select from private.customer_portal_events where link_id=dest_link and event_kind='link_revoked' and actor_user_id=manager),
+      'working source bearer survives expired target with audited revocation');
+    begin
+      perform public.customer_portal_snapshot(token_b);
+      raise exception 'Expired target bearer became usable';
+    exception when insufficient_privilege then null; end;
+    raise exception 'rollback probe' using errcode='P0002';
+  exception when no_data_found then if sqlerrm<>'rollback probe' then raise; end if; end;
+
+  begin
+    update private.customer_portal_links set expires_at=now() where id in (source_link,dest_link);
+    result:=public.preview_event_customer_rename_merge(team,current_event,renamed,'Target');
+    perform pg_temp.require(result->>'linkAction'='unavailable','both expired preview');
+    perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,result->>'previewKey');
+    perform pg_temp.require(not exists(select from private.customer_portal_links where (team_id,event_id,customer_id)=(team,current_event,dest)
+      and revoked_at is null and (expires_at is null or expires_at>now())),'expired merge has no usable bearer');
+    raise exception 'rollback probe' using errcode='P0002';
+  exception when no_data_found then if sqlerrm<>'rollback probe' then raise; end if; end;
+
+  set local role authenticated;
   -- Roll back a successful write mid-fixture, then retry with the same operation ID.
   begin
     perform public.execute_event_customer_rename_merge(team,current_event,renamed,'Target',merge_op,true,plan->>'previewKey');
@@ -201,23 +297,45 @@ begin
   exception when check_violation then null; end;
   perform pg_temp.require((select count(*)=2 from public.event_changes where op_id in (rename_op,merge_op) and command_type='customer_rename_merge'),'single changeset per operation');
 
+  perform pg_temp.require((select count(*)=1 from private.customer_portal_events where link_id=dest_link and event_kind='chat_permissions_updated'
+    and actor_user_id=manager and details->>'operationId'=merge_op::text) and (select count(*)=1 from private.customer_portal_events
+    where link_id=source_link and event_kind='link_revoked' and actor_user_id=manager and details->>'operationId'=merge_op::text),'merge audit');
+  perform pg_temp.require((select version=1 from public.booth_tasks where id=archived_task) and
+    not exists(select from private.task_booth_request_edits where source_request_id=archived_req),'archived task retained original identity and version');
+  perform pg_temp.require((select customer_id=dest and customer_name='Target' from private.field_booth_purchase_members
+    where receipt_id=allocation and task_id=task_a),'pending allocation follows moved task');
+
   -- Single-item edits can already point away from the immutable original customer.
   update private.task_booth_request_edits set customer_id=renamed where source_request_id=req;
   result:=public.execute_event_customer_rename_merge(team,current_event,dest,'New target',gen_random_uuid());
   perform pg_temp.require(result @> '{"changedTaskCount":1}' and (select version=3 from public.booth_tasks where id=task_a)
     and (select customer_id=renamed from private.task_booth_request_edits where source_request_id=req),'exclude reassigned item');
 
-  -- Build a historical finalized event with the original financial guards active.
-  insert into public.purchase_records(team_id,event_id,task_id,source_request_id,quantity,unit_price_minor,result_status,recorded_by)
-    select team,past,historical,source_request_id,1,100,'purchased',manager from public.booth_tasks where id=historical;
-  alter table public.settlement_versions disable trigger field_legacy_settlement_creation_guard;
-  perform public.field_command(team,past,gen_random_uuid(),jsonb_build_object('type','finalize',
-    'expectedRevision',public.field_settlement_report(team,past)->>'revision'));
-  alter table public.settlement_versions enable trigger field_legacy_settlement_creation_guard;
-  begin
-    perform public.execute_event_customer_rename_merge(team,past,src,'Forbidden',gen_random_uuid());
-    raise exception 'Finalized event accepted rename';
-  exception when check_violation then perform pg_temp.require(sqlerrm='活动已最终结算，无法修改或合并客户','finalized rejection'); end;
+  perform pg_temp.require((select customer_id=dest and customer_name='Target' and quantity=1 from private.field_booth_purchase_members
+    where receipt_id=allocation and task_id=task_b),'allocated purchase keeps its historical customer');
+  foreach ev_status in array array['closed','archived'] loop
+    update public.events set status=ev_status where (team_id,id)=(team,current_event);
+    perform pg_temp.expect_rejection(team,current_event,renamed,'Closed activity','23514');
+  end loop;
+
+  -- Record the historical purchase and freeze its day through the current public workflow.
+  perform public.create_customer_portal_link(team,past,gen_random_uuid(),dest,null,'editable');
+  insert into private.demand_booth_customer_notes values(team,past,past_booth,dest,'Target booth note');
+  result:=public.field_command(team,past,gen_random_uuid(),jsonb_build_object('type','record','taskId',historical,
+    'version','1','quantity',1,'unitPriceMinor',100,'resultStatus','purchased','note','Daily settlement fixture'));
+  perform public.field_reconciliation_command(team,past,gen_random_uuid(),jsonb_build_object('type','confirm','taskId',historical,
+    'purchaseId',result->>'purchaseId','reviewRevision',null));
+  result:=public.field_formal_settlement_report(team,past,date '2099-12-01');
+  perform public.field_formal_settlement_command(team,past,gen_random_uuid(),jsonb_build_object('type','freeze',
+    'day','2099-12-01','expectedRevision',result->>'revision'));
+  perform pg_temp.require(private.field_settlement_day_frozen(team,past,date '2099-12-01') and
+    not exists(select from public.settlement_versions where (team_id,event_id,status)=(team,past,'finalized')),'formal day freeze only');
+  perform pg_temp.expect_rejection(team,past,src,'Forbidden rename','23514');
+  perform pg_temp.expect_rejection(team,past,src,'Target','23514');
+  perform pg_temp.expect_rejection(team,past,dest,'Source','23514'); -- Only the target has an active task at this booth.
+  perform pg_temp.require((select customer_id=other_customer and revoked_at is null and revision=1 from private.customer_portal_links
+    where (team_id,event_id)=(other_team,other_event)) and public.customer_portal_snapshot(other_token)#>>'{portal,customerName}'='Source',
+    'other team portal isolated');
 end $$;
 set constraints all immediate;
 select 'Event customer rename, merge, authorization, links, replay, rollback and isolation verified.' as verification;

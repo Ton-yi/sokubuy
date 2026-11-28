@@ -15,6 +15,11 @@ export type StorageUploadOptions = {
 // not forward a signal. Keep access to these runtime properties in one place.
 type StorageTransport = { url?: string; headers?: HeadersInit; fetch?: typeof fetch };
 
+function isDuplicateStorageError(body?: { statusCode?: unknown; error?: unknown; code?: unknown } | null): boolean {
+  return String(body?.statusCode) === '409' || body?.error === 'Duplicate'
+    || body?.code === 'Duplicate' || body?.code === 'ResourceAlreadyExists';
+}
+
 export async function uploadStorageBinary(
   client: SupabaseClient, bucket: string, path: string, file: Blob | File,
   signal?: AbortSignal, options: StorageUploadOptions = {},
@@ -38,14 +43,15 @@ export async function uploadStorageBinary(
       const response = await fetcher(endpoint, { method: 'POST', headers, body: file, signal: deadline });
       if (response.ok || response.status === 409) return;
       const body = await response.json().catch(() => null);
+      if (isDuplicateStorageError(body)) return;
       throw Object.assign(new Error(body?.message || body?.error || response.statusText), {
-        status: response.status, statusCode: String(response.status),
+        status: response.status, statusCode: String(body?.statusCode ?? response.status),
       });
     }
 
     let storage = client.storage.from(bucket);
     for (const [key, value] of Object.entries(options.headers ?? {})) storage = storage.setHeader(key, value);
     const { error } = await storage.upload(path, file, { contentType, upsert, cacheControl: options.cacheControl });
-    if (error && error.status !== 409 && error.statusCode !== '409') throw error;
+    if (error && error.status !== 409 && !isDuplicateStorageError(error)) throw error;
   }, options.timeoutMs ?? STORAGE_UPLOAD_TIMEOUT_MS);
 }

@@ -2770,7 +2770,7 @@ export type EventCustomerRenamePreview = {
   targetCustomerId: string | null;
   targetName: string;
   mode: 'noop' | 'rename' | 'merge';
-  linkAction: 'none' | 'transfer' | 'revoke';
+  linkAction: 'none' | 'transfer' | 'revoke' | 'keep' | 'unavailable' | 'replace_expired';
   sourceTaskCount: number;
   targetTaskCount: number;
   previewKey: string;
@@ -2796,7 +2796,7 @@ async function renameCustomerRequest(scope: TaskManagementScope, input: EventCus
     await mapRequestBearer(scope.client, scope.userId, deadline);
     if (error) {
       if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无法修改本活动中的该客户。');
-      if (error.code === '23514' && error.message === '活动已最终结算，无法修改或合并客户') throw new CustomerPortalLockedError(error.message);
+      if (error.code === '23514') throw new CustomerPortalLockedError(error.message);
       if (error.code === '40001' || error.message === 'TARGET_EXISTS_REQUIRES_MERGE_CONFIRM') {
         throw new CustomerPortalConflictError('客户资料已变更，请核对最新预览后再确认。');
       }
@@ -2808,7 +2808,8 @@ async function renameCustomerRequest(scope: TaskManagementScope, input: EventCus
   if (row.sourceCustomerId !== input.sourceCustomerId || typeof row.targetName !== 'string' || row.targetName.trim() !== targetName
     || (row.targetCustomerId !== null && !isUuid(row.targetCustomerId)) || !isPortalCounter(row.sourceTaskCount)
     || !isPortalCounter(row.targetTaskCount) || typeof row.previewKey !== 'string' || !LOWER_HEX_TOKEN_RE.test(row.previewKey)
-    || (row.linkAction !== 'none' && row.linkAction !== 'transfer' && row.linkAction !== 'revoke')
+    || (row.linkAction !== 'none' && row.linkAction !== 'transfer' && row.linkAction !== 'revoke'
+      && row.linkAction !== 'replace_expired' && row.linkAction !== 'keep' && row.linkAction !== 'unavailable')
     || (row.mode !== 'noop' && row.mode !== 'rename' && row.mode !== 'merge')
     || (row.mode === 'noop' && row.targetCustomerId !== input.sourceCustomerId)
     || (row.mode === 'merge' && (!row.targetCustomerId || row.targetCustomerId === input.sourceCustomerId))

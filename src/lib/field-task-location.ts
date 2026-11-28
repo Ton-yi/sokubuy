@@ -32,6 +32,7 @@ export type ManagedTaskEditCommand = {
   productImages?: string[];
 };
 
+export class MissingTaskImageError extends Error {}
 export class ManagedTaskEditConflictError extends Error {}
 
 export { STORAGE_UPLOAD_TIMEOUT_MS };
@@ -120,7 +121,7 @@ export async function saveTaskLocation(scope: FieldTaskLocationScope, command: F
     if (error?.code === '40001') throw new ManagedTaskEditConflictError(error.message === 'The booth circle name changed. Refresh before saving.'
       ? '目标摊位的社团名刚刚有更新，请核对后再保存。' : '任务或目标摊位刚刚有更新，请核对后再保存。');
     if (error?.code === '23514') throw new Error('商品资料或摊位受购买或结算状态保护。');
-    if (error?.code === '23503') throw new Error('部分图片尚未保存，请重试。');
+    if (error?.code === '23503') throw new MissingTaskImageError('部分图片尚未保存，请重试。');
     if (error && ['22023', '22P02'].includes(error.code)) throw new Error('请核对商品资料、摊位和图片。');
     if (!error && (typeof data?.revision !== 'string' || data.updatedCount !== 1)) {
       throw new Error('任务编辑尚未确认。可重试同一次操作。');

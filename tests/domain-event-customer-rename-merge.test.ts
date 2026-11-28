@@ -46,6 +46,10 @@ test('rename RPCs send the event, authenticated actor, normalized target and exp
     await assert.rejects(previewEventCustomerRenameMerge(manager, { ...input, targetName }, signal));
   }
   assert.equal(calls.length, 2);
+  for (const linkAction of ['replace_expired', 'keep', 'unavailable']) {
+    data = { ...plan, linkAction };
+    assert.equal((await previewEventCustomerRenameMerge(manager, input, signal)).linkAction, linkAction);
+  }
   data = { ...plan, sourceCustomerId: targetCustomerId };
   await assert.rejects(previewEventCustomerRenameMerge(manager, input, signal), /结果无效/);
   error = { code: '23505', message: 'TARGET_EXISTS_REQUIRES_MERGE_CONFIRM' };
@@ -80,6 +84,7 @@ test('PostgreSQL fixture exercises event-scoped customer rename and rolls back t
       await db.exec(await readFile(new URL(file, migrations), 'utf8'));
     }
     const fixture = await readFile(new URL('database/verify-event-customer-rename-merge.sql', root), 'utf8');
+    assert.ok(fixture.startsWith('begin;') && fixture.trimEnd().endsWith('rollback;'));
     const results = await db.exec(fixture);
     assert.ok(results.some(result => result.rows.some(row => Boolean(row.verification))));
     assert.deepEqual((await db.query('select count(*)::int as teams from public.teams')).rows, [{ teams: 0 }]);

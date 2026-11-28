@@ -639,7 +639,7 @@ function ManagementWorkspace({
   }
 
   async function confirmDelete() {
-    if (deletion.current || !writable || !deletable.length) return;
+    if (deletion.current || !writable || !deletable.length || boothDraftBlocksDelete) return;
     const request = new AbortController();
     deletion.current = request;
     setDeleting(true);
@@ -746,6 +746,7 @@ function ManagementWorkspace({
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);
+  const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
 
   // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
   const currentTaskId = current?.row.taskId;
@@ -1283,12 +1284,13 @@ function ManagementWorkspace({
           {deleteTargets.length === 1 && !protectedTasks.length && <p>{describeDeleteTask(deleteTargets[0])}</p>}
           {protectedTasks.length > 0 && <ul className="task-management-delete-list">{protectedTasks.map(({ task, reason }) =>
             <li key={task.row.taskId}>{describeDeleteTask(task)} · {reason}</li>)}</ul>}
-          {activeEditorDirty && <p>删除正在编辑的任务会放弃该任务尚未保存的修改。</p>}
+          {boothDraftBlocksDelete ? <p>此摊位还有未保存的修改。请取消删除，先保存或放弃摊位修改，再删除任务。</p>
+            : activeEditorDirty && <p>删除正在编辑的任务会放弃该任务尚未保存的修改。</p>}
           {deleteError && <p role="alert" className="task-management-inline-error">{deleteError}</p>}
         </DialogBody>
         <DialogFooter>
           <Button disabled={deleting} onClick={() => setDeleteIds(undefined)}>取消</Button>
-          <Button variant="danger" disabled={!writable || !deletable.length} loading={deleting} onClick={confirmDelete}>
+          <Button variant="danger" disabled={!writable || !deletable.length || boothDraftBlocksDelete} loading={deleting} onClick={confirmDelete}>
             {canDeletePartial ? `仅删除其中尚未执行的 ${deletable.length} 项任务` : deletable.length ? `删除选中的 ${deletable.length} 项任务` : '没有可删除的任务'}
           </Button>
         </DialogFooter>

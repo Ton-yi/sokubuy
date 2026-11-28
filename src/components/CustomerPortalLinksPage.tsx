@@ -1563,6 +1563,9 @@ function RenameCustomerDialog({ scope, customer, candidates, onClose, onSaved }:
                 ? <>将 {preview.sourceTaskCount} 项任务并入「{preview.targetName}」（已有 {preview.targetTaskCount} 项）。同摊备注重复时保留目标客户的备注。</>
                 : <>将本活动的 {preview.sourceTaskCount} 项任务改挂到「{preview.targetName}」。</>}
               {preview.linkAction === 'transfer' && <p>原分享网址继续有效。</p>}
+              {preview.linkAction === 'replace_expired' && <p>目标客户的过期网址将撤销，原客户的分享网址继续有效。</p>}
+              {preview.linkAction === 'keep' && <p>目标客户的分享网址继续有效。</p>}
+              {preview.linkAction === 'unavailable' && <p>修改后客户没有可用的分享网址，需要重新生成。</p>}
               {preview.linkAction === 'revoke' && <p>原分享网址将失效。保留目标客户的网址，并补入尚未授权的聊天室。</p>}
             </> : name.trim() && !previewError ? '正在读取预览…' : null}
           </div>

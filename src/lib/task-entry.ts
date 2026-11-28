@@ -60,6 +60,7 @@ export type TaskEntryDraft = {
   expectedBoothName?: string | null;
   boothInfoUrl?: string | null;
   customerName: string;
+  customerId?: string;
   priority: DemandPriority;
   boothNote?: { text: string; version: string | null };
   catalogImages?: File[];
@@ -169,6 +170,9 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       if (error?.code === '40001' && error.message === 'The booth circle name changed. Refresh before saving.') {
         if (attempt === current) attempt = undefined;
         throw new TaskEntryConflictError('这个摊位的社团名刚刚有更新，请核对后重试。');
+      }
+      if (error?.code === '40001' && error.message === 'The selected customer no longer matches.') {
+        throw new TaskEntryConflictError('客户资料已更新，请核对该商品所属的客户后重试。');
       }
       if (error?.code === '40001') throw new TaskEntryConflictError('摊位备注或活动地图刚刚有更新，请核对最新资料后重试。');
       if (error?.code === '23P01') throw new TaskEntryConflictError(draft.joinedBoothId

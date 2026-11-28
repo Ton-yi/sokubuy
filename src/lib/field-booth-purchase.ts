@@ -210,7 +210,7 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
       lines,
       imagePaths: uploads.map(upload => upload.path),
     },
-  }, deadline), 90_000);
+  }, deadline), 30_000);
   if (typeof data?.revision !== 'string' || !Array.isArray(data.purchaseIds)) throw new Error('未取得购买回执，请重试。');
   return data as { revision: string; purchaseIds: string[] };
 }

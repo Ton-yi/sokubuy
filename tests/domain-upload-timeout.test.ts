@@ -3,7 +3,9 @@ import test from 'node:test';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createBoothManagementWriter } from '../src/lib/booth-management.ts';
 import { createTaskEntryWriter } from '../src/lib/task-entry.ts';
-import { STORAGE_UPLOAD_TIMEOUT_MS, uploadPreparedDemandImage } from '../src/lib/field-task-location.ts';
+import { saveBoothPurchase } from '../src/lib/field-booth-purchase.ts';
+import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
+import { MissingTaskImageError, saveTaskLocation, STORAGE_UPLOAD_TIMEOUT_MS, uploadPreparedDemandImage } from '../src/lib/field-task-location.ts';
 import { uploadStorageBinary } from '../src/lib/storage-upload.ts';
 
 const userId = '00000000-0000-4000-8000-000000000001';
@@ -91,6 +93,56 @@ test('Storage exposes HTTP error status and message, and accepts a duplicate fro
   await uploadStorageBinary(mock, 'images', photo.name, photo, undefined, { headers: { Authorization: 'Bearer fixture' } });
 });
 
+test('Storage recognizes duplicate response bodies and preserves service codes on other HTTP 400 errors', async () => {
+  const upload = (body: object) => uploadStorageBinary({ storage: {
+    url: 'https://example.test/storage/v1', fetch: async () => Response.json(body, { status: 400 }),
+  } } as unknown as SupabaseClient, 'images', photo.name, photo);
+  for (const body of [{ statusCode: '409', error: 'Duplicate' }, { statusCode: 409 },
+    { error: 'Duplicate' }, { code: 'Duplicate' }, { code: 'ResourceAlreadyExists' }]) await upload(body);
+  await assert.rejects(upload({ statusCode: '403', error: 'Forbidden' }),
+    { status: 400, statusCode: '403', message: 'Forbidden' });
+});
+
+test('the booth purchase RPC has a separate 30-second deadline after sequential uploads', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rpc = observeFetch();
+  const uploads: AbortSignal[] = [];
+  const client = { auth, storage: { url: 'https://example.test/storage/v1', fetch: async (_url: string, init: RequestInit) => {
+    uploads.push(init.signal!);
+    t.mock.timers.tick(55_000);
+    init.signal!.throwIfAborted();
+    return new Response(null, { status: 200 });
+  } }, rpc: (name: string) => {
+    assert.equal(name, 'record_field_booth_purchase');
+    return { setHeader: () => ({ abortSignal: (signal: AbortSignal) => {
+      rpc.started(signal);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    } }) };
+  } } as unknown as SupabaseClient;
+  const row = { taskId: 'task', taskVersion: '1', itemName: 'book', quantityRequested: 1,
+    unitLabel: '册', maxUnitPriceMinor: 100 } as CloudDemandTask;
+  const file = new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0,73,68,65,84)], 'note.png', { type: 'image/png' });
+  const signal = new AbortController().signal;
+  const save = saveBoothPurchase(client, scope, 'operation', [row], new Map(), {
+    outcome: 'purchased', products: [], amountMinor: 100, note: '', images: [{ id: 'one', file }, { id: 'two', file }],
+  }, signal);
+  const deadline = await Promise.race([rpc.signal, save.then(() => assert.fail('RPC did not start'))]);
+  assert.equal(uploads.length, 2);
+  assert.notEqual(uploads[0], uploads[1]);
+  t.mock.timers.tick(29_999);
+  assert.equal(deadline.aborted, false);
+  t.mock.timers.tick(1);
+  await assert.rejects(save, /超时/);
+  assert.equal(signal.aborted, false);
+});
+
+test('a missing Storage object during a task location edit signals a re-upload', async () => {
+  const client = { auth, rpc: () => ({ setHeader: () => ({ abortSignal: async () => ({ error: { code: '23503' } }) }) }) } as unknown as SupabaseClient;
+  await assert.rejects(saveTaskLocation({ ...scope, client }, {
+    type: 'edit', items: [{ taskId: 'task', version: '1' }], productImages: ['path'],
+  }, 'operation', new AbortController().signal), MissingTaskImageError);
+});
+
 for (const writer of ['entry', 'booth'] as const) {
   test(`${writer} encodes once per profile before deadlines and replays identical files, paths and RPCs`, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -129,7 +181,8 @@ for (const writer of ['entry', 'booth'] as const) {
       rpc(_name: string, args: Record<string, unknown>) {
         commands.push(args);
         return { setHeader: () => ({ abortSignal: async () => ({
-          data: commands.length === 1 ? null : { taskIds: ['task'], revision: '2' },
+          data: commands.length < 3 ? null : { taskIds: ['task'], revision: '2' },
+          error: commands.length === 2 ? { code: '23503' } : null,
         }) }) };
       },
     } as unknown as SupabaseClient;
@@ -137,7 +190,7 @@ for (const writer of ['entry', 'booth'] as const) {
     const entry = createTaskEntryWriter({ ...scope, client });
     const booth = createBoothManagementWriter({ ...scope, client });
     const save = writer === 'entry' ? () => entry({
-      boothId: 'booth', customerName: 'customer', priority: 'normal', boothNote: { text: '', version: null },
+      boothId: 'booth', customerName: 'customer', customerId: userId, priority: 'normal', boothNote: { text: '', version: null },
       catalogImages: [png], orderNote: { text: '', images: [png] },
       items: [{ name: 'book', referenceUnitPriceMinor: null, maxUnitPriceMinor: null, quantity: 1, productImages: [png] }],
     }, signal) : () => booth({ boothId: 'booth', expectedEventRevision: '1', catalogImages: [png],
@@ -146,11 +199,15 @@ for (const writer of ['entry', 'booth'] as const) {
     await assert.rejects(save(), /图片上传未确认/);
     await assert.rejects(save(), /暂时无法确认保存结果/);
     const count = requests.length;
-    await save();
+    await assert.rejects(save(), /有图片尚未保存成功/);
     assert.equal(requests.length, count);
+    await save();
+    assert.deepEqual(requests.slice(count), requests.slice(1, count));
     assert.equal(requests[1].file, requests[0].file);
     assert.equal(requests[1].path, requests[0].path);
-    assert.equal(commands.length, 2);
+    assert.equal(commands.length, 3);
+    assert.deepEqual(commands[2], commands[0]);
+    if (writer === 'entry') assert.equal((commands[0].p_command as { customerId: string }).customerId, userId);
     assert.deepEqual(commands[1], commands[0]);
     assert.deepEqual(qualities, [0.86, 0.82]);
     for (const { path, file } of requests) {
