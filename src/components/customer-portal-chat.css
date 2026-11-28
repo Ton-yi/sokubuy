@@ -1,0 +1,509 @@
+/* ==========================================================================
+   CustomerPortalChatPanel — Crisp scene, --ui-* OKLCH semantic tokens only.
+   ========================================================================== */
+
+.portal-chat {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.portal-chat--empty {
+  justify-items: center;
+  padding: 48px 24px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  color: var(--ui-ink-muted);
+  text-align: center;
+}
+
+.portal-chat--empty p {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+/* --------------------------------------------------------------------------
+   Horizontal scrollable room pills bar
+   -------------------------------------------------------------------------- */
+.portal-chat__rooms {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 2px 2px 4px;
+  scrollbar-width: thin;
+}
+
+.portal-chat__room-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 5px 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.portal-chat__room-pill:hover {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink);
+}
+
+.portal-chat__room-pill[data-permission='write'] {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.portal-chat__room-pill[data-selected='true'] {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  box-shadow: 0 1px 3px var(--ui-border-subtle);
+}
+
+.portal-chat__room-pill:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.portal-chat__room-kind {
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.portal-chat__room-pill[data-selected='true'] .portal-chat__room-kind {
+  color: var(--ui-accent-soft-fg);
+  opacity: 0.85;
+}
+
+.portal-chat__room-label {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.portal-chat__room-perm {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.portal-chat__room-perm[data-permission='write'] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* --------------------------------------------------------------------------
+   Chat card shell
+   -------------------------------------------------------------------------- */
+.portal-chat__shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-card-shadow);
+  overflow: hidden;
+}
+
+.portal-chat__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+}
+
+.portal-chat__header-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portal-chat__header-main strong {
+  color: var(--ui-ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.portal-chat__header-perm {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.portal-chat__header-perm[data-permission='write'] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.portal-chat__sync-status {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.portal-chat__alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.portal-chat__alert[data-tone='danger'] {
+  border-bottom-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.portal-chat__alert > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Transcript
+   -------------------------------------------------------------------------- */
+.portal-chat__transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 280px;
+  height: clamp(320px, calc(100dvh - 360px), 620px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px;
+  background-color: var(--ui-canvas);
+  scrollbar-width: thin;
+}
+
+.portal-chat__older-wrap {
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+
+.portal-chat__empty {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  margin: auto;
+  color: var(--ui-ink-muted);
+  text-align: center;
+}
+
+.portal-chat__empty p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.portal-chat__messages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.portal-chat__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portal-chat__day-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0;
+}
+
+.portal-chat__day-divider > span {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.portal-chat__message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: min(86%, 560px);
+  min-width: 0;
+}
+
+.portal-chat__message.is-own {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.portal-chat__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  padding-inline: 4px;
+  margin-bottom: 4px;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.portal-chat__message.is-own .portal-chat__meta {
+  justify-content: flex-end;
+}
+
+.portal-chat__meta strong {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+.portal-chat__meta time {
+  white-space: nowrap;
+}
+
+.portal-chat__customer-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  border: 1px solid var(--ui-warn-border);
+}
+
+.portal-chat__bubble {
+  display: grid;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 9px 13px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 14px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.portal-chat__message[data-author-kind='customer_portal']:not(.is-own) .portal-chat__bubble {
+  border-color: var(--ui-warn-border);
+  background-color: color-mix(in oklch, var(--ui-warn-bg) 32%, var(--ui-surface-lowest));
+}
+
+.portal-chat__message.is-own .portal-chat__bubble {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+}
+
+.portal-chat__message.is-rescue .portal-chat__bubble {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+}
+
+.portal-chat__bubble > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 0.85rem;
+}
+
+.portal-chat__rescue-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-warn-fg);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.portal-chat__private-images {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  border: 1px dashed var(--ui-border-subtle);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+/* --------------------------------------------------------------------------
+   Footer / Composer
+   -------------------------------------------------------------------------- */
+.portal-chat__footer {
+  padding: 12px 14px;
+  border-top: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-lowest);
+}
+
+.portal-chat__notice-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.portal-chat__notice-bar[data-tone='warn'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.portal-chat__muted-composer,
+.portal-chat__form {
+  display: grid;
+  gap: 8px;
+}
+
+.portal-chat__send-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.portal-chat__send-error > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.portal-chat__composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.portal-chat__composer textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  max-height: 132px;
+  padding: 9px 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.portal-chat__composer textarea:focus-visible {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.portal-chat__composer textarea::placeholder {
+  color: var(--ui-ink-subtle);
+}
+
+.portal-chat__composer--disabled textarea,
+.portal-chat__composer textarea:disabled {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+  cursor: not-allowed;
+  resize: none;
+}
+
+.portal-chat__composer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.portal-chat__privacy-hint {
+  min-width: 0;
+}
+
+.portal-chat__char-count {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .portal-chat__transcript {
+    height: clamp(280px, calc(100dvh - 340px), 520px);
+    padding: 12px;
+  }
+
+  .portal-chat__message {
+    max-width: 92%;
+  }
+
+  .portal-chat__composer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .portal-chat__composer button {
+    align-self: flex-end;
+  }
+}
