@@ -79,10 +79,29 @@
   outline-offset: 2px;
 }
 
+.portal-chat__room-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .portal-chat__room-kind {
   color: var(--ui-ink-muted);
   font-size: 0.68rem;
   font-weight: 600;
+}
+
+.portal-chat__room-day {
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.portal-chat__room-pill[data-selected='true'] .portal-chat__room-day {
+  background-color: color-mix(in oklch, var(--ui-accent) 14%, transparent);
+  color: var(--ui-accent-soft-fg);
 }
 
 .portal-chat__room-pill[data-selected='true'] .portal-chat__room-kind {
@@ -353,6 +372,12 @@
   font-size: 0.85rem;
 }
 
+.portal-chat__bubble > p.portal-chat__internal-ref {
+  color: var(--ui-ink-muted);
+  font-size: 0.78rem;
+  font-style: italic;
+}
+
 .portal-chat__rescue-tag {
   display: inline-flex;
   align-items: center;
@@ -486,6 +511,11 @@
 .portal-chat__char-count {
   margin-left: auto;
   white-space: nowrap;
+}
+
+.portal-chat__char-count[data-over-limit='true'] {
+  color: var(--ui-danger-fg);
+  font-weight: 700;
 }
 
 @media (max-width: 640px) {

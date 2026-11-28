@@ -9,6 +9,8 @@ import {
   CustomerPortalReadOnlyError,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
   editCustomerPortalTask,
+  formatPortalChatRoomDateLabel,
+  formatPortalChatRoomDisplay,
   loadCustomerPortalChatMessages,
   loadCustomerPortalLinks,
   loadCustomerPortalSnapshot,
@@ -272,7 +274,15 @@ test('field-chat decodes customer_portal messages with null authorId and enforce
   assert.equal(loaded[1]!.authorId, null);
   assert.equal(loaded[1]!.portalCustomerId, CUSTOMER_ID);
 
-  // Reject customer_portal message with images, non-null authorId, or missing portalCustomerId
+  // Legacy-compatible customer_portal payload where authorId === portalCustomerId (UUID)
+  const compatRow = { ...validRows[1], authorId: CUSTOMER_ID };
+  const compatClient = createMockClient(() => ({ data: [compatRow], error: null })).client;
+  const compatLoaded = await loadFieldChat(compatClient, scope);
+  assert.equal(compatLoaded[0]!.authorKind, 'customer_portal');
+  assert.equal(compatLoaded[0]!.authorId, CUSTOMER_ID);
+  assert.equal(compatLoaded[0]!.portalCustomerId, CUSTOMER_ID);
+
+  // Reject customer_portal message with images, mismatched authorId, or missing portalCustomerId
   for (const invalid of [
     { ...validRows[1], images: [`${TEAM_ID}/${EVENT_ID}/${USER_ID}/${ROOM_MAIN_ID}/${MSG_ID_2}/1-${'a'.repeat(64)}.jpg`] },
     { ...validRows[1], authorId: USER_ID },
@@ -729,4 +739,200 @@ test('manager controls, chat permissions, and Stage 8F event settings/profile RP
   assert.equal(savedProfile.cutoffLocked, true);
   assert.equal((settingsFixture.calls[1]!.args.p_payload as Record<string, unknown>).allowRealtimeImport, false);
   assert.equal((settingsFixture.calls[1]!.args.p_payload as Record<string, unknown>).cutoffLocked, true);
+});
+
+test('Stage 8F audit fixes: blank/control customer names, supportsStage8fControls, extendedRecentEvents, and room day formatting', async () => {
+  const signal = new AbortController().signal;
+
+  // 1. Legacy fallback for hasValidCustomerName rejects whitespace, tab, fullwidth space, and control chars
+  for (const badName of ['', '   ', '\t', '\u3000', '山田\u0007', '山田\u001f']) {
+    const legacySnap = {
+      ...makePortalSnapshot(),
+      portal: {
+        ...makePortalSnapshot().portal,
+        customerName: badName,
+        hasValidCustomerName: undefined,
+        chatRooms: undefined,
+      },
+    };
+    const mock = createMockClient(() => ({ data: legacySnap, error: null }), { failOnAuthGetSession: true });
+    const decoded = await loadCustomerPortalSnapshot(mock.client, VALID_TOKEN, signal);
+    assert.equal(decoded.portal.hasValidCustomerName, false, `expected invalid name for ${JSON.stringify(badName)}`);
+  }
+
+  // 2. Manager links decoding tolerates blank/whitespace/control customerName, detects supportsStage8fControls,
+  //    and prefers extendedRecentEvents (all 10 kinds) when present
+  const legacyListMock = createMockClient(() => ({
+    data: {
+      eventId: EVENT_ID,
+      eventName: 'C109',
+      eventStatus: 'active',
+      customers: [
+        {
+          customerId: CUSTOMER_ID,
+          customerName: '\u3000',
+          sourceSystem: 'stallrun.task-entry',
+          taskCount: 1,
+          recordedCount: 0,
+          activeLink: makeLinkSummary({ customerName: '\t' }),
+        },
+      ],
+      links: [makeLinkSummary({ customerName: '   ' })],
+      recentEvents: [
+        {
+          id: MSG_ID_1,
+          linkId: LINK_ID,
+          customerId: CUSTOMER_ID,
+          customerName: '   ',
+          eventKind: 'link_created',
+          actorKind: 'manager',
+          actorName: '领队',
+          details: {},
+          occurredAt: '2026-11-28T08:00:00Z',
+        },
+      ],
+    },
+    error: null,
+  }));
+  const legacyList = await loadCustomerPortalLinks(
+    { client: legacyListMock.client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID },
+    signal,
+  );
+  assert.equal(legacyList.supportsStage8fControls, false);
+  assert.equal(legacyList.customers[0]!.customerName, '\u3000');
+  assert.equal(legacyList.links[0]!.customerName, '   ');
+  assert.equal(legacyList.recentEvents.length, 1);
+
+  const stage8fListMock = createMockClient(() => ({
+    data: {
+      eventId: EVENT_ID,
+      eventName: 'C109',
+      eventStatus: 'active',
+      chatRooms: makeRoomOptions(),
+      customers: [],
+      links: [],
+      recentEvents: [],
+      extendedRecentEvents: [
+        {
+          id: MSG_ID_1,
+          linkId: LINK_ID,
+          customerId: CUSTOMER_ID,
+          customerName: '山田さん',
+          eventKind: 'chat_permissions_updated',
+          actorKind: 'manager',
+          actorName: '领队',
+          details: { roomCount: 1 },
+          occurredAt: '2026-11-28T08:01:00Z',
+        },
+        {
+          id: MSG_ID_2,
+          linkId: LINK_ID,
+          customerId: CUSTOMER_ID,
+          customerName: '山田さん',
+          eventKind: 'chat_message_sent',
+          actorKind: 'customer_portal',
+          actorName: '山田さん',
+          details: { roomId: ROOM_MAIN_ID },
+          occurredAt: '2026-11-28T08:02:00Z',
+        },
+      ],
+    },
+    error: null,
+  }));
+  const stage8fList = await loadCustomerPortalLinks(
+    { client: stage8fListMock.client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID },
+    signal,
+  );
+  assert.equal(stage8fList.supportsStage8fControls, true);
+  assert.deepEqual(
+    stage8fList.recentEvents.map(event => event.eventKind),
+    ['chat_permissions_updated', 'chat_message_sent'],
+  );
+
+  // 3. Omitting Stage 8F keys on pre-migration settings/profile saves keeps payloads clean
+  const preMigrationMock = createMockClient(name => ({
+    error: null,
+    data: name === 'update_customer_portal_event_settings'
+      ? {
+          eventSettings: {
+            configured: true,
+            revision: 1,
+            defaultAccessMode: 'read_only',
+            defaultExpiryDays: 30,
+            fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+            notice: { enabled: false, title: '', body: '', images: [], version: 0 },
+            sourceProfileId: null,
+            sourceProfileName: null,
+            updatedAt: '2026-11-28T08:00:00Z',
+          },
+        }
+      : {
+          profile: {
+            profileId: CUSTOMER_ID,
+            name: '旧版模板',
+            description: '',
+            isDefault: false,
+            accessMode: 'editable',
+            defaultExpiryDays: 30,
+            fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+            notice: { enabled: false, title: '', body: '', images: [], version: 0 },
+            revision: 1,
+            updatedAt: '2026-11-28T08:00:00Z',
+          },
+        },
+  }));
+  const scope = { client: preMigrationMock.client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID };
+  await updateCustomerPortalEventSettings(
+    scope,
+    {
+      expectedRevision: 0,
+      defaultAccessMode: 'read_only',
+      defaultExpiryDays: 30,
+      fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+      notice: { enabled: false, title: '', body: '' },
+    },
+    OP_ID,
+    signal,
+  );
+  await saveCustomerPortalProfile(
+    scope,
+    {
+      name: '旧版模板',
+      accessMode: 'editable',
+      defaultExpiryDays: 30,
+      fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+      notice: { enabled: false, title: '', body: '' },
+    },
+    OP_ID,
+    signal,
+  );
+  const sentSettings = preMigrationMock.calls[0]!.args.p_settings as Record<string, unknown>;
+  const sentProfile = preMigrationMock.calls[1]!.args.p_payload as Record<string, unknown>;
+  assert.equal('allowRealtimeImport' in sentSettings, false);
+  assert.equal('cutoffLocked' in sentSettings, false);
+  assert.equal('allowRealtimeImport' in sentProfile, false);
+  assert.equal('cutoffLocked' in sentProfile, false);
+
+  // 4. Multi-day room date formatting
+  const days = ['2026-12-30', '2026-12-31'];
+  assert.equal(formatPortalChatRoomDateLabel(null, days), '');
+  assert.equal(formatPortalChatRoomDateLabel('2026-12-30', days), '第 1 天 · 12/30');
+  assert.equal(formatPortalChatRoomDateLabel('2026-12-31', days), '第 2 天 · 12/31');
+  assert.equal(formatPortalChatRoomDateLabel('2027-01-01', days), '01/01');
+
+  const dayDisplay = formatPortalChatRoomDisplay(
+    { kind: 'day', eventDay: '2026-12-31', label: '当天聊天室', permission: 'write' },
+    days,
+  );
+  assert.equal(dayDisplay.dateLabel, '第 2 天 · 12/31');
+  assert.equal(dayDisplay.heading, '当天聊天室（第 2 天 · 12/31）');
+  assert.equal(dayDisplay.ariaLabel, '当天聊天室 · 第 2 天 · 12/31 · 可发言');
+
+  const mainDisplay = formatPortalChatRoomDisplay(
+    { kind: 'main', eventDay: null, label: '主聊天室', permission: 'read' },
+    days,
+  );
+  assert.equal(mainDisplay.dateLabel, '');
+  assert.equal(mainDisplay.heading, '主聊天室');
+  assert.equal(mainDisplay.ariaLabel, '主聊天室 · 仅查看');
 });

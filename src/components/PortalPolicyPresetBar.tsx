@@ -10,7 +10,8 @@ import type { TaskManagementScope } from '../lib/task-management.ts';
 export type ProfileChange = (id: string, saved: CustomerPortalProfile | null) => void;
 type Action = 'create' | 'rename' | 'delete' | 'update';
 
-export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPreset, mode, policy, notice, disabled,
+export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPreset, mode, policy, notice,
+  allowRealtimeImport, cutoffLocked, supportsStage8fControls = false, disabled,
   onSelect, onTrack, onChange, onRefresh, onBusyChange }: {
   scope: TaskManagementScope;
   profiles: readonly CustomerPortalProfile[];
@@ -19,6 +20,9 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   mode: 'event' | 'inherit' | 'custom';
   policy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
+  allowRealtimeImport?: boolean;
+  cutoffLocked?: boolean;
+  supportsStage8fControls?: boolean;
   disabled: boolean;
   onSelect: (profile: CustomerPortalProfile | null, inherit: boolean) => void;
   onTrack: (profile: CustomerPortalProfile | null) => void;
@@ -29,8 +33,14 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   const selected = profiles.find(profile => profile.profileId === selectedId);
   // Keep the revision and metadata the editor loaded, even when the list refreshes.
   const base = selected && loadedPreset?.profileId === selected.profileId ? loadedPreset : null;
+  const stage8fChanged = Boolean(
+    base && mode === 'event' && supportsStage8fControls && (
+      (allowRealtimeImport !== undefined && allowRealtimeImport !== base.allowRealtimeImport)
+      || (cutoffLocked !== undefined && cutoffLocked !== base.cutoffLocked)
+    ),
+  );
   const changed = base && (!sameCustomerPortalFieldPolicy(policy, base.fieldPolicy)
-    || !sameCustomerPortalNotice(notice, base.notice));
+    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged);
   const needsReload = selected && selected.revision !== base?.revision;
   const canCreate = profiles.length < 30;
   const [drawer, setDrawer] = useState<{ action: Action; profile?: CustomerPortalProfile } | null>(null);
@@ -62,10 +72,23 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       setError('请输入 1 至 80 个字符的设定档名称。');
       return;
     }
+    const stage8fFields = supportsStage8fControls
+      ? action === 'rename' && profile
+        ? { allowRealtimeImport: profile.allowRealtimeImport, cutoffLocked: profile.cutoffLocked }
+        : mode === 'event'
+          ? {
+              ...(allowRealtimeImport !== undefined ? { allowRealtimeImport } : {}),
+              ...(cutoffLocked !== undefined ? { cutoffLocked } : {}),
+            }
+          : profile
+            ? { allowRealtimeImport: profile.allowRealtimeImport, cutoffLocked: profile.cutoffLocked }
+            : {}
+      : {};
     const input = {
       ...(profile && { profileId: profile.profileId, expectedRevision: profile.revision }),
       name: title, description: profile?.description ?? '', isDefault: profile?.isDefault ?? false,
       accessMode: profile?.accessMode ?? 'editable', defaultExpiryDays: profile?.defaultExpiryDays ?? null,
+      ...stage8fFields,
       fieldPolicy: action === 'rename' && profile ? profile.fieldPolicy : policy,
       notice: action === 'rename' && profile ? profile.notice : notice,
     };

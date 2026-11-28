@@ -2181,6 +2181,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             client={client}
             token={token}
             portal={portal}
+            days={portal.days}
             active={effectiveTab === 'chat'}
             onReloadPortal={() => void load()}
           />

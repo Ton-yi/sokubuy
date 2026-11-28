@@ -208,6 +208,7 @@ export type CustomerPortalAuditEvent = {
 
 export type CustomerPortalLinksResponse = {
   isTeamMember: boolean;
+  supportsStage8fControls: boolean;
   eventSettings: CustomerPortalEventSettings;
   profiles: CustomerPortalProfile[];
   chatRooms: CustomerPortalChatRoomOption[];
@@ -1121,7 +1122,7 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
   const row = asRecord(value, message);
   const rawToken = row.token === undefined ? null : row.token;
   if (!isUuid(row.linkId) || !isUuid(row.customerId)
-    || typeof row.customerName !== 'string' || !row.customerName.trim()
+    || typeof row.customerName !== 'string'
     || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || !LINK_STATUSES.has(row.status as CustomerPortalLinkStatus)
     || typeof row.tokenHint !== 'string' || !TOKEN_HINT_RE.test(row.tokenHint)
@@ -1200,7 +1201,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   const customers: CustomerPortalCustomerRow[] = row.customers.map(entry => {
     const item = asRecord(entry, message);
     if (!isUuid(item.customerId) || seenCustomers.has(item.customerId)
-      || typeof item.customerName !== 'string' || !item.customerName.trim()
+      || typeof item.customerName !== 'string'
       || typeof item.sourceSystem !== 'string'
       || !isNonNegativeSafeInt(item.taskCount)
       || !isNonNegativeSafeInt(item.recordedCount)
@@ -1230,32 +1231,41 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     return summary;
   });
 
-  const seenEvents = new Set<string>();
-  const recentEvents: CustomerPortalAuditEvent[] = row.recentEvents.map(entry => {
-    const item = asRecord(entry, message);
-    if (!isUuid(item.id) || seenEvents.has(item.id)
-      || !isUuid(item.linkId) || !isUuid(item.customerId)
-      || typeof item.customerName !== 'string'
-      || !AUDIT_EVENT_KINDS.has(item.eventKind as CustomerPortalAuditEvent['eventKind'])
-      || !ACTOR_KINDS.has(item.actorKind as CustomerPortalAuditEvent['actorKind'])
-      || typeof item.actorName !== 'string'
-      || !isRecord(item.details)
-      || !isTimestamp(item.occurredAt)) {
-      throw new Error(message);
-    }
-    seenEvents.add(item.id);
-    return {
-      id: item.id,
-      linkId: item.linkId,
-      customerId: item.customerId,
-      customerName: item.customerName,
-      eventKind: item.eventKind as CustomerPortalAuditEvent['eventKind'],
-      actorKind: item.actorKind as CustomerPortalAuditEvent['actorKind'],
-      actorName: item.actorName,
-      details: { ...item.details },
-      occurredAt: item.occurredAt,
-    };
-  });
+  const decodeAuditEvents = (entries: readonly unknown[]): CustomerPortalAuditEvent[] => {
+    const seenEvents = new Set<string>();
+    return entries.map(entry => {
+      const item = asRecord(entry, message);
+      if (!isUuid(item.id) || seenEvents.has(item.id)
+        || !isUuid(item.linkId) || !isUuid(item.customerId)
+        || typeof item.customerName !== 'string'
+        || !AUDIT_EVENT_KINDS.has(item.eventKind as CustomerPortalAuditEvent['eventKind'])
+        || !ACTOR_KINDS.has(item.actorKind as CustomerPortalAuditEvent['actorKind'])
+        || typeof item.actorName !== 'string'
+        || !isRecord(item.details)
+        || !isTimestamp(item.occurredAt)) {
+        throw new Error(message);
+      }
+      seenEvents.add(item.id);
+      return {
+        id: item.id,
+        linkId: item.linkId,
+        customerId: item.customerId,
+        customerName: item.customerName,
+        eventKind: item.eventKind as CustomerPortalAuditEvent['eventKind'],
+        actorKind: item.actorKind as CustomerPortalAuditEvent['actorKind'],
+        actorName: item.actorName,
+        details: { ...item.details },
+        occurredAt: item.occurredAt,
+      };
+    });
+  };
+
+  if (row.extendedRecentEvents !== undefined && !Array.isArray(row.extendedRecentEvents)) {
+    throw new Error(message);
+  }
+  const recentEvents = decodeAuditEvents(
+    Array.isArray(row.extendedRecentEvents) ? row.extendedRecentEvents : row.recentEvents,
+  );
 
   const { isTeamMember = false, profiles: rawProfiles = [] } = row;
   if (typeof isTeamMember !== 'boolean' || !Array.isArray(rawProfiles) || rawProfiles.length > 30) throw new Error(message);
@@ -1263,8 +1273,11 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   if (new Set(profiles.map(profile => profile.profileId)).size !== profiles.length
     || profiles.filter(profile => profile.isDefault).length > 1) throw new Error(message);
   const chatRooms = decodeChatRoomOptions(row.chatRooms, message);
+  const eventSettingsRaw = isRecord(row.eventSettings) ? row.eventSettings : null;
+  const supportsStage8fControls = Array.isArray(row.chatRooms)
+    || typeof eventSettingsRaw?.allowRealtimeImport === 'boolean';
   return {
-    isTeamMember, profiles, chatRooms,
+    isTeamMember, supportsStage8fControls, profiles, chatRooms,
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,
     eventName: row.eventName,
@@ -1388,7 +1401,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
     throw new Error(message);
   }
   const hasValidCustomerName = portalRaw.hasValidCustomerName === undefined
-    ? Boolean(portalRaw.customerName.trim())
+    ? Boolean(portalRaw.customerName.trim()) && !TEXT_CONTROLS_RE.test(portalRaw.customerName)
     : portalRaw.hasValidCustomerName;
   if (typeof hasValidCustomerName !== 'boolean') {
     throw new Error(message);
@@ -1914,6 +1927,26 @@ export function portalLockReasonLabel(reason: CustomerPortalLockReason | null): 
 
 export function portalEventKindLabel(kind: CustomerPortalAuditEvent['eventKind']): string {
   return EVENT_KIND_LABELS[kind];
+}
+
+export function formatPortalChatRoomDateLabel(eventDay: string | null, days: readonly string[]): string {
+  if (!eventDay || !isCalendarDay(eventDay)) return '';
+  const mmdd = `${eventDay.slice(5, 7)}/${eventDay.slice(8, 10)}`;
+  const index = days.indexOf(eventDay);
+  return index >= 0 ? `第 ${index + 1} 天 · ${mmdd}` : mmdd;
+}
+
+export function formatPortalChatRoomDisplay(
+  room: Pick<CustomerPortalAuthorizedChatRoom, 'kind' | 'eventDay' | 'label' | 'permission'>,
+  days: readonly string[],
+): { dateLabel: string; heading: string; ariaLabel: string } {
+  const dateLabel = formatPortalChatRoomDateLabel(room.eventDay, days);
+  const heading = dateLabel && !room.label.includes(dateLabel)
+    ? `${room.label}（${dateLabel}）`
+    : room.label;
+  const permLabel = room.permission === 'write' ? '可发言' : '仅查看';
+  const ariaLabel = [room.label, dateLabel, permLabel].filter(Boolean).join(' · ');
+  return { dateLabel, heading, ariaLabel };
 }
 
 export function summarizePortalTasks(tasks: readonly CustomerPortalTask[]): CustomerPortalTaskSummary {

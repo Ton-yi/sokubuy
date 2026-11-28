@@ -22,6 +22,7 @@ import {
   CustomerPortalAccessError,
   CustomerPortalLockedError,
   CustomerPortalReadOnlyError,
+  formatPortalChatRoomDisplay,
   loadCustomerPortalChatMessages,
   sendCustomerPortalChatMessage,
   type CustomerPortalAuthorizedChatRoom,
@@ -38,8 +39,14 @@ export type CustomerPortalChatPanelProps = {
   client: SupabaseClient;
   token: string;
   portal: CustomerPortalInfo;
+  days?: readonly string[];
   active: boolean;
   onReloadPortal: () => void;
+};
+
+type RoomDraftState = {
+  body: string;
+  attempt: { body: string; operationId: string } | null;
 };
 
 const MAX_CHAT_BODY = 2000;
@@ -57,6 +64,10 @@ const dateHeaderFormat = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
   day: '2-digit',
 });
+
+function codePointCount(value: string): number {
+  return [...value].length;
+}
 
 function mergePortalChatMessages(
   current: readonly CustomerPortalChatMessage[],
@@ -95,11 +106,15 @@ export default function CustomerPortalChatPanel({
   client,
   token,
   portal,
+  days,
   active,
   onReloadPortal,
 }: CustomerPortalChatPanelProps) {
   const rooms = portal.chatRooms;
+  const effectiveDays = days ?? portal.days;
   const [selectedRoomId, setSelectedRoomId] = useState<string>(() => rooms[0]?.roomId ?? '');
+  const [sendingRoomId, setSendingRoomId] = useState<string | null>(null);
+  const draftsRef = useRef<Map<string, RoomDraftState>>(new Map());
 
   useEffect(() => {
     if (!rooms.length) {
@@ -110,6 +125,14 @@ export default function CustomerPortalChatPanel({
       setSelectedRoomId(rooms[0]!.roomId);
     }
   }, [rooms, selectedRoomId]);
+
+  const handleDraftChange = useCallback((roomId: string, next: RoomDraftState) => {
+    if (!next.body && !next.attempt) {
+      draftsRef.current.delete(roomId);
+    } else {
+      draftsRef.current.set(roomId, next);
+    }
+  }, []);
 
   const currentRoom = useMemo(
     () => rooms.find(room => room.roomId === selectedRoomId) ?? rooms[0],
@@ -131,18 +154,27 @@ export default function CustomerPortalChatPanel({
         {rooms.map(room => {
           const selected = room.roomId === currentRoom.roomId;
           const writable = room.permission === 'write';
+          const display = formatPortalChatRoomDisplay(room, effectiveDays);
+          const switchBlocked = sendingRoomId !== null && !selected;
           return (
             <button
               key={room.roomId}
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-label={display.ariaLabel}
+              disabled={switchBlocked}
               className="portal-chat__room-pill"
               data-selected={selected || undefined}
               data-permission={room.permission}
-              onClick={() => setSelectedRoomId(room.roomId)}
+              onClick={() => {
+                if (!switchBlocked) setSelectedRoomId(room.roomId);
+              }}
             >
               <span className="portal-chat__room-kind">{roomKindLabel(room)}</span>
+              {display.dateLabel && (
+                <span className="portal-chat__room-day ui-num">{display.dateLabel}</span>
+              )}
               <span className="portal-chat__room-label">{room.label}</span>
               <span className="portal-chat__room-perm" data-permission={room.permission}>
                 {writable ? '可发言' : '仅查看'}
@@ -157,8 +189,12 @@ export default function CustomerPortalChatPanel({
         client={client}
         token={token}
         portal={portal}
+        days={effectiveDays}
         room={currentRoom}
         active={active}
+        initialDraft={draftsRef.current.get(currentRoom.roomId)}
+        onDraftChange={handleDraftChange}
+        onSendingChange={busy => setSendingRoomId(busy ? currentRoom.roomId : null)}
         onReloadPortal={onReloadPortal}
       />
     </section>
@@ -169,15 +205,23 @@ function PortalChatRoomView({
   client,
   token,
   portal,
+  days,
   room,
   active,
+  initialDraft,
+  onDraftChange,
+  onSendingChange,
   onReloadPortal,
 }: {
   client: SupabaseClient;
   token: string;
   portal: CustomerPortalInfo;
+  days: readonly string[];
   room: CustomerPortalAuthorizedChatRoom;
   active: boolean;
+  initialDraft?: RoomDraftState;
+  onDraftChange: (roomId: string, next: RoomDraftState) => void;
+  onSendingChange: (sending: boolean) => void;
   onReloadPortal: () => void;
 }) {
   const [messages, setMessages] = useState<CustomerPortalChatMessage[]>([]);
@@ -186,93 +230,126 @@ function PortalChatRoomView({
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => initialDraft?.body ?? '');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [retryAvailable, setRetryAvailable] = useState(false);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const sessionRef = useRef<AbortController | null>(null);
+  // Mount-scoped controller for user actions (send / loadOlder), independent of tab visibility.
+  const actionControllerRef = useRef<AbortController | null>(null);
+  const afterCursorRef = useRef<string | undefined>(undefined);
+  const initializedRef = useRef(false);
   const refreshRef = useRef<() => void>(() => {});
   const onReloadRef = useRef(onReloadPortal);
   onReloadRef.current = onReloadPortal;
+  const onSendingChangeRef = useRef(onSendingChange);
+  onSendingChangeRef.current = onSendingChange;
 
   const followEndRef = useRef(true);
   const restoreScrollRef = useRef<number | null>(null);
   const composingRef = useRef(false);
-  const attemptRef = useRef<{ roomId: string; body: string; operationId: string } | null>(null);
+  const attemptRef = useRef<{ body: string; operationId: string } | null>(initialDraft?.attempt ?? null);
 
+  const roomDisplay = useMemo(() => formatPortalChatRoomDisplay(room, days), [room, days]);
   const trimmedCustomerName = portal.customerName.trim();
   const canWritePermission = room.permission === 'write';
   const eventClosed = portal.eventClosed;
   const missingCustomerName = canWritePermission && !eventClosed && !portal.hasValidCustomerName;
-  const canSendNow = Boolean(room.canSend && canWritePermission && !eventClosed && portal.hasValidCustomerName && status !== 'denied');
+  const canSendNow = Boolean(
+    room.canSend && canWritePermission && !eventClosed && portal.hasValidCustomerName && status !== 'denied',
+  );
+
+  const applyReadDenial = useCallback((message: string) => {
+    setMessages([]);
+    setHasOlder(false);
+    afterCursorRef.current = undefined;
+    initializedRef.current = false;
+    setStatus('denied');
+    setSyncError(message || '当前聊天室未授权查看或链接已失效，请刷新页面核对。');
+    onReloadRef.current();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    sessionRef.current = controller;
-    let cursor: string | undefined;
-    let initial = true;
+    actionControllerRef.current = controller;
+    return () => {
+      controller.abort();
+      actionControllerRef.current = null;
+      onSendingChangeRef.current(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    onDraftChange(room.roomId, { body: draft, attempt: attemptRef.current });
+  }, [room.roomId, draft, onDraftChange]);
+
+  useEffect(() => {
+    if (!active) {
+      refreshRef.current = () => {};
+      return;
+    }
+
+    const pollController = new AbortController();
     let syncing = false;
     let queued = false;
     let denied = false;
 
     async function sync() {
-      if (controller.signal.aborted || denied) return;
+      if (pollController.signal.aborted || denied) return;
       if (syncing) {
         queued = true;
         return;
       }
       syncing = true;
       try {
+        const cursor = afterCursorRef.current;
         let page = await loadCustomerPortalChatMessages(
           client,
           token,
           room.roomId,
           cursor ? { after: cursor } : {},
-          controller.signal,
+          pollController.signal,
         );
-        if (controller.signal.aborted) return;
+        if (pollController.signal.aborted) return;
         setMessages(current => mergePortalChatMessages(current, page));
-        const wasInitial = initial;
+        const wasInitial = !initializedRef.current;
         if (wasInitial) {
           setHasOlder(page.length === CHAT_PAGE_SIZE);
-          initial = false;
+          initializedRef.current = true;
         }
         if (page.length) {
-          cursor = page[page.length - 1]!.sequence;
-        } else if (wasInitial) {
-          cursor = '0';
+          afterCursorRef.current = page[page.length - 1]!.sequence;
+        } else if (wasInitial && afterCursorRef.current === undefined) {
+          afterCursorRef.current = '0';
         }
-        while (!wasInitial && page.length === CHAT_PAGE_SIZE && cursor) {
+        while (!wasInitial && page.length === CHAT_PAGE_SIZE && afterCursorRef.current) {
           page = await loadCustomerPortalChatMessages(
             client,
             token,
             room.roomId,
-            { after: cursor },
-            controller.signal,
+            { after: afterCursorRef.current },
+            pollController.signal,
           );
-          if (controller.signal.aborted) return;
+          if (pollController.signal.aborted) return;
           setMessages(current => mergePortalChatMessages(current, page));
-          if (page.length) cursor = page[page.length - 1]!.sequence;
+          if (page.length) afterCursorRef.current = page[page.length - 1]!.sequence;
         }
         setStatus('ready');
         setSyncError('');
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        if (pollController.signal.aborted) return;
         if (cause instanceof CustomerPortalAccessError) {
           denied = true;
-          setStatus('denied');
-          setSyncError(cause.message);
-          onReloadRef.current();
+          applyReadDenial(cause.message);
           return;
         }
-        setStatus(previous => (previous === 'ready' ? 'offline' : 'offline'));
+        setStatus('offline');
         setSyncError(cause instanceof Error ? cause.message : '暂时无法同步聊天记录，请稍后重试。');
       } finally {
         syncing = false;
-        if (queued && !controller.signal.aborted && !denied) {
+        if (queued && !pollController.signal.aborted && !denied) {
           queued = false;
           void sync();
         }
@@ -284,29 +361,29 @@ function PortalChatRoomView({
     };
 
     const onVisible = () => {
-      if (active && document.visibilityState === 'visible') void sync();
+      if (document.visibilityState === 'visible') void sync();
     };
     const onOnline = () => {
-      if (active) void sync();
+      void sync();
     };
 
-    if (active) void sync();
+    void sync();
     const timer = window.setInterval(() => {
-      if (active && document.visibilityState === 'visible') void sync();
+      if (document.visibilityState === 'visible') void sync();
     }, CHAT_POLL_MS);
     window.addEventListener('focus', onVisible);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
-      controller.abort();
+      pollController.abort();
       refreshRef.current = () => {};
       window.clearInterval(timer);
       window.removeEventListener('focus', onVisible);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [client, token, room.roomId, active]);
+  }, [client, token, room.roomId, active, applyReadDenial]);
 
   useEffect(() => {
     const log = transcriptRef.current;
@@ -324,7 +401,7 @@ function PortalChatRoomView({
     const oldest = messages[0]!;
     setLoadingOlder(true);
     setSyncError('');
-    const signal = sessionRef.current?.signal;
+    const signal = actionControllerRef.current?.signal;
     try {
       const olderRows = await loadCustomerPortalChatMessages(
         client,
@@ -343,35 +420,37 @@ function PortalChatRoomView({
     } catch (cause) {
       if (signal?.aborted) return;
       if (cause instanceof CustomerPortalAccessError) {
-        setStatus('denied');
-        onReloadRef.current();
+        applyReadDenial(cause.message);
+        return;
       }
       setSyncError(cause instanceof Error ? cause.message : '暂时无法读取较早消息，请稍后重试。');
     } finally {
       if (!signal?.aborted) setLoadingOlder(false);
     }
-  }, [client, token, room.roomId, loadingOlder, messages, status]);
+  }, [client, token, room.roomId, loadingOlder, messages, status, applyReadDenial]);
 
   const submitMessage = useCallback(
     async (bodyText: string) => {
       if (!canSendNow || sending) return;
       const trimmed = bodyText.trim();
       if (!trimmed) return;
-      if ([...trimmed].length > MAX_CHAT_BODY) {
+      if (codePointCount(trimmed) > MAX_CHAT_BODY) {
         setSendError(`消息最多 ${MAX_CHAT_BODY} 个字符。`);
         return;
       }
 
       const opId =
-        attemptRef.current && attemptRef.current.roomId === room.roomId && attemptRef.current.body === trimmed
+        attemptRef.current && attemptRef.current.body === trimmed
           ? attemptRef.current.operationId
           : operationId();
-      attemptRef.current = { roomId: room.roomId, body: trimmed, operationId: opId };
+      attemptRef.current = { body: trimmed, operationId: opId };
+      onDraftChange(room.roomId, { body: bodyText, attempt: attemptRef.current });
 
       setSending(true);
+      onSendingChangeRef.current(true);
       setSendError('');
       setRetryAvailable(false);
-      const signal = sessionRef.current?.signal;
+      const signal = actionControllerRef.current?.signal;
       try {
         const sent = await sendCustomerPortalChatMessage(
           client,
@@ -381,6 +460,7 @@ function PortalChatRoomView({
         );
         if (signal?.aborted) return;
         attemptRef.current = null;
+        onDraftChange(room.roomId, { body: '', attempt: null });
         followEndRef.current = true;
         setMessages(current => mergePortalChatMessages(current, [sent]));
         setDraft('');
@@ -395,20 +475,25 @@ function PortalChatRoomView({
           cause instanceof CustomerPortalLockedError
         ) {
           attemptRef.current = null;
+          onDraftChange(room.roomId, { body: bodyText, attempt: null });
           setRetryAvailable(false);
           if (cause instanceof CustomerPortalAccessError) {
-            setStatus('denied');
+            applyReadDenial(cause.message);
+          } else {
+            onReloadRef.current();
           }
-          onReloadRef.current();
         } else {
           setRetryAvailable(true);
         }
         setSendError(cause instanceof Error ? cause.message : '消息发送未确认，请重试。');
       } finally {
-        if (!signal?.aborted) setSending(false);
+        if (!signal?.aborted) {
+          setSending(false);
+          onSendingChangeRef.current(false);
+        }
       }
     },
-    [canSendNow, sending, room.roomId, client, token],
+    [canSendNow, sending, room.roomId, client, token, onDraftChange, applyReadDenial],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -424,13 +509,14 @@ function PortalChatRoomView({
     }
   }
 
-  const draftLength = [...draft].length;
+  const draftLength = codePointCount(draft);
+  const draftOverLimit = draftLength > MAX_CHAT_BODY;
 
   return (
     <div className="portal-chat__shell">
       <header className="portal-chat__header">
         <div className="portal-chat__header-main">
-          <strong>{room.label}</strong>
+          <strong>{roomDisplay.heading}</strong>
           <span className="portal-chat__header-perm" data-permission={room.permission}>
             {canWritePermission ? '可发言' : '仅查看'}
           </span>
@@ -449,7 +535,7 @@ function PortalChatRoomView({
           size="sm"
           scene="crisp"
           disabled={status === 'loading'}
-          onClick={() => refreshRef.current()}
+          onClick={() => (status === 'denied' ? onReloadRef.current() : refreshRef.current())}
         >
           <RotateCw size={13} aria-hidden="true" />
           刷新
@@ -460,8 +546,13 @@ function PortalChatRoomView({
         <div className="portal-chat__alert" data-tone={status === 'denied' ? 'danger' : 'warn'} role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
           <span>{syncError}</span>
-          <Button variant="ghost" size="sm" scene="crisp" onClick={() => refreshRef.current()}>
-            重试
+          <Button
+            variant="ghost"
+            size="sm"
+            scene="crisp"
+            onClick={() => (status === 'denied' ? onReloadRef.current() : refreshRef.current())}
+          >
+            {status === 'denied' ? '重新载入' : '重试'}
           </Button>
         </div>
       )}
@@ -470,7 +561,7 @@ function PortalChatRoomView({
         ref={transcriptRef}
         className="portal-chat__transcript"
         role="log"
-        aria-label={`${room.label} 消息记录`}
+        aria-label={`${roomDisplay.heading} 消息记录`}
         aria-live="polite"
         onScroll={event => {
           if (active && event.currentTarget.clientHeight > 0) {
@@ -478,7 +569,7 @@ function PortalChatRoomView({
           }
         }}
       >
-        {hasOlder && (
+        {hasOlder && status !== 'denied' && (
           <div className="portal-chat__older-wrap">
             <Button
               variant="ghost"
@@ -513,7 +604,8 @@ function PortalChatRoomView({
               const isCustomer = message.authorKind === 'customer_portal';
               const isOwn = Boolean(message.isOwn && isCustomer);
               const isRescue = message.kind === 'rescue';
-              const displayBody = fieldChatBoothPlainText(message.body);
+              const displayBody = fieldChatBoothPlainText(message.body).trim();
+              const isInternalRefOnly = !displayBody && message.imageCount === 0;
               const timeLabel = Number.isFinite(Date.parse(message.createdAt))
                 ? clockFormat.format(new Date(message.createdAt))
                 : '';
@@ -545,7 +637,12 @@ function PortalChatRoomView({
                           救援请求
                         </strong>
                       )}
-                      {displayBody && <p>{displayBody}</p>}
+                      {displayBody && <p>{fieldChatBoothPlainText(message.body)}</p>}
+                      {isInternalRefOnly && (
+                        <p className="portal-chat__internal-ref" role="note">
+                          （现场内部引用消息）
+                        </p>
+                      )}
                       {message.imageCount > 0 && (
                         <div className="portal-chat__private-images" role="note">
                           <ImageIcon size={13} aria-hidden="true" />
@@ -604,7 +701,7 @@ function PortalChatRoomView({
                     variant="ghost"
                     size="sm"
                     scene="crisp"
-                    disabled={sending}
+                    disabled={sending || draftOverLimit}
                     onClick={() => void submitMessage(draft)}
                   >
                     重试发送
@@ -616,10 +713,10 @@ function PortalChatRoomView({
               <textarea
                 ref={textareaRef}
                 rows={2}
-                maxLength={MAX_CHAT_BODY}
                 value={draft}
                 disabled={!canSendNow || sending}
                 aria-label="发送现场消息"
+                aria-invalid={draftOverLimit || undefined}
                 placeholder="输入消息，按 Enter 发送，Shift + Enter 换行…"
                 onChange={event => {
                   setDraft(event.currentTarget.value);
@@ -640,7 +737,7 @@ function PortalChatRoomView({
                 size="md"
                 scene="crisp"
                 loading={sending}
-                disabled={!canSendNow || sending || !draft.trim()}
+                disabled={!canSendNow || sending || !draft.trim() || draftOverLimit}
               >
                 <Send size={14} aria-hidden="true" />
                 发送
@@ -650,7 +747,7 @@ function PortalChatRoomView({
               <span className="portal-chat__privacy-hint">
                 此聊天室与跑摊现场联通，发言将显示为「{trimmedCustomerName} [客户]」
               </span>
-              <span className="portal-chat__char-count ui-num">
+              <span className="portal-chat__char-count ui-num" data-over-limit={draftOverLimit || undefined}>
                 {draftLength} / {MAX_CHAT_BODY}
               </span>
             </div>

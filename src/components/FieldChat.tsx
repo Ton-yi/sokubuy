@@ -853,7 +853,8 @@ function ChatRoom({
   }, []);
 
   useEffect(() => {
-    if (sending || !pending || !messages.some(message => message.id === pending.input.operationId && message.authorId === userId)) return;
+    if (sending || !pending || !messages.some(message =>
+      message.id === pending.input.operationId && message.authorKind !== 'customer_portal' && message.authorId === userId)) return;
     // The stream can confirm a message whose original HTTP response was lost.
     finishSend(pending.source);
   }, [finishSend, messages, pending, sending, userId]);
@@ -1274,7 +1275,7 @@ function ChatRoom({
           data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
           tabIndex={highlightedMessage === message.id || jump?.id === message.id ? -1 : undefined}
           data-continuation={isContinuation || undefined}>
-          {showAvatar ? <FieldChatAvatar url={message.authorId ? avatarUrls.get(message.authorId) : undefined} authorName={message.authorName}
+          {showAvatar ? <FieldChatAvatar url={!isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined} authorName={message.authorName}
             onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthor(message, focus) : undefined}
             onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
             : <span className="field-chat-avatar-space" aria-hidden="true" />}

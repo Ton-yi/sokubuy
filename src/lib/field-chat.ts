@@ -121,7 +121,8 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     throw new FieldChatError('无法核对活动消息，请重新读取。');
   }
   const validAuthor = authorKind === 'customer_portal'
-    ? m.authorId === null && typeof m.portalCustomerId === 'string' && id.test(m.portalCustomerId)
+    ? typeof m.portalCustomerId === 'string' && id.test(m.portalCustomerId)
+      && (m.authorId === null || m.authorId === m.portalCustomerId)
     : typeof m.authorId === 'string' && id.test(m.authorId) && (m.portalCustomerId === undefined || m.portalCustomerId === null);
   if (typeof m.id !== 'string' || !id.test(m.id) ||
     (scope.roomId !== undefined && m.roomId !== scope.roomId) ||
