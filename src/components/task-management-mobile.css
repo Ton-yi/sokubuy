@@ -199,48 +199,19 @@
   .tm-thumb-bar > :first-child { margin-right: auto; }
   .tm-thumb-bar button { min-height: 42px; border-radius: var(--ui-r-pill); }
 
-  .tm-sheet-backdrop { position: fixed; inset: 0; z-index: 100; background: var(--ui-scrim); }
-  .task-management-mobile-sheet {
-    position: fixed;
-    z-index: 101;
-    inset-inline: 0;
-    bottom: 0;
-    display: flex;
-    flex-direction: column;
-    max-height: 92dvh;
-    border-radius: var(--ui-r-sheet) var(--ui-r-sheet) 0 0;
-    background: var(--ui-surface-lowest);
-    color: var(--ui-ink);
-    box-shadow: var(--ui-popup-shadow);
+  .tm-sheet-detail {
+    display: grid;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
-  .task-management-mobile-sheet::before {
-    content: '';
-    flex: none;
-    align-self: center;
-    width: 36px;
-    height: 4px;
-    margin-top: 8px;
-    border-radius: var(--ui-r-pill);
-    background: var(--ui-border-strong);
+  .tm-sheet-detail :is(fieldset, form, input, select, textarea, button, label, section) {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
   }
-  .tm-sheet-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 4px 12px;
-    border-bottom: 1px solid var(--ui-border-hairline);
-  }
-  .tm-sheet-heading h2 { font-size: 1rem; font-weight: 700; overflow-wrap: anywhere; }
-  .tm-sheet-heading button { width: 42px; height: 42px; }
-  .tm-sheet-scroll {
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-    padding: 12px 12px calc(14px + env(safe-area-inset-bottom));
-  }
-  .tm-sheet-detail { gap: 12px; width: 100%; overflow-wrap: anywhere; }
-  .tm-sheet-detail :is(fieldset, form, input, select, textarea) { min-width: 0; max-width: 100%; }
-  .task-management-mobile-sheet .tm-sheet-scroll :is(input, select, textarea) { font-size: 16px; }
   .tm-sheet-detail :is(.booth-edit-actions, .task-entry-actions, .live-field-detail-actions) { flex-wrap: wrap; }
   .tm-filter-fields, .tm-filter-fields label { display: grid; gap: 6px; }
   .tm-filter-fields { gap: 12px; }

@@ -37,6 +37,7 @@ import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroup
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
 import { MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar } from './CustomerPortalMobileShell.tsx';
+import { MobileBottomSheet } from './MobileBottomSheet.tsx';
 import './customer-portal.css';
 import './customer-portal-mobile.css';
 
@@ -260,6 +261,102 @@ function noticeKeyOf(linkId: string, notice: CustomerPortalActiveNotice): string
 }
 
 /* --------------------------------------------------------------------------
+   Shared pricing block — ref-price (with embedded + toggle) + quantity,
+   expandable max-price row. Used by TaskEditor and AddDemandForm.
+   -------------------------------------------------------------------------- */
+
+function PortalPricingBlock({ refMode, maxMode, quantityValue, onQuantityChange,
+  refValue, onRefChange, maxValue, onMaxChange, capWarning, optionalPlaceholder }: {
+  refMode: CustomerPortalFieldMode;
+  maxMode: CustomerPortalFieldMode;
+  quantityValue: string; onQuantityChange: (value: string) => void;
+  refValue: string; onRefChange: (value: string) => void;
+  maxValue: string; onMaxChange: (value: string) => void;
+  capWarning: boolean;
+  optionalPlaceholder: string;
+}) {
+  const showRef = refMode !== 'hidden';
+  const showMax = maxMode !== 'hidden';
+  const maxInput = useRef<HTMLInputElement>(null);
+  const [capOpen, setCapOpen] = useState(() => showMax && (
+    Boolean(normalizeDigits(maxValue)) || maxMode === 'required'
+  ));
+  // Auto-expand on external signals (policy flip to required, or cap-warning surfaces) —
+  // deliberately omit maxValue so an explicit user-collapse is not undone by stored input.
+  useEffect(() => {
+    if (!showMax) return;
+    if (maxMode === 'required' || capWarning) setCapOpen(true);
+  }, [showMax, maxMode, capWarning]);
+
+  function toggleCap() {
+    const next = !capOpen;
+    setCapOpen(next);
+    if (next) window.requestAnimationFrame(() => maxInput.current?.focus({ preventScroll: true }));
+  }
+
+  const showMaxDirectly = !showRef && showMax;
+  const showExpandable = showRef && showMax;
+  const requirePlaceholder = '必填';
+
+  const quantityField = <label className="customer-portal-detail__field">
+    <span>{fieldLabels.quantity}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
+    <input value={quantityValue} inputMode="numeric" pattern="[0-9]*" required
+      onChange={event => onQuantityChange(event.currentTarget.value)} />
+  </label>;
+
+  return <div className="customer-portal-detail__pricing">
+    <div className="customer-portal-detail__pricing-row">
+      {showRef ? <label className="customer-portal-detail__field">
+        <span>
+          {fieldLabels.reference}（日元）
+          {refMode === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+        </span>
+        <div className="customer-portal-detail__price-input">
+          <input value={refValue} inputMode="numeric" pattern="[0-9]*"
+            required={refMode === 'required'}
+            placeholder={refMode === 'required' ? requirePlaceholder : optionalPlaceholder}
+            onChange={event => onRefChange(event.currentTarget.value)} />
+          {showMax && <button type="button" className="customer-portal-detail__cap-toggle"
+            aria-expanded={capOpen} data-open={capOpen || undefined}
+            aria-label={capOpen ? '收起单价上限' : '添加单价上限'}
+            onClick={toggleCap}>
+            <Plus size={14} aria-hidden="true" />
+          </button>}
+        </div>
+      </label> : showMaxDirectly ? <label className="customer-portal-detail__field">
+        <span>
+          {fieldLabels.max}（日元）
+          {maxMode === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+        </span>
+        <input value={maxValue} inputMode="numeric" pattern="[0-9]*"
+          required={maxMode === 'required'}
+          placeholder={maxMode === 'required' ? requirePlaceholder : optionalPlaceholder}
+          aria-invalid={capWarning || undefined}
+          onChange={event => onMaxChange(event.currentTarget.value)} />
+      </label> : null}
+      {quantityField}
+    </div>
+    {showExpandable && <div className="customer-portal-detail__pricing-expand" data-open={capOpen || undefined}
+      aria-hidden={!capOpen}>
+      <div>
+        <label className="customer-portal-detail__field">
+          <span>
+            {fieldLabels.max}（日元）
+            {maxMode === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
+          </span>
+          <input ref={maxInput} value={maxValue} inputMode="numeric" pattern="[0-9]*"
+            required={maxMode === 'required'}
+            placeholder={maxMode === 'required' ? requirePlaceholder : optionalPlaceholder}
+            aria-invalid={capWarning || undefined}
+            tabIndex={capOpen ? undefined : -1}
+            onChange={event => onMaxChange(event.currentTarget.value)} />
+        </label>
+      </div>
+    </div>}
+  </div>;
+}
+
+/* --------------------------------------------------------------------------
    Small presentational pieces
    -------------------------------------------------------------------------- */
 
@@ -373,7 +470,6 @@ function TaskEditor({ scene: portalScene, task, draft, fieldPolicy, sessions, ac
   const showPriority = fieldModeOf('priority', fieldPolicy) !== 'hidden';
   const showNote = fieldModeOf('note', fieldPolicy) !== 'hidden';
   const hasHiddenField = visibleKeys.length !== fieldKeys.length;
-  const priceGridCols = 1 + (showRef ? 1 : 0) + (showMax ? 1 : 0);
   const dirty = visibleKeys.some(key => !sameField(key, fields, baseFields));
   const versionDrift = task.taskVersion !== base.taskVersion;
   const diffKeys = visibleKeys.filter(key => !sameField(key, fields, latestFields));
@@ -607,33 +703,11 @@ function TaskEditor({ scene: portalScene, task, draft, fieldPolicy, sessions, ac
       <span>{fieldLabels.itemName}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
       <input value={fields.itemName} maxLength={300} required onChange={event => update('itemName', event.currentTarget.value)} />
     </label>
-    <div className="customer-portal-detail__grid" data-columns={priceGridCols}>
-      <label className="customer-portal-detail__field">
-        <span>{fieldLabels.quantity}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
-        <input value={fields.quantity} inputMode="numeric" pattern="[0-9]*" required
-          onChange={event => update('quantity', event.currentTarget.value)} />
-      </label>
-      {showRef && <label className="customer-portal-detail__field">
-        <span>
-          {fieldLabels.reference}（日元）
-          {fieldPolicy.referenceUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
-        </span>
-        <input value={fields.reference} inputMode="numeric" pattern="[0-9]*"
-          required={fieldPolicy.referenceUnitPriceMinor === 'required'}
-          placeholder={fieldPolicy.referenceUnitPriceMinor === 'required' ? '必填' : '未填写'}
-          onChange={event => update('reference', event.currentTarget.value)} />
-      </label>}
-      {showMax && <label className="customer-portal-detail__field">
-        <span>
-          {fieldLabels.max}（日元）
-          {fieldPolicy.maxUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
-        </span>
-        <input value={fields.max} inputMode="numeric" pattern="[0-9]*"
-          required={fieldPolicy.maxUnitPriceMinor === 'required'}
-          placeholder={fieldPolicy.maxUnitPriceMinor === 'required' ? '必填' : '未填写'}
-          aria-invalid={capWarning || undefined} onChange={event => update('max', event.currentTarget.value)} />
-      </label>}
-    </div>
+    <PortalPricingBlock refMode={fieldPolicy.referenceUnitPriceMinor} maxMode={fieldPolicy.maxUnitPriceMinor}
+      quantityValue={fields.quantity} onQuantityChange={value => update('quantity', value)}
+      refValue={fields.reference} onRefChange={value => update('reference', value)}
+      maxValue={fields.max} onMaxChange={value => update('max', value)}
+      capWarning={capWarning} optionalPlaceholder="未填写" />
     {capWarning && <p className="customer-portal-detail__warn" role="status">单价上限低于参考单价，请确认。</p>}
     {showPriority && <fieldset className="customer-portal-detail__radio-group">
       <legend>
@@ -890,7 +964,6 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
   const showMax = fieldPolicy.maxUnitPriceMinor !== 'hidden';
   const showPriority = fieldPolicy.priority !== 'hidden';
   const showNote = fieldPolicy.note !== 'hidden';
-  const priceGridCols = 1 + (showRef ? 1 : 0) + (showMax ? 1 : 0);
   useEffect(() => {
     if (fieldPolicy.priority === 'optional' && priority === '') setPriority('normal');
   }, [fieldPolicy.priority, priority]);
@@ -1144,34 +1217,11 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
                 <input value={product.name} maxLength={300} required data-product-name
                   onChange={event => updateProduct(product.id, { name: event.currentTarget.value })} />
               </label>
-              <div className="customer-portal-detail__grid" data-columns={priceGridCols}>
-                <label className="customer-portal-detail__field">
-                  <span>需求数量<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
-                  <input value={product.quantity} inputMode="numeric" pattern="[0-9]*" required
-                    onChange={event => updateProduct(product.id, { quantity: event.currentTarget.value })} />
-                </label>
-                {showRef && <label className="customer-portal-detail__field">
-                  <span>
-                    参考单价（日元）
-                    {fieldPolicy.referenceUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
-                  </span>
-                  <input value={product.price} inputMode="numeric" pattern="[0-9]*"
-                    required={fieldPolicy.referenceUnitPriceMinor === 'required'}
-                    placeholder={fieldPolicy.referenceUnitPriceMinor === 'required' ? '必填' : '选填'}
-                    onChange={event => updateProduct(product.id, { price: event.currentTarget.value })} />
-                </label>}
-                {showMax && <label className="customer-portal-detail__field">
-                  <span>
-                    单价上限（日元）
-                    {fieldPolicy.maxUnitPriceMinor === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
-                  </span>
-                  <input value={product.cap} inputMode="numeric" pattern="[0-9]*"
-                    required={fieldPolicy.maxUnitPriceMinor === 'required'}
-                    placeholder={fieldPolicy.maxUnitPriceMinor === 'required' ? '必填' : '选填'}
-                    aria-invalid={capWarning || undefined}
-                    onChange={event => updateProduct(product.id, { cap: event.currentTarget.value })} />
-                </label>}
-              </div>
+              <PortalPricingBlock refMode={fieldPolicy.referenceUnitPriceMinor} maxMode={fieldPolicy.maxUnitPriceMinor}
+                quantityValue={product.quantity} onQuantityChange={value => updateProduct(product.id, { quantity: value })}
+                refValue={product.price} onRefChange={value => updateProduct(product.id, { price: value })}
+                maxValue={product.cap} onMaxChange={value => updateProduct(product.id, { cap: value })}
+                capWarning={capWarning} optionalPlaceholder="选填" />
               {capWarning && <p className="customer-portal-detail__warn" role="status">单价上限低于参考单价，请确认。</p>}
             </li>;
           })}
@@ -2388,13 +2438,17 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       <Plus size={18} aria-hidden="true" />新增需求
     </Button>}
 
-    {compact && <Dialog open={mobileSheetOpen} onOpenChange={open => { if (!open) requestClose(); }}>
-      <DialogContent size="lg" scene={portalScene} showClose={false} className="customer-portal-sheet">
-        <DialogTitle className="customer-portal__sr">{detailTitle}</DialogTitle>
-        {guard}
-        {detail}
-      </DialogContent>
-    </Dialog>}
+    {compact && <MobileBottomSheet open={mobileSheetOpen} title={detailTitle} scene={portalScene}
+      beforeClose={() => {
+        if (panel.kind === 'add' && (addingSessionKey === panel.key || addSessions.current.get(panel.key)?.submitting)) return false;
+        if (!dirty) return true;
+        requestClose();
+        return false;
+      }}
+      onClose={requestClose} hideTitle>
+      {guard}
+      {detail}
+    </MobileBottomSheet>}
 
     <WithdrawDialog scene={portalScene} task={rowWithdrawTask}
       open={Boolean(canRemove && rowWithdrawTask && !rowWithdrawTask.locked)}

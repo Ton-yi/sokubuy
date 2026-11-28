@@ -1,6 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Dialog } from '@base-ui/react/dialog';
-import { ChevronDown, ExternalLink, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
@@ -9,22 +8,15 @@ import { managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTaskSu
 import { buildAdaptiveTaskGroups, mobileTaskBudget } from '../lib/task-management-adaptive.ts';
 import { isTaskManagementConfirmed, type TaskManagementReview } from '../lib/task-management-review.ts';
 import { Button } from '../ui/index.ts';
+import { MobileBottomSheet } from './MobileBottomSheet.tsx';
 
-export function TaskManagementMobileSheet({ open, title, onClose, children }: {
-  open: boolean; title: string; onClose: () => void; children: ReactNode;
+export function TaskManagementMobileSheet({ open, title, onClose, beforeClose, children }: {
+  open: boolean; title: string; onClose: () => void; beforeClose?: () => boolean; children: ReactNode;
 }) {
-  return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
-    <Dialog.Portal>
-      <Dialog.Backdrop className="tm-sheet-backdrop" />
-      <Dialog.Popup className="task-management-mobile-sheet" data-ui-scene="expressive" data-ui-root="">
-        <header className="tm-sheet-heading">
-          <Dialog.Title>{title}</Dialog.Title>
-          <Dialog.Close className="tm-icon" aria-label={`关闭${title}`}><X size={19} /></Dialog.Close>
-        </header>
-        <div className="tm-sheet-scroll">{children}</div>
-      </Dialog.Popup>
-    </Dialog.Portal>
-  </Dialog.Root>;
+  return <MobileBottomSheet open={open} title={title} scene="expressive" onClose={onClose} beforeClose={beforeClose}
+    className="task-management-mobile-sheet">
+    {children}
+  </MobileBottomSheet>;
 }
 
 export function TaskManagementMobileSummary({ summary, progressPercent, confirmed, total }: {

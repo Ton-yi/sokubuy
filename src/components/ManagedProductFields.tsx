@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ImagePlus, Trash2 } from 'lucide-react';
+import { ImagePlus, Plus, Trash2 } from 'lucide-react';
 import type { BoothManagementItem } from '../lib/booth-management.ts';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
@@ -149,7 +149,18 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
 }) {
   const nameId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
+  const maxInput = useRef<HTMLInputElement>(null);
   const fieldDisabled = disabled || lockDemand;
+  const hasMaxValue = Boolean(value.maxPrice.trim());
+  const lockedWithoutCap = fieldDisabled && !hasMaxValue;
+  const [capOpen, setCapOpen] = useState(hasMaxValue);
+  // Auto-expand when the field becomes locked-with-cap (read-only must show the stored cap).
+  useEffect(() => { if (fieldDisabled && hasMaxValue && !capOpen) setCapOpen(true); }, [fieldDisabled, hasMaxValue, capOpen]);
+  function toggleCap() {
+    const next = !capOpen;
+    setCapOpen(next);
+    if (next) window.requestAnimationFrame(() => maxInput.current?.focus({ preventScroll: true }));
+  }
   const pictures = useManagementPictures({ scope, value: value.productImages, label: '商品图', disabled,
     onChange: productImages => onChange({ productImages }) });
 
@@ -169,13 +180,35 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
       disabled={disabled} onRemove={pictures.remove} />
     {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
     <div className="managed-product-pricing">
-      <label>参考单价（日元）<input inputMode="numeric" value={value.referencePrice} maxLength={20} placeholder="可留空" disabled={fieldDisabled}
-        onChange={event => onChange({ referencePrice: event.target.value })} /></label>
-      <span aria-hidden="true">×</span>
-      <label>需求数量<input inputMode="numeric" value={value.quantity} maxLength={10} disabled={fieldDisabled}
-        onChange={event => onChange({ quantity: event.target.value })} /></label>
-      <label>单价上限（日元）<input inputMode="numeric" value={value.maxPrice} maxLength={20} placeholder="可留空" disabled={fieldDisabled}
-        onChange={event => onChange({ maxPrice: event.target.value })} /></label>
+      <div className="managed-product-pricing__row">
+        <label className="managed-product-pricing__field">
+          <span>参考单价（日元）</span>
+          <div className="managed-product-pricing__price-input">
+            <input inputMode="numeric" value={value.referencePrice} maxLength={20} placeholder="可留空" disabled={fieldDisabled}
+              onChange={event => onChange({ referencePrice: event.target.value })} />
+            {!lockedWithoutCap && <button type="button" className="managed-product-pricing__cap-toggle"
+              aria-expanded={capOpen} data-open={capOpen || undefined}
+              aria-label={capOpen ? '收起单价上限' : '添加单价上限'}
+              disabled={fieldDisabled && !hasMaxValue}
+              onClick={toggleCap}><Plus size={13} aria-hidden="true" /></button>}
+          </div>
+        </label>
+        <label className="managed-product-pricing__field">
+          <span>需求数量</span>
+          <input inputMode="numeric" value={value.quantity} maxLength={10} disabled={fieldDisabled}
+            onChange={event => onChange({ quantity: event.target.value })} />
+        </label>
+      </div>
+      {!lockedWithoutCap && <div className="managed-product-pricing__expand" data-open={capOpen || undefined} aria-hidden={!capOpen}>
+        <div>
+          <label className="managed-product-pricing__field">
+            <span>单价上限（日元）</span>
+            <input ref={maxInput} inputMode="numeric" value={value.maxPrice} maxLength={20} placeholder="可留空"
+              disabled={fieldDisabled} tabIndex={capOpen ? undefined : -1}
+              onChange={event => onChange({ maxPrice: event.target.value })} />
+          </label>
+        </div>
+      </div>}
     </div>
   </div>;
 }

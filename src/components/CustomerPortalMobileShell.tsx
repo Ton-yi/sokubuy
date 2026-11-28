@@ -6,7 +6,8 @@ import { compactPortalSummary, groupPortalMobileTasks, type MobileBooth } from '
 import type { CustomerPortalTaskSummary } from '../lib/customer-portal.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
 import type { ManagedTask } from '../lib/task-management.ts';
-import { Button, Dialog, DialogContent, DialogTitle, DialogTrigger } from '../ui/index.ts';
+import { Button } from '../ui/index.ts';
+import { MobileBottomSheet } from './MobileBottomSheet.tsx';
 
 export function MobilePortalSummary({ customer, badges, summary }: {
   customer: string; badges: ReactNode; summary: CustomerPortalTaskSummary;
@@ -42,19 +43,20 @@ export function MobilePortalFilters({ count, fields, reset, scene }: {
   count: number; fields: ReactNode; reset: () => void; scene: AppearanceScene;
 }) {
   const [open, setOpen] = useState(false);
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger className="portal-mobile-filter-trigger" aria-label={`筛选日期与展厅，已选 ${count} 项`}>
+  return <>
+    <button type="button" className="portal-mobile-filter-trigger"
+      aria-label={`筛选日期与展厅，已选 ${count} 项`} aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <SlidersHorizontal size={16} />筛选{count > 0 && <b>{count}</b>}
-    </DialogTrigger>
-    <DialogContent scene={scene} className="customer-portal-sheet portal-mobile-filter-sheet" showClose={false}>
-      <DialogTitle>筛选需求</DialogTitle>
-      {fields}
+    </button>
+    <MobileBottomSheet open={open} title="筛选需求" scene={scene} onClose={() => setOpen(false)}
+      className="portal-mobile-filter-sheet">
+      <div className="portal-mobile-filter-sheet__fields">{fields}</div>
       <div className="customer-portal-detail__actions">
         <Button scene={scene} variant="secondary" onClick={reset}>重置筛选</Button>
         <Button scene={scene} variant="primary" onClick={() => setOpen(false)}>完成</Button>
       </div>
-    </DialogContent>
-  </Dialog>;
+    </MobileBottomSheet>
+  </>;
 }
 
 type StreamProps = {

@@ -519,7 +519,7 @@ function ManagementWorkspace({
 
   function showDetail() {
     setMobileSheetOpen(true);
-    window.requestAnimationFrame(() => editorHost?.closest('.tm-sheet-scroll, aside')?.scrollTo({ top: 0 }));
+    window.requestAnimationFrame(() => editorHost?.closest('.mobile-sheet-scroll, aside')?.scrollTo({ top: 0 }));
   }
 
   function openBoothEditor({ row }: ManagedTask) {
@@ -1205,7 +1205,9 @@ function ManagementWorkspace({
           </div>
         </div>}
         {isMobile ? <TaskManagementMobileSheet open={mobileSheetOpen}
-          title={mobileSheetTitle(renderedEditor, editingBoothTasks[0]?.row.boothCode)} onClose={requestCloseMobileSheet}>
+          title={mobileSheetTitle(renderedEditor, editingBoothTasks[0]?.row.boothCode)}
+          beforeClose={() => { if (!activeEditorDirty) return true; requestCloseMobileSheet(); return false; }}
+          onClose={requestCloseMobileSheet}>
           <div className="task-management tm-sheet-detail" ref={mountEditor} />
         </TaskManagementMobileSheet> : <aside ref={mountEditor}
           className="task-management-surface task-management-detail" aria-label="当前任务详情" />}

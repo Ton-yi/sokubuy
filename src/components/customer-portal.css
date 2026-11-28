@@ -1629,6 +1629,99 @@
   font-weight: 700;
 }
 
+/* Product pricing block — 50/50 ref (with embedded + toggle) + quantity,
+   expandable max-price row that reveals via grid-template-rows 0fr → 1fr. */
+.customer-portal-detail__pricing {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.customer-portal-detail__pricing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.customer-portal-detail__price-input {
+  position: relative;
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+
+.customer-portal-detail__price-input > input {
+  width: 100%;
+  padding-right: 36px;
+}
+
+.customer-portal-detail__cap-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition:
+    transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.customer-portal-detail__cap-toggle:hover {
+  background: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.customer-portal-detail__cap-toggle[data-open] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.customer-portal-detail__cap-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.customer-portal-detail__cap-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.customer-portal-detail__pricing-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition:
+    grid-template-rows var(--ui-dur-base, 220ms) var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--ui-dur-fast, 160ms) var(--ui-ease-snappy, ease-out);
+  opacity: 0;
+}
+
+.customer-portal-detail__pricing-expand[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.customer-portal-detail__pricing-expand > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customer-portal-detail__cap-toggle,
+  .customer-portal-detail__pricing-expand { transition: none; }
+}
+
 .customer-portal-detail__radio-group {
   display: flex;
   flex-wrap: wrap;
@@ -2283,8 +2376,9 @@
   .customer-portal-sheet .customer-portal-detail__guard { position: sticky; top: 0; z-index: 2; }
   .customer-portal-sheet :is(input, select, textarea),
   .customer-portal-sheet .customer-portal-detail :is(input, select, textarea) { font-size: 16px; }
-  .portal-mobile-filter-sheet { display: grid; gap: 12px; }
-  .portal-mobile-filter-sheet::before { margin-bottom: 0; }
-  .portal-mobile-filter-sheet .customer-portal__filter { display: grid; gap: 4px; }
-  .portal-mobile-filter-sheet .customer-portal__filter select { min-height: 44px; font-size: 16px; max-width: 100%; }
+  .portal-mobile-filter-sheet__fields { display: grid; gap: 12px; }
+  .portal-mobile-filter-sheet__fields .customer-portal__filter { display: grid; gap: 4px; min-width: 0; }
+  .portal-mobile-filter-sheet__fields .customer-portal__filter select {
+    min-height: 44px; font-size: 16px; max-width: 100%; min-width: 0;
+  }
 }
