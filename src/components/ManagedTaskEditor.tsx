@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementItem } from '../lib/booth-management.ts';
+import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-management-stage-8l.ts';
+import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
-  demandImagePath, ManagedTaskEditConflictError, saveTaskLocation, uploadDemandImage, type ManagedTaskEditCommand,
+  demandImagePath, ManagedTaskEditConflictError, prepareDemandImage, saveTaskLocation, uploadPreparedDemandImage, type ManagedTaskEditCommand,
 } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
-import type { TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
-import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import { createTaskEntryWriter, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall } from '../lib/task-entry.ts';
+import { loadManagedTasks, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
-import ManagedProductFields, { managedProductChanges, managedProductLocked, managedProductValues } from './ManagedProductFields.tsx';
+import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, managedProductLocked, managedProductValues, managementImageValue, sameManagementPictures, type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
 import { TaskBoothInput, useTaskBoothInput } from './TaskBoothInput.tsx';
 
 type Props = {
@@ -18,22 +21,23 @@ type Props = {
   lockedDays?: readonly (string | null)[];
   disabled: boolean;
   soleBoothTask: boolean;
+  boothTasks: readonly ManagedTask[];
+  revision: string;
+  onDelete: () => void;
   dayLabel: (day: string | null) => string;
   onSaved: (taskId: string, signal: AbortSignal) => Promise<void>;
   onRefresh: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 };
 
-type Attempt = {
-  id: string;
-  command: ManagedTaskEditCommand;
-  uploads: { path: string; file: File }[];
-};
+type AppendedProduct = ManagedProductValues & { id: number };
+type SaveStep = { label: string; run: (signal: AbortSignal) => Promise<void> };
+type Attempt = { steps: SaveStep[]; completed: string[] };
 
 const noBooths = [] as const;
 const hallLabel = (hall: TaskEntryHall) => [hall.venueName, hall.name].filter(Boolean).join(' · ');
 
-export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDays, disabled, soleBoothTask, dayLabel, onSaved, onRefresh, onDirtyChange }: Props) {
+export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange }: Props) {
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const sourceDay = row.eventDay ?? null;
@@ -56,6 +60,11 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
     ignoreJoinedBoothId: soleBoothTask && row.joinedBoothIds ? row.eventBoothId : undefined,
   }, hall?.numbering);
   const [values, setValues] = useState(() => managedProductValues(row));
+  const [priority, setPriority] = useState(row.priority);
+  const [note, setNote] = useState(row.note ?? '');
+  const [noteImages, setNoteImages] = useState<ManagementPicture[]>(() => (row.orderNoteImages ?? []).map(managementImageValue));
+  const [appended, setAppended] = useState<AppendedProduct[]>([]);
+  const nextProduct = useRef(1);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -77,7 +86,19 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
   let invalid = '';
   try { patch = managedProductChanges(row, originalValues, values); }
   catch (cause) { invalid = cause instanceof Error ? cause.message : '请核对商品资料。'; }
-  const changed = !!invalid || Object.keys(patch).length > 0 || locationChanged || nameChanged;
+  const imagesChanged = !sameManagementPictures(noteImages, (row.orderNoteImages ?? []).map(managementImageValue));
+  const orderChanged = priority !== row.priority || note !== (row.note ?? '') || imagesChanged;
+  const productChanged = !!invalid || Object.keys(patch).length > 0 || locationChanged || nameChanged;
+
+  const hasEdits = productChanged || orderChanged;
+  const changed = hasEdits || appended.length > 0;
+  const canAppend = !!catalog?.canAdd && !!booth.booth && hall?.canAdd !== false && !targetLocked && !booth.error
+    && (row.boothIsMapped !== false || locationChanged);
+  function addProduct() {
+    clearAttempt();
+    const id = nextProduct.current++;
+    setAppended(items => [...items, { id, itemName: '', referencePrice: '', maxPrice: '', quantity: '1', productImages: [] }]);
+  }
 
   const onDirtyChangeRef = useRef(onDirtyChange);
   useEffect(() => { onDirtyChangeRef.current = onDirtyChange; });
@@ -90,6 +111,9 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
   function rebase() {
     attempt.current = undefined;
     setBase(task);
+    setPriority(task.row.priority);
+    setNote(task.row.note ?? '');
+    setNoteImages((task.row.orderNoteImages ?? []).map(managementImageValue));
     setValues(managedProductValues(task.row));
     setSelectedDay(undefined);
     setSelectedHall(undefined);
@@ -104,19 +128,70 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
     setError('');
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (disabled || locked || inFlight.current || (stale && !attempt.current) || (!changed && !attempt.current)) return;
-    if (!attempt.current) {
-      if (invalid || locationError || booth.nameChangeUnconfirmed || targetLocked || (locationLocked && (locationChanged || nameChanged))) {
-        setError(invalid || locationError || (booth.nameChangeUnconfirmed ? '请先确认更新社团名。' : '此任务的位置受结算保护。'));
-        return;
+  function planSave(): Attempt {
+    if (invalid || locationError) throw new Error(invalid || locationError);
+    if (booth.nameChangeUnconfirmed) throw new Error('请先确认更新社团名。');
+    if (targetLocked || (locationLocked && (locationChanged || nameChanged))) throw new Error('此任务的位置受结算保护。');
+    const steps: SaveStep[] = [];
+    const uploads = new Map<File, { path: string; prepared: File; uploaded: boolean }>();
+    async function uploadPictures(images: ManagementPicture[], signal: AbortSignal) {
+      const paths: string[] = [];
+      for (const image of images) {
+        if (typeof image === 'string') { paths.push(image); continue; }
+        let upload = uploads.get(image);
+        if (!upload) {
+          const prepared = await prepareDemandImage(image, signal);
+          const path = demandImagePath(scope, row.taskId, prepared, operationId());
+          upload = { path, prepared, uploaded: false };
+          uploads.set(image, upload);
+        }
+        if (!upload.uploaded) {
+          await uploadPreparedDemandImage(scope, upload.path, upload.prepared, signal);
+          upload.uploaded = true;
+        }
+        paths.push(upload.path);
       }
-      const { productImages, itemName, quantityRequested, referenceUnitPriceMinor, maxUnitPriceMinor } = patch;
-      const product = { itemName, quantityRequested, referenceUnitPriceMinor, maxUnitPriceMinor };
-      const command: ManagedTaskEditCommand = { type: 'edit', items: [{ taskId: row.taskId, version: state.version }] };
-      if (Object.values(product).some(value => value !== undefined)) command.product = product;
-      if (locationChanged || nameChanged) {
+      return paths;
+    }
+
+    const { productImages, ...product } = patch;
+    const move = locationChanged || nameChanged;
+    let version = state.version;
+    if (orderChanged) {
+      const writeBooth = createBoothManagementWriter(scope);
+      const item: BoothManagementItem = { taskId: row.taskId, version };
+      const items = [item];
+      item.noteImages = (row.orderNoteImages ?? []).map(managementImageValue);
+      if (note !== (row.note ?? '')) item.note = note.trim() || null;
+      if (priority !== row.priority) {
+        item.priority = priority;
+        // A demand batch must keep the same priority across its active items at this booth.
+        for (const sibling of boothTasks) {
+          if (row.customerDemandId && sibling.row.customerDemandId === row.customerDemandId && sibling.row.taskId !== row.taskId) {
+            items.push({ taskId: sibling.row.taskId, version: sibling.state.version, priority });
+          }
+        }
+      }
+      Object.assign(item, product);
+      steps.push({ label: '订单资料', run: async signal => {
+        if (productImages) item.productImages = await uploadPictures(productImages, signal);
+        if (imagesChanged) item.noteImages = await uploadPictures(noteImages, signal);
+        await writeBooth({ boothId: row.eventBoothId, expectedEventRevision: revision, items }, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
+      } });
+      if (move) steps.push({ label: '核对摊位', run: async signal => {
+        const latest = await withFieldRequestDeadline(signal, deadline => loadManagedTasks(scope, deadline));
+        const updated = latest.tasks.find(task => task.row.taskId === row.taskId);
+        if (!updated || updated.row.eventBoothId !== row.eventBoothId || updated.row.eventDay !== row.eventDay) {
+          throw new ManagedTaskEditConflictError('任务位置刚刚有更新，请核对后再保存。');
+        }
+        version = updated.state.version;
+      } });
+    }
+    if (move || (productChanged && !orderChanged)) {
+      const id = operationId();
+      const command: ManagedTaskEditCommand = { type: 'edit', items: [{ taskId: row.taskId, version }] };
+      if (!orderChanged && Object.keys(product).length) command.product = product;
+      if (move) {
         command.targetDay = day;
         if (booth.booth) {
           command.targetBoothId = booth.booth.id;
@@ -130,42 +205,62 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
         command.boothName = booth.boothName;
         command.expectedBoothName = booth.existingBoothName;
       }
-      const uploads: Attempt['uploads'] = [];
-      if (productImages) command.productImages = productImages.map(image => {
-        if (typeof image === 'string') return image;
-        const path = demandImagePath(scope, row.taskId, image, operationId());
-        uploads.push({ path, file: image });
-        return path;
-      });
-      attempt.current = { id: operationId(), command, uploads };
+      steps.push({ label: '商品与位置', run: async signal => {
+        command.items[0].version = version;
+        if (!orderChanged && productImages) command.productImages = await uploadPictures(productImages, signal);
+        await withFieldRequestDeadline(signal, deadline => saveTaskLocation(scope, command, id, deadline));
+      } });
     }
-    const current = attempt.current;
+    if (appended.length) {
+      if (!canAppend || !booth.booth) throw new Error('请选择可添加任务的地图摊位。');
+      const writeEntry = createTaskEntryWriter(scope);
+      const draft: TaskEntryDraft = { boothId: booth.booth.id, joinedBoothId: booth.joined?.right.id,
+        customerName: row.customerName, priority, items: appended.map((item, index) => {
+          const name = item.itemName.trim();
+          if (!name) throw new Error(`请输入追加商品 ${index + 1} 的名称。`);
+          return { name, quantity: taskEntryAmount(item.quantity, '需求数量', 1, 1_000_000)!,
+            referenceUnitPriceMinor: taskEntryAmount(item.referencePrice, '参考单价', 0),
+            maxUnitPriceMinor: taskEntryAmount(item.maxPrice, '单价上限', 0),
+            productImages: item.productImages.filter((image): image is File => typeof image !== 'string') };
+        }) };
+      steps.push({ label: '追加商品', run: async signal => { await writeEntry(draft, signal); } });
+    }
+    return { steps, completed: [] };
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled || locked || inFlight.current || (!attempt.current && (stale || !changed))) return;
     const request = new AbortController();
     inFlight.current = request;
     setBusy(true);
     setError('');
     try {
-      for (const { path, file } of current.uploads) {
-        await withFieldRequestDeadline(request.signal, signal => uploadDemandImage(scope, path, file, signal));
+      const current = attempt.current ??= planSave();
+      while (current.steps.length) {
+        const step = current.steps[0];
+        await step.run(request.signal);
+        current.completed.push(step.label);
+        current.steps.shift();
+        request.signal.throwIfAborted();
       }
-      await withFieldRequestDeadline(request.signal, signal => saveTaskLocation(scope, current.command, current.id, signal));
-      if (request.signal.aborted) return;
       await onSaved(row.taskId, request.signal);
     } catch (cause) {
       if (request.signal.aborted) return;
-      if (cause instanceof ManagedTaskEditConflictError) {
+      const completed = attempt.current?.completed.join('、');
+      if (cause instanceof ManagedTaskEditConflictError || cause instanceof BoothManagementConflictError) {
         attempt.current = undefined;
         setConflict(true);
-        await onRefresh();
       }
-      setError(cause instanceof Error ? cause.message : '商品资料暂时无法保存。');
+      if (completed || !attempt.current) await onRefresh();
+      setError((completed ? `已完成：${completed}。` : '') + (cause instanceof Error ? cause.message : '商品资料暂时无法保存。'));
     } finally {
       inFlight.current = undefined;
       if (!request.signal.aborted) setBusy(false);
     }
   }
 
-  const inputsDisabled = disabled || locked || busy || stale;
+  const inputsDisabled = disabled || locked || busy || stale || !!attempt.current?.completed.length;
   const showDays = days.some(date => date !== sourceDay);
   const showHalls = halls.length > 1 || (halls.length > 0 && hallChanged);
   return <form className="booth-edit task-management-item-editor" aria-label="编辑商品" onSubmit={submit}>
@@ -191,17 +286,37 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
         onChange={() => { setBoothEdited(true); clearAttempt(); }} message={locationError || undefined} />
       {locationLocked && !locked && <p className="booth-edit-hint">此任务的摊位和日期受结算保护。</p>}
     </div>
-    <ManagedProductFields scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
+    <label>优先级<select value={priority} disabled={inputsDisabled || row.boothIsMapped === false} onChange={event => {
+      clearAttempt();
+      setPriority(event.target.value as typeof priority);
+    }}><option value="normal">普通</option><option value="high">高</option><option value="low">低</option></select></label>
+    <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages}
+      disabled={inputsDisabled || row.boothIsMapped === false} onChange={change => {
+        clearAttempt();
+        if (change.note !== undefined) setNote(change.note);
+        if (change.noteImages) setNoteImages(change.noteImages);
+      }} />
+    {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label="导入的订单备注图" />}
+    <ManagedProductFields onAddProduct={!appended.length && canAppend ? addProduct : undefined} scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
       onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
-    {stale && <div className="task-management-inline-error" role="status">
+    {appended.map((product, index) => <fieldset key={product.id} className="booth-edit-item">
+      <legend>追加商品 {index + 1}</legend>
+      <button type="button" className="task-entry-icon" disabled={inputsDisabled} aria-label={`移除追加商品 ${index + 1}`}
+        onClick={() => { clearAttempt(); setAppended(items => items.filter(item => item.id !== product.id)); }}>×</button>
+      <ManagedProductFields scope={scope} row={row} value={product} autoFocus disabled={inputsDisabled} lockDemand={false}
+        onAddProduct={canAppend && index === appended.length - 1 && appended.length < 50 ? addProduct : undefined}
+        onChange={change => { clearAttempt(); setAppended(items => items.map(item => item.id === product.id ? { ...item, ...change } : item)); }} />
+    </fieldset>)}
+    {(stale || (!busy && !!attempt.current?.completed.length)) && <div className="task-management-inline-error" role="status">
       <p>任务资料有更新。当前输入已保留。</p>
       <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={rebase}>载入最新资料</Button>
     </div>}
     {error && <p className="task-management-inline-error" role="alert">{error}</p>}
     <footer className="booth-edit-actions">
+      <Button variant="danger" size="sm" disabled={busy || stale} onClick={onDelete}>删除此任务…</Button>
       <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy}
         disabled={disabled || locked || busy || (!attempt.current && (stale || !changed || !!locationError || !!booth.nameChangeUnconfirmed || targetLocked))}>
-        {busy ? '正在保存…' : '保存商品修改'}
+        {busy ? '正在保存…' : inlineAddSubmitButtonLabel(hasEdits, appended.length)}
       </Button>
     </footer>
   </form>;
