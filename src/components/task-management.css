@@ -1186,93 +1186,40 @@
   border: 0;
 }
 
-/* Responsive Breakpoints */
-@media (max-width: 1180px) {
-  .task-management-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .task-management-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 0.52fr);
-    gap: 12px;
-  }
-
-  .task-management-table {
-    min-width: 430px;
-  }
+/* Keep the editor's children in the original flex layout on both sides of the breakpoint. */
+.task-management-editor-host {
+  display: contents;
 }
 
-@media (max-width: 850px) {
-  .task-management-header-controls {
-    align-items: flex-start;
-    width: 100%;
+@media (min-width: 860px) and (max-width: 1179px) {
+  .task-management-header {
+    align-items: center;
+    gap: 8px 14px;
   }
 
-  .task-management-nav-row,
-  .task-management-heading-actions {
-    justify-content: flex-start;
-  }
+  .task-management-header-lead { flex: 1 1 220px; }
+  .task-management-header-controls { flex: 0 1 auto; }
 
-  .task-management-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .task-management-table-wrap {
-    min-height: 0;
-  }
-
-  .task-management-table-scroll {
-    position: static;
-    max-height: min(54dvh, 480px);
-  }
-
-  .task-management-detail {
-    position: static;
-    max-height: none;
-    padding: 14px 12px;
-    scroll-margin-top: calc(var(--ui-topbar-height) + 12px);
-  }
-
-  .task-management-filters {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .task-management-filter-search {
-    grid-column: 1 / -1;
-  }
-
-  .task-management-review {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-
-  .task-management-review progress {
-    max-width: none;
-  }
-}
-
-@media (max-width: 540px) {
   .task-management-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
 
-  .task-management-kpi-card {
-    padding: 10px 11px;
+  .task-management-kpi-card { padding: 8px 12px; gap: 2px; }
+
+  .task-management-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+    gap: 10px;
   }
 
-  .task-management-kpi-card dd {
-    font-size: 1.05rem;
-  }
+  .task-management-table { min-width: 0; table-layout: fixed; }
+  .task-management-table :is(th, td) { padding-inline: 4px; overflow-wrap: anywhere; }
+  .task-management-table thead th:nth-child(2) { width: 35%; }
+  .task-management-table .task-management-task-row td:nth-child(2) { padding-left: 20px; }
+  .task-management-table .task-management-assignees span { max-width: 100%; }
+  .task-management-confirm { flex-wrap: wrap; white-space: normal; }
+  .task-management-grid .task-management-booth-stats { flex-wrap: wrap; flex-shrink: 1; }
 
-  .task-management-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .task-management-filters input,
-  .task-management-filters select {
-    height: 40px;
-    font-size: 16px;
-    font-weight: 400;
-  }
+  .task-management-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-management-filter-search { grid-column: 1 / -1; }
 }

@@ -1,0 +1,164 @@
+import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
+import { resolveBoothInfoUrl } from './booth-info-url.ts';
+import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
+import type { ManagedTask } from './task-management.ts';
+import { shouldGuardEditorSwitch, type TaskManagementEditorMode } from './task-management-ux.ts';
+
+export const TASK_MANAGEMENT_MOBILE_QUERY = '(max-width: 859px)';
+export const TASK_MANAGEMENT_TABLET_QUERY = '(min-width: 860px) and (max-width: 1179px)';
+
+export function resolveTaskManagementViewport(width: number) {
+  if (width < 860) return { mode: 'mobile', scene: 'expressive' } as const;
+  return { mode: width < 1180 ? 'tablet' : 'desktop', scene: 'crisp' } as const;
+}
+
+export type ReviewFilter = 'all' | 'pending' | 'confirmed';
+
+export function countSecondaryFilters(filters: {
+  day: string; hall: string; member: string; customer: string; reviewFilter: ReviewFilter;
+}, reviewActive: boolean) {
+  return [filters.day, filters.hall, filters.member, filters.customer].filter(Boolean).length
+    + Number(reviewActive && filters.reviewFilter !== 'all');
+}
+
+export function mobileSheetTitle(editor: TaskManagementEditorMode, boothCode?: string) {
+  if (editor === 'booth') return ['摊位编辑', boothCode].filter(Boolean).join(' ');
+  return { task: '任务详情', add: '添加任务', batch: '批量改日' }[editor];
+}
+
+export function planEditorTransition(dirty: boolean, intent: 'same' | 'switch' | 'close') {
+  const requiresConfirmation = shouldGuardEditorSwitch(dirty, intent === 'same');
+  if (intent === 'close') return { intent, requiresConfirmation, open: false, editor: 'task' } as const;
+  return { intent, requiresConfirmation } as const;
+}
+
+type CustomerGroup = { id: string; name: string; tasks: ManagedTask[] };
+type BoothGroup = {
+  id: string;
+  code: string;
+  boothName?: string | null;
+  boothInfoUrl?: string | null;
+  booth?: TaskEntryBooth;
+  joined: boolean;
+  unmatched: boolean;
+  customers: Map<string, CustomerGroup>;
+  count: number;
+  recorded: number;
+};
+type HallGroup = {
+  id: string;
+  name: string;
+  venueName: string;
+  hall?: TaskEntryHall;
+  booths: Map<string, BoothGroup>;
+  count: number;
+};
+type DayGroup = { day: string | null; halls: Map<string, HallGroup> };
+
+
+const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
+
+function prefixRanges(booths: readonly TaskEntryBooth[]): string {
+  const prefixes = [...new Set(booths.map(booth => booth.prefix).filter(Boolean))].sort(compareMapPrefixes);
+  const ranges: string[] = [];
+  let first = '';
+  let last = '';
+  for (const prefix of prefixes) {
+    if (last && stepMapPrefix(last, 1) !== prefix) {
+      ranges.push(first === last ? first : `${first}–${last}`);
+      first = '';
+    }
+    first ||= prefix;
+    last = prefix;
+  }
+  if (last) ranges.push(first === last ? first : `${first}–${last}`);
+  return ranges.join('、');
+}
+
+export function buildAdaptiveTaskGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHall[], showEmptyHalls: boolean) {
+  const byDay = new Map<string | null, DayGroup>();
+  const catalogByBooth = new Map<string, { hall: TaskEntryHall; booth: TaskEntryBooth }>();
+  const catalogByMap = new Map<string, TaskEntryHall>();
+  const catalogByHall = new Map<string, TaskEntryHall | null>();
+
+  function getHall(day: string | null, name: string, venueName: string, hall?: TaskEntryHall): HallGroup {
+    let dayGroup = byDay.get(day);
+    if (!dayGroup) {
+      dayGroup = { day, halls: new Map() };
+      byDay.set(day, dayGroup);
+    }
+    const id = JSON.stringify([day, hall?.id ?? null, venueName, name]);
+    let hallGroup = dayGroup.halls.get(id);
+    if (!hallGroup) {
+      hallGroup = { id, name, venueName, hall, booths: new Map(), count: 0 };
+      dayGroup.halls.set(id, hallGroup);
+    }
+    return hallGroup;
+  }
+
+  for (const hall of halls) {
+    if (showEmptyHalls) getHall(hall.day, hall.name, hall.venueName, hall);
+    if (hall.mapId) catalogByMap.set(hall.mapId, hall);
+    const key = JSON.stringify([hall.day, hall.venueName, hall.name]);
+    catalogByHall.set(key, catalogByHall.has(key) ? null : hall);
+    for (const booth of hall.booths) catalogByBooth.set(booth.id, { hall, booth });
+  }
+
+  for (const task of tasks) {
+    const { row } = task;
+    const day = row.eventDay ?? null;
+    const location = catalogByBooth.get(row.joinedBoothIds?.[0] ?? row.eventBoothId);
+    const applied = location?.hall ?? catalogByMap.get(row.eventMapId)
+      ?? catalogByHall.get(JSON.stringify([day, row.venueName, row.hallName])) ?? undefined;
+    const hall = getHall(day, applied?.name ?? row.hallName, applied?.venueName ?? row.venueName, applied);
+    hall.count += 1;
+    const boothId = JSON.stringify([hall.id, row.eventBoothId || row.taskId]);
+    let booth = hall.booths.get(boothId);
+    if (!booth) {
+      booth = { id: boothId, code: row.boothCode, boothName: row.boothName, booth: location?.booth,
+        joined: !!row.joinedBoothIds, unmatched: row.boothIsMapped === false,
+        customers: new Map(), count: 0, recorded: 0 };
+      hall.booths.set(boothId, booth);
+    }
+    if (!booth.boothName && row.boothName) booth.boothName = row.boothName;
+    if (!booth.boothInfoUrl) {
+      // 任务行带有 boothInfoUrl 栏位时以任务行为准（含显式清空的 null），不回退目录；
+      // 仅旧资料缺少该栏位时才回退目录，合摊使用合摊记录而不是第一半摊。
+      const resolved = Object.hasOwn(row, 'boothInfoUrl') ? resolveBoothInfoUrl(row)
+        : resolveBoothInfoUrl(row) ?? resolveBoothInfoUrl(row.joinedBoothIds ? location?.booth.joinedBooth : location?.booth);
+      if (resolved) booth.boothInfoUrl = resolved;
+    }
+    booth.count += 1;
+    if (task.state.resultStatus !== 'not_recorded') booth.recorded += 1;
+    const customerId = JSON.stringify([booth.id, row.customerDemandId || row.taskId]);
+    let customer = booth.customers.get(customerId);
+    if (!customer) {
+      customer = { id: customerId, name: row.customerName, tasks: [] };
+      booth.customers.set(customerId, customer);
+    }
+    customer.tasks.push(task);
+  }
+
+  const days = [...byDay.values()].sort((a, b) => (a.day ?? '\uffff').localeCompare(b.day ?? '\uffff'));
+  return days.map(group => ({
+    day: group.day,
+    halls: [...group.halls.values()]
+      .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name))
+      .map(hall => ({
+        ...hall,
+        prefixes: hall.hall && prefixRanges(hall.hall.booths),
+        emptyStatus: hall.hall && !hall.hall.booths.length
+          ? (hall.hall.mapId ? '地图无摊位' : '未套用地图') : '暂无任务',
+        booths: [...hall.booths.values()].sort(compareBooths)
+          .map(booth => ({ ...booth, customers: [...booth.customers.values()] })),
+      })),
+  }));
+}
+
+
+function compareBooths(a: BoothGroup, b: BoothGroup) {
+  if (a.booth && b.booth) return compareMapPrefixes(a.booth.prefix, b.booth.prefix)
+    || a.booth.number - b.booth.number || nameOrder.compare(a.booth.suffix, b.booth.suffix);
+  if (a.booth || b.booth) return a.booth ? -1 : 1;
+  return nameOrder.compare(a.code, b.code);
+}
