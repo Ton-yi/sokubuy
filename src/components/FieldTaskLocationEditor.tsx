@@ -3,7 +3,7 @@ import { ImagePlus, Trash2 } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
-import { demandImagePath, saveTaskLocation, signDemandImages, uploadDemandImage,
+import { createDemandImagePreparer, demandImagePath, saveTaskLocation, signDemandImages, uploadPreparedDemandImage,
   type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
@@ -87,6 +87,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     value: image.path ?? image.url, label: image.alt || `商品图 ${index + 1}`,
   })));
   const [picturesChanged, setPicturesChanged] = useState(false);
+  const [getPrepared] = useState(createDemandImagePreparer);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -107,7 +108,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     if (!files?.length) return;
     try {
       if (pictures.length + files.length > 10) throw new Error('每项商品最多保留 10 张商品图。');
-      const additions = [...files].map(file => ({ file, value: demandImagePath(scope, initialItems[0].taskId, file, operationId()), label: file.name }));
+      const additions = [...files].map(file => ({ file, value: operationId(), label: file.name }));
       setPictures(previous => [...previous, ...additions]);
       setPicturesChanged(true);
       setError('');
@@ -136,9 +137,18 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     setError('');
     try {
       if (type === 'relocate' && picturesChanged) {
-        for (const image of pictures) {
-          if (image.file) await withFieldRequestDeadline(lifetime.signal, signal => uploadDemandImage(scope, image.value, image.file!, signal));
+        const paths: string[] = [];
+        const uploads = [];
+        for (const picture of pictures) {
+          if (picture.file) {
+            const prepared = await getPrepared(picture.file, lifetime.signal);
+            const path = demandImagePath(scope, initialItems[0].taskId, prepared, picture.value);
+            paths.push(path);
+            uploads.push({ path, prepared });
+          } else paths.push(picture.value);
         }
+        for (const { path, prepared } of uploads) await uploadPreparedDemandImage(scope, path, prepared, lifetime.signal);
+        command.productImages = paths;
       }
       await withFieldRequestDeadline(lifetime.signal, signal => saveTaskLocation(scope, command, id, signal));
       if (!lifetime.signal.aborted) onSaved(type);

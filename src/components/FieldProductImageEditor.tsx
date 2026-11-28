@@ -5,7 +5,7 @@ import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { demandImagePath, uploadDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -51,6 +51,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
   const signed = useFieldImageSource(scope, initial.entries);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const [added, setAdded] = useState<Addition[]>([]);
+  const [getPrepared] = useState(createDemandImagePreparer);
   const [opening, setOpening] = useState<{ id: string; trigger: HTMLButtonElement }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,7 +81,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
         const target = capacity.find(row => row.available > 0);
         if (!target) throw new Error('此商品的图片已满，请先移除一张。');
         target.available--;
-        return { taskId: target.id, file, id: demandImagePath(scope, target.id, file, operationId()) };
+        return { taskId: target.id, file, id: operationId() };
       });
       const extra = selected.map(item => {
         const url = URL.createObjectURL(item.file);
@@ -114,12 +115,22 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
     setBusy(true);
     setError('');
     try {
-      for (const item of added) await withFieldRequestDeadline(request.signal, signal => uploadDemandImage(scope, item.id, item.file, signal));
+      const uploads = [];
+      const paths = new Map<string, string>();
+      for (const item of added) {
+        const prepared = await getPrepared(item.file, request.signal);
+        const path = demandImagePath(scope, item.taskId, prepared, item.id);
+        uploads.push({ path, prepared });
+        paths.set(item.id, path);
+      }
+      for (const { path, prepared } of uploads) await uploadPreparedDemandImage(scope, path, prepared, request.signal);
+      const savedImages = Object.fromEntries(Object.entries(changes).map(([taskId, images]) =>
+        [taskId, images.map(image => paths.get(image) ?? image)]));
       await withFieldRequestDeadline(request.signal, async signal => {
         const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
         const { data, error } = await scope.client.rpc('save_field_product_images', { p_team_id: scope.teamId, p_event_id: scope.eventId,
           p_expected_user_id: scope.userId, p_operation_id: id, p_booth_id: initial.boothId, p_event_day: initial.day,
-          p_product_key: [product.name, product.unitPriceMinor, product.unitLabel], p_versions: initial.versions, p_images: changes,
+          p_product_key: [product.name, product.unitPriceMinor, product.unitLabel], p_versions: initial.versions, p_images: savedImages,
         }).setHeader('Authorization', bearer).abortSignal(signal);
         await mapRequestBearer(scope.client, scope.userId, signal);
         if (error?.code === '42501') throw new Error('当前账号无法编辑该商品或读取图片。');

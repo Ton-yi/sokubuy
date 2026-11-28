@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldDemandImage } from './cloud-demand.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import { prepareUploadImage } from './upload-image.ts';
+import { STORAGE_UPLOAD_TIMEOUT_MS, uploadStorageBinary } from './storage-upload.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type LocationTask = { taskId: string; version: string };
@@ -33,7 +34,7 @@ export type ManagedTaskEditCommand = {
 
 export class ManagedTaskEditConflictError extends Error {}
 
-export const STORAGE_UPLOAD_TIMEOUT_MS = 60_000;
+export { STORAGE_UPLOAD_TIMEOUT_MS };
 export type DemandImageProfile = 'default' | 'catalog';
 
 const bucket = 'stallrun-demand-images';
@@ -52,9 +53,27 @@ export function demandImagePath(scope: FieldTaskLocationScope, taskId: string, f
 export async function prepareDemandImage(
   file: File,
   signal?: AbortSignal,
-  _options?: { profile?: DemandImageProfile },
+  options?: { profile?: DemandImageProfile },
 ): Promise<File> {
-  return prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false }, signal);
+  return prepareUploadImage(file, {
+    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, quality: options?.profile === 'catalog' ? 0.86 : 0.82,
+  }, signal);
+}
+
+export function createDemandImagePreparer() {
+  const caches = { default: new WeakMap<File, Promise<File>>(), catalog: new WeakMap<File, Promise<File>>() };
+  return function getPrepared(file: File, signal: AbortSignal, profile: DemandImageProfile = 'default') {
+    signal.throwIfAborted();
+    const cache = caches[profile];
+    const cached = cache.get(file);
+    if (cached) return cached;
+    const promise = prepareDemandImage(file, signal, { profile }).catch(error => {
+      cache.delete(file);
+      throw error;
+    });
+    cache.set(file, promise);
+    return promise;
+  };
 }
 
 export async function uploadPreparedDemandImage(
@@ -62,19 +81,22 @@ export async function uploadPreparedDemandImage(
   path: string,
   prepared: File,
   signal: AbortSignal,
-  _timeoutMs = STORAGE_UPLOAD_TIMEOUT_MS,
+  timeoutMs = STORAGE_UPLOAD_TIMEOUT_MS,
 ) {
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
-  const { error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer)
-    .upload(path, prepared, { contentType: prepared.type, upsert: false });
-  await mapRequestBearer(scope.client, scope.userId, signal);
-  if (error && error.statusCode !== '409' && error.status !== 409) {
-    throw new Error('图片上传未确认。可重试同一次操作。');
+  try {
+    await uploadStorageBinary(scope.client, bucket, path, prepared, signal, {
+      contentType: prepared.type, upsert: false, headers: { Authorization: bearer }, timeoutMs,
+    });
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw new Error('图片上传未确认。可重试同一次操作。', { cause });
   }
+  await mapRequestBearer(scope.client, scope.userId, signal);
 }
 
 export async function uploadDemandImage(scope: FieldTaskLocationScope, path: string, file: File, signal: AbortSignal) {
-  const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: true }, signal);
+  const prepared = await prepareDemandImage(file, signal, { profile: 'default' });
   await uploadPreparedDemandImage(scope, path, prepared, signal);
 }
 

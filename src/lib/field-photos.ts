@@ -3,6 +3,7 @@ import { prepareUploadImage } from './upload-image.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { FieldImageResource } from './field-image-bytes.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import { uploadStorageBinary } from './storage-upload.ts';
 
 type PhotoScope = { teamId: string; eventId: string; taskId: string; userId: string };
 export type FieldPhoto = { id: string; url: string; resource?: FieldImageResource };
@@ -18,10 +19,13 @@ export async function saveFieldPhoto(client: SupabaseClient, scope: PhotoScope, 
   if (!imageTypes.has(prepared.type)) throw new Error('请选择 JPEG、PNG、WebP 或 HEIC 照片。');
   const bearer = await mapRequestBearer(client, scope.userId, signal);
   const path = folder(scope) + '/' + scope.userId + '-' + id;
-  const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
-  const { error } = await storage.upload(path, prepared, { contentType: prepared.type, upsert: false });
+  try {
+    await uploadStorageBinary(client, bucket, path, prepared, signal, { headers: { Authorization: bearer } });
+  } catch (cause) {
+    signal?.throwIfAborted();
+    throw new Error('照片上传未确认。请重试这张照片。', { cause });
+  }
   await mapRequestBearer(client, scope.userId, signal);
-  if (error && error.statusCode !== '409' && error.status !== 409) throw new Error('照片上传未确认。请重试这张照片。');
 }
 
 export async function loadFieldPhotos(client: SupabaseClient, scope: PhotoScope, signal?: AbortSignal): Promise<FieldPhoto[]> {

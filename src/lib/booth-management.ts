@@ -1,6 +1,6 @@
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
-import { demandImagePath, uploadDemandImage } from './field-task-location.ts';
+import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskManagementScope } from './task-management.ts';
@@ -39,6 +39,7 @@ type Attempt = { id: string; signature: string; uploads: Upload[]; command: Boot
 export class BoothManagementConflictError extends Error {}
 
 export function createBoothManagementWriter(scope: TaskManagementScope) {
+  const getPrepared = createDemandImagePreparer();
   const fileIds = new WeakMap<File, string>();
   const uploaded = new Set<string>();
   let attempt: Attempt | undefined;
@@ -52,7 +53,7 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
   }
 
   function prepare(draft: BoothManagementDraft, physicalBoothId: string): Attempt {
-    const signature = JSON.stringify(draft, (_key, value: unknown) => value instanceof File ? fileId(value) : value);
+    const signature = JSON.stringify([physicalBoothId, draft], (_key, value: unknown) => value instanceof File ? fileId(value) : value);
     if (attempt?.signature === signature) return attempt;
     const uploads: Upload[] = [];
     function imagePaths(images: (string | File)[], taskId?: string) {
@@ -75,11 +76,27 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
   }
 
   return async function save(draft: BoothManagementDraft, physicalBoothId: string, signal: AbortSignal) {
-    const current = prepare(draft, physicalBoothId);
+    async function prepareImages(images: (string | File)[], profile: DemandImageProfile = 'default') {
+      const result: (string | File)[] = [];
+      for (const image of images) result.push(typeof image === 'string' ? image : await getPrepared(image, signal, profile));
+      return result;
+    }
+    const preparedDraft = { ...draft };
+    if (draft.catalogImages) preparedDraft.catalogImages = await prepareImages(draft.catalogImages, 'catalog');
+    if (draft.items) {
+      preparedDraft.items = [];
+      for (const item of draft.items) {
+        preparedDraft.items.push({ ...item,
+          productImages: item.productImages && await prepareImages(item.productImages),
+          noteImages: item.noteImages && await prepareImages(item.noteImages),
+        });
+      }
+    }
+    const current = prepare(preparedDraft, physicalBoothId);
     attempt = current;
     for (const { path, file } of current.uploads) {
       if (uploaded.has(path)) continue;
-      await withFieldRequestDeadline(signal, deadline => uploadDemandImage(scope, path, file, deadline));
+      await uploadPreparedDemandImage(scope, path, file, signal);
       uploaded.add(path);
     }
 
