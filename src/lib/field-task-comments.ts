@@ -36,6 +36,13 @@ export type FieldTaskCommentWrite = {
   mentionHallIds: readonly string[];
 };
 
+export function isCommentDraftDirty({ body, keptImages, files }: Pick<FieldTaskCommentWrite, 'body' | 'keptImages' | 'files'>,
+  original?: Pick<FieldTaskComment, 'body' | 'images'>) {
+  const images = original?.images ?? [];
+  return body !== (original?.body ?? '') || files.length > 0 || keptImages.length !== images.length
+    || keptImages.some((image, index) => image !== images[index]);
+}
+
 const commentSaves = new EventTarget();
 type CommentEventScope = Omit<FieldTaskCommentScope, 'taskId'>;
 const commentEventKey = ({ teamId, eventId, userId }: CommentEventScope) => JSON.stringify([teamId, eventId, userId]);

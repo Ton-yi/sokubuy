@@ -5,7 +5,7 @@ import { checkFieldChatImageInput, fieldChatImageInputTypes } from '../lib/field
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import {
   downloadFieldTaskCommentImage, FIELD_TASK_COMMENT_MAX_IMAGES, FIELD_TASK_COMMENT_MAX_LENGTH, FIELD_TASK_COMMENT_PAGE_SIZE,
-  FieldTaskCommentError, loadFieldBoothComments, loadFieldTaskComment, loadFieldTaskComments, loadFieldTaskCommentTargets, subscribeFieldTaskCommentSaves, writeFieldTaskComment,
+  FieldTaskCommentError, isCommentDraftDirty, loadFieldBoothComments, loadFieldTaskComment, loadFieldTaskComments, loadFieldTaskCommentTargets, subscribeFieldTaskCommentSaves, writeFieldTaskComment,
   type FieldTaskComment, type FieldTaskCommentScope, type FieldTaskCommentTargets, type FieldTaskCommentWrite,
 } from '../lib/field-task-comments.ts';
 import { addCommentImage, retrieveCommentImage, retryCommentImage, type CommentImageJob } from '../lib/field-comment-image-outbox.ts';
@@ -28,6 +28,7 @@ type Props = FieldTaskCommentScope & {
   autoFocusComposer?: boolean;
   imageJobs?: readonly CommentImageJob[];
   focusImageFailure?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 type Mention = { kind: 'member' | 'hall' | 'all'; id: string; label: string; hint?: string };
@@ -69,7 +70,7 @@ function isExistingMention(mention: Mention, comment: FieldTaskComment) {
   return (mention.kind === 'member' ? comment.mentionUserIds : comment.mentionHallIds).includes(mention.id);
 }
 
-function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, onCancel, onSaved, onDenied }: {
+function CommentComposer({ client, scope, boothScope, editing, restored, lifetime, autoFocus, onCancel, onSaved, onDenied, onDirtyChange }: {
   client: SupabaseClient;
   scope: FieldTaskCommentScope;
   boothScope: boolean;
@@ -80,6 +81,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   onCancel: () => void;
   onSaved: (comment: FieldTaskComment) => void;
   onDenied: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [body, setBody] = useState(restored?.body ?? editing?.body ?? '');
   const [keptImages, setKeptImages] = useState<readonly string[]>(restored?.keptImages ?? editing?.images ?? []);
@@ -102,6 +104,9 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
   const allowNewline = useRef(false);
   const options = useMemo(() => mentionOptions(targets, scope.userId), [targets, scope.userId]);
   const imageCount = keptImages.length + files.length;
+  const dirty = isCommentDraftDirty({ body, keptImages, files }, editing);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   useEffect(() => {
     if (autoFocus) input.current?.focus({ preventScroll: true });
@@ -344,7 +349,7 @@ function TaskComments(props: Props & { imageJobs: readonly CommentImageJob[] }) 
 }
 
 function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, userId, canWrite = true, focusCommentId,
-  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
+  focusTaskId, autoFocusComposer, imageJobs, focusImageFailure, onDirtyChange }: Props & { tasksKey: string; imageJobs: readonly CommentImageJob[] }) {
   const scope = useMemo(() => ({ teamId, eventId, taskId, userId }), [teamId, eventId, taskId, userId]);
   const group = Boolean(taskIds);
   const readPage = group ? loadFieldBoothComments : loadFieldTaskComments;
@@ -357,6 +362,11 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
   const headingId = useId();
   const [comments, setComments] = useState<FieldTaskComment[]>([]);
   const [editing, setEditing] = useState<FieldTaskComment>();
+  const [newDirty, setNewDirty] = useState(false);
+  const [editDirty, setEditDirty] = useState(false);
+  const dirty = newDirty || editDirty;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'offline' | 'denied'>('loading');
   const [error, setError] = useState('');
   const [hasOlder, setHasOlder] = useState(false);
@@ -555,6 +565,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
                 aria-label="编辑这条评论" onClick={() => { setRestored(undefined); setEditing(comment); }}><Pencil size={15} aria-hidden="true" /></button>}
             </>}>
             {isEditing ? <CommentComposer key={restored?.id ?? comment.id} client={client} scope={scopes.get(comment.taskId)!} boothScope={group} editing={comment}
+              onDirtyChange={onDirtyChange && setEditDirty}
               restored={restored?.draft.comment?.id === comment.id ? restored.draft : undefined}
               lifetime={controller?.signal} autoFocus onCancel={() => { setRestored(undefined); setEditing(undefined); }} onSaved={saved} onDenied={deny} /> : <>
               {comment.mentionLabels.length > 0 && <div className="field-chat-tags">
@@ -568,6 +579,7 @@ function CommentThread({ client, teamId, eventId, taskId, tasksKey, taskIds, use
     </div>}
     {canWrite && status !== 'denied' && <div hidden={Boolean(editing)}>
       <CommentComposer key={restoredNew?.id ?? 'new'} client={client}
+        onDirtyChange={onDirtyChange && setNewDirty}
         scope={restoredNew ? scopes.get(restoredNew.taskId)! : scope} boothScope={group} restored={restoredNew?.draft} lifetime={controller?.signal}
         autoFocus={autoFocusComposer || Boolean(restoredNew)} onCancel={() => setRestored(undefined)} onSaved={comment => { saved(comment); setRestored(undefined); }} onDenied={deny} />
     </div>}

@@ -1,0 +1,229 @@
+/* ==========================================================================
+   Shared touch bottom sheet — self-contained FieldSheet-grade drag/dismiss
+   physics & animations (works even on routes that do not load field-page.css,
+   such as CustomerPortalPage).
+   Opts into useFieldSheetDrag via `.field-backdrop > .field-sheet` structure,
+   `.field-sheet-grip`, `.field-sheet-content` and `data-drag-body=""`.
+   ========================================================================== */
+
+@keyframes mobile-sheet-in {
+  from {
+    transform: translateY(48px);
+    opacity: 0.01;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes mobile-sheet-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: max(16px, env(safe-area-inset-top));
+  background: var(--ui-scrim);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  opacity: var(--field-backdrop-opacity, 1);
+  transition: opacity var(--field-sheet-release-ms, 180ms) ease-out;
+  animation: mobile-sheet-backdrop-in 200ms ease-out;
+}
+
+.mobile-sheet-backdrop:has(> .mobile-sheet[data-sheet-motion='dragging']) {
+  transition: none;
+}
+
+.field-sheet.mobile-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-popup-shadow, 0 -10px 45px var(--ui-shadow-color-deep));
+  border-radius: var(--ui-r-sheet) var(--ui-r-sheet) 0 0;
+  animation: mobile-sheet-in 240ms var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+  will-change: transform;
+}
+
+.field-sheet.mobile-sheet[data-drag-body]:not(:has(textarea:focus)) {
+  touch-action: pan-x pinch-zoom;
+}
+
+.field-sheet.mobile-sheet[data-sheet-motion] {
+  animation: none;
+}
+
+.field-sheet.mobile-sheet[data-sheet-motion]:not([data-sheet-motion='rest']) {
+  transform: translateY(var(--field-sheet-offset, 0px));
+}
+
+.field-sheet.mobile-sheet[data-sheet-motion='dragging'] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.field-sheet.mobile-sheet[data-sheet-motion='settling'] {
+  transition: transform var(--field-sheet-release-ms, 210ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.field-sheet.mobile-sheet[data-sheet-motion='closing'] {
+  transition: transform var(--field-sheet-release-ms, 190ms) cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.field-sheet.mobile-sheet[data-sheet-motion='dragging'] .mobile-sheet-handle {
+  width: 44px;
+  background: var(--ui-accent);
+}
+
+@media (min-width: 640px) {
+  .field-sheet.mobile-sheet { max-width: 560px; }
+}
+
+.mobile-sheet-grip {
+  flex: none;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mobile-sheet-grip:active { cursor: grabbing; }
+
+.mobile-sheet-handle {
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 2px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-border-strong);
+  transition: width 150ms var(--ui-ease-spring, ease-out), background-color 150ms ease;
+}
+
+.mobile-sheet-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 10px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.mobile-sheet-close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  color: var(--ui-ink-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast, 150ms) var(--ui-ease-snappy, ease-out),
+    color var(--ui-dur-fast, 150ms) var(--ui-ease-snappy, ease-out);
+}
+
+.mobile-sheet-close:hover { background: var(--ui-surface-base); color: var(--ui-ink); }
+.mobile-sheet-close:active { background: var(--ui-surface-high); }
+.mobile-sheet-close:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+
+.mobile-sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+  color: var(--ui-ink);
+}
+
+.mobile-sheet-header-spacer { flex: none; width: 40px; height: 40px; }
+
+.mobile-sheet-title.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.mobile-sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px calc(16px + env(safe-area-inset-bottom));
+}
+
+.mobile-sheet-scroll::-webkit-scrollbar { width: 0; }
+
+.mobile-sheet-scroll > .field-sheet-content {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Overflow safety for arbitrary inner forms/fieldsets/grids/controls.
+   iOS Safari zooms any <input type=text> font-size:<16px when focused — pin to 16px. */
+.mobile-sheet :is(form, fieldset, section, header, footer, article, ol, ul, li, div, label,
+  input, select, textarea, button) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.mobile-sheet :is(input, select, textarea) { font-size: 16px; }
+
+/* Nested detail views already render their own close button for desktop — hide it inside the sheet. */
+.mobile-sheet .customer-portal-detail__close { display: none; }
+
+/* Keep sticky action rows inside the scroll container, not on the sheet itself. */
+.mobile-sheet .customer-portal-detail__actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  max-width: none;
+  margin-inline: -14px;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ui-border-hairline);
+  background: var(--ui-surface-lowest);
+}
+
+.mobile-sheet .customer-portal-detail__guard { position: sticky; top: 0; z-index: 2; }
+
+/* The customer portal detail defaults add its own padding — reset inside the sheet since
+   .mobile-sheet-scroll already provides padding. */
+.mobile-sheet .customer-portal-detail { padding: 0; }
+.mobile-sheet .customer-portal-detail__form { padding-top: 0; border-top: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-sheet-backdrop,
+  .field-sheet.mobile-sheet { animation: none; }
+  .field-sheet.mobile-sheet[data-sheet-motion] { transition: none; }
+  .mobile-sheet .field-sheet-content[data-sheet-overscroll] { transform: none !important; }
+}
