@@ -2,8 +2,9 @@ import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import { fieldBoothProductGroups } from './field-booth-todos.ts';
-import { FieldWriteRejectedError, type FieldTaskState } from './field-operations.ts';
+import { FieldWriteRejectedError, withFieldRequestDeadline, type FieldTaskState } from './field-operations.ts';
 import { prepareUploadImage } from './upload-image.ts';
+import { uploadStorageBinary } from './storage-upload.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { FieldPhoto } from './field-photos.ts';
 
@@ -176,22 +177,27 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
     if (!version) throw new FieldWriteRejectedError('请刷新摊位后再保存。');
     return { taskId: row.taskId, version, key: group.key };
   }));
-  const paths: string[] = [];
+  const uploads: { path: string; prepared: File }[] = [];
   for (const { id, file } of draft.images) {
     validateBoothPurchasePhoto(file);
     const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
     const path = [scope.teamId, scope.eventId, anchor.taskId, scope.userId + '-' + id].join('/');
-    const bearer = await mapRequestBearer(client, scope.userId, signal);
-    const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
-    const { error } = await storage.upload(path, prepared, { contentType: prepared.type, upsert: false });
-    await mapRequestBearer(client, scope.userId, signal);
-    if (error?.status === 403 || error?.statusCode === '403') {
-      throw new FieldWriteRejectedError('当前账号无权添加这张摊位备注图片。');
-    }
-    if (error && error.statusCode !== '409' && error.status !== 409) throw new Error('备注图片上传未确认，请重试。');
-    paths.push(path);
+    uploads.push({ path, prepared });
   }
-  const data = await request(client, scope, 'record_field_booth_purchase', {
+  for (const { path, prepared } of uploads) {
+    const bearer = await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
+    try {
+      await uploadStorageBinary(client, bucket, path, prepared, signal, { headers: { Authorization: bearer } });
+    } catch (cause) {
+      signal.throwIfAborted();
+      if (cause && typeof cause === 'object' && (('status' in cause && cause.status === 403) || ('statusCode' in cause && cause.statusCode === '403'))) {
+        throw new FieldWriteRejectedError('当前账号无权添加这张摊位备注图片。');
+      }
+      throw new Error('备注图片上传未确认，请重试。', { cause });
+    }
+    await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
+  }
+  const data = await withFieldRequestDeadline(signal, deadline => request(client, scope, 'record_field_booth_purchase', {
     p_operation_id: operationId,
     p_anchor_task_id: anchor.taskId,
     p_record: {
@@ -202,9 +208,9 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
       note: draft.note,
       products: priced?.products ?? products.map((row, index) => ({ key: row.key, quantity: row.quantity, amountMinor: amounts[index] })),
       lines,
-      imagePaths: paths,
+      imagePaths: uploads.map(upload => upload.path),
     },
-  }, signal);
+  }, deadline), 30_000);
   if (typeof data?.revision !== 'string' || !Array.isArray(data.purchaseIds)) throw new Error('未取得购买回执，请重试。');
   return data as { revision: string; purchaseIds: string[] };
 }

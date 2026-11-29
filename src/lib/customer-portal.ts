@@ -2764,6 +2764,76 @@ export async function removeCustomerPortalTask(
   });
 }
 
+export type EventCustomerRenameInput = { sourceCustomerId: string; targetName: string };
+export type EventCustomerRenamePreview = {
+  sourceCustomerId: string;
+  targetCustomerId: string | null;
+  targetName: string;
+  mode: 'noop' | 'rename' | 'merge';
+  linkAction: 'none' | 'transfer' | 'revoke' | 'keep' | 'unavailable' | 'replace_expired';
+  sourceTaskCount: number;
+  targetTaskCount: number;
+  previewKey: string;
+};
+export type EventCustomerRenameResult = EventCustomerRenamePreview & { targetCustomerId: string; changedTaskCount: number };
+
+async function renameCustomerRequest(scope: TaskManagementScope, input: EventCustomerRenameInput, signal: AbortSignal,
+  command?: { operationId: string; allowMerge: boolean; previewKey: string }) {
+  signal.throwIfAborted();
+  validateManagerScope(scope);
+  const targetName = input.targetName.trim();
+  if (!isUuid(input.sourceCustomerId) || !targetName || [...targetName].length > 200 || TEXT_CONTROLS_RE.test(input.targetName)) {
+    throw new Error('请填写 1–200 个字符的客户名称，且不要包含控制字符。');
+  }
+  if (command && (!isUuid(command.operationId) || !LOWER_HEX_TOKEN_RE.test(command.previewKey))) throw new Error('请重新预览后再提交。');
+  const row = await withFieldRequestDeadline(signal, async deadline => {
+    const bearer = await mapRequestBearer(scope.client, scope.userId, deadline);
+    const { data, error } = await scope.client.rpc(command ? 'execute_event_customer_rename_merge' : 'preview_event_customer_rename_merge', {
+      p_team_id: scope.teamId, p_event_id: scope.eventId, p_source_customer_id: input.sourceCustomerId, p_target_name: targetName,
+      ...(command && { p_operation_id: command.operationId, p_allow_merge: command.allowMerge, p_expected_preview_key: command.previewKey }),
+    }).setHeader('Authorization', bearer).abortSignal(deadline);
+    deadline.throwIfAborted();
+    await mapRequestBearer(scope.client, scope.userId, deadline);
+    if (error) {
+      if (error.code === '42501') throw new CustomerPortalAccessError('当前账号无法修改本活动中的该客户。');
+      if (error.code === '23514') throw new CustomerPortalLockedError(error.message);
+      if (error.code === '40001' || error.message === 'TARGET_EXISTS_REQUIRES_MERGE_CONFIRM') {
+        throw new CustomerPortalConflictError('客户资料已变更，请核对最新预览后再确认。');
+      }
+      if (error.code === '22023') throw new Error(error.message);
+      throw new Error('暂时无法确认客户名修改结果，请重试。');
+    }
+    return asRecord(data, '客户名修改结果无效，请刷新核对。');
+  });
+  if (row.sourceCustomerId !== input.sourceCustomerId || typeof row.targetName !== 'string' || row.targetName.trim() !== targetName
+    || (row.targetCustomerId !== null && !isUuid(row.targetCustomerId)) || !isPortalCounter(row.sourceTaskCount)
+    || !isPortalCounter(row.targetTaskCount) || typeof row.previewKey !== 'string' || !LOWER_HEX_TOKEN_RE.test(row.previewKey)
+    || (row.linkAction !== 'none' && row.linkAction !== 'transfer' && row.linkAction !== 'revoke'
+      && row.linkAction !== 'replace_expired' && row.linkAction !== 'keep' && row.linkAction !== 'unavailable')
+    || (row.mode !== 'noop' && row.mode !== 'rename' && row.mode !== 'merge')
+    || (row.mode === 'noop' && row.targetCustomerId !== input.sourceCustomerId)
+    || (row.mode === 'merge' && (!row.targetCustomerId || row.targetCustomerId === input.sourceCustomerId))
+    || (command && row.previewKey !== command.previewKey)) throw new Error('客户名修改结果无效，请刷新核对。');
+  const preview: EventCustomerRenamePreview = { sourceCustomerId: input.sourceCustomerId, targetCustomerId: row.targetCustomerId,
+    targetName: row.targetName, sourceTaskCount: row.sourceTaskCount, targetTaskCount: row.targetTaskCount,
+    previewKey: row.previewKey, mode: row.mode, linkAction: row.linkAction };
+  return { preview, changedTaskCount: row.changedTaskCount };
+}
+
+export async function previewEventCustomerRenameMerge(scope: TaskManagementScope, input: EventCustomerRenameInput,
+  signal: AbortSignal): Promise<EventCustomerRenamePreview> {
+  return (await renameCustomerRequest(scope, input, signal)).preview;
+}
+
+export async function executeEventCustomerRenameMerge(scope: TaskManagementScope,
+  input: EventCustomerRenameInput & { allowMerge: boolean; previewKey: string }, operationId: string,
+  signal: AbortSignal): Promise<EventCustomerRenameResult> {
+  const { preview, changedTaskCount } = await renameCustomerRequest(scope, input, signal,
+    { operationId, allowMerge: input.allowMerge, previewKey: input.previewKey });
+  if (!preview.targetCustomerId || !isPortalCounter(changedTaskCount)) throw new Error('客户名修改结果无效，请刷新核对。');
+  return { ...preview, targetCustomerId: preview.targetCustomerId, changedTaskCount };
+}
+
 type SettingsRpc = 'save_customer_portal_profile' | 'delete_customer_portal_profile' | 'update_customer_portal_event_settings';
 
 async function portalSettingsRequest(scope: TaskManagementScope, rpc: SettingsRpc, params: Record<string, unknown>,

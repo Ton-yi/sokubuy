@@ -55,7 +55,7 @@ async function isStaticImage(file: File, head: Uint8Array, signal?: AbortSignal)
   return false;
 }
 
-async function encodeImage(file: File, maxBytes: number, outputType: string, signal?: AbortSignal) {
+async function encodeImage(file: File, maxBytes: number, outputType: string, signal?: AbortSignal, quality = 0.82) {
   const canvas = document.createElement('canvas');
   const url = URL.createObjectURL(file);
   try {
@@ -71,7 +71,7 @@ async function encodeImage(file: File, maxBytes: number, outputType: string, sig
       if (!context) throw new Error('无法创建图片画布。');
       context.imageSmoothingQuality = 'high';
       context.drawImage(source, 0, 0, canvas.width, canvas.height);
-      const encoded = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, outputType, 0.82));
+      const encoded = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, outputType, quality));
       signal?.throwIfAborted();
       if (!encoded?.size || !Object.hasOwn(extensions, encoded.type)) throw new Error('无法编码图片。');
       if (encoded.size <= maxBytes || (canvas.width === 1 && canvas.height === 1)) {
@@ -91,9 +91,10 @@ type UploadImageOptions = {
   allowHeic?: boolean;
   /** Keep the caller's original MIME and filename when a storage path has already been allocated. */
   preserveType?: boolean;
+  quality?: number;
 };
 
-export async function prepareUploadImage(file: File, { maxBytes, allowHeic = false, preserveType = false }: UploadImageOptions, signal?: AbortSignal): Promise<File> {
+export async function prepareUploadImage(file: File, { maxBytes, allowHeic = false, preserveType = false, quality = 0.82 }: UploadImageOptions, signal?: AbortSignal): Promise<File> {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new RangeError('图片大小上限无效。');
   if (!file.size) throw new Error('收到的图片文件为空。');
@@ -114,7 +115,7 @@ export async function prepareUploadImage(file: File, { maxBytes, allowHeic = fal
   if (await isStaticImage(input, header, signal)) {
     const targetType = preserveType ? original.type : type === 'image/jpeg' ? 'image/jpeg' : 'image/webp';
     try {
-      const encoded = await encodeImage(input, maxBytes, targetType, signal);
+      const encoded = await encodeImage(input, maxBytes, targetType, signal, quality);
       if ((!preserveType || encoded.type === original.type) && encoded.size <= maxBytes && (mustConvert || encoded.size < original.size)) {
         return preserveType && encoded.name !== original.name
           ? new File([encoded], original.name, { type: encoded.type, lastModified: original.lastModified }) : encoded;

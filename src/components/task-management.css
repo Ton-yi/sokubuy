@@ -475,7 +475,7 @@
 .task-management-table th {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 1;
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
   font-weight: 700;
@@ -483,6 +483,13 @@
   box-shadow:
     inset 0 -1px 0 var(--ui-border-subtle),
     0 6px 10px -10px color-mix(in oklch, var(--ui-ink) 20%, transparent);
+}
+
+.task-management-table thead th:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background-color: var(--ui-surface-lowest);
 }
 
 .task-management-table td,
@@ -1222,4 +1229,23 @@
 
   .task-management-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .task-management-filter-search { grid-column: 1 / -1; }
+}
+
+.task-management-item-editor .managed-product-pricing:has(.task-entry-add-product) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.task-management-item-editor .managed-product-pricing__expand {
+  grid-column: 1;
+}
+
+.task-management-item-editor .task-entry-add-product {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.task-management-delete-list {
+  max-height: 40vh;
+  overflow-y: auto;
 }

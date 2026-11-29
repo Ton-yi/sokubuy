@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, X } from 'lucide-react';
-import { type FieldOperation, withFieldRequestDeadline } from '../lib/field-operations.ts';
+import type { FieldOperation } from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
-import { demandImagePath, uploadDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import type { FieldActivity } from './FieldPage.tsx';
 import { fieldInteger } from '../lib/field-money.ts';
@@ -34,6 +34,7 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [images, setImages] = useState<SelectedImage[]>([]);
+  const [getPrepared] = useState(createDemandImagePreparer);
   const input = useRef<HTMLInputElement>(null);
   const urls = useRef(new Set<string>());
   const uploaded = useRef(new Set<string>());
@@ -48,13 +49,9 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
     try {
       if (files.length + images.length > 10) throw new Error('一个商品最多添加 10 张图片。');
       const next = files.map(file => {
-        const id = operationId();
-        demandImagePath(scope, taskId, file, id);
-        return { file, id };
-      }).map(image => {
-        const preview = URL.createObjectURL(image.file);
+        const preview = URL.createObjectURL(file);
         urls.current.add(preview);
-        return { ...image, preview };
+        return { file, id: operationId(), preview };
       });
       setImages(current => [...current, ...next]);
       setError('');
@@ -90,17 +87,20 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
       if (reference !== null) command.referenceUnitPriceMinor = reference;
       if (images.length) {
         const booth = Array.from(joinedBooths.values()).find(joined => joined.id === currentBoothId)?.halves[0].id ?? currentBoothId;
-        const paths: string[] = [];
+        const uploads = [];
         for (const image of images) {
-          const filename = demandImagePath(scope, taskId, image.file, image.id).split('/').at(-1);
+          const prepared = await getPrepared(image.file, controller.signal);
+          const filename = demandImagePath(scope, taskId, prepared, image.id).split('/').at(-1);
           const path = [teamId, eventId, booth, 'field', taskId, filename].join('/');
+          uploads.push({ path, prepared });
+        }
+        for (const { path, prepared } of uploads) {
           if (!uploaded.current.has(path)) {
-            await withFieldRequestDeadline(controller.signal, signal => uploadDemandImage(scope, path, image.file, signal));
+            await uploadPreparedDemandImage(scope, path, prepared, controller.signal);
             uploaded.current.add(path);
           }
-          paths.push(path);
         }
-        command.productImages = paths;
+        command.productImages = uploads.map(upload => upload.path);
         command.temporaryTaskId = taskId;
       }
       controller.signal.throwIfAborted();

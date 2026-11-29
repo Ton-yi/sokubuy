@@ -13,6 +13,8 @@ import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { executeFieldOperation, FieldReadAccessError, FieldWriteRejectedError, subscribeFieldOperations, withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { useAssigneeSelection } from './useAssigneeSelection.ts';
 import { matchesFieldTask, purchaseFilters, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
+import { saveTaskLocation } from '../lib/field-task-location.ts';
+import { chunkLocationItems, classifyTasksForDeletion, countCustomerTaskFrequencies, toLocationTasks } from '../lib/task-management-stage-8l.ts';
 import { operationId } from '../lib/id.ts';
 import { loadEventDays } from '../lib/map-management.ts';
 import type { EventMember } from '../lib/member-operations.ts';
@@ -30,7 +32,7 @@ import {
   isInteractiveRowTarget, resolveListFocus, taskTableColSpan, type TaskManagementEditorMode,
 } from '../lib/task-management-ux.ts';
 import {
-  Button, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
+  Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger,
 } from '../ui/index.ts';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
@@ -293,8 +295,13 @@ function ManagementWorkspace({
   const [member, setMember] = useState('');
   const [customer, setCustomer] = useState('');
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
+  const [deleteIds, setDeleteIds] = useState<ReadonlySet<string>>();
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const deletion = useRef<AbortController>(undefined);
+  useEffect(() => () => deletion.current?.abort(), []);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [activeId, setActiveId] = useState<string>();
+  const [activeId, setActiveId] = useState<string | null>();
   const [detailTab, setDetailTab] = useState<DetailTab>('edit');
   const [editor, setEditor] = useState<Editor>('task');
   const [editingBooth, setEditingBooth] = useState<string>();
@@ -431,6 +438,7 @@ function ManagementWorkspace({
   }, [reviewKey]);
 
   const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
+  const customerTaskCounts = useMemo(() => countCustomerTaskFrequencies(tasks), [tasks]);
   const customerOptions = useMemo(() => [...new Set(tasks.map(({ row }) => row.customerName).filter(Boolean))].sort(nameSort.compare), [tasks]);
   const editingBoothTasks = useMemo(() => editingBooth ? tasks.filter(({ row }) => taskBoothGroup(row) === editingBooth) : emptyTasks,
     [editingBooth, tasks]);
@@ -464,13 +472,15 @@ function ManagementWorkspace({
     return matchesFieldTask(row, state, terms, status, commentSearch.matches.get(row.taskId));
   }), [tasks, day, hall, member, customer, review, reviewFilter, terms, status, commentSearch.matches]);
   const summary = useMemo(() => summarizeManagedTasks(displayed), [displayed]);
-  const current = tasks.find(task => task.row.taskId === activeId) ?? displayed[0];
+  const current = activeId === null ? undefined : tasks.find(task => task.row.taskId === activeId) ?? displayed[0];
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
   const numberSelectedInFilter = displayed.filter(({ row }) => selected.has(row.taskId)).length;
   const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
+  const deleteTargets = tasks.filter(task => deleteIds?.has(task.row.taskId));
+  const { deletable, protectedTasks, canDeletePartial } = classifyTasksForDeletion(deleteTargets, lockedDates);
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
   const visibleHalls = useMemo(() => visibleTaskEntryHalls(catalog, day, hall), [catalog, day, hall]);
   const showEmptyHalls = !terms.length && !member && !customer && status === 'all' && (!review || reviewFilter === 'all');
@@ -623,6 +633,50 @@ function ManagementWorkspace({
     setNotice('商品资料已保存。');
   }
 
+  function requestDelete(targets: readonly ManagedTask[]) {
+    setDeleteError('');
+    setDeleteIds(new Set(targets.map(task => task.row.taskId)));
+  }
+
+  async function confirmDelete() {
+    if (deletion.current || !writable || !deletable.length || boothDraftBlocksDelete) return;
+    const request = new AbortController();
+    deletion.current = request;
+    setDeleting(true);
+    setDeleteError('');
+    let removed = 0;
+    try {
+      for (const chunk of chunkLocationItems(deletable, 100)) {
+        const id = operationId();
+        await withFieldRequestDeadline(request.signal, signal =>
+          saveTaskLocation(scope, { type: 'remove', items: toLocationTasks(chunk) }, id, signal));
+        removed += chunk.length;
+      }
+      if (request.signal.aborted) return;
+      setSelected(new Set());
+      setDeleteIds(undefined);
+      if (editor === 'batch' || (editor === 'booth' && editingBoothTasks.every(task => deletable.includes(task)))) setEditor('task');
+      if (current && deletable.includes(current) && editor === 'task') {
+        setActiveId(null);
+        setMobileSheetOpen(false);
+      }
+      setNotice(`已删除 ${removed} 项任务。`);
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      const message = cause instanceof Error ? cause.message : '暂时无法确认删除结果。';
+      if (removed) {
+        const done = new Set(deletable.slice(0, removed).map(task => task.row.taskId));
+        setDeleteIds(previous => previous && new Set([...previous].filter(id => !done.has(id))));
+        setSelected(previous => new Set([...previous].filter(id => !done.has(id))));
+      }
+      setDeleteError(`${removed ? `已删除 ${removed} 项。 ` : ''}${message}`);
+    } finally {
+      if (!request.signal.aborted) await refreshTaskEditor();
+      deletion.current = undefined;
+      if (!request.signal.aborted) setDeleting(false);
+    }
+  }
+
   function changedBatch() {
     setMobileSheetOpen(false);
     setSelected(new Set());
@@ -692,6 +746,7 @@ function ManagementWorkspace({
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);
+  const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
 
   // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
   const currentTaskId = current?.row.taskId;
@@ -848,7 +903,7 @@ function ManagementWorkspace({
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (editor === 'add' && catalog) {
-    detail = <TaskEntryPanel key={entryContext.key} catalog={catalog}
+    detail = <TaskEntryPanel key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
@@ -861,7 +916,7 @@ function ManagementWorkspace({
     const location = row && catalog?.halls.find(item => item.mapId === row.eventMapId && item.canAdd !== false);
     const booth = row && location?.booths.find(item => item.id === (row.joinedBoothIds?.[0] ?? row.eventBoothId));
     detail = row ? <BoothManagementEditor key={editingBooth} scope={scope} tasks={editingBoothTasks}
-      revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onClose={requestCloseEditor}
+      revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
         ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined} />
@@ -916,21 +971,13 @@ function ManagementWorkspace({
       </Tabs>
       {detailTab === 'edit' && <div className="task-management-detail-body">
         <ManagedTaskEditor key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
+          boothTasks={boothTasks} revision={data!.snapshot.revision} onDelete={() => requestDelete([current])}
           lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
           onSaved={savedItem} onRefresh={refreshTaskEditor} onDirtyChange={handleItemDirtyChange} />
-        {row.note && <div className="task-management-booth-note">
-          <h3>订单备注</h3>
-          <p className="task-management-task-note">{row.note}</p>
-        </div>}
         {row.boothCustomerNote && <div className="task-management-booth-note">
           <h3>同摊客户备注</h3>
           <p className="task-management-task-note">{row.boothCustomerNote}</p>
         </div>}
-        {Boolean(row.orderNoteImages?.length || row.importedOrderNote?.images.length) && <section className="task-management-booth-note" aria-label="订单备注图">
-          <h3>订单备注图</h3>
-          <FieldDemandGallery {...scope}
-            images={[...(row.orderNoteImages ?? []), ...(row.importedOrderNote?.images ?? [])]} label="订单备注图" />
-        </section>}
         {row.boothTaskNote?.text && <section className="task-management-booth-note" aria-label="摊位备注">
           <h3>摊位备注</h3>
           <p className="task-management-task-note">{row.boothTaskNote.text}</p>
@@ -1144,6 +1191,7 @@ function ManagementWorkspace({
               onClick={requestOpenBatch}>
               <CalendarDays size={14} aria-hidden="true" />批量改日
             </Button>
+            <Button variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>批量删除</Button>
             <Button variant="ghost" size="sm" scene="crisp" onClick={clearSelection}>清除选择</Button>
           </div>}
         </div>
@@ -1218,6 +1266,7 @@ function ManagementWorkspace({
           <strong className="ui-num">已选 {selectedTasks.length} 项</strong>
           <Button scene="expressive" variant="tonal" disabled={!writable || !canMoveSelection} title={moveDisabledTitle}
             onClick={requestOpenBatch}><CalendarDays size={16} />批量改日</Button>
+          <Button scene="expressive" variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>批量删除</Button>
           <Button scene="expressive" variant="ghost" onClick={clearSelection}>清除</Button>
         </> : <>
           <span aria-live="polite" className="ui-num">{displayed.length}/{tasks.length} 项 · 已记录 {summary.recorded}</span>
@@ -1225,7 +1274,33 @@ function ManagementWorkspace({
         </>}
       </footer>}
     </>}
+    <Dialog open={!!deleteIds} onOpenChange={open => { if (!open && !deletion.current) setDeleteIds(undefined); }}>
+      <DialogContent scene={viewport.scene} showClose={!deleting}>
+        <DialogTitle>删除任务</DialogTitle>
+        <DialogDescription>{protectedTasks.length
+          ? `已选择 ${deleteTargets.length} 项，其中 ${protectedTasks.length} 项受保护。`
+          : deleteTargets.length ? `确认删除选中的 ${deleteTargets.length} 项任务？此操作不可撤销。` : '所选任务已不在当前清单中。'}</DialogDescription>
+        <DialogBody>
+          {deleteTargets.length === 1 && !protectedTasks.length && <p>{describeDeleteTask(deleteTargets[0])}</p>}
+          {protectedTasks.length > 0 && <ul className="task-management-delete-list">{protectedTasks.map(({ task, reason }) =>
+            <li key={task.row.taskId}>{describeDeleteTask(task)} · {reason}</li>)}</ul>}
+          {boothDraftBlocksDelete ? <p>此摊位还有未保存的修改。请取消删除，先保存或放弃摊位修改，再删除任务。</p>
+            : activeEditorDirty && <p>删除正在编辑的任务会放弃该任务尚未保存的修改。</p>}
+          {deleteError && <p role="alert" className="task-management-inline-error">{deleteError}</p>}
+        </DialogBody>
+        <DialogFooter>
+          <Button disabled={deleting} onClick={() => setDeleteIds(undefined)}>取消</Button>
+          <Button variant="danger" disabled={!writable || !deletable.length || boothDraftBlocksDelete} loading={deleting} onClick={confirmDelete}>
+            {canDeletePartial ? `仅删除其中尚未执行的 ${deletable.length} 项任务` : deletable.length ? `删除选中的 ${deletable.length} 项任务` : '没有可删除的任务'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>;
+}
+
+function describeDeleteTask({ row }: ManagedTask) {
+  return `${row.customerName || '未指定客户'} · ${row.boothCode || '未匹配'} · ${row.itemName} × ${row.quantityRequested}`;
 }
 
 function getLocalStorage(): Storage | null {

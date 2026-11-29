@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
+import { customerGroupKey } from '../lib/task-management-stage-8l.ts';
+import { normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
-import { taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
+import { sortManagedTasks, taskBoothGroup, taskHallFilter, type ManagedTask } from '../lib/task-management.ts';
 import { isInteractiveRowTarget } from '../lib/task-management-ux.ts';
 import './task-management-groups.css';
 
@@ -111,7 +113,7 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
     for (const booth of hall.booths) catalogByBooth.set(booth.id, { hall, booth });
   }
 
-  for (const task of tasks) {
+  for (const task of [...tasks].sort(sortManagedTasks)) {
     const { row } = task;
     const day = row.eventDay ?? null;
     const location = catalogByBooth.get(row.joinedBoothIds?.[0] ?? row.eventBoothId);
@@ -137,10 +139,10 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
     }
     booth.count += 1;
     if (task.state.resultStatus !== 'not_recorded') booth.recorded += 1;
-    const customerId = JSON.stringify([booth.id, row.customerDemandId || row.taskId]);
+    const customerId = JSON.stringify([booth.id, customerGroupKey(row)]);
     let customer = booth.customers.get(customerId);
     if (!customer) {
-      customer = { id: customerId, name: row.customerName, tasks: [] };
+      customer = { id: customerId, name: normalizeCustomerName(row.customerName), tasks: [] };
       booth.customers.set(customerId, customer);
     }
     customer.tasks.push(task);
@@ -182,7 +184,6 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
 
   return <tbody>
     {days.map(({ day, halls }) => <Fragment key={day ?? 'undated'}>
-      <tr className="task-management-group task-management-group-day"><td colSpan={colSpan}><strong>{dayLabel(day)}</strong></td></tr>
       {[...halls.values()].sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)).map(hall => {
         const hallLabel = [hall.venueName, hall.name].filter(Boolean).join(' · ') || '未指定展厅';
         const appliedHall = hall.hall;
@@ -191,16 +192,20 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
         const emptyHallStatus = appliedHall?.booths.length ? '暂无任务'
           : appliedHall?.mapId ? '地图无摊位' : appliedHall ? '未套用地图' : '暂无任务';
         return <Fragment key={hall.id}>
-          <tr className="task-management-group task-management-group-hall"><td colSpan={colSpan}>
-            <div className="task-management-group-content">
-              <div className="task-management-group-label"><strong>{hallLabel}</strong>
-                {prefixes && <span className="task-management-group-prefixes ui-mono">摊位前缀 {prefixes}</span>}
-                <span className="task-management-group-meta ui-num">{hall.count ? `${hall.count} 项商品` : emptyHallStatus}</span>
+          <tr className="task-management-group task-management-group-hall">
+            <td className="task-management-group-hall-spacer" aria-hidden="true" />
+            <td colSpan={colSpan - 1} className="task-management-group-hall-sticky">
+              <div className="task-management-group-content">
+                <div className="task-management-group-label"><strong>{hallLabel}</strong>
+                  <span className="task-management-group-day-pill">{dayLabel(day)}</span>
+                  {prefixes && <span className="task-management-group-prefixes ui-mono">摊位前缀 {prefixes}</span>}
+                  <span className="task-management-group-meta ui-num">{hall.count ? `${hall.count} 项商品` : emptyHallStatus}</span>
+                </div>
+                {canAddAtHall && appliedHall.booths.length > 0 && onAddHall && <button type="button" className="task-management-group-add"
+                  aria-label={`在${hallLabel}添加任务`} onClick={() => onAddHall(appliedHall)}><Plus size={13} aria-hidden="true" />添加任务</button>}
               </div>
-              {canAddAtHall && appliedHall.booths.length > 0 && onAddHall && <button type="button" className="task-management-group-add"
-                aria-label={`在${hallLabel}添加任务`} onClick={() => onAddHall(appliedHall)}><Plus size={13} aria-hidden="true" />添加任务</button>}
-            </div>
-          </td></tr>
+            </td>
+          </tr>
           {[...hall.booths.values()].sort((a, b) => {
             if (a.booth && b.booth) return compareMapPrefixes(a.booth.prefix, b.booth.prefix)
               || a.booth.number - b.booth.number || nameOrder.compare(a.booth.suffix, b.booth.suffix);
@@ -211,7 +216,8 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
             const appliedBooth = booth.booth;
             const representative = booth.customers.values().next().value?.tasks[0];
             const isActiveBooth = Boolean(activeBoothId && representative && taskBoothGroup(representative.row) === activeBoothId);
-            const allTasks = hideCustomerRows ? [...booth.customers.values()].flatMap(customer => customer.tasks) : [];
+            const customers = [...booth.customers.values()].sort((a, b) => nameOrder.compare(a.name, b.name));
+            const allTasks = hideCustomerRows ? customers.flatMap(customer => customer.tasks) : [];
             return <Fragment key={booth.id}>
               <tr className="task-management-group task-management-group-booth"
                 data-active-booth={isActiveBooth || undefined}
@@ -264,9 +270,10 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
               {boothExpanded && hideCustomerRows && allTasks.map((task, flatIndex) => <Fragment key={task.row.taskId}>
                 {renderTask(task, { isLastInCustomer: flatIndex === allTasks.length - 1, hideCustomerRow: true })}
               </Fragment>)}
-              {boothExpanded && !hideCustomerRows && [...booth.customers.values()].map(customer => {
+              {boothExpanded && !hideCustomerRows && customers.map(customer => {
                 const customerExpanded = !collapsed.has(customer.id);
-                const priority = customer.tasks[0].row.priority;
+                const firstPriority = customer.tasks[0].row.priority;
+                const priority = customer.tasks.every(task => task.row.priority === firstPriority) ? firstPriority : undefined;
                 return <Fragment key={customer.id}>
                   <tr className="task-management-group task-management-group-customer"><td colSpan={colSpan}>
                     <button type="button" className="task-management-group-toggle" aria-expanded={customerExpanded}

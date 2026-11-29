@@ -7,27 +7,28 @@
   max-width: none;
 }
 
-/* --------------------------------------------------------------------------
-   L0 舉辦日
-   -------------------------------------------------------------------------- */
-.task-management-table .task-management-group-day td:first-child {
-  padding: 6px 12px;
-  background-color: var(--ui-surface-high);
-  border-bottom: 1px solid var(--ui-border-subtle);
-  color: var(--ui-ink);
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+.task-management-table .task-management-group-hall .task-management-group-hall-spacer {
+  width: 38px;
+  min-width: 38px;
+  padding: 0;
+  background-color: var(--ui-surface-low);
 }
 
-/* --------------------------------------------------------------------------
-   L1 展廳
-   -------------------------------------------------------------------------- */
-.task-management-table .task-management-group-hall td:first-child {
+.task-management-table .task-management-group-hall-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   padding: 6px 12px;
   background-color: var(--ui-surface-low);
   border-bottom: 1px solid var(--ui-border-subtle);
-  color: var(--ui-ink);
+}
+
+.task-management-group-day-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--ui-ink-secondary);
+  background-color: var(--ui-surface-high);
+  font-size: 0.72rem;
 }
 
 /* --------------------------------------------------------------------------

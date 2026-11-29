@@ -26,6 +26,17 @@
   border: 0;
 }
 
+.portal-page__rename-preview:not(:empty) {
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--ui-accent);
+  background: var(--ui-surface);
+  overflow-wrap: anywhere;
+}
+
+.portal-page__rename-preview p {
+  margin: 6px 0 0;
+}
+
 /* --------------------------------------------------------------------------
    A. Unified Workspace Page Header
    -------------------------------------------------------------------------- */

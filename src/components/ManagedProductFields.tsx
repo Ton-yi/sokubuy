@@ -70,12 +70,12 @@ export function managedProductChanges(row: CloudDemandTask, before: ManagedProdu
   return patch;
 }
 
-export function useManagementPictures({ scope, value, label, disabled, countUploaded, onChange }: {
+export function useManagementPictures({ scope, value, label, disabled, countImages, onChange }: {
   scope: TaskManagementScope;
   value: readonly ManagementPicture[];
   label: string;
   disabled: boolean;
-  countUploaded?: (value: ManagementPicture) => boolean;
+  countImages?: (value: readonly ManagementPicture[]) => number;
   onChange: (value: ManagementPicture[]) => void;
 }) {
   const [error, setError] = useState('');
@@ -83,7 +83,7 @@ export function useManagementPictures({ scope, value, label, disabled, countUplo
   function add(files: readonly File[]) {
     if (disabled || !files.length) return;
     try {
-      const count = countUploaded ? value.filter(countUploaded).length : value.length;
+      const count = countImages?.(value) ?? value.length;
       if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
       files.forEach(file => demandImagePath(scope, 'validation', file, 'validation'));
       onChange([...value, ...files]);
@@ -139,12 +139,75 @@ export function ManagementPicturePreviews({ scope, original, value, label, disab
   </div>;
 }
 
-export default function ManagedProductFields({ scope, row, value, disabled, lockDemand, onChange }: {
+export function CustomerOrderNoteField({ scope, original, note, noteImages, disabled, countImages, onChange }: {
+  scope: TaskManagementScope;
+  original: readonly FieldDemandImage[];
+  note: string;
+  noteImages: ManagementPicture[];
+  disabled: boolean;
+  countImages?: (value: readonly ManagementPicture[]) => number;
+  onChange: (values: Partial<{ note: string; noteImages: ManagementPicture[] }>) => void;
+}) {
+  const noteId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const pictures = useManagementPictures({
+    scope,
+    value: noteImages,
+    label: '订单备注图',
+    disabled,
+    countImages,
+    onChange: nextImages => onChange({ noteImages: nextImages }),
+  });
+  return <div className="booth-edit-note" {...imageInputEvents(pictures.add, disabled)}>
+    <label htmlFor={noteId}>客户订单备注</label>
+    <div className="booth-edit-note-input">
+      <textarea
+        id={noteId}
+        rows={2}
+        maxLength={2000}
+        value={note}
+        disabled={disabled}
+        placeholder={disabled ? undefined : '粘贴或拖入的图片会加入订单备注图'}
+        onChange={event => onChange({ note: event.currentTarget.value })}
+      />
+      {!disabled && <>
+        <button
+          type="button"
+          className="booth-edit-note-upload"
+          aria-label="上传订单备注图"
+          title="上传订单备注图"
+          onClick={() => fileInput.current?.click()}
+        >
+          <ImagePlus size={15} aria-hidden="true" />
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept={managementImageTypes}
+          multiple
+          hidden
+          disabled={disabled}
+          onChange={event => {
+            pictures.add(Array.from(event.currentTarget.files ?? []));
+            event.currentTarget.value = '';
+          }}
+        />
+      </>}
+    </div>
+    <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label="订单备注图"
+      disabled={disabled} onRemove={pictures.remove} />
+    {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
+  </div>;
+}
+
+export default function ManagedProductFields({ scope, row, value, disabled, lockDemand, onAddProduct, autoFocus, onChange }: {
   scope: TaskManagementScope;
   row: CloudDemandTask;
   value: ManagedProductValues;
   disabled: boolean;
   lockDemand: boolean;
+  autoFocus?: boolean;
+  onAddProduct?: () => void;
   onChange: (values: Partial<ManagedProductValues>) => void;
 }) {
   const nameId = useId();
@@ -170,7 +233,7 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
       {!disabled && <button type="button" className="task-entry-icon" aria-label="上传商品图" title="上传商品图，也可在商品名称中粘贴或拖入图片"
         onClick={() => fileInput.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
     </div>
-    <input id={nameId} data-product-name value={value.itemName} placeholder="输入商品名" maxLength={300} disabled={disabled} readOnly={lockDemand}
+    <input id={nameId} autoFocus={autoFocus} data-product-name value={value.itemName} placeholder="输入商品名" maxLength={300} disabled={disabled} readOnly={lockDemand}
       {...imageInputEvents(pictures.add, disabled)} onChange={event => onChange({ itemName: event.target.value })} />
     <input ref={fileInput} type="file" accept={managementImageTypes} hidden multiple disabled={disabled} onChange={event => {
       pictures.add(Array.from(event.currentTarget.files ?? []));
@@ -199,6 +262,8 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
             onChange={event => onChange({ quantity: event.target.value })} />
         </label>
       </div>
+      {onAddProduct && !fieldDisabled && <button type="button" className="task-entry-add-product"
+        aria-label="为当前客户继续添加商品" title="为当前客户继续添加商品" onClick={onAddProduct}><Plus size={15} aria-hidden="true" /></button>}
       {!lockedWithoutCap && <div className="managed-product-pricing__expand" data-open={capOpen || undefined} aria-hidden={!capOpen}>
         <div>
           <label className="managed-product-pricing__field">

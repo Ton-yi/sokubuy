@@ -967,8 +967,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     photoRequests.current.set(photo.id, request);
     setFailedPhotos(previous => previous.filter(item => item.photo.id !== photo.id));
     try {
-      await withFieldRequestDeadline(request.signal, signal =>
-        saveFieldPhoto(client, { teamId, eventId, userId, taskId: photo.taskId }, photo.file, photo.id, signal), 75_000);
+      await saveFieldPhoto(client, { teamId, eventId, userId, taskId: photo.taskId }, photo.file, photo.id, request.signal);
       if (request.signal.aborted || !mounted.current) return;
       setPhotoRevision(previous => previous + 1);
     } catch (cause) {
