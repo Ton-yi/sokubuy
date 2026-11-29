@@ -29,7 +29,7 @@
 .portal-page__rename-preview:not(:empty) {
   padding: 10px 12px;
   border-inline-start: 3px solid var(--ui-accent);
-  background: var(--ui-surface);
+  background: var(--ui-surface-base);
   overflow-wrap: anywhere;
 }
 
@@ -1050,7 +1050,7 @@
   width: 38px;
   height: 22px;
   border-radius: 999px;
-  border: 1px solid var(--ui-border-default, var(--ui-border-subtle));
+  border: 1px solid var(--ui-border-subtle);
   background-color: var(--ui-surface-high);
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy);
@@ -1623,15 +1623,55 @@ label.portal-page__switch-inline {
    H. Dialog Forms (Generate / Settings / Profile / Barrier-Free Confirm)
    -------------------------------------------------------------------------- */
 .portal-page__form,
-.portal-page__confirm {
+.portal-page__dialog-content {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-
+.portal-page__dialog-content {
+  max-height: min(88dvh, 780px);
+  overflow: hidden;
+}
+.portal-page__dialog-content .portal-page__form {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  gap: 0;
+}
+.portal-page__dialog-header {
+  flex: none;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
 .portal-page__dialog-body {
+  margin-top: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 2px 18px;
   display: grid;
+  align-content: start;
   gap: 14px;
+  background:
+    linear-gradient(var(--ui-surface-base) 30%, transparent) top / 100% 14px no-repeat,
+    linear-gradient(transparent, var(--ui-surface-base) 70%) bottom / 100% 14px no-repeat,
+    radial-gradient(farthest-side at 50% 0, var(--ui-border-subtle), transparent) top / 100% 10px no-repeat,
+    radial-gradient(farthest-side at 50% 100%, var(--ui-border-subtle), transparent) bottom / 100% 10px no-repeat;
+  background-attachment: local, local, scroll, scroll;
+}
+.portal-page__dialog-footer {
+  flex: none;
+  margin-top: 0;
+  padding-top: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ui-border-hairline);
+  background: var(--ui-surface-base);
+}
+@media (max-width: 859px) {
+  .portal-page__dialog-content {
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);
+  }
 }
 
 .portal-page__field {
@@ -1766,9 +1806,6 @@ label.portal-page__radio {
   font-size: 0.72rem;
 }
 
-.portal-page__confirm {
-  gap: 12px;
-}
 
 .portal-page__confirm-target {
   display: flex;
@@ -1903,3 +1940,70 @@ label.portal-page__radio {
     transition-duration: 1ms !important;
   }
 }
+
+.portal-page__event-preset-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.8rem;
+}
+.portal-page__event-preset-ribbon[data-tone='dirty'] {
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface-low);
+}
+.portal-page__event-preset-ribbon-title { color: var(--ui-ink); font-weight: 700; }
+.portal-page__event-preset-ribbon-summary { flex: 1 1 280px; }
+.portal-page__event-preset-ribbon-chat { color: var(--ui-ink-secondary); }
+.portal-page__event-preset-ribbon-jump { margin-left: auto; color: var(--ui-accent); font-weight: 600; cursor: pointer; }
+.portal-page__override-groups { display: grid; gap: 10px; min-width: 0; counter-reset: og; }
+.portal-page__override-group {
+  min-width: 0;
+  counter-increment: og;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest);
+  overflow: clip;
+}
+.portal-page__override-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ui-ink);
+}
+.portal-page__override-group > summary::-webkit-details-marker { display: none; }
+.portal-page__override-group > summary::before {
+  content: counter(og);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.72rem;
+}
+.portal-page__override-group > summary::after { content: '▸'; color: var(--ui-ink-muted); }
+.portal-page__override-group[open] > summary::after { transform: rotate(90deg); }
+.portal-page__override-group > summary:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.portal-page__override-group[open] > summary { border-bottom: 1px solid var(--ui-border-hairline); }
+.portal-page__override-group-body { padding: 12px; display: grid; gap: 12px; min-width: 0; }
+.portal-page__override-group-summary { margin-left: auto; color: var(--ui-ink-muted); text-align: right; font-weight: 500; font-size: 0.74rem; }
+.portal-page__confirm-body, .portal-page__confirm-state { display: grid; gap: 10px; }
+.portal-page__confirm-hero { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--ui-r-md); background: var(--ui-surface-low); }
+.portal-page__confirm-hero small { display: block; color: var(--ui-ink-muted); }
+.portal-page__confirm-avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.portal-page__confirm-state[data-state='has-link'] { gap: 8px; }
+.portal-page__confirm-linkcard { padding: 10px 12px; border: 1px dashed var(--ui-border-subtle); border-radius: var(--ui-r-sm); background: var(--ui-surface-lowest); display: grid; gap: 4px; font-size: 0.8rem; }
+.portal-page__confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }

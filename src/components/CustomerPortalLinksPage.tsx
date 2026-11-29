@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -64,14 +64,16 @@ import {
   type CustomerPortalLinksResponse,
   type CustomerPortalNoticeConfig,
   type CustomerPortalNoticeInput,
-  type CustomerPortalOverrideMode,
+  type CustomerPortalChatPermissionGrant,
+  sameCustomerPortalChatPermissions,
+  summarizePortalChatPermissions,
   type CustomerPortalProfile,
 } from '../lib/customer-portal.ts';
 import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
-import { normalizeCustomerName, syncRenamedCustomerSelectionMemory } from '../lib/customer-selection-memory.ts';
+import { customerNameKey, normalizeCustomerName, syncRenamedCustomerSelectionMemory } from '../lib/customer-selection-memory.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
 import {
   Button,
@@ -561,7 +563,7 @@ const chatPermissionLabels: Record<CustomerPortalChatPermission, string> = {
 
 const chatRoomKindLabels: Record<CustomerPortalChatRoomOption['kind'], string> = {
   main: '主聊天室',
-  day: '日期聊天室',
+  day: '活动日',
   venue: '场馆聊天室',
 };
 
@@ -580,10 +582,10 @@ function LinkOverrideBadges({
 }) {
   const hasFieldOverride = link.fieldPolicyOverride != null;
   const noticeOverride = link.noticeOverride ?? null;
-  const chatPerms = supportsStage8fControls ? (link.chatPermissions ?? []) : [];
+  const chatPerms = link.chatPermissions ?? [];
   const showCutoff = supportsStage8fControls && Boolean(link.effectiveCutoffLocked);
   const showRealtimeBlocked = supportsStage8fControls && link.effectiveAllowRealtimeImport === false;
-  const showChatCount = chatPerms.length > 0;
+  const showChatCount = chatRooms.length > 0 || chatPerms.length > 0;
   if (!hasFieldOverride && !noticeOverride && !showCutoff && !showRealtimeBlocked && !showChatCount) return null;
 
   const roomLabelById = new Map(chatRooms.map(room => [room.id, room.label] as const));
@@ -607,7 +609,7 @@ function LinkOverrideBadges({
       {showChatCount && (
         <span className="portal-page__badge ui-num" data-tone="info" title={chatTitle}>
           <MessageSquare size={10} aria-hidden="true" />
-          聊天室 {chatPerms.length}
+          {(link.chatPermissionsOverride ?? chatPerms.length > 0) ? '自定义' : '跟随活动默认'} · {summarizePortalChatPermissions(chatPerms, chatRooms)}
         </span>
       )}
       {hasFieldOverride && (
@@ -636,7 +638,7 @@ function ExpiryControl({
   onChange,
   custom,
   onCustomChange,
-  includeKeep,
+  includeKeep, disabled = false,
   keepLabel,
   idPrefix,
 }: {
@@ -645,6 +647,7 @@ function ExpiryControl({
   custom: string;
   onCustomChange: (value: string) => void;
   includeKeep?: boolean;
+  disabled?: boolean;
   keepLabel?: string;
   idPrefix: string;
 }) {
@@ -653,6 +656,7 @@ function ExpiryControl({
       <span id={`${idPrefix}-expiry`}>有效期</span>
       <div className="portal-page__segmented-scroll">
         <SegmentedControl<EditExpiry>
+          disabled={disabled}
           aria-labelledby={`${idPrefix}-expiry`}
           size="sm"
           scene="crisp"
@@ -671,7 +675,7 @@ function ExpiryControl({
         <label className="portal-page__field">
           <span>到期时间（本机时区）</span>
           <input
-            type="datetime-local"
+            type="datetime-local" disabled={disabled}
             value={custom}
             min={localInputValue(new Date(Date.now() + 5 * 60_000))}
             onChange={event => onCustomChange(event.currentTarget.value)}
@@ -1059,85 +1063,301 @@ function NoticeEditor({
 /* --------------------------------------------------------------------------
    Generate Share Link Dialog (Crisp Modal)
    -------------------------------------------------------------------------- */
-function LinkPolicyEditor({ scope, uploads, profiles, loadedPreset, mode, setMode, setLoadedPreset, policy, setPolicy,
-  notice, setNotice, eventSettings, accessMode, id, busy, onProfileChange, onRefresh, onUploadingChange, onPresetBusyChange }: {
-  scope: TaskManagementScope;
-  profiles: readonly CustomerPortalProfile[];
-  uploads: ReturnType<typeof useDraftNoticeImages>;
-  loadedPreset: CustomerPortalProfile | null;
-  mode: OverrideChoice;
-  setMode: (mode: OverrideChoice) => void;
-  setLoadedPreset: (preset: CustomerPortalProfile | null) => void;
-  policy: CustomerPortalFieldPolicy;
-  setPolicy: (policy: CustomerPortalFieldPolicy) => void;
-  notice: CustomerPortalNoticeInput;
-  setNotice: Dispatch<SetStateAction<CustomerPortalNoticeInput>>;
+type GroupId = 'access' | 'realtime' | 'fields' | 'notice' | 'chat';
+type Grant = CustomerPortalChatPermissionGrant;
+type RuleContext = {
   eventSettings: CustomerPortalEventSettings;
-  accessMode: CustomerPortalAccessMode;
-  id: string;
-  busy: boolean;
-  onProfileChange: ProfileChange;
-  onRefresh: () => void;
-  onUploadingChange: (busy: boolean) => void;
-  onPresetBusyChange: (busy: boolean) => void;
+  chatRooms: readonly CustomerPortalChatRoomOption[];
+  supportsStage8fControls: boolean;
+  supportsStage8mControls: boolean;
+};
+
+const groupTitles: Record<GroupId, string> = {
+  access: '存取模式与有效期', realtime: '即时直通与截单保护', fields: '表单字段规则',
+  notice: '首次打开告知弹窗', chat: '现场聊天室授权',
+};
+
+function RuleGroup({ group, summary, expanded = false, focus = false, children }: {
+  group: GroupId; summary: string; expanded?: boolean; focus?: boolean; children: ReactNode;
 }) {
-  const inherit = mode === 'inherit';
-  function select(profile: CustomerPortalProfile | null, useDefaults: boolean) {
-    setLoadedPreset(profile);
-    setMode(useDefaults ? 'inherit' : 'custom');
-    if (profile || inherit || useDefaults) {
-      const source = profile ?? eventSettings;
-      uploads.retain(source.notice.images);
-      setPolicy(cloneFieldPolicy(source.fieldPolicy));
-      setNotice(toNoticeInput(source.notice));
-    }
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!focus) return;
+    const frame = requestAnimationFrame(() => {
+      ref.current?.querySelector('summary')?.focus({ preventScroll: true });
+      ref.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focus]);
+  return <details ref={ref} className="portal-page__override-group" data-group={group} open={expanded || focus}>
+    <summary>{groupTitles[group]}<span className="portal-page__override-group-summary">{summary}</span></summary>
+    <div className="portal-page__override-group-body">{children}</div>
+  </details>;
+}
+
+function ModeControl({ label, value, onChange, customLabel, top = false, disabled }: {
+  label: string; value: OverrideChoice; onChange: (value: OverrideChoice) => void;
+  customLabel: string; top?: boolean; disabled: boolean;
+}) {
+  return <SegmentedControl<OverrideChoice> aria-label={label} value={value} onValueChange={onChange}
+    size="sm" scene="crisp" disabled={disabled}>
+    <SegmentedControlItem value="inherit">{top ? '沿用活动预设' : '跟随活动默认'}</SegmentedControlItem>
+    <SegmentedControlItem value="custom">{customLabel}</SegmentedControlItem>
+  </SegmentedControl>;
+}
+
+function activeGrants(grants: readonly Grant[] | undefined, rooms: RuleContext['chatRooms']) {
+  const ids = new Set(rooms.map(room => room.id));
+  return (grants ?? []).filter(grant => ids.has(grant.roomId));
+}
+
+function ChatRoomEditor({ chatRooms, grants, onChange, disabled }: {
+  chatRooms: RuleContext['chatRooms']; grants: readonly Grant[]; onChange: (grants: Grant[]) => void; disabled: boolean;
+}) {
+  if (!chatRooms.length) return <p className="portal-page__hint">本活动尚无现场聊天室。</p>;
+  return <div className="portal-page__chat-groups">{(['main', 'day', 'venue'] as const).map(kind => {
+    const rooms = chatRooms.filter(room => room.kind === kind);
+    if (!rooms.length) return null;
+    return <section key={kind} className="portal-page__chat-group">
+      <h3 className="portal-page__chat-group-title">{chatRoomKindLabels[kind]}</h3>
+      <div className="portal-page__policy-rows">{rooms.map(room => {
+        const value = grants.find(grant => grant.roomId === room.id)?.permission ?? 'none';
+        return <div key={room.id} className="portal-page__policy-row" data-perm={value}>
+          <div className="portal-page__policy-row-text"><strong>{room.label}</strong><small>{room.eventDay}</small></div>
+          <SegmentedControl<CustomerPortalChatPermission> aria-label={room.label + '授权'} size="sm" scene="crisp"
+            className="portal-page__chat-perm-seg" disabled={disabled} value={value} onValueChange={permission => {
+              const next = grants.filter(grant => grant.roomId !== room.id);
+              if (permission !== 'none') next.push({ roomId: room.id, permission });
+              onChange(next);
+            }}>
+            <SegmentedControlItem value="none" data-perm="none">禁止</SegmentedControlItem>
+            <SegmentedControlItem value="read" data-perm="read">仅查看</SegmentedControlItem>
+            <SegmentedControlItem value="write" data-perm="write">可发言</SegmentedControlItem>
+          </SegmentedControl>
+        </div>;
+      })}</div>
+    </section>;
+  })}</div>;
+}
+
+function accessSummary(mode: CustomerPortalAccessMode) {
+  return mode === 'editable' ? '可自主修改' : '仅只读';
+}
+function daysSummary(days: number | null) { return days === null ? '永不过期' : days + ' 天'; }
+function realtimeSummary(allow: boolean, locked: boolean) {
+  return (allow ? '允许即时直通' : '暂停即时直通') + (locked ? ' · 已截单' : ' · 未截单');
+}
+
+function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?: CustomerPortalLinkSummary, focus?: GroupId) {
+  const mapped = defaultExpiryDaysToLinkExpiry(defaults.defaultExpiryDays);
+  const chatCustom = link?.chatPermissionsOverride ?? Boolean(link?.chatPermissions.length);
+  const custom = focus || (link && (link.accessMode !== defaults.defaultAccessMode || link.fieldPolicyOverride ||
+    link.noticeOverride || link.allowRealtimeImportOverride != null || link.cutoffLocked || chatCustom));
+  return {
+    mode: (custom ? 'custom' : 'inherit') as OverrideChoice,
+    accessMode: link?.accessMode ?? defaults.defaultAccessMode,
+    expiry: (link ? (!link.expiresAt || isFuture(link.expiresAt) ? 'keep' : mapped.expiry) : mapped.expiry) as EditExpiry,
+    customExpiry: mapped.custom,
+    realtime: link?.allowRealtimeImportOverride ?? null,
+    cutoff: link?.cutoffLocked ?? false,
+    policyMode: (link?.fieldPolicyOverride ? 'custom' : 'inherit') as OverrideChoice,
+    policy: cloneFieldPolicy(link?.fieldPolicyOverride ?? defaults.fieldPolicy),
+    noticeMode: (link?.noticeOverride ? 'custom' : 'inherit') as OverrideChoice,
+    notice: toNoticeInput(link?.noticeOverride ?? defaults.notice),
+    chatMode: (chatCustom ? 'custom' : 'inherit') as OverrideChoice,
+    grants: activeGrants(chatCustom ? link?.chatPermissions : defaults.defaultChatPermissions, chatRooms),
+  };
+}
+type Rules = ReturnType<typeof initialRules>;
+
+function rulePayload(rules: Rules, context: RuleContext) {
+  const custom = rules.mode === 'custom';
+  const policyMode = custom ? rules.policyMode : 'inherit';
+  const noticeMode = custom ? rules.noticeMode : 'inherit';
+  const chatPermissionsMode = custom ? rules.chatMode : 'inherit';
+  const realtime = custom ? rules.realtime : null;
+  const realtimeMode: OverrideChoice = realtime === null ? 'inherit' : 'custom';
+  return {
+    accessMode: custom ? rules.accessMode : context.eventSettings.defaultAccessMode,
+    policyMode, fieldPolicyOverride: policyMode === 'custom' ? rules.policy : null,
+    noticeMode, noticeOverride: noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : null,
+    realtimeMode, allowRealtimeImportOverride: realtime, cutoffLocked: custom && rules.cutoff,
+    chatPermissionsMode,
+    chatPermissions: chatPermissionsMode === 'custom' ? activeGrants(rules.grants, context.chatRooms) : undefined,
+  };
+}
+
+function atomicControls(payload: ReturnType<typeof rulePayload>, context: RuleContext) {
+  if (!context.supportsStage8mControls) return {};
+  const { realtimeMode, allowRealtimeImportOverride, cutoffLocked, chatPermissionsMode, chatPermissions } = payload;
+  return { ...(context.supportsStage8fControls && { realtimeMode, allowRealtimeImportOverride, cutoffLocked }),
+    chatPermissionsMode, ...(chatPermissions && { chatPermissions }) };
+}
+
+type LinkAttempt = {
+  key: string; id: string; expiresAt: string | null; controlsId: string; rotationPolicyId: string;
+};
+function useLinkAttempt() {
+  const attempt = useRef<LinkAttempt>(undefined);
+  return (key: string, resolve: () => string | null) => {
+    if (attempt.current?.key !== key) attempt.current = {
+      key, id: operationId(), expiresAt: resolve(), controlsId: operationId(), rotationPolicyId: operationId(),
+    };
+    return attempt.current;
+  };
+}
+
+function ruleExpiry(rules: Rules, context: RuleContext, link?: CustomerPortalLinkSummary) {
+  if (rules.mode === 'inherit' && (!link || rules.expiry !== 'keep')) {
+    const days = context.eventSettings.defaultExpiryDays;
+    return days === null ? null : new Date(Date.now() + days * DAY_MS).toISOString();
   }
+  return rules.expiry === 'keep' ? link?.expiresAt ?? null : resolveExpiry(rules.expiry, rules.customExpiry);
+}
+
+async function saveLegacyControls(scope: TaskManagementScope, link: CustomerPortalLinkSummary,
+  payload: ReturnType<typeof rulePayload>, context: RuleContext, attempt: LinkAttempt,
+  signal: AbortSignal, rotated = false) {
+  if (context.supportsStage8mControls) return link;
+  // Earlier create RPCs copy the old overrides on rotation when a new override is null.
+  if (rotated && ((!payload.fieldPolicyOverride && link.fieldPolicyOverride) || (!payload.noticeOverride && link.noticeOverride))) {
+    link = await updateCustomerPortalLink(scope, {
+      linkId: link.linkId, expectedRevision: link.revision, accessMode: payload.accessMode, expiresAt: attempt.expiresAt,
+      policyMode: payload.policyMode, fieldPolicyOverride: payload.fieldPolicyOverride,
+      noticeMode: payload.noticeMode, noticeOverride: payload.noticeOverride,
+    }, attempt.rotationPolicyId, signal);
+  }
+  if (!context.supportsStage8fControls) return link;
+  const { realtimeMode, allowRealtimeImportOverride, cutoffLocked } = payload;
+  if (allowRealtimeImportOverride !== link.allowRealtimeImportOverride || cutoffLocked !== link.cutoffLocked) {
+    link = await setCustomerPortalLinkControls(scope, { linkId: link.linkId, expectedRevision: link.revision,
+      realtimeMode, allowRealtimeImportOverride, cutoffLocked }, attempt.controlsId, signal);
+  }
+  const grants = payload.chatPermissions ?? [];
+  const permissions = context.chatRooms.map(room => ({
+    roomId: room.id, permission: grants.find(grant => grant.roomId === room.id)?.permission ?? 'none' as const,
+  })).filter(next => next.permission !== (link.chatPermissions.find(g => g.roomId === next.roomId)?.permission ?? 'none'));
+  // The legacy endpoint takes at most 50 changed rooms and returns the revision for the next batch.
+  for (let offset = 0; offset < permissions.length; offset += 50) {
+    link = await setCustomerPortalChatPermissions(scope, {
+      linkId: link.linkId, expectedRevision: link.revision, permissions: permissions.slice(offset, offset + 50),
+    }, operationId(), signal);
+  }
+  return link;
+}
+
+type LinkEditorProps = RuleContext & {
+  scope: TaskManagementScope; profiles: readonly CustomerPortalProfile[]; onProfileChange: ProfileChange; onRefresh: () => void;
+};
+function LinkRuleEditor({ context, rules, setRules, link, initialFocusGroup, busy, uploads, onPresetBusyChange, onUploadingChange }: {
+  context: LinkEditorProps; rules: Rules; setRules: Dispatch<SetStateAction<Rules>>; link?: CustomerPortalLinkSummary;
+  initialFocusGroup?: GroupId; busy: boolean; uploads: ReturnType<typeof useDraftNoticeImages>;
+  onPresetBusyChange: (busy: boolean) => void; onUploadingChange: (busy: boolean) => void;
+}) {
+  const id = useId();
+  const { scope, profiles, eventSettings: defaults, chatRooms, supportsStage8fControls, supportsStage8mControls } = context;
+  const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
+  const patch = (changes: Partial<Rules>) => setRules(previous => ({ ...previous, ...changes }));
+  const inherit = rules.mode === 'inherit';
+  const value = rulePayload(rules, context);
+  const policy = value.fieldPolicyOverride ?? defaults.fieldPolicy;
+  const notice = value.noticeOverride ?? defaults.notice;
+  const grants = value.chatPermissions ?? activeGrants(defaults.defaultChatPermissions, chatRooms);
+  const expiryLabel = rules.expiry === 'keep' ? (link?.expiresAt ? formatTime(link.expiresAt) : '永不过期')
+    : rules.expiry === 'custom' ? rules.customExpiry.replace('T', ' ') : expiryLabels[rules.expiry];
+  const select = (profile: CustomerPortalProfile | null, useDefaults: boolean) => {
+    setPreset(profile);
+    if (!profile) {
+      if (useDefaults) {
+        uploads.retain();
+        const next = initialRules(context);
+        if (link && (!link.expiresAt || isFuture(link.expiresAt))) next.expiry = 'keep';
+        setRules(next);
+      } else patch({ mode: 'custom' });
+      return;
+    }
+    const mapped = defaultExpiryDaysToLinkExpiry(profile.defaultExpiryDays);
+    uploads.retain(profile.notice.images);
+    patch({ mode: 'custom', accessMode: profile.accessMode, expiry: mapped.expiry, customExpiry: mapped.custom,
+      realtime: profile.allowRealtimeImport, cutoff: profile.cutoffLocked, policyMode: 'custom',
+      policy: cloneFieldPolicy(profile.fieldPolicy), noticeMode: 'custom', notice: toNoticeInput(profile.notice),
+      chatMode: 'custom', grants: activeGrants(profile.defaultChatPermissions, chatRooms) });
+  };
+  const days = rules.expiry === 'none' ? null : rules.expiry === '7d' ? 7 : rules.expiry === '30d' ? 30
+    : rules.expiry === 'custom' ? Math.ceil((Date.parse(rules.customExpiry) - Date.now()) / DAY_MS) : undefined;
+  const groupProps = (group: GroupId) => ({ group, expanded: !initialFocusGroup && group === 'access', focus: initialFocusGroup === group });
   return <div className="portal-page__override-section">
-    <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={loadedPreset?.profileId ?? null} loadedPreset={loadedPreset} mode={mode}
-      policy={inherit ? eventSettings.fieldPolicy : policy} notice={inherit ? eventSettings.notice : notice}
-      disabled={busy} onChange={onProfileChange} onRefresh={onRefresh} onSelect={select}
-      onBusyChange={onPresetBusyChange} onTrack={profile => {
+    <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={preset?.profileId ?? null} loadedPreset={preset}
+      mode={rules.mode} accessMode={value.accessMode} defaultExpiryDays={inherit ? defaults.defaultExpiryDays : days}
+      policy={policy} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
+      cutoffLocked={inherit ? defaults.cutoffLocked : rules.cutoff} defaultChatPermissions={grants}
+      supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
+      onSelect={select} onTrack={profile => {
         uploads.commit(profile?.notice.images);
-        if (inherit) select(profile, false);
-        else setLoadedPreset(profile);
-      }} />
+        if (profile && inherit) select(profile, false);
+        else setPreset(profile);
+      }}
+      onChange={context.onProfileChange} onRefresh={context.onRefresh} onBusyChange={onPresetBusyChange} disabled={busy} />
+    <ModeControl label="链接规则来源" top value={rules.mode} onChange={mode => select(null, mode === 'inherit')}
+      customLabel="单客自定义覆写" disabled={busy} />
     {inherit ? <div className="portal-page__inherit-summary">
-      <span>{summarizePortalFieldPolicy(eventSettings.fieldPolicy)}</span>
-      <span>{summarizeNoticeShort(eventSettings.notice)}</span>
-    </div> : <div className="portal-page__override-panel">
-      <FieldPolicyEditor value={policy} onChange={setPolicy} accessMode={accessMode} idPrefix={id} disabled={busy} compact />
-      <div className="portal-page__divider" />
-      <NoticeEditor scope={scope} uploads={uploads} value={notice} onChange={setNotice} onUploadingChange={onUploadingChange}
-        idPrefix={id} disabled={busy} compact />
+      <span>存取与有效期：{accessSummary(defaults.defaultAccessMode)} · {link && rules.expiry === 'keep' ? expiryLabel : daysSummary(defaults.defaultExpiryDays)}</span>
+      <span>即时直通与截单：{supportsStage8fControls ? realtimeSummary(defaults.allowRealtimeImport, defaults.cutoffLocked) : '当前版本未开放'}</span>
+      <span>表单字段：{summarizePortalFieldPolicy(defaults.fieldPolicy)}</span>
+      <span>首次告知：{summarizeNoticeShort(defaults.notice)}</span>
+      <span>现场聊天：{summarizePortalChatPermissions(defaults.defaultChatPermissions, chatRooms)}</span>
+    </div> : <div className="portal-page__override-groups">
+      <RuleGroup {...groupProps('access')} summary={accessSummary(rules.accessMode) + ' · ' + expiryLabel}>
+        <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
+        <ExpiryControl disabled={busy} value={rules.expiry} onChange={expiry => patch({ expiry })} custom={rules.customExpiry}
+          onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link && (!link.expiresAt || isFuture(link.expiresAt)))} idPrefix={id} />
+      </RuleGroup>
+      <RuleGroup {...groupProps('realtime')} summary={supportsStage8fControls ? realtimeSummary(rules.realtime ?? defaults.allowRealtimeImport, rules.cutoff || defaults.cutoffLocked) : '未开放'}>
+        {supportsStage8fControls ? <>
+          <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
+            value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
+            onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}>
+            <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
+            <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
+            <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
+          </SegmentedControl>
+          <label className="portal-page__switch-inline">单条链接截单锁定<span className="portal-page__toggle">
+            <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
+            <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
+          {defaults.cutoffLocked && <small>活动已开启整场截单锁定，适用于全部链接。</small>}
+        </> : <small>当前服务版本尚未开放即时直通与截单设置。</small>}
+      </RuleGroup>
+      <RuleGroup {...groupProps('fields')} summary={rules.policyMode === 'inherit' ? '跟随活动默认' : summarizePortalFieldPolicy(policy)}>
+        <ModeControl label="字段规则来源" value={rules.policyMode} onChange={policyMode => patch({ policyMode })}
+          customLabel="自定义规则" disabled={busy} />
+        {rules.policyMode === 'custom' && <FieldPolicyEditor value={rules.policy} onChange={policy => patch({ policy })}
+          accessMode={rules.accessMode} idPrefix={id} disabled={busy} compact />}
+      </RuleGroup>
+      <RuleGroup {...groupProps('notice')} summary={rules.noticeMode === 'inherit' ? '跟随活动默认' : summarizeNoticeShort(notice)}>
+        <ModeControl label="首次告知来源" value={rules.noticeMode} onChange={noticeMode => patch({ noticeMode })}
+          customLabel="自定义告知" disabled={busy} />
+        {rules.noticeMode === 'custom' && <NoticeEditor scope={scope} uploads={uploads} value={rules.notice}
+          onChange={next => setRules(prev => ({ ...prev, notice: typeof next === 'function' ? next(prev.notice) : next }))}
+          onUploadingChange={onUploadingChange} idPrefix={id} disabled={busy} compact />}
+      </RuleGroup>
+      <RuleGroup {...groupProps('chat')} summary={(rules.chatMode === 'inherit' ? '跟随活动默认 · ' : '自定义 · ') + summarizePortalChatPermissions(grants, chatRooms)}>
+        <ModeControl label="聊天室授权来源" value={rules.chatMode} onChange={chatMode => patch({ chatMode })}
+          customLabel="自定义各房间权限" disabled={busy || !supportsStage8fControls} />
+        {rules.chatMode === 'custom' && <ChatRoomEditor chatRooms={chatRooms} grants={rules.grants}
+          onChange={grants => patch({ grants })} disabled={busy || !supportsStage8fControls} />}
+      </RuleGroup>
     </div>}
   </div>;
 }
 
-function GenerateDialog({
-  open,
-  onClose,
-  scope,
-  entries,
-  preselectCustomerId,
-  eventSettings,
-  profiles,
-  onProfileChange,
-  onCreated,
-  onDuplicateWithoutToken,
-  onRefresh,
-}: {
-  open: boolean;
-  onClose: () => void;
-  scope: TaskManagementScope;
-  entries: readonly NormalCustomerEntry[];
-  preselectCustomerId?: string;
-  eventSettings: CustomerPortalEventSettings;
-  profiles: readonly CustomerPortalProfile[];
-  onProfileChange: ProfileChange;
-  onCreated: (token: string | null, link: CustomerPortalLinkSummary) => void;
+function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCreated, onCopied, issuedTokens,
+  onDuplicateWithoutToken }: {
+  context: LinkEditorProps; onClose: () => void; entries: readonly NormalCustomerEntry[]; preselectCustomerId?: string;
+  onCreated: (token: string | null, link: CustomerPortalLinkSummary, oldId?: string, partial?: string) => void;
+  onCopied: (link: CustomerPortalLinkSummary) => void; issuedTokens: Readonly<Record<string, string>>;
   onDuplicateWithoutToken: () => void;
-  onRefresh: () => void;
 }) {
+  const { scope, onRefresh } = context;
   const id = useId();
   const eligible = useMemo(() => entries.filter(entry => !entry.link), [entries]);
   const [source, setSource] = useState<'existing' | 'new'>(() => (eligible.length ? 'existing' : 'new'));
@@ -1148,17 +1368,10 @@ function GenerateDialog({
   );
   const [pickerQuery, setPickerQuery] = useState('');
   const [newName, setNewName] = useState('');
-  const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(eventSettings.defaultAccessMode);
-  const [expiry, setExpiry] = useState<Expiry>(() => defaultExpiryDaysToLinkExpiry(eventSettings.defaultExpiryDays).expiry);
-  const [custom, setCustom] = useState(() => defaultExpiryDaysToLinkExpiry(eventSettings.defaultExpiryDays).custom);
-  const [overrideMode, setOverrideMode] = useState<OverrideChoice>('inherit');
-  const [customPolicy, setCustomPolicy] = useState<CustomerPortalFieldPolicy>(() =>
-    cloneFieldPolicy(eventSettings.fieldPolicy),
-  );
-  const [customNotice, setCustomNotice] = useState<CustomerPortalNoticeInput>(() =>
-    toNoticeInput(eventSettings.notice),
-  );
-  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(null);
+  const [rules, setRules] = useState(() => initialRules(context));
+  const [matched, setMatched] = useState<NormalCustomerEntry | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const getAttempt = useLinkAttempt();
   const [saving, setSaving] = useState(false);
   const uploads = useDraftNoticeImages(scope);
   const [uploading, setUploading] = useState(false);
@@ -1167,47 +1380,6 @@ function GenerateDialog({
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
-  const eventSettingsRef = useRef(eventSettings);
-  eventSettingsRef.current = eventSettings;
-  const wasOpenRef = useRef(false);
-
-  useEffect(() => {
-    if (!open) {
-      uploads.retain();
-      wasOpenRef.current = false;
-      return;
-    }
-    if (wasOpenRef.current) return;
-    wasOpenRef.current = true;
-    attempt.current = undefined;
-    const defaults = eventSettingsRef.current;
-    const mappedExpiry = defaultExpiryDaysToLinkExpiry(defaults.defaultExpiryDays);
-    setError('');
-    setPickerQuery('');
-    setNewName('');
-    setAccessMode(defaults.defaultAccessMode);
-    setExpiry(mappedExpiry.expiry);
-    setCustom(mappedExpiry.custom);
-    setOverrideMode('inherit');
-    setCustomPolicy(cloneFieldPolicy(defaults.fieldPolicy));
-    setCustomNotice(toNoticeInput(defaults.notice));
-    setLoadedPreset(null);
-    const unlinked = entriesRef.current.filter(entry => !entry.link);
-    if (preselectCustomerId && unlinked.some(entry => entry.customer.customerId === preselectCustomerId)) {
-      setSource('existing');
-      setCustomerId(preselectCustomerId);
-    } else if (unlinked.length > 0) {
-      setSource('existing');
-      setCustomerId(unlinked[0]!.customer.customerId);
-    } else {
-      setSource('new');
-      setCustomerId('');
-    }
-  }, [open, preselectCustomerId, uploads]);
-
   useEffect(() => () => request.current?.abort(), []);
 
   const filteredEntries = useMemo(() => {
@@ -1227,92 +1399,82 @@ function GenerateDialog({
     selectableFilteredEntries.some(entry => entry.customer.customerId === customerId);
 
   useEffect(() => {
-    if (!open || source !== 'existing') return;
+    if (source !== 'existing') return;
     if (selectableFilteredEntries.some(entry => entry.customer.customerId === customerId)) return;
     const nextId = selectableFilteredEntries[0]?.customer.customerId ?? '';
     if (customerId !== nextId) setCustomerId(nextId);
-  }, [open, source, selectableFilteredEntries, customerId]);
+  }, [source, selectableFilteredEntries, customerId]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function returnToName() {
+    setMatched(null);
+    setError('');
+    requestAnimationFrame(() => nameInput.current?.focus());
+  }
+
+  async function submit(target?: NormalCustomerEntry) {
     if (busy || submitting.current) return;
     setError('');
-    const name = newName.trim();
-    if (source === 'existing' && !hasValidExistingSelection) {
-      setError('请选择一位客户。');
-      return;
+    const name = normalizeCustomerName(newName);
+    if (!target && source === 'existing' && !hasValidExistingSelection) return setError('请选择一位客户。');
+    if (source === 'new' && !name) return setError('请填写客户名称。');
+    if (source === 'new' && !target) {
+      const duplicate = entries.find(entry => customerNameKey(entry.customer.customerName) === customerNameKey(name));
+      if (duplicate) { setMatched(duplicate); return; }
     }
-    if (source === 'new' && !name) {
-      setError('请填写客户名称。');
-      return;
-    }
-    const normalizedNotice = overrideMode === 'custom' ? normalizeNoticeInput(customNotice) : null;
-    if (normalizedNotice) {
-      const noticeErr = validateNoticeInput(normalizedNotice);
-      if (noticeErr) {
-        setError(noticeErr);
-        return;
-      }
-    }
-    const key = JSON.stringify([
-      source,
-      source === 'existing' ? customerId : name,
-      accessMode,
-      expiry,
-      expiry === 'custom' ? custom : '',
-      overrideMode,
-      overrideMode === 'custom' ? customPolicy : null,
-      normalizedNotice,
-    ]);
-    let expiresAt: string | null;
-    let opId: string;
-    if (attempt.current?.key === key) {
-      ({ id: opId, expiresAt } = attempt.current);
-    } else {
-      try {
-        expiresAt = resolveExpiry(expiry, custom);
-      } catch (cause) {
-        setError(errorMessage(cause, '请核对有效期。'));
-        return;
-      }
-      opId = operationId();
-      attempt.current = { key, id: opId, expiresAt };
-    }
+    const payload = rulePayload(rules, context);
+    const noticeError = payload.noticeOverride && validateNoticeInput(payload.noticeOverride);
+    if (noticeError) { setMatched(null); setError(noticeError); return; }
+    const existingId = target?.customer.customerId ?? (source === 'existing' ? customerId : null);
+    const rotate = target?.link;
+    const key = JSON.stringify([existingId ?? name, rotate?.linkId, rotate?.revision, payload, rules.expiry,
+      rules.customExpiry, context.eventSettings.defaultExpiryDays]);
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
     setSaving(true);
     try {
-      const result = await createCustomerPortalLink(
-        scope,
-        {
-          ...(source === 'existing' ? { customerId } : { customerName: name }),
-          accessMode,
-          expiresAt,
-          ...(overrideMode === 'custom'
-            ? {
-                fieldPolicyOverride: customPolicy,
-                noticeOverride: normalizedNotice,
-              }
-            : {}),
-        },
-        opId,
-        controller.signal,
-      );
+      const attempt = getAttempt(key, () => ruleExpiry(rules, context));
+      const result = await createCustomerPortalLink(scope, {
+        ...(existingId ? { customerId: existingId } : { customerName: name }),
+        ...(rotate && { rotate: true, expectedLinkId: rotate.linkId, expectedRevision: rotate.revision }),
+        accessMode: payload.accessMode, expiresAt: attempt.expiresAt,
+        fieldPolicyOverride: payload.fieldPolicyOverride, noticeOverride: payload.noticeOverride,
+        ...atomicControls(payload, context),
+      }, attempt.id, controller.signal);
       if (controller.signal.aborted) return;
-      attempt.current = undefined;
-      const resolvedToken = result.token ?? readPortalLinkToken(result.link);
+      const token = result.token ?? readPortalLinkToken(result.link);
       uploads.commit(result.link.noticeOverride?.images);
-      if (result.duplicate && !resolvedToken) {
-        onDuplicateWithoutToken();
-      } else {
-        onCreated(resolvedToken, result.link);
+      let updated: CustomerPortalLinkSummary;
+      try {
+        updated = await saveLegacyControls(scope, result.link, payload, context, attempt, controller.signal, Boolean(rotate));
+      } catch (cause) {
+        if (!controller.signal.aborted) onCreated(token, result.link, rotate?.linkId,
+          '链接已生成，部分旧版权限未能确认。请打开调整设置核对后再分享。' + errorMessage(cause, ''));
+        return;
       }
+      if (controller.signal.aborted) return;
+      if (result.duplicate && !token) onDuplicateWithoutToken();
+      else onCreated(token, updated, rotate?.linkId);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
+      const message = errorMessage(cause, '暂时无法生成分享链接，请稍后重试。');
+      if (source === 'new' && (/已(?:有|存在)同名客户|already exists/i.test(message) || (target && cause instanceof CustomerPortalConflictError))) {
+        try {
+          const latest = await loadCustomerPortalLinks(scope, controller.signal);
+          if (controller.signal.aborted) return;
+          const customer = latest.customers.find(row => row.sourceSystem !== FIELD_TEMPORARY_SOURCE && customerNameKey(row.customerName) === customerNameKey(name));
+          if (customer) {
+            setMatched({ customer, link: customer.activeLink?.status === 'revoked' ? null : customer.activeLink });
+            onRefresh();
+            return;
+          }
+        } catch (refreshError) {
+          if (!controller.signal.aborted) setError(errorMessage(refreshError, '读取同名客户失败，请重试。'));
+          return;
+        }
+      }
       if (cause instanceof CustomerPortalConflictError) onRefresh();
-      setError(errorMessage(cause, '暂时无法生成分享链接，请稍后重试。'));
+      setError(message);
     } finally {
       if (request.current === controller) request.current = undefined;
       submitting.current = false;
@@ -1320,16 +1482,18 @@ function GenerateDialog({
     }
   }
 
+  const existingToken = matched?.link && (readPortalLinkToken(matched.link) ?? issuedTokens[matched.link.linkId]);
+  const existingUrl = existingToken ? buildPortalUrlSafe(existingToken) : null;
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={next => {
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent size={overrideMode === 'custom' ? 'lg' : 'md'} scene="crisp" closeLabel="关闭新增分享链接">
-        <form className="portal-page__form" onSubmit={submit} noValidate>
-          <DialogHeader>
+      <DialogContent className="portal-page__dialog-content" size="lg" scene="crisp" closeLabel="关闭新增分享链接">
+        <form className="portal-page__form" onSubmit={event => { event.preventDefault(); void submit(); }} noValidate>
+          <DialogHeader className="portal-page__dialog-header">
             <DialogTitle>新增客户分享链接</DialogTitle>
             <DialogDescription>
               已自动带入本活动默认权限与有效期；生成后可在列表中随时查看完整网址、一键复制或调整设置。
@@ -1426,6 +1590,7 @@ function GenerateDialog({
               <label className="portal-page__field">
                 <span>客户名称</span>
                 <input
+                  ref={nameInput}
                   value={newName}
                   maxLength={80}
                   placeholder="例如 山田さん"
@@ -1440,20 +1605,7 @@ function GenerateDialog({
               </label>
             )}
 
-            <AccessControl value={accessMode} onChange={setAccessMode} idPrefix={id} />
-            <ExpiryControl
-              value={expiry}
-              onChange={value => setExpiry(value as Expiry)}
-              custom={custom}
-              onCustomChange={setCustom}
-              idPrefix={id}
-            />
-
-            <LinkPolicyEditor scope={scope} uploads={uploads} profiles={profiles} loadedPreset={loadedPreset}
-              mode={overrideMode} setMode={setOverrideMode} setLoadedPreset={setLoadedPreset}
-              policy={customPolicy} setPolicy={setCustomPolicy} notice={customNotice} setNotice={setCustomNotice}
-              eventSettings={eventSettings} accessMode={accessMode} id={id} busy={busy}
-              onProfileChange={onProfileChange} onRefresh={onRefresh}
+            <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={uploads} busy={busy}
               onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
 
             {error && (
@@ -1462,7 +1614,7 @@ function GenerateDialog({
               </p>
             )}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="portal-page__dialog-footer">
             <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
               取消
             </Button>
@@ -1480,6 +1632,45 @@ function GenerateDialog({
           </DialogFooter>
         </form>
       </DialogContent>
+      {matched && <Dialog open onOpenChange={next => { if (!next && !busy) returnToName(); }}>
+        <DialogContent size="md" scene="crisp" className="portal-page__confirm portal-page__dialog-content"
+          closeLabel="关闭同名客户确认" finalFocus={nameInput}>
+          <DialogHeader className="portal-page__dialog-header"><DialogTitle>已有同名客户「{matched.customer.customerName}」</DialogTitle>
+            <DialogDescription>我们在本活动找到了同名客户，请选择继续方式。</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="portal-page__dialog-body">
+            <div className="portal-page__confirm-body">
+              <div className="portal-page__confirm-hero">
+                <span className="portal-page__confirm-avatar" aria-hidden="true">{[...matched.customer.customerName][0]}</span>
+                <div><strong>{matched.customer.customerName}</strong><small>本活动 {matched.customer.taskCount} 项需求 · {matched.customer.sourceSystem || '活动客户'}</small></div>
+              </div>
+              <div className="portal-page__confirm-state" data-state={matched.link ? 'has-link' : 'no-link'}>
+                {matched.link ? <div className="portal-page__confirm-linkcard">
+                  <strong>末 4 位：{matched.link.tokenHint} · {accessSummary(matched.link.accessMode)}</strong>
+                  <span>{matched.link.expiresAt ? '有效至 ' + formatTime(matched.link.expiresAt) : '永不过期'}</span>
+                  <span>{realtimeSummary(matched.link.effectiveAllowRealtimeImport, matched.link.effectiveCutoffLocked)}</span>
+                  <span>{summarizePortalFieldPolicy(matched.link.effectiveFieldPolicy)} · {matched.link.effectiveNotice ? '首次告知已开启' : '无告知'}</span>
+                  <span>聊天：{summarizePortalChatPermissions(matched.link.chatPermissions, context.chatRooms)}</span>
+                  {!existingUrl && <small>此旧版链接未保存明文密钥，无法直接复制，请选择「以当前设置重新轮换」。</small>}
+                  {matched.link.status === 'expired' && <small>原链接已过期，请重新轮换。</small>}
+                </div> : <p>已存在同名客户「{matched.customer.customerName}」（本活动 {matched.customer.taskCount} 项需求），将沿用你当前填写的全部设置为该既有客户生成分享链接。</p>}
+                <div className="portal-page__confirm-actions">
+                  {matched.link && <Button type="button" variant="primary" disabled={busy || !existingUrl || matched.link.status !== 'active'}
+                    onClick={async () => {
+                      if (existingUrl && matched.link && await copyTextToClipboard(existingUrl)) onCopied(matched.link);
+                      else setError('浏览器未能复制，请重试或在链接列表展开网址手动复制。');
+                    }}>复制现有链接</Button>}
+                  <Button type="button" variant={matched.link ? 'secondary' : 'primary'} disabled={busy} loading={saving}
+                    onClick={() => void submit(matched)}>{matched.link ? '以当前设置重新轮换' : '使用当前设置生成'}</Button>
+                  <Button type="button" variant="ghost" disabled={busy} onClick={returnToName}>改输其他名称</Button>
+                </div>
+              </div>
+              {error && <p className="portal-page__error" role="alert">{error}</p>}
+            </div>
+          </DialogBody>
+          <DialogFooter className="portal-page__dialog-footer"><Button type="button" variant="ghost" disabled={busy} onClick={returnToName}>取消</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>}
     </Dialog>
   );
 }
@@ -1545,9 +1736,9 @@ function RenameCustomerDialog({ scope, customer, candidates, onClose, onSaved }:
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !save.current) onClose(); }}>
-    <DialogContent size="sm" scene="crisp" closeLabel="关闭客户名修改">
+    <DialogContent className="portal-page__dialog-content" size="sm" scene="crisp" closeLabel="关闭客户名修改">
       <form className="portal-page__form" onSubmit={submit}>
-        <DialogHeader>
+        <DialogHeader className="portal-page__dialog-header">
           <DialogTitle>修改／合并客户名</DialogTitle>
           <DialogDescription>修改「{displayCustomerName(customer.customerName)}」在本活动中的名称。</DialogDescription>
         </DialogHeader>
@@ -1574,7 +1765,7 @@ function RenameCustomerDialog({ scope, customer, candidates, onClose, onSaved }:
             setPreviewError(''); setRefreshKey(value => value + 1);
           }}>重新预览</Button>}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="portal-page__dialog-footer">
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
           <Button type="submit" variant={preview?.mode === 'merge' ? 'danger' : 'primary'} loading={busy}
             disabled={!preview || preview.mode === 'noop' || busy}>{preview?.mode === 'merge' ? '确认合并' : '确认改名'}</Button>
@@ -1654,9 +1845,9 @@ function ConfirmDialog({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent size="sm" scene="crisp" closeLabel="取消">
-        <form onSubmit={submit} className="portal-page__confirm" noValidate>
-          <DialogHeader>
+      <DialogContent className="portal-page__dialog-content" size="sm" scene="crisp" closeLabel="取消">
+        <form onSubmit={submit} className="portal-page__confirm portal-page__form" noValidate>
+          <DialogHeader className="portal-page__dialog-header">
             <DialogTitle>{rotate ? '重新生成分享链接？' : '删除／撤销分享链接？'}</DialogTitle>
             <DialogDescription>
               {rotate
@@ -1665,6 +1856,7 @@ function ConfirmDialog({
             </DialogDescription>
           </DialogHeader>
 
+          <DialogBody className="portal-page__dialog-body">
           {link && (
             <div className="portal-page__confirm-target" data-kind={confirm?.kind}>
               <AlertTriangle size={16} aria-hidden="true" />
@@ -1700,7 +1892,8 @@ function ConfirmDialog({
             </p>
           )}
 
-          <DialogFooter>
+          </DialogBody>
+          <DialogFooter className="portal-page__dialog-footer">
             <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
               取消
             </Button>
@@ -1724,790 +1917,101 @@ function ConfirmDialog({
 /* --------------------------------------------------------------------------
    Adjust Access Mode, Expiry, Field Policy & Notice Dialog
    -------------------------------------------------------------------------- */
-function SettingsDialog({
-  link,
-  scope,
-  eventSettings,
-  profiles,
-  onProfileChange,
-  onClose,
-  onSaved,
-  onRefresh,
-}: {
-  link: CustomerPortalLinkSummary | null;
-  scope: TaskManagementScope;
-  eventSettings: CustomerPortalEventSettings;
-  profiles: readonly CustomerPortalProfile[];
-  onProfileChange: ProfileChange;
-  onClose: () => void;
-  onSaved: (link: CustomerPortalLinkSummary) => void;
-  onRefresh: () => void;
+function SettingsDialog({ context, link, latest, initialFocusGroup, onClose, onReload, onSaved }: {
+  context: LinkEditorProps; link: CustomerPortalLinkSummary; latest?: CustomerPortalLinkSummary;
+  initialFocusGroup?: GroupId; onClose: () => void; onReload: (link: CustomerPortalLinkSummary) => void;
+  onSaved: (link: CustomerPortalLinkSummary, partial?: string) => void;
 }) {
-  const id = useId();
-  const keepable = !link?.expiresAt || isFuture(link.expiresAt);
-  const [explicitMode, setExplicitMode] = useState(false);
-  const initialDefaults = useRef(eventSettings);
-  const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(link?.accessMode ?? 'read_only');
-  const [expiry, setExpiry] = useState<EditExpiry>(keepable ? 'keep' : '30d');
-  const [custom, setCustom] = useState(() => localInputValue(new Date(Date.now() + 14 * DAY_MS)));
-  const [overrideMode, setOverrideMode] = useState<OverrideChoice>('inherit');
-  const [customPolicy, setCustomPolicy] = useState<CustomerPortalFieldPolicy>(() =>
-    cloneFieldPolicy(eventSettings.fieldPolicy),
-  );
-  const [customNotice, setCustomNotice] = useState<CustomerPortalNoticeInput>(() =>
-    toNoticeInput(eventSettings.notice),
-  );
-  const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(null);
+  const [rules, setRules] = useState(() => initialRules(context, link, initialFocusGroup));
   const [saving, setSaving] = useState(false);
-  const uploads = useDraftNoticeImages(scope);
   const [uploading, setUploading] = useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
-  const busy = saving || uploading || presetBusy;
   const [error, setError] = useState('');
-  const submitting = useRef(false);
-  const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ key: string; id: string; expiresAt: string | null }>(undefined);
-  const eventSettingsRef = useRef(eventSettings);
-  eventSettingsRef.current = eventSettings;
-
-  useEffect(() => {
-    attempt.current = undefined;
-    setError('');
-    uploads.retain();
-    setLoadedPreset(null);
-    if (!link) return;
-    const defaults = eventSettingsRef.current;
-    setAccessMode(link.accessMode);
-    setExpiry(!link.expiresAt || isFuture(link.expiresAt) ? 'keep' : '30d');
-    setCustom(localInputValue(new Date(Date.now() + 14 * DAY_MS)));
-    initialDefaults.current = defaults;
-    setExplicitMode(false);
-    const hasPolicyOverride = link.fieldPolicyOverride != null;
-    setOverrideMode(hasPolicyOverride || link.noticeOverride ? 'custom' : 'inherit');
-    setCustomPolicy(cloneFieldPolicy(link.fieldPolicyOverride ?? defaults.fieldPolicy));
-    setCustomNotice(toNoticeInput(link.noticeOverride ?? defaults.notice));
-  }, [link, uploads]);
-
+  const [conflict, setConflict] = useState(false);
+  const busy = saving || uploading || presetBusy;
+  const uploads = useDraftNoticeImages(context.scope);
+  const request = useRef<AbortController | null>(null);
+  const getAttempt = useLinkAttempt();
+  const stale = conflict || !latest || latest.status === 'revoked' || latest.revision !== link.revision;
   useEffect(() => () => request.current?.abort(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!link || busy || submitting.current) return;
-    setError('');
-
-    // A legacy mixed override keeps its inherited half on an unrelated edit.
-    function changedMode(hasOverride: boolean, unchanged: boolean): CustomerPortalOverrideMode {
-      if (overrideMode === 'inherit') return hasOverride ? 'inherit' : 'keep';
-      if (unchanged && (hasOverride || !explicitMode)) return 'keep';
-      return 'custom';
-    }
-    const policyMode = changedMode(link.fieldPolicyOverride != null,
-      sameCustomerPortalFieldPolicy(customPolicy, link.fieldPolicyOverride ?? initialDefaults.current.fieldPolicy));
-
-    const trimmedNotice = normalizeNoticeInput(customNotice);
-    if (overrideMode === 'custom') {
-      const noticeErr = validateNoticeInput(trimmedNotice);
-      if (noticeErr) {
-        setError(noticeErr);
-        return;
-      }
-    }
-
-    const noticeMode = changedMode(link.noticeOverride != null,
-      sameCustomerPortalNotice(trimmedNotice, link.noticeOverride ?? initialDefaults.current.notice));
-
-    const key = JSON.stringify([
-      link.linkId,
-      link.revision,
-      accessMode,
-      expiry,
-      expiry === 'custom' ? custom : '',
-      policyMode,
-      policyMode === 'custom' ? customPolicy : null,
-      noticeMode,
-      noticeMode === 'custom' ? trimmedNotice : null,
-    ]);
-
-    let expiresAt: string | null;
-    let opId: string;
-    if (attempt.current?.key === key) {
-      ({ id: opId, expiresAt } = attempt.current);
-    } else {
-      try {
-        expiresAt = expiry === 'keep' ? link.expiresAt : resolveExpiry(expiry, custom);
-      } catch (cause) {
-        setError(errorMessage(cause, '请核对有效期。'));
-        return;
-      }
-      if (
-        accessMode === link.accessMode &&
-        expiresAt === link.expiresAt &&
-        policyMode === 'keep' &&
-        noticeMode === 'keep'
-      ) {
-        setError('设置没有变化。');
-        return;
-      }
-      opId = operationId();
-      attempt.current = { key, id: opId, expiresAt };
-    }
-
+    if (busy || stale || request.current) return;
+    const payload = rulePayload(rules, context);
+    const noticeError = payload.noticeOverride && validateNoticeInput(payload.noticeOverride);
+    if (noticeError) return setError(noticeError);
     const controller = new AbortController();
     request.current = controller;
-    submitting.current = true;
     setSaving(true);
+    setError('');
     try {
-      const updated = await updateCustomerPortalLink(
-        scope,
-        {
-          linkId: link.linkId,
-          expectedRevision: link.revision,
-          accessMode,
-          expiresAt,
-          policyMode,
-          ...(policyMode === 'custom' ? { fieldPolicyOverride: customPolicy } : {}),
-          noticeMode,
-          ...(noticeMode === 'custom' ? { noticeOverride: trimmedNotice } : {}),
-        },
-        opId,
-        controller.signal,
-      );
+      const attempt = getAttempt(JSON.stringify([link.linkId, link.revision, payload, rules.expiry, rules.customExpiry,
+        context.eventSettings.defaultExpiryDays]), () => ruleExpiry(rules, context, link));
+      const { policyMode, fieldPolicyOverride, noticeMode, noticeOverride } = payload;
+      const baseChanged = payload.accessMode !== link.accessMode || attempt.expiresAt !== link.expiresAt
+        || Boolean(fieldPolicyOverride) !== Boolean(link.fieldPolicyOverride)
+        || (fieldPolicyOverride && !sameCustomerPortalFieldPolicy(fieldPolicyOverride, link.fieldPolicyOverride))
+        || Boolean(noticeOverride) !== Boolean(link.noticeOverride)
+        || (noticeOverride && !sameCustomerPortalNotice(noticeOverride, link.noticeOverride));
+      let updated = link;
+      const controlsChanged = context.supportsStage8fControls && (payload.allowRealtimeImportOverride !== link.allowRealtimeImportOverride
+        || payload.cutoffLocked !== link.cutoffLocked);
+      const customChat = link.chatPermissionsOverride ?? Boolean(link.chatPermissions.length);
+      const chatChanged = (context.supportsStage8mControls && (payload.chatPermissionsMode === 'custom') !== customChat)
+        || ((payload.chatPermissions || !context.supportsStage8mControls)
+          && !sameCustomerPortalChatPermissions(payload.chatPermissions, activeGrants(link.chatPermissions, context.chatRooms)));
+      if (!baseChanged && !controlsChanged && !chatChanged) { setError('设置没有变化。'); return; }
+      if (baseChanged || context.supportsStage8mControls) {
+        updated = await updateCustomerPortalLink(context.scope, {
+          linkId: link.linkId, expectedRevision: link.revision, accessMode: payload.accessMode,
+          expiresAt: attempt.expiresAt, policyMode, fieldPolicyOverride, noticeMode, noticeOverride,
+          ...atomicControls(payload, context),
+        }, attempt.id, controller.signal);
+        uploads.commit(updated.noticeOverride?.images);
+      }
       if (controller.signal.aborted) return;
-      attempt.current = undefined;
-      uploads.commit(updated.noticeOverride?.images);
-      onSaved(updated);
+      try {
+        updated = await saveLegacyControls(context.scope, updated, payload, context, attempt, controller.signal);
+      } catch (cause) {
+        if (!controller.signal.aborted) onSaved(updated, '部分旧版权限未能确认，请重新打开设置核对。' + errorMessage(cause, ''));
+        return;
+      }
+      if (!controller.signal.aborted) onSaved(updated);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
-      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) onRefresh();
+      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) {
+        setConflict(true);
+        context.onRefresh();
+      }
       setError(errorMessage(cause, '暂时无法更新链接设置，请稍后重试。'));
     } finally {
-      if (request.current === controller) request.current = undefined;
-      submitting.current = false;
+      request.current = null;
       if (!controller.signal.aborted) setSaving(false);
     }
   }
-
-  return (
-    <Dialog
-      open={Boolean(link)}
-      onOpenChange={next => {
-        if (!next && !busy) onClose();
-      }}
-    >
-      <DialogContent size="lg" scene="crisp" closeLabel="关闭链接设置">
-        <form onSubmit={submit} className="portal-page__form" noValidate>
-          <DialogHeader>
-            <DialogTitle>调整链接设置</DialogTitle>
-            <DialogDescription>
-              {link ? (
-                <>
-                  {displayCustomerName(link.customerName)} · 链接末 4 位 <span className="ui-mono">{link.tokenHint}</span>
-                  。调整权限、到期时间、字段规则或告知说明不会改变链接网址本身。
-                </>
-              ) : null}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="portal-page__dialog-body">
-            <AccessControl value={accessMode} onChange={setAccessMode} idPrefix={id} />
-            <ExpiryControl
-              value={expiry}
-              onChange={setExpiry}
-              custom={custom}
-              onCustomChange={setCustom}
-              idPrefix={id}
-              includeKeep={keepable}
-              keepLabel={link?.expiresAt ? `保持（至 ${formatTime(link.expiresAt)}）` : '保持不设期限'}
-            />
-
-            <LinkPolicyEditor scope={scope} uploads={uploads} profiles={profiles} loadedPreset={loadedPreset}
-              mode={overrideMode} setMode={mode => { setExplicitMode(true); setOverrideMode(mode); }} setLoadedPreset={setLoadedPreset}
-              policy={customPolicy} setPolicy={setCustomPolicy} notice={customNotice} setNotice={setCustomNotice}
-              eventSettings={eventSettings} accessMode={accessMode} id={id} busy={busy}
-              onProfileChange={onProfileChange} onRefresh={onRefresh}
-              onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
-
-            {error && (
-              <p className="portal-page__error" role="alert">
-                {error}
-              </p>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" size="md" scene="crisp" disabled={busy} onClick={onClose}>
-              取消
-            </Button>
-            <Button type="submit" variant="primary" size="md" scene="crisp" loading={saving} disabled={busy}>
-              保存设置
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   Stage 8F: Link Realtime Direct-Through & Cutoff Controls Dialog
-   -------------------------------------------------------------------------- */
-type RealtimeChoice = 'inherit' | 'allow' | 'block';
-
-function LinkControlsDialog({
-  link,
-  scope,
-  eventSettings,
-  onClose,
-  onSaved,
-  onRefresh,
-}: {
-  link: CustomerPortalLinkSummary | null;
-  scope: TaskManagementScope;
-  eventSettings: CustomerPortalEventSettings;
-  onClose: () => void;
-  onSaved: (link: CustomerPortalLinkSummary) => void;
-  onRefresh: () => void;
-}) {
-  const id = useId();
-  const [baseLink, setBaseLink] = useState<CustomerPortalLinkSummary | null>(link);
-  const [realtimeChoice, setRealtimeChoice] = useState<RealtimeChoice>('inherit');
-  const [cutoffLocked, setCutoffLocked] = useState(false);
-  const [conflict, setConflict] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const submitting = useRef(false);
-  const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ key: string; id: string }>(undefined);
-
-  const syncFromLink = useCallback((target: CustomerPortalLinkSummary) => {
-    setBaseLink(target);
-    setRealtimeChoice(
-      target.allowRealtimeImportOverride === null
-        ? 'inherit'
-        : target.allowRealtimeImportOverride
-          ? 'allow'
-          : 'block',
-    );
-    setCutoffLocked(target.cutoffLocked);
-    setConflict(false);
-    setError('');
-    attempt.current = undefined;
-  }, []);
-
-  const nextRealtimeOverride = realtimeChoice === 'inherit' ? null : realtimeChoice === 'allow';
-  const isDirty = Boolean(
-    baseLink
-    && (nextRealtimeOverride !== baseLink.allowRealtimeImportOverride || cutoffLocked !== baseLink.cutoffLocked),
-  );
-  const isDirtyRef = useRef(isDirty);
-  isDirtyRef.current = isDirty;
-  const conflictRef = useRef(conflict);
-  conflictRef.current = conflict;
-
-  useEffect(() => {
-    if (!link) {
-      setBaseLink(null);
-      setConflict(false);
-      setError('');
-      attempt.current = undefined;
-      return;
-    }
-    if (!baseLink || baseLink.linkId !== link.linkId) {
-      syncFromLink(link);
-      return;
-    }
-    if (link.revision !== baseLink.revision || link.status !== baseLink.status) {
-      if (!isDirtyRef.current && !conflictRef.current && link.status !== 'revoked') {
-        syncFromLink(link);
-      } else {
-        setConflict(true);
-      }
-    }
-  }, [link, baseLink, syncFromLink]);
-
-  useEffect(() => () => request.current?.abort(), []);
-
-  const isRevoked = link?.status === 'revoked';
-  const serverDrifted = Boolean(link && baseLink && link.linkId === baseLink.linkId && link.revision !== baseLink.revision);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!baseLink || !link || isRevoked || conflict || saving || submitting.current) return;
-    setError('');
-
-    const realtimeUnchanged = nextRealtimeOverride === baseLink.allowRealtimeImportOverride;
-    const cutoffUnchanged = cutoffLocked === baseLink.cutoffLocked;
-    if (realtimeUnchanged && cutoffUnchanged) {
-      setError('即时直通与截单设置没有变化。');
-      return;
-    }
-
-    const realtimeMode: CustomerPortalOverrideMode = realtimeUnchanged
-      ? 'keep'
-      : realtimeChoice === 'inherit'
-        ? 'inherit'
-        : 'custom';
-    const key = JSON.stringify([baseLink.linkId, baseLink.revision, realtimeMode, nextRealtimeOverride, cutoffLocked]);
-    const opId = attempt.current?.key === key ? attempt.current.id : operationId();
-    attempt.current = { key, id: opId };
-
-    const controller = new AbortController();
-    request.current = controller;
-    submitting.current = true;
-    setSaving(true);
-    try {
-      const updated = await setCustomerPortalLinkControls(
-        scope,
-        {
-          linkId: baseLink.linkId,
-          expectedRevision: baseLink.revision,
-          realtimeMode,
-          ...(realtimeMode === 'custom' ? { allowRealtimeImportOverride: nextRealtimeOverride } : {}),
-          cutoffLocked: cutoffUnchanged ? null : cutoffLocked,
-        },
-        opId,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      attempt.current = undefined;
-      onSaved(updated);
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
-      if (cause instanceof CustomerPortalConflictError) {
-        setConflict(true);
-        setError('此链接设置刚刚已被其他页面更新，请先载入最新设置后再确认保存。');
-        onRefresh();
-      } else if (cause instanceof CustomerPortalLockedError) {
-        onRefresh();
-        setError(errorMessage(cause, '该分享链接已撤销，无法继续修改。'));
-      } else {
-        setError(errorMessage(cause, '暂时无法保存即时直通与截单设置，请稍后重试。'));
-      }
-    } finally {
-      if (request.current === controller) request.current = undefined;
-      submitting.current = false;
-      if (!controller.signal.aborted) setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={Boolean(link)}
-      onOpenChange={next => {
-        if (!next && !saving) onClose();
-      }}
-    >
-      <DialogContent size="md" scene="crisp" closeLabel="关闭即时直通与截单设置">
-        <form onSubmit={submit} className="portal-page__form" noValidate>
-          <DialogHeader>
-            <DialogTitle>即时直通与截单设置</DialogTitle>
-            <DialogDescription>
-              {link ? (
-                <>
-                  {displayCustomerName(link.customerName)} · 链接末 4 位 <span className="ui-mono">{link.tokenHint}</span>
-                  。单独控制此客户在活动进行中的改单直通与截单锁定状态。
-                </>
-              ) : null}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="portal-page__dialog-body">
-            {isRevoked && (
-              <div className="portal-page__error" role="alert">
-                该分享链接已被撤销，无法继续修改控制设置。
-              </div>
-            )}
-
-            {conflict && !isRevoked && link && (
-              <div className="portal-page__error portal-page__error-row" role="alert">
-                <span>
-                  {serverDrifted
-                    ? `此链接已在其他页面更新至 v${link.revision}，请先载入最新设置后再保存。`
-                    : '此链接设置刚刚被其他页面更新，正在刷新最新版本…'}
-                </span>
-                <div className="portal-page__banner-actions">
-                  {serverDrifted ? (
-                    <Button variant="secondary" size="sm" scene="crisp" disabled={saving} onClick={() => syncFromLink(link)}>
-                      载入最新设置
-                    </Button>
-                  ) : (
-                    <Button variant="ghost" size="sm" scene="crisp" disabled={saving} onClick={onRefresh}>
-                      重新刷新
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <label
-              className="portal-page__switch-inline"
-              htmlFor={`${id}-link-cutoff`}
-              data-checked={cutoffLocked || undefined}
-            >
-              <span className="portal-page__switch-text">
-                <strong>单条链接截单锁定</strong>
-                <small>开启后，此客户链接将暂时锁定禁止新增、修改或撤回需求（不影响只读查看与聊天授权）。</small>
-              </span>
-              <span className="portal-page__toggle">
-                <input
-                  id={`${id}-link-cutoff`}
-                  type="checkbox"
-                  disabled={saving || isRevoked}
-                  checked={cutoffLocked}
-                  onChange={event => {
-                    setCutoffLocked(event.currentTarget.checked);
-                    setError('');
-                  }}
-                />
-                <span className="portal-page__toggle-track" aria-hidden="true" />
-              </span>
-            </label>
-
-            {eventSettings.cutoffLocked && (
-              <p className="portal-page__readonly-note" role="note">
-                当前活动已开启「整场截单锁定」，在关闭整场截单前，所有链接均处于截单锁定状态。
-              </p>
-            )}
-
-            <div className="portal-page__field">
-              <span id={`${id}-realtime`}>活动进行中即时直通策略</span>
-              <SegmentedControl<RealtimeChoice>
-                aria-labelledby={`${id}-realtime`}
-                size="sm"
-                scene="crisp"
-                fullWidth
-                disabled={saving || isRevoked}
-                value={realtimeChoice}
-                onValueChange={value => {
-                  setRealtimeChoice(value);
-                  setError('');
-                }}
-              >
-                <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
-                <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
-                <SegmentedControlItem value="block">活动期锁定</SegmentedControlItem>
-              </SegmentedControl>
-              <small className="portal-page__hint">
-                当前活动默认：{eventSettings.allowRealtimeImport ? '活动进行中允许即时直通' : '活动进行中暂停即时直通'}。
-              </small>
-            </div>
-
-            {error && !conflict && (
-              <p className="portal-page__error" role="alert">
-                {error}
-              </p>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" size="md" scene="crisp" disabled={saving} onClick={onClose}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="md"
-              scene="crisp"
-              loading={saving}
-              disabled={saving || isRevoked || conflict}
-            >
-              保存设置
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   Stage 8F: Link Field Chat Permissions Dialog
-   -------------------------------------------------------------------------- */
-function LinkChatPermissionsDialog({
-  link,
-  chatRooms,
-  scope,
-  onClose,
-  onSaved,
-  onRefresh,
-}: {
-  link: CustomerPortalLinkSummary | null;
-  chatRooms: readonly CustomerPortalChatRoomOption[];
-  scope: TaskManagementScope;
-  onClose: () => void;
-  onSaved: (link: CustomerPortalLinkSummary) => void;
-  onRefresh: () => void;
-}) {
-  const id = useId();
-  const [baseLink, setBaseLink] = useState<CustomerPortalLinkSummary | null>(link);
-  const [permissions, setPermissions] = useState<Record<string, CustomerPortalChatPermission>>({});
-  const [conflict, setConflict] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const submitting = useRef(false);
-  const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ key: string; id: string }>(undefined);
-
-  const buildPermMap = useCallback(
-    (target: CustomerPortalLinkSummary) => {
-      const next: Record<string, CustomerPortalChatPermission> = {};
-      for (const room of chatRooms) next[room.id] = 'none';
-      for (const grant of target.chatPermissions) next[grant.roomId] = grant.permission;
-      return next;
-    },
-    [chatRooms],
-  );
-
-  const syncFromLink = useCallback(
-    (target: CustomerPortalLinkSummary) => {
-      setBaseLink(target);
-      setPermissions(buildPermMap(target));
-      setConflict(false);
-      setError('');
-      attempt.current = undefined;
-    },
-    [buildPermMap],
-  );
-
-  const changedEntries = useMemo(() => {
-    if (!baseLink) return [];
-    const currentByRoom = new Map(baseLink.chatPermissions.map(grant => [grant.roomId, grant.permission] as const));
-    return chatRooms
-      .map(room => ({
-        roomId: room.id,
-        permission: (permissions[room.id] ?? 'none') as CustomerPortalChatPermission,
-      }))
-      .filter(entry => (currentByRoom.get(entry.roomId) ?? 'none') !== entry.permission);
-  }, [baseLink, chatRooms, permissions]);
-
-  const isDirtyRef = useRef(false);
-  isDirtyRef.current = changedEntries.length > 0;
-  const conflictRef = useRef(conflict);
-  conflictRef.current = conflict;
-
-  useEffect(() => {
-    if (!link) {
-      setBaseLink(null);
-      setPermissions({});
-      setConflict(false);
-      setError('');
-      attempt.current = undefined;
-      return;
-    }
-    if (!baseLink || baseLink.linkId !== link.linkId) {
-      syncFromLink(link);
-      return;
-    }
-    if (link.revision !== baseLink.revision || link.status !== baseLink.status) {
-      if (!isDirtyRef.current && !conflictRef.current && link.status !== 'revoked') {
-        syncFromLink(link);
-      } else {
-        setConflict(true);
-      }
-    }
-  }, [link, baseLink, syncFromLink]);
-
-  useEffect(() => () => request.current?.abort(), []);
-
-  const groupedRooms = useMemo(() => {
-    const order: CustomerPortalChatRoomOption['kind'][] = ['main', 'day', 'venue'];
-    return order
-      .map(kind => ({
-        kind,
-        label: chatRoomKindLabels[kind],
-        rooms: chatRooms.filter(room => room.kind === kind),
-      }))
-      .filter(group => group.rooms.length > 0);
-  }, [chatRooms]);
-
-  const isRevoked = link?.status === 'revoked';
-  const serverDrifted = Boolean(link && baseLink && link.linkId === baseLink.linkId && link.revision !== baseLink.revision);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!baseLink || !link || isRevoked || conflict || saving || submitting.current) return;
-    setError('');
-
-    if (changedEntries.length === 0) {
-      setError('聊天室授权没有变化。');
-      return;
-    }
-    if (changedEntries.length > 50) {
-      setError('单次最多修改 50 个聊天室的授权，请分批保存。');
-      return;
-    }
-
-    const key = JSON.stringify([baseLink.linkId, baseLink.revision, changedEntries]);
-    const opId = attempt.current?.key === key ? attempt.current.id : operationId();
-    attempt.current = { key, id: opId };
-
-    const controller = new AbortController();
-    request.current = controller;
-    submitting.current = true;
-    setSaving(true);
-    try {
-      const updated = await setCustomerPortalChatPermissions(
-        scope,
-        {
-          linkId: baseLink.linkId,
-          expectedRevision: baseLink.revision,
-          permissions: changedEntries,
-        },
-        opId,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      attempt.current = undefined;
-      onSaved(updated);
-    } catch (cause) {
-      if (controller.signal.aborted) return;
-      if (isTerminalManagerRejection(cause)) attempt.current = undefined;
-      if (cause instanceof CustomerPortalConflictError) {
-        setConflict(true);
-        setError('此链接的聊天室授权刚刚已被其他页面更新，请先载入最新设置后再确认保存。');
-        onRefresh();
-      } else if (cause instanceof CustomerPortalLockedError) {
-        onRefresh();
-        setError(errorMessage(cause, '该分享链接已撤销，无法继续修改。'));
-      } else {
-        setError(errorMessage(cause, '暂时无法保存聊天室授权，请稍后重试。'));
-      }
-    } finally {
-      if (request.current === controller) request.current = undefined;
-      submitting.current = false;
-      if (!controller.signal.aborted) setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={Boolean(link)}
-      onOpenChange={next => {
-        if (!next && !saving) onClose();
-      }}
-    >
-      <DialogContent size="lg" scene="crisp" closeLabel="关闭现场聊天室授权">
-        <form onSubmit={submit} className="portal-page__form" noValidate>
-          <DialogHeader>
-            <DialogTitle>现场聊天室授权</DialogTitle>
-            <DialogDescription>
-              {link ? (
-                <>
-                  {displayCustomerName(link.customerName)} · 链接末 4 位 <span className="ui-mono">{link.tokenHint}</span>
-                  。按聊天室逐一设定客户访问权限。
-                </>
-              ) : null}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="portal-page__dialog-body">
-            {isRevoked && (
-              <div className="portal-page__error" role="alert">
-                该分享链接已被撤销，无法继续修改聊天室授权。
-              </div>
-            )}
-
-            {conflict && !isRevoked && link && (
-              <div className="portal-page__error portal-page__error-row" role="alert">
-                <span>
-                  {serverDrifted
-                    ? `此链接已在其他页面更新至 v${link.revision}，请先载入最新设置后再保存。`
-                    : '此链接授权刚刚被其他页面更新，正在刷新最新版本…'}
-                </span>
-                <div className="portal-page__banner-actions">
-                  {serverDrifted ? (
-                    <Button variant="secondary" size="sm" scene="crisp" disabled={saving} onClick={() => syncFromLink(link)}>
-                      载入最新设置
-                    </Button>
-                  ) : (
-                    <Button variant="ghost" size="sm" scene="crisp" disabled={saving} onClick={onRefresh}>
-                      重新刷新
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <p className="portal-page__readonly-note" role="note">
-              授权「仅查看」或「可发言」后，客户页将显示对应聊天室；客户发言统一标记为 [客户]，队内附图不会对外公开。
-            </p>
-
-            {groupedRooms.length === 0 ? (
-              <div className="portal-page__empty portal-page__empty--compact">
-                <p>当前活动尚无已创建的现场聊天室，进入现场页面后将自动创建当天聊天室。</p>
-              </div>
-            ) : (
-              <div className="portal-page__chat-groups">
-                {groupedRooms.map(group => (
-                  <section key={group.kind} className="portal-page__chat-group" aria-label={group.label}>
-                    <h3 className="portal-page__chat-group-title">{group.label}</h3>
-                    <div className="portal-page__policy-rows">
-                      {group.rooms.map(room => {
-                        const perm: CustomerPortalChatPermission = permissions[room.id] ?? 'none';
-                        const labelId = `${id}-room-${room.id}`;
-                        return (
-                          <div key={room.id} className="portal-page__policy-row" data-perm={perm}>
-                            <div className="portal-page__policy-row-text">
-                              <strong id={labelId}>{room.label}</strong>
-                              <small>
-                                {[room.eventDay, room.customName && room.defaultLabel !== room.label ? `原名：${room.defaultLabel}` : '']
-                                  .filter(Boolean)
-                                  .join(' · ') || group.label}
-                              </small>
-                            </div>
-                            <SegmentedControl<CustomerPortalChatPermission>
-                              aria-labelledby={labelId}
-                              size="sm"
-                              scene="crisp"
-                              className="portal-page__chat-perm-seg"
-                              disabled={saving || isRevoked}
-                              value={perm}
-                              onValueChange={nextPerm => {
-                                setPermissions(previous => ({ ...previous, [room.id]: nextPerm }));
-                                setError('');
-                              }}
-                            >
-                              <SegmentedControlItem value="none" data-perm="none">禁止</SegmentedControlItem>
-                              <SegmentedControlItem value="read" data-perm="read">仅查看</SegmentedControlItem>
-                              <SegmentedControlItem value="write" data-perm="write">可发言</SegmentedControlItem>
-                            </SegmentedControl>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
-
-            {changedEntries.length > 0 && (
-              <small className="portal-page__hint ui-num">
-                本次待保存变更：{changedEntries.length} 个聊天室。
-              </small>
-            )}
-
-            {error && !conflict && (
-              <p className="portal-page__error" role="alert">
-                {error}
-              </p>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" size="md" scene="crisp" disabled={saving} onClick={onClose}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="md"
-              scene="crisp"
-              loading={saving}
-              disabled={saving || isRevoked || conflict || groupedRooms.length === 0}
-            >
-              保存授权
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
+  return <Dialog open onOpenChange={next => { if (!next && !busy) onClose(); }}>
+    <DialogContent className="portal-page__dialog-content" size="lg" scene="crisp" closeLabel="关闭链接设置">
+      <form className="portal-page__form" onSubmit={submit} noValidate>
+        <DialogHeader className="portal-page__dialog-header"><DialogTitle>调整链接设置</DialogTitle>
+          <DialogDescription>{displayCustomerName(link.customerName)} · 链接末 4 位 {link.tokenHint}</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="portal-page__dialog-body">
+          {stale && <div className="portal-page__error" role="alert">链接状态已变化，请核对最新设置。
+            {latest && latest.status !== 'revoked' && <Button type="button" variant="ghost" disabled={busy}
+              onClick={() => latest.revision !== link.revision ? onReload(latest) : context.onRefresh()}>载入最新设置</Button>}
+          </div>}
+          <LinkRuleEditor context={context} rules={rules} setRules={setRules} link={link} initialFocusGroup={initialFocusGroup}
+            busy={busy || stale} uploads={uploads} onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+          {error && <p className="portal-page__error" role="alert">{error}</p>}
+        </DialogBody>
+        <DialogFooter className="portal-page__dialog-footer">
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="submit" variant="primary" loading={saving} disabled={busy || stale}>保存设置</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }
 
 function EventSettingsPanel({
@@ -2515,6 +2019,8 @@ function EventSettingsPanel({
   eventSettings,
   profiles,
   supportsStage8fControls,
+  supportsStage8mControls,
+  chatRooms,
   onProfileChange,
   onDirtyChange,
   onSaved,
@@ -2524,6 +2030,8 @@ function EventSettingsPanel({
   eventSettings: CustomerPortalEventSettings;
   profiles: readonly CustomerPortalProfile[];
   supportsStage8fControls: boolean;
+  supportsStage8mControls: boolean;
+  chatRooms: RuleContext['chatRooms'];
   onProfileChange: ProfileChange;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (settings: CustomerPortalEventSettings) => void;
@@ -2537,6 +2045,8 @@ function EventSettingsPanel({
   const [customDays, setCustomDays] = useState<string>(initialExpiry.customDays);
   const [allowRealtimeImport, setAllowRealtimeImport] = useState<boolean>(eventSettings.allowRealtimeImport);
   const [cutoffLocked, setCutoffLocked] = useState<boolean>(eventSettings.cutoffLocked);
+  const [chatGrants, setChatGrants] = useState(() => activeGrants(eventSettings.defaultChatPermissions, chatRooms));
+  const defaultChatGrantList = useMemo(() => activeGrants(chatGrants, chatRooms), [chatGrants, chatRooms]);
   const [fieldPolicy, setFieldPolicy] = useState<CustomerPortalFieldPolicy>(() =>
     cloneFieldPolicy(eventSettings.fieldPolicy),
   );
@@ -2546,6 +2056,8 @@ function EventSettingsPanel({
   );
   const [loadedPreset, setLoadedPreset] = useState<CustomerPortalProfile | null>(() =>
     profiles.find(p => p.profileId === eventSettings.sourceProfileId
+      && p.accessMode === eventSettings.defaultAccessMode && p.defaultExpiryDays === eventSettings.defaultExpiryDays
+      && (!supportsStage8mControls || sameCustomerPortalChatPermissions(p.defaultChatPermissions, eventSettings.defaultChatPermissions))
       && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
       && sameCustomerPortalNotice(p.notice, eventSettings.notice)
       && (!supportsStage8fControls || (p.allowRealtimeImport === eventSettings.allowRealtimeImport && p.cutoffLocked === eventSettings.cutoffLocked))) ?? null);
@@ -2576,6 +2088,7 @@ function EventSettingsPanel({
     if (supportsStage8fControls && cutoffLocked !== baseSettings.cutoffLocked) return true;
     if (!sameCustomerPortalFieldPolicy(fieldPolicy, baseSettings.fieldPolicy)) return true;
     if (!sameCustomerPortalNotice(normalizedNotice, baseSettings.notice)) return true;
+    if (supportsStage8mControls && !sameCustomerPortalChatPermissions(defaultChatGrantList, activeGrants(baseSettings.defaultChatPermissions, chatRooms))) return true;
     if (sourceProfileId !== baseSourceProfileId) return true;
     return false;
   }, [
@@ -2587,7 +2100,7 @@ function EventSettingsPanel({
     fieldPolicy,
     normalizedNotice,
     sourceProfileId,
-    baseSourceProfileId,
+    baseSourceProfileId, defaultChatGrantList, chatRooms, supportsStage8mControls,
     baseSettings,
   ]);
 
@@ -2608,6 +2121,7 @@ function EventSettingsPanel({
       uploads.retain(settings.notice.images);
       setLoadedPreset(previous => previous?.profileId === settings.sourceProfileId ? previous : null);
       setBaseSettings(settings);
+      setChatGrants(activeGrants(settings.defaultChatPermissions, chatRooms));
       setAccessMode(settings.defaultAccessMode);
       setExpiryChoice(expiryState.choice);
       setCustomDays(expiryState.customDays);
@@ -2620,7 +2134,7 @@ function EventSettingsPanel({
       setError('');
       attempt.current = undefined;
     },
-    [uploads],
+    [uploads, chatRooms],
   );
 
   useEffect(() => {
@@ -2633,6 +2147,11 @@ function EventSettingsPanel({
   const applyProfileToForm = (profile: CustomerPortalProfile) => {
     uploads.retain(profile.notice.images);
     setLoadedPreset(profile);
+    setAccessMode(profile.accessMode);
+    const expiryState = expiryDaysToState(profile.defaultExpiryDays);
+    setExpiryChoice(expiryState.choice);
+    setCustomDays(expiryState.customDays);
+    setChatGrants(activeGrants(profile.defaultChatPermissions, chatRooms));
     setAllowRealtimeImport(profile.allowRealtimeImport);
     setCutoffLocked(profile.cutoffLocked);
     setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
@@ -2676,6 +2195,7 @@ function EventSettingsPanel({
 
     const key = JSON.stringify([
       baseSettings.revision,
+      defaultChatGrantList,
       accessMode,
       defaultExpiryDays,
       supportsStage8fControls ? allowRealtimeImport : null,
@@ -2702,6 +2222,7 @@ function EventSettingsPanel({
         scope,
         {
           expectedRevision: baseSettings.revision,
+          ...(supportsStage8mControls && { defaultChatPermissions: defaultChatGrantList }),
           defaultAccessMode: accessMode,
           defaultExpiryDays,
           ...(supportsStage8fControls ? { allowRealtimeImport, cutoffLocked } : {}),
@@ -2767,7 +2288,7 @@ function EventSettingsPanel({
             )}
           </div>
           <p className="portal-page__hint">
-            新建客户分享链接时将自动带入以下默认权限与有效期；未单独覆写的分享链接会实时沿用此处的字段规则与告知说明。
+            新链接将使用这里的存取模式与有效期。跟随活动默认的字段、告知、即时直通和聊天室授权会随活动规则更新。
             {baseSettings.updatedAt ? ` 最近保存于 ${formatTime(baseSettings.updatedAt)}。` : ''}
           </p>
         </div>
@@ -2807,76 +2328,12 @@ function EventSettingsPanel({
       )}
 
       <div className="portal-page__settings-body">
-        <div className="portal-page__form-grid-2">
-          <AccessControl
-            value={accessMode}
-            onChange={setAccessMode}
-            idPrefix={`${id}-event`}
-            label="默认客户权限"
-            disabled={busy}
-          />
-          <DefaultExpiryDaysControl
-            value={expiryChoice}
-            onChange={setExpiryChoice}
-            customDays={customDays}
-            onCustomDaysChange={setCustomDays}
-            idPrefix={`${id}-event`}
-            disabled={busy}
-          />
-        </div>
-
-        {supportsStage8fControls && (
-          <div className="portal-page__policy-rows" role="group" aria-label="即时直通与截单控制">
-            <label
-              className="portal-page__policy-row portal-page__policy-row--switch"
-              htmlFor={`${id}-allow-realtime-import`}
-              data-checked={allowRealtimeImport || undefined}
-            >
-              <span className="portal-page__policy-row-text">
-                <strong>活动进行中允许即时直通</strong>
-                <small>开启后，活动进行中客户修改未购买／未结算需求将即时同步至跑摊现场；关闭后进入活动期自动锁单防呆。</small>
-              </span>
-              <span className="portal-page__toggle">
-                <input
-                  id={`${id}-allow-realtime-import`}
-                  type="checkbox"
-                  disabled={busy}
-                  checked={allowRealtimeImport}
-                  onChange={event => setAllowRealtimeImport(event.currentTarget.checked)}
-                />
-                <span className="portal-page__toggle-track" aria-hidden="true" />
-              </span>
-            </label>
-
-            <label
-              className="portal-page__policy-row portal-page__policy-row--switch"
-              htmlFor={`${id}-cutoff-locked`}
-              data-checked={cutoffLocked || undefined}
-            >
-              <span className="portal-page__policy-row-text">
-                <strong>整场截单锁定</strong>
-                <small>开启后，本活动全部客户分享链接将暂时锁定禁止修改需求（不影响只读查看与聊天授权）。</small>
-              </span>
-              <span className="portal-page__toggle">
-                <input
-                  id={`${id}-cutoff-locked`}
-                  type="checkbox"
-                  disabled={busy}
-                  checked={cutoffLocked}
-                  onChange={event => setCutoffLocked(event.currentTarget.checked)}
-                />
-                <span className="portal-page__toggle-track" aria-hidden="true" />
-              </span>
-            </label>
-          </div>
-        )}
-
-        <div className="portal-page__divider" />
-
         <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" selectedId={sourceProfileId} loadedPreset={loadedPreset}
+          accessMode={accessMode} defaultExpiryDays={resolvedDays === 'invalid' ? undefined : resolvedDays}
+          defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
           policy={fieldPolicy} notice={normalizedNotice}
           allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
-          supportsStage8fControls={supportsStage8fControls} disabled={busy} onChange={onProfileChange}
+          supportsStage8fControls={supportsStage8fControls} disabled={busy || resolvedDays === 'invalid'} onChange={onProfileChange}
           onRefresh={onRefresh} onBusyChange={setPresetBusy}
           onSelect={profile => {
             if (profile) applyProfileToForm(profile);
@@ -2888,23 +2345,97 @@ function EventSettingsPanel({
             setSourceProfileId(profile?.profileId ?? null);
             setSourceProfileName(profile?.name ?? null);
           }} />
-        <FieldPolicyEditor
-          value={fieldPolicy}
-          onChange={setFieldPolicy}
-          accessMode={accessMode}
-          idPrefix={`${id}-event-policy`}
-          disabled={busy}
-        />
+        <div className="portal-page__override-groups">
+          <RuleGroup group="access" expanded summary={accessSummary(accessMode) + ' · ' + (resolvedDays === 'invalid' ? '有效期待确认' : daysSummary(resolvedDays))}>
+            <div className="portal-page__form-grid-2">
+              <AccessControl
+                value={accessMode}
+                onChange={setAccessMode}
+                idPrefix={`${id}-event`}
+                label="默认客户权限"
+                disabled={busy}
+              />
+              <DefaultExpiryDaysControl
+                value={expiryChoice}
+                onChange={setExpiryChoice}
+                customDays={customDays}
+                onCustomDaysChange={setCustomDays}
+                idPrefix={`${id}-event`}
+                disabled={busy}
+              />
+            </div>
+          </RuleGroup>
+          <RuleGroup group="realtime" expanded summary={supportsStage8fControls ? realtimeSummary(allowRealtimeImport, cutoffLocked) : '未开放'}>
+            {supportsStage8fControls ? (
+              <div className="portal-page__policy-rows" role="group" aria-label="即时直通与截单控制">
+                <label
+                  className="portal-page__policy-row portal-page__policy-row--switch"
+                  htmlFor={`${id}-allow-realtime-import`}
+                  data-checked={allowRealtimeImport || undefined}
+                >
+                  <span className="portal-page__policy-row-text">
+                    <strong>活动进行中允许即时直通</strong>
+                    <small>开启后，活动进行中客户修改未购买／未结算需求将即时同步至跑摊现场；关闭后进入活动期自动锁单防呆。</small>
+                  </span>
+                  <span className="portal-page__toggle">
+                    <input
+                      id={`${id}-allow-realtime-import`}
+                      type="checkbox"
+                      disabled={busy}
+                      checked={allowRealtimeImport}
+                      onChange={event => setAllowRealtimeImport(event.currentTarget.checked)}
+                    />
+                    <span className="portal-page__toggle-track" aria-hidden="true" />
+                  </span>
+                </label>
 
-        <div className="portal-page__divider" />
-
-        <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
-          value={notice}
-          onChange={setNotice}
-          version={baseSettings.notice.version}
-          idPrefix={`${id}-event-notice`}
-          disabled={busy}
-        />
+                <label
+                  className="portal-page__policy-row portal-page__policy-row--switch"
+                  htmlFor={`${id}-cutoff-locked`}
+                  data-checked={cutoffLocked || undefined}
+                >
+                  <span className="portal-page__policy-row-text">
+                    <strong>整场截单锁定</strong>
+                    <small>开启后，本活动全部客户分享链接将暂时锁定禁止修改需求（不影响只读查看与聊天授权）。</small>
+                  </span>
+                  <span className="portal-page__toggle">
+                    <input
+                      id={`${id}-cutoff-locked`}
+                      type="checkbox"
+                      disabled={busy}
+                      checked={cutoffLocked}
+                      onChange={event => setCutoffLocked(event.currentTarget.checked)}
+                    />
+                    <span className="portal-page__toggle-track" aria-hidden="true" />
+                  </span>
+                </label>
+              </div>
+            ) : <small>当前服务版本尚未开放即时直通与截单设置。</small>}
+          </RuleGroup>
+          <RuleGroup group="fields" expanded summary={summarizePortalFieldPolicy(fieldPolicy)}>
+            <FieldPolicyEditor
+              value={fieldPolicy}
+              onChange={setFieldPolicy}
+              accessMode={accessMode}
+              idPrefix={`${id}-event-policy`}
+              disabled={busy}
+            />
+          </RuleGroup>
+          <RuleGroup group="notice" expanded summary={summarizeNoticeShort(notice)}>
+            <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
+              value={notice}
+              onChange={setNotice}
+              version={baseSettings.notice.version}
+              idPrefix={`${id}-event-notice`}
+              disabled={busy}
+            />
+          </RuleGroup>
+          <RuleGroup group="chat" expanded summary={summarizePortalChatPermissions(defaultChatGrantList, chatRooms)}>
+            {!supportsStage8mControls && <small>当前版本仅支持在单条链接中调整聊天室授权。</small>}
+            <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
+              disabled={busy || !supportsStage8mControls} />
+          </RuleGroup>
+        </div>
       </div>
 
       {error && (
@@ -2983,8 +2514,7 @@ export default function CustomerPortalLinksPage({
   const [renaming, setRenaming] = useState<CustomerPortalCustomerRow | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [editing, setEditing] = useState<CustomerPortalLinkSummary | null>(null);
-  const [controlsLinkId, setControlsLinkId] = useState<string | null>(null);
-  const [chatPermLinkId, setChatPermLinkId] = useState<string | null>(null);
+  const [initialFocusGroup, setInitialFocusGroup] = useState<GroupId>();
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
   const [conflictNotice, setConflictNotice] = useState('');
 
@@ -3050,8 +2580,6 @@ export default function CustomerPortalLinksPage({
         !renaming &&
         !confirm &&
         !editing &&
-        !controlsLinkId &&
-        !chatPermLinkId &&
         !settingsDirty
       ) {
         void refresh();
@@ -3063,19 +2591,12 @@ export default function CustomerPortalLinksPage({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onFocus);
     };
-  }, [refresh, generateOpen, renaming, confirm, editing, controlsLinkId, chatPermLinkId, settingsDirty]);
+  }, [refresh, generateOpen, renaming, confirm, editing, settingsDirty]);
 
   const eventSettings = data?.eventSettings ?? DEFAULT_EVENT_SETTINGS;
   const profiles = data?.profiles ?? [];
   const supportsStage8fControls = Boolean(data?.supportsStage8fControls);
-  const controlsLink = useMemo(
-    () => (controlsLinkId ? data?.links.find(item => item.linkId === controlsLinkId) ?? null : null),
-    [controlsLinkId, data?.links],
-  );
-  const chatPermLink = useMemo(
-    () => (chatPermLinkId ? data?.links.find(item => item.linkId === chatPermLinkId) ?? null : null),
-    [chatPermLinkId, data?.links],
-  );
+  const supportsStage8mControls = Boolean(data?.supportsStage8mControls);
 
   const onProfileChange: ProfileChange = (id, saved) => {
     listRequest.current?.abort();
@@ -3332,6 +2853,15 @@ export default function CustomerPortalLinksPage({
     void refresh();
   }
 
+  const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, chatRooms: data?.chatRooms ?? [],
+    supportsStage8fControls, supportsStage8mControls, onProfileChange, onRefresh: () => void refresh() };
+
+  function openSettings(link: CustomerPortalLinkSummary, group?: GroupId) {
+    setInitialFocusGroup(group);
+    setConflictNotice('');
+    setEditing(link);
+  }
+
   async function runConfirm(
     target: ConfirmTarget,
     opId: string,
@@ -3435,7 +2965,7 @@ export default function CustomerPortalLinksPage({
           </div>
           <h1>客户分享</h1>
           <p className="portal-page__subtitle">
-            为每位客户生成免登录专属链接，随时查看完整网址、一键复制，并统一管理活动字段规则与告知说明。
+            为客户生成免登录专属链接，管理需求编辑、首次告知和现场聊天室授权。
           </p>
         </div>
 
@@ -3609,13 +3139,23 @@ export default function CustomerPortalLinksPage({
               )}
             </TabsTrigger>
             <TabsTrigger value="settings">
-              默认规则与设定档
+              本活动默认规则
               {settingsDirty && <span className="portal-page__tab-dot" aria-label="有未保存更改" />}
             </TabsTrigger>
           </TabsList>
         </div>
 
         <TabsContent value="list" className="portal-page__tab-panel">
+          {data && <div className="portal-page__event-preset-ribbon" data-tone={eventSettings.configured && !settingsDirty ? 'synced' : 'dirty'}>
+            <strong className="portal-page__event-preset-ribbon-title">本活动默认</strong>
+            <span className="portal-page__event-preset-ribbon-summary">{[
+              accessSummary(eventSettings.defaultAccessMode), daysSummary(eventSettings.defaultExpiryDays),
+              supportsStage8fControls && realtimeSummary(eventSettings.allowRealtimeImport, eventSettings.cutoffLocked),
+              summarizePortalFieldPolicy(eventSettings.fieldPolicy), eventSettings.notice.enabled ? '首次告知已开启' : '无告知',
+            ].filter(Boolean).join(' · ')}</span>
+            {data.chatRooms.length > 0 && <span className="portal-page__event-preset-ribbon-chat">聊天：{summarizePortalChatPermissions(eventSettings.defaultChatPermissions, data.chatRooms)}</span>}
+            <button type="button" className="portal-page__event-preset-ribbon-jump" onClick={() => setTab('settings')}>编辑默认规则 →</button>
+          </div>}
           {!data && loading ? (
             <div className="portal-page__surface portal-page__empty" role="status">
               正在读取客户分享链接…
@@ -3774,8 +3314,10 @@ export default function CustomerPortalLinksPage({
                                 <Plus size={14} aria-hidden="true" />
                                 生成链接
                               </Button>
-                              {eventCustomerIds.has(customer.customerId) && <Button variant="ghost" size="sm" scene="crisp"
-                                onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />修改／合并客户名</Button>}
+                              {eventCustomerIds.has(customer.customerId) && <Menu>
+                                <MenuTrigger className="portal-page__menu-trigger" aria-label="更多客户操作"><MoreHorizontal size={16} /></MenuTrigger>
+                                <MenuContent scene="crisp" align="end"><MenuItem onClick={() => setRenaming(customer)}>改名 / 合并客户</MenuItem></MenuContent>
+                              </Menu>}
                             </div>
                           </div>
                         </li>
@@ -3786,6 +3328,35 @@ export default function CustomerPortalLinksPage({
                     const isHighlighted = highlightedLinkId === link.linkId;
                     const isExpired = link.status === 'expired';
                     const expiringSoon = link.status === 'active' && isExpiringWithinDays(link.expiresAt);
+
+                    const rowCopyKey = `row:${link.linkId}`;
+                    const isCopied = copiedKey === rowCopyKey;
+                    const rowActions = <div className="portal-page__item-actions">
+                      <Button variant="secondary" size="sm" onClick={() => openSettings(link)}>
+                        <SlidersHorizontal size={14} />调整设置
+                      </Button>
+                      {row.variant === 'legacy'
+                        ? <Button variant="tonal" size="sm" onClick={() => setConfirm({ kind: 'rotate', link })}><RotateCw size={14} />重新生成</Button>
+                        : <Button variant="tonal" size="sm" disabled={!row.fullUrl}
+                            onClick={() => void handleCopyUrl(rowCopyKey, link.linkId, row.fullUrl)}>
+                            {isCopied ? <Check size={14} /> : <Copy size={14} />}{isCopied ? '已复制' : '复制链接'}
+                          </Button>}
+                      <Menu>
+                        <MenuTrigger className="portal-page__menu-trigger" aria-label={'更多操作：' + customer.customerName}><MoreHorizontal size={16} /></MenuTrigger>
+                        <MenuContent scene="crisp" align="end">
+                          {row.variant === 'hasToken' && row.fullUrl && <MenuItem onClick={() => window.open(row.fullUrl!, '_blank', 'noopener,noreferrer')}>
+                            <ExternalLink size={14} />打开客户视角预览</MenuItem>}
+                          {supportsStage8fControls && <MenuItem onClick={() => openSettings(link, 'realtime')}>
+                            <Radio size={14} />调整设置：即时直通与截单</MenuItem>}
+                          {data.chatRooms.length > 0 && <MenuItem onClick={() => openSettings(link, 'chat')}>
+                            <MessageSquare size={14} />调整设置：现场聊天室授权</MenuItem>}
+                          <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} />改名 / 合并客户</MenuItem>
+                          <MenuSeparator />
+                          <MenuItem onClick={() => setConfirm({ kind: 'rotate', link })}>重新生成链接</MenuItem>
+                          <MenuItem tone="danger" onClick={() => setConfirm({ kind: 'revoke', link })}>撤销链接</MenuItem>
+                        </MenuContent>
+                      </Menu>
+                    </div>;
 
                     if (row.variant === 'legacy') {
                       return (
@@ -3832,93 +3403,7 @@ export default function CustomerPortalLinksPage({
                               </div>
                             </div>
 
-                            <div className="portal-page__item-actions">
-                              {supportsStage8fControls && link.status === 'active' && (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  scene="crisp"
-                                  onClick={() => {
-                                    setConflictNotice('');
-                                    setChatPermLinkId(link.linkId);
-                                  }}
-                                >
-                                  <MessageSquare size={14} aria-hidden="true" />
-                                  聊天授权
-                                </Button>
-                              )}
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                scene="crisp"
-                                onClick={() => {
-                                  setConflictNotice('');
-                                  setEditing(link);
-                                }}
-                              >
-                                <SlidersHorizontal size={14} aria-hidden="true" />
-                                调整设置
-                              </Button>
-                              <Menu>
-                                <MenuTrigger
-                                  className="portal-page__menu-trigger"
-                                  aria-label={`更多操作：${displayCustomerName(customer.customerName)}`}
-                                >
-                                  <MoreHorizontal size={16} aria-hidden="true" />
-                                </MenuTrigger>
-                                <MenuContent scene="crisp" align="end">
-                                  <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />修改／合并客户名</MenuItem>
-                                  <MenuItem
-                                    onClick={() => {
-                                      setConflictNotice('');
-                                      setEditing(link);
-                                    }}
-                                  >
-                                    调整权限与规则
-                                  </MenuItem>
-                                  {supportsStage8fControls && link.status === 'active' && (
-                                    <>
-                                      <MenuItem
-                                        onClick={() => {
-                                          setConflictNotice('');
-                                          setControlsLinkId(link.linkId);
-                                        }}
-                                      >
-                                        <Radio size={14} aria-hidden="true" />
-                                        即时直通与截单设置
-                                      </MenuItem>
-                                      <MenuItem
-                                        onClick={() => {
-                                          setConflictNotice('');
-                                          setChatPermLinkId(link.linkId);
-                                        }}
-                                      >
-                                        <MessageSquare size={14} aria-hidden="true" />
-                                        现场聊天室授权
-                                      </MenuItem>
-                                    </>
-                                  )}
-                                  <MenuSeparator />
-                                  <MenuItem
-                                    onClick={() => {
-                                      setConflictNotice('');
-                                      setConfirm({ kind: 'rotate', link });
-                                    }}
-                                  >
-                                    重新生成链接
-                                  </MenuItem>
-                                  <MenuItem
-                                    tone="danger"
-                                    onClick={() => {
-                                      setConflictNotice('');
-                                      setConfirm({ kind: 'revoke', link });
-                                    }}
-                                  >
-                                    撤销链接
-                                  </MenuItem>
-                                </MenuContent>
-                              </Menu>
-                            </div>
+                            {rowActions}
                           </div>
 
                           <div className="portal-page__legacy-strip">
@@ -3926,18 +3411,7 @@ export default function CustomerPortalLinksPage({
                               <code className="portal-page__tail-pill ui-mono">#portal=····{link.tokenHint}</code>
                               <span>旧版链接未保存密文，重新生成一次后即可随时查看与复制完整网址。</span>
                             </div>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              scene="crisp"
-                              onClick={() => {
-                                setConflictNotice('');
-                                setConfirm({ kind: 'rotate', link });
-                              }}
-                            >
-                              <RotateCw size={13} aria-hidden="true" />
-                              重新生成
-                            </Button>
+
                           </div>
                         </li>
                       );
@@ -3945,8 +3419,6 @@ export default function CustomerPortalLinksPage({
 
                     // Variant 1: `hasToken` — Anytime View & 1-Click Copy!
                     const isExpanded = expandedLinkIds.has(link.linkId);
-                    const rowCopyKey = `row:${link.linkId}`;
-                    const isCopied = copiedKey === rowCopyKey;
                     const isCopyFailed = copyFailedKey === rowCopyKey;
 
                     return (
@@ -3994,102 +3466,7 @@ export default function CustomerPortalLinksPage({
                             </div>
                           </div>
 
-                          <div className="portal-page__item-actions">
-                            {supportsStage8fControls && link.status === 'active' && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                scene="crisp"
-                                onClick={() => {
-                                  setConflictNotice('');
-                                  setChatPermLinkId(link.linkId);
-                                }}
-                              >
-                                <MessageSquare size={14} aria-hidden="true" />
-                                聊天授权
-                              </Button>
-                            )}
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              scene="crisp"
-                              onClick={() => {
-                                setConflictNotice('');
-                                setEditing(link);
-                              }}
-                            >
-                              <SlidersHorizontal size={14} aria-hidden="true" />
-                              调整设置
-                            </Button>
-                            <Menu>
-                              <MenuTrigger
-                                className="portal-page__menu-trigger"
-                                aria-label={`更多操作：${displayCustomerName(customer.customerName)}`}
-                              >
-                                <MoreHorizontal size={16} aria-hidden="true" />
-                              </MenuTrigger>
-                              <MenuContent scene="crisp" align="end">
-                                <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />修改／合并客户名</MenuItem>
-                                <MenuItem
-                                  onClick={() => {
-                                    setConflictNotice('');
-                                    setEditing(link);
-                                  }}
-                                >
-                                  调整权限与规则
-                                </MenuItem>
-                                {supportsStage8fControls && link.status === 'active' && (
-                                  <>
-                                    <MenuItem
-                                      onClick={() => {
-                                        setConflictNotice('');
-                                        setControlsLinkId(link.linkId);
-                                      }}
-                                    >
-                                      <Radio size={14} aria-hidden="true" />
-                                      即时直通与截单设置
-                                    </MenuItem>
-                                    <MenuItem
-                                      onClick={() => {
-                                        setConflictNotice('');
-                                        setChatPermLinkId(link.linkId);
-                                      }}
-                                    >
-                                      <MessageSquare size={14} aria-hidden="true" />
-                                      现场聊天室授权
-                                    </MenuItem>
-                                  </>
-                                )}
-                                {row.fullUrl && (
-                                  <MenuItem
-                                    onClick={() => {
-                                      window.open(row.fullUrl!, '_blank', 'noopener,noreferrer');
-                                    }}
-                                  >
-                                    打开客户视角预览
-                                  </MenuItem>
-                                )}
-                                <MenuSeparator />
-                                <MenuItem
-                                  onClick={() => {
-                                    setConflictNotice('');
-                                    setConfirm({ kind: 'rotate', link });
-                                  }}
-                                >
-                                  重新生成链接
-                                </MenuItem>
-                                <MenuItem
-                                  tone="danger"
-                                  onClick={() => {
-                                    setConflictNotice('');
-                                    setConfirm({ kind: 'revoke', link });
-                                  }}
-                                >
-                                  撤销链接
-                                </MenuItem>
-                              </MenuContent>
-                            </Menu>
-                          </div>
+                          {rowActions}
                         </div>
 
                         <div className="portal-page__url-bar" data-expanded={isExpanded || undefined}>
@@ -4123,35 +3500,7 @@ export default function CustomerPortalLinksPage({
                               {isExpanded ? '收起完整链接' : '查看完整链接'}
                             </Button>
 
-                            {row.fullUrl && (
-                              <a
-                                href={row.fullUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="portal-page__preview-link"
-                                aria-label={`在新标签页打开 ${displayCustomerName(customer.customerName)} 的分享清单`}
-                                title="在新标签页打开客户视角预览"
-                              >
-                                <ExternalLink size={13} aria-hidden="true" />
-                                <span>预览</span>
-                              </a>
-                            )}
 
-                            <Button
-                              variant={isCopied ? 'secondary' : 'tonal'}
-                              size="sm"
-                              scene="crisp"
-                              disabled={!row.fullUrl}
-                              className={isCopied ? 'portal-page__copy-btn--ok' : undefined}
-                              onClick={() => void handleCopyUrl(rowCopyKey, link.linkId, row.fullUrl)}
-                            >
-                              {isCopied ? (
-                                <Check size={14} aria-hidden="true" />
-                              ) : (
-                                <Copy size={14} aria-hidden="true" />
-                              )}
-                              {isCopied ? '已复制' : '复制链接'}
-                            </Button>
                           </div>
                         </div>
 
@@ -4234,7 +3583,7 @@ export default function CustomerPortalLinksPage({
                 scope={stableScope}
                 eventSettings={eventSettings}
                 profiles={profiles}
-                supportsStage8fControls={supportsStage8fControls}
+                supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls} chatRooms={data.chatRooms}
                 onProfileChange={onProfileChange}
                 onDirtyChange={setSettingsDirty}
                 onRefresh={() => void refresh()}
@@ -4263,22 +3612,17 @@ export default function CustomerPortalLinksPage({
             : `已改名为「${result.targetName}」，更新了 ${result.changedTaskCount} 项任务。` });
           void refresh();
         }} />}
-      <GenerateDialog
-        open={generateOpen}
-        onClose={() => {
+      {generateOpen && data && <GenerateDialog context={editorContext} entries={normalEntries} issuedTokens={issuedTokensByLinkId}
+        preselectCustomerId={preselectCustomerId} onClose={() => setGenerateOpen(false)}
+        onCopied={link => {
           setGenerateOpen(false);
-          setPreselectCustomerId(undefined);
+          setBanner({ tone: 'ok', linkId: link.linkId, message: '已复制「' + link.customerName + '」的现有链接。' });
+          void refresh();
         }}
-        scope={stableScope}
-        entries={normalEntries}
-        preselectCustomerId={preselectCustomerId}
-        eventSettings={eventSettings}
-        profiles={profiles}
-        onProfileChange={onProfileChange}
-        onCreated={(token, link) => {
+        onCreated={(token, link, oldId, partial) => {
           setGenerateOpen(false);
-          setPreselectCustomerId(undefined);
-          recordIssuedLink(token, link, false);
+          recordIssuedLink(token, link, Boolean(oldId), oldId);
+          if (partial) setBanner({ tone: 'info', linkId: link.linkId, message: partial });
         }}
         onDuplicateWithoutToken={() => {
           setGenerateOpen(false);
@@ -4289,20 +3633,14 @@ export default function CustomerPortalLinksPage({
           });
           void refresh();
         }}
-        onRefresh={() => void refresh()}
-      />
+      />}
 
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onConfirm={runConfirm} />
 
-      <SettingsDialog
-        link={editing}
-        scope={stableScope}
-        eventSettings={eventSettings}
-        profiles={profiles}
-        onProfileChange={onProfileChange}
-        onClose={() => setEditing(null)}
-        onRefresh={() => void refresh()}
-        onSaved={updated => {
+      {editing && data && <SettingsDialog key={editing.linkId + '/' + editing.revision} context={editorContext}
+        link={editing} latest={data.links.find(item => item.linkId === editing.linkId)} initialFocusGroup={initialFocusGroup}
+        onClose={() => setEditing(null)} onReload={setEditing}
+        onSaved={(updated, partial) => {
           const maybeToken = readPortalLinkToken(updated);
           if (maybeToken) {
             setIssuedTokensByLinkId(previous => ({ ...previous, [updated.linkId]: maybeToken }));
@@ -4311,51 +3649,13 @@ export default function CustomerPortalLinksPage({
           setConflictNotice('');
           setBanner({
             tone: 'ok',
-            message: `已更新「${displayCustomerName(updated.customerName)}」的分享链接设置。`,
+            message: partial ?? `已更新「${displayCustomerName(updated.customerName)}」的分享链接设置。`,
             linkId: updated.linkId,
             customerName: displayCustomerName(updated.customerName),
           });
           void refresh();
         }}
-      />
-
-      <LinkControlsDialog
-        link={controlsLink}
-        scope={stableScope}
-        eventSettings={eventSettings}
-        onClose={() => setControlsLinkId(null)}
-        onRefresh={() => void refresh()}
-        onSaved={updated => {
-          setControlsLinkId(null);
-          setConflictNotice('');
-          setBanner({
-            tone: 'ok',
-            message: `已更新「${displayCustomerName(updated.customerName)}」的即时直通与截单设置。`,
-            linkId: updated.linkId,
-            customerName: displayCustomerName(updated.customerName),
-          });
-          void refresh();
-        }}
-      />
-
-      <LinkChatPermissionsDialog
-        link={chatPermLink}
-        chatRooms={data?.chatRooms ?? []}
-        scope={stableScope}
-        onClose={() => setChatPermLinkId(null)}
-        onRefresh={() => void refresh()}
-        onSaved={updated => {
-          setChatPermLinkId(null);
-          setConflictNotice('');
-          setBanner({
-            tone: 'ok',
-            message: `已更新「${displayCustomerName(updated.customerName)}」的现场聊天室授权。`,
-            linkId: updated.linkId,
-            customerName: displayCustomerName(updated.customerName),
-          });
-          void refresh();
-        }}
-      />
+      />}
 
     </section>
   );
