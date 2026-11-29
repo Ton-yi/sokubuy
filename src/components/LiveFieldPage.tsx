@@ -69,7 +69,11 @@ import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { toggleFieldSelection } from '../lib/field-selection.ts';
 import { useSelectionExitGuard } from './useSelectionExitGuard.ts';
-import { fieldTodoCandidates, matchesBoothPurchaseFilter, matchesFieldTask, matchesTaskSearch, purchaseFilters, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
+import {
+  cyclePurchaseStatusFilter, fieldTodoCandidates, isPurchaseStatusFilterEmpty, matchesBoothPurchaseFilter,
+  matchesFieldTask, matchesTaskSearch, matchesUnallocatedPurchaseFilter, purchaseStatusFilterSummary,
+  taskSearchTerms, type PurchaseStatusFilter,
+} from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import type { Rect } from '../domain/types.ts';
@@ -205,8 +209,6 @@ function chatBoothStatus(group: FieldBoothTodo, states: ReadonlyMap<string, Fiel
   return done ? 'partial' : 'pending';
 }
 
-const purchaseFilterLabel = (value: PurchaseFilter) => purchaseFilters.find(([key]) => key === value)?.[1];
-
 function comparisonReceiptProductKey(row: CloudDemandTask, state?: FieldTaskState) {
   const receipt = state?.boothPurchase;
   return receipt ? receipt.memberProductKey ?? fieldBoothProductGroups([row])[0]?.key : undefined;
@@ -311,7 +313,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return true;
   }, []);
   const [query, setQuery] = useState('');
-  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
+  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseStatusFilter | undefined>();
   const [comparisonLayout, setComparisonLayout] = useState<'display' | 'edit'>('display');
   const [comparisonFilters, setComparisonFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
   const [comparisonShareOpen, setComparisonShareOpen] = useState(false);
@@ -1889,12 +1891,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const searchTerms = useMemo(() => taskSearchTerms(query), [query]);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: inDeferred ? null : selectedDay },
     searchTerms.join(' '), !accessLost && (tab === 'tasks' || tab === 'differences'));
-  const activePurchaseFilter = purchaseFilter ?? 'all';
+  const purchaseFilterEmpty = isPurchaseStatusFilterEmpty(purchaseFilter);
   const todoFocus = focusedTodoBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedTodoBooth)) ?? focusedTodoBooth);
   const todoFocusGroup = todoFocus?.groupId ? boothsById.get(todoFocus.groupId) : undefined;
   const matchingBoothIds = useMemo(() => new Set([...boothsById.values()]
-    .filter(group => matchesBoothPurchaseFilter(group, displayedStates, activePurchaseFilter)).map(group => group.id)),
-    [boothsById, displayedStates, activePurchaseFilter]);
+    .filter(group => matchesBoothPurchaseFilter(group, displayedStates, purchaseFilter)).map(group => group.id)),
+    [boothsById, displayedStates, purchaseFilter]);
   const shown = fieldTodoCandidates(rows, dayRows, { mapId, dayWithoutMap, inDeferred, searchTerms, assignedToMe, purchaseFilter }).filter(row => {
     const state = states.get(row.taskId);
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
@@ -1914,14 +1916,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     chromeScroll.current = { top: mainViewport.current?.scrollTop ?? 0, distance: 0 };
   }, [tab, focusedTodoBooth, todoFocusId]);
-  const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || activePurchaseFilter === 'all'
+  const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || purchaseFilterEmpty
     && matchesTaskSearch(searchTerms, [row.boothCode, row.itemName, row.signingNote]));
   const comparisonFocus = focusedComparisonBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedComparisonBooth)) ?? focusedComparisonBooth);
   const comparisonFocusGroup = comparisonFocus?.groupId ? boothsById.get(comparisonFocus.groupId) : undefined;
   const comparisonFocusId = comparisonFocusGroup?.id;
   const comparisonUnallocatedAll = (data?.snapshot.unallocatedItems ?? []).filter(item => item.eventDay === selectedDay);
   const comparisonUnallocatedSearched = comparisonUnallocatedAll.filter(item =>
-    (activePurchaseFilter === 'all' || activePurchaseFilter === (item.quantity ? 'purchased' : 'unavailable'))
+    matchesUnallocatedPurchaseFilter(item.quantity, purchaseFilter)
     && matchesTaskSearch(searchTerms, [item.boothCode, item.boothName, item.hallName, item.itemName, '未分配']));
   // Classified only while the comparison tab is open.
   const comparisonKinds = useMemo(() => {
@@ -1951,7 +1953,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   // Exports, KPIs and the inline editor use only rows that match every filter. The chat-focused booth may
   // stay visible in the list, but it never leaks into the totals.
   const comparisonStrictRows = dayRows.filter(row =>
-    matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, activePurchaseFilter, commentSearch.matches.get(row.taskId))
+    matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, purchaseFilter, commentSearch.matches.get(row.taskId))
     && matchesComparisonFilters({ customerName: row.customerName, venueName: row.venueName ?? '', hallName: row.hallName,
       kind: comparisonKinds.get(row.taskId) ?? 'pending' }, comparisonFilters));
   const comparisonStrictIds = new Set(comparisonStrictRows.map(row => row.taskId));
@@ -1959,7 +1961,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     ? dayRows.filter(row => comparisonStrictIds.has(row.taskId) || fieldBoothTodoKey(row) === comparisonFocusId) : comparisonStrictRows;
   const comparisonUnallocatedItems = comparisonUnallocatedSearched.filter(item =>
     matchesComparisonFilters({ customerName: null, venueName: comparisonItemVenue(item.hallName), hallName: item.hallName, kind: 'diff' }, comparisonFilters));
-  const comparisonScoped = !isComparisonFiltersClean(comparisonFilters) || searchTerms.length > 0 || activePurchaseFilter !== 'all';
+  const comparisonScoped = !isComparisonFiltersClean(comparisonFilters) || searchTerms.length > 0 || !purchaseFilterEmpty;
   const isMemberPendingAllocation = (state: FieldTaskState | undefined) =>
     Boolean(state?.boothPurchase?.pendingAllocation && (state.boothPurchase.memberPendingAllocation ?? !state.purchase));
   const comparisonScope = tab === 'differences' ? (() => {
@@ -3220,7 +3222,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </article>)}
           </section>}
           {!visibleBooths.length && !shownReminders.length && !todoFocus && <p className="field-empty" role="status">{!data && !readError ? '正在读取共享任务…'
-            : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && activePurchaseFilter === 'all' ? '没有滞后任务' : '没有符合条件的待办'}</p>}
+            : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && purchaseFilterEmpty ? '没有滞后任务' : '没有符合条件的待办'}</p>}
           </div>
           {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
@@ -3378,10 +3380,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onNextMap={!sheet && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
           if (sheet || item !== tab || !listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
-            status={activePurchaseFilter}
+            statusFilter={purchaseFilter}
             nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
-            onStatus={value => { clearListFocus(); setPurchaseFilter(value); }}
-            onResetStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
+            onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
+            onClearStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
             mine={item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
@@ -3408,7 +3410,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         input={{
           eventName: activity?.eventName ?? '购买对照', dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme,
           scopeChips: comparisonScopeLabels(comparisonFilters, {
-            purchase: activePurchaseFilter === 'all' ? undefined : purchaseFilterLabel(activePurchaseFilter),
+            purchase: purchaseStatusFilterSummary(purchaseFilter),
             search: searchTerms.join(' '),
           }),
           rows: comparisonShareRows(), fileKey: eventId,

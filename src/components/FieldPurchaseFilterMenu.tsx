@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, ChevronUp, Route, UserCheck, X } from 'lucide-react';
-import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
+import { Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Route, UserCheck, X } from 'lucide-react';
+import { purchaseFilters, type PurchaseFilter, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
 import type { FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
@@ -17,9 +17,9 @@ export type FieldPurchaseFilterSortProps = {
 
 export type FieldPurchaseFilterMenuProps = {
   label: string;
-  status: PurchaseFilter;
-  onStatus: (status: PurchaseFilter) => void;
-  onResetStatus?: () => void;
+  statusFilter?: PurchaseStatusFilter;
+  onToggleStatus: (status: PurchaseStatusKey) => void;
+  onClearStatus: () => void;
   mine?: { active: boolean; toggle: () => void };
   sort?: FieldPurchaseFilterSortProps;
   nativeTap?: boolean;
@@ -38,9 +38,9 @@ const statusChipLabels: Record<PurchaseFilter, string> = {
 
 export default function FieldPurchaseFilterMenu({
   label,
-  status,
-  onStatus,
-  onResetStatus,
+  statusFilter,
+  onToggleStatus,
+  onClearStatus,
   mine,
   sort,
   nativeTap = true,
@@ -60,7 +60,8 @@ export default function FieldPurchaseFilterMenu({
   const isFollowingAppliedRoute = Boolean(
     activeRoute && sort?.appliedRouteId && activeRoute.id === sort.appliedRouteId,
   );
-  const activeFilterCount = (status !== 'all' ? 1 : 0)
+  const activeStatusCount = Object.values(statusFilter ?? {}).filter(mode => mode === 'include' || mode === 'exclude').length;
+  const activeFilterCount = activeStatusCount
     + (mine?.active ? 1 : 0)
     + (sort?.incompleteFirst ? 1 : 0)
     + (sort?.activeRouteId ? 1 : 0);
@@ -76,25 +77,19 @@ export default function FieldPurchaseFilterMenu({
     setRoutePickerOpen(false);
   }
 
+  function handleResetAll() {
+    if (activeStatusCount > 0) onClearStatus();
+    if (mine?.active) mine.toggle();
+    if (sort?.incompleteFirst) sort.onToggleIncompleteFirst();
+    if (sort?.activeRouteId) sort.onSelectRoute(null);
+    setRoutePickerOpen(false);
+  }
+
   function openMenu() {
     setOpen(previous => {
       if (previous) setRoutePickerOpen(false);
       return !previous;
     });
-  }
-
-  function handleStatusSelect(next: PurchaseFilter) {
-    onStatus(next);
-    if (!isMultiDimension) closeMenu();
-  }
-
-  function handleReset() {
-    if (onResetStatus) onResetStatus();
-    else if (status !== 'all') onStatus('all');
-    if (mine?.active) mine.toggle();
-    if (sort?.incompleteFirst) sort.onToggleIncompleteFirst();
-    if (sort?.activeRouteId) sort.onSelectRoute(null);
-    setRoutePickerOpen(false);
   }
 
   const triggerGestures = useFieldGesture({
@@ -251,7 +246,7 @@ export default function FieldPurchaseFilterMenu({
                     <button
                       type="button"
                       className="field-filter-dialog__reset"
-                      onClick={handleReset}
+                      onClick={handleResetAll}
                     >
                       重置
                     </button>
@@ -268,21 +263,35 @@ export default function FieldPurchaseFilterMenu({
               </div>
 
               <div className="field-filter-section">
-                <div className="field-filter-section__label">购买状态</div>
+                <div className="field-filter-section__head">
+                  <span className="field-filter-section__label">购买状态</span>
+                  <span className="field-filter-section__hint" aria-hidden="true">点选筛选 · 再点排除</span>
+                </div>
                 <div className="field-filter-status-grid" role="group" aria-label="购买状态">
                   {purchaseFilters.map(([value]) => {
-                    const selected = status === value;
+                    const mode = value === 'all' ? (activeStatusCount === 0 ? 'include' : 'off') : statusFilter?.[value] ?? 'off';
+                    const label = statusChipLabels[value];
+                    const ariaLabel = value === 'all'
+                      ? label
+                      : mode === 'include'
+                        ? `${label}（已筛选，点击切换为排除）`
+                        : mode === 'exclude'
+                          ? `${label}（已排除，点击取消）`
+                          : label;
                     return (
                       <button
                         key={value}
                         type="button"
                         className="field-filter-chip"
-                        aria-pressed={selected}
+                        aria-pressed={mode === 'exclude' ? 'mixed' : mode === 'include'}
+                        aria-label={ariaLabel}
                         data-value={value}
-                        onClick={() => handleStatusSelect(value)}
+                        data-mode={mode}
+                        onClick={() => value === 'all' ? onClearStatus() : onToggleStatus(value)}
                       >
-                        <span className="field-filter-chip__label">{statusChipLabels[value]}</span>
-                        {selected && <Check className="field-filter-chip__check" size={13} aria-hidden="true" />}
+                        <span className="field-filter-chip__label">{label}</span>
+                        {mode === 'include' && <Check className="field-filter-chip__check" size={13} aria-hidden="true" />}
+                        {mode === 'exclude' && <Ban className="field-filter-chip__check field-filter-chip__check--exclude" size={13} aria-hidden="true" />}
                       </button>
                     );
                   })}

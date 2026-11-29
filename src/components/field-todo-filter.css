@@ -312,6 +312,23 @@
   text-transform: uppercase;
 }
 
+.field-filter-section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.field-filter-section__hint {
+  flex: none;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: var(--ui-ink-subtle);
+  letter-spacing: 0.01em;
+  font-weight: 500;
+}
+
 /* Status 3-column pill grid */
 .field-filter-status-grid {
   display: grid;
@@ -373,6 +390,28 @@
 
 .live-field-page .live-field-task-nav__picker .field-filter-chip[aria-pressed='true']:hover {
   background: color-mix(in oklch, var(--ui-accent-soft) 70%, var(--ui-accent));
+}
+
+.live-field-page .live-field-task-nav__picker .field-filter-chip[data-mode='exclude'] {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-weight: 600;
+}
+
+.live-field-page .live-field-task-nav__picker .field-filter-chip[data-mode='exclude']:hover {
+  background: color-mix(in oklch, var(--ui-danger-bg) 72%, var(--ui-danger-fg));
+}
+
+.field-filter-chip[data-mode='exclude'] .field-filter-chip__label {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  opacity: 0.88;
+}
+
+.field-filter-chip__check--exclude {
+  color: var(--ui-danger-fg);
 }
 
 /* Toggle & drill-down rows */
