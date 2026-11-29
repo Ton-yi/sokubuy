@@ -37,6 +37,9 @@ test('older profiles receive the default map gestures and highlight order', () =
   assert.equal(Object.keys(FIELD_MAP_COLORS).length, 12);
   assert.equal(map.backgroundOpacity, 100);
   assert.equal(map.boothPrefix, 'template');
+  assert.equal(map.mapControlsCorner, 'bottom-right');
+  assert.equal(map.routeNavLowCorner, 'bottom-right');
+  assert.equal(map.routeNavMiddlePlacement, 'sheet');
 });
 
 test('personal map prefix settings survive reload and use the template by default', () => {

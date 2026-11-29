@@ -179,7 +179,6 @@ body.field-document-lock {
 .live-field-route-preview-actions button { min-height:40px; }
 .live-field-route-navigation { display:flex; gap:8px; }
 .live-field-route-navigation button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:44px; }
-.live-field-map-context .live-field-route-navigation button { background:var(--ui-surface-lowest); box-shadow:0 2px 9px var(--ui-shadow-color); }
 .live-field-route-sheet-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
 .live-field-route-confirm-slot { display:flex; margin-inline-start:auto; }
 .live-field-route-confirm-slot:empty { display:none; }

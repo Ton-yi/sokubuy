@@ -59,44 +59,96 @@
   color:var(--ui-ink);
   pointer-events:none;
 }
-.field-map-camera-controls {
+.field-map-corner-dock {
   position:absolute;
-  inset:auto max(14px,env(safe-area-inset-right,0px)) var(--field-map-controls-bottom,78px) auto;
+  z-index:2;
+  display:flex;
+  gap:8px;
+  pointer-events:none;
+  opacity:1;
+  visibility:visible;
+  isolation:isolate;
+  transition:opacity 150ms ease,visibility 0s linear;
+}
+.field-map-corner-dock > * { pointer-events:auto; }
+.field-map-corner-dock[data-controls-hidden] {
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+  transition-delay:0s,150ms;
+}
+.field-map-corner-dock[data-controls-hidden] > * { pointer-events:none; }
+.field-map-corner-dock[data-corner='bottom-right'],
+.field-map-corner-dock[data-corner='top-right'] {
+  right:max(14px,env(safe-area-inset-right,0px));
+}
+.field-map-corner-dock[data-corner='bottom-left'],
+.field-map-corner-dock[data-corner='top-left'] {
+  left:max(14px,env(safe-area-inset-left,0px));
+}
+.field-map-corner-dock[data-corner='bottom-right'],
+.field-map-corner-dock[data-corner='bottom-left'] {
+  bottom:var(--field-map-controls-bottom,78px);
+  align-items:flex-end;
+}
+.field-map-corner-dock[data-corner='top-right'],
+.field-map-corner-dock[data-corner='top-left'] {
+  top:calc(var(--live-field-safe-top,env(safe-area-inset-top,0px)) + 68px);
+  align-items:flex-start;
+}
+.field-map-camera[data-detail-open] .field-map-corner-dock[data-map-float-bottom='true'] {
+  bottom:calc(var(--live-field-map-sheet-height,40%) + 10px);
+}
+/* fieldMapSheetDrag translates bottom docks by -height while dragging, so the
+   layout anchor must switch to 10px to keep the visual bottom unchanged. */
+.field-map-camera[data-detail-open] .field-map-corner-dock[data-map-float-bottom='true'][data-sheet-moving='true'] {
+  bottom:10px;
+}
+.field-map-camera-controls,
+.field-map-route-nav {
   display:grid;
   overflow:hidden;
   border:1px solid var(--ui-border-subtle);
   border-radius:14px;
   background:var(--ui-surface-lowest);
-  box-shadow:0 3px 12px var(--ui-shadow-color);
+  box-shadow:0 1px 2px var(--ui-shadow-color),0 6px 18px var(--ui-shadow-color);
   touch-action:manipulation;
-  opacity:1;
-  visibility:visible;
-  transition:opacity 150ms ease,visibility 0s linear;
 }
-.field-map-camera-controls[data-controls-hidden] { opacity:0; visibility:hidden; pointer-events:none; transition-delay:0s,150ms; }
-.field-map-camera[data-detail-open] .field-map-camera-controls {
-  bottom:calc(var(--live-field-map-sheet-height,40%) + 10px);
-}
-/* fieldMapSheetDrag translates the controls by -height while dragging, so the
-   layout anchor must switch to 10px to keep the visual bottom unchanged. */
-.field-map-camera[data-detail-open] .field-map-camera-controls[data-sheet-moving='true'] {
-  bottom:10px;
-}
-.field-map-camera-controls > button {
+.field-map-route-nav { grid-auto-flow:column; }
+.field-map-camera-controls > button,
+.field-map-route-nav > button {
   display:grid;
   width:44px;
   height:44px;
   place-items:center;
   padding:0;
+  margin:0;
+  border:0;
   color:var(--ui-ink);
   background:var(--ui-surface-lowest);
+  font:inherit;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+  transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease;
 }
 .field-map-camera-controls > button + button { border-top:1px solid var(--ui-border-subtle); }
+.field-map-route-nav > button + button { border-inline-start:1px solid var(--ui-border-subtle); }
+.field-map-camera-controls > button:disabled,
+.field-map-route-nav > button:disabled { opacity:.38; cursor:default; }
+.field-map-camera-controls > button:not(:disabled):is(:hover,:focus-visible),
+.field-map-route-nav > button:not(:disabled):is(:hover,:focus-visible) { background:var(--ui-surface-base); }
+.field-map-camera-controls > button:not(:disabled):active,
+.field-map-route-nav > button:not(:disabled):active {
+  background:var(--ui-surface-high,var(--ui-surface-base));
+  transition-duration:0s;
+}
 @media (max-height:500px) and (orientation:landscape) {
   .field-map-camera[data-detail-open] .field-map-camera-controls { grid-auto-flow:column; }
   .field-map-camera[data-detail-open] .field-map-camera-controls > button + button { border-top:0; border-inline-start:1px solid var(--ui-border-subtle); }
 }
-.field-map-camera-controls > button:is(:hover,:focus-visible) { background:var(--ui-surface-base); }
 @media (prefers-reduced-motion:reduce) {
-  .field-map-camera-controls,.field-map-camera-controls[data-controls-hidden] { transition:none; }
+  .field-map-corner-dock,
+  .field-map-corner-dock[data-controls-hidden],
+  .field-map-camera-controls > button,
+  .field-map-route-nav > button { transition:none; }
 }

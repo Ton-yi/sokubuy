@@ -48,6 +48,17 @@ export type FieldMapHighlightRule = keyof typeof FIELD_MAP_HIGHLIGHT_LABELS;
 export const FIELD_MAP_BOOTH_PREFIX_OPTIONS = ['template', 'show', 'hide'] as const;
 export type FieldMapBoothPrefix = typeof FIELD_MAP_BOOTH_PREFIX_OPTIONS[number];
 
+export const FIELD_MAP_CORNERS = ['bottom-left', 'bottom-right', 'top-left', 'top-right'] as const;
+export type FieldMapCorner = typeof FIELD_MAP_CORNERS[number];
+export type FieldRouteNavMiddlePlacement = 'sheet' | FieldMapCorner;
+
+export const FIELD_MAP_CORNER_LABELS: Record<FieldMapCorner, string> = {
+  'bottom-left': '靠左下',
+  'bottom-right': '靠右下',
+  'top-left': '靠左上',
+  'top-right': '靠右上',
+};
+
 export const FIELD_MAP_SHEET_MIDDLE_PERCENT = { min: 25, max: 75, default: 42 } as const;
 
 export type FieldMapHighlightSetting = { rule: FieldMapHighlightRule; color: FieldMapColor; opacity: number };
@@ -58,6 +69,9 @@ export type FieldMapPreferences = {
   showZoomButtons: boolean;
   mapSheetMiddlePercent: number;
   boothPrefix: FieldMapBoothPrefix;
+  mapControlsCorner: FieldMapCorner;
+  routeNavLowCorner: FieldMapCorner;
+  routeNavMiddlePlacement: FieldRouteNavMiddlePlacement;
 };
 
 const defaultHighlights: readonly FieldMapHighlightSetting[] = [
@@ -82,6 +96,9 @@ export function defaultFieldMapPreferences(): FieldMapPreferences {
     mapSheetMiddlePercent: FIELD_MAP_SHEET_MIDDLE_PERCENT.default,
     showZoomButtons: true,
     boothPrefix: 'template',
+    mapControlsCorner: 'bottom-right',
+    routeNavLowCorner: 'bottom-right',
+    routeNavMiddlePlacement: 'sheet',
   };
 }
 
@@ -95,6 +112,15 @@ function readPercent(value: unknown, fallback: number, min = 0, max = 100) {
 
 function readAction(value: unknown, fallback: FieldMapBoothAction): FieldMapBoothAction {
   return FIELD_MAP_BOOTH_ACTIONS.find(action => action === value) ?? fallback;
+}
+
+function readCorner(value: unknown, fallback: FieldMapCorner): FieldMapCorner {
+  return FIELD_MAP_CORNERS.find(corner => corner === value) ?? fallback;
+}
+
+function readMiddlePlacement(value: unknown, fallback: FieldRouteNavMiddlePlacement): FieldRouteNavMiddlePlacement {
+  if (value === 'sheet') return 'sheet';
+  return FIELD_MAP_CORNERS.find(corner => corner === value) ?? fallback;
 }
 
 function isColor(value: unknown): value is FieldMapColor {
@@ -131,6 +157,9 @@ export function parseFieldMapPreferences(value: unknown): FieldMapPreferences {
     mapSheetMiddlePercent: readPercent(settings.mapSheetMiddlePercent, defaults.mapSheetMiddlePercent,
       FIELD_MAP_SHEET_MIDDLE_PERCENT.min, FIELD_MAP_SHEET_MIDDLE_PERCENT.max),
     boothPrefix: FIELD_MAP_BOOTH_PREFIX_OPTIONS.find(option => option === settings.boothPrefix) ?? defaults.boothPrefix,
+    mapControlsCorner: readCorner(settings.mapControlsCorner, defaults.mapControlsCorner),
+    routeNavLowCorner: readCorner(settings.routeNavLowCorner, defaults.routeNavLowCorner),
+    routeNavMiddlePlacement: readMiddlePlacement(settings.routeNavMiddlePlacement, defaults.routeNavMiddlePlacement),
   };
 }
 

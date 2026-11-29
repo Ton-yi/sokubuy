@@ -334,15 +334,38 @@
   opacity: 0.78;
 }
 
-/* ── Swipe card stack ───────────────────────────────────────────────────── */
-.field-settings-swipe-card {
-  display: grid; gap: 8px;
+/* ── Swipe card stack & nested option blocks ────────────────────────────── */
+.field-settings-swipe-card,
+.field-settings-subblock {
+  display: grid; gap: 10px;
   padding: 12px; border-radius: var(--ui-r-sm);
   background: var(--ui-surface-base);
   border: 1px solid var(--ui-border-hairline);
+  min-width: 0;
 }
-.field-settings-swipe-card > strong { font-size: 13px; font-weight: 650; color: var(--ui-ink); }
+.field-settings-swipe-card > strong,
+.field-settings-subblock > strong { font-size: 13px; font-weight: 650; color: var(--ui-ink); }
 .field-settings-swipe-card + .field-settings-swipe-card { margin-top: 10px; }
+.field-settings-subblock-divider {
+  border-top: 1px solid var(--ui-border-hairline);
+  margin-top: 2px;
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.field-settings-subblock .field-settings-segmented-row,
+.field-settings-subblock-divider .field-settings-segmented-row { min-width: 0; }
+.field-settings-subblock .field-settings-hint,
+.field-settings-subblock-divider .field-settings-hint { margin-top: -2px; }
+@media (max-width: 360px) {
+  .field-settings-subblock,
+  .field-settings-swipe-card { padding: 10px; }
+  .field-settings-subblock .field-settings-segmented-row :where([role="radiogroup"], [role="tablist"]),
+  .field-settings-subblock-divider .field-settings-segmented-row :where([role="radiogroup"], [role="tablist"]) {
+    font-size: 11px;
+  }
+}
 
 /* ── Reset footer ───────────────────────────────────────────────────────── */
 .field-settings-reset-footer {
