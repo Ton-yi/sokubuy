@@ -68,7 +68,9 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, width, height, 
         const code = joined?.code ?? unit.code;
         const area = joined?.area ?? unit.hitArea;
         const routeStop = routeCodes?.has(code) ? code === currentRouteCode ? 'current' : 'included' : undefined;
-        const fill = routeCodes ? routeStop === 'current' ? '#d6362c96' : routeStop ? '#d66b4152' : undefined : highlight?.(code);
+        const fill = routeCodes
+          ? routeStop ? highlight?.(code) ?? (routeStop === 'current' ? '#d6362c96' : '#d66b4152') : undefined
+          : highlight?.(code);
         return <g key={unit.id} data-field-booth={code} data-field-route-stop={routeStop}
           className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`} role="button" tabIndex={0}
           aria-label={`${code}${joined ? '，合摊' : ''}，${requestLabel?.(code) ?? `${requestCount(code)} 项需求`}`} onClick={event => clickBooth(event, code)}

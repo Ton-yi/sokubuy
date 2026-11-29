@@ -1065,7 +1065,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function openMapCell(code: string, target: SVGElement) {
     if (routeVisit) {
-      const index = routeVisit.route.stops.findIndex(stop => routeBoothCode(stop) === code);
+      const liveOpts = routeLiveOptions(routeVisit.mode);
+      const index = routeVisit.route.stops.findIndex((stop, stopIndex) =>
+        routeBoothCode(stop) === code
+          && (routeVisit.mode !== 'live' || !isLiveRouteStopSkipped(stop, stopIndex, liveOpts)));
       if (index >= 0) showRouteStop({ ...routeVisit, index }, target);
       return;
     }
@@ -1800,9 +1803,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   );
   useEffect(() => {
     if (!sheet && routeVisit?.mode === 'live' && routeLiveIsComplete && routeVisit.index < routeVisit.route.stops.length) {
-      setRouteVisit(current => current && current.mode === 'live' && current.route.id === routeVisit.route.id
-        ? { ...current, index: current.route.stops.length }
-        : current);
+      const finishedRoute = routeVisit.route;
+      const endIndex = finishedRoute.stops.length;
+      setRouteVisit(current => {
+        if (!current || current.mode !== 'live' || current.route.id !== finishedRoute.id) return current;
+        if (current.route === finishedRoute && current.index === endIndex) return current;
+        return { ...current, route: finishedRoute, index: endIndex };
+      });
     }
   }, [sheet, routeVisit, routeLiveIsComplete]);
 
@@ -2083,13 +2090,17 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     [availableRoutes],
   );
   const visibleBooths = useMemo(
-    () => sortFieldTodoBooths(groupFieldBoothTodos(shown), displayedStates, {
-      inDeferred,
-      deferralRows,
-      incompleteFirst: todoIncompleteFirst,
-      route: !inDeferred ? effectiveTodoSortRoute : undefined,
-    }),
-    [shown, displayedStates, inDeferred, deferralRows, todoIncompleteFirst, effectiveTodoSortRoute],
+    () => sortFieldTodoBooths(
+      groupFieldBoothTodos(shown).map(group => boothsById.get(group.id) ?? group),
+      displayedStates,
+      {
+        inDeferred,
+        deferralRows,
+        incompleteFirst: todoIncompleteFirst,
+        route: !inDeferred ? effectiveTodoSortRoute : undefined,
+      },
+    ),
+    [shown, boothsById, displayedStates, inDeferred, deferralRows, todoIncompleteFirst, effectiveTodoSortRoute],
   );
   const swipeList = JSON.stringify([teamId, eventId, mapId, selectedDay, tab, inDeferred, tab === 'map' ? mapQuery : null]);
   const swipeGroups = tab === 'tasks' ? visibleBooths : tab === 'map' && mapSearch ? mapGroups : [];
@@ -2930,7 +2941,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        {routeOwnsEntrySheet && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
+        {routeOwnsEntrySheet && !hiddenDetailSections.includes('notes') && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
           <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
         )}
         <FieldDetailSections order={sectionOrder} sections={{
@@ -3085,7 +3096,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
             boothProductRows={code => {
-              if (routeVisit && !routeVisit.route.stops.some(stop => routeBoothCode(stop) === code)) return undefined;
+              if (routeVisit) {
+                const liveOpts = activeRouteLiveOptions ?? routeLiveOptions(routeVisit.mode);
+                const matched = routeVisit.route.stops.some((stop, stopIndex) =>
+                  routeBoothCode(stop) === code
+                    && (routeVisit.mode !== 'live' || !isLiveRouteStopSkipped(stop, stopIndex, liveOpts)));
+                if (!matched) return undefined;
+              }
               const booth = mapBoothEntry(code);
               if (!booth) return undefined;
               return (booth.groupId && boothsById.get(booth.groupId)?.summary.products.length) || 0;
@@ -3364,6 +3381,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             status={activePurchaseFilter}
             nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
             onStatus={value => { clearListFocus(); setPurchaseFilter(value); }}
+            onResetStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
             mine={item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);

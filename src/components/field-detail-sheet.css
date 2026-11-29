@@ -177,7 +177,8 @@
   }
 }
 /* Reserve compact note-bar space only when the booth actually renders a note bar. */
-.field-page .field-backdrop[data-map-preview]:has(.field-route-note-bar) {
+.field-page .field-backdrop[data-map-preview]:has(.field-route-note-bar),
+.field-page:has(.field-backdrop[data-map-preview] .field-route-note-bar) .field-map-camera-stop {
   --map-compact-note-bar:34px;
 }
 /* An empty booth has the plain two-row heading instead of a 38px detail grid.

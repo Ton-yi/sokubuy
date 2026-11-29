@@ -133,6 +133,10 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
       // Grip always drives the sheet directly.
       if (grip) return true;
       if (target.closest(hardExcluded)) return false;
+      // An expanded route note bar with vertical overflow owns vertical scrolling
+      // so users can read long notes or attachments without dragging the sheet.
+      const noteBody = target.closest<HTMLElement>('.field-route-note-bar__body');
+      if (noteBody && noteBody.scrollHeight > noteBody.clientHeight + 1) return false;
       // A range input explicitly owns vertical input via arrow keys and horizontal drags.
       if (target instanceof HTMLInputElement && target.type === 'range') return false;
       return true;

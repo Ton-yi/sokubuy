@@ -19,6 +19,7 @@ export type FieldPurchaseFilterMenuProps = {
   label: string;
   status: PurchaseFilter;
   onStatus: (status: PurchaseFilter) => void;
+  onResetStatus?: () => void;
   mine?: { active: boolean; toggle: () => void };
   sort?: FieldPurchaseFilterSortProps;
   nativeTap?: boolean;
@@ -39,6 +40,7 @@ export default function FieldPurchaseFilterMenu({
   label,
   status,
   onStatus,
+  onResetStatus,
   mine,
   sort,
   nativeTap = true,
@@ -87,7 +89,8 @@ export default function FieldPurchaseFilterMenu({
   }
 
   function handleReset() {
-    if (status !== 'all') onStatus('all');
+    if (onResetStatus) onResetStatus();
+    else if (status !== 'all') onStatus('all');
     if (mine?.active) mine.toggle();
     if (sort?.incompleteFirst) sort.onToggleIncompleteFirst();
     if (sort?.activeRouteId) sort.onSelectRoute(null);
