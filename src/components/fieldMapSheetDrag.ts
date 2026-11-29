@@ -68,9 +68,38 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
   let drag: { from: number; stops: MapSheetStops; last: Point; velocity: number; start: Point; launch: number; launchAt: number;
     headerBias: number; bodyBias: number; biasOriginY: number; biasMaxTravel: number } | undefined;
 
-  function cameraControls(): HTMLElement | null {
-    return page && typeof page.querySelector === 'function'
-      ? page.querySelector<HTMLElement>('.field-map-camera-controls') : null;
+  function bottomFloatingControls(): HTMLElement[] {
+    if (!page) return [];
+    const seen = new Set<HTMLElement>();
+    const results: HTMLElement[] = [];
+    const collect = (nodes: Iterable<HTMLElement>) => {
+      for (const node of nodes) {
+        if (!node || seen.has(node)) continue;
+        if (typeof node.closest === 'function' && node.closest('[data-map-float-top]')) continue;
+        seen.add(node);
+        results.push(node);
+      }
+    };
+    if (typeof page.querySelectorAll === 'function') {
+      collect(page.querySelectorAll<HTMLElement>('[data-map-float-bottom="true"]'));
+      if (results.length > 0) return results;
+      collect(page.querySelectorAll<HTMLElement>('.field-map-camera-controls:not([data-map-float-top])'));
+      return results;
+    }
+    if (typeof page.querySelector === 'function') {
+      const dock = page.querySelector<HTMLElement>('[data-map-float-bottom="true"]')
+        ?? page.querySelector<HTMLElement>('.field-map-camera-controls:not([data-map-float-top])');
+      if (dock) collect([dock]);
+    }
+    return results;
+  }
+
+  function releaseFloatingControls() {
+    for (const controls of bottomFloatingControls()) {
+      delete controls.dataset.sheetMoving;
+      controls.style.removeProperty('transform');
+      controls.style.removeProperty('will-change');
+    }
   }
 
   function reducedMotion() {
@@ -99,8 +128,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
 
   function lockHeight(high: number) {
     if (lockedHigh === null) {
-      const controls = cameraControls();
-      if (controls) {
+      for (const controls of bottomFloatingControls()) {
         controls.dataset.sheetMoving = 'true';
         controls.style.willChange = 'transform';
       }
@@ -132,12 +160,7 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     sheet.style.removeProperty('will-change');
     sheet.style.removeProperty('pointer-events');
     delete sheet.dataset.mapTargetLevel;
-    const controls = cameraControls();
-    if (controls) {
-      delete controls.dataset.sheetMoving;
-      controls.style.removeProperty('transform');
-      controls.style.removeProperty('will-change');
-    }
+    releaseFloatingControls();
   }
 
   function writeVisuals({ headerT, body }: SheetVisuals) {
@@ -181,10 +204,17 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
     if (opacity < 1) sheet.style.opacity = String(opacity);
     else sheet.style.removeProperty('opacity');
     writeVisuals(visuals);
-    // Move the camera controls with the sheet's visible top; CSS pins them to
-    // bottom:10px while data-sheet-moving is set.
-    const controls = cameraControls();
-    if (controls) controls.style.transform = `translate3d(0, ${-Math.max(0, height)}px, 0)`;
+    // Move all bottom floating docks with the sheet's visible top; CSS pins them
+    // to bottom:10px while data-sheet-moving is set. Also ensure any dock that
+    // mounted mid-settle (e.g. crossing into low) adopts sheetMoving immediately.
+    const floatingOffset = `translate3d(0, ${-Math.max(0, height)}px, 0)`;
+    for (const controls of bottomFloatingControls()) {
+      if (controls.dataset.sheetMoving !== 'true') {
+        controls.dataset.sheetMoving = 'true';
+        controls.style.willChange = 'transform';
+      }
+      controls.style.transform = floatingOffset;
+    }
   }
 
   // Finger-driven visuals. Header geometry follows the low..middle band. The
@@ -293,15 +323,10 @@ export function createMapSheetDrag(sheet: HTMLElement, options: () => MapSheetOp
         sheet.style.pointerEvents = 'none';
         sheet.dataset.sheetMotion = 'closing';
         page?.style.setProperty('--live-field-map-sheet-height', '0px');
-        // Camera controls track the sheet's bottom via dataset.sheetMoving +
-        // translate3d; clear them AFTER the page height var is 0 so the +/−
-        // buttons line up at exact subpixel through the handoff.
-        const controls = cameraControls();
-        if (controls) {
-          delete controls.dataset.sheetMoving;
-          controls.style.removeProperty('transform');
-          controls.style.removeProperty('will-change');
-        }
+        // Bottom floating docks track the sheet's bottom via dataset.sheetMoving +
+        // translate3d; clear them AFTER the page height var is 0 so controls
+        // line up at exact subpixel through the handoff.
+        releaseFloatingControls();
         if (after) frame = requestAnimationFrame(() => { onSettled = undefined; after(); });
         return;
       }

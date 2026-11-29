@@ -31,6 +31,23 @@ import { fieldMarkLabel, useFieldMarks, type FieldLocationMark, type FieldMarkTa
 import { expandFieldMarkCommand, type FieldMarkCommand } from '../lib/field-mark-commands.ts';
 import type { FieldRouteStop } from '../lib/field-route.ts';
 import {
+  firstLiveRouteIndex,
+  formatRouteProgress,
+  isLiveRouteStopSkipped,
+  liveRouteNavigableIndices,
+  nextHighlightRouteStopIndex,
+  projectFieldMapRoute,
+  resolveFieldRouteNavPlacement,
+  stepLiveRouteIndex,
+  type FieldRouteLiveOptions,
+} from '../lib/field-route-live.ts';
+import {
+  resolveEffectiveTodoSortRoute,
+  sortFieldTodoBooths,
+  type FieldTodoRouteSortState,
+  type FieldTodoSortRouteOption,
+} from '../lib/field-todo-sort.ts';
+import {
   isFieldRouteArrowStyleEqual,
   resolveEffectiveFieldRouteStyle,
   serializeFieldRouteArrowStyle,
@@ -52,7 +69,11 @@ import { clearFieldMediaCache, releaseFieldMediaCache } from '../lib/field-media
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { toggleFieldSelection } from '../lib/field-selection.ts';
 import { useSelectionExitGuard } from './useSelectionExitGuard.ts';
-import { fieldTodoCandidates, matchesBoothPurchaseFilter, matchesFieldTask, matchesTaskSearch, purchaseFilters, taskSearchTerms, type PurchaseFilter } from '../lib/field-task-search.ts';
+import {
+  cyclePurchaseStatusFilter, fieldTodoCandidates, isPurchaseStatusFilterEmpty, matchesBoothPurchaseFilter,
+  matchesFieldTask, matchesTaskSearch, matchesUnallocatedPurchaseFilter, purchaseStatusFilterSummary,
+  taskSearchTerms, type PurchaseStatusFilter,
+} from '../lib/field-task-search.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import type { Rect } from '../domain/types.ts';
@@ -103,6 +124,7 @@ import FieldTeamTools from './FieldTeamTools.tsx';
 import FieldMarkPanel, { type FieldMarkSelection } from './FieldMarkPanel.tsx';
 import FieldRouteEditor from './FieldRouteEditor.tsx';
 import FieldRouteArrowSettings from './FieldRouteArrowSettings.tsx';
+import FieldRouteNoteBar from './FieldRouteNoteBar.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useFieldPurchaseQueue } from './useFieldPurchaseQueue.ts';
@@ -186,8 +208,6 @@ function chatBoothStatus(group: FieldBoothTodo, states: ReadonlyMap<string, Fiel
   if (done === group.rows.length) return unavailable === done ? 'unavailable' : 'complete';
   return done ? 'partial' : 'pending';
 }
-
-const purchaseFilterLabel = (value: PurchaseFilter) => purchaseFilters.find(([key]) => key === value)?.[1];
 
 function comparisonReceiptProductKey(row: CloudDemandTask, state?: FieldTaskState) {
   const receipt = state?.boothPurchase;
@@ -293,7 +313,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     return true;
   }, []);
   const [query, setQuery] = useState('');
-  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>();
+  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseStatusFilter | undefined>();
   const [comparisonLayout, setComparisonLayout] = useState<'display' | 'edit'>('display');
   const [comparisonFilters, setComparisonFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
   const [comparisonShareOpen, setComparisonShareOpen] = useState(false);
@@ -304,6 +324,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const summaryPress = useLongPressToggle({ onLongPress: toggleComparisonLayout, enabled: tab === 'differences' });
   const { theme: appearanceTheme } = useAppearance();
   const [assignedToMe, setAssignedToMe] = useState(false);
+  const [todoIncompleteFirst, setTodoIncompleteFirst] = useState(false);
+  const [todoRouteSort, setTodoRouteSort] = useState<FieldTodoRouteSortState>({ mode: 'auto' });
   const [selected, setSelected] = useState<Set<string> | null>(null);
   // Document-capture guard. When a toggle auto-exits multi-select (previous
   // !== null → null), the toolbar disappears and every row shifts up; a
@@ -1045,7 +1067,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function openMapCell(code: string, target: SVGElement) {
     if (routeVisit) {
-      const index = routeVisit.route.stops.findIndex(stop => routeBoothCode(stop) === code);
+      const liveOpts = routeLiveOptions(routeVisit.mode);
+      const index = routeVisit.route.stops.findIndex((stop, stopIndex) =>
+        routeBoothCode(stop) === code
+          && (routeVisit.mode !== 'live' || !isLiveRouteStopSkipped(stop, stopIndex, liveOpts)));
       if (index >= 0) showRouteStop({ ...routeVisit, index }, target);
       return;
     }
@@ -1523,15 +1548,23 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       ...(group ? { chatBooth: chatBooths.byGroup.get(group.id) } : {}) };
   }
 
+  function routeLiveOptions(mode: RouteVisit['mode'], recordedTask?: string): FieldRouteLiveOptions {
+    return {
+      mode,
+      resolveBoothCode: routeBoothCode,
+      isStopCompleted: stop => {
+        const group = routeGroup(stop);
+        return Boolean(
+          group
+            && group.rows.length > 0
+            && group.rows.every(row => row.taskId === recordedTask || completeRouteTask(row)),
+        );
+      },
+    };
+  }
+
   function nextRouteStop(visit: RouteVisit, first: number, recordedTask?: string) {
-    const { stops } = visit.route;
-    for (let index = first; index < stops.length; index++) {
-      const stop = stops[index];
-      if (!routeBoothCode(stop)) continue;
-      const group = routeGroup(stop);
-      if (visit.mode === 'practice' || (!stop.visited && (!group || group.rows.some(row => row.taskId !== recordedTask && !completeRouteTask(row))))) return index;
-    }
-    return stops.length;
+    return firstLiveRouteIndex(visit.route.stops, first, routeLiveOptions(visit.mode, recordedTask));
   }
 
   function showRouteStop(visit: RouteVisit, target?: HTMLElement | SVGElement) {
@@ -1552,6 +1585,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!dayMapIds.has(route.mapId) || !route.stops.length || write.current || batchWriting.current) return;
     chooseTab('map');
     if (mode === 'live') {
+      setTodoRouteSort({ mode: 'auto' });
       setRouteDraft(undefined);
       selectFieldMap(route.mapId);
       if (activity?.map.id !== route.mapId || !data) {
@@ -1573,8 +1607,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function stepRoute(direction: -1 | 1) {
     if (!routeVisit || write.current || batchWriting.current) return;
-    const index = routeVisit.index + direction;
-    if (index < 0 || index > routeVisit.route.stops.length) return;
+    const index = stepLiveRouteIndex(
+      routeVisit.route.stops,
+      routeVisit.index,
+      direction,
+      routeLiveOptions(routeVisit.mode),
+    );
+    if (index === null) return;
     showRouteStop({ ...routeVisit, index });
   }
 
@@ -1758,19 +1797,76 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     openSheet({ kind: 'settings' });
   }
 
-  const routeViewport = routeDisplayed?.mapId === mapId ? {
-    stops: routeDisplayed.stops.map(stop => ({ boothCode: routeBoothCode(stop) ?? '' })),
-    currentIndex: routeVisit?.index,
-    arrowStyle: effectiveRouteArrowStyle,
-  } : undefined;
+  const activeRouteLiveOptions = routeVisit ? routeLiveOptions(routeVisit.mode) : undefined;
+  const routeLiveIsComplete = Boolean(
+    routeVisit?.mode === 'live'
+      && activeRouteLiveOptions
+      && liveRouteNavigableIndices(routeVisit.route.stops, activeRouteLiveOptions).length === 0,
+  );
+  useEffect(() => {
+    if (!sheet && routeVisit?.mode === 'live' && routeLiveIsComplete && routeVisit.index < routeVisit.route.stops.length) {
+      const finishedRoute = routeVisit.route;
+      const endIndex = finishedRoute.stops.length;
+      setRouteVisit(current => {
+        if (!current || current.mode !== 'live' || current.route.id !== finishedRoute.id) return current;
+        if (current.route === finishedRoute && current.index === endIndex) return current;
+        return { ...current, route: finishedRoute, index: endIndex };
+      });
+    }
+  }, [sheet, routeVisit, routeLiveIsComplete]);
 
-  const routeProgress = routeVisit && (routeStop
-    ? `${routeBoothCode(routeStop) ?? routeStop.boothCode} · ${routeVisit.index + 1} / ${routeVisit.route.stops.length}`
-    : routeVisit.mode === 'practice' ? '演练已走完' : '路线已走完');
+  const routeViewport = routeDisplayed?.mapId === mapId ? (() => {
+    const mode: RouteVisit['mode'] = routeVisit?.mode === 'live' ? 'live' : 'practice';
+    const projected = projectFieldMapRoute(
+      routeDisplayed.stops,
+      routeVisit?.index,
+      routeLiveOptions(mode),
+    );
+    return {
+      stops: projected.stops,
+      currentIndex: projected.currentIndex,
+      arrowStyle: effectiveRouteArrowStyle,
+    };
+  })() : undefined;
+
+  const routeProgress = routeVisit
+    ? formatRouteProgress(routeVisit.route.stops, routeVisit.index, routeVisit.mode, activeRouteLiveOptions)
+    : undefined;
+  const canStepRoutePrev = Boolean(
+    routeVisit
+      && activeRouteLiveOptions
+      && stepLiveRouteIndex(routeVisit.route.stops, routeVisit.index, -1, activeRouteLiveOptions) !== null,
+  );
+  const canStepRouteNext = Boolean(
+    routeVisit
+      && activeRouteLiveOptions
+      && stepLiveRouteIndex(routeVisit.route.stops, routeVisit.index, 1, activeRouteLiveOptions) !== null,
+  );
+  const routeNextIndex = routeVisit && activeRouteLiveOptions
+    ? nextHighlightRouteStopIndex(routeVisit.route.stops, routeVisit.index, activeRouteLiveOptions)
+    : undefined;
+  const routeNextStop = routeNextIndex !== undefined ? routeVisit?.route.stops[routeNextIndex] : undefined;
+  const routeNavPlacement = resolveFieldRouteNavPlacement({
+    hasRouteVisit: Boolean(routeVisit),
+    baseMapDetailOpen,
+    mapSheetLevel,
+    routeNavLowCorner: preferences.map.routeNavLowCorner,
+    routeNavMiddlePlacement: preferences.map.routeNavMiddlePlacement,
+  });
+  const locateRouteIndex = routeVisit
+    ? routeVisit.mode === 'live' && activeRouteLiveOptions
+      ? (() => {
+          const next = firstLiveRouteIndex(routeVisit.route.stops, routeVisit.index, activeRouteLiveOptions);
+          if (next < routeVisit.route.stops.length) return next;
+          const first = firstLiveRouteIndex(routeVisit.route.stops, 0, activeRouteLiveOptions);
+          return first < routeVisit.route.stops.length ? first : undefined;
+        })()
+      : routeStop ? routeVisit.index : undefined
+    : undefined;
   const routeNavigation = routeVisit && <div className="live-field-route-navigation" role="group" aria-label="切换路线摊位" data-no-swipe>
-    <button type="button" className="secondary" disabled={busy || batchBusy || routeVisit.index <= 0}
+    <button type="button" className="secondary" disabled={busy || batchBusy || !canStepRoutePrev}
       onClick={() => stepRoute(-1)}><ChevronLeft size={16} aria-hidden="true" />上一摊</button>
-    <button type="button" className="secondary" disabled={busy || batchBusy || routeVisit.index >= routeVisit.route.stops.length}
+    <button type="button" className="secondary" disabled={busy || batchBusy || !canStepRouteNext}
       onClick={() => stepRoute(1)}>下一摊<ChevronRight size={16} aria-hidden="true" /></button>
   </div>;
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
@@ -1795,12 +1891,12 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const searchTerms = useMemo(() => taskSearchTerms(query), [query]);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: inDeferred ? null : selectedDay },
     searchTerms.join(' '), !accessLost && (tab === 'tasks' || tab === 'differences'));
-  const activePurchaseFilter = purchaseFilter ?? 'all';
+  const purchaseFilterEmpty = isPurchaseStatusFilterEmpty(purchaseFilter);
   const todoFocus = focusedTodoBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedTodoBooth)) ?? focusedTodoBooth);
   const todoFocusGroup = todoFocus?.groupId ? boothsById.get(todoFocus.groupId) : undefined;
   const matchingBoothIds = useMemo(() => new Set([...boothsById.values()]
-    .filter(group => matchesBoothPurchaseFilter(group, displayedStates, activePurchaseFilter)).map(group => group.id)),
-    [boothsById, displayedStates, activePurchaseFilter]);
+    .filter(group => matchesBoothPurchaseFilter(group, displayedStates, purchaseFilter)).map(group => group.id)),
+    [boothsById, displayedStates, purchaseFilter]);
   const shown = fieldTodoCandidates(rows, dayRows, { mapId, dayWithoutMap, inDeferred, searchTerms, assignedToMe, purchaseFilter }).filter(row => {
     const state = states.get(row.taskId);
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
@@ -1820,14 +1916,14 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     chromeScroll.current = { top: mainViewport.current?.scrollTop ?? 0, distance: 0 };
   }, [tab, focusedTodoBooth, todoFocusId]);
-  const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || activePurchaseFilter === 'all'
+  const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || purchaseFilterEmpty
     && matchesTaskSearch(searchTerms, [row.boothCode, row.itemName, row.signingNote]));
   const comparisonFocus = focusedComparisonBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedComparisonBooth)) ?? focusedComparisonBooth);
   const comparisonFocusGroup = comparisonFocus?.groupId ? boothsById.get(comparisonFocus.groupId) : undefined;
   const comparisonFocusId = comparisonFocusGroup?.id;
   const comparisonUnallocatedAll = (data?.snapshot.unallocatedItems ?? []).filter(item => item.eventDay === selectedDay);
   const comparisonUnallocatedSearched = comparisonUnallocatedAll.filter(item =>
-    (activePurchaseFilter === 'all' || activePurchaseFilter === (item.quantity ? 'purchased' : 'unavailable'))
+    matchesUnallocatedPurchaseFilter(item.quantity, purchaseFilter)
     && matchesTaskSearch(searchTerms, [item.boothCode, item.boothName, item.hallName, item.itemName, '未分配']));
   // Classified only while the comparison tab is open.
   const comparisonKinds = useMemo(() => {
@@ -1857,7 +1953,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   // Exports, KPIs and the inline editor use only rows that match every filter. The chat-focused booth may
   // stay visible in the list, but it never leaks into the totals.
   const comparisonStrictRows = dayRows.filter(row =>
-    matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, activePurchaseFilter, commentSearch.matches.get(row.taskId))
+    matchesFieldTask(row, displayedStates.get(row.taskId), searchTerms, purchaseFilter, commentSearch.matches.get(row.taskId))
     && matchesComparisonFilters({ customerName: row.customerName, venueName: row.venueName ?? '', hallName: row.hallName,
       kind: comparisonKinds.get(row.taskId) ?? 'pending' }, comparisonFilters));
   const comparisonStrictIds = new Set(comparisonStrictRows.map(row => row.taskId));
@@ -1865,7 +1961,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     ? dayRows.filter(row => comparisonStrictIds.has(row.taskId) || fieldBoothTodoKey(row) === comparisonFocusId) : comparisonStrictRows;
   const comparisonUnallocatedItems = comparisonUnallocatedSearched.filter(item =>
     matchesComparisonFilters({ customerName: null, venueName: comparisonItemVenue(item.hallName), hallName: item.hallName, kind: 'diff' }, comparisonFilters));
-  const comparisonScoped = !isComparisonFiltersClean(comparisonFilters) || searchTerms.length > 0 || activePurchaseFilter !== 'all';
+  const comparisonScoped = !isComparisonFiltersClean(comparisonFilters) || searchTerms.length > 0 || !purchaseFilterEmpty;
   const isMemberPendingAllocation = (state: FieldTaskState | undefined) =>
     Boolean(state?.boothPurchase?.pendingAllocation && (state.boothPurchase.memberPendingAllocation ?? !state.purchase));
   const comparisonScope = tab === 'differences' ? (() => {
@@ -1986,11 +2082,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     chromeScroll.current = { top: mainViewport.current?.scrollTop ?? 0, distance: 0 };
   }, [tab, focusedComparisonBooth, comparisonFocusId]);
-  const sorted = shown.slice().sort((a, b) => {
-    if (inDeferred) return (deferralRows.get(a.taskId)?.dueAt ?? '').localeCompare(deferralRows.get(b.taskId)?.dueAt ?? '');
-    return a.hallName.localeCompare(b.hallName, 'ja') || a.boothCode.localeCompare(b.boothCode, 'ja', { numeric: true });
-  });
-  const visibleBooths = groupFieldBoothTodos(sorted);
+  const appliedLiveRoute = routeVisit?.mode === 'live' ? routeVisit.route : loadingRoute;
+  const effectiveTodoSortRoute = useMemo(
+    () => resolveEffectiveTodoSortRoute(availableRoutes, appliedLiveRoute, todoRouteSort),
+    [availableRoutes, appliedLiveRoute, todoRouteSort],
+  );
+  const todoSortRouteOptions = useMemo<FieldTodoSortRouteOption[]>(
+    () => availableRoutes.map(route => ({ id: route.id, name: route.name, stopCount: route.stops.length })),
+    [availableRoutes],
+  );
+  const visibleBooths = useMemo(
+    () => sortFieldTodoBooths(
+      groupFieldBoothTodos(shown).map(group => boothsById.get(group.id) ?? group),
+      displayedStates,
+      {
+        inDeferred,
+        deferralRows,
+        incompleteFirst: todoIncompleteFirst,
+        route: !inDeferred ? effectiveTodoSortRoute : undefined,
+      },
+    ),
+    [shown, boothsById, displayedStates, inDeferred, deferralRows, todoIncompleteFirst, effectiveTodoSortRoute],
+  );
   const swipeList = JSON.stringify([teamId, eventId, mapId, selectedDay, tab, inDeferred, tab === 'map' ? mapQuery : null]);
   const swipeGroups = tab === 'tasks' ? visibleBooths : tab === 'map' && mapSearch ? mapGroups : [];
   const activeTaskSwipe = !selected && openTaskSwipe?.list === swipeList &&
@@ -2110,9 +2223,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const aliases = booth?.aliases ?? [];
     const matches = (value?: { mapId: string; code: string; aliases?: readonly string[] }) => value?.mapId === mapId &&
       (value.code === code || aliases.includes(value.code) || value.aliases?.includes(code));
+    const matchesRouteStop = (stop?: FieldRouteStop) => {
+      if (!stop || stop.mapId !== mapId) return false;
+      const stopCode = routeBoothCode(stop);
+      if (stopCode && (stopCode === code || aliases.includes(stopCode))) return true;
+      return ids.includes(stop.boothId);
+    };
     if ((booth && mentionedBooths.has(fieldChatBoothKey(booth))) || ids.some(id => markedByTeammates.has(id))) active.add('teammate');
     if (matches(activeBooth)) active.add('focused');
+    if (routeVisit && routeStop && activeRouteLiveOptions
+      && !(routeVisit.mode === 'live' && isLiveRouteStopSkipped(routeStop, routeVisit.index, activeRouteLiveOptions))
+      && matchesRouteStop(routeStop)) {
+      active.add('route-current');
+    }
     if (matches(previousMapMark)) active.add('previous');
+    if (routeVisit && routeNextStop && matchesRouteStop(routeNextStop)) active.add('route-next');
     const demands = rowsByBooth.get(code);
     if (demands?.length) {
       const pending = demands.filter(row => (displayedStates.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done');
@@ -2573,6 +2698,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     const entryMapDetail = baseMapDetailOpen && index === 0;
     const compactMapDetail = entryMapDetail && mapSheetLevel === 'low';
     const routeOwnsEntrySheet = entryMapDetail && routeOwnsDetail(sheet);
+    const showRouteSheetActions = routeOwnsEntrySheet && !compactMapDetail
+      && (mapSheetLevel !== 'middle' || preferences.map.routeNavMiddlePlacement === 'sheet');
     const task = sheet && (sheet.kind === 'task' || sheet.kind === 'legacy-purchase' || sheet.kind === 'image') ? tasksById.get(sheet.id) : undefined;
     const imageViewerCategory = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog') ? sheet.image : undefined;
     const taskState = task && states.get(task.taskId);
@@ -2732,7 +2859,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       dragBody={sheet.kind === 'task' || sheet.kind === 'booth' || sheet.kind === 'settings' || sheet.kind === 'add' || sheet.kind === 'settle' || sheet.kind === 'legacy-purchase' || sheet.kind === 'log' || sheet.kind === 'status' || sheet.kind === 'purchase-sync'}
       dismissDisabled={busy || batchBusy || mapMarks.busy || fieldMarks.busy || settleBusy}>
       {errors}{capture}
-      {routeOwnsEntrySheet && !compactMapDetail && <div className="live-field-route-sheet-actions">{routeNavigation}
+      {showRouteSheetActions && <div className="live-field-route-sheet-actions">{routeNavigation}
         {routeVisit?.mode === 'live' && <span className="live-field-route-confirm-slot" ref={setRouteConfirmTarget} />}
       </div>}
       {sheet.kind === 'booth' && sheet.routePick && routeDraft && (!compactMapDetail || !detailGroup) && <button type="button" className="primary"
@@ -2816,6 +2943,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
+        {routeOwnsEntrySheet && !hiddenDetailSections.includes('notes') && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
+          <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
+        )}
         <FieldDetailSections order={sectionOrder} sections={{
           goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
@@ -2829,7 +2959,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? '需核对 · ' + detailAttempt.rejected : '此摊位的购买记录已保存在本机，等待同步。'}</p>}
             {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">已记录实购数量，客户归属待对照时分配。</p>}
             <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
-              confirmTarget={routeOwnsEntrySheet && !compactMapDetail && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
+              confirmTarget={showRouteSheetActions && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
               getProductEdits={() => productEdits.forGroup(detailGroup, states)} hasPendingEdit={productEdits.hasPendingEdit}
               productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
               onProductEdit={(key, field, value, revision, versions) => productEdits.save(detailGroup, versions, key, field, value, revision)}
@@ -2947,6 +3077,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           {activity && !dayWithoutMap ? <FieldMapViewport key={activity.map.id} map={activity.map} background={activity.background}
             active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!baseMapDetailOpen || mapAvailable)}
             showZoomButtons={preferences.map.showZoomButtons}
+            controlsCorner={preferences.map.mapControlsCorner}
+            routeNav={routeVisit && routeNavPlacement.mapCorner ? {
+              corner: routeNavPlacement.mapCorner,
+              canPrev: canStepRoutePrev,
+              canNext: canStepRouteNext,
+              onPrev: () => stepRoute(-1),
+              onNext: () => stepRoute(1),
+              disabled: busy || batchBusy,
+            } : undefined}
             zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
             highlight={mapHighlight} route={routeViewport} backgroundOpacity={preferences.map.backgroundOpacity / 100}
             showPrefixOverride={preferences.map.boothPrefix === 'template' ? undefined : preferences.map.boothPrefix === 'show'}
@@ -2959,12 +3098,18 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             focusRevision={mapFocusRevision} resetRevision={mapResetRevision} detailLevel={baseMapDetailOpen ? mapSheetLevel : undefined} searchOpen={mapSearch}
             boothProductRows={code => {
-              if (routeVisit && !routeVisit.route.stops.some(stop => routeBoothCode(stop) === code)) return undefined;
+              if (routeVisit) {
+                const liveOpts = activeRouteLiveOptions ?? routeLiveOptions(routeVisit.mode);
+                const matched = routeVisit.route.stops.some((stop, stopIndex) =>
+                  routeBoothCode(stop) === code
+                    && (routeVisit.mode !== 'live' || !isLiveRouteStopSkipped(stop, stopIndex, liveOpts)));
+                if (!matched) return undefined;
+              }
               const booth = mapBoothEntry(code);
               if (!booth) return undefined;
               return (booth.groupId && boothsById.get(booth.groupId)?.summary.products.length) || 0;
             }}
-            onLocateCurrentRouteStop={routeVisit && routeStop ? trigger => showRouteStop(routeVisit, trigger) : undefined}
+            onLocateCurrentRouteStop={routeVisit && locateRouteIndex !== undefined ? trigger => showRouteStop({ ...routeVisit, index: locateRouteIndex }, trigger) : undefined}
             onBackgroundTap={!routeDisplayed || baseMapDetailOpen ? toggleMapChrome : undefined} onMapInteraction={() => setMapChromeHidden(false)}
             onBoothSingle={openMapCell}
             onBoothDouble={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
@@ -3007,7 +3152,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
               </div>
             </header>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
-              {(!sheet || compactMapDetail) && routeNavigation}
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? syncLabel : pageStatus}</span></button>}
@@ -3078,7 +3222,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             </article>)}
           </section>}
           {!visibleBooths.length && !shownReminders.length && !todoFocus && <p className="field-empty" role="status">{!data && !readError ? '正在读取共享任务…'
-            : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && activePurchaseFilter === 'all' ? '没有滞后任务' : '没有符合条件的待办'}</p>}
+            : commentSearch.loading ? '正在搜索评论…' : inDeferred && !searchTerms.length && purchaseFilterEmpty ? '没有滞后任务' : '没有符合条件的待办'}</p>}
           </div>
           {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label="添加临时订单"
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
@@ -3236,13 +3380,28 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             onNextMap={!sheet && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
           if (sheet || item !== tab || !listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={'筛选' + nav[item].label}
-            status={activePurchaseFilter}
+            statusFilter={purchaseFilter}
             nativeTap={!inDeferred && trigger !== 'double'} onHold={trigger === 'hold' ? toggleDeferred : undefined}
-            onStatus={value => { clearListFocus(); setPurchaseFilter(value); }}
+            onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
+            onClearStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
             mine={item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
-            } } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
+            } } : undefined}
+            sort={item === 'tasks' && !inDeferred ? {
+              incompleteFirst: todoIncompleteFirst,
+              onToggleIncompleteFirst: () => {
+                setFocusedTodoBooth(undefined);
+                setTodoIncompleteFirst(value => !value);
+              },
+              routes: todoSortRouteOptions,
+              activeRouteId: effectiveTodoSortRoute?.id ?? null,
+              appliedRouteId: appliedLiveRoute?.id ?? null,
+              onSelectRoute: routeId => {
+                setFocusedTodoBooth(undefined);
+                setTodoRouteSort(routeId ? { mode: 'manual', routeId } : { mode: 'off' });
+              },
+            } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
           // A configured deferred-list hold on this tab keeps priority; the summary bar still long-presses.
           return item === 'differences' && trigger !== 'hold' ? <NavLongPress key={item} onLongPress={toggleComparisonLayout}>{menu}</NavLongPress> : menu;
         })}
@@ -3251,7 +3410,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         input={{
           eventName: activity?.eventName ?? '购买对照', dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme,
           scopeChips: comparisonScopeLabels(comparisonFilters, {
-            purchase: activePurchaseFilter === 'all' ? undefined : purchaseFilterLabel(activePurchaseFilter),
+            purchase: purchaseStatusFilterSummary(purchaseFilter),
             search: searchTerms.join(' '),
           }),
           rows: comparisonShareRows(), fileKey: eventId,

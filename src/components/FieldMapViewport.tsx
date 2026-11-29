@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { LocateFixed, Minus, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LocateFixed, Minus, Plus } from 'lucide-react';
 import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import { FIELD_MAP_CORNERS, type FieldMapCorner } from '../lib/field-map-preferences.ts';
 import type { MapSheetLevel } from '../lib/field-map-sheet-motion.ts';
 import type { FieldMapRoute } from '../lib/field-route-map.ts';
 import {
@@ -13,6 +14,15 @@ import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type Ma
 import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
 import { suppressReleaseClick } from './useFieldGesture.ts';
 import './field-map-viewport.css';
+
+export type FieldMapRouteNav = {
+  corner: FieldMapCorner;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  disabled?: boolean;
+};
 
 interface Props {
   map: EventMapSnapshot;
@@ -37,6 +47,8 @@ interface Props {
   active?: boolean;
   controlsVisible?: boolean;
   showZoomButtons?: boolean;
+  controlsCorner?: FieldMapCorner;
+  routeNav?: FieldMapRouteNav;
   onBoothSingle: (code: string, opener: SVGElement) => void;
   onBoothDouble: (code: string, opener: SVGElement) => void;
   onBoothHold: (code: string, opener: SVGElement) => void;
@@ -73,7 +85,7 @@ export default function FieldMapViewport({
   map, published = true, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases,
   focusRevision, resetRevision, detailLevel, searchOpen, boothProductRows, active = true, controlsVisible = true,
-  showZoomButtons = true,
+  showZoomButtons = true, controlsCorner = 'bottom-right', routeNav,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
 }: Props) {
   const detailOpen = Boolean(detailLevel);
@@ -503,13 +515,37 @@ export default function FieldMapViewport({
           requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
       </div>}
     </div>
-    {active && measured && <div className="field-map-camera-controls" role="group" aria-label="地图工具"
-      data-controls-hidden={!controlsVisible || undefined} inert={!controlsVisible}>
-      {showZoomButtons && <>
-        <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
-        <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
-      </>}
-      <button type="button" title={locateLabel} aria-label={locateLabel} onClick={event => locate(event.currentTarget)}><LocateFixed size={18} /></button>
-    </div>}
+    {active && measured && FIELD_MAP_CORNERS.map(corner => {
+      const hasControls = corner === controlsCorner;
+      const hasRouteNav = Boolean(routeNav && routeNav.corner === corner);
+      if (!hasControls && !hasRouteNav) return null;
+      const isTop = corner === 'top-left' || corner === 'top-right';
+      const isRight = corner === 'bottom-right' || corner === 'top-right';
+      const controls = hasControls && <div className="field-map-camera-controls" role="group" aria-label="地图工具"
+        data-map-float-top={isTop || undefined}>
+        {showZoomButtons && <>
+          <button type="button" title="放大地图" aria-label="放大地图" onClick={() => stepZoom(step)}><Plus size={19} /></button>
+          <button type="button" title="缩小地图" aria-label="缩小地图" onClick={() => stepZoom(1 / step)}><Minus size={19} /></button>
+        </>}
+        <button type="button" title={locateLabel} aria-label={locateLabel} onClick={event => locate(event.currentTarget)}><LocateFixed size={18} /></button>
+      </div>;
+      const nav = hasRouteNav && routeNav && <div className="field-map-route-nav" role="group" aria-label="切换路线摊位" data-no-swipe="">
+        <button type="button" title="上一摊" aria-label="上一摊"
+          disabled={routeNav.disabled || !routeNav.canPrev}
+          onClick={() => { actions.current.onMapInteraction?.(); routeNav.onPrev(); }}>
+          <ChevronLeft size={20} aria-hidden="true" />
+        </button>
+        <button type="button" title="下一摊" aria-label="下一摊"
+          disabled={routeNav.disabled || !routeNav.canNext}
+          onClick={() => { actions.current.onMapInteraction?.(); routeNav.onNext(); }}>
+          <ChevronRight size={20} aria-hidden="true" />
+        </button>
+      </div>;
+      return <div key={corner} className="field-map-corner-dock" data-corner={corner}
+        data-map-float-bottom={!isTop || undefined} data-map-float-top={isTop || undefined}
+        data-controls-hidden={!controlsVisible || undefined} inert={!controlsVisible}>
+        {isRight ? <>{nav}{controls}</> : <>{controls}{nav}</>}
+      </div>;
+    })}
   </div>;
 }

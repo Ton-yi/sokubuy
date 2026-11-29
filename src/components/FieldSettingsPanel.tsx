@@ -42,10 +42,13 @@ import {
   FIELD_MAP_BOOTH_ACTIONS,
   FIELD_MAP_BOOTH_PREFIX_OPTIONS,
   FIELD_MAP_COLORS,
+  FIELD_MAP_CORNERS,
+  FIELD_MAP_CORNER_LABELS,
   FIELD_MAP_HIGHLIGHT_LABELS,
   FIELD_MAP_MARK_ACTIONS,
   FIELD_MAP_SHEET_MIDDLE_PERCENT,
   type FieldMapColor,
+  type FieldMapCorner,
   type FieldMapHighlightSetting,
   type FieldMapPreferences,
 } from '../lib/field-map-preferences.ts';
@@ -776,6 +779,9 @@ function MapDisplaySubpage({ preferences, onChange }: Props) {
     && map.backgroundOpacity === defaults.backgroundOpacity
     && map.showZoomButtons === defaults.showZoomButtons
     && map.boothPrefix === defaults.boothPrefix
+    && map.mapControlsCorner === defaults.mapControlsCorner
+    && map.routeNavLowCorner === defaults.routeNavLowCorner
+    && map.routeNavMiddlePlacement === defaults.routeNavMiddlePlacement
     && map.gestures.double === defaults.gestures.double && map.gestures.hold === defaults.gestures.hold;
 
   function updateMap(partial: Partial<FieldMapPreferences>) {
@@ -804,6 +810,44 @@ function MapDisplaySubpage({ preferences, onChange }: Props) {
         onChange={boothPrefix => updateMap({ boothPrefix })}
       />
     </SectionCard>
+    <SectionCard title="浮动按钮位置">
+      <SegmentedRow<FieldMapCorner>
+        label="＋／－／定位 按钮组位置"
+        value={map.mapControlsCorner}
+        options={FIELD_MAP_CORNERS}
+        labels={FIELD_MAP_CORNER_LABELS}
+        onChange={mapControlsCorner => updateMap({ mapControlsCorner })}
+      />
+      <div className="field-settings-subblock">
+        <strong>摊位切换按钮组</strong>
+        <SegmentedRow<FieldMapCorner>
+          label="低档"
+          value={map.routeNavLowCorner}
+          options={FIELD_MAP_CORNERS}
+          labels={FIELD_MAP_CORNER_LABELS}
+          onChange={routeNavLowCorner => updateMap({ routeNavLowCorner })}
+        />
+        <p className="field-settings-hint">低档与收起抽屉时于地图角落以纯箭头显示，与定位组同角时紧贴其侧并排。</p>
+        <div className="field-settings-subblock-divider">
+          <span className="field-settings-label">中档</span>
+          <PillToggle
+            label="在任务详情抽屉中显示"
+            checked={map.routeNavMiddlePlacement === 'sheet'}
+            onChange={next => updateMap({ routeNavMiddlePlacement: next ? 'sheet' : map.routeNavLowCorner })}
+          />
+          {map.routeNavMiddlePlacement !== 'sheet' && <SegmentedRow<FieldMapCorner>
+            label="中档地图角落"
+            value={map.routeNavMiddlePlacement}
+            options={FIELD_MAP_CORNERS}
+            labels={FIELD_MAP_CORNER_LABELS}
+            onChange={routeNavMiddlePlacement => updateMap({ routeNavMiddlePlacement })}
+          />}
+          <p className="field-settings-hint">{map.routeNavMiddlePlacement === 'sheet'
+            ? '随详情抽屉顶部显示；关闭后移至地图角落并隐藏抽屉顶部路线操作行。'
+            : '移出抽屉后以纯箭头浮于地图角落，同步隐藏抽屉顶部路线操作行以释放高度。'}</p>
+        </div>
+      </div>
+    </SectionCard>
     <SectionCard title="摊位格子操作">
       <p className="field-settings-hint">单击打开任务详情。</p>
       <div className="field-settings-choice-grid">
@@ -817,6 +861,9 @@ function MapDisplaySubpage({ preferences, onChange }: Props) {
     <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v, map: { ...v.map,
       mapSheetMiddlePercent: defaults.mapSheetMiddlePercent, backgroundOpacity: defaults.backgroundOpacity,
       showZoomButtons: defaults.showZoomButtons, boothPrefix: defaults.boothPrefix,
+      mapControlsCorner: defaults.mapControlsCorner,
+      routeNavLowCorner: defaults.routeNavLowCorner,
+      routeNavMiddlePlacement: defaults.routeNavMiddlePlacement,
       gestures: { ...defaults.gestures } } }))} />
   </div>;
 }
