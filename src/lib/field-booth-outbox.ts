@@ -13,13 +13,40 @@ export type BoothPurchaseAttempt = BoothAttempt & { kind?: 'purchase'; draft: Bo
 export type BoothCompletionAttempt = BoothAttempt & {
   kind: 'completion';
   target: boolean;     // Immutable RPC input once a worker can have started sending it.
+  recordPurchase?: boolean; // Missing on older offline commands that only toggled progress.
+  nextRecordPurchase?: boolean; // Intent of the follow-up while the immutable target is in flight.
+  replayOperationId?: string; // Original RPC when an in-flight legacy row moves out of reach of older workers.
   completed: boolean;  // The latest explicit user choice, including while that RPC is in flight.
   sent?: boolean;
   acknowledged?: boolean; // Keep projecting this result until the read model catches up.
+  confirmedVersions?: Record<string, string>;
   baseRevision?: string;
 };
 export type BoothOutboxEntry = BoothCompletionAttempt | BoothPurchaseAttempt;
 export class BoothOutboxConflict extends Error {}
+
+export function completionAction(attempt: Pick<BoothCompletionAttempt, 'target' | 'recordPurchase'>) {
+  return attempt.target && attempt.recordPurchase === true
+    ? { type: 'complete_purchase' as const, completed: true as const }
+    : { type: 'completion' as const, completed: attempt.target };
+}
+
+export function hasCompletedPurchase(state?: FieldTaskState) {
+  return state?.executionStatus === 'done' && Boolean(state.purchase || state.boothPurchase?.pendingAllocation);
+}
+
+export async function checkBoothPurchaseDraft(rows: readonly { taskId: string }[], taskQueue: ReadonlyMap<string, unknown>,
+  readDraft: () => Promise<unknown>) {
+  if (rows.some(row => taskQueue.has(row.taskId))) throw new Error('请先核对该摊位已有的购买草稿或待同步记录。');
+  let draft: unknown;
+  try { draft = await readDraft(); }
+  catch (cause) { throw new Error('无法核对本机购买草稿，请先打开购买区确认。', { cause }); }
+  if (draft) throw new Error('这个摊位有未提交的购买草稿，请先在购买区核对后保存。');
+}
+
+function alreadyAtTarget(state: FieldTaskState, next: BoothCompletionAttempt) {
+  return next.completed && next.recordPurchase ? hasCompletedPurchase(state) : (state.executionStatus === 'done') === next.completed;
+}
 
 export function enqueueBoothPurchase(previous: BoothOutboxEntry | undefined, next: BoothPurchaseAttempt, replacing?: string) {
   if (previous?.kind === 'completion') throw new BoothOutboxConflict('请先等待这个摊位的完成状态同步，或核对已退回的状态。');
@@ -47,42 +74,56 @@ export function enqueueBoothCompletion(previous: BoothOutboxEntry | undefined, n
       if (!expected && !newerRoster) continue;
       states.set(id, expected && BigInt(expected.version) >= BigInt(observed.version) ? expected : observed);
     }
-    if ([...states.values()].every(row => (row.executionStatus === 'done') === next.completed)) {
+    if ([...states.values()].every(row => alreadyAtTarget(row, next))) {
       return previous.target === next.completed ? previous : undefined;
     }
     return { ...next, rows: newerRoster ? next.rows : previous.rows, states, sent: false, acknowledged: false };
   }
-  if (previous.completed === next.completed) return previous;
-  if (previous.sent) return { ...previous, completed: next.completed };
+  const addsPurchaseIntent = next.completed && next.recordPurchase && !(previous.nextRecordPurchase ?? previous.recordPurchase);
+  if (previous.completed === next.completed && !addsPurchaseIntent) return previous;
+  if (previous.sent) {
+    // Fence an older worker's pending acknowledge by changing the local ID, while
+    // preserving the operation ID for idempotent replay of its actual RPC.
+    const move = next.recordPurchase && previous.scope !== next.scope;
+    return { ...previous, ...(move && { scope: next.scope, id: next.id, replayOperationId: previous.replayOperationId ?? previous.id }),
+      completed: next.completed, nextRecordPurchase: next.recordPurchase };
+  }
 
   // Before the first send we can cancel a round trip only if every original
   // row is already in the requested state. Mixed booths still need an update.
-  if ([...previous.states.values()].every(state => (state.executionStatus === 'done') === next.completed)) return undefined;
-  return { ...previous, id: next.id, target: next.completed, completed: next.completed };
+  if ([...previous.states.values()].every(state => alreadyAtTarget(state, next))) return undefined;
+  return { ...previous, id: next.id, scope: next.scope, target: next.completed, completed: next.completed, recordPurchase: next.recordPurchase };
 }
 
-function statesAfterCompletion(previous: BoothCompletionAttempt) {
+function completionVersion(before: FieldTaskState, target: boolean, confirmed?: string) {
+  if (typeof confirmed === 'string' && /^[1-9]\d*$/.test(confirmed)) return confirmed;
+  return (before.executionStatus === 'done') === target ? before.version : (BigInt(before.version) + 1n).toString();
+}
+
+function statesAfterCompletion(previous: BoothCompletionAttempt, confirmedVersions = previous.confirmedVersions) {
   const states = new Map(previous.states);
   for (const [id, state] of states) {
-    if ((state.executionStatus === 'done') !== previous.target) {
-      states.set(id, { ...state, version: (BigInt(state.version) + 1n).toString(), executionStatus: previous.target ? 'done' : 'assigned' });
+    const version = completionVersion(state, previous.target, confirmedVersions?.[id]);
+    const changed = (state.executionStatus === 'done') !== previous.target;
+    if (changed || version !== state.version) {
+      const executionStatus = changed ? (previous.target ? 'done' : 'assigned') : state.executionStatus;
+      states.set(id, { ...state, version, executionStatus });
     }
   }
   return states;
 }
 
-export function afterBoothCompletion(previous: BoothCompletionAttempt): BoothCompletionAttempt | undefined {
-  if (previous.target === previous.completed) return undefined;
-  // The server checks the *whole* roster and advances precisely the rows changed.
-  const states = statesAfterCompletion(previous);
-  return { ...previous, id: operationId(), states, target: previous.completed, sent: false, acknowledged: false, error: undefined };
+export function afterBoothCompletion(previous: BoothCompletionAttempt, confirmedVersions?: Record<string, string>): BoothCompletionAttempt | undefined {
+  if (previous.target === previous.completed && !(previous.completed && previous.nextRecordPurchase && !previous.recordPurchase)) return undefined;
+  const states = statesAfterCompletion(previous, confirmedVersions);
+  return { ...previous, id: operationId(), replayOperationId: undefined, states, target: previous.completed, recordPurchase: previous.nextRecordPurchase,
+    nextRecordPurchase: undefined, sent: false, acknowledged: false, confirmedVersions: undefined, error: undefined };
 }
 
-export function boothCompletionMemberReflected(attempt: Pick<BoothCompletionAttempt, 'target' | 'states'>, current: FieldTaskState) {
+export function boothCompletionMemberReflected(attempt: Pick<BoothCompletionAttempt, 'target' | 'states' | 'confirmedVersions'>, current: FieldTaskState) {
   const before = attempt.states.get(current.taskId);
   if (!before || !/^[1-9]\d*$/.test(current.version)) return false;
-  const advanced = (before.executionStatus === 'done') !== attempt.target;
-  const expected = BigInt(before.version) + (advanced ? 1n : 0n);
+  const expected = BigInt(completionVersion(before, attempt.target, attempt.confirmedVersions?.[current.taskId]));
   const version = BigInt(current.version);
   return version > expected || (version === expected && (current.executionStatus === 'done') === attempt.target);
 }

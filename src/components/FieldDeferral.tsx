@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, Check, Clock3, X } from 'lucide-react';
 import { FieldTimeWheel } from './FieldPreferences.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
@@ -26,6 +26,7 @@ type FieldDeferralProps = {
   members?: readonly RecipientOption[];
   venues?: readonly RecipientOption[];
   compact?: boolean;
+  alreadyCompleted?: boolean;
   showNote?: boolean;
   disabled?: boolean;
   onSave: (input: FieldDeferralInput) => Promise<Deferral | void> | Deferral | void;
@@ -39,7 +40,7 @@ function displayRangeTime(value: number) {
 }
 
 export default function FieldDeferral({ draftScope, eventDay, useActivityDayWindow, startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
-  existing, outcome, members = [], venues = [], compact = false, showNote, disabled,
+  existing, outcome, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
   const range = deferralTimeWindow(startsAt, endsAt, eventDay);
   const day = eventDay ?? fieldTokyoDateTime(startsAt ?? existing?.dueAt ?? Date.now()).day;
@@ -47,13 +48,21 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   const time = draft.time === null
     ? defaultDeferralTime(day, range, existing ? fieldTokyoDateTime(existing.dueAt).time : defaultTime, step, useActivityDayWindow)
     : alignFieldClock(draft.time, step);
-  const [note, setNote] = useState(existing?.signingNote ?? outcome?.signingNote ?? '');
+  const serverNote = existing?.signingNote ?? outcome?.signingNote ?? '';
+  const [note, setNote] = useState(serverNote);
+  const syncedNote = useRef(serverNote);
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
   const expectedRevision = useRef(existing?.revision ?? null);
+  useLayoutEffect(() => {
+    if (pending.current || draft.time !== null || note !== syncedNote.current) return;
+    expectedRevision.current = existing?.revision ?? null;
+    syncedNote.current = serverNote;
+    setNote(serverNote);
+  }, [existing?.revision, serverNote, draft.time, note, busy]);
   const recipientsId = useId();
   const confirmRef = useRef<HTMLButtonElement>(null);
   const due = deferralDueTime(day, time, range, useActivityDayWindow);
@@ -68,7 +77,11 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     try {
       const result = await onSave({ dueAt: new Date(due).toISOString(), leadMinutes, messageTemplate, signingNote: note,
         expectedRevision: expectedRevision.current, audience });
-      if (result) expectedRevision.current = result.revision;
+      if (result) {
+        expectedRevision.current = result.revision;
+        syncedNote.current = result.signingNote;
+        setNote(result.signingNote);
+      }
       draft.clearTime(draft.time);
       setRecipientsOpen(false);
     } catch (cause) {
@@ -148,7 +161,7 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       {existing && <p className="field-deferral-help">当前提醒 {existing.audienceLabel}</p>}
       {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{invalidTime}</p>}
       {!existing && outcome && <p className="field-deferral-outcome" role="status">
-        {outcome.resolution === 'signed' ? '已签名' : '签名安排已取消'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
+        {outcome.resolution === 'signed' ? '已完成并结案' : '已取消返摊安排'} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
       </p>}
       {showNote && <label className="field-deferral-note">滞后备注
         <textarea maxLength={500} rows={2} value={note} disabled={busy || disabled} onChange={event => setNote(event.target.value)}
@@ -175,9 +188,10 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         {!showSelf && !showAll && !members.some(matches) && !venues.some(matches) && <p role="status">未找到匹配的成员或场馆。</p>}
       </div>
     </div>}
-    {onResolve && <div className="field-deferral-resolution" aria-label="结束签名安排" role="group">
-      <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>已签名</button>
-      <button type="button" className="secondary" aria-label="取消签名安排" disabled={busy || disabled} onClick={() => void resolve('cancelled')}>取消</button>
+    {onResolve && !compact && !alreadyCompleted && <p className="field-deferral-help">完成任务并结案会同时标记此摊位完成并记为买全；仅取消返摊会把任务留在普通待办。</p>}
+    {onResolve && <div className="field-deferral-resolution" aria-label="处理滞后安排" role="group">
+      <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>{alreadyCompleted ? '完成返摊并结案' : '完成任务并结案'}</button>
+      <button type="button" className="secondary" aria-label="仅取消返摊提醒" disabled={busy || disabled} onClick={() => void resolve('cancelled')}>仅取消返摊</button>
     </div>}
     {error && (!compact || recipientsOpen) && <p role="alert" className={compact ? 'field-deferral-recipient-error' : 'field-error'} title={error}>{error}</p>}
   </section>;

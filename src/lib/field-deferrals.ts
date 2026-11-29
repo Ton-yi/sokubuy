@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import { operationId } from './id.ts';
+import { checkBoothPurchaseDraft, hasCompletedPurchase } from './field-booth-outbox.ts';
+import type { FieldTaskState } from './field-operations.ts';
 
 export type FieldDeferralScope = { teamId: string; eventId: string; userId: string };
 export type FieldDeferralAudience = { kind: 'self' } | { kind: 'all' }
@@ -15,6 +17,35 @@ export type FieldDeferralInput = {
   audience?: FieldDeferralAudience;
 };
 type BoothTask = Pick<CloudDemandTask, 'eventBoothId' | 'eventDay' | 'taskId'>;
+
+export function boothDeferralActions(groupId: string, rows: readonly Pick<BoothTask, 'taskId'>[], states: ReadonlyMap<string, FieldTaskState>,
+  boothQueue: { completions: ReadonlyMap<string, unknown>; entries: ReadonlyMap<string, unknown> },
+  taskQueue: ReadonlyMap<string, { pending?: unknown; rejected?: unknown }>) {
+  const alreadyCompleted = rows.every(row => hasCompletedPurchase(states.get(row.taskId)));
+  const queued = boothQueue.completions.has(groupId) || boothQueue.entries.has(groupId) || rows.some(row => {
+    const local = taskQueue.get(row.taskId);
+    return local?.pending || local?.rejected;
+  });
+  return {
+    alreadyCompleted,
+    checkSave() {
+      if (queued) throw new Error('请先等待这个摊位的购买记录同步完成后，再安排返摊提醒。');
+    },
+    async completionVersions(readDraft: () => Promise<unknown>) {
+      if (queued) throw new Error('请先等待这个摊位的记录同步完成，再结案滞后任务。');
+      if (!alreadyCompleted) await checkBoothPurchaseDraft(rows, taskQueue, readDraft);
+      return Object.fromEntries(rows.map(({ taskId }) => {
+        const version = states.get(taskId)?.version;
+        if (!version || !/^[1-9]\d*$/.test(version)) throw new Error('请先刷新并核对摊位的任务。');
+        return [taskId, version] as const;
+      }));
+    },
+  };
+}
+
+export function resolvedReminderTaskIds(resolution: FieldDeferralResolution, rows: readonly { taskId: string }[], targetTaskId: string) {
+  return new Set(resolution === 'signed' ? [...rows.map(row => row.taskId), targetTaskId] : [targetTaskId]);
+}
 type BoothDeferralIdentity = { taskId: string; boothId?: string; eventDay?: string | null; deferralId?: string; legacy?: boolean };
 
 export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(entries: readonly T[], tasks: readonly BoothTask[]): Map<string, T> {
@@ -237,9 +268,19 @@ async function bearer(client: SupabaseClient, userId: string, signal?: AbortSign
 type Command =
   | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
   | { kind: 'save'; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; dueAt: string; leadMinutes: number; messageTemplate: string; signingNote: string; revision: string | null; audience: FieldDeferralAudience }
-  | { kind: 'resolve'; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; revision: string; resolution: FieldDeferralResolution };
+  | ({ taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; revision: string } & (
+    { kind: 'resolve'; resolution: FieldDeferralResolution } |
+    { kind: 'resolve_complete'; resolution: 'signed'; taskVersions: Record<string, string> }));
 
-async function requestSnapshot(client: SupabaseClient, scope: FieldDeferralScope, signal: AbortSignal, write?: { command: Command; id: string }) {
+export function boothResolutionCommand(task: BoothTask, resolution: FieldDeferralResolution, revision: string,
+  legacyTaskId?: string, taskVersions?: Record<string, string>): Extract<Command, { kind: 'resolve' | 'resolve_complete' }> {
+  const target = { taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null, legacyTaskId, revision };
+  if (resolution === 'cancelled') return { ...target, kind: 'resolve', resolution };
+  if (!taskVersions) throw new Error('请先刷新并核对摊位的任务。');
+  return { ...target, kind: 'resolve_complete', resolution, taskVersions };
+}
+
+export async function requestSnapshot(client: SupabaseClient, scope: FieldDeferralScope, signal: AbortSignal, write?: { command: Command; id: string }) {
   const authorization = await bearer(client, scope.userId, signal);
   const request = write
     ? client.rpc('write_field_booth_deferral', { p_team_id: scope.teamId, p_event_id: scope.eventId, p_operation_id: write.id, p_command: write.command })
@@ -248,6 +289,13 @@ async function requestSnapshot(client: SupabaseClient, scope: FieldDeferralScope
   await bearer(client, scope.userId, signal);
   if (error?.code === '42501') throw new DeferralError('当前账号无权执行此滞后操作。', true, !write);
   if (error?.code === '40001') throw new DeferralError('其他页面已修改这项安排，请重新打开后核对。', true);
+  if (error?.code === 'SR101') throw new DeferralError('请在摊位详情填写少货商品的实购数量，再完成滞后任务。', true);
+  if (error?.code === '22023' && write?.command.kind === 'resolve_complete') {
+    throw new DeferralError('请刷新页面或等待服务端更新后再完成摊位并结案。', true);
+  }
+  if (error?.code === '23514' && (write?.command.kind === 'resolve_complete' || write?.command.kind === 'resolve')) {
+    throw new DeferralError('活动或当天结算已关闭，无法完成摊位任务。', true);
+  }
   if (error && ['22023', '22007', '22008', '22003', '22P02', '23514'].includes(error.code)) {
     const kind = write?.command.kind;
     const message = kind === 'schedule'
@@ -439,12 +487,11 @@ export function useFieldDeferrals(
         audience: input.audience ?? { kind: 'self' } }, task.eventBoothId);
       return fieldBoothDeferralIndex(updated.rows, [task]).get(task.taskId);
     },
-    resolveBooth: async (task: BoothTask, resolution: FieldDeferralResolution, expectedRevision?: string) => {
+    resolveBooth: async (task: BoothTask, resolution: FieldDeferralResolution, expectedRevision?: string, taskVersions?: Record<string, string>) => {
       const existing = fieldBoothDeferralIndex(snapshot?.rows ?? [], [task]).get(task.taskId);
       const revision = expectedRevision ?? existing?.revision;
       if (!revision) throw new Error('这项滞后安排已变更，请重新打开后核对。');
-      await mutate({ kind: 'resolve', taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null,
-        legacyTaskId: existing?.legacy ? existing.taskId : undefined, revision, resolution }, task.eventBoothId);
+      await mutate(boothResolutionCommand(task, resolution, revision, existing?.legacy ? existing.taskId : undefined, taskVersions), task.eventBoothId);
     },
     saveSchedule: async (startsAt: string, endsAt: string, expectedRevision?: string) => {
       if (!snapshot) throw new Error('正在读取活动时间，请稍后重试。');

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterBoothCompletion, boothCompletionReflected, BoothOutboxConflict, enqueueBoothCompletion, enqueueBoothPurchase,
+  afterBoothCompletion, boothCompletionReflected, BoothOutboxConflict, completionAction, enqueueBoothCompletion, enqueueBoothPurchase,
   type BoothCompletionAttempt, type BoothPurchaseAttempt,
 } from '../src/lib/field-booth-outbox.ts';
 import type { FieldTaskState } from '../src/lib/field-operations.ts';
+import { acknowledgeBoothCompletion, completionScope, purchaseCompletionScope } from '../src/components/useBoothPurchaseQueue.ts';
 
 function state(taskId: string, version: string, executionStatus: FieldTaskState['executionStatus']): FieldTaskState {
   return { taskId, version, executionStatus, resultStatus: 'partial', provisional: 'unavailable',
@@ -20,6 +21,59 @@ function attempt(id: string, completed: boolean, tasks: FieldTaskState[] = [buyi
 }
 const legacyPurchase: BoothPurchaseAttempt = { key: 'group-key', scope: 'account/event', id: 'purchase-id', groupId: 'group',
   rows: [], states: new Map(), draft: { outcome: 'partial', note: '购买草稿', amountMinor: 950, products: [], images: [] } };
+
+test('old offline completions keep their wire command while a fresh explicit purchase has its own operation', () => {
+  const missingReceipt = { ...done, purchase: null };
+  const old = attempt('legacy', true, [missingReceipt]);
+  const buy = { ...attempt('explicit', true, [missingReceipt]), recordPurchase: true };
+  const progress = { type: 'completion', completed: true };
+  const purchase = { type: 'complete_purchase', completed: true };
+  assert.deepEqual(completionAction(structuredClone(old)), progress);
+  assert.deepEqual(completionAction(buy), purchase);
+  assert.deepEqual(completionAction({ target: false, recordPurchase: true }), { type: 'completion', completed: false });
+  assert.equal(enqueueBoothCompletion(old, buy)?.id, buy.id);
+  const sent = { ...old, sent: true };
+  for (const pending of [sent, enqueueBoothCompletion(sent, attempt('undo', false))!]) {
+    const entry = enqueueBoothCompletion(pending, buy)!;
+    assert.equal(entry.id, old.id);
+    assert.deepEqual(completionAction(entry), progress);
+    const follow = afterBoothCompletion(entry, { b: '12' })!;
+    assert.notEqual(follow.id, old.id);
+    assert.deepEqual(completionAction(follow), purchase);
+    assert.equal(follow.states.get('b')?.version, '12');
+  }
+  const retry = enqueueBoothCompletion({ ...sent, acknowledged: true }, buy)!;
+  assert.deepEqual(completionAction(retry), purchase);
+  assert.equal(retry.id, buy.id);
+});
+
+test('both workers share a booth key, but only the upgraded worker can drain purchase completions', () => {
+  const base = 'account/event';
+  const legacyScopes = [base, completionScope(base)];
+  const progress = { ...attempt('old', true), scope: completionScope(base) };
+  const buy = { ...attempt('buy', true), scope: purchaseCompletionScope(base), recordPurchase: true };
+  const undo = { ...attempt('undo', false), scope: completionScope(base), recordPurchase: false };
+  assert.equal(buy.scope, base + '/complete-purchase');
+  for (const previous of [undefined, progress, { ...progress, sent: true }]) {
+    const queued = enqueueBoothCompletion(previous, buy)!;
+    assert.equal(queued.key, progress.key);
+    assert.ok(!legacyScopes.includes(queued.scope));
+    if (previous && 'sent' in previous) {
+      assert.notEqual(queued.id, progress.id); // An older tab's acknowledgement cannot remove this row.
+      assert.equal(queued.replayOperationId, progress.id);
+      assert.deepEqual(completionAction(queued), { type: 'completion', completed: true });
+      const follow = acknowledgeBoothCompletion(base, queued, { a: '12' });
+      assert.equal(follow.scope, buy.scope);
+      assert.deepEqual(completionAction(follow), { type: 'complete_purchase', completed: true });
+      assert.equal(follow.replayOperationId, undefined);
+    } else assert.deepEqual(completionAction(queued), { type: 'complete_purchase', completed: true });
+  }
+  const pendingUndo = enqueueBoothCompletion({ ...buy, sent: true }, undo)!;
+  assert.equal(pendingUndo.scope, buy.scope);
+  assert.equal(acknowledgeBoothCompletion(base, pendingUndo).scope, undo.scope);
+  const restored = { ...progress, target: false, completed: true, nextRecordPurchase: true, sent: true };
+  assert.equal(acknowledgeBoothCompletion(base, restored).scope, buy.scope);
+});
 
 test('legacy purchase entries replay with their original shape and exclude new completion entries', () => {
   assert.equal(enqueueBoothPurchase(legacyPurchase, { ...legacyPurchase }), legacyPurchase);
@@ -101,6 +155,42 @@ test('a rejection requires explicit review, a new operation ID and current serve
   assert.throws(() => enqueueBoothCompletion(rejected, { ...reviewed, id: 'stale' }, 'stale'), BoothOutboxConflict);
   assert.throws(() => enqueueBoothCompletion(undefined, reviewed, 'stale'), BoothOutboxConflict);
   assert.equal(enqueueBoothCompletion(rejected, reviewed, 'stale'), reviewed);
+});
+
+test('a repaired done member uses the receipt version for both an in-flight undo and a later queued undo', () => {
+  const sent = { ...attempt('finish', true, [buying, done]), sent: true };
+  const confirmedVersions = { a: '9007199254740999', b: '10' };
+  const toggle = attempt('undo', false, [buying, done]);
+  const inFlight = enqueueBoothCompletion(sent, toggle)!;
+  const follow = afterBoothCompletion(inFlight, confirmedVersions)!;
+  const acknowledged = { ...sent, confirmedVersions, acknowledged: true };
+  const later = enqueueBoothCompletion(acknowledged, toggle)!;
+  for (const next of [follow, later]) {
+    assert.equal(next.target, false);
+    assert.deepEqual(Object.fromEntries([...next.states].map(([id, task]) => [id, task.version])), confirmedVersions);
+    assert.equal(next.confirmedVersions, undefined);
+  }
+  const observed = new Map(follow.states);
+  observed.set('b', { ...done, version: '9' });
+  assert.equal(boothCompletionReflected(acknowledged, observed), false);
+  observed.set('b', { ...done, version: '10', executionStatus: 'assigned' });
+  assert.equal(boothCompletionReflected(acknowledged, observed), false);
+  observed.set('b', { ...done, version: '10' });
+  assert.equal(boothCompletionReflected(acknowledged, observed), true);
+  observed.set('b', { ...done, version: '11', executionStatus: 'assigned' });
+  assert.equal(boothCompletionReflected(acknowledged, observed), true);
+  assert.equal(enqueueBoothCompletion(acknowledged, { ...toggle, states: observed })?.states.get('b')?.version, '11');
+});
+
+test('missing or malformed confirmed member versions fall back to the original progress transition', () => {
+  const previous = { ...attempt('finish', true, [buying, done]), completed: false };
+  const cases: Record<string, string>[] = [{ a: '0', b: '-1' }, { a: '01' }, {}];
+  for (const confirmed of cases) {
+    const next = afterBoothCompletion(previous, confirmed)!;
+    assert.equal(next.states.get('a')?.version, '9007199254740996');
+    assert.equal(next.states.get('b'), done);
+    assert.equal(boothCompletionReflected({ ...previous, confirmedVersions: confirmed }, next.states), true);
+  }
 });
 
 test('a newer full snapshot can remove an acknowledged member and explicitly complete someone else’s reopened task', () => {

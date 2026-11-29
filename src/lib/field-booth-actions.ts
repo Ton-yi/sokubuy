@@ -7,11 +7,12 @@ import { boothCompletionMemberReflected, type BoothCompletionAttempt } from './f
 
 export type FieldBoothAction = { type: 'mark'; mark: 'partial' | 'unavailable' }
   | { type: 'completion'; completed: boolean }
+  | { type: 'complete_purchase'; completed: true }
   | { type: 'cancel' } | { type: 'remove' }
   | { type: 'assign'; assigneeIds: string[] };
 
 export function displayBoothCompletions(states: ReadonlyMap<string, FieldTaskState>, groups: ReadonlyMap<string, FieldBoothTodo>,
-  attempts: ReadonlyMap<string, Pick<BoothCompletionAttempt, 'rows' | 'states' | 'target' | 'completed' | 'rejected' | 'acknowledged'>>) {
+  attempts: ReadonlyMap<string, Pick<BoothCompletionAttempt, 'rows' | 'states' | 'target' | 'completed' | 'rejected' | 'acknowledged' | 'confirmedVersions'>>) {
   if (!attempts.size) return states;
   let display: Map<string, FieldTaskState> | undefined;
   for (const [groupId, attempt] of attempts) {
@@ -34,7 +35,7 @@ export function displayBoothCompletions(states: ReadonlyMap<string, FieldTaskSta
 export async function executeFieldBoothAction(
   client: SupabaseClient, scope: { teamId: string; eventId: string; userId: string }, operationId: string,
   rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>, action: FieldBoothAction, signal: AbortSignal,
-): Promise<void> {
+): Promise<{ changedCount: number; taskVersions?: Record<string, string> }> {
   const first = rows[0];
   if (!first || rows.some(row => row.eventBoothId !== first.eventBoothId || row.eventDay !== first.eventDay)) {
     throw new FieldWriteRejectedError('请重新打开摊位后核对。');
@@ -58,7 +59,10 @@ export async function executeFieldBoothAction(
   if (error?.code === '23514' && action.type === 'remove') {
     throw new FieldWriteRejectedError('该摊位有受结算保护或仍待分配的记录，暂时无法删除。');
   }
-  if (error?.code === '23514' && action.type === 'completion') {
+  if (error?.code === '22023' && action.type === 'complete_purchase') {
+    throw new FieldWriteRejectedError('请刷新页面或等待服务端更新后再完成摊位。');
+  }
+  if (error?.code === '23514' && (action.type === 'completion' || action.type === 'complete_purchase')) {
     throw new FieldWriteRejectedError('活动或当天结算已关闭，无法更改任务完成状态。');
   }
   if (error && ['22023', '22P02', '23505', '23514'].includes(error.code)) {
@@ -67,4 +71,10 @@ export async function executeFieldBoothAction(
   if (error || data?.operationId !== operationId || data?.boothId !== first.eventBoothId || !Number.isInteger(data.changedCount)) {
     throw new Error('摊位操作尚未确认，请重试同一次操作。');
   }
+  const versionsFromServer = data.taskVersions;
+  if (versionsFromServer && typeof versionsFromServer === 'object' && !Array.isArray(versionsFromServer)
+    && Object.values(versionsFromServer).every(value => typeof value === 'string' && /^[1-9]\d*$/.test(value))) {
+    return { changedCount: data.changedCount, taskVersions: versionsFromServer };
+  }
+  return { changedCount: data.changedCount };
 }

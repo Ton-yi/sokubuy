@@ -17,7 +17,8 @@ import { FieldPurchaseStorageError, type PurchaseDraft, type PurchaseRecordComma
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { moveFieldChromeScroll, type FieldChromeScroll } from '../lib/field-chrome.ts';
 import { DEFAULT_FIELD_REMINDER, useFieldPreferences, type FieldAction, type FieldGesture, type FieldSide, type FieldTab } from '../lib/field-preferences.ts';
-import { useFieldDeferrals, fieldBoothDeferralIndex, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
+import { boothDeferralActions, useFieldDeferrals, fieldBoothDeferralIndex, resolvedReminderTaskIds, type FieldDeferralReminder } from '../lib/field-deferrals.ts';
+import { checkBoothPurchaseDraft } from '../lib/field-booth-outbox.ts';
 import { displayDayHours, eventDayTimes, type EventDayHours } from '../lib/event-calendar.ts';
 import { saveFieldPhoto, triggerCameraInput } from '../lib/field-photos.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
@@ -441,9 +442,13 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const tasksById = useMemo(() => new Map(rows.map(row => [row.taskId, row])), [rows]);
   const boothsById = useMemo(() => new Map(groupFieldBoothTodos(rows).map(group => [group.id, group])), [rows]);
   const states = useMemo(() => new Map((data?.snapshot.tasks ?? emptyStates).map(state => [state.taskId, state])), [data?.snapshot]);
+  const refreshDeferralsRef = useRef<() => void>(() => {});
   const boothQueue = useBoothPurchaseQueue(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
-  }, Boolean(data) && !accessLost, preferences.purchaseSyncSeconds, () => refresh(), states, data?.snapshot.revision);
+  }, Boolean(data) && !accessLost, preferences.purchaseSyncSeconds, () => {
+    refreshDeferralsRef.current();
+    return refresh();
+  }, states, data?.snapshot.revision);
   const displayedStates = useMemo(() => displayBoothCompletions(states, boothsById, boothQueue.completions),
     [states, boothsById, boothQueue.completions]);
   const canWrite = Boolean(data?.snapshot.canWrite && !data.snapshot.finalized && online && !readError);
@@ -560,6 +565,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const reminder = useCallback((message: FieldDeferralReminder) => enqueueReminder({ id: message.taskId + ':' + message.dueAt,
     body: message.body, tab: 'deferred', taskId: message.taskId }), [enqueueReminder]);
   const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, { enabled: preferences.deferral.enabled, onReminder: reminder });
+  refreshDeferralsRef.current = deferrals.refresh;
   const personalDeferrals = useMemo(() => (deferrals.snapshot?.rows ?? []).filter(row => row.recipientId === userId || row.notifyMe), [deferrals.snapshot, userId]);
   const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows), [personalDeferrals, rows]);
   const allDeferrals = useMemo(() => fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows), [deferrals.snapshot, rows]);
@@ -619,6 +625,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
   }, !accessLost, preferences.purchaseSyncSeconds, {
     onConfirmed(attempt, receipt) {
+      refreshDeferralsRef.current();
       const { taskId, quantity } = attempt.command;
       const version = receipt.taskVersion;
       if (version) setSyncedPurchases(previous => new Map(previous).set(taskId, { receiptId: attempt.id, version }));
@@ -1028,6 +1035,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   function deferralPanel(row: CloudDemandTask, detail = false) {
     if (!preferences.deferral.enabled || !deferrals.snapshot) return undefined;
+    const groupId = fieldBoothTodoKey(row);
+    const group = boothsById.get(groupId);
+    const membersOfBooth = group?.rows ?? [row];
+    const actions = boothDeferralActions(groupId, group?.rows ?? [], states, boothQueue, purchaseQueue.tasks);
     const settings = preferences.deferral;
     const existing = allDeferrals.get(row.taskId);
     const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
@@ -1040,13 +1051,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} existing={existing}
       outcome={detail ? deferralOutcomes.get(row.taskId) : undefined}
+      alreadyCompleted={actions.alreadyCompleted}
       members={members} venues={venues} showNote={detail}
       disabled={!deferrals.snapshot.canWrite || Boolean(existing && !existing.canEdit) || !online}
-      onSave={input => deferrals.saveBooth(row, input)}
+      onSave={input => {
+        actions.checkSave();
+        return deferrals.saveBooth(row, input);
+      }}
       onResolve={detail && existing?.canEdit ? async (resolution, revision) => {
-        await deferrals.resolveBooth(row, resolution, revision);
-        setReminders(queue => queue.filter(item => item.tab !== 'deferred' || !item.id.startsWith(row.taskId + ':')));
-        setNotice({ body: resolution === 'signed' ? '已记录签名完成' : '已取消返摊安排' });
+        const taskVersions = resolution === 'signed' ? await actions.completionVersions(() => readLocalBoothDraft(group)) : undefined;
+        if (resolution === 'signed' && group) await productEdits.flush(group);
+        await deferrals.resolveBooth(row, resolution, revision, taskVersions);
+        if (resolution === 'signed') await refresh();
+        const taskIds = resolvedReminderTaskIds(resolution, membersOfBooth, existing.taskId ?? row.taskId);
+        setReminders(queue => queue.filter(item => item.tab !== 'deferred' || !item.taskId || !taskIds.has(item.taskId)));
+        setNotice({ body: resolution === 'signed' ? '已完成摊位并结案滞后' : '已取消返摊提醒，任务留在待办' });
       } : undefined} />;
   }
 
@@ -2367,6 +2386,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
   const purchaseScope = { client, teamId, eventId, userId };
   const groupDraftKey = (group: FieldBoothTodo) => JSON.stringify([cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId, group.id]);
+  async function readLocalBoothDraft(group?: FieldBoothTodo) {
+    if (purchaseQueue.error) throw new Error(purchaseQueue.error);
+    if (group) return readBoothPurchaseDraft(groupDraftKey(group));
+  }
 
   function stepInlineQuantity(group: FieldBoothTodo, key: string, delta: -1 | 1) {
     try {
@@ -2393,7 +2416,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (boothQueue.entries.has(group.id) || group.rows.every(row => states.get(row.taskId)?.executionStatus === 'done')) {
         throw new Error('请先在摊位详情核对已有购买记录。');
       }
-      if (await readBoothPurchaseDraft(groupDraftKey(group)).catch(() => undefined)) throw new Error('这个摊位有购买草稿，请在详情中核对后保存。');
+      await checkBoothPurchaseDraft(group.rows, purchaseQueue.tasks, () => readLocalBoothDraft(group));
       await productEdits.flush(group);
       const working = boothRecordingRows(group.rows, states);
       const products = fieldBoothProductGroups(working);
@@ -2419,7 +2442,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       setWriteError('当前摊位无法更改完成状态，请核对权限和结算状态。');
       return;
     }
-    if (boothQueue.entries.has(group.id) || group.rows.some(row => purchaseQueue.tasks.get(row.taskId)?.pending)) {
+    if (boothQueue.entries.has(group.id) || (!completed && group.rows.some(row => purchaseQueue.tasks.get(row.taskId)?.pending))) {
       setWriteError('请等待这个摊位的购买记录同步后，再更改完成状态。');
       return;
     }
@@ -2427,7 +2450,10 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     setBatchBusy(true);
     setWriteError('');
     try {
-      if (completed) await productEdits.flush(group);
+      if (completed) {
+        await checkBoothPurchaseDraft(group.rows, purchaseQueue.tasks, () => readLocalBoothDraft(group));
+        await productEdits.flush(group);
+      }
       await boothQueue.submitCompletion(group, states, completed, undefined, replacing);
     } catch (cause) {
       if (mounted.current) setWriteError(cause instanceof Error ? cause.message : '暂时无法更改摊位完成状态。');
@@ -2437,7 +2463,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }
 
-  async function groupAction(group: FieldBoothTodo, action: Exclude<FieldBoothAction,{ type: 'completion' }>) {
+  async function groupAction(group: FieldBoothTodo, action: Exclude<FieldBoothAction,{ type: 'completion' | 'complete_purchase' }>) {
     if (!canWrite || write.current || batchWriting.current) return;
     if (boothQueue.completions.has(group.id)) {
       setWriteError('请先同步或核对这个摊位的完成状态。');
@@ -2460,7 +2486,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         executeFieldBoothAction(client, { teamId,eventId,userId }, id, group.rows, states, action, signal));
       if (request.signal.aborted) return;
       retry.current = undefined;
-      if (action.type === 'remove') deferrals.refresh();
+      if (action.type === 'remove' || action.type === 'cancel') deferrals.refresh();
       await refresh();
       setNotice({ body: action.type === 'remove' ? '已删除摊位任务' : action.type === 'assign' ? '摊位指派已保存' : action.type === 'cancel' ? '摊位任务已取消' : '已暂记' + (action.mark === 'partial' ? '少货' : '无货') });
       if (action.type === 'assign') popSheet(sheet);

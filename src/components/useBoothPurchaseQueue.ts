@@ -7,7 +7,7 @@ import { FieldWriteRejectedError, withFieldRequestDeadline, type FieldTaskState 
 import { executeFieldBoothAction } from '../lib/field-booth-actions.ts';
 import { operationId } from '../lib/id.ts';
 import {
-  afterBoothCompletion, boothCompletionReflected, BoothOutboxConflict, enqueueBoothCompletion, enqueueBoothPurchase,
+  afterBoothCompletion, boothCompletionReflected, BoothOutboxConflict, completionAction, enqueueBoothCompletion, enqueueBoothPurchase,
   type BoothCompletionAttempt, type BoothOutboxEntry, type BoothPurchaseAttempt,
 } from '../lib/field-booth-outbox.ts';
 
@@ -47,14 +47,22 @@ async function connectStore() {
 
 // Same exclusive group key, separate index scope: older app tabs must never try
 // to send a completion row using the purchase RPC.
-function completionScope(scope: string) { return scope + '/completion'; }
+export function completionScope(scope: string) { return scope + '/completion'; }
+export function purchaseCompletionScope(scope: string) { return scope + '/complete-purchase'; }
+
+export function acknowledgeBoothCompletion(scope: string, entry: BoothCompletionAttempt, versions?: Record<string, string>): BoothCompletionAttempt {
+  const next = afterBoothCompletion(entry, versions);
+  if (next) return { ...next, scope: next.recordPurchase ? purchaseCompletionScope(scope) : completionScope(scope) };
+  return { ...entry, acknowledged: true, confirmedVersions: versions, error: undefined };
+}
 
 async function records(scope: string): Promise<BoothOutboxEntry[]> {
   const db = await connectStore();
-  if (!db) return [...memory.values()].filter(entry => entry.scope === scope || entry.scope === completionScope(scope));
+  const scopes = [scope, completionScope(scope), purchaseCompletionScope(scope)];
+  if (!db) return [...memory.values()].filter(entry => scopes.includes(entry.scope));
   try {
     const index = db.transaction(table).objectStore(table).index('scope');
-    const result = await Promise.all([scope, completionScope(scope)].map(value =>
+    const result = await Promise.all(scopes.map(value =>
       new Promise<BoothOutboxEntry[]>((resolve, reject) => {
         const query = index.getAll(value);
         query.onsuccess = () => resolve(query.result);
@@ -147,12 +155,12 @@ export function useBoothPurchaseQueue(client: SupabaseClient, scope: Scope, acti
                 const claimed = await update(attempt.key, entry =>
                   entry?.kind === 'completion' && entry.id === attempt.id && !entry.rejected && !entry.sent ? { ...entry, sent: true } : entry);
                 if (claimed?.kind !== 'completion' || claimed.id !== attempt.id || claimed.acknowledged || claimed.rejected || signal.aborted) continue;
-                await withFieldRequestDeadline(signal, request =>
-                  executeFieldBoothAction(client, { teamId, eventId, userId }, claimed.id, claimed.rows, claimed.states,
-                    { type: 'completion', completed: claimed.target }, request));
+                const receipt = await withFieldRequestDeadline(signal, request =>
+                  executeFieldBoothAction(client, { teamId, eventId, userId }, claimed.replayOperationId ?? claimed.id, claimed.rows, claimed.states,
+                    completionAction(claimed), request));
                 if (signal.aborted) break;
                 const result = await update(attempt.key, entry => entry?.kind === 'completion' && entry.id === claimed.id
-                  ? afterBoothCompletion(entry) ?? { ...entry, acknowledged: true, error: undefined } : entry);
+                  ? acknowledgeBoothCompletion(key, entry, receipt.taskVersions) : entry);
                 await refreshSnapshot();
                 if (signal.aborted) break;
                 if (result?.kind === 'completion' && !result.rejected) dirty = true;
@@ -250,8 +258,9 @@ export function useBoothPurchaseQueue(client: SupabaseClient, scope: Scope, acti
       snapshot.set(row.taskId, state);
     }
     if (!snapshot.size) throw new FieldWriteRejectedError('请重新打开摊位后核对。');
-    const attempt: BoothCompletionAttempt = { key: JSON.stringify([key, group.id]), scope: completionScope(key), id, groupId: group.id,
-      rows: group.rows, states: snapshot, kind: 'completion', completed, target: completed, baseRevision: handlers.current.serverRevision };
+    const attempt: BoothCompletionAttempt = { key: JSON.stringify([key, group.id]), scope: completed ? purchaseCompletionScope(key) : completionScope(key), id, groupId: group.id,
+      rows: group.rows, states: snapshot, kind: 'completion', completed, target: completed, recordPurchase: completed,
+      baseRevision: handlers.current.serverRevision };
     try { await update(attempt.key, previous => enqueueBoothCompletion(previous, attempt, replacing), true); }
     catch (cause) {
       if (cause instanceof BoothOutboxConflict) throw cause;
