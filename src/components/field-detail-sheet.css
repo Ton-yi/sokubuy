@@ -129,11 +129,12 @@
   --map-compact-header:38px;
   --map-compact-action:36px;
   --map-compact-gap:4px;
+  --map-compact-note-bar:0px;
   --map-compact-product-padding:2px;
   --map-compact-bottom:calc(4px + var(--live-field-safe-bottom,0px));
   --map-sheet-product-space:calc(2.5 * var(--map-compact-product-row));
   --map-sheet-product-height:calc(var(--map-sheet-product-space) + 2 * var(--map-compact-product-padding));
-  --map-sheet-content-height:calc(var(--map-sheet-product-height) + var(--map-compact-gap) + var(--map-compact-action));
+  --map-sheet-content-height:calc(var(--map-compact-note-bar) + var(--map-sheet-product-height) + var(--map-compact-gap) + var(--map-compact-action));
   --map-sheet-low-height:min(calc(var(--map-sheet-high-height) - 2 * var(--map-sheet-stop-gap)),
     calc(var(--map-compact-handle) + var(--map-compact-header) + var(--map-sheet-content-height) + var(--map-compact-bottom)));
   --map-sheet-middle-height:clamp(calc(var(--map-sheet-low-height) + var(--map-sheet-stop-gap)),
@@ -172,8 +173,12 @@
     --map-compact-product-row:1.15rem;
     --map-compact-handle:9px;
     --map-compact-header:36px;
-    --map-sheet-content-height:max(var(--map-compact-action),var(--map-sheet-product-height));
+    --map-sheet-content-height:calc(var(--map-compact-note-bar) + max(var(--map-compact-action),var(--map-sheet-product-height)));
   }
+}
+/* Reserve compact note-bar space only when the booth actually renders a note bar. */
+.field-page .field-backdrop[data-map-preview]:has(.field-route-note-bar) {
+  --map-compact-note-bar:34px;
 }
 /* An empty booth has the plain two-row heading instead of a 38px detail grid.
    Reserve the same space on the camera probe and drawer, including landscape. */
@@ -183,6 +188,13 @@
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"] {
   --map-sheet-rest-height:var(--map-sheet-low-height);
   --map-header-t:0;
+}
+/* Allow the resting low sheet to expand cleanly around an opened note bar
+   without changing data-map-level or interfering with 3-stop GPU drag motion. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:has(.field-route-note-bar[data-expanded]):not([data-sheet-motion="dragging"], [data-sheet-motion="settling"], [data-sheet-motion="closing"], [data-map-cross-low="active"]) {
+  height:auto;
+  min-height:var(--map-sheet-low-height);
+  max-height:min(62%, var(--map-sheet-high-height));
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="high"] { --map-sheet-rest-height:var(--map-sheet-high-height); }
 .field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]) {
@@ -305,7 +317,10 @@
   grid-column:1 / -1;
 }
 .field-sheet[data-map-level="low"] .field-detail-sections { gap:var(--map-compact-gap); }
-.field-sheet[data-map-level="low"] .field-detail-sections > :not(.booth-detail-products, .booth-purchase) { display:none; }
+.field-sheet[data-map-level="low"] .field-detail-sections > :not(.booth-detail-products, .booth-purchase, .field-route-note-bar) { display:none; }
+.field-sheet[data-map-level="low"] .field-detail-sections > .field-route-note-bar { order:-1; }
+.field-sheet-content > .field-route-note-bar { margin-bottom:10px; }
+.field-sheet[data-map-level="low"] > .field-sheet-content > .field-route-note-bar { margin-bottom:var(--map-compact-gap); }
 .field-sheet[data-map-level="low"] .booth-detail-products { order:0; padding:var(--map-compact-product-padding) 9px; border-radius:var(--ui-r-sm); }
 .field-sheet[data-map-level="low"] .booth-purchase { order:1; }
 .field-sheet[data-map-level="low"] .booth-product-list { overflow:clip; }
@@ -346,6 +361,9 @@
 @media (orientation:landscape) and (max-height:480px) and (min-width:480px) {
   .field-sheet[data-map-level="low"] .field-detail-sections {
     grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:center; gap:7px;
+  }
+  .field-sheet[data-map-level="low"] .field-detail-sections > .field-route-note-bar {
+    grid-column:1 / -1;
   }
   .field-sheet[data-map-level="low"] .booth-purchase-summary {
     grid-template-columns:minmax(0,1.12fr) minmax(0,.9fr) minmax(54px,1fr); column-gap:3px;
