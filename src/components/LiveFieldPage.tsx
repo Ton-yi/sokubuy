@@ -38,10 +38,15 @@ import {
   nextHighlightRouteStopIndex,
   projectFieldMapRoute,
   resolveFieldRouteNavPlacement,
-  sortFieldTasksByRoute,
   stepLiveRouteIndex,
   type FieldRouteLiveOptions,
 } from '../lib/field-route-live.ts';
+import {
+  resolveEffectiveTodoSortRoute,
+  sortFieldTodoBooths,
+  type FieldTodoRouteSortState,
+  type FieldTodoSortRouteOption,
+} from '../lib/field-todo-sort.ts';
 import {
   isFieldRouteArrowStyleEqual,
   resolveEffectiveFieldRouteStyle,
@@ -115,6 +120,7 @@ import FieldTeamTools from './FieldTeamTools.tsx';
 import FieldMarkPanel, { type FieldMarkSelection } from './FieldMarkPanel.tsx';
 import FieldRouteEditor from './FieldRouteEditor.tsx';
 import FieldRouteArrowSettings from './FieldRouteArrowSettings.tsx';
+import FieldRouteNoteBar from './FieldRouteNoteBar.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import { useFieldPurchaseQueue } from './useFieldPurchaseQueue.ts';
@@ -316,6 +322,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const summaryPress = useLongPressToggle({ onLongPress: toggleComparisonLayout, enabled: tab === 'differences' });
   const { theme: appearanceTheme } = useAppearance();
   const [assignedToMe, setAssignedToMe] = useState(false);
+  const [todoIncompleteFirst, setTodoIncompleteFirst] = useState(false);
+  const [todoRouteSort, setTodoRouteSort] = useState<FieldTodoRouteSortState>({ mode: 'auto' });
   const [selected, setSelected] = useState<Set<string> | null>(null);
   // Document-capture guard. When a toggle auto-exits multi-select (previous
   // !== null → null), the toolbar disappears and every row shifts up; a
@@ -1572,6 +1580,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     if (!dayMapIds.has(route.mapId) || !route.stops.length || write.current || batchWriting.current) return;
     chooseTab('map');
     if (mode === 'live') {
+      setTodoRouteSort({ mode: 'auto' });
       setRouteDraft(undefined);
       selectFieldMap(route.mapId);
       if (activity?.map.id !== route.mapId || !data) {
@@ -2065,12 +2074,23 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     chromeScroll.current = { top: mainViewport.current?.scrollTop ?? 0, distance: 0 };
   }, [tab, focusedComparisonBooth, comparisonFocusId]);
   const appliedLiveRoute = routeVisit?.mode === 'live' ? routeVisit.route : loadingRoute;
-  const sorted = sortFieldTasksByRoute(shown, {
-    inDeferred,
-    deferralRows,
-    routeStops: !inDeferred ? appliedLiveRoute?.stops : undefined,
-  });
-  const visibleBooths = groupFieldBoothTodos(sorted);
+  const effectiveTodoSortRoute = useMemo(
+    () => resolveEffectiveTodoSortRoute(availableRoutes, appliedLiveRoute, todoRouteSort),
+    [availableRoutes, appliedLiveRoute, todoRouteSort],
+  );
+  const todoSortRouteOptions = useMemo<FieldTodoSortRouteOption[]>(
+    () => availableRoutes.map(route => ({ id: route.id, name: route.name, stopCount: route.stops.length })),
+    [availableRoutes],
+  );
+  const visibleBooths = useMemo(
+    () => sortFieldTodoBooths(groupFieldBoothTodos(shown), displayedStates, {
+      inDeferred,
+      deferralRows,
+      incompleteFirst: todoIncompleteFirst,
+      route: !inDeferred ? effectiveTodoSortRoute : undefined,
+    }),
+    [shown, displayedStates, inDeferred, deferralRows, todoIncompleteFirst, effectiveTodoSortRoute],
+  );
   const swipeList = JSON.stringify([teamId, eventId, mapId, selectedDay, tab, inDeferred, tab === 'map' ? mapQuery : null]);
   const swipeGroups = tab === 'tasks' ? visibleBooths : tab === 'map' && mapSearch ? mapGroups : [];
   const activeTaskSwipe = !selected && openTaskSwipe?.list === swipeList &&
@@ -2910,6 +2930,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
+        {routeOwnsEntrySheet && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
+          <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
+        )}
         <FieldDetailSections order={sectionOrder} sections={{
           goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
@@ -3344,7 +3367,21 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
             mine={item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
               setFocusedTodoBooth(undefined);
               setAssignedToMe(value => !value);
-            } } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
+            } } : undefined}
+            sort={item === 'tasks' && !inDeferred ? {
+              incompleteFirst: todoIncompleteFirst,
+              onToggleIncompleteFirst: () => {
+                setFocusedTodoBooth(undefined);
+                setTodoIncompleteFirst(value => !value);
+              },
+              routes: todoSortRouteOptions,
+              activeRouteId: effectiveTodoSortRoute?.id ?? null,
+              appliedRouteId: appliedLiveRoute?.id ?? null,
+              onSelectRoute: routeId => {
+                setFocusedTodoBooth(undefined);
+                setTodoRouteSort(routeId ? { mode: 'manual', routeId } : { mode: 'off' });
+              },
+            } : undefined}>{openMenu => button(inDeferred ? selectTab : openMenu)}</FieldPurchaseFilterMenu>;
           // A configured deferred-list hold on this tab keeps priority; the summary bar still long-presses.
           return item === 'differences' && trigger !== 'hold' ? <NavLongPress key={item} onLongPress={toggleComparisonLayout}>{menu}</NavLongPress> : menu;
         })}
