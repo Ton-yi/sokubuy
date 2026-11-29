@@ -639,6 +639,7 @@ function ExpiryControl({
   onCustomChange,
   includeKeep, disabled = false,
   keepLabel,
+  keepHint,
   idPrefix,
 }: {
   value: EditExpiry;
@@ -648,27 +649,30 @@ function ExpiryControl({
   includeKeep?: boolean;
   disabled?: boolean;
   keepLabel?: string;
+  keepHint?: string;
   idPrefix: string;
 }) {
   return (
     <div className="portal-page__field">
-      <span id={`${idPrefix}-expiry`}>有效期</span>
-      <div className="portal-page__segmented-scroll">
-        <SegmentedControl<EditExpiry>
-          disabled={disabled}
-          aria-labelledby={`${idPrefix}-expiry`}
-          size="sm"
-          scene="crisp"
-          value={value}
-          onValueChange={onChange}
-        >
-          {includeKeep && <SegmentedControlItem value="keep">{keepLabel ?? '保持不变'}</SegmentedControlItem>}
-          {(Object.keys(expiryLabels) as Expiry[]).map(key => (
-            <SegmentedControlItem key={key} value={key}>
-              {expiryLabels[key]}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+      <div className="portal-page__inline-row">
+        <span id={`${idPrefix}-expiry`}>有效期</span>
+        <div className="portal-page__segmented-scroll">
+          <SegmentedControl<EditExpiry>
+            disabled={disabled}
+            aria-labelledby={`${idPrefix}-expiry`}
+            size="sm"
+            scene="crisp"
+            value={value}
+            onValueChange={onChange}
+          >
+            {includeKeep && <SegmentedControlItem value="keep">{keepLabel ?? '保持不变'}</SegmentedControlItem>}
+            {(Object.keys(expiryLabels) as Expiry[]).map(key => (
+              <SegmentedControlItem key={key} value={key}>
+                {expiryLabels[key]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </div>
       </div>
       {value === 'custom' && (
         <label className="portal-page__field">
@@ -680,6 +684,9 @@ function ExpiryControl({
             onChange={event => onCustomChange(event.currentTarget.value)}
           />
         </label>
+      )}
+      {value === 'keep' && keepHint && (
+        <small className="portal-page__hint">{keepHint}</small>
       )}
       {value === 'none' && (
         <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
@@ -707,22 +714,24 @@ function DefaultExpiryDaysControl({
 }) {
   return (
     <div className="portal-page__field">
-      <span id={`${idPrefix}-default-expiry`}>{label}</span>
-      <div className="portal-page__segmented-scroll">
-        <SegmentedControl<ExpiryDaysChoice>
-          aria-labelledby={`${idPrefix}-default-expiry`}
-          size="sm"
-          scene="crisp"
-          disabled={disabled}
-          value={value}
-          onValueChange={onChange}
-        >
-          {(Object.keys(expiryDaysLabels) as ExpiryDaysChoice[]).map(key => (
-            <SegmentedControlItem key={key} value={key}>
-              {expiryDaysLabels[key]}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+      <div className="portal-page__inline-row">
+        <span id={`${idPrefix}-default-expiry`}>{label}</span>
+        <div className="portal-page__segmented-scroll">
+          <SegmentedControl<ExpiryDaysChoice>
+            aria-labelledby={`${idPrefix}-default-expiry`}
+            size="sm"
+            scene="crisp"
+            disabled={disabled}
+            value={value}
+            onValueChange={onChange}
+          >
+            {(Object.keys(expiryDaysLabels) as ExpiryDaysChoice[]).map(key => (
+              <SegmentedControlItem key={key} value={key}>
+                {expiryDaysLabels[key]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </div>
       </div>
       {value === 'custom' && (
         <div className="portal-page__days-input-row">
@@ -1281,20 +1290,24 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
         <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
         <ExpiryControl disabled={busy} value={rules.expiry} onChange={expiry => patch({ expiry })} custom={rules.customExpiry}
           onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link)} idPrefix={id}
-          keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? `保持当前到期时间（已于 ${formatTime(link.expiresAt)} 过期）` : '保持当前到期时间'} />
+          keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? '保持当前（已过期）' : '保持当前到期时间'}
+          keepHint={link?.expiresAt && !isFuture(link.expiresAt)
+            ? `原到期时间：${formatTime(link.expiresAt)}（已过期，不调整则维持过期）` : undefined} />
       </section>
       {supportsStage8fControls && <section className="portal-page__flat-section">
         <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
-        <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
-          value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
-          onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}>
-          <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
-          <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
-          <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
-        </SegmentedControl>
-        <label className="portal-page__switch-inline">单条链接截单锁定<span className="portal-page__toggle">
-          <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
-          <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
+        <div className="portal-page__realtime-row">
+          <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
+            value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
+            onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}>
+            <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
+            <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
+            <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
+          </SegmentedControl>
+          <label className="portal-page__switch-inline">单条链接截单锁定<span className="portal-page__toggle">
+            <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
+            <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
+        </div>
         {defaults.cutoffLocked && <small>活动已开启整场截单锁定，适用于全部链接。</small>}
       </section>}
       <section className="portal-page__flat-section">
@@ -1315,7 +1328,20 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
             customLabel="自定义" disabled={busy} />
         </div>
         {rules.noticeMode === 'inherit'
-          ? <p className="portal-page__flat-summary">{summarizeNoticeShort(defaults.notice)}</p>
+          ? <label className="portal-page__switch-inline" htmlFor={`${id}-notice-inherit-enabled`}
+              data-checked={defaults.notice.enabled || undefined}>
+              <span className="portal-page__switch-text">
+                <strong>首次打开时弹出告知</strong>
+                <small>{summarizeNoticeShort(defaults.notice)}（跟随活动默认，点击开关即改为自定义覆写）</small>
+              </span>
+              <span className="portal-page__toggle">
+                <input id={`${id}-notice-inherit-enabled`} type="checkbox" disabled={busy}
+                  checked={defaults.notice.enabled}
+                  onChange={event => setRules(prev => ({ ...prev, noticeMode: 'custom',
+                    notice: { ...toNoticeInput(defaults.notice), enabled: event.currentTarget.checked } }))} />
+                <span className="portal-page__toggle-track" aria-hidden="true" />
+              </span>
+            </label>
           : <NoticeEditor scope={scope} uploads={uploads} value={rules.notice}
               onChange={next => setRules(prev => ({ ...prev, notice: typeof next === 'function' ? next(prev.notice) : next }))}
               onUploadingChange={onUploadingChange} idPrefix={id} disabled={busy} compact />}
@@ -2380,7 +2406,7 @@ function EventSettingsPanel({
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
             {supportsStage8fControls ? (
-              <div className="portal-page__policy-rows" role="group" aria-label="即时直通与截单控制">
+              <div className="portal-page__inline-switches" role="group" aria-label="即时直通与截单控制">
                 <label
                   className="portal-page__policy-row portal-page__policy-row--switch"
                   htmlFor={`${id}-allow-realtime-import`}
