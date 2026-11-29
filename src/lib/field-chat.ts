@@ -60,6 +60,7 @@ export type FieldChatSend = FieldChatScope & {
 const bucket = 'stallrun-field-chat';
 const idPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const id = new RegExp('^' + idPattern + '$');
+const portalFilename = new RegExp('^' + idPattern + '-([0-9a-f]{64})\\.(jpg|png|webp|gif)$');
 const filename = /^[1-3]-([0-9a-f]{64})\.(jpg|png|webp|gif)$/;
 const imageExt: Readonly<Record<string, string>> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -101,6 +102,15 @@ function scopePrefix(scope: FieldChatScope) {
 }
 function imageParts(path: string, scope: FieldChatScope) {
   const parts = path.split('/');
+  if (parts[0] === 'portal') {
+    const [, team, event, room, name] = parts;
+    const match = portalFilename.exec(name ?? '');
+    if (parts.length !== 5 || !id.test(team) || !id.test(event) || !id.test(room)
+      || team !== scope.teamId || event !== scope.eventId || (scope.roomId !== undefined && room !== scope.roomId) || !match) {
+      throw new FieldChatError('无法核对活动消息，请重新读取。');
+    }
+    return { room, hash: match[1], extension: match[2] };
+  }
   const [team, event, user] = parts;
   const [message, name] = parts.slice(-2);
   const match = filename.exec(name ?? '');
@@ -133,13 +143,19 @@ function messageFrom(value: unknown, scope: FieldChatScope): FieldChatMessage {
     (m.taskLabel !== null && typeof m.taskLabel !== 'string') ||
     (m.referenceKind != null && (m.referenceKind !== 'booth' || m.taskId === null)) ||
     (m.taskRestricted !== undefined && typeof m.taskRestricted !== 'boolean') ||
-    !strings(m.images) || m.images.length > 3 || (authorKind === 'customer_portal' && m.images.length > 0) ||
+    !strings(m.images) || m.images.length > 3 || (authorKind === 'customer_portal' && new Set(m.images).size !== m.images.length) ||
     !strings(m.mentionLabels) ||
     (m.hallMentionLabels !== undefined && !strings(m.hallMentionLabels)) ||
     typeof m.mentioned !== 'boolean' || typeof m.createdAt !== 'string' || !Number.isFinite(Date.parse(m.createdAt))) {
     throw new FieldChatError('无法核对活动消息，请重新读取。');
   }
   for (const path of m.images) {
+    if (authorKind === 'customer_portal') {
+      if (!path.startsWith('portal/')) throw new FieldChatError('无法核对活动消息，请重新读取。');
+      const { room } = imageParts(path, scope);
+      if (m.roomId !== undefined && room !== m.roomId) throw new FieldChatError('无法核对活动消息，请重新读取。');
+      continue;
+    }
     const parts = imageParts(path, scope);
     if (parts.user !== m.authorId || parts.message !== m.id) throw new FieldChatError('聊天图片与消息不匹配。');
   }
