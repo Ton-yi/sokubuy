@@ -533,7 +533,7 @@
     align-items: stretch;
   }
 
-  .portal-chat__composer button {
+  .portal-chat__composer > button {
     align-self: flex-end;
   }
 }
@@ -566,5 +566,117 @@
   .portal-chat[data-mobile-shell] .portal-chat__footer { flex: none; padding: 8px 12px; }
   .portal-chat[data-mobile-shell] .portal-chat__composer { flex-direction: row; align-items: flex-end; gap: 8px; }
   .portal-chat[data-mobile-shell] .portal-chat__composer textarea { font-size: 16px; min-height: 42px; }
-  .portal-chat[data-mobile-shell] .portal-chat__composer button { min-height: 42px; min-width: 44px; border-radius: var(--ui-r-cta); }
+  .portal-chat[data-mobile-shell] .portal-chat__composer > button { min-height: 42px; min-width: 44px; border-radius: var(--ui-r-cta); }
+}
+
+.portal-chat__composer-input { position: relative; flex: 1 1 auto; min-width: 0; }
+.portal-chat__composer-input textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding-right: 44px;
+  padding-bottom: 32px;
+}
+.portal-chat__composer-attach {
+  position: absolute; right: 8px; bottom: 6px;
+  width: 28px; height: 28px; display: inline-grid; place-items: center;
+  border-radius: var(--ui-r-sm); color: var(--ui-ink-muted);
+  background: transparent; border: 1px solid transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast);
+}
+.portal-chat__composer-attach:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+.portal-chat__composer-attach:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+
+.portal-chat__composer[data-drag-over] .portal-chat__composer-input {
+  outline: 2px dashed var(--ui-accent);
+  outline-offset: 2px; border-radius: var(--ui-r-md);
+  background: var(--ui-accent-soft);
+}
+
+.portal-chat__composer-thumbs {
+  list-style: none; margin: 6px 0 0; padding: 0;
+  display: flex; gap: 8px; flex-wrap: wrap;
+}
+.portal-chat__composer-thumb {
+  position: relative; width: 64px; height: 64px;
+  border-radius: var(--ui-r-sm); overflow: clip;
+  border: 1px solid var(--ui-border-subtle); background: var(--ui-surface-low);
+}
+.portal-chat__composer-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.portal-chat__composer-thumb[data-state='uploading']::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 30%, var(--ui-surface-high) 50%, transparent 70%);
+  background-size: 200% 100%; pointer-events: none; animation: portal-chat-skeleton 1.1s linear infinite;
+}
+.portal-chat__composer-thumb[data-state='error'] { border-color: var(--ui-danger-border); background: var(--ui-danger-bg); }
+.portal-chat__composer-thumb-remove {
+  position: absolute; top: 2px; right: 2px;
+  width: 18px; height: 18px; border-radius: 999px;
+  background: color-mix(in oklch, var(--ui-ink) 65%, transparent);
+  color: var(--ui-surface-lowest); font-size: 11px; line-height: 1;
+}
+
+.portal-chat__bubble-images {
+  display: grid; gap: 4px; margin-top: 6px; width: min(280px, 60vw); max-width: 100%;
+}
+.portal-chat__bubble-images[data-count='1'] { grid-template-columns: minmax(0, 1fr); }
+.portal-chat__bubble-images[data-count='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.portal-chat__bubble-images[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.portal-chat__bubble-image {
+  padding: 0; border: 0; display: block; width: 100%;
+  aspect-ratio: 1 / 1; border-radius: var(--ui-r-sm);
+  overflow: clip; background: var(--ui-surface-low);
+  cursor: zoom-in;
+}
+.portal-chat__bubble-images[data-count='1'] .portal-chat__bubble-image { aspect-ratio: 4 / 3; }
+.portal-chat__bubble-image img { width:100%; height:100%; object-fit: cover; display:block; }
+
+.portal-chat__message.is-own .portal-chat__bubble-images { margin-left: auto; }
+.portal-chat__message.is-own .portal-chat__bubble-image { outline: 1px solid var(--ui-accent-soft-border); }
+
+@media (max-width: 859px) {
+  .portal-chat[data-mobile-shell] .portal-chat__composer { flex-direction: row; }
+  .portal-chat[data-mobile-shell] .portal-chat__composer-input textarea {
+    font-size: 16px;
+    min-height: 44px; max-height: 40dvh;
+    padding-right: 44px; padding-bottom: 36px;
+  }
+  .portal-chat[data-mobile-shell] .portal-chat__composer-attach { width: 32px; height: 32px; bottom: 6px; right: 6px; }
+  .portal-chat[data-mobile-shell] .portal-chat__composer-thumbs { gap: 6px; }
+  .portal-chat[data-mobile-shell] .portal-chat__composer-thumb { width: 56px; height: 56px; }
+  .portal-chat[data-mobile-shell] .portal-chat__bubble-images { max-width: 78vw; }
+}
+
+.portal-chat__composer-attach:disabled { opacity: 0.5; cursor: default; }
+.portal-chat__composer-thumb-remove {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.portal-chat__composer-thumb-remove::before { content: ''; position: absolute; top: -2px; right: -2px; width: 32px; height: 32px; }
+.portal-chat__composer-thumb-progress, .portal-chat__thumb-error {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  text-align: center;
+  font-size: 0.65rem;
+}
+.portal-chat__composer-thumb-progress { height: 3px; background: var(--ui-accent); }
+.portal-chat__thumb-error { color: var(--ui-danger-fg); background: var(--ui-danger-bg); }
+.portal-chat__bubble-image[data-loading='true'] {
+  background: linear-gradient(110deg, var(--ui-surface-low) 30%, var(--ui-surface-high) 50%, var(--ui-surface-low) 70%);
+  background-size: 200% 100%;
+  animation: portal-chat-skeleton 1.1s linear infinite;
+}
+.portal-chat__bubble-image svg { margin: 0 auto; }
+.portal-chat__bubble-image:focus-visible, .portal-chat__composer-thumb-remove:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+@keyframes portal-chat-skeleton { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .portal-chat__composer-thumb[data-state='uploading']::after, .portal-chat__bubble-image[data-loading='true'] { animation: none; }
+}
+@media (max-width: 859px) {
+  .portal-chat[data-mobile-shell] .portal-chat__composer-attach::before { content: ''; position: absolute; inset: -6px; }
 }

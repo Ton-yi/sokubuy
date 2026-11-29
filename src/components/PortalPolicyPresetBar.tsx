@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Pencil, RotateCw, Save, Trash2, X } from 'lucide-react';
 import {
   CustomerPortalConflictError, deleteCustomerPortalProfile, sameCustomerPortalFieldPolicy, sameCustomerPortalNotice,
+  sameCustomerPortalChatPermissions, type CustomerPortalChatPermissionGrant, type CustomerPortalAccessMode,
   saveCustomerPortalProfile, type CustomerPortalFieldPolicy, type CustomerPortalNoticeInput, type CustomerPortalProfile,
 } from '../lib/customer-portal.ts';
 import { operationId } from '../lib/id.ts';
@@ -11,6 +12,7 @@ export type ProfileChange = (id: string, saved: CustomerPortalProfile | null) =>
 type Action = 'create' | 'rename' | 'delete' | 'update';
 
 export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPreset, mode, policy, notice,
+  accessMode, defaultExpiryDays, defaultChatPermissions, supportsStage8mControls = false,
   allowRealtimeImport, cutoffLocked, supportsStage8fControls = false, disabled,
   onSelect, onTrack, onChange, onRefresh, onBusyChange }: {
   scope: TaskManagementScope;
@@ -20,6 +22,10 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   mode: 'event' | 'inherit' | 'custom';
   policy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
+  accessMode?: CustomerPortalAccessMode;
+  defaultExpiryDays?: number | null;
+  defaultChatPermissions?: readonly CustomerPortalChatPermissionGrant[];
+  supportsStage8mControls?: boolean;
   allowRealtimeImport?: boolean;
   cutoffLocked?: boolean;
   supportsStage8fControls?: boolean;
@@ -34,13 +40,17 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   // Keep the revision and metadata the editor loaded, even when the list refreshes.
   const base = selected && loadedPreset?.profileId === selected.profileId ? loadedPreset : null;
   const stage8fChanged = Boolean(
-    base && mode === 'event' && supportsStage8fControls && (
+    base && supportsStage8fControls && (
       (allowRealtimeImport !== undefined && allowRealtimeImport !== base.allowRealtimeImport)
       || (cutoffLocked !== undefined && cutoffLocked !== base.cutoffLocked)
     ),
   );
   const changed = base && (!sameCustomerPortalFieldPolicy(policy, base.fieldPolicy)
-    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged);
+    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged
+    || (accessMode !== undefined && accessMode !== base.accessMode)
+    || (defaultExpiryDays !== undefined && defaultExpiryDays !== base.defaultExpiryDays)
+    || (supportsStage8mControls && defaultChatPermissions !== undefined
+      && !sameCustomerPortalChatPermissions(defaultChatPermissions, base.defaultChatPermissions)));
   const needsReload = selected && selected.revision !== base?.revision;
   const canCreate = profiles.length < 30;
   const [drawer, setDrawer] = useState<{ action: Action; profile?: CustomerPortalProfile } | null>(null);
@@ -72,25 +82,27 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       setError('请输入 1 至 80 个字符的设定档名称。');
       return;
     }
-    const stage8fFields = supportsStage8fControls
-      ? action === 'rename' && profile
-        ? { allowRealtimeImport: profile.allowRealtimeImport, cutoffLocked: profile.cutoffLocked }
-        : mode === 'event'
-          ? {
-              ...(allowRealtimeImport !== undefined ? { allowRealtimeImport } : {}),
-              ...(cutoffLocked !== undefined ? { cutoffLocked } : {}),
-            }
-          : profile
-            ? { allowRealtimeImport: profile.allowRealtimeImport, cutoffLocked: profile.cutoffLocked }
-            : {}
-      : {};
+    if ((action === 'create' || action === 'update') && defaultExpiryDays != null
+      && (!Number.isInteger(defaultExpiryDays) || defaultExpiryDays < 1 || defaultExpiryDays > 365)) {
+      setError('设定档有效期须为 1 至 365 天，或选择不设期限。');
+      return;
+    }
+    const renaming = action === 'rename' && profile;
+    const grants = renaming ? profile.defaultChatPermissions : defaultChatPermissions ?? profile?.defaultChatPermissions;
     const input = {
       ...(profile && { profileId: profile.profileId, expectedRevision: profile.revision }),
       name: title, description: profile?.description ?? '', isDefault: profile?.isDefault ?? false,
-      accessMode: profile?.accessMode ?? 'editable', defaultExpiryDays: profile?.defaultExpiryDays ?? null,
-      ...stage8fFields,
-      fieldPolicy: action === 'rename' && profile ? profile.fieldPolicy : policy,
-      notice: action === 'rename' && profile ? profile.notice : notice,
+      accessMode: renaming ? profile.accessMode : accessMode ?? profile?.accessMode ?? 'editable',
+      defaultExpiryDays: !renaming && defaultExpiryDays !== undefined ? defaultExpiryDays : profile?.defaultExpiryDays ?? null,
+      ...(supportsStage8fControls && {
+        allowRealtimeImport: renaming ? profile.allowRealtimeImport : allowRealtimeImport ?? profile?.allowRealtimeImport,
+        cutoffLocked: renaming ? profile.cutoffLocked : cutoffLocked ?? profile?.cutoffLocked,
+      }),
+      ...(supportsStage8mControls && { defaultChatPermissions: (grants ?? [])
+        .filter(({ permission }) => permission === 'read' || permission === 'write')
+        .map(({ roomId, permission }) => ({ roomId, permission })) }),
+      fieldPolicy: renaming ? profile.fieldPolicy : policy,
+      notice: renaming ? profile.notice : notice,
     };
     const key = JSON.stringify([action, input]);
     if (attempt.current?.key !== key) attempt.current = { key, id: operationId() };
@@ -144,11 +156,11 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
 
   return <div className="portal-page__preset">
     <div className="portal-page__preset-head">
-      <strong>字段规则与告知说明</strong>
+      <strong>规则设定档</strong>
       {statusChip}
     </div>
     <div className="portal-page__preset-bar">
-      <select aria-label="字段规则与告知说明来源" disabled={disabled}
+      <select aria-label="规则设定档来源" disabled={disabled}
         value={selected ? 'profile:' + selected.profileId : fallback}
         onChange={event => {
           const choice = event.currentTarget.value;
