@@ -360,7 +360,8 @@ function PortalChatRoomView({
     room.canSend && canWritePermission && !eventClosed && portal.hasValidCustomerName && status !== 'denied',
   );
 
-  const canSendImages = Boolean(canSendNow && portal.accessMode === 'editable' && !portal.cutoffLocked);
+  const chatImagesSupported = Boolean(portal.chatImagesSupported);
+  const canSendImages = Boolean(chatImagesSupported && canSendNow && portal.accessMode === 'editable' && !portal.cutoffLocked);
   const imageDisabledReason = !canSendNow ? '当前聊天室无法发言' : portal.accessMode !== 'editable'
     ? '当前为只读链接，仅可发送文字消息，暂不可发送图片' : '主办团队已开启截单锁定，暂不可发送图片';
   const [lightbox, setLightbox] = useState<{ items: PortalImagePreviewItem[]; index: number } | null>(null);
@@ -497,7 +498,7 @@ function PortalChatRoomView({
           client,
           token,
           room.roomId,
-          cursor ? { after: cursor } : {},
+          { after: cursor, includeImages: chatImagesSupported },
           pollController.signal,
         );
         if (pollController.signal.aborted) return;
@@ -517,7 +518,7 @@ function PortalChatRoomView({
             client,
             token,
             room.roomId,
-            { after: afterCursorRef.current },
+            { after: afterCursorRef.current, includeImages: chatImagesSupported },
             pollController.signal,
           );
           if (pollController.signal.aborted) return;
@@ -571,7 +572,7 @@ function PortalChatRoomView({
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [client, token, room.roomId, active, applyReadDenial]);
+  }, [client, token, room.roomId, active, chatImagesSupported, applyReadDenial]);
 
   useEffect(() => {
     const log = transcriptRef.current;
@@ -595,7 +596,7 @@ function PortalChatRoomView({
         client,
         token,
         room.roomId,
-        { before: oldest.sequence },
+        { before: oldest.sequence, includeImages: chatImagesSupported },
         signal,
       );
       if (signal?.aborted) return;
@@ -615,7 +616,7 @@ function PortalChatRoomView({
     } finally {
       if (!signal?.aborted) setLoadingOlder(false);
     }
-  }, [client, token, room.roomId, loadingOlder, messages, status, applyReadDenial]);
+  }, [client, token, room.roomId, loadingOlder, messages, status, chatImagesSupported, applyReadDenial]);
 
   const submitMessage = useCallback(
     async (bodyText: string) => {
@@ -648,7 +649,7 @@ function PortalChatRoomView({
         const sent = await sendCustomerPortalChatMessage(
           client,
           token,
-          { roomId: room.roomId, operationId: opId, body: trimmed, ...(paths.length ? { images: paths } : {}) },
+          { roomId: room.roomId, operationId: opId, body: trimmed, ...(chatImagesSupported ? { images: paths } : {}) },
           signal,
         );
         if (signal?.aborted) return;
@@ -691,7 +692,7 @@ function PortalChatRoomView({
         }
       }
     },
-    [canSendNow, canSendImages, room.roomId, client, token, onDraftChange, applyReadDenial, releasePending, draftTracker],
+    [canSendNow, canSendImages, chatImagesSupported, room.roomId, client, token, onDraftChange, applyReadDenial, releasePending, draftTracker],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -928,10 +929,10 @@ function PortalChatRoomView({
                 )}
               </div>
             )}
-            <input type="file" hidden multiple ref={picker} accept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
-              onChange={event => { handleAddImageFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-            <div className="portal-chat__composer" data-drag-over={dragOver || undefined} {...imageEvents}
-              onPaste={event => {
+            {chatImagesSupported && <input type="file" hidden multiple ref={picker} accept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
+              onChange={event => { handleAddImageFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />}
+            <div className="portal-chat__composer" data-drag-over={dragOver || undefined} {...(chatImagesSupported ? imageEvents : {})}
+              onPaste={!chatImagesSupported ? undefined : event => {
                 if (event.clipboardData.files.length) { imageEvents.onPaste(event); return; }
                 if (!canSendImages || sending) return;
                 const files = Array.from(event.clipboardData.items)
@@ -945,7 +946,7 @@ function PortalChatRoomView({
                 }
               }}
               onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragOver(false); }}
-              onDrop={event => { dragDepth.current = 0; setDragOver(false); imageEvents.onDrop(event); }}>
+              onDrop={!chatImagesSupported ? undefined : event => { dragDepth.current = 0; setDragOver(false); imageEvents.onDrop(event); }}>
               <div className="portal-chat__composer-input">
                 <textarea
                   ref={textareaRef}
@@ -968,11 +969,11 @@ function PortalChatRoomView({
                     composingRef.current = false;
                   }}
                 />
-                <button type="button" className="portal-chat__composer-attach"
+                {chatImagesSupported && <button type="button" className="portal-chat__composer-attach"
                   aria-label={canSendImages ? '添加图片（最多 3 张）' : imageDisabledReason}
                   title={canSendImages ? '添加图片（支持粘贴或拖曳，最多 3 张）' : imageDisabledReason}
                   disabled={!canSendImages || sending || pendingImages.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES}
-                  onClick={() => picker.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>
+                  onClick={() => picker.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
               </div>
               <Button
                 type="submit"
@@ -997,7 +998,7 @@ function PortalChatRoomView({
               </li>)}
             </ul>}
             <div className="portal-chat__composer-meta">
-              {canSendNow && !canSendImages && <small>{imageDisabledReason}</small>}
+              {chatImagesSupported && canSendNow && !canSendImages && <small>{imageDisabledReason}</small>}
               <span className="portal-chat__privacy-hint">
                 此聊天室与跑摊现场联通，发言将显示为「{trimmedCustomerName} [客户]」
               </span>

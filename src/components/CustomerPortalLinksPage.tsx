@@ -73,7 +73,7 @@ import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetB
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
-import { customerNameKey, normalizeCustomerName, syncRenamedCustomerSelectionMemory } from '../lib/customer-selection-memory.ts';
+import { normalizeCustomerName, syncRenamedCustomerSelectionMemory } from '../lib/customer-selection-memory.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
 import {
   Button,
@@ -1156,7 +1156,7 @@ function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?
   return {
     mode: (custom ? 'custom' : 'inherit') as OverrideChoice,
     accessMode: link?.accessMode ?? defaults.defaultAccessMode,
-    expiry: (link ? (!link.expiresAt || isFuture(link.expiresAt) ? 'keep' : mapped.expiry) : mapped.expiry) as EditExpiry,
+    expiry: (link ? 'keep' : mapped.expiry) as EditExpiry,
     customExpiry: mapped.custom,
     realtime: link?.allowRealtimeImportOverride ?? null,
     cutoff: link?.cutoffLocked ?? false,
@@ -1187,11 +1187,11 @@ function rulePayload(rules: Rules, context: RuleContext) {
   };
 }
 
-function atomicControls(payload: ReturnType<typeof rulePayload>, context: RuleContext) {
+function atomicControls(payload: ReturnType<typeof rulePayload>, context: RuleContext, keepChat = false) {
   if (!context.supportsStage8mControls) return {};
   const { realtimeMode, allowRealtimeImportOverride, cutoffLocked, chatPermissionsMode, chatPermissions } = payload;
   return { ...(context.supportsStage8fControls && { realtimeMode, allowRealtimeImportOverride, cutoffLocked }),
-    chatPermissionsMode, ...(chatPermissions && { chatPermissions }) };
+    chatPermissionsMode: keepChat ? 'keep' as const : chatPermissionsMode, ...(!keepChat && chatPermissions && { chatPermissions }) };
 }
 
 type LinkAttempt = {
@@ -1271,7 +1271,7 @@ function LinkRuleEditor({ context, rules, setRules, link, initialFocusGroup, bus
       if (useDefaults) {
         uploads.retain();
         const next = initialRules(context);
-        if (link && (!link.expiresAt || isFuture(link.expiresAt))) next.expiry = 'keep';
+        if (link) next.expiry = 'keep';
         setRules(next);
       } else patch({ mode: 'custom' });
       return;
@@ -1310,7 +1310,8 @@ function LinkRuleEditor({ context, rules, setRules, link, initialFocusGroup, bus
       <RuleGroup {...groupProps('access')} summary={accessSummary(rules.accessMode) + ' · ' + expiryLabel}>
         <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
         <ExpiryControl disabled={busy} value={rules.expiry} onChange={expiry => patch({ expiry })} custom={rules.customExpiry}
-          onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link && (!link.expiresAt || isFuture(link.expiresAt)))} idPrefix={id} />
+          onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link)} idPrefix={id}
+          keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? `保持当前到期时间（已于 ${formatTime(link.expiresAt)} 过期）` : '保持当前到期时间'} />
       </RuleGroup>
       <RuleGroup {...groupProps('realtime')} summary={supportsStage8fControls ? realtimeSummary(rules.realtime ?? defaults.allowRealtimeImport, rules.cutoff || defaults.cutoffLocked) : '未开放'}>
         {supportsStage8fControls ? <>
@@ -1350,6 +1351,15 @@ function LinkRuleEditor({ context, rules, setRules, link, initialFocusGroup, bus
   </div>;
 }
 
+function portalNameForMatch(name: string) {
+  return normalizeCustomerName(name).replace(/\s+/gu, ' ');
+}
+
+function findMatchingCustomers(entries: readonly NormalCustomerEntry[], name: string) {
+  const normalizedName = portalNameForMatch(name);
+  return entries.filter(entry => portalNameForMatch(entry.customer.customerName) === normalizedName);
+}
+
 function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCreated, onCopied, issuedTokens,
   onDuplicateWithoutToken }: {
   context: LinkEditorProps; onClose: () => void; entries: readonly NormalCustomerEntry[]; preselectCustomerId?: string;
@@ -1369,7 +1379,9 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
   const [pickerQuery, setPickerQuery] = useState('');
   const [newName, setNewName] = useState('');
   const [rules, setRules] = useState(() => initialRules(context));
-  const [matched, setMatched] = useState<NormalCustomerEntry | null>(null);
+  const [matches, setMatches] = useState<NormalCustomerEntry[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState('');
+  const matched = matches.length === 1 ? matches[0] : matches.find(entry => entry.customer.customerId === selectedMatchId);
   const nameInput = useRef<HTMLInputElement>(null);
   const getAttempt = useLinkAttempt();
   const [saving, setSaving] = useState(false);
@@ -1406,7 +1418,8 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
   }, [source, selectableFilteredEntries, customerId]);
 
   function returnToName() {
-    setMatched(null);
+    setMatches([]);
+    setSelectedMatchId('');
     setError('');
     requestAnimationFrame(() => nameInput.current?.focus());
   }
@@ -1418,12 +1431,16 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
     if (!target && source === 'existing' && !hasValidExistingSelection) return setError('请选择一位客户。');
     if (source === 'new' && !name) return setError('请填写客户名称。');
     if (source === 'new' && !target) {
-      const duplicate = entries.find(entry => customerNameKey(entry.customer.customerName) === customerNameKey(name));
-      if (duplicate) { setMatched(duplicate); return; }
+      const duplicates = findMatchingCustomers(entries, name);
+      if (duplicates.length) {
+        setMatches(duplicates);
+        setSelectedMatchId('');
+        return;
+      }
     }
     const payload = rulePayload(rules, context);
     const noticeError = payload.noticeOverride && validateNoticeInput(payload.noticeOverride);
-    if (noticeError) { setMatched(null); setError(noticeError); return; }
+    if (noticeError) { setMatches([]); setError(noticeError); return; }
     const existingId = target?.customer.customerId ?? (source === 'existing' ? customerId : null);
     const rotate = target?.link;
     const key = JSON.stringify([existingId ?? name, rotate?.linkId, rotate?.revision, payload, rules.expiry,
@@ -1436,7 +1453,8 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
       const attempt = getAttempt(key, () => ruleExpiry(rules, context));
       const result = await createCustomerPortalLink(scope, {
         ...(existingId ? { customerId: existingId } : { customerName: name }),
-        ...(rotate && { rotate: true, expectedLinkId: rotate.linkId, expectedRevision: rotate.revision }),
+        ...(rotate && { rotate: true, expectedLinkId: rotate.linkId, expectedRevision: rotate.revision,
+          ...(context.supportsStage8mControls && { policyMode: payload.policyMode, noticeMode: payload.noticeMode }) }),
         accessMode: payload.accessMode, expiresAt: attempt.expiresAt,
         fieldPolicyOverride: payload.fieldPolicyOverride, noticeOverride: payload.noticeOverride,
         ...atomicControls(payload, context),
@@ -1462,12 +1480,12 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
         try {
           const latest = await loadCustomerPortalLinks(scope, controller.signal);
           if (controller.signal.aborted) return;
-          const customer = latest.customers.find(row => row.sourceSystem !== FIELD_TEMPORARY_SOURCE && customerNameKey(row.customerName) === customerNameKey(name));
-          if (customer) {
-            setMatched({ customer, link: customer.activeLink?.status === 'revoked' ? null : customer.activeLink });
-            onRefresh();
-            return;
-          }
+          const duplicates = findMatchingCustomers(latest.customers.filter(row => row.sourceSystem !== FIELD_TEMPORARY_SOURCE)
+            .map(customer => ({ customer, link: customer.activeLink?.status === 'revoked' ? null : customer.activeLink })), name);
+          setMatches(duplicates);
+          setSelectedMatchId('');
+          onRefresh();
+          if (duplicates.length) return;
         } catch (refreshError) {
           if (!controller.signal.aborted) setError(errorMessage(refreshError, '读取同名客户失败，请重试。'));
           return;
@@ -1632,15 +1650,24 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
           </DialogFooter>
         </form>
       </DialogContent>
-      {matched && <Dialog open onOpenChange={next => { if (!next && !busy) returnToName(); }}>
+      {matches.length > 0 && <Dialog open onOpenChange={next => { if (!next && !busy) returnToName(); }}>
         <DialogContent size="md" scene="crisp" className="portal-page__confirm portal-page__dialog-content"
           closeLabel="关闭同名客户确认" finalFocus={nameInput}>
-          <DialogHeader className="portal-page__dialog-header"><DialogTitle>已有同名客户「{matched.customer.customerName}」</DialogTitle>
+          <DialogHeader className="portal-page__dialog-header"><DialogTitle>已有同名客户「{portalNameForMatch(newName)}」</DialogTitle>
             <DialogDescription>我们在本活动找到了同名客户，请选择继续方式。</DialogDescription>
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
             <div className="portal-page__confirm-body">
-              <div className="portal-page__confirm-hero">
+              {matches.length > 1 && <fieldset disabled={busy}>
+                <legend>请选择客户记录</legend>
+                {matches.map(({ customer, link }) => <label className="portal-page__field" key={customer.customerId}>
+                  <span><input type="radio" name={id + '-match'} checked={selectedMatchId === customer.customerId}
+                    onChange={() => setSelectedMatchId(customer.customerId)} /> {customer.customerName} · {customer.sourceSystem || '活动客户'}
+                    {' · '}{customer.taskCount} 项需求 · {link ? (link.status === 'expired' ? '链接已过期' : '链接有效') : '无链接'}</span>
+                  <small>{customer.customerId}</small>
+                </label>)}
+              </fieldset>}
+              {matched && <><div className="portal-page__confirm-hero">
                 <span className="portal-page__confirm-avatar" aria-hidden="true">{[...matched.customer.customerName][0]}</span>
                 <div><strong>{matched.customer.customerName}</strong><small>本活动 {matched.customer.taskCount} 项需求 · {matched.customer.sourceSystem || '活动客户'}</small></div>
               </div>
@@ -1664,7 +1691,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                     onClick={() => void submit(matched)}>{matched.link ? '以当前设置重新轮换' : '使用当前设置生成'}</Button>
                   <Button type="button" variant="ghost" disabled={busy} onClick={returnToName}>改输其他名称</Button>
                 </div>
-              </div>
+              </div></>}
               {error && <p className="portal-page__error" role="alert">{error}</p>}
             </div>
           </DialogBody>
@@ -1966,7 +1993,7 @@ function SettingsDialog({ context, link, latest, initialFocusGroup, onClose, onR
         updated = await updateCustomerPortalLink(context.scope, {
           linkId: link.linkId, expectedRevision: link.revision, accessMode: payload.accessMode,
           expiresAt: attempt.expiresAt, policyMode, fieldPolicyOverride, noticeMode, noticeOverride,
-          ...atomicControls(payload, context),
+          ...atomicControls(payload, context, !chatChanged),
         }, attempt.id, controller.signal);
         uploads.commit(updated.noticeOverride?.images);
       }

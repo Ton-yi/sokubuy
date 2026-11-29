@@ -690,13 +690,28 @@ try {
       select id into strict room from private.field_chat_rooms where (team_id,event_id,kind)=(t,e,'main');
       perform public.set_customer_portal_chat_permissions(t,e,gen_random_uuid(),l,1,
         jsonb_build_array(jsonb_build_object('roomId',room,'permission','read')));
+      l:=(public.create_customer_portal_link(t,e,gen_random_uuid(),null,'Deny all')#>>'{link,linkId}')::uuid;
+      perform public.set_customer_portal_chat_permissions(t,e,gen_random_uuid(),l,1,
+        jsonb_build_array(jsonb_build_object('roomId',room,'permission','write')));
+      perform public.set_customer_portal_chat_permissions(t,e,gen_random_uuid(),l,2,
+        jsonb_build_array(jsonb_build_object('roomId',room,'permission','none')));
     end $$;`);
   assert.match(upgrade, /\nbegin;\n[\s\S]*\ncommit;\s*$/);
   await db.exec(upgrade.replace('\nbegin;\n', '\n').replace(/\ncommit;\s*$/, ''));
-  const backfill = await db.query(`select l.chat_permissions_override as override, count(g.room_id)::int as grants
-    from private.customer_portal_links l left join lateral private.customer_portal_effective_chat_permissions(l) g on true
-    group by l.id order by l.chat_permissions_override`);
-  assert.deepEqual(backfill.rows, [{ override: false, grants: 0 }, { override: true, grants: 1 }]);
+  await db.exec(`select public.update_customer_portal_event_settings(r.team_id,r.event_id,gen_random_uuid(),0,
+    jsonb_build_object('defaultAccessMode','editable','notice','{"enabled":false,"title":"","body":""}'::jsonb,
+      'fieldPolicy',private.customer_portal_default_field_policy(),'defaultChatPermissions',
+      jsonb_build_array(jsonb_build_object('roomId',r.id,'permission','write'))))
+    from private.field_chat_rooms r where r.kind='main'`);
+  const backfill = await db.query(`select c.display_name as name, l.chat_permissions_override as override, count(g.room_id)::int as grants
+    from private.customer_portal_links l join private.demand_customers c on (c.team_id,c.id)=(l.team_id,l.customer_id)
+    left join lateral private.customer_portal_effective_chat_permissions(l) g on true
+    group by l.id,c.display_name order by c.display_name`);
+  assert.deepEqual(backfill.rows, [
+    { name: 'Deny all', override: true, grants: 0 },
+    { name: 'Explicit', override: true, grants: 1 },
+    { name: 'Inherited', override: false, grants: 1 },
+  ]);
   await db.exec('rollback');
   await db.exec(upgrade);
   await verify('verify-customer-portal-stage-8m.sql', decoder.decode(chatImageFixture));

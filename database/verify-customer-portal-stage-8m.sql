@@ -41,6 +41,7 @@ begin
       and not has_any_column_privilege(who,uploads,'select,insert,update,references'),'upload table ACL '||who);
   end loop;
   for r in select * from (values
+    ('private.customer_portal_name_for_match(text)','internal'),
     ('private.customer_portal_active_chat_grants(uuid,uuid,jsonb)','internal'),
     ('private.customer_portal_parse_chat_permissions(uuid,uuid,jsonb)','internal'),
     ('private.customer_portal_effective_chat_permissions(private.customer_portal_links)','internal'),
@@ -54,20 +55,20 @@ begin
     ('private.customer_portal_chat_object_exists(text)','internal'),
     ('private.customer_portal_pending_chat_image_cleanup(private.customer_portal_links,jsonb)','internal'),
     ('private.customer_portal_check_chat_image_write(private.customer_portal_links,uuid)','internal'),
-    ('private.customer_portal_chat_message_json(public.field_chat_messages,uuid)','internal'),
+    ('private.customer_portal_chat_message_json(public.field_chat_messages,uuid,boolean)','internal'),
     ('private.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb)','authenticated'),
     ('private.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb)','authenticated'),
     ('private.set_customer_portal_chat_permissions(uuid,uuid,uuid,uuid,integer,jsonb)','authenticated'),
-    ('private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb)','authenticated'),
+    ('private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text)','authenticated'),
     ('private.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb)','authenticated'),
     ('public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb)','authenticated'),
-    ('public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb)','authenticated'),
+    ('public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text)','authenticated'),
     ('private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer)','authenticated'),
     ('public.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer)','authenticated'),
     ('private.execute_event_customer_rename_merge(uuid,uuid,uuid,text,uuid,boolean,text)','authenticated'),
     ('private.can_access_field_chat_image(text,boolean)','authenticated'),
     ('public.customer_portal_snapshot(text)','anon, authenticated'),
-    ('public.customer_portal_list_chat_messages(text,uuid,bigint,bigint)','anon, authenticated'),
+    ('public.customer_portal_list_chat_messages(text,uuid,bigint,bigint,boolean)','anon, authenticated'),
     ('public.customer_portal_send_chat_message(text,uuid,uuid,text,jsonb)','anon, authenticated'),
     ('public.customer_portal_prepare_chat_image_upload(text,uuid,text,integer,text)','service_role'),
     ('public.customer_portal_finalize_chat_image_upload(text,uuid)','service_role'),
@@ -119,16 +120,29 @@ begin
     jsonb_build_array((grants->0)||'{"permission":"admin"}'),jsonb_build_array((grants->0)||'{"extra":1}'),
     jsonb_build_array((grants->0)||'{"roomId":"invalid"}'),
     jsonb_build_array(jsonb_build_object('roomId',gen_random_uuid(),'permission','none')),
-    (select jsonb_agg(grants->0) from generate_series(1,51))] loop
+    (select jsonb_agg(grants->0) from generate_series(1,201))] loop
     perform pg_temp.expect_err(format('select private.customer_portal_parse_chat_permissions(%L,%L,%L)',team,event_id_,bad),'22023');
   end loop;
   perform pg_temp.check_8m(private.customer_portal_parse_chat_permissions(team,event_id_,
     grants||jsonb_build_array((custom_grants->0)||'{"permission":"none"}'))=grants,'none normalized away');
+  insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
+    values(team,'import','case-test',U&'  Case\3000\00A0Name  ');
   set local role authenticated;
+  perform pg_temp.expect_err(format('select public.create_customer_portal_link(%L,%L,gen_random_uuid(),null,''Case Name'')',
+    team,event_id_),'23505');
+  perform public.create_customer_portal_link(team,event_id_,gen_random_uuid(),null,'case Name');
   res:=public.list_customer_portal_links(team,event_id_);
   perform pg_temp.check_8m(res#>'{eventSettings,defaultChatPermissions}'='[]','unconfigured permissions');
   settings:=jsonb_build_object('defaultAccessMode','editable','notice',notice,'fieldPolicy',policy,'defaultChatPermissions',grants);
+  res:=public.create_customer_portal_link(team,event_id_,gen_random_uuid(),null,'Denied rooms','editable');
+  link:=(res#>>'{link,linkId}')::uuid;
+  perform public.set_customer_portal_chat_permissions(team,event_id_,gen_random_uuid(),link,1,grants);
+  perform public.set_customer_portal_chat_permissions(team,event_id_,gen_random_uuid(),link,2,
+    jsonb_build_array((grants->0)||'{"permission":"none"}'));
   res:=public.update_customer_portal_event_settings(team,event_id_,gen_random_uuid(),0,settings);
+  perform pg_temp.check_8m((select item @> '{"chatPermissionsOverride":true,"chatPermissions":[]}'
+    from jsonb_array_elements(public.list_customer_portal_links(team,event_id_)->'links') item
+    where item->>'linkId'=link::text),'revoking last grant survives opening event defaults');
   perform pg_temp.check_8m(res#>'{eventSettings,defaultChatPermissions}'=grants,'event defaults');
   res:=public.update_customer_portal_event_settings(team,event_id_,gen_random_uuid(),1,settings-'defaultChatPermissions');
   perform pg_temp.check_8m(res#>'{eventSettings,defaultChatPermissions}'=grants,'legacy settings preserve grants');
@@ -149,7 +163,15 @@ begin
     null,null,'keep',null,null,'keep',null);
   writer:=(res#>>'{link,linkId}')::uuid; token:=res->>'token';
   perform pg_temp.check_8m(res->'link' @> '{"cutoffLocked":true,"allowRealtimeImportOverride":false,"chatPermissionsOverride":true}'
-    and res#>'{link,chatPermissions}'=custom_grants,'rotation keeps controls');
+    and res#>'{link,chatPermissions}'=custom_grants and res#>'{link,fieldPolicyOverride}'=policy
+    and res#>'{link,noticeOverride}'<>'null'::jsonb,'legacy rotation keeps controls');
+  begin
+    res:=public.create_customer_portal_link(team,event_id_,gen_random_uuid(),customer,null,'editable',null,true,writer,1,
+      p_policy_mode=>'inherit',p_notice_mode=>'inherit');
+    perform pg_temp.check_8m(res->'link' @> '{"fieldPolicyOverride":null,"noticeOverride":null}','rotation clears old overrides atomically');
+    raise exception using errcode='Z8002';
+  exception when sqlstate 'Z8002' then null;
+  end;
   perform pg_temp.expect_err(format('select public.update_customer_portal_link(%L,%L,gen_random_uuid(),%L,1,''read_only'',
     p_chat_permissions_mode=>''custom'',p_chat_permissions=>%L)',team,event_id_,writer,grants||grants),'22023');
   res:=public.update_customer_portal_link(team,event_id_,gen_random_uuid(),writer,1,'editable',null,
@@ -182,6 +204,18 @@ begin
   end;
   reset role;
   perform pg_temp.check_8m(not exists(select from private.customer_portal_chat_permissions where link_id=writer),'no leftover link grants');
+  declare past timestamptz:=now()-interval '1 day';
+  begin
+    update private.customer_portal_links set expires_at=past where id=writer;
+    res:=public.update_customer_portal_link(team,event_id_,gen_random_uuid(),writer,3,'editable',past,
+      p_chat_permissions_mode=>'custom',p_chat_permissions=>custom_grants,p_cutoff_locked=>true);
+    perform pg_temp.check_8m(res->'link' @> '{"status":"expired","cutoffLocked":true,"chatPermissionsOverride":true}'
+      and res#>'{link,chatPermissions}'=custom_grants and (res#>>'{link,expiresAt}')::timestamptz=past,'expired permission edits preserve expiry');
+    perform pg_temp.expect_err(format('select public.update_customer_portal_link(%L,%L,gen_random_uuid(),%L,4,''editable'',%L)',
+      team,event_id_,writer,past-interval '1 hour'),'22023');
+    raise exception using errcode='Z8002';
+  exception when sqlstate 'Z8002' then null;
+  end;
   staff_path:=format('%s/%s/%s/%s/%s/1-%s.png',team,event_id_,owner_id,room,staff_msg,repeat('a',64));
   insert into storage.objects(bucket_id,name,owner_id) values('stallrun-field-chat',staff_path,owner_id::text);
   perform public.send_field_chat_room_message(team,event_id_,room,staff_msg,owner_id,'message','Staff photo',null,array[staff_path],'{}',false,null);
@@ -251,7 +285,9 @@ begin
   set local role anon;
   perform pg_temp.actor(null);
   perform pg_temp.check_8m(public.customer_portal_snapshot(reader)#>'{portal,chatRooms,0}' @> jsonb_build_object('roomId',room,'permission','write'),'inherited snapshot');
-  perform public.customer_portal_send_chat_message(reader,gen_random_uuid(),room,'Text from read-only link');
+  perform pg_temp.check_8m(public.customer_portal_snapshot(reader)#>'{portal,chatImagesSupported}'='true','snapshot advertises chat images');
+  msg:=public.customer_portal_send_chat_message(reader,gen_random_uuid(),room,'Text from read-only link');
+  perform pg_temp.check_8m(not (msg ? 'images') and (select count(*) from jsonb_object_keys(msg))=10,'legacy send has ten keys');
   perform pg_temp.expect_err(format('select public.customer_portal_send_chat_message(%L,gen_random_uuid(),%L,'''',%L)',token,room,paths||paths),'23503');
   perform pg_temp.expect_err(format('select public.customer_portal_send_chat_message(%L,gen_random_uuid(),%L,'''',%L)',token,room,jsonb_build_array(staff_path)),'23503');
   msg:=public.customer_portal_send_chat_message(token,op,room,'   ',paths);
@@ -259,7 +295,14 @@ begin
     and public.customer_portal_send_chat_message(token,op,room,'',paths)=msg,'image only replay');
   perform pg_temp.expect_err(format('select public.customer_portal_send_chat_message(%L,%L,%L,''text'',%L)',token,op,room,paths),'23505');
   mixed:=public.customer_portal_send_chat_message(token,gen_random_uuid(),room,'Photo',paths);
-  msgs:=public.customer_portal_list_chat_messages(reader,room);
+  msgs:=public.customer_portal_list_chat_messages(reader,room,null,null);
+  perform pg_temp.check_8m(not exists(select from jsonb_array_elements(msgs) m where
+    not (m ?& array['id','roomId','sequence','authorKind','authorName','isOwn','kind','body','imageCount','createdAt'])
+    or (select count(*) from jsonb_object_keys(m))<>10)
+    and msgs @> jsonb_build_array(jsonb_build_object('id',op,'body','（客户发送了图片）','imageCount',0),
+      jsonb_build_object('id',staff_msg,'imageCount',1),jsonb_build_object('id',mixed->>'id','body','Photo','imageCount',0)),
+    'legacy pages hide portal images and preserve readable bodies and member counts');
+  msgs:=public.customer_portal_list_chat_messages(reader,room,null,null,true);
   perform pg_temp.check_8m(msgs @> jsonb_build_array(msg||'{"isOwn":false}',mixed||'{"isOwn":false}') and not ((msgs->0) ? 'images')
     and (select count(*) from jsonb_object_keys(msgs->0))=10 and msgs#>>'{0,authorKind}'='member','portal projections');
   reset role;
@@ -301,6 +344,11 @@ begin
   perform pg_temp.check_8m(res->>'status'='cleanup_required' and jsonb_array_length(res->'cleanupPaths')=20,'stale drafts claimed');
   perform pg_temp.check_8m(public.customer_portal_complete_chat_image_cleanup(res->'cleanupPaths')=20,'quota freed');
   prepared:=pg_temp.prepare_image(token,room);
+  insert into storage.objects(bucket_id,name) values('stallrun-field-chat',prepared->>'storagePath');
+  perform public.customer_portal_finalize_chat_image_upload(token,(prepared->>'uploadId')::uuid);
+  perform public.customer_portal_abort_chat_image_upload((prepared->>'uploadId')::uuid,false);
+  perform pg_temp.check_8m((select uploaded_at is not null and deleted_at is not null and storage_deleted_at is null
+    from private.customer_portal_chat_uploads where id=(prepared->>'uploadId')::uuid),'claim finalized unattached upload');
   perform public.customer_portal_abort_chat_image_upload((prepared->>'uploadId')::uuid,true);
   perform pg_temp.check_8m((select storage_deleted_at is not null from private.customer_portal_chat_uploads
     where id=(prepared->>'uploadId')::uuid),'aborted reservation');
@@ -326,14 +374,23 @@ begin
     perform pg_temp.check_8m(sqlerrm='Portal chat image total quota exceeded.','total quota');
   end;
   perform public.set_customer_portal_chat_permissions(team,event_id_,gen_random_uuid(),writer,3,grants);
-  delete from public.event_days where (team_id,event_id,day)=(team,event_id_,day_);
+  declare before_delete timestamptz:=clock_timestamp();
+  begin
+    delete from public.event_days where (team_id,event_id,day)=(team,event_id_,day_);
+    perform pg_temp.check_8m((select revision=5 and updated_at>=before_delete from private.customer_portal_links where id=writer)
+      and (select revision=3 and updated_at>=before_delete from private.customer_portal_profiles where id=profile)
+      and (select revision=3 and updated_at>=before_delete from private.customer_portal_event_settings where event_id=event_id_),
+      'day deletion advances each affected editor revision and timestamp');
+    perform pg_temp.expect_err(format('select public.update_customer_portal_link(%L,%L,gen_random_uuid(),%L,4,''editable'')',
+      team,event_id_,writer),'40001');
+  end;
   insert into public.event_days(team_id,event_id,day) values(team,event_id_,day_);
   perform pg_temp.check_8m(not exists(select from private.customer_portal_chat_permissions where link_id=writer and room_id=room)
     and not (private.customer_portal_event_settings_json(team,event_id_)->'defaultChatPermissions' @> grants)
     and (select default_chat_permissions='[]' from private.customer_portal_profiles where id=profile),'restoring day cannot resurrect grants');
   -- A transferred link keeps its finalized draft on rename. A merge into an
   -- inheriting target adds only the source's missing rooms and preserves target permissions.
-  perform public.set_customer_portal_chat_permissions(team,event_id_,gen_random_uuid(),writer,4,grants);
+  perform public.set_customer_portal_chat_permissions(team,event_id_,gen_random_uuid(),writer,5,grants);
   prepared:=pg_temp.prepare_image(token,room); draft:=prepared->>'storagePath';
   insert into storage.objects(bucket_id,name) values('stallrun-field-chat',draft);
   perform public.customer_portal_finalize_chat_image_upload(token,(prepared->>'uploadId')::uuid);

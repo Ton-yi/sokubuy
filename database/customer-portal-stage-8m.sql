@@ -10,7 +10,9 @@ alter table private.customer_portal_links
 
 update private.customer_portal_links l set chat_permissions_override=true
 where exists (select from private.customer_portal_chat_permissions cp
-  where (cp.team_id,cp.event_id,cp.link_id)=(l.team_id,l.event_id,l.id));
+  where (cp.team_id,cp.event_id,cp.link_id)=(l.team_id,l.event_id,l.id))
+   or exists (select from private.customer_portal_events e
+  where (e.team_id,e.event_id,e.link_id)=(l.team_id,l.event_id,l.id) and e.event_kind='chat_permissions_updated');
 
 create function private.customer_portal_active_chat_grants(p_team_id uuid,p_event_id uuid,p_grants jsonb)
 returns jsonb language sql stable security invoker set search_path = '' as $$
@@ -24,7 +26,7 @@ create function private.customer_portal_parse_chat_permissions(p_team_id uuid,p_
 returns jsonb language plpgsql stable security invoker set search_path = '' as $$
 declare v_item jsonb; v_seen uuid[] := '{}'; v_room_id uuid; v_perm text;
 begin
-  if jsonb_typeof(p_permissions) is distinct from 'array' or jsonb_array_length(p_permissions)>50 then
+  if jsonb_typeof(p_permissions) is distinct from 'array' or jsonb_array_length(p_permissions)>200 then
     raise exception 'Invalid chat permissions payload.' using errcode='22023';
   end if;
   for v_item in select value from jsonb_array_elements(p_permissions) loop
@@ -69,21 +71,23 @@ begin
   select array_agg(r.id::text) into removed_rooms from private.field_chat_rooms r
     where (r.team_id,r.event_id,r.event_day)=(old.team_id,old.event_id,old.day);
   if removed_rooms is null then return old; end if;
-  delete from private.customer_portal_chat_permissions cp
-  using private.field_chat_rooms r
-  where (cp.team_id,cp.event_id,cp.room_id)=(r.team_id,r.event_id,r.id)
-    and (r.team_id,r.event_id)=(old.team_id,old.event_id)
-    and r.event_day=old.day;
+  with removed as (
+    delete from private.customer_portal_chat_permissions cp
+    where (cp.team_id,cp.event_id)=(old.team_id,old.event_id) and cp.room_id::text=any(removed_rooms)
+    returning cp.link_id
+  )
+  update private.customer_portal_links set revision=revision+1,updated_at=clock_timestamp()
+    where id in (select link_id from removed);
   update private.customer_portal_event_settings s
     set default_chat_permissions=(select coalesce(jsonb_agg(g order by ord),'[]'::jsonb)
       from jsonb_array_elements(s.default_chat_permissions) with ordinality grants(g,ord)
-      where not (g->>'roomId'=any(removed_rooms)))
+      where not (g->>'roomId'=any(removed_rooms))), revision=s.revision+1, updated_at=clock_timestamp()
     where (s.team_id,s.event_id)=(old.team_id,old.event_id) and exists (
       select from jsonb_array_elements(s.default_chat_permissions) g where g->>'roomId'=any(removed_rooms));
   update private.customer_portal_profiles s
     set default_chat_permissions=(select coalesce(jsonb_agg(g order by ord),'[]'::jsonb)
       from jsonb_array_elements(s.default_chat_permissions) with ordinality grants(g,ord)
-      where not (g->>'roomId'=any(removed_rooms)))
+      where not (g->>'roomId'=any(removed_rooms))), revision=s.revision+1, updated_at=clock_timestamp()
     where (s.team_id,s.event_id)=(old.team_id,old.event_id) and exists (
       select from jsonb_array_elements(s.default_chat_permissions) g where g->>'roomId'=any(removed_rooms));
   return old;
@@ -389,13 +393,22 @@ drop function private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer);
 
 drop function private.customer_portal_change_link(uuid,uuid,uuid,uuid,integer,text,text,timestamptz,text,jsonb,text,jsonb);
 
+-- The shared task-entry helper trims name boundaries. Portal duplicate matching also
+-- collapses the same Unicode whitespace inside imported names, preserving case.
+create function private.customer_portal_name_for_match(p_name text) returns text
+language sql immutable strict security invoker set search_path='' as $$
+  select regexp_replace(private.task_entry_customer_name(p_name) collate "C",
+    U&'[\0009-\000D\0020\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]+',' ','g');
+$$;
+
 create or replace function private.create_customer_portal_link(p_team_id uuid,p_event_id uuid,p_operation_id uuid,
   p_customer_id uuid default null,p_customer_name text default null,p_access_mode text default 'read_only',
   p_expires_at timestamptz default null,p_rotate boolean default false,
   p_expected_link_id uuid default null,p_expected_revision integer default null,
   p_field_policy_override jsonb default null,p_notice_override jsonb default null,
   p_realtime_mode text default 'keep',p_allow_realtime_import_override boolean default null,
-  p_cutoff_locked boolean default null,p_chat_permissions_mode text default 'keep',p_chat_permissions jsonb default null) returns jsonb
+  p_cutoff_locked boolean default null,p_chat_permissions_mode text default 'keep',p_chat_permissions jsonb default null,
+  p_policy_mode text default null,p_notice_mode text default null) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare
   v_actor uuid:=private.customer_portal_manager(p_team_id,p_event_id);
@@ -409,7 +422,9 @@ declare
       else jsonb_build_array(p_field_policy_override,p_notice_override) end
     || case when p_realtime_mode='keep' and p_allow_realtime_import_override is null and p_cutoff_locked is null
       and p_chat_permissions_mode='keep' and p_chat_permissions is null then '[]'::jsonb
-      else jsonb_build_array(p_realtime_mode,p_allow_realtime_import_override,p_cutoff_locked,p_chat_permissions_mode,p_chat_permissions) end);
+      else jsonb_build_array(p_realtime_mode,p_allow_realtime_import_override,p_cutoff_locked,p_chat_permissions_mode,p_chat_permissions) end
+    || case when coalesce(p_policy_mode,'keep')='keep' and coalesce(p_notice_mode,'keep')='keep' then '[]'::jsonb
+      else jsonb_build_array(coalesce(p_policy_mode,'keep'),coalesce(p_notice_mode,'keep')) end);
   v_result jsonb;
   v_receipt jsonb;
   v_customer uuid:=p_customer_id;
@@ -436,6 +451,11 @@ begin
   end if;
   if p_chat_permissions_mode='custom' then
     v_grants:=private.customer_portal_parse_chat_permissions(p_team_id,p_event_id,p_chat_permissions);
+  end if;
+  if coalesce(p_policy_mode,'keep') not in ('keep','inherit','custom') or coalesce(p_notice_mode,'keep') not in ('keep','inherit','custom')
+    or (p_policy_mode='custom' and p_field_policy_override is null) or (p_policy_mode='inherit' and p_field_policy_override is not null)
+    or (p_notice_mode='custom' and p_notice_override is null) or (p_notice_mode='inherit' and p_notice_override is not null) then
+    raise exception 'Invalid policy or notice override mode or value.' using errcode='22023';
   end if;
   if p_field_policy_override is not null and not private.customer_portal_valid_field_policy(p_field_policy_override) then
     raise exception 'Invalid field policy override.' using errcode='22023';
@@ -468,7 +488,7 @@ begin
     select c.id,c.source_system into v_customer,v_source_system
     from event_customers ec join private.demand_customers c on (c.team_id,c.id)=(p_team_id,ec.customer_id)
     where c.id=p_customer_id or (p_customer_id is null and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)
-      and private.task_entry_customer_name(c.display_name)=v_name)
+      and private.customer_portal_name_for_match(c.display_name)=private.customer_portal_name_for_match(v_name))
     limit 1;
     if p_customer_id is null then
       if found then raise exception using errcode='23505',message=v_duplicate_name; end if;
@@ -478,7 +498,7 @@ begin
     end if;
   elsif p_customer_id is null then
     if exists(select from private.demand_customers c where c.team_id=p_team_id
-      and private.task_entry_customer_name(c.display_name)=v_name
+      and private.customer_portal_name_for_match(c.display_name)=private.customer_portal_name_for_match(v_name)
       and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)) then
       raise exception using errcode='23505',message=v_duplicate_name;
     end if;
@@ -500,7 +520,7 @@ begin
     if not found or (v_existing.id,v_existing.revision) is distinct from (p_expected_link_id,p_expected_revision) then
       raise exception 'The share link changed. Refresh before rotating.' using errcode='40001';
     end if;
-    if p_notice_override is null then
+    if p_notice_override is null and p_notice_mode is distinct from 'inherit' then
       perform private.customer_portal_check_image_access(v_existing.notice_override_images,p_team_id,p_event_id,v_actor);
     end if;
     update private.customer_portal_links set revoked_at=clock_timestamp(),revoked_by=v_actor,token_ciphertext=null,
@@ -508,7 +528,7 @@ begin
   elsif found then
     raise exception 'A link already exists for this customer.' using errcode='23505';
   end if;
-  v_policy_override:=coalesce(p_field_policy_override,case when p_rotate then v_existing.field_policy_override end);
+  v_policy_override:=coalesce(p_field_policy_override,case when p_rotate and p_policy_mode is distinct from 'inherit' then v_existing.field_policy_override end);
   if p_notice_override is not null then
     if v_notice.enabled and (v_existing.notice_override_enabled is distinct from true or coalesce(v_existing.notice_override_version,0)=0
       or (v_existing.notice_override_title,v_existing.notice_override_body,v_existing.notice_override_images)
@@ -519,6 +539,11 @@ begin
     v_existing.notice_override_title:=v_notice.title;
     v_existing.notice_override_body:=v_notice.body;
     v_existing.notice_override_images:=v_notice.images;
+  elsif p_notice_mode='inherit' then
+    v_existing.notice_override_enabled:=null;
+    v_existing.notice_override_title:=null;
+    v_existing.notice_override_body:=null;
+    v_existing.notice_override_images:=null;
   end if;
   v_token:=private.customer_portal_random();
   insert into private.customer_portal_links(team_id,event_id,customer_id,access_mode,expires_at,token_hash,token_hint,
@@ -595,7 +620,7 @@ begin
     v_link.revoked_by:=v_actor;
     v_link.token_ciphertext:=null;
   else
-    perform private.customer_portal_settings(p_mode,p_expires);
+    perform private.customer_portal_settings(p_mode,case when p_expires is distinct from v_link.expires_at then p_expires end);
     if (p_policy_mode in ('keep','inherit','custom')) is not true or (p_notice_mode in ('keep','inherit','custom')) is not true
       or (p_policy_mode<>'custom' and p_field_policy_override is not null)
       or (p_notice_mode<>'custom' and p_notice_override is not null) then
@@ -691,9 +716,10 @@ create function public.create_customer_portal_link(p_team_id uuid,p_event_id uui
   p_expected_link_id uuid default null,p_expected_revision integer default null,
   p_field_policy_override jsonb default null,p_notice_override jsonb default null,
   p_realtime_mode text default 'keep',p_allow_realtime_import_override boolean default null,
-  p_cutoff_locked boolean default null,p_chat_permissions_mode text default 'keep',p_chat_permissions jsonb default null) returns jsonb
+  p_cutoff_locked boolean default null,p_chat_permissions_mode text default 'keep',p_chat_permissions jsonb default null,
+  p_policy_mode text default null,p_notice_mode text default null) returns jsonb
 language sql volatile security invoker set search_path='' as $$
-  select private.create_customer_portal_link($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17);
+  select private.create_customer_portal_link($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19);
 $$;
 
 create function private.revoke_customer_portal_link(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_link_id uuid,
@@ -813,7 +839,7 @@ begin
     order by e.revision desc limit 1) x on true
   cross join lateral (select private.customer_portal_task_lock_reason((ct.t).team_id,(ct.t).event_id,ct.t,(ct.l).event_day) value) reason;
 
-  return jsonb_build_object('portal',jsonb_build_object('linkId',v_link.id,'eventName',v_event.name,
+  return jsonb_build_object('portal',jsonb_build_object('chatImagesSupported',true,'linkId',v_link.id,'eventName',v_event.name,
     'eventStatus',case when v_event.status='settling' then 'active' else v_event.status end,
     'eventClosed',v_closed,'eventFinalized',v_finalized,'customerName',v_customer,'accessMode',v_link.access_mode,'effectiveCanEdit',v_edit,
     'allowRealtimeImport',v_allow_realtime,'cutoffLocked',v_cutoff_locked,'writeLockReason',v_write_lock,
@@ -823,8 +849,9 @@ begin
     'tasks',v_tasks,'catalog',case when v_edit and coalesce((v_policy->>'allowAdd')::boolean,true) then private.customer_portal_catalog(v_link.team_id,v_link.event_id,v_catalog_days) end);
 end $$;
 
-create or replace function public.customer_portal_list_chat_messages(
-  p_token text,p_room_id uuid,p_after bigint default null,p_before bigint default null
+drop function public.customer_portal_list_chat_messages(text,uuid,bigint,bigint);
+create function public.customer_portal_list_chat_messages(
+  p_token text,p_room_id uuid,p_after bigint default null,p_before bigint default null,p_include_images boolean default false
 ) returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
   v_link private.customer_portal_links:=private.customer_portal_resolve(p_token,false);
@@ -839,14 +866,14 @@ begin
     raise exception 'Choose one chat cursor.' using errcode='22023';
   end if;
   if p_after is not null then
-    select coalesce(jsonb_agg(private.customer_portal_chat_message_json(m,v_link.customer_id) order by m.sequence),'[]'::jsonb)
+    select coalesce(jsonb_agg(private.customer_portal_chat_message_json(m,v_link.customer_id,p_include_images is true) order by m.sequence),'[]'::jsonb)
     into v_messages from (
       select * from public.field_chat_messages
       where team_id=v_link.team_id and event_id=v_link.event_id and room_id=p_room_id and sequence>p_after
       order by sequence asc limit 50
     ) m;
   else
-    select coalesce(jsonb_agg(private.customer_portal_chat_message_json(m,v_link.customer_id) order by m.sequence),'[]'::jsonb)
+    select coalesce(jsonb_agg(private.customer_portal_chat_message_json(m,v_link.customer_id,p_include_images is true) order by m.sequence),'[]'::jsonb)
     into v_messages from (
       select * from public.field_chat_messages
       where team_id=v_link.team_id and event_id=v_link.event_id and room_id=p_room_id
@@ -925,7 +952,7 @@ create index customer_portal_chat_upload_active_idx on private.customer_portal_c
 create index customer_portal_chat_upload_cleanup_idx on private.customer_portal_chat_uploads(team_id,event_id,customer_id)
   where deleted_at is not null and storage_deleted_at is null;
 create index if not exists field_chat_messages_portal_image_paths_idx on public.field_chat_messages using gin(image_paths)
-  where author_kind='customer_portal' and cardinality(image_paths)>0;
+  where cardinality(image_paths)>0;
 alter table private.customer_portal_chat_uploads enable row level security;
 revoke all on private.customer_portal_chat_uploads from public, anon, authenticated, service_role;
 create policy deny_clients on private.customer_portal_chat_uploads for all to anon, authenticated using (false) with check (false);
@@ -933,7 +960,7 @@ create policy deny_clients on private.customer_portal_chat_uploads for all to an
 create function private.customer_portal_chat_image_in_use(p_team_id uuid,p_event_id uuid,p_path text)
 returns boolean language sql stable security invoker set search_path = '' as $$
   select exists(select from public.field_chat_messages m
-    where (m.team_id,m.event_id)=(p_team_id,p_event_id) and m.author_kind='customer_portal'
+    where (m.team_id,m.event_id)=(p_team_id,p_event_id)
       and cardinality(m.image_paths)>0 and m.image_paths @> array[p_path]);
 $$;
 
@@ -1134,7 +1161,8 @@ alter table public.field_chat_messages drop constraint field_chat_messages_autho
         and kind='message' and task_id is null and cardinality(image_paths)<=3 and mention_venue_id is null)
   );
 
-create or replace function private.customer_portal_chat_message_json(m public.field_chat_messages, p_customer_id uuid)
+drop function private.customer_portal_chat_message_json(public.field_chat_messages,uuid);
+create function private.customer_portal_chat_message_json(m public.field_chat_messages, p_customer_id uuid, p_include_images boolean)
 returns jsonb language sql immutable security invoker set search_path = '' as $$
   select jsonb_build_object(
     'id', m.id,
@@ -1144,16 +1172,17 @@ returns jsonb language sql immutable security invoker set search_path = '' as $$
     'authorName', m.author_name,
     'isOwn', (m.author_kind='customer_portal' and m.portal_customer_id=p_customer_id),
     'kind', m.kind,
-    'body', private.customer_portal_plain_chat_body(m.body),
-    'imageCount', cardinality(m.image_paths),
+    'body', case when not p_include_images and m.author_kind='customer_portal' and m.body='' then '（客户发送了图片）'
+      else private.customer_portal_plain_chat_body(m.body) end,
+    'imageCount', case when not p_include_images and m.author_kind='customer_portal' then 0 else cardinality(m.image_paths) end,
     'createdAt', m.created_at
-  ) || case when m.author_kind='customer_portal' then jsonb_build_object('images',to_jsonb(m.image_paths)) else '{}'::jsonb end;
+  ) || case when p_include_images and m.author_kind='customer_portal' then jsonb_build_object('images',to_jsonb(m.image_paths)) else '{}'::jsonb end;
 $$;
 
 drop function public.customer_portal_send_chat_message(text,uuid,uuid,text);
 
 create function public.customer_portal_send_chat_message(
-  p_token text,p_operation_id uuid,p_room_id uuid,p_body text,p_images jsonb default '[]'::jsonb
+  p_token text,p_operation_id uuid,p_room_id uuid,p_body text,p_images jsonb default null
 ) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_link private.customer_portal_links:=private.customer_portal_resolve_locked(p_token);
@@ -1164,7 +1193,7 @@ declare
   v_hash text;
   v_existing public.field_chat_messages%rowtype;
 begin
-  perform private.customer_portal_check_image_list(p_images,3);
+  perform private.customer_portal_check_image_list(coalesce(p_images,'[]'::jsonb),3);
   v_images:=array(select value from jsonb_array_elements_text(p_images) with ordinality order by ordinality);
   if cardinality(v_images)>0 then
     perform private.customer_portal_check_chat_image_write(v_link,p_room_id);
@@ -1211,7 +1240,7 @@ begin
       or v_existing.payload_hash is distinct from v_hash then
       raise exception 'The chat operation is already used.' using errcode='23505';
     end if;
-    return private.customer_portal_chat_message_json(v_existing,v_link.customer_id);
+    return private.customer_portal_chat_message_json(v_existing,v_link.customer_id,p_images is not null);
   end if;
   insert into public.field_chat_messages (
     team_id,event_id,room_id,id,author_id,author_name,kind,body,
@@ -1227,7 +1256,7 @@ begin
   perform private.customer_portal_audit(v_link,'chat_message_sent',null,
     jsonb_build_object('roomId',p_room_id,'messageId',v_existing.id));
   update private.customer_portal_links set last_edited_at=clock_timestamp() where id=v_link.id;
-  return private.customer_portal_chat_message_json(v_existing,v_link.customer_id);
+  return private.customer_portal_chat_message_json(v_existing,v_link.customer_id,p_images is not null);
 end $$;
 
 create or replace function private.execute_event_customer_rename_merge(p_team_id uuid,p_event_id uuid,p_source_customer_id uuid,
@@ -1374,6 +1403,7 @@ begin
 end $$;
 
 revoke all on function
+  private.customer_portal_name_for_match(text),
   private.customer_portal_active_chat_grants(uuid,uuid,jsonb),
   private.customer_portal_parse_chat_permissions(uuid,uuid,jsonb),
   private.customer_portal_effective_chat_permissions(private.customer_portal_links),
@@ -1387,17 +1417,17 @@ revoke all on function
   private.customer_portal_chat_object_exists(text),
   private.customer_portal_pending_chat_image_cleanup(private.customer_portal_links,jsonb),
   private.customer_portal_check_chat_image_write(private.customer_portal_links,uuid),
-  private.customer_portal_chat_message_json(public.field_chat_messages,uuid)
+  private.customer_portal_chat_message_json(public.field_chat_messages,uuid,boolean)
   from public, anon, authenticated, service_role;
 
 revoke all on function
   private.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb),
   private.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb),
   private.set_customer_portal_chat_permissions(uuid,uuid,uuid,uuid,integer,jsonb),
-  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb),
+  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text),
   private.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb),
   public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb),
-  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb),
+  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text),
   private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
   public.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
   private.execute_event_customer_rename_merge(uuid,uuid,uuid,text,uuid,boolean,text),
@@ -1408,10 +1438,10 @@ grant execute on function
   private.update_customer_portal_event_settings(uuid,uuid,uuid,integer,jsonb),
   private.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb),
   private.set_customer_portal_chat_permissions(uuid,uuid,uuid,uuid,integer,jsonb),
-  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb),
+  private.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text),
   private.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb),
   public.update_customer_portal_link(uuid,uuid,uuid,uuid,integer,text,timestamptz,text,jsonb,text,jsonb,text,boolean,boolean,text,jsonb),
-  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb),
+  public.create_customer_portal_link(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean,uuid,integer,jsonb,jsonb,text,boolean,boolean,text,jsonb,text,text),
   private.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
   public.revoke_customer_portal_link(uuid,uuid,uuid,uuid,integer),
   private.execute_event_customer_rename_merge(uuid,uuid,uuid,text,uuid,boolean,text),
@@ -1420,13 +1450,13 @@ grant execute on function
 
 revoke all on function
   public.customer_portal_snapshot(text),
-  public.customer_portal_list_chat_messages(text,uuid,bigint,bigint),
+  public.customer_portal_list_chat_messages(text,uuid,bigint,bigint,boolean),
   public.customer_portal_send_chat_message(text,uuid,uuid,text,jsonb)
   from public, anon, authenticated, service_role;
 
 grant execute on function
   public.customer_portal_snapshot(text),
-  public.customer_portal_list_chat_messages(text,uuid,bigint,bigint),
+  public.customer_portal_list_chat_messages(text,uuid,bigint,bigint,boolean),
   public.customer_portal_send_chat_message(text,uuid,uuid,text,jsonb)
   to anon, authenticated;
 

@@ -154,10 +154,14 @@ test('room grants round-trip through settings, presets, link creation and update
     assert.equal(call.args.p_chat_permissions_mode, 'custom');
     assert.deepEqual(call.args.p_chat_permissions, [grant]);
   }
+  await createCustomerPortalLink(manager, { ...create, rotate: true, expectedLinkId: LINK_ID, expectedRevision: 1,
+    policyMode: 'inherit', noticeMode: 'inherit' }, OP_ID, signal);
+  assert.equal(mock.calls.at(-1)?.args.p_policy_mode, 'inherit');
+  assert.equal(mock.calls.at(-1)?.args.p_notice_mode, 'inherit');
   const before = mock.calls.length;
   for (const invalid of [{ realtimeMode: 'inherit' }, { chatPermissionsMode: 'keep' }, { chatPermissions: [grant, grant] },
     { chatPermissions: [{ ...grant, extra: 1 }] }, { chatPermissions: undefined }, { cutoffLocked: 1 },
-    { chatPermissions: Array(51).fill(grant) }, { allowRealtimeImportOverride: 'no' }]) {
+    { chatPermissions: Array(201).fill(grant) }, { allowRealtimeImportOverride: 'no' }]) {
     await assert.rejects(createCustomerPortalLink(manager, { ...create, ...invalid } as typeof create, OP_ID, signal));
     await assert.rejects(updateCustomerPortalLink(manager, { ...update, ...invalid } as typeof update, OP_ID, signal));
   }
@@ -168,6 +172,29 @@ test('room grants round-trip through settings, presets, link creation and update
   const { defaultChatPermissions: _ignored, ...legacy } = settings;
   const old = createMockClient(() => ({ error: null, data: { ...listing, eventSettings: legacy } }));
   assert.equal((await loadCustomerPortalLinks({ ...scope, client: old.client }, signal)).supportsStage8mControls, false);
+});
+
+test('expired links keep their timestamp when editing permissions, including 200 distinct grants', async () => {
+  const past = '2020-01-01T04:05:06.123456Z';
+  const grants = Array.from({ length: 201 }, (_, index) => ({
+    ...grant, roomId: '70000000-0000-4000-8000-' + String(index).padStart(12, '0'),
+  }));
+  const mock = createMockClient((_name, args) => ({ error: null, data: { link: makeLinkSummary({
+    expiresAt: past, status: 'expired', cutoffLocked: true, effectiveCutoffLocked: true,
+    chatPermissions: (args.p_chat_permissions as typeof grants | undefined) ?? grants.slice(0, 200),
+  }) } }));
+  const manager = { ...scope, client: mock.client };
+  const input = { linkId: LINK_ID, expectedRevision: 1, accessMode: 'editable', expiresAt: past, cutoffLocked: true } as const;
+  for (const size of [51, 200]) {
+    const saved = await updateCustomerPortalLink(manager, { ...input, chatPermissionsMode: 'custom', chatPermissions: grants.slice(0, size) }, OP_ID, signal);
+    assert.equal(mock.calls.at(-1)?.args.p_expires_at, past);
+    assert.equal(saved.expiresAt, past);
+    assert.equal(saved.status, 'expired');
+    assert.equal(saved.chatPermissions.length, size);
+  }
+  await assert.rejects(updateCustomerPortalLink(manager, { ...input, chatPermissionsMode: 'custom', chatPermissions: grants }, OP_ID, signal));
+  await updateCustomerPortalLink(manager, { ...input, chatPermissionsMode: 'keep' }, OP_ID, signal);
+  assert.equal('p_chat_permissions' in mock.calls.at(-1)!.args, false);
 });
 
 test('image paths, signed previews, draft ownership and permission summaries', () => {
@@ -215,6 +242,28 @@ test('customer chat sends image-only and mixed messages and validates both proje
   assert.deepEqual((await load(staff))[0], staff);
   for (const row of [legacy, { ...staff, images: [] }, { ...portalRow, imageCount: 2 },
     { ...portalRow, images: [otherPath] }, { ...portalRow, images: [path, path], imageCount: 2 }]) await assert.rejects(load(row));
+});
+
+test('chat RPCs opt into images explicitly and preserve the ten-key legacy response', async () => {
+  const { images: _images, ...legacy } = { ...portalRow, body: 'Text', imageCount: 0 };
+  const keys = ['id', 'roomId', 'sequence', 'authorKind', 'authorName', 'isOwn', 'kind', 'body', 'imageCount', 'createdAt'].sort();
+  const mock = createMockClient((name, args) => {
+    const row = args.p_include_images || 'p_images' in args ? { ...legacy, images: [] } : legacy;
+    return { error: null, data: name === 'customer_portal_list_chat_messages' ? [row] : row };
+  });
+  for (const includeImages of [undefined, false, true]) {
+    const [listed] = await loadCustomerPortalChatMessages(mock.client, VALID_TOKEN, ROOM_MAIN_ID, { includeImages });
+    assert.equal('p_include_images' in mock.calls.at(-1)!.args, includeImages === true);
+    if (includeImages) assert.deepEqual(listed?.images, []);
+    else assert.deepEqual(Object.keys(listed!).sort(), keys);
+  }
+  const input = { roomId: ROOM_MAIN_ID, operationId: OP_ID, body: 'Text' };
+  const sent = await sendCustomerPortalChatMessage(mock.client, VALID_TOKEN, input);
+  assert.equal('p_images' in mock.calls.at(-1)!.args, false);
+  assert.deepEqual(Object.keys(sent).sort(), keys);
+  const optedIn = await sendCustomerPortalChatMessage(mock.client, VALID_TOKEN, { ...input, images: [] });
+  assert.deepEqual(mock.calls.at(-1)?.args.p_images, []);
+  assert.deepEqual(optedIn.images, []);
 });
 
 test('field chat scopes both kinds of image and verifies the downloaded bytes', async () => {
@@ -287,7 +336,7 @@ function service() {
         remove: (args: string[]) => { calls.push({ name: 'remove', args }); return { error: errors.get('remove') }; },
         createSignedUrl: (name: string, ttl: number) => {
           calls.push({ name: 'signOne', args: [name, ttl] });
-          return { data: { signedUrl: signed(name) } };
+          return { data: { signedUrl: signed(name) }, error: errors.get('signOne') };
         },
         createSignedUrls: (names: string[], ttl: number) => {
           calls.push({ name: 'signMany', args: [names, ttl] });
@@ -363,6 +412,19 @@ test('Edge retries after acknowledged cleanup and aborts failed finalization', a
   assert.equal((await handler(post(form()))).status, 409);
   assert.equal(calls.at(-1)?.name, 'abort_chat_image_upload');
   assert.ok(!calls.some(c => c.name === 'remove'));
+});
+
+test('preview signing failure claims and removes a finalized draft before returning sign_failed', async () => {
+  const { handler, calls, errors } = service();
+  errors.set('signOne', { code: '500', message: 'fixture' });
+  const response = await handler(post(form()));
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, 'sign_failed');
+  assert.deepEqual(calls.map(call => call.name), ['prepare_chat_image_upload', 'upload', 'finalize_chat_image_upload',
+    'signOne', 'abort_chat_image_upload', 'remove', 'abort_chat_image_upload']);
+  assert.deepEqual(calls.slice(-3).map(call => call.args), [
+    { p_upload_id: OP_ID, p_storage_deleted: false }, [path], { p_upload_id: OP_ID, p_storage_deleted: true },
+  ]);
 });
 
 test('SDK and Edge exchange room-scoped uploads, signed previews, discard receipts and typed failures', async t => {

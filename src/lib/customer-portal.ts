@@ -238,6 +238,7 @@ export type CustomerPortalLinksResponse = {
 };
 
 export type CustomerPortalInfo = {
+  chatImagesSupported?: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalActiveNotice | null;
   allowRealtimeImport: boolean;
@@ -387,6 +388,8 @@ export type CustomerPortalEditPatch = {
 };
 
 export type CustomerPortalCreateLinkInput = {
+  policyMode?: CustomerPortalOverrideMode | null;
+  noticeMode?: CustomerPortalOverrideMode | null;
   fieldPolicyOverride?: CustomerPortalFieldPolicy | null;
   noticeOverride?: CustomerPortalNoticeInput | null;
   realtimeMode?: CustomerPortalOverrideMode;
@@ -1032,7 +1035,7 @@ function decodeEventSettings(value: unknown, message: string): CustomerPortalEve
   const result = {
     configured: row.configured, revision: row.revision, defaultAccessMode: row.defaultAccessMode as CustomerPortalAccessMode,
     defaultExpiryDays: expiryDays(row.defaultExpiryDays, message), allowRealtimeImport, cutoffLocked,
-    ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 50) }),
+    ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
     fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message),
     notice: decodeNotice(row.notice, message), updatedAt: row.updatedAt as string | null, sourceProfileId: row.sourceProfileId,
     sourceProfileName: row.sourceProfileName === null ? null : profileName(row.sourceProfileName, message),
@@ -1057,7 +1060,7 @@ function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
     profileId: row.profileId, name: profileName(row.name, message), description: portalText(row.description, 300, true, false, message),
     isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: expiryDays(row.defaultExpiryDays, message),
     allowRealtimeImport, cutoffLocked,
-    ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 50) }),
+    ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
     fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message), notice, revision: row.revision, updatedAt: row.updatedAt,
   };
 }
@@ -1419,6 +1422,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   if (!isUuid(portalRaw.linkId)
     || typeof portalRaw.eventName !== 'string' || !portalRaw.eventName.trim()
     || !EVENT_STATUSES.has(portalRaw.eventStatus as CustomerPortalEventStatus)
+    || (portalRaw.chatImagesSupported !== undefined && typeof portalRaw.chatImagesSupported !== 'boolean')
     || typeof portalRaw.eventClosed !== 'boolean'
     || typeof portalRaw.eventFinalized !== 'boolean'
     || typeof portalRaw.customerName !== 'string'
@@ -1454,6 +1458,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   const chatRooms = decodeAuthorizedChatRooms(portalRaw.chatRooms, portalRaw.eventClosed, hasValidCustomerName, message);
 
   const portal: CustomerPortalInfo = {
+    ...(portalRaw.chatImagesSupported === undefined ? {} : { chatImagesSupported: portalRaw.chatImagesSupported }),
     fieldPolicy: portalRaw.fieldPolicy === undefined ? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY : decodeFieldPolicy(portalRaw.fieldPolicy, message),
     notice: decodeActiveNotice(portalRaw.notice, message),
     allowRealtimeImport,
@@ -2208,6 +2213,8 @@ export async function createCustomerPortalLink(
     p_access_mode: input.accessMode,
     p_expires_at: expiresAt,
     p_rotate: Boolean(input.rotate),
+    ...(input.policyMode == null ? {} : { p_policy_mode: input.policyMode }),
+    ...(input.noticeMode == null ? {} : { p_notice_mode: input.noticeMode }),
     ...linkChatControlParams(input),
     p_expected_link_id: expectedLinkId,
     p_expected_revision: expectedRevision,
@@ -2243,7 +2250,7 @@ export async function createCustomerPortalLink(
 }
 
 function chatPermissionInput(grants: CustomerPortalSetChatPermissionsInput['permissions']) {
-  if (!Array.isArray(grants) || grants.length > 50) throw new Error('聊天室授权参数无效，请刷新后重试。');
+  if (!Array.isArray(grants) || grants.length > 200) throw new Error('聊天室授权参数无效，请刷新后重试。');
   const seen = new Set<string>();
   return Array.from(grants, entry => {
     if (!entry || Object.keys(entry).length !== 2 || !isUuid(entry.roomId)
@@ -2531,7 +2538,7 @@ export async function loadCustomerPortalChatMessages(
   client: SupabaseClient,
   token: string,
   roomId: string,
-  cursors: { after?: string; before?: string } = {},
+  cursors: { after?: string; before?: string; includeImages?: boolean } = {},
   signal?: AbortSignal,
 ): Promise<CustomerPortalChatMessage[]> {
   signal?.throwIfAborted();
@@ -2547,6 +2554,7 @@ export async function loadCustomerPortalChatMessages(
       p_room_id: roomId,
       p_after: cursors.after ?? null,
       p_before: cursors.before ?? null,
+      ...(cursors.includeImages === true ? { p_include_images: true } : {}),
     });
     const { data, error } = await (deadline ? request.abortSignal(deadline) : request);
     deadline?.throwIfAborted();
@@ -2588,7 +2596,7 @@ export async function sendCustomerPortalChatMessage(
       p_operation_id: input.operationId,
       p_room_id: input.roomId,
       p_body: trimmedBody,
-      ...(images.length ? { p_images: images } : {}),
+      ...(input.images === undefined ? {} : { p_images: images }),
     });
     const { data, error } = await (deadline ? request.abortSignal(deadline) : request);
     deadline?.throwIfAborted();

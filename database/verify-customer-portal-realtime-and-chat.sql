@@ -374,6 +374,7 @@ begin
   perform pg_temp.check_8f(not exists(
     select 1 from private.customer_portal_chat_permissions where (link_id,room_id)=(link_a,day2_room)),
     'deleting event_day clears chat permissions on that day');
+  select revision into strict rev_a from private.customer_portal_links where id=link_a;
   set local role authenticated;
   perform pg_temp.actor(owner_id);
   perform pg_temp.expect_err(format('select public.set_customer_portal_chat_permissions(%L,%L,gen_random_uuid(),%L,%s,%L)',

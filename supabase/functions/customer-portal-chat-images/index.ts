@@ -202,7 +202,8 @@ async function upload(client: SupabaseClient, token: string, request: Request, c
     if (!signed.data?.signedUrl || signed.error) throw new Error();
     return reply({ path: storagePath, url: signed.data.signedUrl, mimeType: mime, size: bytes.byteLength, expiresAt: expiry() });
   } catch {
-    throw new HttpError(503, 'sign_failed', 'Image uploaded but preview signing failed. Please refresh.');
+    await abort();
+    throw new HttpError(503, 'sign_failed', 'Image preview signing failed. Please retry.');
   }
 }
 
