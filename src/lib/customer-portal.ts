@@ -48,6 +48,7 @@ export type CustomerPortalChatMessage = {
   kind: 'message' | 'rescue';
   body: string;
   imageCount: number;
+  images?: string[];
   createdAt: string;
 };
 export type CustomerPortalLockReason =
@@ -84,6 +85,7 @@ export type CustomerPortalEventSettings = {
   cutoffLocked: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeConfig;
+  defaultChatPermissions?: CustomerPortalChatPermissionGrant[];
   sourceProfileId: string | null;
   sourceProfileName: string | null;
   updatedAt: string | null;
@@ -99,6 +101,7 @@ export type CustomerPortalProfile = {
   cutoffLocked: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeConfig;
+  defaultChatPermissions?: CustomerPortalChatPermissionGrant[];
   revision: number;
   updatedAt: string;
 };
@@ -111,6 +114,7 @@ export type CustomerPortalUpdateEventSettingsInput = {
   cutoffLocked?: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
+  defaultChatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
   sourceProfileId?: string | null;
 };
 export type CustomerPortalSaveProfileInput = {
@@ -125,6 +129,7 @@ export type CustomerPortalSaveProfileInput = {
   cutoffLocked?: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
+  defaultChatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
 };
 export type CustomerPortalDeleteProfileInput = { profileId: string; expectedRevision: number };
 
@@ -141,11 +146,21 @@ export const CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION = 'customer-portal-demand-images';
 export const CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
 
+export const CUSTOMER_PORTAL_CHAT_IMAGE_BUCKET = 'stallrun-field-chat';
+export const CUSTOMER_PORTAL_MAX_CHAT_IMAGES = 3;
+export const CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+export const CUSTOMER_PORTAL_CHAT_IMAGE_FUNCTION = 'customer-portal-chat-images';
+export const CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
+
 export type CustomerPortalDemandImageUploadScope = { mode: 'add'; boothId?: string } | { mode: 'edit'; taskId: string };
 export type CustomerPortalDemandImageUploadResult = {
   path: string; url: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; size: number; expiresAt: string;
 };
 export type CustomerPortalSignedDemandImagesResult = { urls: Record<string, string>; expiresAt: string };
+export type CustomerPortalChatImageUploadResult = {
+  path: string; url: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; size: number; expiresAt: string;
+};
+export type CustomerPortalSignedChatImagesResult = { urls: Record<string, string>; expiresAt: string };
 
 export const CUSTOMER_PORTAL_NOTICE_ACK_PREFIX = 'sokubuy.portal-notice-ack.v1:';
 
@@ -158,6 +173,7 @@ export type CustomerPortalLinkSummary = {
   effectiveAllowRealtimeImport: boolean;
   cutoffLocked: boolean;
   effectiveCutoffLocked: boolean;
+  chatPermissionsOverride?: boolean;
   chatPermissions: CustomerPortalChatPermissionGrant[];
   linkId: string;
   customerId: string;
@@ -209,6 +225,7 @@ export type CustomerPortalAuditEvent = {
 export type CustomerPortalLinksResponse = {
   isTeamMember: boolean;
   supportsStage8fControls: boolean;
+  supportsStage8mControls?: boolean;
   eventSettings: CustomerPortalEventSettings;
   profiles: CustomerPortalProfile[];
   chatRooms: CustomerPortalChatRoomOption[];
@@ -372,6 +389,11 @@ export type CustomerPortalEditPatch = {
 export type CustomerPortalCreateLinkInput = {
   fieldPolicyOverride?: CustomerPortalFieldPolicy | null;
   noticeOverride?: CustomerPortalNoticeInput | null;
+  realtimeMode?: CustomerPortalOverrideMode;
+  allowRealtimeImportOverride?: boolean | null;
+  cutoffLocked?: boolean | null;
+  chatPermissionsMode?: CustomerPortalOverrideMode;
+  chatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
   customerId?: string | null;
   customerName?: string | null;
   accessMode: CustomerPortalAccessMode;
@@ -392,6 +414,11 @@ export type CustomerPortalUpdateLinkInput = {
   fieldPolicyOverride?: CustomerPortalFieldPolicy | null;
   noticeMode?: CustomerPortalOverrideMode;
   noticeOverride?: CustomerPortalNoticeInput | null;
+  realtimeMode?: CustomerPortalOverrideMode;
+  allowRealtimeImportOverride?: boolean | null;
+  cutoffLocked?: boolean | null;
+  chatPermissionsMode?: CustomerPortalOverrideMode;
+  chatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
   linkId: string;
   expectedRevision: number;
   accessMode: CustomerPortalAccessMode;
@@ -2497,7 +2524,7 @@ export async function loadCustomerPortalChatMessages(
 export async function sendCustomerPortalChatMessage(
   client: SupabaseClient,
   token: string,
-  input: { roomId: string; operationId: string; body: string },
+  input: { roomId: string; operationId: string; body: string; images?: readonly string[] },
   signal?: AbortSignal,
 ): Promise<CustomerPortalChatMessage> {
   signal?.throwIfAborted();
@@ -2940,6 +2967,99 @@ export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy): s
   const modes = { required: '必填', optional: '选填', hidden: '隐藏' };
   return [policy.allowAdd ? '允许新增' : '禁止新增', policy.allowRemove ? '允许撤回' : '禁止撤回',
     ...FIELD_KEYS.map(key => FIELD_LABELS[key] + modes[policy[key]])].join(' · ');
+}
+
+const chatImagePath = new RegExp(`^portal/(?:${imageUuidSegment}/){3}${imageUuidSegment}-[0-9a-f]{64}\\.(?:jpg|png|webp|gif)$`);
+
+export function isCustomerPortalChatImagePath(value: unknown): value is string {
+  return typeof value === 'string' && chatImagePath.test(value);
+}
+
+export function isSafePortalSignedChatImageUrl(client: SupabaseClient | null, url: unknown, expectedPath?: string): url is string {
+  if (typeof url !== 'string' || url.length > 2048 || /[\s\\\u0000-\u001f\u007f-\u009f]/u.test(url)) return false;
+  const raw = /^https?:\/\/([^/?#]+)(\/[^?#]*)\?/i.exec(url);
+  if (!raw || raw[1].includes('@')) return false;
+  try {
+    const parsed = new URL(url);
+    const base = client?.['supabaseUrl'] || client?.['storageUrl'] || client?.['functionsUrl']
+      || (portalCloudConfig.status === 'configured' ? portalCloudConfig.url : null);
+    if (!base || parsed.origin !== new URL(base).origin || parsed.username || parsed.password) return false;
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) return false;
+    const prefix = '/storage/v1/object/sign/' + CUSTOMER_PORTAL_CHAT_IMAGE_BUCKET + '/';
+    if (raw[2] !== parsed.pathname || decodeURIComponent(parsed.pathname) !== parsed.pathname || !parsed.pathname.startsWith(prefix)) return false;
+    const path = parsed.pathname.slice(prefix.length);
+    return isCustomerPortalChatImagePath(path) && (expectedPath === undefined || path === expectedPath)
+      && !!parsed.searchParams.get('token')?.trim();
+  } catch { return false; }
+}
+
+export function createCustomerPortalChatImageDraft(discard: (paths: string[]) => void) {
+  const pending = new Set<string>();
+  return {
+    add(path: string) { if (isCustomerPortalChatImagePath(path)) pending.add(path); },
+    commit(paths: readonly string[] = []) { for (const path of paths) pending.delete(path); },
+    retain(paths: readonly string[] = []) {
+      const removed = [...pending].filter(path => !paths.includes(path));
+      for (const path of removed) pending.delete(path);
+      if (removed.length) discard(removed);
+    },
+    pending: () => [...pending],
+  };
+}
+
+export function sameCustomerPortalChatPermissions(
+  a: readonly CustomerPortalChatPermissionGrant[] | null | undefined,
+  b: readonly CustomerPortalChatPermissionGrant[] | null | undefined,
+): boolean {
+  const left = [...(a ?? [])].sort((x, y) => x.roomId.localeCompare(y.roomId));
+  const right = [...(b ?? [])].sort((x, y) => x.roomId.localeCompare(y.roomId));
+  return left.length === right.length
+    && left.every((item, i) => item.roomId === right[i]?.roomId && item.permission === right[i]?.permission);
+}
+
+export function summarizePortalChatPermissions(
+  grants: readonly CustomerPortalChatPermissionGrant[] | null | undefined,
+  chatRooms: readonly CustomerPortalChatRoomOption[] = [],
+): string {
+  const activeIds = chatRooms.length ? new Set(chatRooms.map(room => room.id)) : null;
+  const effective = (grants ?? []).filter(g => !activeIds || activeIds.has(g.roomId));
+  if (!effective.length) return '未开放聊天室';
+  const writeCount = effective.filter(g => g.permission === 'write').length;
+  const readCount = effective.filter(g => g.permission === 'read').length;
+  const parts: string[] = [];
+  if (writeCount > 0) parts.push(`${writeCount} 个可发言`);
+  if (readCount > 0) parts.push(`${readCount} 个仅查看`);
+  return parts.join(' · ');
+}
+
+export async function uploadCustomerPortalChatImage(
+  _client: SupabaseClient,
+  _token: string,
+  _roomId: string,
+  _file: File,
+  _signal: AbortSignal,
+): Promise<CustomerPortalChatImageUploadResult> {
+  throw new Error('Chat image upload implementation is owned by @portal-backend.');
+}
+
+export async function signCustomerPortalChatImages(
+  _client: SupabaseClient,
+  _token: string,
+  _roomId: string,
+  _paths: readonly string[],
+  _signal: AbortSignal,
+): Promise<CustomerPortalSignedChatImagesResult> {
+  throw new Error('Chat image signing implementation is owned by @portal-backend.');
+}
+
+export async function discardCustomerPortalChatImages(
+  _client: SupabaseClient,
+  _token: string,
+  _roomId: string,
+  _paths: readonly string[],
+  _signal: AbortSignal = new AbortController().signal,
+): Promise<string[]> {
+  return [];
 }
 
 type NoticeAck = Pick<CustomerPortalActiveNotice, 'version' | 'contentHash'>;
