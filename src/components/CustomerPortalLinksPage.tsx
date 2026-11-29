@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
-  Radio,
   ReceiptText,
   RotateCw,
   Save,
@@ -1077,31 +1076,13 @@ const groupTitles: Record<GroupId, string> = {
   notice: '首次打开告知弹窗', chat: '现场聊天室授权',
 };
 
-function RuleGroup({ group, summary, expanded = false, focus = false, children }: {
-  group: GroupId; summary: string; expanded?: boolean; focus?: boolean; children: ReactNode;
-}) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    if (!focus) return;
-    const frame = requestAnimationFrame(() => {
-      ref.current?.querySelector('summary')?.focus({ preventScroll: true });
-      ref.current?.scrollIntoView({ block: 'nearest' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [focus]);
-  return <details ref={ref} className="portal-page__override-group" data-group={group} open={expanded || focus}>
-    <summary>{groupTitles[group]}<span className="portal-page__override-group-summary">{summary}</span></summary>
-    <div className="portal-page__override-group-body">{children}</div>
-  </details>;
-}
-
-function ModeControl({ label, value, onChange, customLabel, top = false, disabled }: {
+function ModeControl({ label, value, onChange, customLabel, disabled }: {
   label: string; value: OverrideChoice; onChange: (value: OverrideChoice) => void;
-  customLabel: string; top?: boolean; disabled: boolean;
+  customLabel: string; disabled: boolean;
 }) {
   return <SegmentedControl<OverrideChoice> aria-label={label} value={value} onValueChange={onChange}
     size="sm" scene="crisp" disabled={disabled}>
-    <SegmentedControlItem value="inherit">{top ? '沿用活动预设' : '跟随活动默认'}</SegmentedControlItem>
+    <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
     <SegmentedControlItem value="custom">{customLabel}</SegmentedControlItem>
   </SegmentedControl>;
 }
@@ -1148,13 +1129,10 @@ function realtimeSummary(allow: boolean, locked: boolean) {
   return (allow ? '允许即时直通' : '暂停即时直通') + (locked ? ' · 已截单' : ' · 未截单');
 }
 
-function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?: CustomerPortalLinkSummary, focus?: GroupId) {
+function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?: CustomerPortalLinkSummary) {
   const mapped = defaultExpiryDaysToLinkExpiry(defaults.defaultExpiryDays);
   const chatCustom = link?.chatPermissionsOverride ?? Boolean(link?.chatPermissions.length);
-  const custom = focus || (link && (link.accessMode !== defaults.defaultAccessMode || link.fieldPolicyOverride ||
-    link.noticeOverride || link.allowRealtimeImportOverride != null || link.cutoffLocked || chatCustom));
   return {
-    mode: (custom ? 'custom' : 'inherit') as OverrideChoice,
     accessMode: link?.accessMode ?? defaults.defaultAccessMode,
     expiry: (link ? 'keep' : mapped.expiry) as EditExpiry,
     customExpiry: mapped.custom,
@@ -1171,17 +1149,16 @@ function initialRules({ eventSettings: defaults, chatRooms }: RuleContext, link?
 type Rules = ReturnType<typeof initialRules>;
 
 function rulePayload(rules: Rules, context: RuleContext) {
-  const custom = rules.mode === 'custom';
-  const policyMode = custom ? rules.policyMode : 'inherit';
-  const noticeMode = custom ? rules.noticeMode : 'inherit';
-  const chatPermissionsMode = custom ? rules.chatMode : 'inherit';
-  const realtime = custom ? rules.realtime : null;
+  const policyMode = rules.policyMode;
+  const noticeMode = rules.noticeMode;
+  const chatPermissionsMode = rules.chatMode;
+  const realtime = rules.realtime;
   const realtimeMode: OverrideChoice = realtime === null ? 'inherit' : 'custom';
   return {
-    accessMode: custom ? rules.accessMode : context.eventSettings.defaultAccessMode,
+    accessMode: rules.accessMode,
     policyMode, fieldPolicyOverride: policyMode === 'custom' ? rules.policy : null,
     noticeMode, noticeOverride: noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : null,
-    realtimeMode, allowRealtimeImportOverride: realtime, cutoffLocked: custom && rules.cutoff,
+    realtimeMode, allowRealtimeImportOverride: realtime, cutoffLocked: rules.cutoff,
     chatPermissionsMode,
     chatPermissions: chatPermissionsMode === 'custom' ? activeGrants(rules.grants, context.chatRooms) : undefined,
   };
@@ -1207,11 +1184,7 @@ function useLinkAttempt() {
   };
 }
 
-function ruleExpiry(rules: Rules, context: RuleContext, link?: CustomerPortalLinkSummary) {
-  if (rules.mode === 'inherit' && (!link || rules.expiry !== 'keep')) {
-    const days = context.eventSettings.defaultExpiryDays;
-    return days === null ? null : new Date(Date.now() + days * DAY_MS).toISOString();
-  }
+function ruleExpiry(rules: Rules, _context: RuleContext, link?: CustomerPortalLinkSummary) {
   return rules.expiry === 'keep' ? link?.expiresAt ?? null : resolveExpiry(rules.expiry, rules.customExpiry);
 }
 
@@ -1249,105 +1222,116 @@ async function saveLegacyControls(scope: TaskManagementScope, link: CustomerPort
 type LinkEditorProps = RuleContext & {
   scope: TaskManagementScope; profiles: readonly CustomerPortalProfile[]; onProfileChange: ProfileChange; onRefresh: () => void;
 };
-function LinkRuleEditor({ context, rules, setRules, link, initialFocusGroup, busy, uploads, onPresetBusyChange, onUploadingChange }: {
+function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPresetBusyChange, onUploadingChange }: {
   context: LinkEditorProps; rules: Rules; setRules: Dispatch<SetStateAction<Rules>>; link?: CustomerPortalLinkSummary;
-  initialFocusGroup?: GroupId; busy: boolean; uploads: ReturnType<typeof useDraftNoticeImages>;
+  busy: boolean; uploads: ReturnType<typeof useDraftNoticeImages>;
   onPresetBusyChange: (busy: boolean) => void; onUploadingChange: (busy: boolean) => void;
 }) {
   const id = useId();
   const { scope, profiles, eventSettings: defaults, chatRooms, supportsStage8fControls, supportsStage8mControls } = context;
   const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
   const patch = (changes: Partial<Rules>) => setRules(previous => ({ ...previous, ...changes }));
-  const inherit = rules.mode === 'inherit';
   const value = rulePayload(rules, context);
   const policy = value.fieldPolicyOverride ?? defaults.fieldPolicy;
   const notice = value.noticeOverride ?? defaults.notice;
   const grants = value.chatPermissions ?? activeGrants(defaults.defaultChatPermissions, chatRooms);
-  const expiryLabel = rules.expiry === 'keep' ? (link?.expiresAt ? formatTime(link.expiresAt) : '永不过期')
-    : rules.expiry === 'custom' ? rules.customExpiry.replace('T', ' ') : expiryLabels[rules.expiry];
-  const select = (profile: CustomerPortalProfile | null, useDefaults: boolean) => {
-    setPreset(profile);
-    if (!profile) {
-      if (useDefaults) {
-        uploads.retain();
-        const next = initialRules(context);
-        if (link) next.expiry = 'keep';
-        setRules(next);
-      } else patch({ mode: 'custom' });
-      return;
-    }
+  const applyProfile = (profile: CustomerPortalProfile) => {
     const mapped = defaultExpiryDaysToLinkExpiry(profile.defaultExpiryDays);
     uploads.retain(profile.notice.images);
-    patch({ mode: 'custom', accessMode: profile.accessMode, expiry: mapped.expiry, customExpiry: mapped.custom,
+    patch({ accessMode: profile.accessMode, expiry: mapped.expiry, customExpiry: mapped.custom,
       realtime: profile.allowRealtimeImport, cutoff: profile.cutoffLocked, policyMode: 'custom',
       policy: cloneFieldPolicy(profile.fieldPolicy), noticeMode: 'custom', notice: toNoticeInput(profile.notice),
       chatMode: 'custom', grants: activeGrants(profile.defaultChatPermissions, chatRooms) });
   };
+  const resetToInherit = () => {
+    uploads.retain();
+    const next = initialRules(context);
+    if (link) next.expiry = 'keep';
+    setRules(next);
+  };
+  const select = (profile: CustomerPortalProfile | null, inherit: boolean) => {
+    setPreset(profile);
+    if (!profile) {
+      if (inherit) resetToInherit();
+      return;
+    }
+    applyProfile(profile);
+  };
   const days = rules.expiry === 'none' ? null : rules.expiry === '7d' ? 7 : rules.expiry === '30d' ? 30
     : rules.expiry === 'custom' ? Math.ceil((Date.parse(rules.customExpiry) - Date.now()) / DAY_MS) : undefined;
-  const groupProps = (group: GroupId) => ({ group, expanded: !initialFocusGroup && group === 'access', focus: initialFocusGroup === group });
+  const isPureInherit = rules.policyMode === 'inherit' && rules.noticeMode === 'inherit' && rules.chatMode === 'inherit'
+    && rules.realtime === null && !rules.cutoff
+    && rules.accessMode === defaults.defaultAccessMode
+    && (days === defaults.defaultExpiryDays || (link && rules.expiry === 'keep'));
   return <div className="portal-page__override-section">
     <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={preset?.profileId ?? null} loadedPreset={preset}
-      mode={rules.mode} accessMode={value.accessMode} defaultExpiryDays={inherit ? defaults.defaultExpiryDays : days}
+      mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode} defaultExpiryDays={days}
       policy={policy} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
-      cutoffLocked={inherit ? defaults.cutoffLocked : rules.cutoff} defaultChatPermissions={grants}
+      cutoffLocked={rules.cutoff} defaultChatPermissions={grants}
       supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
       onSelect={select} onTrack={profile => {
         uploads.commit(profile?.notice.images);
-        if (profile && inherit) select(profile, false);
-        else setPreset(profile);
+        if (profile && isPureInherit) applyProfile(profile);
+        setPreset(profile);
       }}
       onChange={context.onProfileChange} onRefresh={context.onRefresh} onBusyChange={onPresetBusyChange} disabled={busy} />
-    <ModeControl label="链接规则来源" top value={rules.mode} onChange={mode => select(null, mode === 'inherit')}
-      customLabel="单客自定义覆写" disabled={busy} />
-    {inherit ? <div className="portal-page__inherit-summary">
-      <span>存取与有效期：{accessSummary(defaults.defaultAccessMode)} · {link && rules.expiry === 'keep' ? expiryLabel : daysSummary(defaults.defaultExpiryDays)}</span>
-      <span>即时直通与截单：{supportsStage8fControls ? realtimeSummary(defaults.allowRealtimeImport, defaults.cutoffLocked) : '当前版本未开放'}</span>
-      <span>表单字段：{summarizePortalFieldPolicy(defaults.fieldPolicy)}</span>
-      <span>首次告知：{summarizeNoticeShort(defaults.notice)}</span>
-      <span>现场聊天：{summarizePortalChatPermissions(defaults.defaultChatPermissions, chatRooms)}</span>
-    </div> : <div className="portal-page__override-groups">
-      <RuleGroup {...groupProps('access')} summary={accessSummary(rules.accessMode) + ' · ' + expiryLabel}>
+    <div className="portal-page__flat-sections">
+      <section className="portal-page__flat-section">
+        <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
         <AccessControl value={rules.accessMode} onChange={accessMode => patch({ accessMode })} idPrefix={id} disabled={busy} />
         <ExpiryControl disabled={busy} value={rules.expiry} onChange={expiry => patch({ expiry })} custom={rules.customExpiry}
           onCustomChange={customExpiry => patch({ customExpiry })} includeKeep={Boolean(link)} idPrefix={id}
           keepLabel={link?.expiresAt && !isFuture(link.expiresAt) ? `保持当前到期时间（已于 ${formatTime(link.expiresAt)} 过期）` : '保持当前到期时间'} />
-      </RuleGroup>
-      <RuleGroup {...groupProps('realtime')} summary={supportsStage8fControls ? realtimeSummary(rules.realtime ?? defaults.allowRealtimeImport, rules.cutoff || defaults.cutoffLocked) : '未开放'}>
-        {supportsStage8fControls ? <>
-          <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
-            value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
-            onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}>
-            <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
-            <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
-            <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
-          </SegmentedControl>
-          <label className="portal-page__switch-inline">单条链接截单锁定<span className="portal-page__toggle">
-            <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
-            <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
-          {defaults.cutoffLocked && <small>活动已开启整场截单锁定，适用于全部链接。</small>}
-        </> : <small>当前服务版本尚未开放即时直通与截单设置。</small>}
-      </RuleGroup>
-      <RuleGroup {...groupProps('fields')} summary={rules.policyMode === 'inherit' ? '跟随活动默认' : summarizePortalFieldPolicy(policy)}>
-        <ModeControl label="字段规则来源" value={rules.policyMode} onChange={policyMode => patch({ policyMode })}
-          customLabel="自定义规则" disabled={busy} />
-        {rules.policyMode === 'custom' && <FieldPolicyEditor value={rules.policy} onChange={policy => patch({ policy })}
-          accessMode={rules.accessMode} idPrefix={id} disabled={busy} compact />}
-      </RuleGroup>
-      <RuleGroup {...groupProps('notice')} summary={rules.noticeMode === 'inherit' ? '跟随活动默认' : summarizeNoticeShort(notice)}>
-        <ModeControl label="首次告知来源" value={rules.noticeMode} onChange={noticeMode => patch({ noticeMode })}
-          customLabel="自定义告知" disabled={busy} />
-        {rules.noticeMode === 'custom' && <NoticeEditor scope={scope} uploads={uploads} value={rules.notice}
-          onChange={next => setRules(prev => ({ ...prev, notice: typeof next === 'function' ? next(prev.notice) : next }))}
-          onUploadingChange={onUploadingChange} idPrefix={id} disabled={busy} compact />}
-      </RuleGroup>
-      <RuleGroup {...groupProps('chat')} summary={(rules.chatMode === 'inherit' ? '跟随活动默认 · ' : '自定义 · ') + summarizePortalChatPermissions(grants, chatRooms)}>
-        <ModeControl label="聊天室授权来源" value={rules.chatMode} onChange={chatMode => patch({ chatMode })}
-          customLabel="自定义各房间权限" disabled={busy || !supportsStage8fControls} />
-        {rules.chatMode === 'custom' && <ChatRoomEditor chatRooms={chatRooms} grants={rules.grants}
-          onChange={grants => patch({ grants })} disabled={busy || !supportsStage8fControls} />}
-      </RuleGroup>
-    </div>}
+      </section>
+      {supportsStage8fControls && <section className="portal-page__flat-section">
+        <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
+        <SegmentedControl<'inherit' | 'allow' | 'block'> aria-label="即时直通策略" size="sm" scene="crisp" disabled={busy}
+          value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
+          onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}>
+          <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
+          <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
+          <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
+        </SegmentedControl>
+        <label className="portal-page__switch-inline">单条链接截单锁定<span className="portal-page__toggle">
+          <input type="checkbox" checked={rules.cutoff} disabled={busy} onChange={e => patch({ cutoff: e.target.checked })} />
+          <span className="portal-page__toggle-track" aria-hidden="true" /></span></label>
+        {defaults.cutoffLocked && <small>活动已开启整场截单锁定，适用于全部链接。</small>}
+      </section>}
+      <section className="portal-page__flat-section">
+        <div className="portal-page__flat-section-head">
+          <h3>{groupTitles.fields}</h3>
+          <ModeControl label="字段规则来源" value={rules.policyMode} onChange={policyMode => patch({ policyMode })}
+            customLabel="自定义" disabled={busy} />
+        </div>
+        {rules.policyMode === 'inherit'
+          ? <p className="portal-page__flat-summary">{summarizePortalFieldPolicy(defaults.fieldPolicy)}</p>
+          : <FieldPolicyEditor value={rules.policy} onChange={policy => patch({ policy })}
+              accessMode={rules.accessMode} idPrefix={id} disabled={busy} compact />}
+      </section>
+      <section className="portal-page__flat-section">
+        <div className="portal-page__flat-section-head">
+          <h3>{groupTitles.notice}</h3>
+          <ModeControl label="首次告知来源" value={rules.noticeMode} onChange={noticeMode => patch({ noticeMode })}
+            customLabel="自定义" disabled={busy} />
+        </div>
+        {rules.noticeMode === 'inherit'
+          ? <p className="portal-page__flat-summary">{summarizeNoticeShort(defaults.notice)}</p>
+          : <NoticeEditor scope={scope} uploads={uploads} value={rules.notice}
+              onChange={next => setRules(prev => ({ ...prev, notice: typeof next === 'function' ? next(prev.notice) : next }))}
+              onUploadingChange={onUploadingChange} idPrefix={id} disabled={busy} compact />}
+      </section>
+      <section className="portal-page__flat-section">
+        <div className="portal-page__flat-section-head">
+          <h3>{groupTitles.chat}</h3>
+          <ModeControl label="聊天室授权来源" value={rules.chatMode} onChange={chatMode => patch({ chatMode })}
+            customLabel="自定义" disabled={busy || !supportsStage8fControls} />
+        </div>
+        {rules.chatMode === 'inherit'
+          ? <p className="portal-page__flat-summary">{summarizePortalChatPermissions(defaults.defaultChatPermissions, chatRooms)}</p>
+          : <ChatRoomEditor chatRooms={chatRooms} grants={rules.grants}
+              onChange={grants => patch({ grants })} disabled={busy || !supportsStage8fControls} />}
+      </section>
+    </div>
   </div>;
 }
 
@@ -1944,12 +1928,12 @@ function ConfirmDialog({
 /* --------------------------------------------------------------------------
    Adjust Access Mode, Expiry, Field Policy & Notice Dialog
    -------------------------------------------------------------------------- */
-function SettingsDialog({ context, link, latest, initialFocusGroup, onClose, onReload, onSaved }: {
+function SettingsDialog({ context, link, latest, onClose, onReload, onSaved }: {
   context: LinkEditorProps; link: CustomerPortalLinkSummary; latest?: CustomerPortalLinkSummary;
-  initialFocusGroup?: GroupId; onClose: () => void; onReload: (link: CustomerPortalLinkSummary) => void;
+  onClose: () => void; onReload: (link: CustomerPortalLinkSummary) => void;
   onSaved: (link: CustomerPortalLinkSummary, partial?: string) => void;
 }) {
-  const [rules, setRules] = useState(() => initialRules(context, link, initialFocusGroup));
+  const [rules, setRules] = useState(() => initialRules(context, link));
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
@@ -2028,7 +2012,7 @@ function SettingsDialog({ context, link, latest, initialFocusGroup, onClose, onR
             {latest && latest.status !== 'revoked' && <Button type="button" variant="ghost" disabled={busy}
               onClick={() => latest.revision !== link.revision ? onReload(latest) : context.onRefresh()}>载入最新设置</Button>}
           </div>}
-          <LinkRuleEditor context={context} rules={rules} setRules={setRules} link={link} initialFocusGroup={initialFocusGroup}
+          <LinkRuleEditor context={context} rules={rules} setRules={setRules} link={link}
             busy={busy || stale} uploads={uploads} onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
           {error && <p className="portal-page__error" role="alert">{error}</p>}
         </DialogBody>
@@ -2372,8 +2356,9 @@ function EventSettingsPanel({
             setSourceProfileId(profile?.profileId ?? null);
             setSourceProfileName(profile?.name ?? null);
           }} />
-        <div className="portal-page__override-groups">
-          <RuleGroup group="access" expanded summary={accessSummary(accessMode) + ' · ' + (resolvedDays === 'invalid' ? '有效期待确认' : daysSummary(resolvedDays))}>
+        <div className="portal-page__flat-sections">
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
             <div className="portal-page__form-grid-2">
               <AccessControl
                 value={accessMode}
@@ -2391,8 +2376,9 @@ function EventSettingsPanel({
                 disabled={busy}
               />
             </div>
-          </RuleGroup>
-          <RuleGroup group="realtime" expanded summary={supportsStage8fControls ? realtimeSummary(allowRealtimeImport, cutoffLocked) : '未开放'}>
+          </section>
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
             {supportsStage8fControls ? (
               <div className="portal-page__policy-rows" role="group" aria-label="即时直通与截单控制">
                 <label
@@ -2438,8 +2424,9 @@ function EventSettingsPanel({
                 </label>
               </div>
             ) : <small>当前服务版本尚未开放即时直通与截单设置。</small>}
-          </RuleGroup>
-          <RuleGroup group="fields" expanded summary={summarizePortalFieldPolicy(fieldPolicy)}>
+          </section>
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head"><h3>{groupTitles.fields}</h3></div>
             <FieldPolicyEditor
               value={fieldPolicy}
               onChange={setFieldPolicy}
@@ -2447,8 +2434,9 @@ function EventSettingsPanel({
               idPrefix={`${id}-event-policy`}
               disabled={busy}
             />
-          </RuleGroup>
-          <RuleGroup group="notice" expanded summary={summarizeNoticeShort(notice)}>
+          </section>
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head"><h3>{groupTitles.notice}</h3></div>
             <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
               value={notice}
               onChange={setNotice}
@@ -2456,12 +2444,13 @@ function EventSettingsPanel({
               idPrefix={`${id}-event-notice`}
               disabled={busy}
             />
-          </RuleGroup>
-          <RuleGroup group="chat" expanded summary={summarizePortalChatPermissions(defaultChatGrantList, chatRooms)}>
+          </section>
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head"><h3>{groupTitles.chat}</h3></div>
             {!supportsStage8mControls && <small>当前版本仅支持在单条链接中调整聊天室授权。</small>}
             <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
               disabled={busy || !supportsStage8mControls} />
-          </RuleGroup>
+          </section>
         </div>
       </div>
 
@@ -2541,7 +2530,6 @@ export default function CustomerPortalLinksPage({
   const [renaming, setRenaming] = useState<CustomerPortalCustomerRow | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [editing, setEditing] = useState<CustomerPortalLinkSummary | null>(null);
-  const [initialFocusGroup, setInitialFocusGroup] = useState<GroupId>();
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
   const [conflictNotice, setConflictNotice] = useState('');
 
@@ -2883,8 +2871,7 @@ export default function CustomerPortalLinksPage({
   const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, chatRooms: data?.chatRooms ?? [],
     supportsStage8fControls, supportsStage8mControls, onProfileChange, onRefresh: () => void refresh() };
 
-  function openSettings(link: CustomerPortalLinkSummary, group?: GroupId) {
-    setInitialFocusGroup(group);
+  function openSettings(link: CustomerPortalLinkSummary) {
     setConflictNotice('');
     setEditing(link);
   }
@@ -3373,10 +3360,6 @@ export default function CustomerPortalLinksPage({
                         <MenuContent scene="crisp" align="end">
                           {row.variant === 'hasToken' && row.fullUrl && <MenuItem onClick={() => window.open(row.fullUrl!, '_blank', 'noopener,noreferrer')}>
                             <ExternalLink size={14} />打开客户视角预览</MenuItem>}
-                          {supportsStage8fControls && <MenuItem onClick={() => openSettings(link, 'realtime')}>
-                            <Radio size={14} />调整设置：即时直通与截单</MenuItem>}
-                          {data.chatRooms.length > 0 && <MenuItem onClick={() => openSettings(link, 'chat')}>
-                            <MessageSquare size={14} />调整设置：现场聊天室授权</MenuItem>}
                           <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} />改名 / 合并客户</MenuItem>
                           <MenuSeparator />
                           <MenuItem onClick={() => setConfirm({ kind: 'rotate', link })}>重新生成链接</MenuItem>
@@ -3665,7 +3648,7 @@ export default function CustomerPortalLinksPage({
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} onConfirm={runConfirm} />
 
       {editing && data && <SettingsDialog key={editing.linkId + '/' + editing.revision} context={editorContext}
-        link={editing} latest={data.links.find(item => item.linkId === editing.linkId)} initialFocusGroup={initialFocusGroup}
+        link={editing} latest={data.links.find(item => item.linkId === editing.linkId)}
         onClose={() => setEditing(null)} onReload={setEditing}
         onSaved={(updated, partial) => {
           const maybeToken = readPortalLinkToken(updated);
