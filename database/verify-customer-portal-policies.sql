@@ -47,7 +47,13 @@ begin
       to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid,boolean)'),
       to_regprocedure('public.customer_portal_complete_demand_image_cleanup(jsonb)'),
       to_regprocedure('public.customer_portal_authorize_demand_image_reads(text,jsonb)'),
-      to_regprocedure('public.customer_portal_claim_demand_image_discard(text,jsonb)')]) then
+      to_regprocedure('public.customer_portal_claim_demand_image_discard(text,jsonb)'),
+      to_regprocedure('public.customer_portal_prepare_chat_image_upload(text,uuid,text,integer,text)'),
+      to_regprocedure('public.customer_portal_finalize_chat_image_upload(text,uuid)'),
+      to_regprocedure('public.customer_portal_abort_chat_image_upload(uuid,boolean)'),
+      to_regprocedure('public.customer_portal_complete_chat_image_cleanup(jsonb)'),
+      to_regprocedure('public.customer_portal_authorize_chat_image_reads(text,uuid,jsonb)'),
+      to_regprocedure('public.customer_portal_claim_chat_image_discard(text,uuid,jsonb)')]) then
       if not r.prosecdef or r.proconfig is distinct from array['search_path=""']
         or not has_function_privilege('service_role',r.oid,'execute')
         or has_function_privilege('anon',r.oid,'execute') or has_function_privilege('authenticated',r.oid,'execute')

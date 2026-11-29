@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Eye,
   Image as ImageIcon,
+  ImagePlus, ImageOff, X,
   Lock,
   MessageSquare,
   RotateCw,
@@ -19,6 +20,9 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import {
+  CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT, CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES, CUSTOMER_PORTAL_MAX_CHAT_IMAGES,
+  CustomerPortalPolicyError, CustomerPortalQuotaError, createCustomerPortalChatImageDraft, discardCustomerPortalChatImages,
+  isCustomerPortalChatImagePath, signCustomerPortalChatImages, uploadCustomerPortalChatImage,
   CustomerPortalAccessError,
   CustomerPortalLockedError,
   CustomerPortalReadOnlyError,
@@ -29,6 +33,8 @@ import {
   type CustomerPortalChatMessage,
   type CustomerPortalInfo,
 } from '../lib/customer-portal.ts';
+import { imageInputEvents } from '../lib/image-input-events.ts';
+import { PortalImageLightbox, type PortalImagePreviewItem, type SignedDemandImageEntry } from './PortalDemandImages.tsx';
 import { fieldChatBoothPlainText } from '../lib/field-chat-booths.ts';
 import { fieldChatAtEnd } from '../lib/field-chat-scroll.ts';
 import { operationId } from '../lib/id.ts';
@@ -48,7 +54,7 @@ export type CustomerPortalChatPanelProps = {
 
 type RoomDraftState = {
   body: string;
-  attempt: { body: string; operationId: string } | null;
+  attempt: { body: string; imagesKey: string; operationId: string } | null;
 };
 
 const MAX_CHAT_BODY = 2000;
@@ -189,7 +195,7 @@ export default function CustomerPortalChatPanel({
       </div>
 
       <PortalChatRoomView scene={scene}
-        key={currentRoom.roomId}
+        key={portal.linkId + '/' + currentRoom.roomId}
         client={client}
         token={token}
         portal={portal}
@@ -203,6 +209,93 @@ export default function CustomerPortalChatPanel({
       />
     </section>
   );
+}
+
+type PendingImage = {
+  id: string; previewUrl: string; name: string; state: 'uploading' | 'ready' | 'error'; path?: string;
+};
+
+function messageImages(message: CustomerPortalChatMessage) {
+  return message.authorKind === 'customer_portal' && Array.isArray(message.images)
+    ? message.images.filter(isCustomerPortalChatImagePath) : [];
+}
+
+function useRoomImageUrls(client: SupabaseClient, token: string, roomId: string, active: boolean,
+  messages: readonly CustomerPortalChatMessage[]) {
+  const cache = useRef(new Map<string, SignedDemandImageEntry>());
+  const failures = useRef(new Set<string>());
+  const [signedUrls, setSignedUrls] = useState(() => new Map(cache.current));
+  const [failedPaths, setFailedPaths] = useState(() => new Set(failures.current));
+  const visiblePaths = useRef<string[]>([]);
+  const refresh = useRef<() => void>(() => {});
+  const pathsKey = useMemo(() => [...new Set(messages.flatMap(messageImages))].join(','), [messages]);
+  const cacheUrl = useCallback((path: string, url: string, expiresAt: string) => {
+    cache.current.set(path, { url, expiresAtMs: Date.parse(expiresAt) || Date.now() + 50 * 60_000 });
+    setSignedUrls(new Map(cache.current));
+  }, []);
+  function markFailedPath(path: string) {
+    failures.current.add(path);
+    setFailedPaths(new Set(failures.current));
+  }
+  function retrySignedImage(path: string) {
+    failures.current.delete(path);
+    cache.current.delete(path);
+    setSignedUrls(new Map(cache.current));
+    setFailedPaths(new Set(failures.current));
+    refresh.current();
+  }
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    let signing = false;
+    let queued = false;
+    async function signMissing() {
+      if (controller.signal.aborted) return;
+      if (signing) { queued = true; return; }
+      const missing = visiblePaths.current.filter(path => !failures.current.has(path)
+        && (cache.current.get(path)?.expiresAtMs ?? 0) - Date.now() < 60_000);
+      signing = true;
+      try {
+        for (let i = 0; i < missing.length; i += 30) {
+          const batch = missing.slice(i, i + 30);
+          try {
+            const result = await signCustomerPortalChatImages(client, token, roomId, batch, controller.signal);
+            if (controller.signal.aborted) return;
+            const expiresAtMs = Date.parse(result.expiresAt) || Date.now() + 50 * 60_000;
+            for (const path of batch) {
+              const url = result.urls[path];
+              if (url) cache.current.set(path, { url, expiresAtMs });
+              else failures.current.add(path);
+            }
+            setSignedUrls(new Map(cache.current));
+          } catch {
+            if (controller.signal.aborted) return;
+            batch.forEach(path => failures.current.add(path));
+          }
+          setFailedPaths(new Set(failures.current));
+        }
+      } finally {
+        signing = false;
+        if (queued && !controller.signal.aborted) {
+          queued = false;
+          void signMissing();
+        }
+      }
+    }
+    refresh.current = () => void signMissing();
+    refresh.current();
+    const timer = window.setInterval(refresh.current, 30_000);
+    return () => {
+      controller.abort();
+      refresh.current = () => {};
+      window.clearInterval(timer);
+    };
+  }, [client, token, roomId, active]);
+  useEffect(() => {
+    visiblePaths.current = pathsKey ? pathsKey.split(',') : [];
+    refresh.current();
+  }, [pathsKey]);
+  return { signedUrls, failedPaths, markFailedPath, retrySignedImage, cacheUrl };
 }
 
 function PortalChatRoomView({
@@ -256,7 +349,7 @@ function PortalChatRoomView({
   const followEndRef = useRef(true);
   const restoreScrollRef = useRef<number | null>(null);
   const composingRef = useRef(false);
-  const attemptRef = useRef<{ body: string; operationId: string } | null>(initialDraft?.attempt ?? null);
+  const attemptRef = useRef<RoomDraftState['attempt']>(initialDraft?.attempt ?? null);
 
   const roomDisplay = useMemo(() => formatPortalChatRoomDisplay(room, days), [room, days]);
   const trimmedCustomerName = portal.customerName.trim();
@@ -267,7 +360,97 @@ function PortalChatRoomView({
     room.canSend && canWritePermission && !eventClosed && portal.hasValidCustomerName && status !== 'denied',
   );
 
+  const chatImagesSupported = Boolean(portal.chatImagesSupported);
+  const canSendImages = Boolean(chatImagesSupported && canSendNow && portal.accessMode === 'editable' && !portal.cutoffLocked);
+  const imageDisabledReason = !canSendNow ? '当前聊天室无法发言' : portal.accessMode !== 'editable'
+    ? '当前为只读链接，仅可发送文字消息，暂不可发送图片' : '主办团队已开启截单锁定，暂不可发送图片';
+  const [lightbox, setLightbox] = useState<{ items: PortalImagePreviewItem[]; index: number } | null>(null);
+  const { signedUrls, failedPaths, cacheUrl, markFailedPath, retrySignedImage } =
+    useRoomImageUrls(client, token, room.roomId, active && status !== 'denied', messages);
+  const picker = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const [dragOver, setDragOver] = useState(false);
+  const [imageNotice, setImageNotice] = useState('');
+  const pendingRef = useRef<PendingImage[]>([]);
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const sendingRef = useRef(false);
+  const draftTracker = useMemo(() => createCustomerPortalChatImageDraft(paths => {
+    void discardCustomerPortalChatImages(client, token, room.roomId, paths).catch(() => {});
+  }), [client, token, room.roomId]);
+
+  function replacePending(next: PendingImage[]) {
+    pendingRef.current = next;
+    setPendingImages(next);
+  }
+  // Synchronous ownership lets overlapping picker, paste and drop events share the same three slots.
+  const releasePending = useCallback(() => {
+    pendingRef.current.forEach(image => URL.revokeObjectURL(image.previewUrl));
+    pendingRef.current = [];
+    draftTracker.retain([]);
+  }, [draftTracker]);
+  useEffect(() => releasePending, [releasePending]);
+  useEffect(() => {
+    if (canSendImages || sending) return;
+    releasePending();
+    setPendingImages([]);
+    setImageNotice('');
+    setDragOver(false);
+    dragDepth.current = 0;
+  }, [canSendImages, sending, releasePending]);
+
+  function handleRemoveDraftImage(id: string) {
+    if (sendingRef.current) return;
+    const item = pendingRef.current.find(image => image.id === id);
+    if (!item) return;
+    URL.revokeObjectURL(item.previewUrl);
+    const remaining = pendingRef.current.filter(image => image.id !== id);
+    replacePending(remaining);
+    draftTracker.retain(remaining.flatMap(image => image.path ?? []));
+    setImageNotice('');
+  }
+
+  async function uploadImage(item: PendingImage, file: File, signal: AbortSignal) {
+    try {
+      const result = await uploadCustomerPortalChatImage(client, token, room.roomId, file, signal);
+      draftTracker.add(result.path);
+      if (signal.aborted || !pendingRef.current.some(image => image.id === item.id)) {
+        draftTracker.retain(pendingRef.current.flatMap(image => image.path ?? []));
+        return;
+      }
+      cacheUrl(result.path, result.url, result.expiresAt);
+      replacePending(pendingRef.current.map(image => image.id === item.id
+        ? { ...image, state: 'ready', path: result.path } : image));
+    } catch (cause) {
+      if (signal.aborted || !pendingRef.current.some(image => image.id === item.id)) return;
+      replacePending(pendingRef.current.map(image => image.id === item.id ? { ...image, state: 'error' } : image));
+      setImageNotice((cause instanceof Error ? cause.message : '上传图片失败。') + ' 请先移除失败图片。');
+      if (cause instanceof CustomerPortalAccessError || cause instanceof CustomerPortalReadOnlyError
+        || cause instanceof CustomerPortalLockedError || cause instanceof CustomerPortalPolicyError) onReloadRef.current();
+    }
+  }
+
+  function handleAddImageFiles(files: File[]) {
+    const signal = actionControllerRef.current?.signal;
+    if (!canSendImages || sendingRef.current || !signal || signal.aborted) return;
+    const warnings = new Set<string>();
+    const accepted = CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT.split(',');
+    for (const file of files) {
+      if (!accepted.includes(file.type.toLowerCase())) { warnings.add('请选择支持的图片格式。'); continue; }
+      if (file.size > CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES) { warnings.add('单张图片最多 8 MiB。'); continue; }
+      if (pendingRef.current.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES) { warnings.add('每次最多发送 3 张图片。'); break; }
+      const item: PendingImage = { id: operationId(), previewUrl: URL.createObjectURL(file), name: file.name, state: 'uploading' };
+      replacePending([...pendingRef.current, item]);
+      void uploadImage(item, file, signal);
+    }
+    setImageNotice([...warnings].join(' '));
+  }
+
+  const imageEvents = imageInputEvents(handleAddImageFiles, !canSendImages || sending);
+  const readyImagePaths = pendingImages.flatMap(image => image.state === 'ready' && image.path ? [image.path] : []);
+  const hasUploadingImages = pendingImages.some(image => image.state === 'uploading');
+  const hasErrorImages = pendingImages.some(image => image.state === 'error');
   const applyReadDenial = useCallback((message: string) => {
+    setLightbox(null);
     setMessages([]);
     setHasOlder(false);
     afterCursorRef.current = undefined;
@@ -315,7 +498,7 @@ function PortalChatRoomView({
           client,
           token,
           room.roomId,
-          cursor ? { after: cursor } : {},
+          { after: cursor, includeImages: chatImagesSupported },
           pollController.signal,
         );
         if (pollController.signal.aborted) return;
@@ -335,7 +518,7 @@ function PortalChatRoomView({
             client,
             token,
             room.roomId,
-            { after: afterCursorRef.current },
+            { after: afterCursorRef.current, includeImages: chatImagesSupported },
             pollController.signal,
           );
           if (pollController.signal.aborted) return;
@@ -389,7 +572,7 @@ function PortalChatRoomView({
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [client, token, room.roomId, active, applyReadDenial]);
+  }, [client, token, room.roomId, active, chatImagesSupported, applyReadDenial]);
 
   useEffect(() => {
     const log = transcriptRef.current;
@@ -413,7 +596,7 @@ function PortalChatRoomView({
         client,
         token,
         room.roomId,
-        { before: oldest.sequence },
+        { before: oldest.sequence, includeImages: chatImagesSupported },
         signal,
       );
       if (signal?.aborted) return;
@@ -433,25 +616,30 @@ function PortalChatRoomView({
     } finally {
       if (!signal?.aborted) setLoadingOlder(false);
     }
-  }, [client, token, room.roomId, loadingOlder, messages, status, applyReadDenial]);
+  }, [client, token, room.roomId, loadingOlder, messages, status, chatImagesSupported, applyReadDenial]);
 
   const submitMessage = useCallback(
     async (bodyText: string) => {
-      if (!canSendNow || sending) return;
+      if (!canSendNow || sendingRef.current || codePointCount(bodyText) > MAX_CHAT_BODY) return;
+      const images = pendingRef.current;
+      if (images.some(image => image.state !== 'ready') || (images.length && !canSendImages)) return;
+      const paths = images.flatMap(image => image.path ?? []);
+      const imagesKey = paths.join(',');
       const trimmed = bodyText.trim();
-      if (!trimmed) return;
+      if (!trimmed && !paths.length) return;
       if (codePointCount(trimmed) > MAX_CHAT_BODY) {
         setSendError(`消息最多 ${MAX_CHAT_BODY} 个字符。`);
         return;
       }
 
       const opId =
-        attemptRef.current && attemptRef.current.body === trimmed
+        attemptRef.current && attemptRef.current.body === trimmed && attemptRef.current.imagesKey === imagesKey
           ? attemptRef.current.operationId
           : operationId();
-      attemptRef.current = { body: trimmed, operationId: opId };
+      attemptRef.current = { body: trimmed, imagesKey, operationId: opId };
       onDraftChange(room.roomId, { body: bodyText, attempt: attemptRef.current });
 
+      sendingRef.current = true;
       setSending(true);
       onSendingChangeRef.current(true);
       setSendError('');
@@ -461,10 +649,14 @@ function PortalChatRoomView({
         const sent = await sendCustomerPortalChatMessage(
           client,
           token,
-          { roomId: room.roomId, operationId: opId, body: trimmed },
+          { roomId: room.roomId, operationId: opId, body: trimmed, ...(chatImagesSupported ? { images: paths } : {}) },
           signal,
         );
         if (signal?.aborted) return;
+        draftTracker.commit(paths);
+        releasePending();
+        setPendingImages([]);
+        setImageNotice('');
         attemptRef.current = null;
         onDraftChange(room.roomId, { body: '', attempt: null });
         followEndRef.current = true;
@@ -478,7 +670,7 @@ function PortalChatRoomView({
         if (
           cause instanceof CustomerPortalAccessError ||
           cause instanceof CustomerPortalReadOnlyError ||
-          cause instanceof CustomerPortalLockedError
+          cause instanceof CustomerPortalLockedError || cause instanceof CustomerPortalPolicyError || cause instanceof CustomerPortalQuotaError
         ) {
           attemptRef.current = null;
           onDraftChange(room.roomId, { body: bodyText, attempt: null });
@@ -494,12 +686,13 @@ function PortalChatRoomView({
         setSendError(cause instanceof Error ? cause.message : '消息发送未确认，请重试。');
       } finally {
         if (!signal?.aborted) {
+          sendingRef.current = false;
           setSending(false);
           onSendingChangeRef.current(false);
         }
       }
     },
-    [canSendNow, sending, room.roomId, client, token, onDraftChange, applyReadDenial],
+    [canSendNow, canSendImages, chatImagesSupported, room.roomId, client, token, onDraftChange, applyReadDenial, releasePending, draftTracker],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -517,6 +710,8 @@ function PortalChatRoomView({
 
   const draftLength = codePointCount(draft);
   const draftOverLimit = draftLength > MAX_CHAT_BODY;
+  const sendDisabled = !canSendNow || sending || draftOverLimit || hasUploadingImages || hasErrorImages
+    || (pendingImages.length > 0 && !canSendImages) || (!draft.trim() && !readyImagePaths.length);
 
   return (
     <div className="portal-chat__shell">
@@ -611,7 +806,8 @@ function PortalChatRoomView({
               const isOwn = Boolean(message.isOwn && isCustomer);
               const isRescue = message.kind === 'rescue';
               const displayBody = fieldChatBoothPlainText(message.body).trim();
-              const isInternalRefOnly = !displayBody && message.imageCount === 0;
+              const customerImages = messageImages(message);
+              const isInternalRefOnly = !displayBody && message.imageCount === 0 && customerImages.length === 0;
               const timeLabel = Number.isFinite(Date.parse(message.createdAt))
                 ? clockFormat.format(new Date(message.createdAt))
                 : '';
@@ -649,7 +845,25 @@ function PortalChatRoomView({
                           （现场内部引用消息）
                         </p>
                       )}
-                      {message.imageCount > 0 && (
+                      {customerImages.length > 0 && <div className="portal-chat__bubble-images" data-count={String(Math.min(3, customerImages.length))}>
+                        {customerImages.map((path, imgIndex) => {
+                          const alt = message.authorName + ' 的附图 ' + (imgIndex + 1);
+                          const entry = signedUrls.get(path);
+                          const failed = failedPaths.has(path);
+                          return <button type="button" className="portal-chat__bubble-image" key={path}
+                            aria-label={(failed ? '重试载入' : '预览') + alt} disabled={!failed && !entry}
+                            data-loading={!failed && !entry || undefined} onClick={() => {
+                              if (failed) retrySignedImage(path);
+                              else setLightbox({ index: imgIndex, items: customerImages.map((p, i) => ({
+                                key: p, kind: 'demand', path: p, alt: message.authorName + ' 的附图 ' + (i + 1),
+                              })) });
+                            }}>
+                            {failed ? <><ImageOff size={16} /><span>重试</span></> : entry &&
+                              <img src={entry.url} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => markFailedPath(path)} />}
+                          </button>;
+                        })}
+                      </div>}
+                      {!isCustomer && message.imageCount > 0 && (
                         <div className="portal-chat__private-images" role="note">
                           <ImageIcon size={13} aria-hidden="true" />
                           <span>现场队内附图 ×{message.imageCount}（不对外公开）</span>
@@ -707,7 +921,7 @@ function PortalChatRoomView({
                     variant="ghost"
                     size="sm"
                     scene={scene}
-                    disabled={sending || draftOverLimit}
+                    disabled={sendDisabled}
                     onClick={() => void submitMessage(draft)}
                   >
                     重试发送
@@ -715,41 +929,76 @@ function PortalChatRoomView({
                 )}
               </div>
             )}
-            <div className="portal-chat__composer">
-              <textarea
-                ref={textareaRef}
-                rows={2}
-                value={draft}
-                disabled={!canSendNow || sending}
-                aria-label="发送现场消息"
-                aria-invalid={draftOverLimit || undefined}
-                placeholder="输入消息，按 Enter 发送，Shift + Enter 换行…"
-                onChange={event => {
-                  setDraft(event.currentTarget.value);
-                  if (sendError) setSendError('');
-                  if (retryAvailable) setRetryAvailable(false);
-                }}
-                onKeyDown={handleKeyDown}
-                onCompositionStart={() => {
-                  composingRef.current = true;
-                }}
-                onCompositionEnd={() => {
-                  composingRef.current = false;
-                }}
-              />
+            {chatImagesSupported && <input type="file" hidden multiple ref={picker} accept={CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT}
+              onChange={event => { handleAddImageFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} />}
+            <div className="portal-chat__composer" data-drag-over={dragOver || undefined} {...(chatImagesSupported ? imageEvents : {})}
+              onPaste={!chatImagesSupported ? undefined : event => {
+                if (event.clipboardData.files.length) { imageEvents.onPaste(event); return; }
+                if (!canSendImages || sending) return;
+                const files = Array.from(event.clipboardData.items)
+                  .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+                  .flatMap(item => item.getAsFile() ?? []);
+                if (files.length) { event.preventDefault(); handleAddImageFiles(files); }
+              }}
+              onDragEnter={event => {
+                if (canSendImages && !sending && event.dataTransfer.types.includes('Files')) {
+                  event.preventDefault(); dragDepth.current++; setDragOver(true);
+                }
+              }}
+              onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragOver(false); }}
+              onDrop={!chatImagesSupported ? undefined : event => { dragDepth.current = 0; setDragOver(false); imageEvents.onDrop(event); }}>
+              <div className="portal-chat__composer-input">
+                <textarea
+                  ref={textareaRef}
+                  rows={2}
+                  value={draft}
+                  disabled={!canSendNow || sending}
+                  aria-label="发送现场消息"
+                  aria-invalid={draftOverLimit || undefined}
+                  placeholder="输入消息，按 Enter 发送，Shift + Enter 换行…"
+                  onChange={event => {
+                    setDraft(event.currentTarget.value);
+                    if (sendError) setSendError('');
+                    if (retryAvailable) setRetryAvailable(false);
+                  }}
+                  onKeyDown={handleKeyDown}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
+                />
+                {chatImagesSupported && <button type="button" className="portal-chat__composer-attach"
+                  aria-label={canSendImages ? '添加图片（最多 3 张）' : imageDisabledReason}
+                  title={canSendImages ? '添加图片（支持粘贴或拖曳，最多 3 张）' : imageDisabledReason}
+                  disabled={!canSendImages || sending || pendingImages.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES}
+                  onClick={() => picker.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
+              </div>
               <Button
                 type="submit"
                 variant="primary"
                 size="md"
                 scene={scene}
                 loading={sending}
-                disabled={!canSendNow || sending || !draft.trim() || draftOverLimit}
+                disabled={sendDisabled}
               >
                 <Send size={14} aria-hidden="true" />
                 发送
               </Button>
             </div>
+            {imageNotice && <small className="portal-chat__send-error" role="status">{imageNotice}</small>}
+            {pendingImages.length > 0 && <ul className="portal-chat__composer-thumbs" aria-label="待发送图片">
+              {pendingImages.map(item => <li key={item.id} className="portal-chat__composer-thumb" data-state={item.state}>
+                <img src={item.previewUrl} alt={item.name || '待发送图片'} />
+                {item.state === 'uploading' && <span className="portal-chat__composer-thumb-progress" role="status" aria-label="上传中" />}
+                {item.state === 'error' && <span className="portal-chat__thumb-error">上传失败</span>}
+                <button type="button" className="portal-chat__composer-thumb-remove" aria-label={'移除图片 ' + item.name}
+                  disabled={sending} onClick={() => handleRemoveDraftImage(item.id)}><X size={12} aria-hidden="true" /></button>
+              </li>)}
+            </ul>}
             <div className="portal-chat__composer-meta">
+              {chatImagesSupported && canSendNow && !canSendImages && <small>{imageDisabledReason}</small>}
               <span className="portal-chat__privacy-hint">
                 此聊天室与跑摊现场联通，发言将显示为「{trimmedCustomerName} [客户]」
               </span>
@@ -760,6 +1009,10 @@ function PortalChatRoomView({
           </form>
         )}
       </div>
+      {lightbox && active && status !== 'denied' && <PortalImageLightbox open title="聊天附图"
+        items={lightbox.items} index={lightbox.index} signedUrls={signedUrls} failedPaths={failedPaths}
+        onImageError={markFailedPath} onRetry={retrySignedImage} onIndexChange={index => setLightbox({ ...lightbox, index })}
+        onOpenChange={open => { if (!open) setLightbox(null); }} />}
     </div>
   );
 }

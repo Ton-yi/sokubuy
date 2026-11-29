@@ -660,10 +660,71 @@ try {
     await verify(file);
   }
 
+  stage = 'event customer rename merge';
+  await db.exec(await read('supabase/migrations/20261128120000_event_customer_rename_merge.sql'));
+  await verify('verify-event-customer-rename-merge.sql');
+
+  stage = 'customer portal stage 8m';
+  const chatImageSource = await readFile(new URL('../database/customer-portal-stage-8m.sql', import.meta.url));
+  const chatImageMigration = await readFile(new URL('../supabase/migrations/20261129100000_customer_portal_stage_8m.sql', import.meta.url));
+  const chatImageFixture = await readFile(new URL('../database/verify-customer-portal-stage-8m.sql', import.meta.url));
+  assert.deepEqual(chatImageMigration, chatImageSource, 'Stage 8M migration must match its source byte for byte.');
+  for (const bytes of [chatImageMigration, chatImageFixture]) {
+    assert.ok(!bytes.includes(13), 'Stage 8M SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Stage 8M SQL must omit the BOM.');
+  }
+  const upgrade = decoder.decode(chatImageMigration);
+  // Seed the 8F schema and roll the complete upgrade back before running the clean fixtures.
+  await db.exec(`begin;
+    do $$
+    declare t uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); actor uuid:=gen_random_uuid(); l uuid; room uuid;
+    begin
+      insert into auth.users(id) values(actor);
+      insert into public.teams(id,name,created_by) values(t,'Upgrade fixture',actor);
+      insert into public.team_members(team_id,user_id,role,display_name,membership_kind) values(t,actor,'owner','Owner','member');
+      insert into public.events(team_id,id,name) values(t,e,'Before 8M');
+      perform set_config('request.jwt.claim.sub',actor::text,true);
+      perform set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated','is_anonymous',false)::text,true);
+      l:=(public.create_customer_portal_link(t,e,gen_random_uuid(),null,'Explicit')#>>'{link,linkId}')::uuid;
+      perform public.create_customer_portal_link(t,e,gen_random_uuid(),null,'Inherited');
+      select id into strict room from private.field_chat_rooms where (team_id,event_id,kind)=(t,e,'main');
+      perform public.set_customer_portal_chat_permissions(t,e,gen_random_uuid(),l,1,
+        jsonb_build_array(jsonb_build_object('roomId',room,'permission','read')));
+      l:=(public.create_customer_portal_link(t,e,gen_random_uuid(),null,'Deny all')#>>'{link,linkId}')::uuid;
+      perform public.set_customer_portal_chat_permissions(t,e,gen_random_uuid(),l,1,
+        jsonb_build_array(jsonb_build_object('roomId',room,'permission','write')));
+      perform public.set_customer_portal_chat_permissions(t,e,gen_random_uuid(),l,2,
+        jsonb_build_array(jsonb_build_object('roomId',room,'permission','none')));
+    end $$;`);
+  assert.match(upgrade, /\nbegin;\n[\s\S]*\ncommit;\s*$/);
+  await db.exec(upgrade.replace('\nbegin;\n', '\n').replace(/\ncommit;\s*$/, ''));
+  await db.exec(`select public.update_customer_portal_event_settings(r.team_id,r.event_id,gen_random_uuid(),0,
+    jsonb_build_object('defaultAccessMode','editable','notice','{"enabled":false,"title":"","body":""}'::jsonb,
+      'fieldPolicy',private.customer_portal_default_field_policy(),'defaultChatPermissions',
+      jsonb_build_array(jsonb_build_object('roomId',r.id,'permission','write'))))
+    from private.field_chat_rooms r where r.kind='main'`);
+  const backfill = await db.query(`select c.display_name as name, l.chat_permissions_override as override, count(g.room_id)::int as grants
+    from private.customer_portal_links l join private.demand_customers c on (c.team_id,c.id)=(l.team_id,l.customer_id)
+    left join lateral private.customer_portal_effective_chat_permissions(l) g on true
+    group by l.id,c.display_name order by c.display_name`);
+  assert.deepEqual(backfill.rows, [
+    { name: 'Deny all', override: true, grants: 0 },
+    { name: 'Explicit', override: true, grants: 1 },
+    { name: 'Inherited', override: false, grants: 1 },
+  ]);
+  await db.exec('rollback');
+  await db.exec(upgrade);
+  await verify('verify-customer-portal-stage-8m.sql', decoder.decode(chatImageFixture));
+  for (const file of ['verify-customer-portal-realtime-and-chat.sql', 'verify-customer-portal-demand-images.sql',
+    'verify-customer-portal-policies.sql', 'verify-customer-portal-reversible-links.sql', 'verify-customer-portal.sql',
+    'verify-field-chat-rooms.sql', 'verify-field-chat-avatars.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
-    'private.customer_portal_chat_permissions', 'storage.objects',
+    'private.customer_portal_chat_permissions', 'private.customer_portal_chat_uploads', 'storage.objects',
     'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
