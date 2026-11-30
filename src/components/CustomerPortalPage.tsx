@@ -88,7 +88,7 @@ type AddSession = {
 type PortalActions = {
   edit: (patch: CustomerPortalEditPatch, opId: string, signal: AbortSignal) => Promise<CustomerPortalEditResult>;
   add: (draft: CustomerPortalAddDraft, opId: string, signal: AbortSignal) => Promise<CustomerPortalAddResult>;
-  uploadDemandImage: (file: File, scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal) => Promise<CustomerPortalDemandImageUploadResult>;
+  uploadDemandImage: (file: File, scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal, options?: { hd?: boolean }) => Promise<CustomerPortalDemandImageUploadResult>;
   discardDemandImages: (paths: readonly string[]) => void;
   getEditDraft: (taskId: string) => DemandImageDraft;
   signedUrls: ReadonlyMap<string, SignedDemandImageEntry>;
@@ -1894,9 +1894,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       if (!client || !token) throw new CustomerPortalAccessError(INVALID_MESSAGE);
       return addCustomerPortalDemand(client, token, draft, opId, signal);
     },
-    uploadDemandImage: async (file, scope, signal) => {
+    uploadDemandImage: async (file, scope, signal, options) => {
       if (!client || !token) throw new CustomerPortalAccessError(INVALID_MESSAGE);
-      const result = await uploadCustomerPortalDemandImage(client, token, file, scope, signal);
+      const result = await uploadCustomerPortalDemandImage(client, token, file, scope, signal, options);
       seedSignedUrl(result.path, result.url, result.expiresAt);
       return result;
     },

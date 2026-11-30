@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { readCloudRows } from './cloud-rows.ts';
 import type { MapDraft, MapDraftVersion } from './map-drafts.ts';
-import { readTemplateImage, type TemplateImage } from './map-template-package.ts';
+import { decodeRaster, MAP_IMAGE_MAX_BYTES, type TemplateImage } from './map-template-package.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type CloudMapScope = { userId: string; teamId: string; eventId?: string | null; localScope: string };
@@ -29,7 +29,6 @@ type HallMapBackgroundRow = { background: MapTemplateBackground; image_hash: str
 
 const imageBucket = 'stallrun-map-drafts';
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const maxImageBytes = 8 * 1024 * 1024;
 const draftPageSize = 25;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha256Hex = /^[0-9a-f]{64}$/;
@@ -234,7 +233,7 @@ async function uploadDraftImage(client: SupabaseClient, scope: CloudMapScope, in
     return { hash: imageHash ?? null, path };
   }
   checkImageDimensions(file, image);
-  if (!imageTypes.has(image.blob.type) || image.blob.size < 1 || image.blob.size > maxImageBytes) throw new Error('底图必须是 8 MiB 以内的 PNG、JPEG 或 WebP 图片。');
+  if (!imageTypes.has(image.blob.type) || image.blob.size < 1 || image.blob.size > MAP_IMAGE_MAX_BYTES) throw new Error('底图必须是 20 MiB 以内的 PNG、JPEG 或 WebP 图片。');
   const hash = await blobDigest(image.blob);
   await mapRequestBearer(client, scope.userId, signal);
   const path = imagePath(scope, hash);
@@ -267,9 +266,9 @@ export async function loadCloudMapDraftImage(client: SupabaseClient, scope: Clou
   const { data, error } = await client.storage.from(imageBucket).setHeader('Authorization', bearer).download(path, {}, { signal, cache: 'no-store' });
   await mapRequestBearer(client, selectedScope.userId, signal);
   if (error || !data) throw new Error('云端底图暂时无法读取，请重试。');
-  if (data.size < 1 || data.size > maxImageBytes || await blobDigest(data) !== imageHash) throw new Error('云端底图内容校验失败，请从原浏览器重新上传原图。');
+  if (data.size < 1 || data.size > MAP_IMAGE_MAX_BYTES || await blobDigest(data) !== imageHash) throw new Error('云端底图内容校验失败，请从原浏览器重新上传原图。');
   await mapRequestBearer(client, selectedScope.userId, signal);
-  const image = await readTemplateImage(new File([data], file.background.name, { type: data.type }));
+  const image = await decodeRaster(data, file.background.name);
   await mapRequestBearer(client, selectedScope.userId, signal);
   checkImageDimensions(file, image);
   digests.set(image.blob, Promise.resolve(imageHash));

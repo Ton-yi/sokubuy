@@ -62,6 +62,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
   const [values, setValues] = useState(() => managedProductValues(row));
   const [priority, setPriority] = useState(row.priority);
   const [note, setNote] = useState(row.note ?? '');
+  const [noteImagesHd, setNoteImagesHd] = useState(false);
   const [noteImages, setNoteImages] = useState<ManagementPicture[]>(() => (row.orderNoteImages ?? []).map(managementImageValue));
   const [appended, setAppended] = useState<AppendedProduct[]>([]);
   const nextProduct = useRef(1);
@@ -117,6 +118,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
     setBase(task);
     setPriority(task.row.priority);
     setNote(task.row.note ?? '');
+    setNoteImagesHd(false);
     setNoteImages((task.row.orderNoteImages ?? []).map(managementImageValue));
     setValues(managedProductValues(task.row));
     setSelectedDay(undefined);
@@ -144,7 +146,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
         if (typeof image === 'string') { paths.push(image); continue; }
         let upload = uploads.get(image);
         if (!upload) {
-          const prepared = await prepareDemandImage(image, signal);
+          const prepared = await prepareDemandImage(image, signal, { hd: productImagesHd });
           const path = demandImagePath(scope, row.taskId, prepared, operationId());
           upload = { path, prepared, uploaded: false };
           uploads.set(image, upload);
@@ -158,7 +160,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
       return paths;
     }
 
-    const { productImages, ...product } = patch;
+    const { productImages, productImagesHd, ...product } = patch;
     const move = locationChanged || nameChanged;
     let version = state.version;
     if (orderChanged) {
@@ -176,8 +178,8 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
       }
       Object.assign(item, product);
       steps.push({ label: '订单资料', run: async signal => {
-        if (productImages) item.productImages = productImages;
-        if (imagesChanged) item.noteImages = noteImages;
+        if (productImages) { item.productImages = productImages; item.productImagesHd = productImagesHd; }
+        if (imagesChanged) { item.noteImages = noteImages; item.noteImagesHd = noteImagesHd; }
         await writeBooth({ boothId: row.eventBoothId, expectedEventRevision: revision, items }, row.joinedBoothIds?.[0] ?? row.eventBoothId, signal);
       } });
       if (move) steps.push({ label: '核对摊位', run: async signal => {
@@ -231,7 +233,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
           return { name, quantity: taskEntryAmount(item.quantity, '需求数量', 1, 1_000_000)!,
             referenceUnitPriceMinor: taskEntryAmount(item.referencePrice, '参考单价', 0),
             maxUnitPriceMinor: taskEntryAmount(item.maxPrice, '单价上限', 0),
-            productImages: item.productImages.filter((image): image is File => typeof image !== 'string') };
+            productImagesHd: item.productImagesHd, productImages: item.productImages.filter((image): image is File => typeof image !== 'string') };
         }) };
       steps.push({ label: '追加商品', run: async signal => { await writeEntry(draft, signal); } });
     }
@@ -300,10 +302,11 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
       clearAttempt();
       setPriority(event.target.value as typeof priority);
     }}><option value="normal">普通</option><option value="high">高</option><option value="low">低</option></select></label>
-    <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages}
+    <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages} noteImagesHd={noteImagesHd}
       disabled={inputsDisabled || row.boothIsMapped === false} onChange={change => {
         clearAttempt();
         if (change.note !== undefined) setNote(change.note);
+        if (change.noteImagesHd !== undefined) setNoteImagesHd(change.noteImagesHd);
         if (change.noteImages) setNoteImages(change.noteImages);
       }} />
     {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label="导入的订单备注图" />}

@@ -65,13 +65,14 @@ export type TaskEntryDraft = {
   priority: DemandPriority;
   boothNote?: { text: string; version: string | null };
   catalogImages?: File[];
-  orderNote?: { text: string; images: File[] };
+  orderNote?: { text: string; images: File[]; hd?: boolean };
   items: {
     name: string;
     referenceUnitPriceMinor: number | null;
     quantity: number;
     maxUnitPriceMinor: number | null;
     productImages: File[];
+    productImagesHd?: boolean;
   }[];
 };
 
@@ -142,16 +143,16 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
   }
 
   return async function save(draft: TaskEntryDraft, signal: AbortSignal): Promise<string[]> {
-    async function prepareImages(files: File[], profile: DemandImageProfile = 'default') {
+    async function prepareImages(files: File[], profile: DemandImageProfile = 'default', hd?: boolean) {
       const images: File[] = [];
-      for (const file of files) images.push(await getPrepared(file, signal, profile));
+      for (const file of files) images.push(await getPrepared(file, signal, profile, { hd }));
       return images;
     }
     const preparedDraft: TaskEntryDraft = { ...draft, items: [] };
     if (draft.catalogImages) preparedDraft.catalogImages = await prepareImages(draft.catalogImages, 'catalog');
-    if (draft.orderNote) preparedDraft.orderNote = { ...draft.orderNote, images: await prepareImages(draft.orderNote.images) };
-    for (const item of draft.items) {
-      preparedDraft.items.push({ ...item, productImages: await prepareImages(item.productImages) });
+    if (draft.orderNote) preparedDraft.orderNote = { ...draft.orderNote, images: await prepareImages(draft.orderNote.images, 'default', draft.orderNote.hd) };
+    for (const { productImagesHd, ...item } of draft.items) {
+      preparedDraft.items.push({ ...item, productImages: await prepareImages(item.productImages, 'default', productImagesHd) });
     }
     const current = prepare(preparedDraft);
     attempt = current;

@@ -1,3 +1,4 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AtSign, ImagePlus, MessageCircle, Pencil, Send, X } from 'lucide-react';
@@ -85,6 +86,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
 }) {
   const [body, setBody] = useState(restored?.body ?? editing?.body ?? '');
   const [keptImages, setKeptImages] = useState<readonly string[]>(restored?.keptImages ?? editing?.images ?? []);
+  const [hdImages, setHdImages] = useState(Boolean(restored?.hdImages));
   const [files, setFiles] = useState<readonly File[]>(restored?.files ?? []);
   const [targets, setTargets] = useState<FieldTaskCommentTargets>();
   const [selected, setSelected] = useState<Mention[]>([]);
@@ -222,7 +224,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       new Set(editing.mentionLabels).size === editing.mentionLabels.length && editing.mentionLabels.every(label => labels.has(label))));
     const keepRestored = restored?.body === body ? restored : undefined;
     return {
-      operationId: operationId(), boothScope: restored ? Boolean(restored.boothScope) : boothScope, comment: editing, body, keptImages, files,
+      operationId: operationId(), boothScope: restored ? Boolean(restored.boothScope) : boothScope, comment: editing, body, keptImages, files, hdImages: hdImages || undefined,
       mentionUsers: [...(keepRestored?.mentionUsers ?? []), ...(keepOriginalTargets ? editing.mentionUserIds : []),
         ...active.filter(item => item.kind === 'member').map(item => item.id)],
       mentionAll: active.some(item => item.kind === 'all') || Boolean(keepRestored?.mentionAll || keepOriginalTargets && editing.mentionAll),
@@ -244,7 +246,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
         if (lifetime.aborted) return;
         setBody('');
         setKeptImages([]);
-        setFiles([]);
+        setFiles([]); setHdImages(false);
         setSelected([]);
         setQuery(undefined);
         onCancel();
@@ -265,7 +267,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       if (lifetime.aborted) return;
       setBody('');
       setKeptImages([]);
-      setFiles([]);
+      setFiles([]); setHdImages(false);
       setSelected([]);
       setPending(undefined);
       onSaved(saved);
@@ -297,6 +299,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
         <button type="button" className="field-icon-button" aria-label={`移除待上传图片 ${index + 1}`} disabled={disabled}
           onClick={() => setFiles(current => current.filter((_, position) => position !== index))}><X size={16} /></button>
       </div>)}
+      {files.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={disabled} />}
     </div>}
     {query && !disabled && <div className="field-chat-mentions" aria-label="选择提及对象" data-no-swipe>
       {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()}
@@ -328,7 +331,7 @@ function CommentComposer({ client, scope, boothScope, editing, restored, lifetim
       }} />
       <button type="button" className="field-icon-button" aria-label="添加评论图" disabled={disabled || imageCount >= FIELD_TASK_COMMENT_MAX_IMAGES}
         onClick={() => fileInput.current?.click()}><ImagePlus size={20} /></button>
-      {editing && <button type="button" className="text-button" disabled={disabled} onClick={onCancel}>取消</button>}
+      {editing && <button type="button" className="text-button" disabled={disabled} onClick={() => { setHdImages(false); onCancel(); }}>取消</button>}
       <button type="submit" className="field-chat-send" aria-label={sendLabel} title={sendLabel} aria-busy={sending || undefined}
         disabled={sending || (!pending && !body.trim() && !imageCount)}>
         <Send size={18} aria-hidden="true" /></button>

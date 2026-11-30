@@ -13,10 +13,7 @@ const folder = (scope: PhotoScope) => [scope.teamId, scope.eventId, scope.taskId
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 
 export async function saveFieldPhoto(client: SupabaseClient, scope: PhotoScope, file: File, id: string, signal = new AbortController().signal) {
-  if (file.type && !imageTypes.has(file.type)) {
-    throw new Error('请选择 10 MB 以内的 JPEG、PNG、WebP 或 HEIC 照片。');
-  }
-  const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
+  const prepared = await prepareUploadImage(file, { profile: 'ephemeral', maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
   if (!imageTypes.has(prepared.type)) throw new Error('请选择 JPEG、PNG、WebP 或 HEIC 照片。');
   const bearer = await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
   const path = folder(scope) + '/' + scope.userId + '-' + id;

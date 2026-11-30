@@ -55,7 +55,7 @@ export async function sendCommentImage(client: SupabaseClient, job: CommentImage
     // concurrent tab or retry the same hashes and operation receipt.
     let files = job.prepared;
     if (!files) {
-      const prepared = await withFieldRequestDeadline(lifetime, signal => prepareFieldChatImages(job.draft.files, signal), 30_000);
+      const prepared = await withFieldRequestDeadline(lifetime, signal => prepareFieldChatImages(job.draft.files, signal, { hd: job.draft.hdImages }), 30_000);
       files = await outbox.transaction('rw', outbox.commentImages, async () => {
         const current = await outbox.commentImages.get(job.id);
         if (!current || current.failure) return;

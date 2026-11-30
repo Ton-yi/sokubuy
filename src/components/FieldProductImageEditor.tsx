@@ -1,3 +1,4 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Trash2 } from 'lucide-react';
@@ -5,7 +6,7 @@ import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { mapRequestBearer } from '../lib/map-request-auth.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -51,6 +52,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
   const signed = useFieldImageSource(scope, initial.entries);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const [added, setAdded] = useState<Addition[]>([]);
+  const [hdImages, setHdImages] = useState(false);
   const [getPrepared] = useState(createDemandImagePreparer);
   const [opening, setOpening] = useState<{ id: string; trigger: HTMLButtonElement }>();
   const [error, setError] = useState('');
@@ -77,6 +79,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
     if (!files?.length) return;
     const capacity = initial.rows.map(row => ({ id: row.id, available: 10 - (changes[row.id]?.length ?? row.paths.length) }));
     try {
+      Array.from(files).forEach(checkDemandImageInput);
       const selected = [...files].map(file => {
         const target = capacity.find(row => row.available > 0);
         if (!target) throw new Error('此商品的图片已满，请先移除一张。');
@@ -118,7 +121,7 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
       const uploads = [];
       const paths = new Map<string, string>();
       for (const item of added) {
-        const prepared = await getPrepared(item.file, request.signal);
+        const prepared = await getPrepared(item.file, request.signal, 'default', { hd: hdImages });
         const path = demandImagePath(scope, item.taskId, prepared, item.id);
         uploads.push({ path, prepared });
         paths.set(item.id, path);
@@ -158,6 +161,11 @@ function ProductImageForm({ scope, product, boothVersions, disabled, onSaved, on
         <button type="button" className="field-icon-button" disabled={disabled || busy || stale}
           aria-label={'移除' + entry.label} onClick={() => remove(entry.id)}><Trash2 size={16} /></button>
       </li>)}</ul> : <p className="field-shared-empty">尚无商品图。</p>}
+      {added.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={disabled || busy || stale}
+        onPressedChange={hd => {
+          setHdImages(hd);
+          setAdded(current => current.map(image => ({ ...image, id: operationId() })));
+        }} />}
       <label className="secondary field-task-location-file"><ImagePlus size={16} />上传商品图
         <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={disabled || busy || stale}
           onChange={event => { choose(event.target.files); event.target.value = ''; }} /></label>

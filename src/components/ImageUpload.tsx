@@ -1,5 +1,6 @@
 import { useRef, useState, type ClipboardEvent } from 'react';
 import { Upload } from 'lucide-react';
+import { acceptsUploadImageType } from '../lib/upload-image.ts';
 import './image-upload.css';
 
 type Props = {
@@ -20,7 +21,7 @@ export default function ImageUpload({ onFile, accept = 'image/*', disabled = fal
     if (disabled || inFlight.current) return;
     if (files.length > 1) { setError('请一次添加一张图片。'); return; }
     const [file] = files;
-    if (!file || (file.type && !file.type.startsWith('image/'))) {
+    if (!file || !acceptsUploadImageType(file.type)) {
       setError('请选择或粘贴图片。');
       return;
     }
@@ -35,10 +36,10 @@ export default function ImageUpload({ onFile, accept = 'image/*', disabled = fal
   function paste(event: ClipboardEvent<HTMLInputElement>) {
     event.preventDefault();
     const clipboard = event.clipboardData;
-    const files = Array.from(clipboard.files).filter(file => !file.type || file.type.startsWith('image/'));
+    const files = Array.from(clipboard.files).filter(file => acceptsUploadImageType(file.type));
     if (!files.length) {
       for (const item of Array.from(clipboard.items)) {
-        if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
+        if (item.kind !== 'file' || !acceptsUploadImageType(item.type)) continue;
         const file = item.getAsFile();
         if (file) files.push(file);
       }

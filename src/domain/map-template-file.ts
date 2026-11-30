@@ -4,6 +4,10 @@ import { validMapCellLabelStyle, validMapLabelStyle } from './map-label-style.ts
 import { validMapZoomRule } from './map-zoom-rule.ts';
 import type { MapTemplateDraft } from './types.ts';
 
+export const MAP_IMAGE_MAX_LONG_EDGE = 12_288;
+export const MAP_IMAGE_MAX_EDGE = 16_384;
+export const MAP_IMAGE_MAX_PIXELS = 128 * 1024 * 1024;
+
 export const MAP_TEMPLATE_FILE_FORMAT = 'stallrun.map-template.v1';
 export type MapTemplateBackground = {
   readonly name: string; readonly width: number; readonly height: number; readonly opacity: number;
@@ -33,7 +37,7 @@ function validateText(value: unknown, limit: number, label: string): void {
 
 export function validMapImageSize(width: unknown, height: unknown): boolean {
   return typeof width === 'number' && typeof height === 'number' && Number.isSafeInteger(width) && Number.isSafeInteger(height) &&
-    width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 32 * 1024 * 1024;
+    width > 0 && height > 0 && width <= MAP_IMAGE_MAX_EDGE && height <= MAP_IMAGE_MAX_EDGE && width * height <= MAP_IMAGE_MAX_PIXELS;
 }
 
 export function validateMapTemplateFile(value: unknown): asserts value is MapTemplateFile {

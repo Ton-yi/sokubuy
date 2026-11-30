@@ -1,3 +1,4 @@
+import { prepareUploadImage } from './upload-image.ts';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { normalizeAccessDisplayName } from './access-passphrases.ts';
 
@@ -20,6 +21,10 @@ export function accountDisplayName(user: Pick<User, 'user_metadata'>): string {
 export function accountAvatarPath(user: Pick<User, 'id' | 'user_metadata'>): string | undefined {
   const path = user.user_metadata?.avatar_storage_path;
   return typeof path === 'string' && avatarPath.exec(path)?.[1] === user.id ? path : undefined;
+}
+
+export function prepareAccountAvatar(file: File, signal?: AbortSignal) {
+  return prepareUploadImage(file, { profile: 'avatar', maxBytes: accountAvatarMaxBytes, allowHeic: false }, signal);
 }
 
 export function checkAccountAvatar(file: Pick<File, 'type' | 'size'>): string {

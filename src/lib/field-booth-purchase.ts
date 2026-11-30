@@ -24,6 +24,7 @@ export type BoothPurchaseDraft = {
   note: string;
   amountSource?: BoothPaidSource;
   products: readonly { key: string; quantity: number; actualUnitPriceMinor?: number | null }[];
+  hdImages?: boolean;
   images: readonly { id: string; file: File }[];
 };
 export type BoothPurchaseSummary = {
@@ -179,8 +180,15 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   }));
   const uploads: { path: string; prepared: File }[] = [];
   for (const { id, file } of draft.images) {
-    validateBoothPurchasePhoto(file);
-    const prepared = await prepareUploadImage(file, { maxBytes: 10 * 1024 * 1024, allowHeic: true }, signal);
+    let prepared: File;
+    try {
+      prepared = await prepareUploadImage(file, { profile: 'ephemeral', maxBytes: 10 * 1024 * 1024, allowHeic: true, hd: draft.hdImages }, signal);
+      validateBoothPurchasePhoto(prepared);
+    } catch (cause) {
+      signal.throwIfAborted();
+      if (cause instanceof FieldWriteRejectedError) throw cause;
+      throw new FieldWriteRejectedError(cause instanceof Error ? cause.message : '无法处理这张购买备注图片。', { cause });
+    }
     const path = [scope.teamId, scope.eventId, anchor.taskId, scope.userId + '-' + id].join('/');
     uploads.push({ path, prepared });
   }

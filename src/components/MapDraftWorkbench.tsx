@@ -67,7 +67,7 @@ type Props = {
 };
 
 const blankBackground = { name: '空白底图', width: 1600, height: 1000, opacity: 1 };
-const backgroundImageTypes = 'image/png,image/jpeg,image/webp';
+const backgroundImageTypes = 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif';
 const autosaveKey = 'stallrun.map-editor.autosave';
 const autosaveInterval = 60_000;
 const boothSyncDelay = 650;

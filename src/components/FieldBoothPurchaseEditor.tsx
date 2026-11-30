@@ -1,8 +1,10 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
-import { boothRecordingRows, validateBoothPurchasePhoto, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
+import { validateUploadImageInput } from '../lib/upload-image.ts';
+import { boothRecordingRows, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
 import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, initialBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
@@ -326,7 +328,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
     if (!files.length || locked) return;
-    try { files.forEach(validateBoothPurchasePhoto); }
+    try { files.forEach(validateUploadImageInput); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法附加所选图片。'); return; }
     const photos = files.map(file => ({ id: operationId(), file }));
     setFields({ images: [...latest.current.images, ...photos] });
@@ -352,8 +354,10 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   const productInputs = <FieldBoothPurchaseProducts products={products} input={input} scope={scope} disabled={productsLocked}
     focused={typing} onFocus={focusProduct} onChange={changeProduct} onBlur={commitProduct}
     onStepQuantity={productsLocked ? undefined : stepProductQuantity} />;
-  const photos = input.images.length > 0 && <DraftPhotos images={input.images} remove={locked ? undefined : id =>
-    setFields({ images: input.images.filter(item => item.id !== id) })} />;
+  const photos = input.images.length > 0 && <><DraftPhotos images={input.images} remove={locked ? undefined : id =>
+    setFields({ images: input.images.filter(item => item.id !== id) })} />
+    <ImageHdToggle scene="expressive" pressed={Boolean(input.hdImages)} disabled={locked}
+      onPressedChange={hdImages => setFields({ hdImages, images: input.images.map(image => ({ ...image, id: operationId() })) })} /></>;
   const amountValue = boothAmountInput(input, products);
   // Keep the bottom-aligned detail sheet at its real return height behind the lifted goods.
   const showDetailSurroundings = !view || view === 'products';

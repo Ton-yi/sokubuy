@@ -1,9 +1,10 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Trash2 } from 'lucide-react';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import type { FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
-import { createDemandImagePreparer, demandImagePath, saveTaskLocation, signDemandImages, uploadPreparedDemandImage,
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, saveTaskLocation, signDemandImages, uploadPreparedDemandImage,
   type FieldTaskLocationCommand, type FieldTaskLocationScope, type LocationTask } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
@@ -87,6 +88,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     value: image.path ?? image.url, label: image.alt || `商品图 ${index + 1}`,
   })));
   const [picturesChanged, setPicturesChanged] = useState(false);
+  const [hdImages, setHdImages] = useState(false);
   const [getPrepared] = useState(createDemandImagePreparer);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -108,6 +110,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
     if (!files?.length) return;
     try {
       if (pictures.length + files.length > 10) throw new Error('每项商品最多保留 10 张商品图。');
+      Array.from(files).forEach(checkDemandImageInput);
       const additions = [...files].map(file => ({ file, value: operationId(), label: file.name }));
       setPictures(previous => [...previous, ...additions]);
       setPicturesChanged(true);
@@ -141,7 +144,7 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
         const uploads = [];
         for (const picture of pictures) {
           if (picture.file) {
-            const prepared = await getPrepared(picture.file, lifetime.signal);
+            const prepared = await getPrepared(picture.file, lifetime.signal, 'default', { hd: hdImages });
             const path = demandImagePath(scope, initialItems[0].taskId, prepared, picture.value);
             paths.push(path);
             uploads.push({ path, prepared });
@@ -187,6 +190,11 @@ export default function FieldTaskLocationEditor({ items, sourceDay, dates, booth
             setPicturesChanged(true);
           }}><Trash2 size={16} /></button>
       </li>)}</ul>}
+      {pictures.some(image => image.file) && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={busy || removing || stale}
+        onPressedChange={hd => {
+          setHdImages(hd);
+          setPictures(current => current.map(image => image.file ? { ...image, value: operationId() } : image));
+        }} />}
       <label className="secondary field-task-location-file"><ImagePlus size={16} />上传商品图
         <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={busy || removing || stale}
           onChange={event => { choose(event.target.files); event.target.value = ''; }} />

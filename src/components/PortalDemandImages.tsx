@@ -1,3 +1,4 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, Image as ImageIcon, ImageOff, ImagePlus, X } from 'lucide-react';
 import {
@@ -164,7 +165,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
   onImagesChange: (updater: (prev: string[]) => string[]) => void;
   draft: DemandImageDraft;
   scope: CustomerPortalDemandImageUploadScope;
-  upload: (file: File, scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal) => Promise<CustomerPortalDemandImageUploadResult>;
+  upload: (file: File, scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal, options?: { hd?: boolean }) => Promise<CustomerPortalDemandImageUploadResult>;
   discard: (paths: readonly string[]) => void;
   reportError: (cause: unknown) => string;
   onRetry: (path: string) => void;
@@ -178,6 +179,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
   const imagesRef = useRef(images);
   imagesRef.current = images;
   const uploadControllerRef = useRef<AbortController | null>(null);
+  const [hdImages, setHdImages] = useState(false);
   const [uploadingName, setUploadingName] = useState('');
   const [uploadError, setUploadError] = useState('');
   const uploadDisabled = disabled || Boolean(uploadingName);
@@ -229,7 +231,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
           controller.abort();
         }, 65_000);
         try {
-          const result = await upload(file, scope, controller.signal);
+          const result = await upload(file, scope, controller.signal, { hd: hdImages });
           if (controller.signal.aborted) {
             discard([result.path]);
             break;
@@ -310,7 +312,8 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
         {filePicker}
       </div>
     </>}
-    <small className="customer-portal-detail__hint ui-num">已附 {images.length} / {CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张</small>
+    <small className="customer-portal-detail__hint ui-num"><ImageHdToggle scene="crisp" mode="next" pressed={hdImages}
+      onPressedChange={setHdImages} disabled={uploadDisabled || full} /> 已附 {images.length} / {CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张</small>
     {multiProductHint && <small className="customer-portal-detail__hint">附上的图片会同步附带到本次提交的各项商品，提交后也可逐项调整。</small>}
     {uploadingName && <div className="portal-demand-upload-chip" role="status"><span>正在上传 {uploadingName}…</span>
       <button type="button" className="portal-demand-upload-chip__cancel" onClick={cancelUpload}>取消</button>
