@@ -755,6 +755,15 @@ html[data-ui-scene='crisp'] body {
    4. Responsive Breakpoints (<= 1060px Slide-Over Drawer, <= 640px Mobile)
    -------------------------------------------------------------------------- */
 @media (max-width: 1060px) {
+  /* The field route can keep a hidden workspace mounted behind it. */
+  html:has(.ws-shell):not(:has([hidden] .ws-shell)) {
+    overscroll-behavior-x: none;
+  }
+
+  .ws-sidebar-backdrop {
+    touch-action: pan-y pinch-zoom;
+  }
+
   .ws-shell,
   .ws-shell[data-sidebar-collapsed='true'] {
     grid-template-columns: minmax(0, 1fr);

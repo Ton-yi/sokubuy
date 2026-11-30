@@ -2,6 +2,7 @@ export type TaskManagementReviewItem = { taskId: string; version: string };
 
 export type TaskManagementReview = {
   confirmations: Readonly<Record<string, string>>;
+  paused?: boolean;
 };
 
 export function taskManagementReviewKey(teamId: string, eventId: string, userId: string): string {
@@ -12,16 +13,21 @@ export function startTaskManagementReview(): TaskManagementReview {
   return { confirmations: {} };
 }
 
+export function toggleTaskManagementReview(review: TaskManagementReview | null): TaskManagementReview {
+  if (!review) return startTaskManagementReview();
+  return { ...review, paused: !review.paused };
+}
+
 export function readTaskManagementReview(storage: Pick<Storage, 'getItem'> | null, key: string): TaskManagementReview | null {
   try {
     const raw = storage?.getItem(key);
     if (!raw) return null;
-    const value = JSON.parse(raw) as { confirmations?: unknown } | null;
+    const value = JSON.parse(raw) as { confirmations?: unknown; paused?: unknown } | null;
     const confirmations = value?.confirmations;
     if (!confirmations || typeof confirmations !== 'object' || Array.isArray(confirmations)) return null;
     const entries = Object.entries(confirmations);
     if (entries.some(([taskId, version]) => !taskId || typeof version !== 'string' || !version)) return null;
-    return { confirmations: Object.fromEntries(entries) };
+    return { confirmations: Object.fromEntries(entries), ...(value?.paused === true && { paused: true }) };
   } catch {
     return null;
   }
@@ -51,5 +57,5 @@ export function setTaskManagementConfirmation(
     if (checked) confirmations.set(taskId, version);
     else confirmations.delete(taskId);
   }
-  return { confirmations: Object.fromEntries(confirmations) };
+  return { ...review, confirmations: Object.fromEntries(confirmations) };
 }

@@ -26,7 +26,7 @@ import {
 } from '../lib/task-management.ts';
 import {
   isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation, startTaskManagementReview,
-  taskManagementReviewKey, writeTaskManagementReview, type TaskManagementReview,
+  taskManagementReviewKey, toggleTaskManagementReview, writeTaskManagementReview, type TaskManagementReview,
 } from '../lib/task-management-review.ts';
 import {
   isInteractiveRowTarget, resolveListFocus, taskTableColSpan, type TaskManagementEditorMode,
@@ -348,7 +348,8 @@ function ManagementWorkspace({
     if (externalDay !== undefined) setDayState(externalDay);
   }, [externalDay]);
   const reviewKey = taskManagementReviewKey(teamId, eventId, userId);
-  const [review, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
+  const [savedReview, setReview] = useState(() => readTaskManagementReview(getLocalStorage(), reviewKey));
+  const review = savedReview?.paused ? null : savedReview;
   const taskEditorsOpen = useRef(false);
   const entryWriter = useMemo(() => createTaskEntryWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
   const boothWriter = useMemo(() => createBoothManagementWriter({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
@@ -497,7 +498,15 @@ function ManagementWorkspace({
     setPersistenceError(!writeTaskManagementReview(getLocalStorage(), reviewKey, next));
   }
 
-  function startReview() {
+  function toggleReview() {
+    const latest = readTaskManagementReview(getLocalStorage(), reviewKey);
+    saveReview(toggleTaskManagementReview(persistenceError ? savedReview : latest ?? savedReview));
+    setReviewFilter('all');
+    setNotice('');
+  }
+
+  function resetReview() {
+    if (!window.confirm(`重置本活动的个人核对进度？目前已确认 ${confirmed} / ${tasks.length} 项，所有核对标记都将清空。`)) return;
     saveReview(startTaskManagementReview());
     setReviewFilter('all');
     setNotice('本活动全部任务已标记为未确认。');
@@ -505,7 +514,8 @@ function ManagementWorkspace({
 
   function confirmTasks(items: ManagedTask[], checked: boolean) {
     if (!review) return;
-    const latest = readTaskManagementReview(getLocalStorage(), reviewKey) ?? review;
+    const latest = persistenceError ? review : readTaskManagementReview(getLocalStorage(), reviewKey) ?? review;
+    if (latest.paused) return;
     saveReview(setTaskManagementConfirmation(latest, items.map(item => item.state), checked));
     setNotice('');
   }
@@ -1063,10 +1073,10 @@ function ManagementWorkspace({
           {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} aria-label="客户分享" title="客户分享" onClick={requestOpenPortalLinks}>
             <Link2 size={15} aria-hidden="true" /><span>客户分享</span>
           </Button>}
-          <Button variant="secondary" size="sm" scene={viewport.scene} disabled={!tasks.length} onClick={startReview}
-            aria-label={review ? '重新开始核对' : '开始逐项核对'} title={review ? '重新开始核对' : '开始逐项核对'}>
+          <Button variant={review ? 'tonal' : 'secondary'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
+            onClick={toggleReview} aria-pressed={Boolean(review)} title={review ? '退出核对，保留进度' : '进入核对模式'}>
             <ClipboardCheck size={15} aria-hidden="true" />
-            {isMobile ? (review ? '重新核对' : '核对') : (review ? '重新开始核对' : '开始逐项核对')}
+            {isMobile ? '核对' : '逐项核对'}
           </Button>
           {!isMobile && <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
             <Plus size={15} aria-hidden="true" />添加任务
@@ -1156,6 +1166,10 @@ function ManagementWorkspace({
             <SegmentedControlItem value="confirmed">已确认</SegmentedControlItem>
           </SegmentedControl>
         </div>
+        <Button variant="ghost" size="sm" scene={viewport.scene}
+          disabled={!Object.keys(review.confirmations).length} onClick={resetReview}>
+          <RotateCw size={14} aria-hidden="true" />重置核对进度
+        </Button>
       </div>}
       {persistenceError && <p className="task-management-inline-error" role="status">当前浏览器无法保存核对进度。此页仍可继续核对。</p>}
       {filterControls}

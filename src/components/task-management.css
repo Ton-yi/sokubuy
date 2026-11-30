@@ -160,7 +160,7 @@
 /* Personal Review Banner */
 .task-management-review {
   display: grid;
-  grid-template-columns: auto minmax(100px, 1fr) auto;
+  grid-template-columns: auto minmax(50px, 1fr) auto auto;
   align-items: center;
   gap: 12px 16px;
   padding: 12px 16px;

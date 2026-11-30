@@ -3,13 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowRight, CalendarDays, Check, ChevronRight, Map, MapPin, Pencil, RefreshCw, Users, X } from 'lucide-react';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
 import { MemberRpcFailure } from '../lib/member-operations.ts';
-import { authorizedDirectoryActivity, defaultTeamDirectoryTab, describeTeamDirectoryActivity, joinDirectoryActivity, loadTeamActivityDirectory, renameDirectoryTeam, sortDirectoryActivities,
-  teamDirectoryTab, type TeamActivityDirectory, type TeamActivityEntry, type TeamDirectoryTab } from '../lib/workspace-directory.ts';
+import { authorizedDirectoryActivity, describeTeamDirectoryActivity, groupProfileTeams, joinDirectoryActivity, loadTeamActivityDirectory, profileTeamTabs, renameDirectoryTeam, sortDirectoryActivities,
+  type ProfileTeamTab, type TeamActivityDirectory, type TeamActivityEntry } from '../lib/workspace-directory.ts';
 import { eventRoleLabels, isEventManager, teamRoleLabels, type EventRow, type TeamRow } from '../lib/workspace-selection.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import './workspace-directory.css';
 
-const tabNames: Record<TeamDirectoryTab, string> = { participating: '参与', managing: '管理', owned: '拥有' };
+const tabNames: Record<ProfileTeamTab, string> = { all: '全部', participating: '参与', managing: '管理', owned: '拥有' };
 const statusNames: Record<string, string> = { draft: '准备中', prepared: '已就绪', active: '进行中', settling: '结算中', closed: '已结束', archived: '已归档' };
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' });
 function activityDates(startsAt: string | null, days?: string[]) {
@@ -58,10 +58,9 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, disabled = fa
   teams: TeamRow[]; events: EventRow[]; onTeam: (id: string) => void;
   onEvent: (teamId: string, eventId: string) => void; disabled?: boolean;
 }) {
-  const actualTeams = teams.filter(team => team.membershipKind !== 'event_guest');
-  const [selectedTab, setSelectedTab] = useState<TeamDirectoryTab | null>(null);
-  const tab = selectedTab ?? defaultTeamDirectoryTab(actualTeams);
-  const shown = actualTeams.filter(team => teamDirectoryTab(team) === tab);
+  const [tab, setTab] = useState<ProfileTeamTab>(profileTeamTabs[0]);
+  const groups = groupProfileTeams(teams);
+  const shown = groups[tab];
   const ordered = sortDirectoryActivities(events.map(profileEntry));
   return <div className="workspace-directory">
     <section className="workspace-directory-section" aria-label="我的团队">
@@ -70,24 +69,21 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, disabled = fa
           <span className="workspace-directory-heading-icon"><Users size={16} aria-hidden="true" /></span>
           <span>我的团队</span>
         </h2>
-        <span className="workspace-directory-count ui-num">{actualTeams.length} 个团队</span>
+        <span className="workspace-directory-count ui-num">{groups.all.length} 个团队</span>
       </div>
       <div className="workspace-directory-tabs-wrap">
-        <SegmentedControl<TeamDirectoryTab>
+        <SegmentedControl<ProfileTeamTab>
           aria-label="按团队身份筛选"
           value={tab}
-          onValueChange={setSelectedTab}
+          onValueChange={setTab}
           size="sm"
           scene="crisp"
           className="workspace-directory-seg"
         >
-          {(Object.keys(tabNames) as TeamDirectoryTab[]).map(value => {
-            const count = actualTeams.filter(team => teamDirectoryTab(team) === value).length;
-            return <SegmentedControlItem key={value} value={value}>
-              <span>{tabNames[value]}</span>
-              <span className="workspace-directory-tab-count ui-num">{count}</span>
-            </SegmentedControlItem>;
-          })}
+          {profileTeamTabs.map(value => <SegmentedControlItem key={value} value={value}>
+            <span>{tabNames[value]}</span>
+            <span className="workspace-directory-tab-count ui-num">{groups[value].length}</span>
+          </SegmentedControlItem>)}
         </SegmentedControl>
       </div>
       {shown.length ? <ul className="workspace-directory-team-list">{shown.map(team => <li key={team.id}>
@@ -95,11 +91,11 @@ export function ProfileDirectory({ teams, events, onTeam, onEvent, disabled = fa
           <span className="workspace-directory-icon"><Users size={17} aria-hidden="true" /></span>
           <span className="workspace-directory-team-info">
             <strong>{team.name}</strong>
-            <small>{teamRoleLabels[team.role]}</small>
+            <span className="workspace-directory-role">{teamRoleLabels[team.role]}</span>
           </span>
           <ChevronRight size={16} className="workspace-directory-chevron" aria-hidden="true" />
         </button>
-      </li>)}</ul> : <p className="workspace-directory-empty">暂无你{tab === 'participating' ? '参与' : tab === 'managing' ? '管理' : '拥有'}的团队。</p>}
+      </li>)}</ul> : <p className="workspace-directory-empty">{tab === 'all' ? '你尚未加入任何正式团队。' : `暂无你${tabNames[tab]}的团队。`}</p>}
     </section>
     <section className="workspace-directory-section" aria-label="已加入的活动">
       <div className="workspace-directory-heading">

@@ -27,7 +27,8 @@
   .task-management-heading-actions button[aria-label='客户分享'] > span { display: none; }
   .task-management-nav-row [aria-label='任务管理导航'] button,
   .task-management-review-filter button { min-height: 38px; }
-  .task-management-review { display: block; padding: 0; border: 0; background: none; }
+  .task-management-review { grid-template-columns: 1fr; gap: 6px; padding: 0; border: 0; background: none; }
+  .task-management-review > button { justify-self: start; min-height: 38px; }
   .task-management-review-lead, .task-management-review progress, .task-management-review-filter-label { display: none; }
 
   .tm-summary {
