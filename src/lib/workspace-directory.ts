@@ -5,6 +5,8 @@ import { eventRoleLabels, isEventManager, isEventRole, teamRoleLabels, type Even
 
 export type TeamDirectoryTab = 'participating' | 'managing' | 'owned';
 export const teamDirectoryTabOrder: readonly TeamDirectoryTab[] = ['participating', 'managing', 'owned'];
+export const profileTeamTabs = ['all', ...teamDirectoryTabOrder] as const;
+export type ProfileTeamTab = typeof profileTeamTabs[number];
 type ActivityLocation = { venueName: string; hallNames: string[] };
 export interface TeamActivityEntry {
   id: string;
@@ -43,6 +45,17 @@ const validLocation = (value: unknown): value is ActivityLocation => {
 
 export function teamDirectoryTab(team: TeamRow): TeamDirectoryTab {
   return team.role === 'owner' ? 'owned' : team.role === 'admin' ? 'managing' : 'participating';
+}
+
+export function groupProfileTeams(teams: readonly TeamRow[]): Record<ProfileTeamTab, TeamRow[]> {
+  const byId = new Map<string, TeamRow>();
+  for (const team of teams) {
+    if (team.membershipKind !== 'event_guest' && !byId.has(team.id)) byId.set(team.id, team);
+  }
+  const all = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id));
+  const groups: Record<ProfileTeamTab, TeamRow[]> = { all, participating: [], managing: [], owned: [] };
+  for (const team of all) groups[teamDirectoryTab(team)].push(team);
+  return groups;
 }
 
 export function defaultTeamDirectoryTab(teams: readonly TeamRow[]): TeamDirectoryTab {

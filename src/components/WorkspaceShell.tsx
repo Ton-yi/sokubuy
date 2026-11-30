@@ -1,4 +1,8 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  advanceWorkspaceSwipe, canScrollWorkspaceSwipe, shouldReserveWorkspaceEdge,
+  startWorkspaceSwipe, workspaceSwipeTarget,
+} from '../lib/workspace-edge-swipe.ts';
 import {
   Check,
   ChevronRight,
@@ -167,6 +171,53 @@ export default function WorkspaceShell({
   const isNarrow = useNarrowViewport();
   const isDrawerViewport = useNarrowViewport('(max-width: 1060px)');
   const drawerInert = isDrawerViewport && !mobileNavOpen;
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || !isDrawerViewport) return;
+    let swipe: ReturnType<typeof startWorkspaceSwipe> = null;
+    let reserved = false;
+    function cancel() { swipe = null; reserved = false; }
+    function hasSelection() { return window.getSelection()?.isCollapsed === false; }
+    function start(event: TouchEvent) {
+      cancel();
+      const target = workspaceSwipeTarget(event.target);
+      if (event.defaultPrevented || event.touches.length !== 1 || event.changedTouches.length !== 1 || !target || hasSelection() ||
+        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], dialog, [role="dialog"]')) return;
+      const candidate = startWorkspaceSwipe(event.changedTouches[0], mobileNavOpen);
+      if (!candidate) return;
+      for (let el: Element | null = target; el && el !== shell; el = el.parentElement) {
+        if (canScrollWorkspaceSwipe(el, mobileNavOpen) && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowX)) return;
+      }
+      swipe = candidate;
+      if (event.cancelable && shouldReserveWorkspaceEdge(swipe, navigator, target)) {
+        event.preventDefault();
+        reserved = event.defaultPrevented;
+      }
+    }
+    function move(event: TouchEvent) {
+      if (!swipe) return;
+      if (event.touches.length !== 1 || (!reserved && !event.cancelable) || event.defaultPrevented || hasSelection()) return cancel();
+      const action = advanceWorkspaceSwipe(swipe, event.touches[0]);
+      if (action === 'ignore') return cancel();
+      if (action === 'wait') return;
+      if (event.cancelable) event.preventDefault();
+      if (action === 'capture') return;
+      cancel();
+      setMobileNavOpen(action === 'open');
+    }
+    shell.addEventListener('touchstart', start, { capture: true, passive: false });
+    shell.addEventListener('touchmove', move, { passive: false });
+    shell.addEventListener('touchend', cancel);
+    shell.addEventListener('touchcancel', cancel);
+    return () => {
+      shell.removeEventListener('touchstart', start, true);
+      shell.removeEventListener('touchmove', move);
+      shell.removeEventListener('touchend', cancel);
+      shell.removeEventListener('touchcancel', cancel);
+    };
+  }, [isDrawerViewport, mobileNavOpen]);
 
   useEffect(() => {
     if (!isDrawerViewport) setMobileNavOpen(false);
@@ -198,6 +249,7 @@ export default function WorkspaceShell({
 
   return (
     <div
+      ref={shellRef}
       className="stallrun-workspace ws-shell"
       data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
       data-mobile-nav={mobileNavOpen ? 'open' : 'closed'}

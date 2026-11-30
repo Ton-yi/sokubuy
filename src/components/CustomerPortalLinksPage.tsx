@@ -68,6 +68,7 @@ import {
   summarizePortalChatPermissions,
   type CustomerPortalProfile,
 } from '../lib/customer-portal.ts';
+import { expiryDaysToState, resolveExpiryDays, tryResolveExpiryDays, type ExpiryDaysChoice } from '../lib/customer-portal-settings.ts';
 import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { imageInputEvents } from '../lib/image-input-events.ts';
@@ -109,7 +110,6 @@ type PageTab = 'list' | 'history' | 'settings';
 type StatusFilter = 'all' | 'active' | 'none' | 'expired' | 'legacy' | 'orphan';
 type Expiry = '7d' | '30d' | 'none' | 'custom';
 type EditExpiry = 'keep' | Expiry;
-type ExpiryDaysChoice = '7d' | '30d' | 'none' | 'custom';
 type OverrideChoice = 'inherit' | 'custom';
 
 type ConfirmTarget = {
@@ -420,34 +420,6 @@ function validateNoticeInput(notice: CustomerPortalNoticeInput): string | null {
   return null;
 }
 
-function expiryDaysToState(days: number | null): { choice: ExpiryDaysChoice; customDays: string } {
-  if (days === null) return { choice: 'none', customDays: '14' };
-  if (days === 7) return { choice: '7d', customDays: '14' };
-  if (days === 30) return { choice: '30d', customDays: '14' };
-  return { choice: 'custom', customDays: String(days) };
-}
-
-function resolveExpiryDays(choice: ExpiryDaysChoice, customDays: string): number | null {
-  if (choice === 'none') return null;
-  if (choice === '7d') return 7;
-  if (choice === '30d') return 30;
-  const trimmed = customDays.trim();
-  if (!/^\d+$/.test(trimmed)) throw new Error('请填写 1 至 365 之间的整数天数。');
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 365) {
-    throw new Error('自定义默认有效期须为 1 至 365 天。');
-  }
-  return parsed;
-}
-
-function tryResolveExpiryDays(choice: ExpiryDaysChoice, customDays: string): number | null | 'invalid' {
-  try {
-    return resolveExpiryDays(choice, customDays);
-  } catch {
-    return 'invalid';
-  }
-}
-
 function defaultExpiryDaysToLinkExpiry(days: number | null): { expiry: Expiry; custom: string } {
   if (days === null) {
     return { expiry: 'none', custom: localInputValue(new Date(Date.now() + 14 * DAY_MS)) };
@@ -712,6 +684,7 @@ function DefaultExpiryDaysControl({
   label?: string;
   disabled?: boolean;
 }) {
+  const invalidDays = tryResolveExpiryDays(value, customDays) === 'invalid';
   return (
     <div className="portal-page__field">
       <div className="portal-page__inline-row">
@@ -745,11 +718,14 @@ function DefaultExpiryDaysControl({
             disabled={disabled}
             value={customDays}
             aria-label="自定义默认有效天数"
+            aria-invalid={invalidDays || undefined}
+            aria-describedby={invalidDays ? `${idPrefix}-days-error` : undefined}
             onChange={event => onCustomDaysChange(event.currentTarget.value)}
           />
           <span className="portal-page__days-suffix">天（1–365）</span>
         </div>
       )}
+      {invalidDays && <small id={`${idPrefix}-days-error`} className="portal-page__error">请填写 1 至 365 之间的整数天数。</small>}
       {value === 'none' && (
         <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
       )}
@@ -2382,10 +2358,10 @@ function EventSettingsPanel({
             setSourceProfileId(profile?.profileId ?? null);
             setSourceProfileName(profile?.name ?? null);
           }} />
-        <div className="portal-page__flat-sections">
+        <div className="portal-page__settings-groups">
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
-            <div className="portal-page__form-grid-2">
+            <div className="portal-page__access-fields">
               <AccessControl
                 value={accessMode}
                 onChange={setAccessMode}
@@ -2461,22 +2437,24 @@ function EventSettingsPanel({
               disabled={busy}
             />
           </section>
-          <section className="portal-page__flat-section">
-            <div className="portal-page__flat-section-head"><h3>{groupTitles.notice}</h3></div>
-            <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
-              value={notice}
-              onChange={setNotice}
-              version={baseSettings.notice.version}
-              idPrefix={`${id}-event-notice`}
-              disabled={busy}
-            />
-          </section>
-          <section className="portal-page__flat-section">
-            <div className="portal-page__flat-section-head"><h3>{groupTitles.chat}</h3></div>
-            {!supportsStage8mControls && <small>当前版本仅支持在单条链接中调整聊天室授权。</small>}
-            <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
-              disabled={busy || !supportsStage8mControls} />
-          </section>
+          <div className="portal-page__settings-secondary">
+            <section className="portal-page__flat-section">
+              <div className="portal-page__flat-section-head"><h3>{groupTitles.notice}</h3></div>
+              <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
+                value={notice}
+                onChange={setNotice}
+                version={baseSettings.notice.version}
+                idPrefix={`${id}-event-notice`}
+                disabled={busy}
+              />
+            </section>
+            <section className="portal-page__flat-section">
+              <div className="portal-page__flat-section-head"><h3>{groupTitles.chat}</h3></div>
+              {!supportsStage8mControls && <small>当前版本仅支持在单条链接中调整聊天室授权。</small>}
+              <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
+                disabled={busy || !supportsStage8mControls} />
+            </section>
+          </div>
         </div>
       </div>
 
@@ -2487,12 +2465,12 @@ function EventSettingsPanel({
       )}
 
       <div className="portal-page__settings-footer">
-        <div className="portal-page__settings-status">
+        <div className="portal-page__settings-status" role="status">
           {isDirty ? (
             <span className="portal-page__dirty-dot">有尚未保存的更改</span>
           ) : (
             <span className="portal-page__hint">
-              {baseSettings.configured ? '已与服务端配置同步' : '当前为系统默认配置，点击右侧按钮可保存为本活动规则'}
+              {baseSettings.configured ? '已与服务端配置同步' : '当前为系统默认配置，可保存为本活动规则'}
             </span>
           )}
         </div>
@@ -2514,7 +2492,7 @@ function EventSettingsPanel({
             size="sm"
             scene="crisp"
             loading={saving}
-            disabled={busy || serverDrifted || (!isDirty && baseSettings.configured)}
+            disabled={busy || serverDrifted || resolvedDays === 'invalid' || (!isDirty && baseSettings.configured)}
           >
             <Save size={14} aria-hidden="true" />
             保存活动默认规则

@@ -16,7 +16,9 @@ export function MobilePortalSummary({ customer, badges, summary }: {
   const metrics = compactPortalSummary(summary);
   return <section className="portal-mobile-summary" aria-label="需求概览">
     <div className="portal-mobile-summary__head">
-      <strong title={customer}>{customer}</strong>{badges}
+      <div className="portal-mobile-summary__identity">
+        <strong title={customer}>{customer}</strong>{badges}
+      </div>
       <button type="button" aria-label="需求概览明细" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <ChevronDown size={16} />
       </button>

@@ -16,10 +16,11 @@
     grid-template-columns: minmax(0, 1fr);
     padding: 12px 12px calc(84px + env(safe-area-inset-bottom));
   }
-  .customer-portal__demands-pane { min-width: 0; }
+  .customer-portal__demands-pane { grid-template-columns: minmax(0, 1fr); }
 
   .portal-mobile-summary {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 7px;
     padding: 10px 14px 12px;
     background: var(--ui-surface-lowest);
@@ -38,6 +39,15 @@
     white-space: nowrap;
     font-size: 1rem;
   }
+  .portal-mobile-summary__identity {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+    gap: 4px 6px;
+  }
+  .portal-mobile-summary__identity strong { max-width: 100%; }
   .portal-mobile-summary__head button {
     display: grid;
     place-items: center;
@@ -113,6 +123,7 @@
     z-index: 10;
     top: var(--portal-mobile-topbar-h, 52px);
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 8px;
     padding: 8px 2px;
@@ -120,7 +131,7 @@
     backdrop-filter: blur(10px);
     font-size: .82rem;
   }
-  .portal-mobile-stream__section h2 span { flex: none; color: var(--ui-ink-secondary); }
+  .portal-mobile-stream__section h2 span { color: var(--ui-ink-secondary); overflow-wrap: anywhere; }
   .portal-mobile-stream__section h2 strong { overflow-wrap: anywhere; }
   .portal-mobile-stream__section h2 small { flex: none; margin-left: auto; color: var(--ui-ink-muted); }
   .portal-mobile-booth {
@@ -145,6 +156,7 @@
   .portal-mobile-product { border-top: 1px solid var(--ui-border-hairline); }
   .portal-mobile-product > button {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     width: 100%;
     min-height: 54px;
@@ -170,7 +182,7 @@
     color: var(--ui-ink-muted);
   }
   .portal-mobile-product .customer-portal__exec { display: block; color: var(--ui-ink-muted); }
-  .portal-mobile-product__prices { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .78rem; color: var(--ui-ink-secondary); }
+  .portal-mobile-product__prices { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .78rem; color: var(--ui-ink-secondary); overflow-wrap: anywhere; }
   .portal-mobile-product__prices [data-kind=actual] { color: var(--ui-ok-fg); }
   .portal-mobile-product > :not(button) { margin: 0 12px 8px; }
   .portal-mobile-product[data-highlight=true] { animation: customer-portal-flash 1.4s var(--ui-ease-snappy); }
