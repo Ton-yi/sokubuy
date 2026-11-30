@@ -5,7 +5,10 @@ import {
   startTaskManagementReview, toggleTaskManagementReview, writeTaskManagementReview,
 } from '../src/lib/task-management-review.ts';
 import { groupProfileTeams, profileTeamTabs } from '../src/lib/workspace-directory.ts';
-import { advanceWorkspaceSwipe, startWorkspaceSwipe } from '../src/lib/workspace-edge-swipe.ts';
+import {
+  advanceWorkspaceSwipe, canScrollWorkspaceSwipe, shouldReserveWorkspaceEdge,
+  startWorkspaceSwipe, workspaceSwipeTarget,
+} from '../src/lib/workspace-edge-swipe.ts';
 import type { TeamRow } from '../src/lib/workspace-selection.ts';
 
 test('review toggle opens, pauses across reloads, and resumes the same task versions', () => {
@@ -82,4 +85,53 @@ test('open drawer closes with a left swipe starting away from the edge and allow
   assert.equal(advanceWorkspaceSwipe(inside, point(156, 106)), 'close');
   assert.equal(advanceWorkspaceSwipe(inside, point(193, 140)), 'ignore');
   assert.equal(advanceWorkspaceSwipe(inside, point(240)), 'ignore');
+});
+
+test('horizontal scrollers keep drags only while they have room in the drawer gesture direction', () => {
+  const scroller = { clientWidth: 100, scrollWidth: 240, scrollLeft: 0 };
+  for (const [scrollLeft, opening, closing] of [
+    [0, false, true], [0.5, true, true], [138, true, true], [139, true, false], [140, true, false],
+  ] as const) {
+    assert.equal(canScrollWorkspaceSwipe({ ...scroller, scrollLeft }, false), opening);
+    assert.equal(canScrollWorkspaceSwipe({ ...scroller, scrollLeft }, true), closing);
+  }
+  for (const open of [false, true]) {
+    assert.equal(canScrollWorkspaceSwipe({ ...scroller, scrollWidth: 100 }, open), false);
+  }
+});
+
+test('drawer swipes resolve text to its parent and accept elements directly', t => {
+  class TestNode extends EventTarget { parentElement: TestElement | null = null; }
+  class TestElement extends TestNode {}
+  for (const [name, value] of Object.entries({ Node: TestNode, Element: TestElement })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => original ? Object.defineProperty(globalThis, name, original) : Reflect.deleteProperty(globalThis, name));
+  }
+  const label = new TestElement();
+  const text = new TestNode();
+  text.parentElement = label;
+  assert.equal(workspaceSwipeTarget(label), label);
+  assert.equal(workspaceSwipeTarget(text), label);
+  assert.equal(workspaceSwipeTarget(new TestNode()), null);
+  assert.equal(workspaceSwipeTarget(new EventTarget()), null);
+  assert.equal(workspaceSwipeTarget(null), null);
+});
+
+test('only a closed drawer on the Apple Back edge reserves touchstart, leaving control taps native', () => {
+  const iphone = { platform: 'iPhone', maxTouchPoints: 5 };
+  const surface = { closest: () => null } as unknown as Element;
+  const inside = (ancestor: string) => ({
+    closest: (selector: string) => selector.split(', ').includes(ancestor) ? {} : null,
+  }) as unknown as Element;
+  const start = (clientX: number, drawerOpen = false) => ({ ...point(clientX), drawerOpen });
+  assert.equal(shouldReserveWorkspaceEdge(start(0), iphone, surface), true);
+  assert.equal(shouldReserveWorkspaceEdge(start(19), { platform: 'MacIntel', maxTouchPoints: 5 }, surface), true);
+  for (const x of [20, 28]) assert.equal(shouldReserveWorkspaceEdge(start(x), iphone, surface), false);
+  assert.equal(shouldReserveWorkspaceEdge(start(0, true), iphone, surface), false);
+  for (const ancestor of ['button', 'label', 'a[href]', '.task-management-task-row', '.task-management-group-booth']) {
+    assert.equal(shouldReserveWorkspaceEdge(start(0), iphone, inside(ancestor)), false);
+  }
+  assert.equal(shouldReserveWorkspaceEdge(start(0), { platform: 'MacIntel', maxTouchPoints: 1 }, surface), false);
+  assert.equal(shouldReserveWorkspaceEdge(start(0), { platform: 'Linux armv8l', maxTouchPoints: 5 }, surface), false);
 });
