@@ -1,4 +1,4 @@
-import { selectablePrioritiesForEventMode, PRIORITY_SHORT_LABELS, type EventPriorityMode } from '../domain/priority.ts';
+import { type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronRight, ImagePlus, Lock, Plus, X } from 'lucide-react';
 import {
@@ -17,6 +17,7 @@ import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, managedProductLocked, managedProductValues, managementImageTypes,
   managementImageValue, ManagementPicturePreviews, sameManagementPictures, useManagementPictures,
   type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
+import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import './booth-management-editor.css';
 
 type Props = {
@@ -476,11 +477,10 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         <div className="booth-edit-customer-fields">
           <label>客户名<input value={customer.customerName} maxLength={200} disabled={inputsDisabled || group.locked}
             onChange={event => changeCustomer({ customerName: event.target.value })} /></label>
-          {priorityMode !== 'off' && <label>优先级<select value={customer.priority} disabled={inputsDisabled || group.locked}
-            onChange={event => changeCustomer({ priority: event.target.value as DemandPriority })}>
-            {!customer.priority && <option value="" disabled>优先级不同</option>}
-            {selectablePrioritiesForEventMode(priorityMode, base.values.customers[group.id].priority).map(tier => <option key={tier} value={tier}>{PRIORITY_SHORT_LABELS[tier]}</option>)}
-          </select></label>}
+          <TaskPriorityPicker mode={priorityMode} value={customer.priority}
+            originalValue={base.values.customers[group.id].priority}
+            disabled={inputsDisabled || group.locked} mixed={!customer.priority}
+            onChange={priority => changeCustomer({ priority })} />
         </div>
         <CustomerOrderNoteField scope={scope} original={group.pictures.images} note={customer.note} noteImages={customer.noteImages} noteImagesHd={customer.noteImagesHd}
           countImages={selected => group.tasks.reduce((max, task) => Math.max(max, group.pictures.forTask(task.row.taskId, selected).length), 0)}

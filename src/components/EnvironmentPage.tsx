@@ -50,7 +50,7 @@ import {
   type TeamWorkspaceSection,
   type WorkspaceScope,
 } from '../lib/workspace-shell.ts';
-import { AppearanceSwitcher, Button } from '../ui/index.ts';
+import { AppearanceSwitcher, Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import ActivityCalendar, { type ActivityCalendarSummary, type ActivityDayContext } from './ActivityCalendar.tsx';
 import ActivityDateFields from './ActivityDateFields.tsx';
 import ActivityLocationFields from './ActivityLocationFields.tsx';
@@ -87,9 +87,16 @@ const foregroundRefreshInterval = 15_000;
 
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
 function PriorityModeSelect({ value, disabled, onChange }: { value: EventPriorityMode; disabled: boolean; onChange: (mode: EventPriorityMode) => void }) {
-  return <label>活动优先级模式<select value={value} disabled={disabled} onChange={event => onChange(event.currentTarget.value as EventPriorityMode)}>
-    {Object.entries(EVENT_PRIORITY_MODE_LABELS).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
-  </select></label>;
+  return <div className="environment-priority-field">
+    <span className="environment-priority-field__label">活动优先级模式</span>
+    <SegmentedControl<EventPriorityMode> aria-label="活动优先级模式" size="sm" scene="crisp"
+      value={value} disabled={disabled} onValueChange={onChange}>
+      {(Object.entries(EVENT_PRIORITY_MODE_LABELS) as [EventPriorityMode, string][]).map(([mode, label]) => (
+        <SegmentedControlItem key={mode} value={mode}>{label}</SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+    <small className="environment-priority-field__hint">{EVENT_PRIORITY_MODE_DESCRIPTIONS[value]}</small>
+  </div>;
 }
 
 function EventPrioritySettings({ client, teamId, eventId, userId, mode, disabled, onSaved }: {
@@ -98,8 +105,10 @@ function EventPrioritySettings({ client, teamId, eventId, userId, mode, disabled
 }) {
   const [draft, setDraft] = useState(mode);
   const [saving, setSaving] = useState(false);
+  const [savedLabel, setSavedLabel] = useState('');
   const [error, setError] = useState('');
   const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => { setDraft(mode); }, [mode]);
   useEffect(() => () => request.current?.abort(), []);
   async function save() {
     if (request.current) return;
@@ -107,9 +116,13 @@ function EventPrioritySettings({ client, teamId, eventId, userId, mode, disabled
     request.current = controller;
     setSaving(true);
     setError('');
+    setSavedLabel('');
     try {
       const result = await updateEventPriorityMode(client, { teamId, eventId, userId }, draft, controller.signal);
-      if (!controller.signal.aborted) onSaved(result.priorityMode);
+      if (!controller.signal.aborted) {
+        setSavedLabel(`已更新为「${EVENT_PRIORITY_MODE_LABELS[result.priorityMode]}」`);
+        onSaved(result.priorityMode);
+      }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '保存失败，请重新读取。');
     } finally {
@@ -117,13 +130,20 @@ function EventPrioritySettings({ client, teamId, eventId, userId, mode, disabled
       if (!controller.signal.aborted) setSaving(false);
     }
   }
-  return <section className="environment-setup-form">
-    <PriorityModeSelect value={draft} disabled={saving || disabled} onChange={setDraft} />
-    <p>{EVENT_PRIORITY_MODE_DESCRIPTIONS[draft]}</p>
-    <button type="button" className="secondary" disabled={disabled || saving || mode === draft} onClick={() => void save()}>
-      {saving ? '正在保存…' : '保存模式'}
-    </button>
-    {error && <p role="alert">{error}</p>}
+  return <section className="panel environment-priority-settings" aria-label="活动优先级模式">
+    <div className="environment-priority-settings__head">
+      <h2>优先级模式</h2>
+      <span className="environment-priority-settings__current">当前：{EVENT_PRIORITY_MODE_LABELS[mode]}</span>
+    </div>
+    <PriorityModeSelect value={draft} disabled={saving || disabled} onChange={next => { setDraft(next); setSavedLabel(''); setError(''); }} />
+    <div className="environment-priority-settings__actions">
+      <Button type="button" variant="primary" size="sm" scene="crisp" loading={saving}
+        disabled={disabled || saving || mode === draft} onClick={() => void save()}>
+        {saving ? '正在保存…' : '保存模式'}
+      </Button>
+      {savedLabel && <span className="environment-priority-settings__saved" role="status">{savedLabel}</span>}
+    </div>
+    {error && <p className="environment-error" role="alert">{error}</p>}
   </section>;
 }
 
@@ -2080,7 +2100,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         </Suspense>
       )}
       {!managementOnly && selectedEvent && canManageEvent && eventSection === 'schedule' &&
-        <EventPrioritySettings key={[user.id, selectedEvent.id, selectedEvent.priorityMode].join('/')} client={client} userId={user.id}
+        <EventPrioritySettings key={[user.id, selectedEvent.id].join('/')} client={client} userId={user.id}
           teamId={selectedTeam.id} eventId={selectedEvent.id} mode={selectedEvent.priorityMode ?? 'three_tier'} disabled={busy}
           onSaved={priorityMode => setEvents(rows => rows.map(row => row.id === selectedEvent.id ? { ...row, priorityMode } : row))} />}
       {selectedEvent && dayScope ? (
