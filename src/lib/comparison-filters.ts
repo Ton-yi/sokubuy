@@ -207,20 +207,26 @@ export function isComparisonFiltersClean(filters: ComparisonFilters) {
 /** Build the selectable customer and hall options from the unfiltered subjects. Selected values stay listed. */
 export function comparisonFilterOptions(subjects: readonly Pick<ComparisonFilterSubject, 'customerName' | 'venueName' | 'hallName'>[],
   filters: Pick<ComparisonFilters, 'customer' | 'hall'> = DEFAULT_COMPARISON_FILTERS) {
-  const customers = new Map<string, string>();
-  const halls = new Map<string, string>();
+  const customers = new Map<string, number>();
+  const halls = new Map<string, number>();
   for (const subject of subjects) {
     const customer = comparisonCustomerKey(subject.customerName);
-    customers.set(customer, comparisonCustomerLabel(customer));
+    customers.set(customer, (customers.get(customer) ?? 0) + 1);
     const hall = comparisonHallKey(subject.venueName, subject.hallName);
-    halls.set(hall, comparisonHallLabel(hall));
+    halls.set(hall, (halls.get(hall) ?? 0) + 1);
   }
-  if (filters.customer !== COMPARISON_ALL && !customers.has(filters.customer)) customers.set(filters.customer, comparisonCustomerLabel(filters.customer));
-  if (filters.hall !== COMPARISON_ALL && !halls.has(filters.hall)) halls.set(filters.hall, comparisonHallLabel(filters.hall));
+  if (filters.customer !== COMPARISON_ALL && !customers.has(filters.customer)) customers.set(filters.customer, 0);
+  if (filters.hall !== COMPARISON_ALL && !halls.has(filters.hall)) halls.set(filters.hall, 0);
   const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
-  const sort = (map: Map<string, string>) => [...map].sort(([, a], [, b]) => collator.compare(a, b))
-    .map(([value, label]) => ({ value, label }));
-  return { customers: sort(customers), halls: sort(halls) };
+  const sortedOptions = (counts: Map<string, number>, labelFor: (value: string) => string) =>
+    [...counts].map(([value, count]) => ({ value, label: labelFor(value), count }))
+      .sort((a, b) => collator.compare(a.label, b.label));
+  return { customers: sortedOptions(customers, comparisonCustomerLabel), halls: sortedOptions(halls, comparisonHallLabel) };
+}
+
+export function filterComparisonCustomerOptions<T extends { value: string; label: string }>(options: readonly T[], query: string): T[] {
+  const search = query.trim().toLowerCase();
+  return search ? options.filter(option => option.label.toLowerCase().includes(search)) : [...options];
 }
 
 /** Human readable chips for the active filters, in a stable order. Used for the share sheet scope. */

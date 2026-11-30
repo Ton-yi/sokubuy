@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarCheck, ChevronDown, ImageDown, ListTodo, LockKeyhole, Search, X } from 'lucide-react';
+import { CalendarCheck, ChevronDown, ImageDown, ListTodo, LockKeyhole, RotateCcw, Search, ShoppingBag, X } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel, signedFormalMoney } from '../lib/field-formal-settlement.ts';
 import {
-  desktopLedgerIsFrozen, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus,
-  desktopQueueKinds, type DesktopQueueKind,
+  desktopLedgerIsFrozen, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue, desktopLedgerMetrics,
+  desktopLedgerPurchaseStatus, desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel,
+  desktopQueueKinds, type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
 import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromLedgerLine, comparisonScopeLabels,
   matchesComparisonFilters, type ComparisonFilters } from '../lib/comparison-filters.ts';
@@ -18,7 +19,8 @@ import FieldFormalSettlement from './FieldFormalSettlement.tsx';
 import { BoothInfoLink, ComparisonFilterControls } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
-import { useDesktopReconciliation } from './useDesktopReconciliation.ts';
+import ReconciliationCustomerSelect from './ReconciliationCustomerSelect.tsx';
+import { useDesktopLedgerSelection, useDesktopReconciliation } from './useDesktopReconciliation.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import './desktop-reconciliation.css';
 
@@ -60,7 +62,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const { client, teamId, eventId, userId } = scope;
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<DesktopQueueKind>('price');
-  const [orphanRequest, setOrphanRequest] = useState<string>();
+  const [purchaseStatus, setPurchaseStatus] = useState<DesktopPurchaseStatusFilter>('all');
   const [versionSelection, setVersionSelection] = useState<{ day: string | null; id: string | null }>();
   const [settlementOpen, setSettlementOpen] = useState(false);
   const [filters, setFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
@@ -71,7 +73,6 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
   const detailRef = useRef<HTMLElement>(null);
   const priorActive = useRef(false);
   const pendingJump = useRef<string | null>(null);
-  const selectedIndex = useRef(0);
   const selectedDay = !day || day === all ? undefined : day === undated ? null : day;
   const selectedHall = hall || all;
   const versionId = versionSelection?.day === selectedDay ? versionSelection?.id ?? null : null;
@@ -125,12 +126,30 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
       line.customerName, line.note, line.proposal?.note, task?.row.note, task?.row.boothCustomerNote, task?.row.boothTaskNote?.text,
       ...(id ? commentSearch.matches.get(id) ?? [] : [])]);
   });
-  const queueRows = new Map(desktopQueueKinds.map(([key]) => [key, searched.filter(line =>
+  const linePurchaseContext = (line: ReconciliationLine) => ({
+    formal: formalForDay(line.eventDay),
+    provisional: line.taskId ? taskMap.get(line.taskId)?.state.provisional : null,
+  });
+  const purchaseScoped = searched.filter(line => desktopLedgerMatchesPurchaseStatus(line, purchaseStatus, linePurchaseContext(line)));
+  const queueRows = new Map(desktopQueueKinds.map(([key]) => [key, purchaseScoped.filter(line =>
     desktopLedgerMatchesQueue(line, key, formalForDay(line.eventDay)))]));
   const rows = queueRows.get(kind) ?? [];
-  const directSelection = rows.find(line => selectedTaskId ? line.taskId === selectedTaskId : line.requestId === orphanRequest);
-  const current = directSelection ?? rows[Math.min(selectedIndex.current, rows.length - 1)];
-  const currentIndex = current ? rows.indexOf(current) : -1;
+  const currentQueueAllStatuses = kind === 'all' ? [] : searched.filter(line =>
+    desktopLedgerMatchesQueue(line, kind, formalForDay(line.eventDay)));
+  const purchaseStatusCounts = (() => {
+    const scope = kind === 'all' ? searched : currentQueueAllStatuses;
+    const counts = new Map<DesktopPurchaseStatusFilter, number>(desktopPurchaseStatusFilters.map(([key]) => [key, 0]));
+    counts.set('all', scope.length);
+    for (const line of scope) {
+      const status = desktopLedgerPurchaseStatus(line, linePurchaseContext(line));
+      if (status) counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+    return counts;
+  })();
+  const allQueueForPurchaseStatusCount = kind === 'all' ? 0
+    : searched.filter(line => desktopLedgerMatchesPurchaseStatus(line, purchaseStatus, linePurchaseContext(line))).length;
+  const { current, previous, next, position, chooseLine, stepPrevious, stepNext, resetIndex } =
+    useDesktopLedgerSelection({ rows, selectedTaskId, onSelectTask });
   const currentFormal = current && formalForDay(current.eventDay);
   const currentTask = current?.taskId ? taskMap.get(current.taskId) : undefined;
   const frozen = Boolean(current && desktopLedgerIsFrozen(current, currentFormal));
@@ -168,31 +187,31 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
     if (!explicit) return;
     if (!lineMatchesFilters(explicit)) setFilters(DEFAULT_COMPARISON_FILTERS);
     if (!desktopLedgerMatchesQueue(explicit, kind, formalForDay(explicit.eventDay))) setKind('all');
+    if (!desktopLedgerMatchesPurchaseStatus(explicit, purchaseStatus, linePurchaseContext(explicit))) setPurchaseStatus('all');
     if (!searched.some(line => line.taskId === explicit.taskId)) setQuery('');
-  }, [active, selectedTaskId, loading, baseScoped, kind, formalForDay, searched, filters]);
-
-  useEffect(() => {
-    if (directSelection && currentIndex >= 0) selectedIndex.current = currentIndex;
-  }, [directSelection, currentIndex]);
+  }, [active, selectedTaskId, loading, baseScoped, kind, purchaseStatus, formalForDay, searched, filters]);
 
   function openDay(value: string | null | undefined) {
     setVersionSelection(undefined);
-    selectedIndex.current = 0;
+    resetIndex();
     onDayChange(value === undefined ? all : value ?? undated);
   }
 
-  function chooseLine(line: ReconciliationLine, index: number) {
-    selectedIndex.current = index;
-    setOrphanRequest(line.taskId ? undefined : line.requestId);
-    onSelectTask(line.taskId);
+  function selectRow(line: ReconciliationLine, index: number) {
+    chooseLine(line, index);
     if (window.matchMedia('(max-width: 960px)').matches) {
       window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }));
     }
   }
 
   function chooseQueue(key: DesktopQueueKind) {
-    selectedIndex.current = 0;
+    resetIndex();
     setKind(key);
+  }
+
+  function choosePurchaseStatus(value: DesktopPurchaseStatusFilter) {
+    resetIndex();
+    setPurchaseStatus(value);
   }
 
   const rowFeedback = feedback?.taskId && feedback.taskId === current?.taskId
@@ -211,7 +230,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
             {formalDayLabel(value, value ? days.indexOf(value) + 1 : undefined)}</option>)}
         </select></label>
         <label><span>展厅</span><select value={selectedHall} onChange={event => {
-          selectedIndex.current = 0;
+          resetIndex();
           onHallChange(event.target.value);
         }}>
           <option value={all}>全部展厅</option>
@@ -260,7 +279,10 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
 
     <div className="desktop-ledger-filters desktop-ledger-surface">
       <ComparisonFilterControls density="compact" hideHall filters={filters} options={filterOptions}
-        onChange={next => { selectedIndex.current = 0; setFilters(next); }}
+        customerControl={<ReconciliationCustomerSelect value={filters.customer} options={filterOptions.customers}
+          totalCount={baseScoped.length}
+          onChange={customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); }} />}
+        onChange={next => { resetIndex(); setFilters(next); }}
         trailing={<Button variant="primary" size="sm" scene="crisp" className="desktop-ledger-share-btn"
           disabled={!report || rows.length === 0} onClick={() => setShareOpen(true)}>
           <ImageDown size={15} aria-hidden="true" /><span>生成总结长图</span></Button>} />
@@ -269,8 +291,10 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
       input={{
         eventName: report?.eventName ?? '购买对照',
         dayLabel: selectedDay === undefined ? '全部活动日' : selectedDay ?? '未定活动日', theme,
-        scopeChips: [...comparisonScopeLabels({ ...filters, hall: selectedHall === all ? all : selectedHall }, { search: terms.join(' ') }),
-          ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }])],
+        scopeChips: [...comparisonScopeLabels({ ...filters, hall: selectedHall === all ? all : selectedHall }, {
+          search: terms.join(' '),
+          purchase: purchaseStatus === 'all' ? undefined : '购买状态：' + desktopPurchaseStatusLabel(purchaseStatus),
+        }), ...(kind === 'all' ? [] : [{ key: 'queue', label: '队列：' + categoryLabel }])],
         rows: summaryRowsFromLedgerLines(rows, lineKind), fileKey: eventId,
       }} />}
 
@@ -314,14 +338,36 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
 
     <div className="desktop-ledger-grid">
       <aside className="desktop-ledger-surface desktop-ledger-queue" aria-label="待办队列">
-        <h2><ListTodo size={15} aria-hidden="true" />待办队列</h2>
-        <div className="desktop-ledger-queue-list">
-          {desktopQueueKinds.map(([key, label]) => <button key={key} type="button" data-kind={key} aria-pressed={key === kind}
-            onClick={() => chooseQueue(key)}>
-            <span>{label}</span>
-            <strong className="ui-num">{report ? queueRows.get(key)?.length ?? 0 : '—'}</strong>
-          </button>)}
-        </div>
+        <section className="desktop-ledger-queue-section">
+          <h2><ListTodo size={15} aria-hidden="true" />待办队列</h2>
+          <div className="desktop-ledger-queue-list">
+            {desktopQueueKinds.map(([key, label]) => <button key={key} type="button" data-kind={key} aria-pressed={key === kind}
+              onClick={() => chooseQueue(key)}>
+              <span>{label}</span>
+              <strong className="ui-num">{report ? queueRows.get(key)?.length ?? 0 : '—'}</strong>
+            </button>)}
+          </div>
+        </section>
+        <hr className="desktop-ledger-queue-divider" aria-hidden="true" />
+        <section className="desktop-ledger-queue-section desktop-ledger-queue-section--status">
+          <div className="desktop-ledger-queue-section-head">
+            <h2><ShoppingBag size={15} aria-hidden="true" />购买状态</h2>
+            {purchaseStatus !== 'all' && <button type="button" className="desktop-ledger-queue-reset"
+              onClick={() => choosePurchaseStatus('all')}>
+              <RotateCcw size={11} aria-hidden="true" /><span>重置</span>
+            </button>}
+          </div>
+          <div className="desktop-ledger-queue-list desktop-ledger-queue-list--status">
+            {desktopPurchaseStatusFilters.map(([key, label]) => <button key={key} type="button" data-status={key}
+              aria-pressed={key === purchaseStatus} onClick={() => choosePurchaseStatus(key)}>
+              <span className="desktop-ledger-queue-row-label">
+                {key !== 'all' && <span className="desktop-ledger-queue-dot" aria-hidden="true" />}
+                <span>{label}</span>
+              </span>
+              <strong className="ui-num">{report ? purchaseStatusCounts.get(key) ?? 0 : '—'}</strong>
+            </button>)}
+          </div>
+        </section>
       </aside>
 
       <div className="desktop-ledger-list">
@@ -329,7 +375,7 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
           <Search size={16} aria-hidden="true" />
           <input ref={searchRef} type="search" aria-label="搜索账目" placeholder="搜索摊位、社团、商品或评论"
             value={query} maxLength={180} onChange={event => {
-              selectedIndex.current = 0;
+              resetIndex();
               setQuery(event.target.value);
             }} />
           {query && <button type="button" className="desktop-ledger-search-clear" aria-label="清除搜索" onClick={() => {
@@ -348,28 +394,48 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
               {loading && !report ? '读取中' : commentSearch.loading ? `${rows.length} 项 · 正在搜索评论` : `${rows.length} 项`}
             </span>
           </header>
-          {rows.length > 0 && <div className="desktop-ledger-table-scroll"><table aria-label={categoryLabel}>
+          {rows.length > 0 && <div className="desktop-ledger-table-wrap"><div className="desktop-ledger-table-scroll"><table aria-label={categoryLabel}>
             <thead><tr><th scope="col">摊位</th><th scope="col">商品</th><th scope="col" className="desktop-ledger-money-col">实付</th><th scope="col">对照</th></tr></thead>
             <tbody>{rows.map((line, index) => {
               const selected = current === line;
               const status = desktopLedgerStatus(line, formalForDay(line.eventDay));
-              return <tr key={line.requestId} data-selected={selected || undefined}>
+              const purchase = desktopLedgerPurchaseStatus(line, linePurchaseContext(line));
+              return <tr key={line.requestId} className="desktop-ledger-row" data-selected={selected || undefined}
+                onClick={event => {
+                  if (event.defaultPrevented) return;
+                  if (window.getSelection()?.toString()) return;
+                  const target = event.target instanceof Element ? event.target : null;
+                  if (target && target.closest('a, button:not(.desktop-ledger-row-button), input, select, textarea')) return;
+                  selectRow(line, index);
+                }}>
                 <td><span className="booth-url-cell"><button type="button" className="desktop-ledger-row-button ui-mono" aria-current={selected || undefined}
-                  aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`} onClick={() => chooseLine(line, index)}>
+                  aria-label={`查看 ${ledgerBoothLabel(line)} · ${line.itemName}`}
+                  onClick={event => { event.stopPropagation(); selectRow(line, index); }}>
                   {line.boothCode || '未定位摊位'}</button>
                   <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} /></span>
                   {line.boothName && <small className="field-ledger-circle-name">{line.boothName}</small>}
                   <small className="ui-num">{[line.hallName, line.eventDay].filter(Boolean).join(' · ') || '未定位活动日'}</small></td>
-                <td><strong>{line.itemName}</strong><small>{[line.buyerName, !line.boothExpenseId && line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
+                <td><strong>{line.itemName}</strong>
+                  {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
+                  <small>{[line.buyerName, !line.boothExpenseId && line.resultStatus && ledgerResultLabels[line.resultStatus]].filter(Boolean).join(' · ')}</small></td>
                 <td className="desktop-ledger-money ui-mono">{ledgerMoney(line.actualMinor)}</td>
                 <td><span className="desktop-ledger-status" data-status={status}>{status}</span></td>
               </tr>;
             })}</tbody>
-          </table></div>}
-          {rows.length === 0 && <p className="desktop-ledger-empty" role="status">
-            {loading && !report ? '正在读取账目…' : commentSearch.loading ? '正在搜索评论…' : error && !report ? '账目暂不可用。'
-              : terms.length > 0 ? '没有符合搜索条件的账目。' : kind === 'all' ? '当前范围暂无账目。' : '当前队列没有待处理项目。'}
-          </p>}
+          </table></div></div>}
+          {rows.length === 0 && <div className="desktop-ledger-empty" role="status">
+            <p>{loading && !report ? '正在读取账目…' : commentSearch.loading ? '正在搜索评论…' : error && !report ? '账目暂不可用。'
+              : terms.length > 0 ? '没有符合搜索条件的账目。'
+              : purchaseStatus !== 'all'
+                ? `${kind === 'all' ? '当前范围' : '当前队列'}没有「${desktopPurchaseStatusLabel(purchaseStatus)}」的项目。`
+              : kind === 'all' ? '当前范围暂无账目。'
+              : '当前队列没有待处理项目。'}</p>
+            {rows.length === 0 && kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0 && (
+              <Button variant="secondary" size="sm" scene="crisp" onClick={() => chooseQueue('all')}>
+                在全部账目中查看（{allQueueForPurchaseStatusCount} 项）
+              </Button>
+            )}
+          </div>}
         </section>
       </div>
 
@@ -381,7 +447,9 @@ export default function DesktopReconciliation({ scope, days, tasks, day, hall, s
           transferDays={calendar.flatMap(value => value && value !== current.eventDay ? [value] : [])}
           feedback={rowFeedback} onSave={saveDraft} onRecord={savePurchase} onSubmit={submitFormal} quickPrice={kind === 'price'}
           onOpenTask={currentTask ? () => onOpenTask(currentTask.row.taskId) : undefined}
-          onNext={currentIndex >= 0 && currentIndex + 1 < rows.length ? () => chooseLine(rows[currentIndex + 1], currentIndex + 1) : undefined} />
+          onPrevious={previous ? () => stepPrevious() : undefined}
+          onNext={next ? () => stepNext() : undefined}
+          position={position} />
           : <div className="desktop-ledger-detail-empty"><h2>账目明细</h2><p className="desktop-ledger-empty">选择一项账目查看明细。</p></div>}
       </aside>
     </div>

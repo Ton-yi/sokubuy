@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerStatus, loadDesktopLedger } from '../src/lib/desktop-reconciliation.ts';
+import { desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue, desktopLedgerMetrics, desktopLedgerPurchaseStatus,
+  desktopLedgerStatus, desktopPurchaseStatusFilters, desktopPurchaseStatusLabel, loadDesktopLedger, resolveDesktopLedgerSelection,
+  type DesktopPurchaseStatus } from '../src/lib/desktop-reconciliation.ts';
 import type { FormalReport, FormalVersion } from '../src/lib/field-formal-settlement.ts';
 import type { ReconciliationLine } from '../src/lib/field-reconciliation.ts';
-import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey, comparisonFromLedgerLine, matchesComparisonFilters } from '../src/lib/comparison-filters.ts';
+import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey, comparisonFilterOptions, comparisonFromLedgerLine,
+  comparisonHallKey, filterComparisonCustomerOptions, matchesComparisonFilters } from '../src/lib/comparison-filters.ts';
 
 const openDay = '2026-11-10';
 const closedDay = '2026-11-11';
@@ -118,4 +121,92 @@ test('desktop ledger lines classify and filter through the shared 3D comparison 
   assert.deepEqual([unrecorded, priced, changed].filter(line => visible(line, { ...filters, diff: 'identical' })), [priced]);
   assert.deepEqual([unrecorded, priced, changed].filter(line => visible(line, { ...filters, customer: comparisonCustomerKey('Aki') })), [priced]);
   assert.equal([unrecorded, priced, changed].filter(line => visible(line, filters)).length, 3);
+});
+
+test('desktop purchase filters expose the ordered status keys and their labels', () => {
+  assert.deepEqual(desktopPurchaseStatusFilters.map(([key]) => [key, desktopPurchaseStatusLabel(key)]), [
+    ['all', '全部状态'], ['pending', '待处理'], ['purchased', '买全'], ['partial', '少货'],
+    ['unavailable', '无货'], ['cancelled', '已取消'],
+  ]);
+});
+
+test('desktop purchase filters classify recorded, pending and receipt-only lines', () => {
+  const boothPricing = { receiptId: 'receipt', productKey: 'product', pendingRequestCount: 2, amountSource: null,
+    referenceUnitPriceMinor: null, productQuantity: 1, productAmountMinor: null, receiptAmountMinor: null, pendingAllocation: true };
+  function check(fields: Partial<ReconciliationLine>, expected: DesktopPurchaseStatus | null) {
+    const line = { ...unrecorded, ...fields };
+    assert.equal(desktopLedgerPurchaseStatus(line), expected);
+    for (const [filter] of desktopPurchaseStatusFilters) {
+      assert.equal(desktopLedgerMatchesPurchaseStatus(line, filter), filter === 'all' || filter === expected);
+    }
+  }
+  check({}, 'pending');
+  for (const resultStatus of ['purchased', 'partial', 'unavailable', 'cancelled'] as const) {
+    check({ resultStatus, boothPricing }, resultStatus);
+  }
+  check({ boothPricing }, 'partial');
+  check({ unallocatedItemId: 'item', quantity: 2 }, 'purchased');
+  check({ unallocatedItemId: 'item', quantity: 0 }, 'unavailable');
+  check({ unallocatedItemId: 'item', quantity: null }, 'unavailable');
+  check({ boothExpenseId: 'expense' }, null);
+  check({ boothExpenseId: 'expense', resultStatus: 'purchased' }, null);
+
+  // Draft rows without a recorded result reflect provisional task status; frozen rows stay authoritative.
+  assert.equal(desktopLedgerPurchaseStatus(unrecorded, { provisional: 'unavailable', formal: summary }), 'unavailable');
+  assert.equal(desktopLedgerPurchaseStatus(unrecorded, { provisional: 'partial', formal: summary }), 'partial');
+  assert.equal(desktopLedgerMatchesPurchaseStatus(unrecorded, 'unavailable', { provisional: 'unavailable', formal: summary }), true);
+  assert.equal(desktopLedgerMatchesPurchaseStatus(unrecorded, 'pending', { provisional: 'unavailable', formal: summary }), false);
+  const frozenPending = { ...unrecorded, eventDay: closedDay };
+  assert.equal(desktopLedgerPurchaseStatus(frozenPending, { provisional: 'unavailable', formal: summary }), 'pending');
+  assert.equal(desktopLedgerPurchaseStatus(latest.lines[0], { provisional: 'unavailable', formal: summary }), 'purchased');
+});
+
+test('desktop selection prefers the remembered request within its task and follows external task changes', () => {
+  const first = unrecorded;
+  const second = { ...first, requestId: 'second' };
+  const orphan = { ...first, requestId: 'expense', taskId: null };
+  const rows = [first, second, orphan];
+  assert.deepEqual(resolveDesktopLedgerSelection(rows, second.requestId, second.taskId, 0),
+    { current: second, index: 1, previous: first, next: orphan, directMatched: true });
+  assert.deepEqual(resolveDesktopLedgerSelection(rows, orphan.requestId, null, 0),
+    { current: orphan, index: 2, previous: second, next: undefined, directMatched: true });
+  assert.deepEqual(resolveDesktopLedgerSelection(rows, orphan.requestId, first.taskId, 2),
+    { current: first, index: 0, previous: undefined, next: second, directMatched: true });
+  assert.deepEqual(resolveDesktopLedgerSelection(rows, second.requestId, null, 0),
+    { current: first, index: 0, previous: undefined, next: second, directMatched: false });
+});
+
+test('desktop selection clamps the fallback index to the remaining rows and handles an empty ledger', () => {
+  const first = unrecorded;
+  const last = { ...first, requestId: 'last', taskId: 'last-task' };
+  const rows = [first, last];
+  assert.deepEqual(resolveDesktopLedgerSelection(rows, 'removed', 'removed-task', 3),
+    { current: last, index: 1, previous: first, next: undefined, directMatched: false });
+  assert.deepEqual(resolveDesktopLedgerSelection(rows, null, null, -1),
+    { current: first, index: 0, previous: undefined, next: last, directMatched: false });
+  assert.deepEqual(resolveDesktopLedgerSelection([], first.requestId, first.taskId, 1),
+    { current: undefined, index: -1, previous: undefined, next: undefined, directMatched: false });
+});
+
+test('comparison options count subjects and keep absent selections searchable', () => {
+  const options = comparisonFilterOptions([
+    { customerName: 'Alice', venueName: 'V', hallName: 'H10' },
+    { customerName: 'Bob', venueName: 'V', hallName: 'H2' },
+    { customerName: ' Alice ', venueName: 'V', hallName: 'H2' },
+  ], { customer: comparisonCustomerKey('Carol'), hall: comparisonHallKey('V', 'H3') });
+  assert.deepEqual(options.customers, [
+    { value: comparisonCustomerKey('Alice'), label: 'Alice', count: 2 },
+    { value: comparisonCustomerKey('Bob'), label: 'Bob', count: 1 },
+    { value: comparisonCustomerKey('Carol'), label: 'Carol', count: 0 },
+  ]);
+  assert.deepEqual(options.halls, [
+    { value: comparisonHallKey('V', 'H2'), label: 'V · H2', count: 2 },
+    { value: comparisonHallKey('V', 'H3'), label: 'V · H3', count: 0 },
+    { value: comparisonHallKey('V', 'H10'), label: 'V · H10', count: 1 },
+  ]);
+  assert.deepEqual(filterComparisonCustomerOptions(options.customers, '  LiC '), [options.customers[0]]);
+  assert.deepEqual(filterComparisonCustomerOptions(options.customers, 'n:'), []);
+  const all = filterComparisonCustomerOptions(options.customers, '   ');
+  assert.deepEqual(all, options.customers);
+  assert.notEqual(all, options.customers);
 });

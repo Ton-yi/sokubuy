@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Camera, Clock3, Download, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, Clock3, Download, ExternalLink, User } from 'lucide-react';
 import {
   exportReconciliation, ledgerMoney, ledgerStatus, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
@@ -10,7 +10,7 @@ import { Button } from '../ui/index.ts';
 import FieldFormalSettlement, { PendingFormalProposals } from './FieldFormalSettlement.tsx';
 import FieldPhotoGallery from './FieldPhotoGallery.tsx';
 import FieldPurchaseEditor, { fieldInteger } from './FieldPurchaseEditor.tsx';
-import { LedgerTask } from './FieldSettlementReview.tsx';
+import { BoothInfoLink, LedgerTask } from './FieldSettlementReview.tsx';
 import './desktop-ledger-actions.css';
 
 type SaveDraft = (command: ReconciliationCommand) => Promise<boolean>;
@@ -58,7 +58,9 @@ type LineDetailProps = {
   onSubmit?: SubmitFormal;
   feedback?: { error?: string; notice?: string };
   onOpenTask?: () => void;
+  onPrevious?: () => void;
   onNext?: () => void;
+  position?: { current: number; total: number };
   task?: ManagedTask;
   onRecord?: RecordPurchase;
   quickPrice?: boolean;
@@ -71,8 +73,8 @@ export function DesktopLedgerLineDetail(props: LineDetailProps) {
 }
 
 function LedgerLine({
-  line, day, formal, draftWritable, frozen, busy, transferDays, onSave, onSubmit, feedback, onOpenTask, onNext,
-  task, onRecord, quickPrice, statusLabel, scope,
+  line, day, formal, draftWritable, frozen, busy, transferDays, onSave, onSubmit, feedback, onOpenTask, onPrevious, onNext,
+  position, task, onRecord, quickPrice, statusLabel, scope,
 }: LineDetailProps) {
   const [recording, setRecording] = useState(false);
   const [showPhotos, setShowPhotos] = useState(false);
@@ -92,50 +94,73 @@ function LedgerLine({
     !task.state.purchase && !task.state.settlementFrozen && onRecord;
   const location = [line.eventDay, line.venueName, line.hallName].filter(Boolean).join(' · ');
   const purchaseTime = line.boughtAt && Number.isFinite(Date.parse(line.boughtAt)) ? formalTime(line.boughtAt) : null;
+  const customerName = line.customerName?.trim() || null;
   const resolvedStatus = statusLabel ?? (frozen ? '正式账目' : ledgerStatus(line));
+  const hasPager = Boolean((position && position.total > 0) || onPrevious || onNext);
 
   return <div className="desktop-ledger-actions">
     <header className="desktop-ledger-detail-header">
       <div className="desktop-ledger-detail-title">
         <div className="desktop-ledger-detail-top">
-          <span className="desktop-ledger-booth-pill ui-mono">{line.boothCode || '未定位摊位'}</span>
-          <span className="desktop-ledger-status" data-status={resolvedStatus}>{resolvedStatus}</span>
+          <div className="desktop-ledger-detail-top-left">
+            <span className="desktop-ledger-booth-pill ui-mono">{line.boothCode || '未定位摊位'}</span>
+            <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} />
+          </div>
+          <div className="desktop-ledger-detail-top-right">
+            {position && position.total > 0 && <span className="desktop-ledger-position-pill ui-num" aria-label="当前位置">
+              {position.current} / {position.total}
+            </span>}
+            <span className="desktop-ledger-status" data-status={resolvedStatus}>{resolvedStatus}</span>
+          </div>
         </div>
         <h3>{line.itemName}</h3>
-        {line.boothName && <p className="field-ledger-circle-name">{line.boothName}</p>}
-        {location && <p className="ui-num">{location}</p>}
+        <div className="desktop-ledger-detail-chips">
+          {line.boothName && <span className="desktop-ledger-circle-chip">{line.boothName}</span>}
+          <span className={'desktop-ledger-customer-chip' + (customerName ? '' : ' is-empty')}>
+            <User size={12} aria-hidden="true" />
+            <span>{customerName ?? '未指定客户'}</span>
+          </span>
+        </div>
+        {location && <p className="desktop-ledger-detail-location ui-num">{location}</p>}
       </div>
     </header>
-    <LedgerTask line={line} focused={false} frozen={frozen} busy={busy} feedback={feedback}
-      onSave={draftSave} formalAction={hasPendingFormalProposal ? undefined : formalAction}
-      hideTitle hideDraftCorrection={showQuickPrice} requirePricedConfirmation />
-    {hasFormalProposal && formal && onSubmit && line.taskId && <section className="field-formal" aria-label="当前任务的更正申请">
-      <PendingFormalProposals report={formal} taskId={line.taskId} busy={busy} onSubmit={onSubmit} />
-    </section>}
-    {purchaseTime && <p className="desktop-ledger-timestamp ui-num">
-      <Clock3 size={13} aria-hidden="true" />
-      <span>购买时间 {purchaseTime}（日本时间）</span>
-    </p>}
-    {scope && line.taskId && !line.boothExpenseId && !line.unallocatedItemId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
-      <summary><Camera size={13} aria-hidden="true" /><span>查看现场实拍</span></summary>
-      {showPhotos && <FieldPhotoGallery {...scope} taskId={line.taskId} />}
-    </details>}
-    {showQuickPrice && draftSave && <QuickUnitPrice key={line.reviewRevision ?? line.purchaseId} line={line} busy={busy} onSave={draftSave} />}
-    {canRecord && task && onRecord && (recording
-      ? <div className="desktop-ledger-record">
-        <p className="field-ledger-caption">本账号将记为购买人。</p>
-        <FieldPurchaseEditor task={task.row} state={task.state} intent="detail" canEdit busy={busy}
-          onSave={async command => { if (await onRecord(command)) setRecording(false); }} />
-        <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setRecording(false)}>返回</Button>
-      </div>
-      : <Button variant="primary" size="sm" scene="crisp" disabled={busy} onClick={() => setRecording(true)}>补录购买</Button>)}
-    {(onOpenTask || onNext) && <div className="live-field-detail-actions desktop-ledger-detail-links">
+    <div className="desktop-ledger-detail-body">
+      <LedgerTask line={line} focused={false} frozen={frozen} busy={busy} feedback={feedback}
+        onSave={draftSave} formalAction={hasPendingFormalProposal ? undefined : formalAction}
+        hideTitle hideDraftCorrection={showQuickPrice} requirePricedConfirmation />
+      {hasFormalProposal && formal && onSubmit && line.taskId && <section className="field-formal" aria-label="当前任务的更正申请">
+        <PendingFormalProposals report={formal} taskId={line.taskId} busy={busy} onSubmit={onSubmit} />
+      </section>}
+      {purchaseTime && <p className="desktop-ledger-timestamp ui-num">
+        <Clock3 size={13} aria-hidden="true" />
+        <span>购买时间 {purchaseTime}（日本时间）</span>
+      </p>}
+      {scope && line.taskId && !line.boothExpenseId && !line.unallocatedItemId && <details className="desktop-ledger-evidence" onToggle={event => setShowPhotos(event.currentTarget.open)}>
+        <summary><Camera size={13} aria-hidden="true" /><span>查看现场实拍</span></summary>
+        {showPhotos && <FieldPhotoGallery {...scope} taskId={line.taskId} />}
+      </details>}
+      {showQuickPrice && draftSave && <QuickUnitPrice key={line.reviewRevision ?? line.purchaseId} line={line} busy={busy} onSave={draftSave} />}
+      {canRecord && task && onRecord && (recording
+        ? <div className="desktop-ledger-record">
+          <p className="field-ledger-caption">本账号将记为购买人。</p>
+          <FieldPurchaseEditor task={task.row} state={task.state} intent="detail" canEdit busy={busy}
+            onSave={async command => { if (await onRecord(command)) setRecording(false); }} />
+          <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={() => setRecording(false)}>返回</Button>
+        </div>
+        : <Button variant="primary" size="sm" scene="crisp" disabled={busy} onClick={() => setRecording(true)}>补录购买</Button>)}
+    </div>
+    {(onOpenTask || hasPager) && <div className="live-field-detail-actions desktop-ledger-detail-links">
       {onOpenTask && <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={onOpenTask}>
         <ExternalLink size={13} aria-hidden="true" />在任务管理查看
       </Button>}
-      {onNext && <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={onNext}>
-        <span>下一项</span><ArrowRight size={14} aria-hidden="true" />
-      </Button>}
+      {hasPager && <div className="desktop-ledger-detail-pager" role="group" aria-label="在条目之间切换">
+        <Button variant="secondary" size="sm" scene="crisp" disabled={busy || !onPrevious} onClick={onPrevious}>
+          <ArrowLeft size={14} aria-hidden="true" /><span>上一项</span>
+        </Button>
+        <Button variant="secondary" size="sm" scene="crisp" disabled={busy || !onNext} onClick={onNext}>
+          <span>下一项</span><ArrowRight size={14} aria-hidden="true" />
+        </Button>
+      </div>}
     </div>}
   </div>;
 }
