@@ -262,7 +262,8 @@
   }
 }
 
-.task-management-filters label {
+.task-management-filters label,
+.task-management-filters .task-management-filter-field {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -270,6 +271,10 @@
   font-weight: 600;
   color: var(--ui-ink-muted);
   min-width: 0;
+}
+
+.task-management-filters .task-management-filter-field > label {
+  display: block;
 }
 
 .task-management-filters input,

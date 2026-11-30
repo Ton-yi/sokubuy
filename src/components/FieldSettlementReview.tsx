@@ -41,14 +41,15 @@ export function BoothInfoLink({ url, label, className }: { url?: string | null; 
     }}><ExternalLink size={14} aria-hidden="true" /><span className="booth-url-dot" aria-hidden="true" /></button>;
 }
 
-type ComparisonOption = { value: string; label: string };
+type ComparisonOption = { value: string; label: string; count?: number };
 
 /** Customer, hall and difference filters shared by the mobile page and the desktop workspace. */
-export function ComparisonFilterControls({ filters, options, onChange, density = 'comfortable', hallHint, hideHall, trailing }: {
+export function ComparisonFilterControls({ filters, options, onChange, density = 'comfortable', customerControl, hallHint, hideHall, trailing }: {
   filters: ComparisonFilters;
   options: { customers: readonly ComparisonOption[]; halls: readonly ComparisonOption[] };
   onChange: (next: ComparisonFilters) => void;
   density?: 'comfortable' | 'compact';
+  customerControl?: ReactNode;
   hallHint?: string;
   /** The host already offers its own hall selector. */
   hideHall?: boolean;
@@ -58,13 +59,13 @@ export function ComparisonFilterControls({ filters, options, onChange, density =
   const diffs: ComparisonDiffFilter[] = ['all', 'diff-only', 'identical'];
   return <div className="field-comp-filter-rail" role="toolbar" aria-label="对照筛选" data-density={density}>
     <div className="field-comp-filter-rail__row">
-      <label className="field-comp-select-chip" data-active={filters.customer !== COMPARISON_ALL || undefined}>
+      {customerControl !== undefined ? customerControl : <label className="field-comp-select-chip" data-active={filters.customer !== COMPARISON_ALL || undefined}>
         <User size={14} aria-hidden="true" />
         <select aria-label="按客户筛选" value={filters.customer} onChange={event => onChange({ ...filters, customer: event.target.value })}>
           <option value={COMPARISON_ALL}>全部客户</option>
           {options.customers.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
-      </label>
+      </label>}
       {!hideHall && <label className="field-comp-select-chip" data-active={filters.hall !== COMPARISON_ALL || undefined}>
         <Building2 size={14} aria-hidden="true" />
         <select aria-label="按展厅筛选" value={filters.hall} onChange={event => onChange({ ...filters, hall: event.target.value })}>

@@ -12,6 +12,61 @@ export const desktopQueueKinds = [
 export type DesktopQueueKind = (typeof desktopQueueKinds)[number][0];
 export type DesktopLedgerStatus = '待分配' | '待补价' | '待记录' | '待核对' | '待确认补正' | '已核对' | '已结算';
 
+export const desktopPurchaseStatusFilters = [
+  ['all', '全部状态'],
+  ['pending', '待处理'],
+  ['purchased', '买全'],
+  ['partial', '少货'],
+  ['unavailable', '无货'],
+  ['cancelled', '已取消'],
+] as const;
+export type DesktopPurchaseStatusFilter = (typeof desktopPurchaseStatusFilters)[number][0];
+export type DesktopPurchaseStatus = Exclude<DesktopPurchaseStatusFilter, 'all'>;
+
+export function desktopPurchaseStatusLabel(filter: DesktopPurchaseStatusFilter): string {
+  return desktopPurchaseStatusFilters.find(([value]) => value === filter)![1];
+}
+
+export type DesktopPurchaseStatusContext = {
+  provisional?: 'partial' | 'unavailable' | null;
+  formal?: FormalReport;
+};
+
+export function desktopLedgerPurchaseStatus(
+  line: ReconciliationLine,
+  context?: DesktopPurchaseStatusContext,
+): DesktopPurchaseStatus | null {
+  if (line.boothExpenseId) return null;
+  const status = line.resultStatus;
+  if (status === 'purchased' || status === 'partial' || status === 'unavailable' || status === 'cancelled') return status;
+  if (line.boothPricing?.pendingAllocation) return 'partial';
+  if (line.unallocatedItemId) return (line.quantity ?? 0) > 0 ? 'purchased' : 'unavailable';
+  const provisional = !desktopLedgerIsFrozen(line, context?.formal) ? context?.provisional : null;
+  if (provisional === 'partial' || provisional === 'unavailable') return provisional;
+  return 'pending';
+}
+
+export function desktopLedgerMatchesPurchaseStatus(
+  line: ReconciliationLine,
+  filter: DesktopPurchaseStatusFilter,
+  context?: DesktopPurchaseStatusContext,
+): boolean {
+  return filter === 'all' || desktopLedgerPurchaseStatus(line, context) === filter;
+}
+
+export function resolveDesktopLedgerSelection(rows: readonly ReconciliationLine[], selectedRequestId: string | null,
+  selectedTaskId: string | null, fallbackIndex: number) {
+  if (rows.length === 0) return { current: undefined, index: -1, previous: undefined, next: undefined, directMatched: false };
+
+  const byRequest = selectedRequestId === null ? undefined : rows.find(line => line.requestId === selectedRequestId);
+  const direct = byRequest && byRequest.taskId === selectedTaskId ? byRequest
+    : selectedTaskId === null ? undefined : rows.find(line => line.taskId === selectedTaskId);
+  const current = direct ?? rows[Math.max(0, Math.min(fallbackIndex, rows.length - 1))];
+  const index = rows.indexOf(current);
+  return { current, index, previous: index > 0 ? rows[index - 1] : undefined,
+    next: index >= 0 && index + 1 < rows.length ? rows[index + 1] : undefined, directMatched: direct !== undefined };
+}
+
 export function desktopLedgerIsFrozen(line: ReconciliationLine, formal?: FormalReport) {
   return Boolean(formal?.legacyFinalized || formal?.days.find(day => day.day === line.eventDay)?.latestVersion);
 }

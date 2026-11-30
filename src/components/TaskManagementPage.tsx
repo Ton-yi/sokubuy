@@ -41,6 +41,7 @@ import FieldTaskComments from './FieldTaskComments.tsx';
 import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
 import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
+import FilterPopoverSelect, { type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 import ManagedTaskEditor from './ManagedTaskEditor.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
 import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
@@ -317,6 +318,8 @@ function ManagementWorkspace({
   const guardRef = useRef<HTMLDivElement>(null);
   const guardTitleId = useId();
   const guardDescriptionId = useId();
+  const memberFilterId = useId();
+  const customerFilterId = useId();
   const reportDirty = useCallback((key: keyof DirtyFlags, value: boolean) => {
     if (dirtyRef.current[key] === value) return;
     if (value) setMobileSheetOpen(true);
@@ -453,7 +456,42 @@ function ManagementWorkspace({
   const rosters = useTaskManagementRosters(scope, rosterKey, metadataAttempt);
   const memberNames = useMemo(() => new Map([...rosters.values()].flatMap(members =>
     members?.map(item => [item.userId, item.displayName] as const) ?? [])), [rosters]);
-  const memberOptions = [...memberNames.entries()].sort((a, b) => nameSort.compare(a[1], b[1]));
+  const memberOptions = useMemo(() => [...memberNames.entries()].sort((a, b) => nameSort.compare(a[1], b[1])), [memberNames]);
+  const memberFilterOptions = useMemo<FilterPopoverOption[]>(() => {
+    let unassignedCount = 0;
+    const assignedCounts = new Map<string, number>();
+    for (const { state } of tasks) {
+      const ids = state.assigneeIds ?? [];
+      if (ids.length === 0) {
+        unassignedCount += 1;
+      } else {
+        for (const id of ids) assignedCounts.set(id, (assignedCounts.get(id) ?? 0) + 1);
+      }
+    }
+    const items: FilterPopoverOption[] = [
+      { value: noAssignee, label: '未指派', count: unassignedCount, muted: true },
+      ...memberOptions.map(([id, label]) => ({ value: id, label, count: assignedCounts.get(id) ?? 0 })),
+    ];
+    if (member && member !== noAssignee && !items.some(item => item.value === member)) {
+      items.push({ value: member, label: memberNames.get(member) ?? '所选成员', count: assignedCounts.get(member) ?? 0 });
+    }
+    return items;
+  }, [tasks, memberOptions, member, memberNames]);
+  const customerFilterOptions = useMemo<FilterPopoverOption[]>(() => {
+    const exactCounts = new Map<string, number>();
+    for (const { row } of tasks) {
+      if (row.customerName) exactCounts.set(row.customerName, (exactCounts.get(row.customerName) ?? 0) + 1);
+    }
+    const items: FilterPopoverOption[] = customerOptions.map(name => ({
+      value: name,
+      label: name,
+      count: exactCounts.get(name) ?? 0,
+    }));
+    if (customer && !items.some(item => item.value === customer)) {
+      items.push({ value: customer, label: customer, count: exactCounts.get(customer) ?? 0 });
+    }
+    return items;
+  }, [tasks, customerOptions, customer]);
   const hallOptions = [...new Map([
     ...tasks.map(({ row }) => [taskHallFilter(row), [row.venueName, row.hallName].filter(Boolean).join(' · ')] as const),
     ...(catalog?.halls.map(item => [taskEntryHallFilter(item), [item.venueName, item.name].filter(Boolean).join(' · ')] as const) ?? []),
@@ -728,16 +766,46 @@ function ManagementWorkspace({
     {purchaseFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
   </select></label>;
   const peopleFilters = <>
-    <label>指派成员<select value={member} onChange={event => setMember(event.target.value)}>
-      <option value="">全部成员</option>
-      <option value={noAssignee}>未指派</option>
-      {memberOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-    </select></label>
-    <label>客户<select value={customer} onChange={event => setCustomer(event.target.value)}>
-      <option value="">全部客户</option>
-      {customer && !customerOptions.includes(customer) && <option value={customer}>{customer}</option>}
-      {customerOptions.map(name => <option key={name} value={name}>{name}</option>)}
-    </select></label>
+    <div className="task-management-filter-field">
+      <label htmlFor={memberFilterId}>指派成员</label>
+      <FilterPopoverSelect
+        id={memberFilterId}
+        variant="field"
+        scene={viewport.scene}
+        icon="users"
+        value={member}
+        allValue=""
+        allLabel="全部成员"
+        totalCount={tasks.length}
+        options={memberFilterOptions}
+        ariaLabelPrefix="按指派成员筛选"
+        searchPlaceholder="搜索成员…"
+        searchAriaLabel="搜索指派成员"
+        listboxLabel="指派成员列表"
+        emptySearchText="没有匹配的成员"
+        onChange={setMember}
+      />
+    </div>
+    <div className="task-management-filter-field">
+      <label htmlFor={customerFilterId}>客户</label>
+      <FilterPopoverSelect
+        id={customerFilterId}
+        variant="field"
+        scene={viewport.scene}
+        icon="user"
+        value={customer}
+        allValue=""
+        allLabel="全部客户"
+        totalCount={tasks.length}
+        options={customerFilterOptions}
+        ariaLabelPrefix="按客户筛选"
+        searchPlaceholder="搜索客户…"
+        searchAriaLabel="搜索客户"
+        listboxLabel="客户列表"
+        emptySearchText="没有匹配的客户"
+        onChange={setCustomer}
+      />
+    </div>
   </>;
   const filterControls = isMobile ? <TaskManagementMobileFilters search={searchControl} status={status} onStatus={setStatus}
     count={countSecondaryFilters({ day, hall, member, customer, reviewFilter }, !!review)}

@@ -3,9 +3,16 @@
    Styles the right inspector & day settlement export controls cleanly in crisp.
    ========================================================================== */
 .desktop-ledger-actions {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
   gap: 13px;
+}
+
+.desktop-ledger-actions.desktop-ledger-day-actions {
+  display: grid;
+  gap: 12px;
 }
 
 .desktop-ledger-detail-header {
@@ -21,6 +28,9 @@
 .desktop-ledger-detail-title {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .desktop-ledger-detail-top {
@@ -28,8 +38,19 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
+  gap: 8px;
+}
+
+.desktop-ledger-detail-top-left,
+.desktop-ledger-detail-top-right {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.desktop-ledger-detail-top-right {
+  margin-left: auto;
 }
 
 .desktop-ledger-booth-pill {
@@ -42,10 +63,24 @@
   color: var(--ui-ink);
   font-size: 0.78rem;
   font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.desktop-ledger-position-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .desktop-ledger-detail-header h3 {
-  margin: 0;
+  margin: 2px 0 0;
   font-size: 0.98rem;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -53,11 +88,69 @@
   color: var(--ui-ink);
 }
 
+.desktop-ledger-detail-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.desktop-ledger-circle-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.desktop-ledger-customer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.desktop-ledger-customer-chip.is-empty {
+  background-color: var(--ui-surface-low);
+  border-color: var(--ui-border-hairline);
+  color: var(--ui-ink-muted);
+}
+
+.desktop-ledger-customer-chip > svg {
+  flex-shrink: 0;
+}
+
+.desktop-ledger-detail-location {
+  margin: 2px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 .desktop-ledger-detail-header p {
   margin: 3px 0 0;
   color: var(--ui-ink-muted);
   font-size: 0.75rem;
   line-height: 1.5;
+}
+
+.desktop-ledger-detail-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 12px;
 }
 
 /* Desktop-scoped styling for embedded LedgerTask */
@@ -171,6 +264,7 @@
 }
 
 .desktop-ledger-detail-links {
+  margin-top: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -178,6 +272,34 @@
   gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--ui-border-hairline);
+}
+
+.desktop-ledger-detail-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.desktop-ledger-actions .field-ledger-task .live-field-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.desktop-ledger-actions .field-ledger-task .live-field-detail-actions > button {
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: var(--ui-r-cta);
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .desktop-ledger-export {

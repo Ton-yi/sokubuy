@@ -334,15 +334,23 @@
 .desktop-ledger-grid {
   display: grid;
   grid-template-columns: minmax(176px, 16%) minmax(0, 1fr) minmax(320px, 32%);
-  align-items: start;
+  align-items: stretch;
   gap: 14px;
 }
 
 /* Left Queue Rail */
 .desktop-ledger-queue {
   padding: 12px;
+  align-self: start;
   position: sticky;
   top: calc(var(--ui-topbar-height) + 14px);
+  max-height: calc(100dvh - var(--ui-topbar-height) - 28px);
+  overflow-y: auto;
+  overscroll-behavior: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .desktop-ledger-queue h2,
@@ -359,13 +367,127 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 2px 6px 10px;
+  margin: 2px 6px 8px;
   color: var(--ui-ink-secondary);
+}
+
+.desktop-ledger-queue-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.desktop-ledger-queue-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 2px 6px 8px;
+}
+
+.desktop-ledger-queue-section-head h2 {
+  margin: 0;
+}
+
+.desktop-ledger-queue-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.desktop-ledger-queue-reset:hover {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.desktop-ledger-queue-divider {
+  margin: 0 4px;
+  border: 0;
+  border-top: 1px solid var(--ui-border-hairline);
 }
 
 .desktop-ledger-queue-list {
   display: grid;
   gap: 4px;
+}
+
+.desktop-ledger-queue-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-ledger-queue-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--ui-ink-subtle);
+  box-shadow: 0 0 0 1px var(--ui-border-hairline) inset;
+  flex: none;
+}
+
+.desktop-ledger-queue-list--status button[data-status='pending'] .desktop-ledger-queue-dot {
+  background-color: var(--ui-info-fg);
+}
+
+.desktop-ledger-queue-list--status button[data-status='purchased'] .desktop-ledger-queue-dot {
+  background-color: var(--ui-ok-fg);
+}
+
+.desktop-ledger-queue-list--status button[data-status='partial'] .desktop-ledger-queue-dot {
+  background-color: var(--ui-warn-fg);
+}
+
+.desktop-ledger-queue-list--status button[data-status='unavailable'] .desktop-ledger-queue-dot {
+  background-color: var(--ui-danger-fg);
+}
+
+.desktop-ledger-queue-list--status button[data-status='cancelled'] .desktop-ledger-queue-dot {
+  background-color: var(--ui-ink-muted);
+}
+
+.desktop-ledger-queue-list--status button[aria-pressed='true'][data-status='purchased'] {
+  background-color: var(--ui-ok-bg);
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+}
+
+.desktop-ledger-queue-list--status button[aria-pressed='true'][data-status='partial'] {
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+}
+
+.desktop-ledger-queue-list--status button[aria-pressed='true'][data-status='unavailable'] {
+  background-color: var(--ui-danger-bg);
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+}
+
+.desktop-ledger-queue-list--status button[aria-pressed='true'][data-status='pending'] {
+  background-color: var(--ui-info-bg);
+  border-color: var(--ui-info-border);
+  color: var(--ui-info-fg);
+}
+
+.desktop-ledger-queue-list--status button[aria-pressed='true'][data-status='cancelled'] {
+  background-color: var(--ui-surface-high);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
 }
 
 .desktop-ledger-queue-list button {
@@ -451,10 +573,13 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  align-self: stretch;
   gap: 10px;
 }
 
 .desktop-ledger-search {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -516,10 +641,15 @@
 }
 
 .desktop-ledger-table-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
 }
 
 .desktop-ledger-table-panel header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -538,11 +668,35 @@
   font-weight: 600;
 }
 
+.desktop-ledger-table-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: max(380px, calc(100dvh - 360px));
+  overflow: hidden;
+}
+
 .desktop-ledger-table-scroll {
-  max-height: max(420px, calc(100dvh - 300px));
+  position: absolute;
+  inset: 0;
+  max-height: none;
   overflow: auto;
+  overscroll-behavior: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
+}
+
+.desktop-ledger-table-panel > .desktop-ledger-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: max(260px, calc(100dvh - 420px));
+}
+
+.desktop-ledger-table-panel > .desktop-ledger-empty p {
+  margin: 0;
 }
 
 .desktop-ledger-table-scroll table {
@@ -605,6 +759,15 @@
   border-bottom: 0;
 }
 
+.desktop-ledger-row {
+  cursor: pointer;
+}
+
+.desktop-ledger-table-scroll tbody tr td {
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
 .desktop-ledger-table-scroll tbody tr:hover:not([data-selected]) td {
   background-color: var(--ui-surface-low);
 }
@@ -628,7 +791,8 @@
   font-weight: 700;
   text-align: left;
   overflow-wrap: anywhere;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .desktop-ledger-row-button:hover {
@@ -636,6 +800,28 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.desktop-ledger-row-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.desktop-ledger-purchase-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background-color: var(--ui-ink-subtle);
+  box-shadow: 0 0 0 1px var(--ui-border-hairline) inset;
+}
+
+.desktop-ledger-purchase-dot[data-status='pending'] { background-color: var(--ui-info-fg); }
+.desktop-ledger-purchase-dot[data-status='purchased'] { background-color: var(--ui-ok-fg); }
+.desktop-ledger-purchase-dot[data-status='partial'] { background-color: var(--ui-warn-fg); }
+.desktop-ledger-purchase-dot[data-status='unavailable'] { background-color: var(--ui-danger-fg); }
+.desktop-ledger-purchase-dot[data-status='cancelled'] { background-color: var(--ui-ink-muted); }
 
 .desktop-ledger-money {
   white-space: nowrap;
@@ -645,12 +831,13 @@
 
 /* Right Detail Inspector */
 .desktop-ledger-detail {
-  position: sticky;
-  top: calc(var(--ui-topbar-height) + 14px);
-  max-height: calc(100dvh - var(--ui-topbar-height) - 28px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  position: static;
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
   min-height: 160px;
   padding: 16px;
 }
@@ -689,12 +876,14 @@
 @media (max-width: 960px) {
   .desktop-ledger-grid {
     grid-template-columns: minmax(0, 1fr);
+    align-items: start;
   }
 
   .desktop-ledger-queue,
   .desktop-ledger-detail {
     position: static;
     max-height: none;
+    overflow: visible;
   }
 
   .desktop-ledger-queue-list {
@@ -702,8 +891,24 @@
     gap: 6px;
   }
 
+  .desktop-ledger-queue-list--status {
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  }
+
+  .desktop-ledger-table-wrap {
+    position: static;
+    flex: none;
+    min-height: 0;
+  }
+
   .desktop-ledger-table-scroll {
+    position: static;
+    inset: auto;
     max-height: min(52dvh, 460px);
+  }
+
+  .desktop-ledger-table-panel > .desktop-ledger-empty {
+    min-height: 220px;
   }
 }
 
@@ -719,6 +924,10 @@
 
   .desktop-ledger-queue-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .desktop-ledger-queue-list--status {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .desktop-ledger-table-scroll th,

@@ -214,9 +214,10 @@
     box-sizing: border-box;
   }
   .tm-sheet-detail :is(.booth-edit-actions, .task-entry-actions, .live-field-detail-actions) { flex-wrap: wrap; }
-  .tm-filter-fields, .tm-filter-fields label { display: grid; gap: 6px; }
+  .tm-filter-fields, .tm-filter-fields label, .tm-filter-fields .task-management-filter-field { display: grid; gap: 6px; min-width: 0; }
   .tm-filter-fields { gap: 12px; }
   .tm-filter-fields label { color: var(--ui-ink-secondary); font-size: .8rem; }
+  .tm-filter-fields .filter-popover-trigger--field { min-height: 44px; height: 44px; font-size: .88rem; }
   .tm-filter-fields select {
     min-width: 0;
     width: 100%;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loadDesktopLedger, type DesktopLedgerData } from '../lib/desktop-reconciliation.ts';
+import { loadDesktopLedger, resolveDesktopLedgerSelection, type DesktopLedgerData } from '../lib/desktop-reconciliation.ts';
 import { FormalSettlementError, submitFormalSettlement, type FormalCommand,
   type FormalSettlementScope } from '../lib/field-formal-settlement.ts';
 import { FieldWriteRejectedError, executeFieldOperation, withFieldRequestDeadline,
@@ -151,5 +151,42 @@ export function useDesktopReconciliation({ client, userId, teamId, eventId, day,
     saveDraft: (command: ReconciliationCommand) => mutate({ source: 'draft', command }),
     savePurchase: (command: PurchaseCommand) => mutate({ source: 'purchase', command }),
     submitFormal: (command: FormalCommand) => mutate({ source: 'formal', command }),
+  };
+}
+
+export function useDesktopLedgerSelection({ rows, selectedTaskId, onSelectTask }: {
+  rows: readonly ReconciliationLine[];
+  selectedTaskId: string | null;
+  onSelectTask: (id: string | null) => void;
+}) {
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const selectedIndex = useRef(0);
+  // Keep the request's task identity even when a filter temporarily hides its row.
+  const requestTaskId = useRef<string | null>(null);
+  const { current, index, previous, next, directMatched } =
+    resolveDesktopLedgerSelection(rows, selectedRequestId, selectedTaskId, selectedIndex.current);
+
+  useEffect(() => {
+    if (directMatched && index >= 0) selectedIndex.current = index;
+  }, [directMatched, index]);
+
+  useEffect(() => {
+    if (requestTaskId.current !== selectedTaskId) setSelectedRequestId(null);
+  }, [selectedTaskId]);
+
+  function chooseLine(line: ReconciliationLine, index?: number) {
+    selectedIndex.current = index ?? rows.indexOf(line);
+    requestTaskId.current = line.taskId;
+    setSelectedRequestId(line.requestId);
+    onSelectTask(line.taskId);
+  }
+
+  return {
+    current, currentIndex: index, previous, next,
+    position: index >= 0 ? { current: index + 1, total: rows.length } : undefined,
+    chooseLine,
+    stepPrevious() { if (previous) chooseLine(previous, index - 1); },
+    stepNext() { if (next) chooseLine(next, index + 1); },
+    resetIndex() { selectedIndex.current = 0; },
   };
 }
