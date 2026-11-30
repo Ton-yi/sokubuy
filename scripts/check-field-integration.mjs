@@ -721,6 +721,48 @@ try {
     await verify(file);
   }
 
+  stage = 'field completion and deferral sync';
+  const completionSource = await readFile(new URL('../database/field-completion-deferral-sync.sql', import.meta.url));
+  const completionMigration = await readFile(new URL('../supabase/migrations/20261130040000_field_completion_deferral_sync.sql', import.meta.url));
+  const completionFixture = await readFile(new URL('../database/verify-field-completion-deferral-sync.sql', import.meta.url));
+  assert.deepEqual(completionMigration, completionSource, 'Stage 9A migration must match its source byte for byte.');
+  for (const bytes of [completionMigration, completionFixture]) {
+    assert.ok(!bytes.includes(13), 'Stage 9A SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Stage 9A SQL must omit the BOM.');
+  }
+  // A new client talking to the previous schema must get a definitive rejection for both intents.
+  await db.exec(`begin;
+    do $$ declare actor uuid:=gen_random_uuid(); team uuid:=gen_random_uuid(); event uuid:=gen_random_uuid();
+      booth uuid:=gen_random_uuid(); task uuid:=gen_random_uuid(); day date:='2031-06-01';
+    begin
+      insert into auth.users(id) values(actor);
+      insert into public.teams(id,name,created_by) values(team,'Rolling deployment',actor);
+      insert into public.team_members(team_id,user_id,role,display_name) values(team,actor,'owner','Buyer');
+      insert into public.events(id,team_id,name) values(event,team,'Previous schema');
+      insert into public.event_days(team_id,event_id,day) values(team,event,day);
+      perform set_config('request.jwt.claim.sub',actor::text,true);
+      perform set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated','is_anonymous',false)::text,true);
+      set local role authenticated;
+      begin
+        perform public.execute_field_booth_action(team,event,actor,gen_random_uuid(),booth,day,jsonb_build_object(task,'1'),
+          '{"type":"complete_purchase","completed":true}');
+        raise exception 'Pre-upgrade server accepted a purchase-completion command.';
+      exception when invalid_parameter_value then null; end;
+      begin
+        perform public.write_field_booth_deferral(team,event,gen_random_uuid(),jsonb_build_object('kind','resolve_complete',
+          'resolution','signed','revision','1','taskId',task,'boothId',booth,'eventDay',day,'taskVersions',jsonb_build_object(task,'1')));
+        raise exception 'Pre-upgrade server accepted a purchase-and-sign command.';
+      exception when invalid_parameter_value then null; end;
+    end $$;
+    rollback;`);
+  await db.exec(decoder.decode(completionMigration));
+  await verify('verify-field-completion-deferral-sync.sql', decoder.decode(completionFixture));
+  for (const file of ['verify-field-booth-completion.sql', 'verify-field-product-edits.sql', 'verify-field-booth-deferrals.sql',
+    'verify-field-booth-purchase.sql', 'verify-field-booth-purchase-prices.sql', 'verify-field-flexible-quantities.sql',
+    'verify-field-reconciliation.sql', 'verify-field-formal-settlement.sql', 'verify-remove-field-booth.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',

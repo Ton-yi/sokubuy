@@ -76,7 +76,10 @@ begin
     perform public.save_field_booth_product_edit(v_team,v_event,v_reader,gen_random_uuid(),v_task1,versions,v_req_key,'price',510,null);
     raise exception 'Stale patch accepted.'; exception when serialization_failure then null; end;
   begin
-    perform public.save_field_booth_product_edit(v_team,v_event,v_reader,gen_random_uuid(),v_task1,versions,v_req_key,'quantity',4,qty_op);
+    -- Before flexible quantities, the cap was the three requested copies.
+    -- Later schemas allow extra copies up to the physical purchase limit.
+    perform public.save_field_booth_product_edit(v_team,v_event,v_reader,gen_random_uuid(),v_task1,versions,v_req_key,'quantity',
+      case when to_regclass('private.field_booth_unallocated_items') is null then 4 else 1000001 end,qty_op);
     raise exception 'Excess quantity accepted.'; exception when invalid_parameter_value then null; end;
   perform pg_temp.price_actor(v_other_day);
   if exists(select 1 from jsonb_array_elements(public.field_snapshot(v_team,v_event)->'tasks') t where t?'boothProductEdit') then raise exception 'Cross-day preview leaked.'; end if;
