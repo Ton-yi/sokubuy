@@ -763,8 +763,24 @@ try {
     await verify(file);
   }
 
+  stage = 'five-tier priority and portal controls';
+  const prioritySource = await readFile(new URL('../database/five-tier-priority-and-portal-controls.sql', import.meta.url));
+  const priorityMigration = await readFile(new URL('../supabase/migrations/20261130150000_five_tier_priority_and_portal_controls.sql', import.meta.url));
+  const priorityFixture = await readFile(new URL('../database/verify-five-tier-priority-and-portal-controls.sql', import.meta.url));
+  assert.deepEqual(prioritySource, priorityMigration);
+  for (const bytes of [priorityMigration, priorityFixture]) {
+    assert.ok(!bytes.includes(13), 'Item 9 SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Item 9 SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(priorityMigration));
+  await verify('verify-five-tier-priority-and-portal-controls.sql', decoder.decode(priorityFixture));
+  for (const file of ['verify-customer-portal-stage-8m.sql', 'verify-customer-portal-realtime-and-chat.sql',
+    'verify-customer-portal-demand-images.sql', 'verify-customer-portal-policies.sql', 'verify-customer-portal-reversible-links.sql',
+    'verify-customer-portal.sql', 'verify-task-entry.sql', 'verify-booth-info-url.sql',
+    'verify-task-booth-edit.sql', 'verify-task-single-edit.sql']) await verify(file);
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
-  for (const table of ['private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
+  for (const table of ['private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
     'private.customer_portal_chat_permissions', 'private.customer_portal_chat_uploads', 'storage.objects',
     'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',

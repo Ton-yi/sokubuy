@@ -1,3 +1,4 @@
+import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Camera, Check, ChevronLeft, ChevronRight, CircleMinus, ClipboardList, Clock, ExternalLink, Image as ImageIcon, Images, ListChecks, MapPin, MessageCircle, Minus, MoreHorizontal, Pencil, X } from 'lucide-react';
@@ -105,7 +106,7 @@ function canDragRail(target: EventTarget): target is Element {
 }
 
 export default function LiveFieldTaskCard({
-  task, tasks, summary, status, states, priority = task.priority, gestureVersion, preferences, scope,
+  task, tasks, summary, status, states, priority, gestureVersion, preferences, scope,
   selected = false, selecting = false, onSelect, onStartSelect, swipeDirection, onSwipeDirectionChange, onSwipeStart,
   onAction, onImage, mapPreview, deferPanel,
   deferredLabel, provisionalLabel, purchaseSyncLabel, busy = false,
@@ -562,6 +563,7 @@ export default function LiveFieldTaskCard({
               onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
               {...bodyGesture}>
               <strong className="live-field-task__title"><span className="live-field-task__heading">{task.boothCode}</span>
+                <FieldPriorityPill priority={priority} />
                 {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}</strong>
               <span className="live-field-task__products">{products}</span>
               <span className="live-field-task__total"><span>合计</span> {total}</span>

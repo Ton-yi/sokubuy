@@ -1,10 +1,11 @@
+import type { DemandPriority } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandFile, CloudDemandImage } from './cloud-demand-file.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 
 export type { CloudDemandImage } from './cloud-demand-file.ts';
 export type FieldDemandImage = CloudDemandImage & { path?: string };
-export type DemandPriority = 'high' | 'normal' | 'low';
+export type { DemandPriority, EventPriorityMode } from '../domain/priority.ts';
 export type DemandSourceType = 'manual' | 'portal' | 'external_hub';
 export type BoothTaskNote = { text: string; images: FieldDemandImage[]; version: string };
 export type CloudDemandMatch = {

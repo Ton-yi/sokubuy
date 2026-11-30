@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import {
+  FIVE_TIER_PRIORITIES,
+  THREE_TIER_PRIORITIES,
+  PRIORITY_SHORT_LABELS,
+  allowedPrioritiesForEventMode,
+  normalizeAllowedPriorities,
+  resolveEffectivePortalPriorities,
+  type DemandPriority,
+  type EventPriorityMode,
+} from '../domain/priority.ts';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -99,6 +109,7 @@ import {
 import './customer-portal-links.css';
 
 export type CustomerPortalLinksPageProps = {
+  eventPriorityMode?: EventPriorityMode;
   scope: TaskManagementScope;
   eventName: string;
   eventStatus?: string;
@@ -262,6 +273,12 @@ const CONFIGURABLE_FIELDS: readonly {
   { key: 'note', label: '备注', description: '商品补充说明或规格要求' },
 ];
 
+const PRIORITY_FIELD_DESCRIPTIONS: Record<EventPriorityMode, string> = {
+  five_tier: '必得／高／普通／低／随缘购买优先级',
+  three_tier: '高／普通／低购买优先级',
+  off: '当前活动已关闭优先级',
+};
+
 export function readPortalLinkToken(link: CustomerPortalLinkSummary): string | null {
   const candidate = (link as CustomerPortalLinkSummary & { token?: string | null }).token;
   return typeof candidate === 'string' && candidate.length > 0 ? candidate : null;
@@ -386,6 +403,9 @@ function cloneFieldPolicy(policy: CustomerPortalFieldPolicy | null | undefined):
     maxUnitPriceMinor: source.maxUnitPriceMinor,
     priority: source.priority,
     note: source.note,
+    ...(source.allowedPriorities
+      ? { allowedPriorities: normalizeAllowedPriorities(source.allowedPriorities) }
+      : {}),
   };
 }
 
@@ -546,10 +566,12 @@ function LinkOverrideBadges({
   link,
   chatRooms,
   supportsStage8fControls,
+  eventPriorityMode,
 }: {
   link: CustomerPortalLinkSummary;
   chatRooms: readonly CustomerPortalChatRoomOption[];
   supportsStage8fControls: boolean;
+  eventPriorityMode: EventPriorityMode;
 }) {
   const hasFieldOverride = link.fieldPolicyOverride != null;
   const noticeOverride = link.noticeOverride ?? null;
@@ -584,7 +606,7 @@ function LinkOverrideBadges({
         </span>
       )}
       {hasFieldOverride && (
-        <span className="portal-page__badge" data-tone="override" title={summarizePortalFieldPolicy(link.fieldPolicyOverride!)}>
+        <span className="portal-page__badge" data-tone="override" title={summarizePortalFieldPolicy(link.fieldPolicyOverride!, eventPriorityMode)}>
           自定义字段
         </span>
       )}
@@ -766,6 +788,15 @@ function AccessControl({
   );
 }
 
+function policyForSubmit(
+  policy: CustomerPortalFieldPolicy,
+  supportsPriorityControls: boolean,
+): CustomerPortalFieldPolicy {
+  if (supportsPriorityControls) return policy;
+  const { allowedPriorities: _unused, ...legacy } = policy;
+  return legacy;
+}
+
 function FieldPolicyEditor({
   value,
   onChange,
@@ -773,6 +804,8 @@ function FieldPolicyEditor({
   idPrefix,
   compact = false,
   disabled = false,
+  eventPriorityMode,
+  supportsPriorityControls = true,
 }: {
   value: CustomerPortalFieldPolicy;
   onChange: (next: CustomerPortalFieldPolicy) => void;
@@ -780,8 +813,48 @@ function FieldPolicyEditor({
   idPrefix: string;
   compact?: boolean;
   disabled?: boolean;
+  eventPriorityMode: EventPriorityMode;
+  supportsPriorityControls?: boolean;
 }) {
   const readOnly = accessMode === 'read_only';
+  const priorityOff = eventPriorityMode === 'off';
+  const tierSet: readonly DemandPriority[] =
+    eventPriorityMode === 'five_tier' ? FIVE_TIER_PRIORITIES : THREE_TIER_PRIORITIES;
+  const effectiveAllowed = resolveEffectivePortalPriorities(eventPriorityMode, value.allowedPriorities);
+  const effectiveSet = new Set<DemandPriority>(effectiveAllowed);
+  const fullDefault = allowedPrioritiesForEventMode(eventPriorityMode);
+  const matchesFullDefault =
+    effectiveAllowed.length === fullDefault.length &&
+    fullDefault.every(tier => effectiveSet.has(tier));
+  const matchesThreeTier =
+    eventPriorityMode === 'five_tier' &&
+    effectiveAllowed.length === THREE_TIER_PRIORITIES.length &&
+    THREE_TIER_PRIORITIES.every(tier => effectiveSet.has(tier));
+
+  const applyAllowed = (next: readonly DemandPriority[]) => {
+    onChange({ ...value, allowedPriorities: normalizeAllowedPriorities(next) });
+  };
+
+  const toggleTier = (tier: DemandPriority) => {
+    if (effectiveSet.has(tier)) {
+      if (effectiveSet.size <= 1) return;
+      applyAllowed(effectiveAllowed.filter(active => active !== tier));
+      return;
+    }
+    applyAllowed([...effectiveAllowed, tier]);
+  };
+
+  const handlePriorityModeChange = (nextMode: CustomerPortalFieldMode) => {
+    const nextValue: CustomerPortalFieldPolicy = { ...value, priority: nextMode };
+    if (supportsPriorityControls && nextMode !== 'hidden' && !priorityOff) {
+      const currentEffective = resolveEffectivePortalPriorities(eventPriorityMode, value.allowedPriorities);
+      if (currentEffective.length === 0) {
+        nextValue.allowedPriorities = [...allowedPrioritiesForEventMode(eventPriorityMode)];
+      }
+    }
+    onChange(nextValue);
+  };
+
   return (
     <div className="portal-page__policy-editor" data-compact={compact || undefined} data-readonly={readOnly || undefined}>
       <div className="portal-page__subblock-head">
@@ -834,29 +907,112 @@ function FieldPolicyEditor({
         </label>
 
         {CONFIGURABLE_FIELDS.map(field => {
+          if (field.key === 'priority' && priorityOff) return null;
           const mode = value[field.key];
           const labelId = `${idPrefix}-field-${field.key}`;
+          const description =
+            field.key === 'priority' ? PRIORITY_FIELD_DESCRIPTIONS[eventPriorityMode] : field.description;
+          const onModeChange = (nextMode: CustomerPortalFieldMode) => {
+            if (field.key === 'priority') {
+              handlePriorityModeChange(nextMode);
+              return;
+            }
+            onChange({ ...value, [field.key]: nextMode });
+          };
+          const showPriorityTiers = supportsPriorityControls && field.key === 'priority' && !priorityOff && mode !== 'hidden';
+          const lastActive = effectiveSet.size <= 1;
           return (
-            <div key={field.key} className="portal-page__policy-row" data-mode={mode}>
-              <div className="portal-page__policy-row-text">
-                <strong id={labelId}>{field.label}</strong>
-                <small>{field.description}</small>
+            <Fragment key={field.key}>
+              <div className="portal-page__policy-row" data-mode={mode}>
+                <div className="portal-page__policy-row-text">
+                  <strong id={labelId}>{field.label}</strong>
+                  <small>{description}</small>
+                </div>
+                <SegmentedControl<CustomerPortalFieldMode>
+                  aria-labelledby={labelId}
+                  size="sm"
+                  scene="crisp"
+                  disabled={disabled}
+                  value={mode}
+                  onValueChange={onModeChange}
+                >
+                  {(['hidden', 'optional', 'required'] as CustomerPortalFieldMode[]).map(option => (
+                    <SegmentedControlItem key={option} value={option}>
+                      {fieldModeLabels[option]}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
               </div>
-              <SegmentedControl<CustomerPortalFieldMode>
-                aria-labelledby={labelId}
-                size="sm"
-                scene="crisp"
-                disabled={disabled}
-                value={mode}
-                onValueChange={nextMode => onChange({ ...value, [field.key]: nextMode })}
-              >
-                {(['hidden', 'optional', 'required'] as CustomerPortalFieldMode[]).map(option => (
-                  <SegmentedControlItem key={option} value={option}>
-                    {fieldModeLabels[option]}
-                  </SegmentedControlItem>
-                ))}
-              </SegmentedControl>
-            </div>
+              {showPriorityTiers && (
+                <div className="portal-page__policy-row portal-page__policy-row--tiers" data-mode={mode}>
+                  <div className="portal-page__priority-tiers-head">
+                    <span className="portal-page__priority-tiers-label">可用优先级档位</span>
+                    {eventPriorityMode === 'five_tier' && (
+                      <div className="portal-page__priority-quick">
+                        <button
+                          type="button"
+                          className="portal-page__priority-quick-pill"
+                          data-active={matchesThreeTier || undefined}
+                          aria-pressed={matchesThreeTier}
+                          disabled={disabled}
+                          onClick={() => applyAllowed(THREE_TIER_PRIORITIES)}
+                        >
+                          3 档
+                        </button>
+                        <button
+                          type="button"
+                          className="portal-page__priority-quick-pill"
+                          data-active={matchesFullDefault || undefined}
+                          aria-pressed={matchesFullDefault}
+                          disabled={disabled}
+                          onClick={() => applyAllowed(FIVE_TIER_PRIORITIES)}
+                        >
+                          5 档
+                        </button>
+                      </div>
+                    )}
+                    {eventPriorityMode === 'three_tier' && !matchesFullDefault && (
+                      <div className="portal-page__priority-quick">
+                        <button
+                          type="button"
+                          className="portal-page__priority-quick-pill"
+                          data-active={matchesFullDefault || undefined}
+                          aria-pressed={matchesFullDefault}
+                          disabled={disabled}
+                          onClick={() => applyAllowed(THREE_TIER_PRIORITIES)}
+                        >
+                          3 档全开
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="portal-page__priority-tiers" role="group" aria-label="可用优先级档位">
+                    {tierSet.map(tier => {
+                      const active = effectiveSet.has(tier);
+                      const lockedActive = active && lastActive;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          className="portal-page__priority-tier"
+                          data-tier={tier}
+                          aria-pressed={active}
+                          aria-disabled={lockedActive || undefined}
+                          disabled={disabled}
+                          title={lockedActive ? '至少保留 1 个可用档位' : undefined}
+                          onClick={() => toggleTier(tier)}
+                        >
+                          {PRIORITY_SHORT_LABELS[tier]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {lastActive && (
+                    <small className="portal-page__priority-tiers-hint">至少保留 1 个可用档位</small>
+                  )}
+                </div>
+              )}
+            </Fragment>
           );
         })}
       </div>
@@ -1054,6 +1210,8 @@ type RuleContext = {
   chatRooms: readonly CustomerPortalChatRoomOption[];
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
+  supportsPriorityControls: boolean;
+  eventPriorityMode: EventPriorityMode;
 };
 
 const groupTitles: Record<GroupId, string> = {
@@ -1141,7 +1299,8 @@ function rulePayload(rules: Rules, context: RuleContext) {
   const realtimeMode: OverrideChoice = realtime === null ? 'inherit' : 'custom';
   return {
     accessMode: rules.accessMode,
-    policyMode, fieldPolicyOverride: policyMode === 'custom' ? rules.policy : null,
+    policyMode,
+    fieldPolicyOverride: policyMode === 'custom' ? policyForSubmit(rules.policy, context.supportsPriorityControls) : null,
     noticeMode, noticeOverride: noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : null,
     realtimeMode, allowRealtimeImportOverride: realtime, cutoffLocked: rules.cutoff,
     chatPermissionsMode,
@@ -1251,7 +1410,7 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
   return <div className="portal-page__override-section">
     <PortalPolicyPresetBar scope={scope} profiles={profiles} selectedId={preset?.profileId ?? null} loadedPreset={preset}
       mode={isPureInherit ? 'inherit' : 'custom'} accessMode={value.accessMode} defaultExpiryDays={days}
-      policy={policy} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
+      policy={policyForSubmit(policy, context.supportsPriorityControls)} notice={notice} allowRealtimeImport={value.allowRealtimeImportOverride ?? defaults.allowRealtimeImport}
       cutoffLocked={rules.cutoff} defaultChatPermissions={grants}
       supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
       onSelect={select} onTrack={profile => {
@@ -1293,9 +1452,11 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
             customLabel="自定义" disabled={busy} />
         </div>
         {rules.policyMode === 'inherit'
-          ? <p className="portal-page__flat-summary">{summarizePortalFieldPolicy(defaults.fieldPolicy)}</p>
+          ? <p className="portal-page__flat-summary">{summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode)}</p>
           : <FieldPolicyEditor value={rules.policy} onChange={policy => patch({ policy })}
-              accessMode={rules.accessMode} idPrefix={id} disabled={busy} compact />}
+              accessMode={rules.accessMode} idPrefix={id} disabled={busy} compact
+              eventPriorityMode={context.eventPriorityMode}
+              supportsPriorityControls={context.supportsPriorityControls} />}
       </section>
       <section className="portal-page__flat-section">
         <div className="portal-page__flat-section-head">
@@ -1662,7 +1823,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                   <strong>末 4 位：{matched.link.tokenHint} · {accessSummary(matched.link.accessMode)}</strong>
                   <span>{matched.link.expiresAt ? '有效至 ' + formatTime(matched.link.expiresAt) : '永不过期'}</span>
                   <span>{realtimeSummary(matched.link.effectiveAllowRealtimeImport, matched.link.effectiveCutoffLocked)}</span>
-                  <span>{summarizePortalFieldPolicy(matched.link.effectiveFieldPolicy)} · {matched.link.effectiveNotice ? '首次告知已开启' : '无告知'}</span>
+                  <span>{summarizePortalFieldPolicy(matched.link.effectiveFieldPolicy, context.eventPriorityMode)} · {matched.link.effectiveNotice ? '首次告知已开启' : '无告知'}</span>
                   <span>聊天：{summarizePortalChatPermissions(matched.link.chatPermissions, context.chatRooms)}</span>
                   {!existingUrl && <small>此旧版链接未保存明文密钥，无法直接复制，请选择「以当前设置重新轮换」。</small>}
                   {matched.link.status === 'expired' && <small>原链接已过期，请重新轮换。</small>}
@@ -2033,7 +2194,9 @@ function EventSettingsPanel({
   profiles,
   supportsStage8fControls,
   supportsStage8mControls,
+  supportsPriorityControls,
   chatRooms,
+  eventPriorityMode,
   onProfileChange,
   onDirtyChange,
   onSaved,
@@ -2044,7 +2207,9 @@ function EventSettingsPanel({
   profiles: readonly CustomerPortalProfile[];
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
+  supportsPriorityControls: boolean;
   chatRooms: RuleContext['chatRooms'];
+  eventPriorityMode: EventPriorityMode;
   onProfileChange: ProfileChange;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (settings: CustomerPortalEventSettings) => void;
@@ -2239,7 +2404,7 @@ function EventSettingsPanel({
           defaultAccessMode: accessMode,
           defaultExpiryDays,
           ...(supportsStage8fControls ? { allowRealtimeImport, cutoffLocked } : {}),
-          fieldPolicy,
+          fieldPolicy: policyForSubmit(fieldPolicy, supportsPriorityControls),
           notice: normalizedNotice,
           sourceProfileId,
         },
@@ -2344,7 +2509,7 @@ function EventSettingsPanel({
         <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" selectedId={sourceProfileId} loadedPreset={loadedPreset}
           accessMode={accessMode} defaultExpiryDays={resolvedDays === 'invalid' ? undefined : resolvedDays}
           defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
-          policy={fieldPolicy} notice={normalizedNotice}
+          policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
           allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
           supportsStage8fControls={supportsStage8fControls} disabled={busy || resolvedDays === 'invalid'} onChange={onProfileChange}
           onRefresh={onRefresh} onBusyChange={setPresetBusy}
@@ -2435,6 +2600,8 @@ function EventSettingsPanel({
               accessMode={accessMode}
               idPrefix={`${id}-event-policy`}
               disabled={busy}
+              eventPriorityMode={eventPriorityMode}
+              supportsPriorityControls={supportsPriorityControls}
             />
           </section>
           <div className="portal-page__settings-secondary">
@@ -2507,6 +2674,7 @@ export default function CustomerPortalLinksPage({
   scope,
   eventName,
   eventStatus,
+  eventPriorityMode = 'three_tier',
   onOpenTasks,
   onOpenReconciliation,
 }: CustomerPortalLinksPageProps) {
@@ -2616,6 +2784,8 @@ export default function CustomerPortalLinksPage({
   const profiles = data?.profiles ?? [];
   const supportsStage8fControls = Boolean(data?.supportsStage8fControls);
   const supportsStage8mControls = Boolean(data?.supportsStage8mControls);
+  const supportsPriorityControls = Boolean(data?.supportsPriorityControls);
+  const effectiveEventPriorityMode: EventPriorityMode = data?.eventPriorityMode ?? eventPriorityMode;
 
   const onProfileChange: ProfileChange = (id, saved) => {
     listRequest.current?.abort();
@@ -2873,7 +3043,8 @@ export default function CustomerPortalLinksPage({
   }
 
   const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, chatRooms: data?.chatRooms ?? [],
-    supportsStage8fControls, supportsStage8mControls, onProfileChange, onRefresh: () => void refresh() };
+    supportsStage8fControls, supportsStage8mControls, supportsPriorityControls, eventPriorityMode: effectiveEventPriorityMode,
+    onProfileChange, onRefresh: () => void refresh() };
 
   function openSettings(link: CustomerPortalLinkSummary) {
     setConflictNotice('');
@@ -3169,7 +3340,7 @@ export default function CustomerPortalLinksPage({
             <span className="portal-page__event-preset-ribbon-summary">{[
               accessSummary(eventSettings.defaultAccessMode), daysSummary(eventSettings.defaultExpiryDays),
               supportsStage8fControls && realtimeSummary(eventSettings.allowRealtimeImport, eventSettings.cutoffLocked),
-              summarizePortalFieldPolicy(eventSettings.fieldPolicy), eventSettings.notice.enabled ? '首次告知已开启' : '无告知',
+              summarizePortalFieldPolicy(eventSettings.fieldPolicy, effectiveEventPriorityMode), eventSettings.notice.enabled ? '首次告知已开启' : '无告知',
             ].filter(Boolean).join(' · ')}</span>
             {data.chatRooms.length > 0 && <span className="portal-page__event-preset-ribbon-chat">聊天：{summarizePortalChatPermissions(eventSettings.defaultChatPermissions, data.chatRooms)}</span>}
             <button type="button" className="portal-page__event-preset-ribbon-jump" onClick={() => setTab('settings')}>编辑默认规则 →</button>
@@ -3398,7 +3569,7 @@ export default function CustomerPortalLinksPage({
                                     {accessLabels[link.accessMode]}
                                   </span>
                                 )}
-                                <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} />
+                                <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
                                 {customer.sourceSystem && (
                                   <span className="portal-page__source">{customer.sourceSystem}</span>
                                 )}
@@ -3460,7 +3631,7 @@ export default function CustomerPortalLinksPage({
                                   {accessLabels[link.accessMode]}
                                 </span>
                               )}
-                              <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} />
+                              <LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
                               {customer.sourceSystem && (
                                 <span className="portal-page__source">{customer.sourceSystem}</span>
                               )}
@@ -3597,7 +3768,9 @@ export default function CustomerPortalLinksPage({
                 scope={stableScope}
                 eventSettings={eventSettings}
                 profiles={profiles}
-                supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls} chatRooms={data.chatRooms}
+                supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
+                supportsPriorityControls={supportsPriorityControls} chatRooms={data.chatRooms}
+                eventPriorityMode={effectiveEventPriorityMode}
                 onProfileChange={onProfileChange}
                 onDirtyChange={setSettingsDirty}
                 onRefresh={() => void refresh()}

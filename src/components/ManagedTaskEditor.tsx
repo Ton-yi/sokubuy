@@ -1,3 +1,4 @@
+import { selectablePrioritiesForEventMode, PRIORITY_SHORT_LABELS, type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementItem } from '../lib/booth-management.ts';
 import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-management-stage-8l.ts';
@@ -14,6 +15,7 @@ import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, ma
 import { TaskBoothInput, useTaskBoothInput } from './TaskBoothInput.tsx';
 
 type Props = {
+  priorityMode?: EventPriorityMode;
   scope: TaskManagementScope;
   task: ManagedTask;
   catalog?: TaskEntryCatalog;
@@ -37,7 +39,7 @@ type Attempt = { steps: SaveStep[]; completed: string[] };
 const noBooths = [] as const;
 const hallLabel = (hall: TaskEntryHall) => [hall.venueName, hall.name].filter(Boolean).join(' · ');
 
-export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange }: Props) {
+export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange }: Props) {
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const sourceDay = row.eventDay ?? null;
@@ -91,7 +93,7 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
   const prioritySiblings = boothTasks.filter(sibling => row.customerDemandId && sibling.row.customerDemandId === row.customerDemandId
     && sibling.row.orderNoteCustomerId === row.orderNoteCustomerId && sibling.row.taskId !== row.taskId);
   const priorityLocked = managedProductLocked(task) || prioritySiblings.some(managedProductLocked);
-  const priorityChanged = !priorityLocked && priority !== row.priority;
+  const priorityChanged = priorityMode !== 'off' && !priorityLocked && priority !== row.priority;
   const orderChanged = priorityChanged || note !== (row.note ?? '') || imagesChanged;
   const productChanged = !!invalid || Object.keys(patch).length > 0 || locationChanged || nameChanged;
 
@@ -225,9 +227,10 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
     if (appended.length) {
       if (!canAppend || !booth.booth) throw new Error('请选择可添加任务的地图摊位。');
       const writeEntry = createTaskEntryWriter(scope);
+      const appendPriority = priorityLocked ? row.priority : priority;
       const draft: TaskEntryDraft = { boothId: booth.booth.id, joinedBoothId: booth.joined?.right.id,
         anchorTaskId: row.taskId, customerId: row.orderNoteCustomerId, customerName: row.customerName,
-        priority: priorityLocked ? row.priority : priority, items: appended.map((item, index) => {
+        priority: selectablePrioritiesForEventMode(priorityMode).includes(appendPriority) ? appendPriority : 'normal', items: appended.map((item, index) => {
           const name = item.itemName.trim();
           if (!name) throw new Error(`请输入追加商品 ${index + 1} 的名称。`);
           return { name, quantity: taskEntryAmount(item.quantity, '需求数量', 1, 1_000_000)!,
@@ -298,10 +301,10 @@ export default function ManagedTaskEditor({ scope, task, catalog, days, lockedDa
         onChange={() => { setBoothEdited(true); clearAttempt(); }} message={locationError || undefined} />
       {locationLocked && !locked && <p className="booth-edit-hint">此任务的摊位和日期受结算保护。</p>}
     </div>
-    <label>优先级<select value={priority} disabled={inputsDisabled || priorityLocked || row.boothIsMapped === false} onChange={event => {
+    {priorityMode !== 'off' && <label>优先级<select value={priority} disabled={inputsDisabled || priorityLocked || row.boothIsMapped === false} onChange={event => {
       clearAttempt();
       setPriority(event.target.value as typeof priority);
-    }}><option value="normal">普通</option><option value="high">高</option><option value="low">低</option></select></label>
+    }}>{selectablePrioritiesForEventMode(priorityMode, row.priority).map(tier => <option key={tier} value={tier}>{PRIORITY_SHORT_LABELS[tier]}</option>)}</select></label>}
     <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages} noteImagesHd={noteImagesHd}
       disabled={inputsDisabled || row.boothIsMapped === false} onChange={change => {
         clearAttempt();

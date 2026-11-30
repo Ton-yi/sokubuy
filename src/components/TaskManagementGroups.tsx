@@ -1,3 +1,4 @@
+import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
@@ -38,6 +39,7 @@ type HallGroup = {
 type DayGroup = { day: string | null; halls: Map<string, HallGroup> };
 
 type Props = {
+  priorityMode?: EventPriorityMode;
   tasks: readonly ManagedTask[];
   catalog?: TaskEntryCatalog;
   colSpan: number;
@@ -153,7 +155,7 @@ function buildGroups(tasks: readonly ManagedTask[], halls: readonly TaskEntryHal
   return { days, taskGroups };
 }
 
-export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
+export default function TaskManagementGroups({ priorityMode = 'three_tier', tasks, catalog, colSpan, dayLabel, renderTask, selectedDay, selectedHall,
   showEmptyHalls = true, hideCustomerRows = false, activeTaskId, activeBoothId, lockedDays,
   onSelectBooth, onQuickAddBooth, onAddHall }: Props) {
   const { days, taskGroups } = useMemo(() => buildGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
@@ -272,15 +274,13 @@ export default function TaskManagementGroups({ tasks, catalog, colSpan, dayLabel
               </Fragment>)}
               {boothExpanded && !hideCustomerRows && customers.map(customer => {
                 const customerExpanded = !collapsed.has(customer.id);
-                const firstPriority = customer.tasks[0].row.priority;
-                const priority = customer.tasks.every(task => task.row.priority === firstPriority) ? firstPriority : undefined;
+                const priority = highestPriority(customer.tasks.map(task => task.row.priority));
                 return <Fragment key={customer.id}>
                   <tr className="task-management-group task-management-group-customer"><td colSpan={colSpan}>
                     <button type="button" className="task-management-group-toggle" aria-expanded={customerExpanded}
                       onClick={() => toggle(customer.id)}>
                       <ChevronRight size={13} aria-hidden="true" /><strong>{customer.name || '未指定客户'}</strong>
-                      {priority === 'high' && <span className="task-management-group-priority">高优先级</span>}
-                      {priority === 'low' && <span className="task-management-group-meta">低优先级</span>}
+                      {priorityMode !== 'off' && priority && priority !== 'normal' && <span className="task-management-group-priority" data-priority={priority}>{PRIORITY_VERBOSE_LABELS[priority]}</span>}
                       <span className="task-management-group-meta ui-num">{customer.tasks.length} 项商品</span>
                     </button>
                   </td></tr>

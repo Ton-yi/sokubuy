@@ -1,3 +1,5 @@
+import { FieldPriorityPill } from './FieldPriorityPill.tsx';
+import type { DemandPriority } from '../domain/priority.ts';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
@@ -5,6 +7,7 @@ import './field-detail-sheet.css';
 
 export type FieldDetailHeaderOptions = {
   subtitle: string;
+  priority?: DemandPriority;
   subtitleEnd?: ReactNode;
   status?: ReactNode;
   titleCode?: string;
@@ -14,7 +17,7 @@ export type FieldDetailHeaderOptions = {
   actions: readonly { label: string; icon: LucideIcon; onSelect: (trigger: HTMLButtonElement) => void; disabled?: boolean }[];
 };
 
-export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
+export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitleEnd, anchorMenu, status, titleCode, titleCircleName, titleHref, onOpenTitleLink, actions, onClose, closeLabel }: FieldDetailHeaderOptions & {
   title: string; titleId: string; onClose: () => void; closeLabel: string; anchorMenu: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -81,7 +84,7 @@ export function FieldDetailHeader({ title, titleId, subtitle, subtitleEnd, ancho
       <X size={18} />
     </button>
     {(subtitle || subtitleEnd) && <small className="field-detail-subtitle" title={subtitle}>
-      <span>{subtitle}</span>{subtitleEnd}
+      <span>{subtitle}</span><FieldPriorityPill priority={priority} />{subtitleEnd}
     </small>}
     {status && <div className="field-detail-header-status" data-no-swipe>{status}</div>}
     <h2 id={titleId} title={title} data-has-link={hasTitleLink || undefined}>

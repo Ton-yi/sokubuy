@@ -1,3 +1,4 @@
+import { isDemandPriority, type DemandPriority } from '../domain/priority.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
 
 export const CLOUD_DEMAND_FORMAT = 'stallrun.demand-import.v2';
@@ -37,7 +38,7 @@ export interface CloudDemandRequest {
   unitLabel: string;
   maxUnitPriceMinor: number | null;
   requestImage: CloudDemandImage[];
-  priority: 'high' | 'normal' | 'low';
+  priority: DemandPriority;
   note: string;
 }
 export interface CloudDemandFile {
@@ -196,7 +197,7 @@ function parse(textValue: string, bundled: boolean): CloudDemandFile {
     const row = object(item, label, ['externalRequestId', 'boothRef', 'customerRef', 'itemName', 'quantityRequested', 'unitLabel',
       'maxUnitPriceMinor', 'requestImage', 'priority', 'note']);
     const priority = row.priority === undefined ? 'normal' : row.priority;
-    if (priority !== 'high' && priority !== 'normal' && priority !== 'low') invalid(`${label}优先级`, '应为 high、normal 或 low');
+    if (!isDemandPriority(priority)) invalid(`${label}优先级`, '应为 must、high、normal、low 或 casual');
     return {
       externalRequestId: identifier(row.externalRequestId, `${label}编号`), ...references(row, label),
       itemName: text(row.itemName, `${label}商品名`, 300), quantityRequested: integer(row.quantityRequested, `${label}购买数量`, 1, 1_000_000),

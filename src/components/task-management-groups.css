@@ -448,3 +448,15 @@
     opacity: 0.78;
   }
 }
+
+.task-management-group-priority[data-priority='must'] {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  border-color: var(--ui-danger-border);
+}
+.task-management-group-priority:is([data-priority='low'], [data-priority='casual']) {
+  background-color: transparent;
+  color: var(--ui-ink-muted);
+  border-color: currentColor;
+}
+.task-management-group-priority[data-priority='casual'] { border-style: dashed; }

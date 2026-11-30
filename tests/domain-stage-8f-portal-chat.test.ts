@@ -173,6 +173,7 @@ function makePortalTask(overrides: Partial<CustomerPortalTask> = {}): CustomerPo
     settlementFrozen: false,
     settlementLocationLocked: false,
     locked: false,
+    priorityLocked: overrides.locked ?? false,
     lockReason: null,
     ...overrides,
   };
@@ -181,6 +182,7 @@ function makePortalTask(overrides: Partial<CustomerPortalTask> = {}): CustomerPo
 function makePortalSnapshot(overrides: Partial<CustomerPortalSnapshot> = {}): CustomerPortalSnapshot {
   return {
     portal: {
+      supportsBoothPriority: true, priorityMode: 'three_tier', allowedPriorities: ['high', 'normal', 'low'],
       linkId: LINK_ID,
       fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
       notice: null,

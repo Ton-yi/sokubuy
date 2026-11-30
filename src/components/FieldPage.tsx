@@ -1,3 +1,5 @@
+import { highestPriority, isDemandPriority } from '../domain/priority.ts';
+import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -538,7 +540,8 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
               {sharedRequests.status !== 'ready' && <p className="field-shared-empty">{sharedRequests.status === 'loading' ? '正在读取共享需求…' : '共享需求暂不可读，请使用上方刷新按钮重试。'}</p>}
             </section>}
             {sharedRequests && state.requests.length > 0 && <div className="field-section-heading"><h2>本机演练待办</h2><p>此设备的测试记录，不会更改共享清单。</p></div>}
-            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong><span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 需求数量 ${Number.isSafeInteger(booth.quantity) ? booth.quantity : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
+            <div className="field-task-list">{booths.filter(booth => booth.requests.length).map(booth => <button key={booth.code} className={`field-task-card ${tone(booth.code)}`} onClick={event => openBooth(booth.code, event.currentTarget)}><div><strong>{booth.code}</strong>{fixture && <FieldPriorityPill priority={highestPriority(
+              booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.priority).filter(isDemandPriority))} />}<span>{booth.recorded === booth.requests.length ? '已记录' : `${booth.requests.length - booth.recorded} 项待记录`}</span></div><h2>{booth.requests.map(row => row.itemName).join(' / ')}</h2><p>{booth.requests.length} 项需求{fixture ? ` · ${new Set(booth.requests.map(row => fixture.hall.requestsById.get(row.id)?.customerRef)).size} 位客户` : ` · 需求数量 ${Number.isSafeInteger(booth.quantity) ? booth.quantity : '超出可显示范围'}`}<ChevronRight size={18} /></p></button>)}</div>
             {!booths.some(booth => booth.requests.length) && !sharedRequests && <div className="field-empty"><Search size={26} /><h2>没有符合条件的需求</h2><p>换个摊位号、商品名或筛选试试。</p></div>}
           </section>
           <section className="field-differences" hidden={tab !== 'differences'}>
@@ -589,7 +592,7 @@ function FieldWorkbench({ onBack, activity, scope, maps, onMapChange, mapListNot
         })}</div>}
         {request && entry && task && <div className="field-detail">
           {requestMeta && <p className="field-fixture-customer">{requestMeta.customerName} · {requestMeta.customerRef}</p>}
-          <h3>{request.itemName}</h3>
+          <h3>{request.itemName} <FieldPriorityPill priority={requestMeta?.priority} /></h3>
           {request.note && <p className="field-request-note">{request.note}</p>}
           {requestMeta?.boothCustomerNote && <p className="field-fixture-note"><strong>客户在此摊位的备注</strong>{requestMeta.boothCustomerNote}</p>}
           <div className="field-original"><span>需求数量 <strong>{request.quantityRequested}</strong></span><span>单价上限 <strong>{request.maxUnitPriceJpy === null ? '未设置' : money(request.maxUnitPriceJpy)}</strong></span></div>

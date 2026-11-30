@@ -1,3 +1,4 @@
+import { isDemandPriority, type DemandPriority } from '../domain/priority.ts';
 import {
   BOOTH_PREFIX_CHAR_CLASS, createEventMapSnapshot, createPurchaseRequest, matchBoothLabel, normalizeBoothCodeInput, publishTemplate,
   type BoothCell, type WorkbenchState,
@@ -23,7 +24,7 @@ export interface FixtureRequestDetails {
   customerRef: string;
   customerName: string;
   unitLabel: string;
-  priority: 'high' | 'normal' | 'low';
+  priority: DemandPriority;
   boothCustomerNote?: string;
 }
 
@@ -206,7 +207,7 @@ export function buildFixtureRehearsal(value: unknown, eventScope = fixtureEventI
       return boothRequests.map(row => {
         const id = field(row.externalRequestId, '需求编号'), customerRef = field(row.customerRef, '客户编号');
         const priority = row.priority ?? 'normal';
-        if (priority !== 'high' && priority !== 'normal' && priority !== 'low') invalid('需求优先级');
+        if (!isDemandPriority(priority)) invalid('需求优先级');
         details.set(id, {
           customerRef, customerName: customers.get(customerRef)!, unitLabel: field(row.unitLabel, '购买单位', 24), priority,
           boothCustomerNote: notes.get(noteKey(booth.ref, customerRef)),

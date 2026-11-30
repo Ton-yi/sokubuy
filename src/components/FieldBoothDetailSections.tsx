@@ -1,3 +1,5 @@
+import { highestPriority, type EventPriorityMode } from '../domain/priority.ts';
+import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { boothProductSaving } from './useBoothProductEdits.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -119,13 +121,14 @@ export function FieldProductEditStatus({ status, onRetry }: { status?: string; o
   </p>;
 }
 
-export function FieldBoothProducts({ compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync, onStepQuantity }: Props & {
-  compact?: boolean; states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
+export function FieldBoothProducts({ priorityMode, compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync, onStepQuantity }: Props & {
+  priorityMode?: EventPriorityMode; compact?: boolean; states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
   syncStatus?: string; retrySync?: () => void;
   onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
   onStepQuantity?: (productKey: string, delta: -1 | 1) => void;
 }) {
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
+  const mixedPriority = priorityMode !== 'off' && rows.some(row => row.priority !== rows[0]?.priority);
   const workingRows = useMemo(() => states ? boothRecordingRows(rows, states) : [], [rows, states]);
   const summary = useMemo(() => states ? boothProductSummary(rows, workingRows, states, edits ?? new Map()) : undefined, [rows, workingRows, states, edits]);
   const bounds = useMemo(() => onStepQuantity && states ? boothWorkingProductBounds(workingRows, states, edits ?? new Map()) : undefined, [onStepQuantity, workingRows, states, edits]);
@@ -148,7 +151,7 @@ export function FieldBoothProducts({ compact = false, rows, scope, onEdit, edita
         const requested = quantity !== product.quantity ? <small className="booth-product-original">需 {product.quantity}</small> : null;
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
         return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={product.key}>
-          <td><FieldProductName product={product} scope={scope} /></td>
+          <td><FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} />}</td>
           <td className="booth-product-price">{editable && price != null ? <button type="button" className="booth-product-value"
             onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'price', event.currentTarget); }}
             aria-label={'编辑' + product.name + '的实际单价'} aria-description={previousPrice
