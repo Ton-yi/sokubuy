@@ -1,3 +1,5 @@
+import { EVENT_PRIORITY_MODE_DESCRIPTIONS, EVENT_PRIORITY_MODE_LABELS, type EventPriorityMode } from '../domain/priority.ts';
+import { updateEventPriorityMode } from '../lib/event-priority.ts';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
@@ -84,10 +86,51 @@ const CustomerPortalLinksPage = lazy(() => import('./CustomerPortalLinksPage.tsx
 const foregroundRefreshInterval = 15_000;
 
 const workspaceTeamLabel = (team: TeamRow) => team.membershipKind === 'event_guest' ? '仅参与活动' : teamRoleLabels[team.role];
+function PriorityModeSelect({ value, disabled, onChange }: { value: EventPriorityMode; disabled: boolean; onChange: (mode: EventPriorityMode) => void }) {
+  return <label>活动优先级模式<select value={value} disabled={disabled} onChange={event => onChange(event.currentTarget.value as EventPriorityMode)}>
+    {Object.entries(EVENT_PRIORITY_MODE_LABELS).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+  </select></label>;
+}
+
+function EventPrioritySettings({ client, teamId, eventId, userId, mode, disabled, onSaved }: {
+  client: SupabaseClient; teamId: string; eventId: string; userId: string; mode: EventPriorityMode; disabled: boolean;
+  onSaved: (mode: EventPriorityMode) => void;
+}) {
+  const [draft, setDraft] = useState(mode);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => request.current?.abort(), []);
+  async function save() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await updateEventPriorityMode(client, { teamId, eventId, userId }, draft, controller.signal);
+      if (!controller.signal.aborted) onSaved(result.priorityMode);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '保存失败，请重新读取。');
+    } finally {
+      request.current = undefined;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+  return <section className="environment-setup-form">
+    <PriorityModeSelect value={draft} disabled={saving || disabled} onChange={setDraft} />
+    <p>{EVENT_PRIORITY_MODE_DESCRIPTIONS[draft]}</p>
+    <button type="button" className="secondary" disabled={disabled || saving || mode === draft} onClick={() => void save()}>
+      {saving ? '正在保存…' : '保存模式'}
+    </button>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
 const emptySetupInput: SetupInput = { teamName: '', eventName: '', displayName: '', eventDays: [''] };
 function sameSetupInput(first: SetupInput, second: SetupInput): boolean {
   return first.teamName === second.teamName && first.eventName === second.eventName && first.displayName === second.displayName &&
-    first.membershipMode === second.membershipMode && first.configurePassphrase === second.configurePassphrase &&
+    first.priorityMode === second.priorityMode && first.membershipMode === second.membershipMode && first.configurePassphrase === second.configurePassphrase &&
     sameEventDates(first.eventDays, second.eventDays) && sameEventHours(first.eventHours, second.eventHours) &&
     JSON.stringify(first.locations) === JSON.stringify(second.locations);
 }
@@ -178,6 +221,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [selection, setSelection] = useState<WorkspaceSelection | null>(null);
   const [selectionMessage, setSelectionMessage] = useState('');
   const [eventOpen, setEventOpen] = useState(false);
+  const [newEventPriorityMode, setNewEventPriorityMode] = useState<EventPriorityMode>('three_tier');
   const [eventName, setEventName] = useState('');
   const [eventPassphrase, setEventPassphrase] = useState('');
   const [setupPassphrase, setSetupPassphrase] = useState('');
@@ -549,7 +593,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (uncertainAttempt && !retry) { setSetupError('请先核对上次提交的结果，再创建其他团队。'); return; }
     const input: SetupInput = retry?.input ?? {
       teamName: setupInput.teamName.trim(), eventName: setupInput.eventName.trim(), displayName: setupInput.displayName.trim(),
-      eventDays: setupInput.eventDays, membershipMode: 'selected',
+      priorityMode: setupInput.priorityMode, eventDays: setupInput.eventDays, membershipMode: 'selected',
     };
     if (!input.teamName || !input.eventName || !input.displayName) {
       setSetupError('请填写团队名称、活动名称和你的显示名。');
@@ -645,6 +689,19 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         setUncertainAttempt(attempt);
         setSetupError('云端已响应，但创建结果未能确认。请重试上次内容以核对结果。');
         return;
+      }
+      if (attempt.input.priorityMode && attempt.input.priorityMode !== 'three_tier') {
+        try {
+          await updateEventPriorityMode(client, { teamId: result.data.teamId, eventId: result.data.eventId, userId: attempt.userId },
+            attempt.input.priorityMode, new AbortController().signal, attempt.id);
+        } catch {
+          if (mounted.current && verifiedUserId.current === attempt.userId && authVersion.current === authTicket) {
+            setUncertainAttempt(attempt);
+            setSetupError('团队与活动已建立。优先级模式尚未确认，可核对上次创建以重试。');
+          }
+          return;
+        }
+        if (!mounted.current || verifiedUserId.current !== attempt.userId || authVersion.current !== authTicket) return;
       }
       try {
         clearWorkspaceAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
@@ -922,7 +979,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       if (!retry && !validEventDates(eventDates)) { setEventError('请按先后顺序填写有效且不同的日期。'); return; }
       if (!retry && !roster?.members) { setEventError('请先读取团队成员名单。'); return; }
       if ((!retry || retry.input.configurePassphrase) && eventPassphrase.trim()) passphrase = normalizeAccessPassphrase(eventPassphrase);
-      attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(),
+      attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(), priorityMode: newEventPriorityMode,
         eventDays: [...eventDates], eventHours: resolveEventHours(eventHours, eventDates.length), memberIds: [...eventMemberIds].sort(),
         locations: normalizeActivityLocations(eventLocations, eventDates), ...(passphrase ? { configurePassphrase: true } : {}) } };
       if (attempt.userId !== userId) return;
@@ -978,6 +1035,16 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       if (!value || value.teamId !== attempt.input.teamId || typeof value.eventId !== 'string' || !value.eventId || typeof value.duplicate !== 'boolean') {
         setEventError('创建结果尚未确认，请重试上次内容。'); return;
       }
+      if (attempt.input.priorityMode && attempt.input.priorityMode !== 'three_tier') {
+        try {
+          await updateEventPriorityMode(client, { teamId: value.teamId, eventId: value.eventId, userId }, attempt.input.priorityMode, new AbortController().signal, attempt.id);
+        } catch {
+          if (current()) setEventError('活动已建立。优先级模式尚未确认，可核对上次创建以重试。');
+          return;
+        }
+        if (!current()) return;
+      }
+      setNewEventPriorityMode('three_tier');
       try { clearEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt); }
       catch { setEventMessage('活动已建立；浏览器暂时无法清除进度，下次进入可核对同一次操作。'); }
       setPendingEvent(null);
@@ -1861,6 +1928,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 }}><Plus size={17} /><span>创建团队与首场活动</span><ChevronDown size={15} /></button>
               {setupOpen && <form id="workspace-setup-form" className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createWorkspace(pendingAttempt ?? undefined); }}>
                 <label>团队名称<input required maxLength={120} value={setupInput.teamName} onChange={event => editSetup('teamName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，同一跑摊组" /></label>
+                <PriorityModeSelect value={setupInput.priorityMode ?? 'three_tier'} disabled={busy || Boolean(pendingAttempt)}
+                  onChange={priorityMode => setSetupInput(input => ({ ...input, priorityMode }))} />
                 <label>首场活动名称<input required maxLength={200} value={setupInput.eventName} onChange={event => editSetup('eventName', event.target.value)} disabled={busy || Boolean(pendingAttempt)} placeholder="例如，冬季即売会" /></label>
                 {(!pendingAttempt || pendingAttempt.input.configurePassphrase) && <ActivityCreationPassphraseField
                   value={setupPassphrase} pending={Boolean(pendingAttempt)} disabled={busy} onChange={value => {
@@ -1914,6 +1983,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 <form className="environment-setup-form" onSubmit={event => { event.preventDefault(); void createEvent(pendingEvent ?? undefined); }}>
                   <label>活动名称<input required maxLength={200} value={pendingEvent?.input.eventName ?? eventName}
                     disabled={busy || Boolean(pendingEvent)} onChange={event => setEventName(event.currentTarget.value)} /></label>
+                  <PriorityModeSelect value={pendingEvent ? pendingEvent.input.priorityMode ?? 'three_tier' : newEventPriorityMode}
+                    disabled={busy || Boolean(pendingEvent)} onChange={setNewEventPriorityMode} />
                   {(!pendingEvent || pendingEvent.input.configurePassphrase) && <ActivityCreationPassphraseField
                     value={eventPassphrase} pending={Boolean(pendingEvent)} disabled={busy}
                     onChange={value => { setEventPassphrase(value); setEventError(''); }} />}
@@ -2001,12 +2072,17 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             key={`portal:${user.id}:${selectedTeam.id}:${selectedEvent.id}`}
             scope={{ client, teamId: selectedTeam.id, eventId: selectedEvent.id, userId: user.id }}
             eventName={selectedEvent.name}
+            eventPriorityMode={selectedEvent.priorityMode ?? 'three_tier'}
             eventStatus={selectedEvent.status}
             onOpenTasks={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' })}
             onOpenReconciliation={() => onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'reconciliation' })}
           />
         </Suspense>
       )}
+      {!managementOnly && selectedEvent && canManageEvent && eventSection === 'schedule' &&
+        <EventPrioritySettings key={[user.id, selectedEvent.id, selectedEvent.priorityMode].join('/')} client={client} userId={user.id}
+          teamId={selectedTeam.id} eventId={selectedEvent.id} mode={selectedEvent.priorityMode ?? 'three_tier'} disabled={busy}
+          onSaved={priorityMode => setEvents(rows => rows.map(row => row.id === selectedEvent.id ? { ...row, priorityMode } : row))} />}
       {selectedEvent && dayScope ? (
         <div
           hidden={!managementOnly && canManageEvent && eventSection === 'portal' && !mapWorkspace ? true : undefined}

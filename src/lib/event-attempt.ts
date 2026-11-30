@@ -1,9 +1,11 @@
+import { isEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import { sameEventDates, sameEventHours, validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
 import { normalizeActivityLocations, type ActivityLocationsInput } from './activity-locations.ts';
 
 export interface EventInput {
   teamId: string;
   eventName: string;
+  priorityMode?: EventPriorityMode;
   eventDays?: string[];
   eventHours?: (DayHours | null)[];
   memberIds?: string[];
@@ -30,6 +32,7 @@ function checked(value: unknown, userId: string): EventAttempt {
       new Set(attempt.input.memberIds.map(id => id.toLowerCase())).size !== attempt.input.memberIds.length))) {
     throw new Error('活动创建进度无法恢复。');
   }
+  if (attempt.input.priorityMode !== undefined && !isEventPriorityMode(attempt.input.priorityMode)) throw new Error('活动优先级模式无效。');
   if (attempt.input.locations !== undefined && (!attempt.input.eventDays || !attempt.input.eventHours || !attempt.input.memberIds)) {
     throw new Error('活动创建进度无法恢复。');
   }
@@ -37,6 +40,7 @@ function checked(value: unknown, userId: string): EventAttempt {
     throw new Error('活动创建进度无法恢复。');
   }
   return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName,
+    ...(attempt.input.priorityMode ? { priorityMode: attempt.input.priorityMode } : {}),
     ...(attempt.input.eventDays ? { eventDays: [...attempt.input.eventDays] } : {}),
     ...(attempt.input.eventHours ? { eventHours: attempt.input.eventHours.map(hours => hours && { ...hours }) } : {}),
     ...(attempt.input.memberIds ? { memberIds: attempt.input.memberIds.map(id => id.toLowerCase()).sort() } : {}),
@@ -56,7 +60,7 @@ export function saveEventAttempt(storage: StorageLike, projectRef: string, attem
   if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName ||
     !sameEventDates(previous.input.eventDays, value.input.eventDays) || !sameEventHours(previous.input.eventHours, value.input.eventHours) ||
     previous.input.memberIds?.join(',') !== value.input.memberIds?.join(',') ||
-    previous.input.configurePassphrase !== value.input.configurePassphrase ||
+    previous.input.priorityMode !== value.input.priorityMode || previous.input.configurePassphrase !== value.input.configurePassphrase ||
     JSON.stringify(previous.input.locations) !== JSON.stringify(value.input.locations))) {
     throw new Error('请先核对上次活动的创建结果。');
   }

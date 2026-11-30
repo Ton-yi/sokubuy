@@ -1,3 +1,4 @@
+import { selectablePrioritiesForEventMode, PRIORITY_SHORT_LABELS, type EventPriorityMode } from '../domain/priority.ts';
 import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -15,6 +16,7 @@ import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoot
 import './task-entry.css';
 
 type Props = {
+  priorityMode?: EventPriorityMode;
   catalog: TaskEntryCatalog;
   scope?: CustomerSelectionScope;
   customerTaskCounts?: ReadonlyMap<string, number>;
@@ -86,7 +88,7 @@ function DraftImages({ images, onRemove, children }: { images: DraftImage[]; chi
   </ul>;
 }
 
-export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
+export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
   renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
@@ -121,7 +123,9 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
   const [customer, setCustomer] = useState('');
   const [baselineCustomer, setBaselineCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
-  const [priority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
+  const [selectedPriority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
+  const options = selectablePrioritiesForEventMode(priorityMode);
+  const priority = options.includes(selectedPriority) ? selectedPriority : 'normal';
   const [boothDrafts, setBoothDrafts] = useState<Record<string, BoothDraft>>({});
   const [boothUrlDrafts, setBoothUrlDrafts] = useState<Record<string, BoothUrlDraft>>({});
   const [urlPulseKey, setUrlPulseKey] = useState(0);
@@ -520,9 +524,9 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
       <details className="task-entry-advanced" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
         <summary>更多设置</summary>
         <div className="task-entry-advanced-fields">
-          <label>优先级<select value={priority} onChange={event => setPriority(event.currentTarget.value as TaskEntryDraft['priority'])}>
-            <option value="normal">普通</option><option value="high">高</option><option value="low">低</option>
-          </select></label>
+          {priorityMode !== 'off' && <label>优先级<select value={priority} onChange={event => setPriority(event.currentTarget.value as TaskEntryDraft['priority'])}>
+            {options.map(tier => <option key={tier} value={tier}>{PRIORITY_SHORT_LABELS[tier]}</option>)}
+          </select></label>}
           {products.map((product, index) => <label key={product.id}>
             {products.length === 1 ? '单价上限（日元）' : `${product.name.trim() || `商品 ${index + 1}`} · 单价上限（日元）`}
             <input inputMode="numeric" maxLength={20} value={product.cap} placeholder="可留空"

@@ -1,3 +1,4 @@
+import { decodeEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
@@ -5,7 +6,7 @@ export type OutsiderPrivacy = 'low' | 'high';
 export type JoinRole = Exclude<TeamRole, 'owner'>;
 export type AccessSettings = { teamId: string; eventId: string | null; enabled: boolean; revision: number; joinRole: JoinRole; passphrase: string | null };
 export type AccessTeamSpace = { id: string; name: string; role: TeamRole; isMine: boolean; canManage: boolean; membershipKind: 'member' };
-export type AccessEventSpace = { id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
+export type AccessEventSpace = { priorityMode?: EventPriorityMode; id: string; teamId: string; name: string; teamName: string; role: EventRole; teamRole: TeamRole;
   status: string; startsAt: string | null; isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean };
 export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
@@ -134,7 +135,7 @@ export async function loadMyAccessSpaces(client: SupabaseClient, userId: string,
       !['member', 'event_guest'].includes(String(row.membershipKind)) || row.isGuest !== (row.membershipKind === 'event_guest') ||
       !isPrivacy(row.privacy) || typeof row.canViewMemberProfiles !== 'boolean' || (row.isGuest && !isEventManager(role) && row.privacy === 'high' && row.canViewMemberProfiles)) throw new Error('活动清单资料无效。');
     return { id: row.id, teamId: row.teamId, name: row.name, teamName: row.teamName, role, teamRole: row.teamRole,
-      status: row.status, startsAt: row.startsAt as string | null, isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
+      priorityMode: decodeEventPriorityMode(row.priorityMode), status: row.status, startsAt: row.startsAt as string | null, isMine: row.isMine, canManage: row.canManage, isGuest: row.isGuest,
       membershipKind: row.membershipKind as 'member' | 'event_guest', privacy: row.privacy, canViewMemberProfiles: row.canViewMemberProfiles };
   });
   if (new Set(teams.map(row => row.id)).size !== teams.length || new Set(events.map(row => row.id)).size !== events.length) throw new Error('团队与活动清单出现重复资料，请重新读取。');

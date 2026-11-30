@@ -1,9 +1,11 @@
+import { isEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import { validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
 import { normalizeActivityLocations, type ActivityLocationsInput } from './activity-locations.ts';
 
 export interface WorkspaceInput {
   teamName: string;
   eventName: string;
+  priorityMode?: EventPriorityMode;
   displayName: string;
   eventDays?: string[];
   eventHours?: (DayHours | null)[];
@@ -41,11 +43,13 @@ function checkedAttempt(value: unknown, userId: string): WorkspaceAttempt {
   if (input.membershipMode !== undefined && (input.membershipMode !== 'selected' || !input.eventDays || !input.eventHours)) {
     throw new Error('创建进度无法恢复。');
   }
+  if (input.priorityMode !== undefined && !isEventPriorityMode(input.priorityMode)) throw new Error('活动优先级模式无效。');
   if (input.locations !== undefined && (!input.membershipMode || !input.eventDays)) throw new Error('创建进度无法恢复。');
   if (input.configurePassphrase !== undefined && (input.configurePassphrase !== true || !input.locations)) {
     throw new Error('创建进度无法恢复。');
   }
   return { id: attempt.id, userId, input: { teamName: input.teamName, eventName: input.eventName, displayName: input.displayName,
+    ...(input.priorityMode ? { priorityMode: input.priorityMode } : {}),
     ...(input.eventDays ? { eventDays: [...input.eventDays] } : {}),
     ...(input.eventHours ? { eventHours: input.eventHours.map(hours => hours && { ...hours }) } : {}),
     ...(input.membershipMode ? { membershipMode: input.membershipMode } : {}),

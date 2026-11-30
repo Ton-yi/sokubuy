@@ -515,6 +515,7 @@ function ManagementWorkspace({
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
   const numberSelectedInFilter = displayed.filter(({ row }) => selected.has(row.taskId)).length;
+  const priorityMode = data?.snapshot.priorityMode ?? 'three_tier';
   const canWrite = !!data?.snapshot.canWrite && !data.snapshot.finalized;
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
@@ -981,7 +982,7 @@ function ManagementWorkspace({
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (editor === 'add' && catalog) {
-    detail = <TaskEntryPanel key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
+    detail = <TaskEntryPanel priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
@@ -993,7 +994,7 @@ function ManagementWorkspace({
     const boothWritable = mapped && writable && !lockedDates?.includes(row.eventDay ?? null);
     const location = row && catalog?.halls.find(item => item.mapId === row.eventMapId && item.canAdd !== false);
     const booth = row && location?.booths.find(item => item.id === (row.joinedBoothIds?.[0] ?? row.eventBoothId));
-    detail = row ? <BoothManagementEditor key={editingBooth} scope={scope} tasks={editingBoothTasks}
+    detail = row ? <BoothManagementEditor priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
       revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
@@ -1048,7 +1049,7 @@ function ManagementWorkspace({
         </TabsList>
       </Tabs>
       {detailTab === 'edit' && <div className="task-management-detail-body">
-        <ManagedTaskEditor key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
+        <ManagedTaskEditor priorityMode={priorityMode} key={`${row.taskId}:${itemEditorKey}`} scope={scope} task={current} catalog={catalog} days={days}
           boothTasks={boothTasks} revision={data!.snapshot.revision} onDelete={() => requestDelete([current])}
           lockedDays={lockedDates} disabled={!writable} soleBoothTask={boothTasks.length === 1} dayLabel={value => dayLabel(value, days)}
           onSaved={savedItem} onRefresh={refreshTaskEditor} onDirtyChange={handleItemDirtyChange} />
@@ -1280,7 +1281,7 @@ function ManagementWorkspace({
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
-        {isMobile ? <TaskManagementMobileList tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
+        {isMobile ? <TaskManagementMobileList priorityMode={priorityMode} tasks={displayed} halls={visibleHalls} showEmptyHalls={showEmptyHalls}
           dayLabel={value => dayLabel(value, days)} lockedDays={lockedDates} selected={selected} memberNames={memberNames}
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
@@ -1294,7 +1295,7 @@ function ManagementWorkspace({
                 <th scope="col">商品</th><th scope="col">状态</th><th scope="col">指派</th>
                 {review && <th scope="col">确认</th>}<th scope="col"><span className="task-management-sr">操作</span></th>
               </tr></thead>
-              <TaskManagementGroups tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review))}
+              <TaskManagementGroups priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review))}
                 dayLabel={value => dayLabel(value, days)} selectedDay={day} selectedHall={hall}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}

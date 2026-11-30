@@ -1,3 +1,5 @@
+import { decodeEventPriorityMode, isDemandPriority, normalizeAllowedPriorities, resolveEffectivePortalPriorities, type EventPriorityMode } from '../domain/priority.ts';
+import { summarizePortalPriority } from './customer-portal-settings.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { NumberingRule } from '../domain/types.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
@@ -71,6 +73,7 @@ export type CustomerPortalFieldPolicy = {
   referenceUnitPriceMinor: CustomerPortalFieldMode;
   maxUnitPriceMinor: CustomerPortalFieldMode;
   priority: CustomerPortalFieldMode;
+  allowedPriorities?: DemandPriority[];
   note: CustomerPortalFieldMode;
 };
 export type CustomerPortalNoticeInput = { enabled: boolean; title: string; body: string; images?: readonly string[] };
@@ -224,6 +227,8 @@ export type CustomerPortalAuditEvent = {
 };
 
 export type CustomerPortalLinksResponse = {
+  eventPriorityMode: EventPriorityMode;
+  supportsPriorityControls: boolean;
   isTeamMember: boolean;
   supportsStage8fControls: boolean;
   supportsStage8mControls?: boolean;
@@ -239,6 +244,9 @@ export type CustomerPortalLinksResponse = {
 };
 
 export type CustomerPortalInfo = {
+  priorityMode: EventPriorityMode;
+  supportsBoothPriority: boolean;
+  allowedPriorities: DemandPriority[];
   chatImagesSupported?: boolean;
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalActiveNotice | null;
@@ -310,6 +318,7 @@ export type CustomerPortalTask = {
   settlementFrozen: boolean;
   settlementLocationLocked: boolean;
   locked: boolean;
+  priorityLocked: boolean;
   lockReason: CustomerPortalLockReason | null;
 };
 
@@ -577,7 +586,6 @@ const SOURCE_TYPES = new Set<CustomerPortalSourceType>(['manual', 'portal', 'ext
 const CHAT_PERMISSIONS = new Set<CustomerPortalChatPermission>(['none', 'read', 'write']);
 const CHAT_ROOM_KINDS = new Set<CustomerPortalChatRoomKind>(['main', 'day', 'venue']);
 const ACTOR_KINDS = new Set<CustomerPortalAuditEvent['actorKind']>(['manager', 'customer_portal']);
-const PRIORITIES = new Set<DemandPriority>(['high', 'normal', 'low']);
 const EXECUTION_STATUSES = new Set<CustomerPortalTask['executionStatus']>([
   'assigned',
   'en_route',
@@ -788,12 +796,20 @@ function fieldMode(value: unknown, message: string): CustomerPortalFieldMode {
   return value;
 }
 
+function decodePriorityList(value: unknown, message: string): DemandPriority[] {
+  if (!Array.isArray(value) || !value.every(isDemandPriority) || new Set(value).size !== value.length) throw new Error(message);
+  return normalizeAllowedPriorities(value);
+}
+
 function decodeFieldPolicy(value: unknown, message: string): CustomerPortalFieldPolicy {
   const row = asRecord(value, message);
-  if (Object.keys(row).length !== 6 || typeof row.allowAdd !== 'boolean' || typeof row.allowRemove !== 'boolean') {
+  const allowed = Object.hasOwn(row, 'allowedPriorities') ? decodePriorityList(row.allowedPriorities, message) : undefined;
+  if (allowed?.length === 0 && row.priority !== 'hidden') throw new Error(message);
+  if (Object.keys(row).length !== (allowed ? 7 : 6) || typeof row.allowAdd !== 'boolean' || typeof row.allowRemove !== 'boolean') {
     throw new Error(message);
   }
   return {
+    ...(allowed ? { allowedPriorities: allowed } : {}),
     allowAdd: row.allowAdd, allowRemove: row.allowRemove,
     referenceUnitPriceMinor: fieldMode(row.referenceUnitPriceMinor, message),
     maxUnitPriceMinor: fieldMode(row.maxUnitPriceMinor, message),
@@ -1319,6 +1335,8 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,
     eventName: row.eventName,
+    eventPriorityMode: decodeEventPriorityMode(row.eventPriorityMode),
+    supportsPriorityControls: row.eventPriorityMode !== undefined,
     eventStatus: row.eventStatus as CustomerPortalEventStatus,
     customers,
     links,
@@ -1458,9 +1476,15 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   }
   const chatRooms = decodeAuthorizedChatRooms(portalRaw.chatRooms, portalRaw.eventClosed, hasValidCustomerName, message);
 
+  const priorityMode = decodeEventPriorityMode(portalRaw.priorityMode);
+  const fieldPolicy = portalRaw.fieldPolicy === undefined ? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY : decodeFieldPolicy(portalRaw.fieldPolicy, message);
+  const effective = resolveEffectivePortalPriorities(priorityMode, fieldPolicy.priority === 'hidden' ? [] : fieldPolicy.allowedPriorities);
+  const allowedPriorities = portalRaw.allowedPriorities === undefined ? effective : decodePriorityList(portalRaw.allowedPriorities, message);
+  if (allowedPriorities.some(tier => !effective.includes(tier))) throw new Error(message);
   const portal: CustomerPortalInfo = {
+    priorityMode, allowedPriorities, fieldPolicy,
+    supportsBoothPriority: portalRaw.allowedPriorities !== undefined,
     ...(portalRaw.chatImagesSupported === undefined ? {} : { chatImagesSupported: portalRaw.chatImagesSupported }),
-    fieldPolicy: portalRaw.fieldPolicy === undefined ? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY : decodeFieldPolicy(portalRaw.fieldPolicy, message),
     notice: decodeActiveNotice(portalRaw.notice, message),
     allowRealtimeImport,
     cutoffLocked,
@@ -1502,7 +1526,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
       || typeof task.unitLabel !== 'string'
       || !isNullableMinor(task.referenceUnitPriceMinor)
       || !isNullableMinor(task.maxUnitPriceMinor)
-      || !PRIORITIES.has(task.priority as DemandPriority)
+      || !isDemandPriority(task.priority)
       || (task.note !== null && typeof task.note !== 'string')
       || !Array.isArray(task.externalImages)
       || !EXECUTION_STATUSES.has(task.executionStatus as CustomerPortalTask['executionStatus'])
@@ -1512,6 +1536,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
       || typeof task.settlementFrozen !== 'boolean'
       || typeof task.settlementLocationLocked !== 'boolean'
       || typeof task.locked !== 'boolean'
+      || (task.priorityLocked !== undefined && typeof task.priorityLocked !== 'boolean')
       || (task.lockReason !== null && !LOCK_REASONS.has(task.lockReason as CustomerPortalLockReason))) {
       throw new Error(message);
     }
@@ -1599,6 +1624,7 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
       settlementFrozen: task.settlementFrozen,
       settlementLocationLocked: task.settlementLocationLocked,
       locked: task.locked,
+      priorityLocked: task.priorityLocked ?? task.locked,
       lockReason: task.lockReason as CustomerPortalLockReason | null,
     };
   });
@@ -1732,6 +1758,9 @@ function mapAnonPortalError(
     );
   }
   if (error.code && ['22023', '22P02', '22003'].includes(error.code)) {
+    if (serverMessage === 'Selected priority tier is disabled for this share link.') {
+      throw new CustomerPortalPolicyError('所选优先级未开放，请刷新后重新选择。');
+    }
     if (error.code === '22023') {
       for (const key of FIELD_KEYS) {
         if (serverMessage === `Field "${key}" is required for this share link.`) {
@@ -2645,7 +2674,7 @@ export async function addCustomerPortalDemand(
   if (draft.joinedBoothId !== undefined && (!isUuid(draft.joinedBoothId) || draft.joinedBoothId === draft.boothId)) {
     throw new Error('请选择有效的合摊编号。');
   }
-  if (draft.priority !== undefined && !PRIORITIES.has(draft.priority)) throw new Error('请选择有效的优先级。');
+  if (draft.priority !== undefined && !isDemandPriority(draft.priority)) throw new Error('请选择有效的优先级。');
   if (!Array.isArray(draft.items) || draft.items.length < 1 || draft.items.length > 50) {
     throw new Error('请填写 1 至 50 项商品需求。');
   }
@@ -2766,7 +2795,7 @@ export async function editCustomerPortalTask(
     changedFieldCount += 1;
   }
   if (patch.priority !== undefined) {
-    if (!PRIORITIES.has(patch.priority)) {
+    if (!isDemandPriority(patch.priority)) {
       throw new Error('请选择有效的优先级。');
     }
     command.priority = patch.priority;
@@ -2802,6 +2831,50 @@ export async function editCustomerPortalTask(
       taskVersion: row.taskVersion,
       revision: row.revision,
     };
+  });
+}
+
+export type CustomerPortalBoothPriorityInput = {
+  operationId: string;
+  eventBoothId: string;
+  eventDay?: string | null;
+  priority: DemandPriority;
+  expectedVersions?: Readonly<Record<string, string>>;
+};
+
+function decodeBoothVersions(value: unknown, message: string): Record<string, string> {
+  const versions = asRecord(value, message);
+  for (const [id, version] of Object.entries(versions)) {
+    if (!isUuid(id) || typeof version !== 'string' || !POSITIVE_VERSION_RE.test(version)) throw new Error(message);
+  }
+  return { ...versions } as Record<string, string>;
+}
+
+export async function updateCustomerPortalBoothPriority(client: SupabaseClient, token: string, input: CustomerPortalBoothPriorityInput,
+  signal: AbortSignal) {
+  signal.throwIfAborted();
+  const normalizedToken = normalizeTokenForRpc(token);
+  const { operationId, eventBoothId, eventDay = null, priority } = input;
+  if (!isUuid(operationId) || !isUuid(eventBoothId) || (eventDay !== null && !isCalendarDay(eventDay)) || !isDemandPriority(priority)) {
+    throw new Error('请核对摊位、日期及优先级。');
+  }
+  const expectedVersions = input.expectedVersions === undefined ? undefined : decodeBoothVersions(input.expectedVersions, '任务版本无效，请刷新后重试。');
+  return withFieldRequestDeadline(signal, async deadline => {
+    const { data, error } = await client.rpc('customer_portal_update_booth_priority', {
+      p_token: normalizedToken, p_operation_id: operationId,
+      p_command: { eventBoothId, eventDay, priority, ...(expectedVersions && { expectedVersions }) },
+    }).abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'edit' });
+    const message = '摊位优先级保存结果无法确认，请刷新核对。';
+    const row = asRecord(data, message);
+    const updatedTaskVersions = decodeBoothVersions(row.updatedTaskVersions, message);
+    const ids = Object.keys(updatedTaskVersions);
+    if (row.eventBoothId !== eventBoothId || row.eventDay !== eventDay || row.priority !== priority || !ids.length
+      || typeof row.revision !== 'string' || !REVISION_RE.test(row.revision)
+      || (expectedVersions && (ids.length !== Object.keys(expectedVersions).length
+        || ids.some(id => !Object.hasOwn(expectedVersions, id) || BigInt(updatedTaskVersions[id]) !== BigInt(expectedVersions[id]) + 1n)))) throw new Error(message);
+    return { eventBoothId, eventDay, priority, updatedTaskVersions, revision: row.revision };
   });
 }
 
@@ -3010,6 +3083,8 @@ export async function deleteCustomerPortalProfile(scope: TaskManagementScope, in
 export function sameCustomerPortalFieldPolicy(a: CustomerPortalFieldPolicy | null | undefined,
   b: CustomerPortalFieldPolicy | null | undefined): boolean {
   if (a == null || b == null) return a == null && b == null;
+  if ((a.allowedPriorities === undefined) !== (b.allowedPriorities === undefined)
+    || normalizeAllowedPriorities(a.allowedPriorities ?? []).join() !== normalizeAllowedPriorities(b.allowedPriorities ?? []).join()) return false;
   return a.allowAdd === b.allowAdd && a.allowRemove === b.allowRemove && FIELD_KEYS.every(key => a[key] === b[key]);
 }
 
@@ -3021,10 +3096,10 @@ export function sameCustomerPortalNotice(a: CustomerPortalNoticeInput | Customer
     && (a.images ?? []).every((path, i) => path === b.images?.[i]);
 }
 
-export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy): string {
+export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy, eventPriorityMode: EventPriorityMode = 'three_tier'): string {
   const modes = { required: '必填', optional: '选填', hidden: '隐藏' };
   return [policy.allowAdd ? '允许新增' : '禁止新增', policy.allowRemove ? '允许撤回' : '禁止撤回',
-    ...FIELD_KEYS.map(key => FIELD_LABELS[key] + modes[policy[key]])].join(' · ');
+    ...FIELD_KEYS.map(key => key === 'priority' ? summarizePortalPriority(eventPriorityMode, policy) : FIELD_LABELS[key] + modes[policy[key]])].join(' · ');
 }
 
 const chatImagePath = new RegExp(`^portal/(?:${imageUuidSegment}/){3}${imageUuidSegment}-[0-9a-f]{64}\\.(?:jpg|png|webp|gif)$`);

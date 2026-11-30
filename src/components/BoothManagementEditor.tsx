@@ -1,3 +1,4 @@
+import { selectablePrioritiesForEventMode, PRIORITY_SHORT_LABELS, type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUpRight, ChevronRight, ImagePlus, Lock, Plus, X } from 'lucide-react';
 import {
@@ -19,6 +20,7 @@ import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, ma
 import './booth-management-editor.css';
 
 type Props = {
+  priorityMode?: EventPriorityMode;
   scope: TaskManagementScope;
   tasks: readonly ManagedTask[];
   revision: string;
@@ -85,7 +87,7 @@ function snapshot(tasks: readonly ManagedTask[]): Snapshot {
   };
 }
 
-function evaluateChanges({ base, values }: Editing, revision: string): ChangesResult {
+function evaluateChanges({ base, values }: Editing, revision: string, priorityMode: EventPriorityMode): ChangesResult {
   const before = base.values;
   const draft: BoothManagementDraft = { boothId: base.tasks[0].row.eventBoothId, expectedEventRevision: revision };
   try {
@@ -129,7 +131,7 @@ function evaluateChanges({ base, values }: Editing, revision: string): ChangesRe
       }
       patch.customerName = customer.customerName.trim();
     }
-    if (!group.locked && customer.priority && customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
+    if (priorityMode !== 'off' && !group.locked && customer.priority && customer.priority !== previousCustomer.priority) patch.priority = customer.priority;
     if (customer.note !== previousCustomer.note) patch.note = customer.note.trim() || null;
     if (!sameManagementPictures(customer.noteImages, previousCustomer.noteImages)) {
       // Retained Storage paths belong to their original task. Upload each new file for each task.
@@ -239,7 +241,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, on
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ scope, tasks, revision, writable, onSave, onClose, onDelete, onOpenTask, onAddDemand, onDirtyChange }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, onSave, onClose, onDelete, onOpenTask, onAddDemand, onDirtyChange }: Props) {
   const circleInputId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
   const [editing, setEditing] = useState<Editing>();
@@ -282,7 +284,7 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
   let invalidTaskId: string | undefined;
   let invalidCustomerGroupId: string | undefined;
   if (editing) {
-    const result = evaluateChanges(editing, revision);
+    const result = evaluateChanges(editing, revision, priorityMode);
     draft = result.draft;
     invalid = result.invalid ?? '';
     invalidTaskId = result.invalidTaskId;
@@ -474,11 +476,11 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
         <div className="booth-edit-customer-fields">
           <label>客户名<input value={customer.customerName} maxLength={200} disabled={inputsDisabled || group.locked}
             onChange={event => changeCustomer({ customerName: event.target.value })} /></label>
-          <label>优先级<select value={customer.priority} disabled={inputsDisabled || group.locked}
+          {priorityMode !== 'off' && <label>优先级<select value={customer.priority} disabled={inputsDisabled || group.locked}
             onChange={event => changeCustomer({ priority: event.target.value as DemandPriority })}>
             {!customer.priority && <option value="" disabled>优先级不同</option>}
-            <option value="normal">普通</option><option value="high">高</option><option value="low">低</option>
-          </select></label>
+            {selectablePrioritiesForEventMode(priorityMode, base.values.customers[group.id].priority).map(tier => <option key={tier} value={tier}>{PRIORITY_SHORT_LABELS[tier]}</option>)}
+          </select></label>}
         </div>
         <CustomerOrderNoteField scope={scope} original={group.pictures.images} note={customer.note} noteImages={customer.noteImages} noteImagesHd={customer.noteImagesHd}
           countImages={selected => group.tasks.reduce((max, task) => Math.max(max, group.pictures.forTask(task.row.taskId, selected).length), 0)}

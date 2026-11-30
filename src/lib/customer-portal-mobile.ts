@@ -1,3 +1,4 @@
+import { defaultPriorityForAllowed, type DemandPriority } from '../domain/priority.ts';
 import { compareMapPrefixes } from '../domain/map-order.ts';
 import { resolveBoothInfoUrl } from './booth-info-url.ts';
 import type { CustomerPortalFieldPolicy, CustomerPortalTaskSummary } from './customer-portal.ts';
@@ -34,14 +35,14 @@ export function blankProduct(id: number) {
   return { id, name: '', quantity: '1', price: '', cap: '' };
 }
 
-export function initialPortalPriority(mode: CustomerPortalFieldPolicy['priority']): 'normal' | '' {
-  return mode === 'optional' ? 'normal' : '';
+export function initialPortalPriority(mode: CustomerPortalFieldPolicy['priority'], allowedPriorities?: readonly DemandPriority[]): DemandPriority | '' {
+  return mode === 'optional' && allowedPriorities?.length !== 0 ? defaultPriorityForAllowed(allowedPriorities ?? []) : '';
 }
 
 export function nextPortalAddDraft(day: string | null, hallId: string, productId: number, policy: CustomerPortalFieldPolicy) {
   return {
     day, hallId, boothValue: '', products: [blankProduct(productId)], nextId: productId + 1,
-    priority: initialPortalPriority(policy.priority), note: '', demandImages: [] as string[],
+    priority: initialPortalPriority(policy.priority, policy.allowedPriorities), note: '', demandImages: [] as string[],
     attempt: undefined, error: '', dirty: false, submitting: false,
   };
 }

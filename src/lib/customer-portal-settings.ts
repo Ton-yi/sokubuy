@@ -1,3 +1,12 @@
+import { PRIORITY_SHORT_LABELS, resolveEffectivePortalPriorities, type EventPriorityMode } from '../domain/priority.ts';
+import type { CustomerPortalFieldPolicy } from './customer-portal.ts';
+
+export function summarizePortalPriority(mode: EventPriorityMode, policy: CustomerPortalFieldPolicy): string {
+  const allowed = resolveEffectivePortalPriorities(mode, policy.priority === 'hidden' ? [] : policy.allowedPriorities);
+  if (!allowed.length) return '优先级隐藏';
+  return '优先级' + (policy.priority === 'required' ? '必填' : '选填') + '（' + allowed.map(tier => PRIORITY_SHORT_LABELS[tier]).join('／') + '）';
+}
+
 export type ExpiryDaysChoice = '7d' | '30d' | 'none' | 'custom';
 
 export function expiryDaysToState(days: number | null): { choice: ExpiryDaysChoice; customDays: string } {

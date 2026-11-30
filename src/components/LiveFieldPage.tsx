@@ -1,3 +1,4 @@
+import { highestPriority } from '../domain/priority.ts';
 import { useNoticeTimeout } from './useNoticeTimeout.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -2133,6 +2134,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }, [openTaskSwipe, activeTaskSwipe]);
   const progress = data?.snapshot;
+  const priorityMode = progress?.priorityMode ?? 'three_tier';
   const selectedDayFrozen = progress?.frozenDays?.includes(selectedDay);
   const dayProgress = useMemo(() => {
     const total = { knownTotalMinor: 0, remainingCount: 0, pendingPriceCount: 0 };
@@ -2263,7 +2265,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       if (demands.some(row => allDeferrals.has(row.taskId))) active.add('deferred');
       if (pending.length) {
         active.add('incomplete');
-        for (const row of pending) active.add(row.priority);
+        if (priorityMode !== 'off') for (const { priority } of pending) {
+          active.add(priority === 'must' ? 'high' : priority === 'casual' ? 'low' : priority);
+        }
       } else active.add('completed');
     }
     const highlight = resolveFieldMapHighlight(preferences.map, active);
@@ -2558,7 +2562,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
       : local.some(item => item?.pending) ? '同步中' : undefined;
     const provisionalLabel = visibleRows.some(item => states.get(item.taskId)?.provisional === 'partial') ? '暂记少货'
       : visibleRows.some(item => states.get(item.taskId)?.provisional === 'unavailable') ? '暂记无货' : undefined;
-    const priority = visibleRows.some(item => item.priority === 'high') ? 'high' : undefined;
+    const priority = priorityMode === 'off' ? undefined : highestPriority(visibleRows.map(row => row.priority));
     const taskIds = visibleRows.map(item => item.taskId);
     return <LiveFieldTaskCard key={group.id} task={fullGroup.task} tasks={fullGroup.rows} states={states} summary={summary} status={status}
       priority={priority} provisionalLabel={provisionalLabel}
@@ -2858,6 +2862,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
         status: <span ref={setStatusTarget} />,
         titleCode: anchor.boothCode,
+        priority: priorityMode === 'off' ? undefined : highestPriority(members.map(row => row.priority)),
         titleCircleName: boothCircleName,
         titleHref: boothInfoUrl,
         onOpenTitleLink: url => {
@@ -2973,7 +2978,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
         )}
         <FieldDetailSections order={sectionOrder} sections={{
-          goods: <FieldBoothProducts compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
+          goods: <FieldBoothProducts priorityMode={priorityMode} compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
             retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
             onEdit={canEditProducts && !busy && !batchBusy

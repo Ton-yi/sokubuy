@@ -3,11 +3,23 @@ import { ChevronDown, ExternalLink, Plus, SlidersHorizontal } from 'lucide-react
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { compactPortalSummary, groupPortalMobileTasks, type MobileBooth } from '../lib/customer-portal-mobile.ts';
+import {
+  PRIORITY_SHORT_LABELS, highestPriority, type DemandPriority, type EventPriorityMode,
+} from '../domain/priority.ts';
 import type { CustomerPortalTaskSummary } from '../lib/customer-portal.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
 import type { ManagedTask } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
 import { MobileBottomSheet } from './MobileBottomSheet.tsx';
+
+function representativeBoothPriority(tasks: readonly ManagedTask[]): { priority: DemandPriority; mixed: boolean } | null {
+  const priorities = new Set<DemandPriority>();
+  for (const task of tasks) priorities.add(task.row.priority);
+  if (!priorities.size) return null;
+  const top = highestPriority(priorities);
+  if (!top || top === 'normal') return null;
+  return { priority: top, mixed: priorities.size > 1 };
+}
 
 export function MobilePortalSummary({ customer, badges, summary }: {
   customer: string; badges: ReactNode; summary: CustomerPortalTaskSummary;
@@ -66,24 +78,30 @@ type StreamProps = {
   halls?: readonly TaskEntryHall[];
   frozenDays: readonly (string | null)[];
   dayLabel: (day: string | null) => string;
+  priorityMode?: EventPriorityMode;
   activeTaskId?: string;
   onOpenBooth: (representative: ManagedTask) => void;
   onQuickAdd?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedCode?: string) => void;
   renderProduct: (task: ManagedTask) => ReactNode;
 };
 
-function MobileBoothCard({ booth, activeTaskId, onOpenBooth, onAdd, renderProduct }: {
+function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd, renderProduct }: {
   booth: MobileBooth; onAdd?: () => void;
-} & Pick<StreamProps, 'activeTaskId' | 'onOpenBooth' | 'renderProduct'>) {
+} & Pick<StreamProps, 'priorityMode' | 'activeTaskId' | 'onOpenBooth' | 'renderProduct'>) {
   const [collapsed, setCollapsed] = useState(false);
   const expanded = !collapsed || booth.tasks.some(task => task.row.taskId === activeTaskId);
   const label = booth.code || '未匹配摊位';
   const infoUrl = booth.infoUrl;
+  const pill = priorityMode && priorityMode !== 'off' ? representativeBoothPriority(booth.tasks) : null;
   return <article className="portal-mobile-booth">
     <header className="portal-mobile-booth__head">
       <button type="button" className="portal-mobile-booth__title" onClick={() => onOpenBooth(booth.tasks[0]!)}>
         <span><strong className="ui-mono">{label}</strong>{booth.name && <b>{booth.name}</b>}
-          {booth.joined && <small title={booth.joinedBoothCodes?.join(' ＋ ')}>合摊</small>}</span>
+          {booth.joined && <small title={booth.joinedBoothCodes?.join(' ＋ ')}>合摊</small>}
+          {pill && <span className="customer-portal__priority" data-priority={pill.priority}
+            aria-label={`此摊位优先级 ${PRIORITY_SHORT_LABELS[pill.priority]}${pill.mixed ? '（多档）' : ''}`}>
+            {PRIORITY_SHORT_LABELS[pill.priority]}{pill.mixed && <small> · 多档</small>}
+          </span>}</span>
         <small>{booth.tasks.length} 项 · 已记录 {booth.recorded}/{booth.tasks.length}</small>
       </button>
       <div className="portal-mobile-booth__actions" onClick={event => event.stopPropagation()}>

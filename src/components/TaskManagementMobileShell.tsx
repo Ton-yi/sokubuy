@@ -1,3 +1,4 @@
+import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
@@ -69,6 +70,7 @@ export function TaskManagementMobileFilters({ search, children, count, status, o
 }
 
 type ListProps = {
+  priorityMode?: EventPriorityMode;
   tasks: readonly ManagedTask[]; halls: readonly TaskEntryHall[]; showEmptyHalls: boolean; dayLabel: (day: string | null) => string;
   lockedDays?: readonly (string | null)[]; selected: ReadonlySet<string>; memberNames: ReadonlyMap<string, string>;
   review: TaskManagementReview | null; activeTaskId?: string; activeBoothId?: string;
@@ -165,10 +167,10 @@ export function TaskManagementMobileList(props: ListProps) {
                 onClick={event => { event.stopPropagation(); toggle(booth.id); }}><ChevronDown size={16} /></button>
             </header>
             {expanded && booth.customers.map(customer => {
-              const priority = customer.tasks[0].row.priority;
+              const priority = highestPriority(customer.tasks.map(task => task.row.priority));
               return <section key={customer.id}>
                 <header className="tm-customer"><strong>{customer.name || '未指定客户'}</strong>
-                  {priority !== 'normal' && <span>{priority === 'high' ? '高优先级' : '低优先级'}</span>}
+                  {props.priorityMode !== 'off' && priority && priority !== 'normal' && <span className="task-management-group-priority" data-priority={priority}>{PRIORITY_VERBOSE_LABELS[priority]}</span>}
                   <small>{customer.tasks.length} 项</small>
                 </header>
                 {customer.tasks.map(task => <TaskTouchRow key={task.row.taskId} task={task} selected={props.selected}

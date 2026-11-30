@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  updateCustomerPortalBoothPriority,
   addCustomerPortalDemand,
   CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET,
   CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION,
@@ -144,6 +145,7 @@ function makePortalTask(overrides: Partial<CustomerPortalTask> = {}): CustomerPo
     settlementFrozen: false,
     settlementLocationLocked: false,
     locked: false,
+    priorityLocked: overrides.locked ?? false,
     lockReason: null,
     ...overrides,
   };
@@ -193,6 +195,7 @@ function makePortalCatalog(overrides: Partial<CustomerPortalCatalog> = {}): Cust
 function makePortalSnapshot(overrides: Partial<CustomerPortalSnapshot> = {}): CustomerPortalSnapshot {
   return {
     portal: {
+      supportsBoothPriority: true, priorityMode: 'three_tier', allowedPriorities: ['high', 'normal', 'low'],
       linkId: LINK_ID,
       fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
       notice: null,
@@ -857,6 +860,19 @@ test('anonymous portal RPCs never attach staff auth or send teamId/eventId/custo
   }
 });
 
+test('portal task snapshots distinguish batch priority locks and fall back to the legacy task lock', async () => {
+  for (const [locked, priorityLocked, expected] of [
+    [true, undefined, true], [false, undefined, false], [false, true, true], [false, false, false],
+  ] as const) {
+    const task = makePortalTask({ locked, lockReason: locked ? 'task_done' : null });
+    const data = { ...makePortalSnapshot(), tasks: [{ ...task, priorityLocked }] };
+    const mock = createMockClient(() => ({ data, error: null }), { failOnAuthGetSession: true });
+    const snapshot = await loadCustomerPortalSnapshot(mock.client, VALID_TOKEN, new AbortController().signal);
+    assert.equal(snapshot.tasks[0].locked, locked);
+    assert.equal(snapshot.tasks[0].priorityLocked, expected);
+  }
+});
+
 test('anonymous portal RPCs enforce strict runtime validation and reject malformed or unsafe payloads', async () => {
   const controller = new AbortController();
 
@@ -873,6 +889,7 @@ test('anonymous portal RPCs enforce strict runtime validation and reject malform
     { ...makePortalSnapshot(), tasks: [{ ...makePortalTask(), externalImages: 'not-an-array' }] },
     // Unsafe boothInfoUrl
     { ...makePortalSnapshot(), tasks: [makePortalTask({ boothInfoUrl: 'javascript:alert(1)' })] },
+    { ...makePortalSnapshot(), tasks: [{ ...makePortalTask(), priorityLocked: null }] },
     // Inconsistent lock state
     { ...makePortalSnapshot(), tasks: [makePortalTask({ locked: true, lockReason: null })] },
     { ...makePortalSnapshot(), tasks: [makePortalTask({ locked: false, lockReason: 'task_done' })] },
@@ -1272,7 +1289,7 @@ test('legacy responses and receipts expose the unconfigured defaults, while conf
   const replayClient = createMockClient(() => ({ data: { duplicate: true, token: null, link: legacy }, error: null })).client;
   assert.deepEqual((await createCustomerPortalLink({ ...staffIds, client: replayClient },
     { accessMode: 'editable', customerId: CUSTOMER_ID }, OP_ID, signal)).link, makeLinkSummary());
-  const old = await readPortalSnapshot({ fieldPolicy: undefined, notice: undefined });
+  const old = await readPortalSnapshot({ fieldPolicy: undefined, notice: undefined, allowedPriorities: undefined, priorityMode: undefined });
   assert.deepEqual(old.portal.fieldPolicy, policy);
   assert.equal(old.portal.notice, null);
 
@@ -1282,7 +1299,7 @@ test('legacy responses and receipts expose the unconfigured defaults, while conf
   assert.deepEqual(current.links[0], link);
   assert.deepEqual(current.profiles, [profile]);
   assert.deepEqual(current.eventSettings, eventSettings);
-  const fresh = await readPortalSnapshot({ fieldPolicy: customPolicy, notice: activeNotice });
+  const fresh = await readPortalSnapshot({ fieldPolicy: customPolicy, notice: activeNotice, allowedPriorities: undefined });
   assert.deepEqual(fresh.portal.fieldPolicy, customPolicy);
   assert.deepEqual(fresh.portal.notice, activeNotice);
   assert.deepEqual((await listPortalRows({ links: [makeLinkSummary({ noticeOverride: noticeConfig, effectiveNotice: activeNotice })] }))
@@ -2116,4 +2133,43 @@ test('Edge signs only authorized paths and discards only newly claimed objects w
   await checkEdgeError(await send('sign',[]),403,'access_denied');
   errors.set('claim_demand_image_discard',{code:'42501',message:'This share link is read-only.'});
   await checkEdgeError(await send('discard',[]),403,'read_only');
+});
+
+test('Item 9 decodes rolling priority defaults, canonical link policies and restricted snapshots', async () => {
+  const oldManager = await listPortalRows({});
+  assert.equal(oldManager.supportsPriorityControls, false);
+  assert.equal(oldManager.eventPriorityMode, 'three_tier');
+  const manager = await listPortalRows({ eventPriorityMode: 'off' });
+  assert.equal(manager.supportsPriorityControls, true);
+  assert.equal(manager.eventPriorityMode, 'off');
+  assert.equal((await readPortalSnapshot({ priorityMode: undefined, allowedPriorities: undefined })).portal.supportsBoothPriority, false);
+  assert.equal((await readPortalSnapshot({ priorityMode: 'off', allowedPriorities: [] })).portal.supportsBoothPriority, true);
+  const restricted = { ...policy, allowedPriorities: ['casual', 'must'] };
+  const { portal } = await readPortalSnapshot({ priorityMode: 'five_tier', fieldPolicy: restricted, allowedPriorities: undefined });
+  assert.deepEqual(portal.fieldPolicy.allowedPriorities, ['must', 'casual']);
+  assert.deepEqual(portal.allowedPriorities, ['must', 'casual']);
+  assert.deepEqual((await readPortalSnapshot({ priorityMode: 'off', allowedPriorities: undefined })).portal.allowedPriorities, []);
+  for (const invalid of [null, {}, [], ['unknown'], ['must', 'must']]) {
+    await assert.rejects(readPortalSnapshot({ fieldPolicy: { ...policy, allowedPriorities: invalid } }));
+  }
+  assert.ok(!sameCustomerPortalFieldPolicy(policy, portal.fieldPolicy));
+  assert.ok(sameCustomerPortalFieldPolicy(portal.fieldPolicy, { ...policy, allowedPriorities: ['casual', 'must'] }));
+  assert.match(summarizePortalFieldPolicy(portal.fieldPolicy, 'five_tier'), /必得／随缘/);
+});
+
+test('personal booth priority uses the supplied operation ID, checks returned versions and maps portal errors', async () => {
+  const input = { operationId: OP_ID, eventBoothId: BOOTH_ID_1, eventDay: '2026-12-30', priority: 'must' as const,
+    expectedVersions: { [TASK_ID_1]: '8' } };
+  const result = { eventBoothId: BOOTH_ID_1, eventDay: input.eventDay, priority: 'must', updatedTaskVersions: { [TASK_ID_1]: '9' }, revision: '14' };
+  const { client, calls } = createMockClient(() => ({ data: result, error: null }), { failOnAuthGetSession: true });
+  assert.deepEqual(await updateCustomerPortalBoothPriority(client, VALID_TOKEN, input, signal), result);
+  assert.equal(calls[0].name, 'customer_portal_update_booth_priority');
+  assert.deepEqual(calls[0].args, { p_token: VALID_TOKEN, p_operation_id: OP_ID, p_command: {
+    eventBoothId: BOOTH_ID_1, eventDay: input.eventDay, priority: 'must', expectedVersions: input.expectedVersions,
+  } });
+  for (const [code, expected] of [['42501', CustomerPortalAccessError], ['23514', CustomerPortalLockedError], ['40001', CustomerPortalConflictError]] as const) {
+    const rpc = createMockClient(() => ({ data: null, error: { code } }));
+    await assert.rejects(updateCustomerPortalBoothPriority(rpc.client, VALID_TOKEN, input, signal), expected);
+  }
+  await assert.rejects(updateCustomerPortalBoothPriority(client, VALID_TOKEN, { ...input, expectedVersions: { [TASK_ID_1]: '9' } }, signal));
 });
