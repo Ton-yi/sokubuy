@@ -1,4 +1,4 @@
-import { selectablePrioritiesForEventMode, PRIORITY_SHORT_LABELS, type EventPriorityMode } from '../domain/priority.ts';
+import { selectablePrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementItem } from '../lib/booth-management.ts';
 import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-management-stage-8l.ts';
@@ -13,6 +13,7 @@ import { loadManagedTasks, type ManagedTask, type TaskManagementScope } from '..
 import { Button } from '../ui/index.ts';
 import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, managedProductLocked, managedProductValues, managementImageValue, sameManagementPictures, type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
 import { TaskBoothInput, useTaskBoothInput } from './TaskBoothInput.tsx';
+import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 
 type Props = {
   priorityMode?: EventPriorityMode;
@@ -301,10 +302,12 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
         onChange={() => { setBoothEdited(true); clearAttempt(); }} message={locationError || undefined} />
       {locationLocked && !locked && <p className="booth-edit-hint">此任务的摊位和日期受结算保护。</p>}
     </div>
-    {priorityMode !== 'off' && <label>优先级<select value={priority} disabled={inputsDisabled || priorityLocked || row.boothIsMapped === false} onChange={event => {
-      clearAttempt();
-      setPriority(event.target.value as typeof priority);
-    }}>{selectablePrioritiesForEventMode(priorityMode, row.priority).map(tier => <option key={tier} value={tier}>{PRIORITY_SHORT_LABELS[tier]}</option>)}</select></label>}
+    <TaskPriorityPicker mode={priorityMode} value={priority} originalValue={row.priority}
+      disabled={inputsDisabled || priorityLocked || row.boothIsMapped === false}
+      onChange={next => {
+        clearAttempt();
+        setPriority(next);
+      }} />
     <CustomerOrderNoteField scope={scope} original={row.orderNoteImages ?? []} note={note} noteImages={noteImages} noteImagesHd={noteImagesHd}
       disabled={inputsDisabled || row.boothIsMapped === false} onChange={change => {
         clearAttempt();

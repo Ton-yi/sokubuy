@@ -801,3 +801,63 @@
   max-width: 1152px;
   padding: clamp(16px, 3vw, 32px) 16px 40px;
 }
+
+.environment-priority-field {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.environment-priority-field__label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.environment-priority-field__hint {
+  font-size: 0.76rem;
+  color: var(--ui-ink-muted);
+  line-height: 1.45;
+}
+
+.environment-priority-settings {
+  display: grid;
+  gap: 12px;
+}
+
+.environment-priority-settings__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.environment-priority-settings__head h2 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--ui-ink);
+}
+
+.environment-priority-settings__current {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+  padding: 2px 9px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-high);
+}
+
+.environment-priority-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.environment-priority-settings__saved {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ui-ok-fg);
+}

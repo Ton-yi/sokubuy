@@ -114,9 +114,8 @@
 
 .booth-edit-customer-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(90px, 0.55fr);
-  align-items: end;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 
 .booth-edit-item {

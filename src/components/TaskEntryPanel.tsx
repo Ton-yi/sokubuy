@@ -1,4 +1,4 @@
-import { selectablePrioritiesForEventMode, PRIORITY_SHORT_LABELS, type EventPriorityMode } from '../domain/priority.ts';
+import { allowedPrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
 import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -13,6 +13,7 @@ import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
+import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import './task-entry.css';
 
 type Props = {
@@ -124,7 +125,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [baselineCustomer, setBaselineCustomer] = useState('');
   const [products, setProducts] = useState<Product[]>([blankProduct(0)]);
   const [selectedPriority, setPriority] = useState<TaskEntryDraft['priority']>('normal');
-  const options = selectablePrioritiesForEventMode(priorityMode);
+  const options = allowedPrioritiesForEventMode(priorityMode);
   const priority = options.includes(selectedPriority) ? selectedPriority : 'normal';
   const [boothDrafts, setBoothDrafts] = useState<Record<string, BoothDraft>>({});
   const [boothUrlDrafts, setBoothUrlDrafts] = useState<Record<string, BoothUrlDraft>>({});
@@ -448,6 +449,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         emptyText="输入客户名可新增"
         newValueHint={customer.trim() && !rankedCustomers.some(name => customerNameKey(name) === customerNameKey(customer)) ? `保存时添加「${customer.trim()}」` : undefined}
         onChange={setCustomer} onChoose={option => { setCustomer(option.label); rememberCustomer(option.label); }} />
+      <TaskPriorityPicker mode={priorityMode} value={priority} disabled={busy || locked} onChange={setPriority} />
       <div className="task-entry-products">
         {products.map((product, index) => {
           const nameId = `${notesId}-product-${product.id}`;
@@ -524,9 +526,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       <details className="task-entry-advanced" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
         <summary>更多设置</summary>
         <div className="task-entry-advanced-fields">
-          {priorityMode !== 'off' && <label>优先级<select value={priority} onChange={event => setPriority(event.currentTarget.value as TaskEntryDraft['priority'])}>
-            {options.map(tier => <option key={tier} value={tier}>{PRIORITY_SHORT_LABELS[tier]}</option>)}
-          </select></label>}
           {products.map((product, index) => <label key={product.id}>
             {products.length === 1 ? '单价上限（日元）' : `${product.name.trim() || `商品 ${index + 1}`} · 单价上限（日元）`}
             <input inputMode="numeric" maxLength={20} value={product.cap} placeholder="可留空"
