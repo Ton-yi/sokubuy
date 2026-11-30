@@ -30,6 +30,7 @@ export type FieldTaskCommentWrite = {
   comment?: Pick<FieldTaskComment, 'id' | 'version'>;
   body: string;
   keptImages: readonly string[];
+  hdImages?: boolean;
   files: readonly File[];
   mentionUsers: readonly string[];
   mentionAll: boolean;

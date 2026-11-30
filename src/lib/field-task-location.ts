@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldDemandImage } from './cloud-demand.ts';
 import { signFieldMediaPaths } from './field-media-cache.ts';
-import { prepareUploadImage } from './upload-image.ts';
+import { prepareUploadImage, validateUploadImageInput } from './upload-image.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { STORAGE_UPLOAD_TIMEOUT_MS, uploadStorageBinary } from './storage-upload.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -44,6 +44,10 @@ const extensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['image/heic', 'heic'], ['image/heif', 'heif'],
 ]);
 
+export function checkDemandImageInput(file: File) {
+  validateUploadImageInput(file);
+}
+
 export function demandImagePath(scope: FieldTaskLocationScope, taskId: string, file: File, uploadId: string) {
   const extension = extensions.get(file.type);
   if (!extension || file.size < 1 || file.size > 10 * 1024 * 1024) {
@@ -55,21 +59,27 @@ export function demandImagePath(scope: FieldTaskLocationScope, taskId: string, f
 export async function prepareDemandImage(
   file: File,
   signal?: AbortSignal,
-  options?: { profile?: DemandImageProfile },
+  options?: { profile?: DemandImageProfile; hd?: boolean },
 ): Promise<File> {
   return prepareUploadImage(file, {
-    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, quality: options?.profile === 'catalog' ? 0.86 : 0.82,
+    maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: false, hd: options?.hd,
+    profile: options?.profile === 'catalog' ? 'catalog-hd' : 'product',
   }, signal);
 }
 
 export function createDemandImagePreparer() {
-  const caches = { default: new WeakMap<File, Promise<File>>(), catalog: new WeakMap<File, Promise<File>>() };
-  return function getPrepared(file: File, signal: AbortSignal, profile: DemandImageProfile = 'default') {
+  const caches = new Map<string, WeakMap<File, Promise<File>>>();
+  return function getPrepared(file: File, signal: AbortSignal, profile: DemandImageProfile = 'default', options?: { hd?: boolean }) {
     signal.throwIfAborted();
-    const cache = caches[profile];
+    const key = profile + (options?.hd ? '-hd' : '');
+    let cache = caches.get(key);
+    if (!cache) {
+      cache = new WeakMap<File, Promise<File>>();
+      caches.set(key, cache);
+    }
     const cached = cache.get(file);
     if (cached) return cached;
-    const promise = prepareDemandImage(file, signal, { profile }).catch(error => {
+    const promise = prepareDemandImage(file, signal, { profile, hd: options?.hd }).catch(error => {
       cache.delete(file);
       throw error;
     });
@@ -98,7 +108,8 @@ export async function uploadPreparedDemandImage(
 }
 
 export async function uploadDemandImage(scope: FieldTaskLocationScope, path: string, file: File, signal: AbortSignal) {
-  const prepared = await prepareDemandImage(file, signal, { profile: 'default' });
+  // This legacy entry point receives an already allocated Storage path.
+  const prepared = await prepareUploadImage(file, { profile: 'product', maxBytes: 10 * 1024 * 1024, allowHeic: true, preserveType: true }, signal);
   await uploadPreparedDemandImage(scope, path, prepared, signal);
 }
 

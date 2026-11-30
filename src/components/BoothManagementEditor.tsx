@@ -32,7 +32,7 @@ type Props = {
 };
 
 type ItemValues = ManagedProductValues;
-type OrderNoteValues = { note: string; noteImages: ManagementPicture[] };
+type OrderNoteValues = { note: string; noteImagesHd?: boolean; noteImages: ManagementPicture[] };
 type CustomerValues = OrderNoteValues & { customerName: string; priority: DemandPriority | '' };
 type Values = {
   boothName: string;
@@ -135,7 +135,10 @@ function evaluateChanges({ base, values }: Editing, revision: string): ChangesRe
       // Retained Storage paths belong to their original task. Upload each new file for each task.
       const own = (row.orderNoteImages ?? []).map(managementImageValue);
       const next = group.pictures.forTask(row.taskId, customer.noteImages);
-      if (!sameManagementPictures(next, own)) patch.noteImages = next;
+      if (!sameManagementPictures(next, own)) {
+        patch.noteImages = next;
+        if (customer.noteImagesHd) patch.noteImagesHd = true;
+      }
     }
     if ((patch.note !== undefined || patch.priority) && !patch.noteImages) {
       patch.noteImages = (row.orderNoteImages ?? []).map(managementImageValue);
@@ -178,7 +181,7 @@ function BoothPictures({ scope, original, value, label, disabled, countImages, o
   onChange: (value: ManagementPicture[]) => void;
   children?: ReactNode;
 }) {
-  const pictures = useManagementPictures({ scope, value, label, disabled, countImages, onChange });
+  const pictures = useManagementPictures({ value, label, disabled, countImages, onChange });
   return <div className="booth-edit-pictures" {...imageInputEvents(pictures.add, disabled)}>
     {children}
     <ManagementPicturePreviews scope={scope} original={original} value={value} label={label} disabled={disabled} onRemove={pictures.remove} />
@@ -477,7 +480,7 @@ export default function BoothManagementEditor({ scope, tasks, revision, writable
             <option value="normal">普通</option><option value="high">高</option><option value="low">低</option>
           </select></label>
         </div>
-        <CustomerOrderNoteField scope={scope} original={group.pictures.images} note={customer.note} noteImages={customer.noteImages}
+        <CustomerOrderNoteField scope={scope} original={group.pictures.images} note={customer.note} noteImages={customer.noteImages} noteImagesHd={customer.noteImagesHd}
           countImages={selected => group.tasks.reduce((max, task) => Math.max(max, group.pictures.forTask(task.row.taskId, selected).length), 0)}
           disabled={inputsDisabled} onChange={changeCustomer} />
         {group.tasks.map(task => {

@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { NumberingRule } from '../domain/types.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
-import { prepareUploadImage } from './upload-image.ts';
+import { prepareUploadImage, prepareUploadImageDetailed } from './upload-image.ts';
 import { operationId } from './id.ts';
 import { parseCloudConfig } from './cloud-config.ts';
 import type { CloudDemandTask, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
@@ -158,6 +158,7 @@ export type CustomerPortalDemandImageUploadResult = {
 };
 export type CustomerPortalSignedDemandImagesResult = { urls: Record<string, string>; expiresAt: string };
 export type CustomerPortalChatImageUploadResult = {
+  hd?: boolean;
   path: string; url: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; size: number; expiresAt: string;
 };
 export type CustomerPortalSignedChatImagesResult = { urls: Record<string, string>; expiresAt: string };
@@ -901,12 +902,12 @@ async function portalImageRequest(client: SupabaseClient, token: string, body: F
 }
 
 export async function uploadCustomerPortalDemandImage(client: SupabaseClient, token: string, file: File,
-  scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal): Promise<CustomerPortalDemandImageUploadResult> {
+  scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal, options?: { hd?: boolean }): Promise<CustomerPortalDemandImageUploadResult> {
   signal.throwIfAborted();
   const normalized = normalizeTokenForRpc(token);
   if (!scope || !(scope.mode === 'add' && !('taskId' in scope) && (scope.boothId === undefined || isUuid(scope.boothId))
     || scope.mode === 'edit' && !('boothId' in scope) && isUuid(scope.taskId))) throw new Error('请选择有效的摊位或任务。');
-  const prepared = await prepareUploadImage(file, { maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES }, signal);
+  const prepared = await prepareUploadImage(file, { profile: 'product', maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES, hd: options?.hd }, signal);
   if (!validDemandMime(prepared.type) || prepared.size < 1 || prepared.size > CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES) {
     throw new Error('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
   }
@@ -2079,7 +2080,7 @@ function validateManagerScope(scope: TaskManagementScope): void {
 
 export async function uploadCustomerPortalNoticeImage(scope: TaskManagementScope, file: File, signal: AbortSignal): Promise<string> {
   validateManagerScope(scope);
-  const prepared = await prepareUploadImage(file, { maxBytes: CUSTOMER_PORTAL_NOTICE_IMAGE_MAX_BYTES }, signal);
+  const prepared = await prepareUploadImage(file, { profile: 'product', maxBytes: CUSTOMER_PORTAL_NOTICE_IMAGE_MAX_BYTES }, signal);
   const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' } as Record<string, string>)[prepared.type];
   if (!extension) throw new Error('请选择 JPEG、PNG、WebP 或 GIF 图片。');
   const path = `${scope.teamId}/${scope.eventId}/${scope.userId}/${operationId()}.${extension}`.toLowerCase();
@@ -3089,11 +3090,12 @@ export function summarizePortalChatPermissions(
   return parts.join(' · ');
 }
 
-export async function uploadCustomerPortalChatImage(client: SupabaseClient, token: string, roomId: string, file: File, signal: AbortSignal): Promise<CustomerPortalChatImageUploadResult> {
+export async function uploadCustomerPortalChatImage(client: SupabaseClient, token: string, roomId: string, file: File, signal: AbortSignal, options?: { hd?: boolean }): Promise<CustomerPortalChatImageUploadResult> {
   signal.throwIfAborted();
   const normalized = normalizeTokenForRpc(token);
   if (!isUuid(roomId)) throw new Error('聊天室编号无效。');
-  const prepared = await prepareUploadImage(file, { maxBytes: CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES }, signal);
+  const { file: prepared, effectiveProfile } = await prepareUploadImageDetailed(file,
+    { profile: 'ephemeral', maxBytes: CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES, hd: options?.hd }, signal);
   if (!validDemandMime(prepared.type) || prepared.size < 1 || prepared.size > CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES) {
     throw new Error('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
   }
@@ -3105,7 +3107,7 @@ export async function uploadCustomerPortalChatImage(client: SupabaseClient, toke
     || !validDemandMime(row.mimeType) || row.mimeType !== prepared.type || !row.path.endsWith('.' + demandImageExtensions[row.mimeType])
     || row.size !== prepared.size || !isNonNegativeSafeInt(row.size) || row.size < 1 || row.size > CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES
     || !isTimestamp(row.expiresAt)) throw new Error(invalidImageResponse);
-  return { path: row.path, url: row.url, mimeType: row.mimeType, size: row.size, expiresAt: row.expiresAt };
+  return { path: row.path, url: row.url, mimeType: row.mimeType, size: row.size, expiresAt: row.expiresAt, hd: effectiveProfile === 'catalog-hd' };
 }
 
 export async function signCustomerPortalChatImages(client: SupabaseClient, token: string, roomId: string, paths: readonly string[],

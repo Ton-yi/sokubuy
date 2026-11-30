@@ -44,6 +44,7 @@ export type FieldChatMessage = {
   createdAt: string;
 };
 export type FieldChatSend = FieldChatScope & {
+  hdImages?: boolean;
   operationId: string;
   body: string;
   taskId?: string;
@@ -232,12 +233,12 @@ export function checkFieldChatImageInput(file: File) {
   throw new FieldChatError(`无法识别可发送的图片格式（${file.type.slice(0, 80)}）。`, { rejected: true });
 }
 
-export async function prepareFieldChatImages(files: readonly File[], signal?: AbortSignal) {
+export async function prepareFieldChatImages(files: readonly File[], signal?: AbortSignal, options?: { hd?: boolean }) {
   if (files.length > 3) throw new FieldChatError('每条消息最多发送 3 张图片。', { rejected: true });
   const prepared: File[] = [];
   for (const file of files) {
     try {
-      const encoded = await prepareUploadImage(file, { maxBytes: maxImageBytes }, signal);
+      const encoded = await prepareUploadImage(file, { profile: 'ephemeral', maxBytes: maxImageBytes, hd: options?.hd }, signal);
       checkFieldChatImage(encoded);
       prepared.push(encoded);
     } catch (cause) {

@@ -1,3 +1,4 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -509,6 +510,7 @@ function ChatRoom({
   const [task, setTask] = useState<SharedTask | null>(null);
   const [mark, setMark] = useState<FieldMarkTarget>();
   const [kind, setKind] = useState<FieldChatMessage['kind']>('message');
+  const [hdImages, setHdImages] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<Mention[]>([]);
   const [mentions, setMentions] = useState<FieldChatMember[]>([]);
@@ -846,6 +848,7 @@ function ChatRoom({
       setMark(undefined);
       setKind('message');
       setFiles([]);
+      setHdImages(false);
       setSelected([]);
     }
     setPending(undefined);
@@ -886,6 +889,7 @@ function ChatRoom({
     setKind(job.draft?.kind ?? 'message');
     setTask(job.draft?.task ?? null);
     setMark(job.draft?.mark);
+    setHdImages(Boolean(job.input.hdImages));
     setFiles([...(job.input.files ?? [])]);
     setError('');
     input.current?.focus();
@@ -1117,7 +1121,7 @@ function ChatRoom({
       }
     }
     void executeSend({ source: 'composer', input: {
-      ...scope, operationId: operationId(), body: storedBody, kind, files, taskId: task?.id, referenceKind: task?.referenceKind, markTargets,
+      ...scope, operationId: operationId(), body: storedBody, kind, files, hdImages: hdImages || undefined, taskId: task?.id, referenceKind: task?.referenceKind, markTargets,
       mentionUsers: targets.filter(item => item.kind === 'user').map(item => item.id),
       mentionAll: targets.some(item => item.kind === 'all'),
       mentionHallIds: hallIds,
@@ -1340,6 +1344,7 @@ function ChatRoom({
       {files.map((file, index) => <div className="field-chat-compose-chip" key={`${file.name}:${index}`}><ImagePlus size={16} /><span>{file.name}</span>
         <button type="button" className="field-icon-button" aria-label={`移除图片 ${index + 1}`} disabled={editorDisabled} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={16} /></button>
       </div>)}
+      {files.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} onPressedChange={setHdImages} disabled={editorDisabled} />}
       </div>}
       {query?.kind === 'mention' && !editorDisabled && <div className="field-chat-mentions" aria-label="选择提及对象">
         {matching.map(item => <button key={`${item.kind}:${item.id}`} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertMention(item)}>

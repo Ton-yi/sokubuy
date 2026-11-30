@@ -1,9 +1,10 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ImagePlus, Plus, Trash2 } from 'lucide-react';
 import type { BoothManagementItem } from '../lib/booth-management.ts';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
-import { demandImagePath } from '../lib/field-task-location.ts';
+import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
@@ -16,6 +17,7 @@ export type ManagedProductValues = {
   quantity: string;
   referencePrice: string;
   maxPrice: string;
+  productImagesHd?: boolean;
   productImages: ManagementPicture[];
 };
 
@@ -48,7 +50,7 @@ function price(value: string, label: string) {
 }
 
 export function managedProductChanges(row: CloudDemandTask, before: ManagedProductValues, values: ManagedProductValues) {
-  const patch: Partial<Pick<BoothManagementItem, 'itemName' | 'quantityRequested' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'productImages'>> = {};
+  const patch: Partial<Pick<BoothManagementItem, 'itemName' | 'quantityRequested' | 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'productImages' | 'productImagesHd'>> = {};
   if (values.itemName.trim() !== before.itemName.trim()) {
     if (!values.itemName.trim()) throw new Error('请输入商品名称。');
     patch.itemName = values.itemName.trim();
@@ -66,12 +68,14 @@ export function managedProductChanges(row: CloudDemandTask, before: ManagedProdu
     const value = price(values.maxPrice, '单价上限');
     if (value !== row.maxUnitPriceMinor) patch.maxUnitPriceMinor = value;
   }
-  if (!sameManagementPictures(values.productImages, before.productImages)) patch.productImages = values.productImages;
+  if (!sameManagementPictures(values.productImages, before.productImages)) {
+    patch.productImages = values.productImages;
+    if (values.productImagesHd) patch.productImagesHd = true;
+  }
   return patch;
 }
 
-export function useManagementPictures({ scope, value, label, disabled, countImages, onChange }: {
-  scope: TaskManagementScope;
+export function useManagementPictures({ value, label, disabled, countImages, onChange }: {
   value: readonly ManagementPicture[];
   label: string;
   disabled: boolean;
@@ -85,7 +89,7 @@ export function useManagementPictures({ scope, value, label, disabled, countImag
     try {
       const count = countImages?.(value) ?? value.length;
       if (count + files.length > 10) throw new Error(`${label}最多上传 10 张。`);
-      files.forEach(file => demandImagePath(scope, 'validation', file, 'validation'));
+      files.forEach(checkDemandImageInput);
       onChange([...value, ...files]);
       setError('');
     } catch (cause) {
@@ -114,44 +118,48 @@ function PendingImage({ file }: { file: File }) {
   return url && !failed ? <img src={url} alt="" onError={() => setFailed(true)} /> : null;
 }
 
-export function ManagementPicturePreviews({ scope, original, value, label, disabled, onRemove }: {
+export function ManagementPicturePreviews({ scope, original, value, label, disabled, onRemove, hd, onHdChange }: {
   scope: TaskManagementScope;
   original: readonly FieldDemandImage[];
   value: readonly ManagementPicture[];
   label: string;
   disabled: boolean;
+  hd?: boolean;
+  onHdChange?: (hd: boolean) => void;
   onRemove: (index: number) => void;
 }) {
   if (!value.length) return null;
+  const hasLocal = value.some(image => typeof image !== 'string');
   const retained = original.filter(image => value.includes(managementImageValue(image)));
   return <div className="management-picture-previews">
     {retained.length > 0 && <FieldDemandGallery {...scope} images={retained} label={label} />}
-    {!disabled && <ul>{value.map((image, index) => {
+    {(!disabled || hasLocal) && <ul>{value.map((image, index) => {
       const name = typeof image === 'string' ? `${label} ${index + 1}` : image.name || `${label} ${index + 1}`;
       return <li key={`${name}-${index}`}>
         {typeof image !== 'string' && <PendingImage file={image} />}
         <span>{name}</span>
-        <button type="button" className="task-entry-icon" aria-label={`移除 ${name}`} onClick={() => onRemove(index)}>
+        <button type="button" className="task-entry-icon" aria-label={`移除 ${name}`} disabled={disabled} onClick={() => onRemove(index)}>
           <Trash2 size={14} />
         </button>
       </li>;
-    })}</ul>}
+    })}{onHdChange && hasLocal &&
+      <li className="management-picture-previews__toggle"><ImageHdToggle scene="crisp" pressed={Boolean(hd)} disabled={disabled} onPressedChange={onHdChange} /></li>}</ul>}
   </div>;
 }
 
-export function CustomerOrderNoteField({ scope, original, note, noteImages, disabled, countImages, onChange }: {
+export function CustomerOrderNoteField({ scope, original, note, noteImages, noteImagesHd, disabled, countImages, onChange }: {
   scope: TaskManagementScope;
   original: readonly FieldDemandImage[];
   note: string;
   noteImages: ManagementPicture[];
+  noteImagesHd?: boolean;
   disabled: boolean;
   countImages?: (value: readonly ManagementPicture[]) => number;
-  onChange: (values: Partial<{ note: string; noteImages: ManagementPicture[] }>) => void;
+  onChange: (values: Partial<{ note: string; noteImages: ManagementPicture[]; noteImagesHd: boolean }>) => void;
 }) {
   const noteId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const pictures = useManagementPictures({
-    scope,
     value: noteImages,
     label: '订单备注图',
     disabled,
@@ -195,6 +203,7 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, disa
       </>}
     </div>
     <ManagementPicturePreviews scope={scope} original={original} value={noteImages} label="订单备注图"
+      hd={noteImagesHd} onHdChange={noteImagesHd => onChange({ noteImagesHd })}
       disabled={disabled} onRemove={pictures.remove} />
     {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
   </div>;
@@ -224,7 +233,7 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
     setCapOpen(next);
     if (next) window.requestAnimationFrame(() => maxInput.current?.focus({ preventScroll: true }));
   }
-  const pictures = useManagementPictures({ scope, value: value.productImages, label: '商品图', disabled,
+  const pictures = useManagementPictures({ value: value.productImages, label: '商品图', disabled,
     onChange: productImages => onChange({ productImages }) });
 
   return <div className="managed-product-fields">
@@ -240,6 +249,7 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
       event.currentTarget.value = '';
     }} />
     <ManagementPicturePreviews scope={scope} original={taskProductImages(row)} value={value.productImages} label="商品图"
+      hd={value.productImagesHd} onHdChange={productImagesHd => onChange({ productImagesHd })}
       disabled={disabled} onRemove={pictures.remove} />
     {pictures.error && <p className="field-error" role="alert">{pictures.error}</p>}
     <div className="managed-product-pricing">

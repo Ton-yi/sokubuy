@@ -1,3 +1,5 @@
+import { checkDemandImageInput } from '../lib/field-task-location.ts';
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
@@ -32,7 +34,7 @@ type Props = {
 export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
 
 type DraftImage = { id: number; file: File };
-type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[] };
+type Product = { id: number; name: string; price: string; quantity: string; cap: string; productImages: DraftImage[]; productImagesHd?: boolean };
 type BoothDraft = { text: string; original: string; catalogImages: DraftImage[]; version: string | null };
 type BoothUrlDraft = { value: string | null; original: string | null };
 
@@ -76,10 +78,11 @@ function DraftImagePreview({ image, onRemove }: { image: DraftImage; onRemove: (
   </li>;
 }
 
-function DraftImages({ images, onRemove }: { images: DraftImage[]; onRemove: (id: number) => void }) {
+function DraftImages({ images, onRemove, children }: { images: DraftImage[]; children?: ReactNode; onRemove: (id: number) => void }) {
   if (!images.length) return null;
   return <ul className="task-entry-images">
     {images.map(image => <DraftImagePreview key={image.id} image={image} onRemove={() => onRemove(image.id)} />)}
+    {children && <li className="task-entry-images__toggle">{children}</li>}
   </ul>;
 }
 
@@ -108,6 +111,7 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
   const existingBoothInfoUrl = resolveBoothInfoUrl(selectedBooth);
   const [orderNote, setOrderNote] = useState('');
+  const [orderNoteImagesHd, setOrderNoteImagesHd] = useState(false);
   const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
   const [lastSelectedCustomer, setLastSelectedCustomer] = useState(() => scope ? readLastSelectedCustomerName(scope) : '');
   function rememberCustomer(name: string) {
@@ -235,10 +239,8 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
       setError(`每处最多可保存 ${maxImages} 张图片。`);
       return;
     }
-    if (files.some(file => !imageTypes.includes(file.type) || file.size < 1 || file.size > 10 * 1024 * 1024)) {
-      setError('请选择 10 MB 以内的 JPEG、PNG、WebP 或 HEIC 图片。');
-      return;
-    }
+    try { files.forEach(checkDemandImageInput); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '请选择有效的图片文件。'); return; }
     setError('');
     update([...current, ...files.map(file => ({ id: nextId.current++, file }))]);
   }
@@ -265,7 +267,7 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
         return { name, referenceUnitPriceMinor: taskEntryAmount(product.price, `第 ${index + 1} 项商品的参考单价`, 0),
           quantity: taskEntryAmount(product.quantity, `第 ${index + 1} 项商品的需求数量`, 1, 1_000_000)!,
           maxUnitPriceMinor: taskEntryAmount(product.cap, `第 ${index + 1} 项商品的单价上限`, 0),
-          productImages: product.productImages.map(image => image.file) };
+          productImagesHd: product.productImagesHd, productImages: product.productImages.map(image => image.file) };
       });
       const draftNote = boothDraft && changedBooth ? { text: boothDraft.text.trim(), version: boothDraft.version } : undefined;
       const newCatalogImages = boothDraft?.catalogImages.map(image => image.file);
@@ -275,7 +277,7 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
         ...(boothName !== undefined ? { boothName, expectedBoothName: existingBoothName } : {}),
         ...(boothUrlChanged ? { boothInfoUrl: boothUrlDraft!.value } : {}),
         customerName: customer.trim(), priority, boothNote: draftNote,
-        ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), images: orderPictures.map(image => image.file) } } : {}),
+        ...(orderNote.trim() || orderPictures.length ? { orderNote: { text: orderNote.trim(), hd: orderNoteImagesHd, images: orderPictures.map(image => image.file) } } : {}),
         ...(newCatalogImages?.length ? { catalogImages: newCatalogImages } : {}), items }, lifetime.signal);
       if (lifetime.signal.aborted) return;
       rememberCustomer(customer);
@@ -286,6 +288,7 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
       setProducts([blankProduct(nextId.current++)]);
       setOrderNote('');
       setOrderPictures([]);
+      setOrderNoteImagesHd(false);
       setBoothDrafts(previous => {
         const next = { ...previous };
         delete next[boothNoteKey];
@@ -460,7 +463,10 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
               <button type="button" className="task-entry-quick" onClick={() => updateProduct(product.id, { name: '新作' })}>新作</button>
             </div>
             <DraftImages images={product.productImages}
-              onRemove={id => updateProduct(product.id, { productImages: product.productImages.filter(image => image.id !== id) })} />
+              onRemove={id => updateProduct(product.id, { productImages: product.productImages.filter(image => image.id !== id) })}>
+              <ImageHdToggle scene="crisp" pressed={Boolean(product.productImagesHd)} disabled={busy}
+                onPressedChange={productImagesHd => updateProduct(product.id, { productImagesHd })} />
+            </DraftImages>
             <div className="task-entry-pricing">
               <label>参考单价（日元）<input inputMode="numeric" value={product.price} maxLength={20} placeholder="可留空"
                 onChange={event => updateProduct(product.id, { price: event.currentTarget.value })} /></label>
@@ -485,7 +491,9 @@ export default function TaskEntryPanel({ catalog, scope, customerTaskCounts, ini
             onChange={event => setOrderNote(event.currentTarget.value)} />
           <ImagePicker label="上传订单备注图" onFiles={addOrderPictures} />
         </div>
-        <DraftImages images={orderPictures} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))} />
+        <DraftImages images={orderPictures} onRemove={id => setOrderPictures(previous => previous.filter(image => image.id !== id))}>
+          <ImageHdToggle scene="crisp" pressed={orderNoteImagesHd} onPressedChange={setOrderNoteImagesHd} disabled={busy} />
+        </DraftImages>
       </div>
       <div className="task-entry-note">
         <label htmlFor={notesId}>摊位备注</label>

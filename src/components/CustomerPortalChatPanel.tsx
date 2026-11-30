@@ -1,3 +1,5 @@
+import { validateUploadImageInput } from '../lib/upload-image.ts';
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import {
   useCallback,
   useEffect,
@@ -20,7 +22,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import {
-  CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT, CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES, CUSTOMER_PORTAL_MAX_CHAT_IMAGES,
+  CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT, CUSTOMER_PORTAL_MAX_CHAT_IMAGES,
   CustomerPortalPolicyError, CustomerPortalQuotaError, createCustomerPortalChatImageDraft, discardCustomerPortalChatImages,
   isCustomerPortalChatImagePath, signCustomerPortalChatImages, uploadCustomerPortalChatImage,
   CustomerPortalAccessError,
@@ -213,7 +215,21 @@ export default function CustomerPortalChatPanel({
 
 type PendingImage = {
   id: string; previewUrl: string; name: string; state: 'uploading' | 'ready' | 'error'; path?: string;
+  hd?: boolean;
 };
+
+export function PortalChatPendingThumbnail({ item, sending, onRemove }: {
+  item: PendingImage; sending: boolean; onRemove: (id: string) => void;
+}) {
+  return <li className="portal-chat__composer-thumb" data-state={item.state}>
+    <img src={item.previewUrl} alt={item.name || '待发送图片'} />
+    {item.state === 'ready' && item.hd && <span className="portal-chat__composer-thumb-hd" title="已高清上传">HD</span>}
+    {item.state === 'uploading' && <span className="portal-chat__composer-thumb-progress" role="status" aria-label="上传中" />}
+    {item.state === 'error' && <span className="portal-chat__thumb-error">上传失败</span>}
+    <button type="button" className="portal-chat__composer-thumb-remove" aria-label={'移除图片 ' + item.name}
+      disabled={sending} onClick={() => onRemove(item.id)}><X size={12} aria-hidden="true" /></button>
+  </li>;
+}
 
 function messageImages(message: CustomerPortalChatMessage) {
   return message.authorKind === 'customer_portal' && Array.isArray(message.images)
@@ -330,6 +346,7 @@ function PortalChatRoomView({
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   const [draft, setDraft] = useState(() => initialDraft?.body ?? '');
+  const [hdImages, setHdImages] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [retryAvailable, setRetryAvailable] = useState(false);
@@ -411,7 +428,7 @@ function PortalChatRoomView({
 
   async function uploadImage(item: PendingImage, file: File, signal: AbortSignal) {
     try {
-      const result = await uploadCustomerPortalChatImage(client, token, room.roomId, file, signal);
+      const result = await uploadCustomerPortalChatImage(client, token, room.roomId, file, signal, { hd: item.hd });
       draftTracker.add(result.path);
       if (signal.aborted || !pendingRef.current.some(image => image.id === item.id)) {
         draftTracker.retain(pendingRef.current.flatMap(image => image.path ?? []));
@@ -419,7 +436,7 @@ function PortalChatRoomView({
       }
       cacheUrl(result.path, result.url, result.expiresAt);
       replacePending(pendingRef.current.map(image => image.id === item.id
-        ? { ...image, state: 'ready', path: result.path } : image));
+        ? { ...image, state: 'ready', path: result.path, hd: result.hd } : image));
     } catch (cause) {
       if (signal.aborted || !pendingRef.current.some(image => image.id === item.id)) return;
       replacePending(pendingRef.current.map(image => image.id === item.id ? { ...image, state: 'error' } : image));
@@ -433,12 +450,11 @@ function PortalChatRoomView({
     const signal = actionControllerRef.current?.signal;
     if (!canSendImages || sendingRef.current || !signal || signal.aborted) return;
     const warnings = new Set<string>();
-    const accepted = CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT.split(',');
     for (const file of files) {
-      if (!accepted.includes(file.type.toLowerCase())) { warnings.add('请选择支持的图片格式。'); continue; }
-      if (file.size > CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES) { warnings.add('单张图片最多 8 MiB。'); continue; }
+      try { validateUploadImageInput(file); }
+      catch (cause) { warnings.add(cause instanceof Error ? cause.message : '请选择有效的图片文件。'); continue; }
       if (pendingRef.current.length >= CUSTOMER_PORTAL_MAX_CHAT_IMAGES) { warnings.add('每次最多发送 3 张图片。'); break; }
-      const item: PendingImage = { id: operationId(), previewUrl: URL.createObjectURL(file), name: file.name, state: 'uploading' };
+      const item: PendingImage = { id: operationId(), previewUrl: URL.createObjectURL(file), name: file.name, state: 'uploading', hd: hdImages };
       replacePending([...pendingRef.current, item]);
       void uploadImage(item, file, signal);
     }
@@ -989,15 +1005,10 @@ function PortalChatRoomView({
             </div>
             {imageNotice && <small className="portal-chat__send-error" role="status">{imageNotice}</small>}
             {pendingImages.length > 0 && <ul className="portal-chat__composer-thumbs" aria-label="待发送图片">
-              {pendingImages.map(item => <li key={item.id} className="portal-chat__composer-thumb" data-state={item.state}>
-                <img src={item.previewUrl} alt={item.name || '待发送图片'} />
-                {item.state === 'uploading' && <span className="portal-chat__composer-thumb-progress" role="status" aria-label="上传中" />}
-                {item.state === 'error' && <span className="portal-chat__thumb-error">上传失败</span>}
-                <button type="button" className="portal-chat__composer-thumb-remove" aria-label={'移除图片 ' + item.name}
-                  disabled={sending} onClick={() => handleRemoveDraftImage(item.id)}><X size={12} aria-hidden="true" /></button>
-              </li>)}
+              {pendingImages.map(item => <PortalChatPendingThumbnail key={item.id} item={item} sending={sending} onRemove={handleRemoveDraftImage} />)}
             </ul>}
             <div className="portal-chat__composer-meta">
+              {chatImagesSupported && canSendNow && <ImageHdToggle scene={scene} mode="next" pressed={hdImages} onPressedChange={setHdImages} disabled={!canSendImages || sending} />}
               {chatImagesSupported && canSendNow && !canSendImages && <small>{imageDisabledReason}</small>}
               <span className="portal-chat__privacy-hint">
                 此聊天室与跑摊现场联通，发言将显示为「{trimmedCustomerName} [客户]」

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { Camera, Check, ChevronDown, Copy, KeyRound, Pencil, UserRound, X } from 'lucide-react';
-import { accountAvatarPath, accountAvatarTypes, accountDisplayName, checkAccountAvatar, loadAccountAvatar,
+import { accountAvatarPath, prepareAccountAvatar, accountDisplayName, checkAccountAvatar, loadAccountAvatar,
   saveAccountProfile, uploadAccountAvatar } from '../lib/account-profile.ts';
+import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
@@ -36,7 +37,7 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
   const [copyNotice, setCopyNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | undefined>(undefined);
-  const attempt = useRef<{ file: File; path: string; uploaded: boolean } | undefined>(undefined);
+  const attempt = useRef<{ source: File; prepared: File; path: string; uploaded: boolean } | undefined>(undefined);
   const pickFile = useRef<HTMLInputElement>(null);
   const callbacks = useRef({ onBusyChange, onEditChange });
   callbacks.current = { onBusyChange, onEditChange };
@@ -106,10 +107,13 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
       const displayName = normalizeAccessDisplayName(draftName);
       let avatarPath: string | undefined;
       if (file) {
-        if (attempt.current?.file !== file) attempt.current = { file, path: `${user.id}/${operationId()}.${checkAccountAvatar(file)}`, uploaded: false };
+        if (attempt.current?.source !== file) {
+          const prepared = await prepareAccountAvatar(file, controller.signal);
+          attempt.current = { source: file, prepared, path: `${user.id}/${operationId()}.${checkAccountAvatar(prepared)}`, uploaded: false };
+        }
         const pending = attempt.current;
         if (!pending.uploaded) {
-          await uploadAccountAvatar(client, user.id, file, pending.path, controller.signal);
+          await uploadAccountAvatar(client, user.id, pending.prepared, pending.path, controller.signal);
           pending.uploaded = true;
         }
         avatarPath = pending.path;
@@ -169,13 +173,13 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
         <Button variant="tonal" size="sm" scene="crisp" disabled={busy} onClick={() => pickFile.current?.click()}>
           <Camera size={14} aria-hidden="true" />{file ? '重新选择头像' : '选择头像'}
         </Button>
-        <span>{file ? '新头像将在保存后生效' : 'JPG、PNG 或 WebP，最大 5 MB'}</span>
+        <span>{file ? '新头像将在保存后生效' : '上传时自动压缩至最长边 320 像素'}</span>
       </div>
-      <input ref={pickFile} type="file" accept={accountAvatarTypes.join(',')} hidden disabled={busy} onChange={event => {
+      <input ref={pickFile} type="file" accept="image/*,.heic,.heif" hidden disabled={busy} onChange={event => {
         const chosen = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (!chosen) return;
-        try { checkAccountAvatar(chosen); setFile(chosen); setError(''); setAvatarError(''); attempt.current = undefined; }
+        try { validateUploadImageInput(chosen); setFile(chosen); setError(''); setAvatarError(''); attempt.current = undefined; }
         catch (cause) { setError(cause instanceof Error ? cause.message : '无法选择这张图片。'); }
       }} />
       <div className="personal-profile-actions">

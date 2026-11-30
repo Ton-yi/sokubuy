@@ -15,6 +15,8 @@ export type BoothManagementItem = {
   maxUnitPriceMinor?: number | null;
   priority?: DemandPriority;
   note?: string | null;
+  productImagesHd?: boolean;
+  noteImagesHd?: boolean;
   productImages?: (string | File)[];
   noteImages?: (string | File)[];
 };
@@ -76,19 +78,19 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
   }
 
   return async function save(draft: BoothManagementDraft, physicalBoothId: string, signal: AbortSignal) {
-    async function prepareImages(images: (string | File)[], profile: DemandImageProfile = 'default') {
+    async function prepareImages(images: (string | File)[], profile: DemandImageProfile = 'default', hd?: boolean) {
       const result: (string | File)[] = [];
-      for (const image of images) result.push(typeof image === 'string' ? image : await getPrepared(image, signal, profile));
+      for (const image of images) result.push(typeof image === 'string' ? image : await getPrepared(image, signal, profile, { hd }));
       return result;
     }
     const preparedDraft = { ...draft };
     if (draft.catalogImages) preparedDraft.catalogImages = await prepareImages(draft.catalogImages, 'catalog');
     if (draft.items) {
       preparedDraft.items = [];
-      for (const item of draft.items) {
+      for (const { productImagesHd, noteImagesHd, ...item } of draft.items) {
         preparedDraft.items.push({ ...item,
-          productImages: item.productImages && await prepareImages(item.productImages),
-          noteImages: item.noteImages && await prepareImages(item.noteImages),
+          productImages: item.productImages && await prepareImages(item.productImages, 'default', productImagesHd),
+          noteImages: item.noteImages && await prepareImages(item.noteImages, 'default', noteImagesHd),
         });
       }
     }

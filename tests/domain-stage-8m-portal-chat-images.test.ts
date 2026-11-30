@@ -436,8 +436,12 @@ test('SDK and Edge exchange room-scoped uploads, signed previews, discard receip
     assert.equal(req.headers.has('authorization'), false);
     return backend.handler(req);
   });
-  const upload = () => uploadCustomerPortalChatImage(clientUrl, VALID_TOKEN, ROOM_MAIN_ID, new File([pngBytes], 'clipboard', { type: 'image/png' }), signal);
-  assert.equal((await upload()).path, path);
+  const upload = (hd = false) => uploadCustomerPortalChatImage(clientUrl, VALID_TOKEN, ROOM_MAIN_ID,
+    new File([pngBytes], 'clipboard', { type: 'image/png' }), signal, { hd });
+  const standard = await upload();
+  assert.equal(standard.path, path);
+  assert.equal(standard.hd, false);
+  assert.equal((await upload(true)).hd, true);
   const sign = () => signCustomerPortalChatImages(clientUrl, VALID_TOKEN, ROOM_MAIN_ID, [path, path, memberPath, otherPath], signal);
   assert.deepEqual((await sign()).urls, { [path]: signed(path) });
   assert.deepEqual(backend.calls.at(-2)?.args, { p_token: VALID_TOKEN, p_room_id: ROOM_MAIN_ID, p_paths: [path] });

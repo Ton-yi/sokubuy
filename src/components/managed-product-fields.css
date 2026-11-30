@@ -152,7 +152,7 @@
   list-style: none;
 }
 
-.management-picture-previews li {
+.management-picture-previews li:not(.management-picture-previews__toggle) {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -165,7 +165,7 @@
   color: var(--ui-ink-secondary);
 }
 
-.management-picture-previews li span {
+.management-picture-previews li > span {
   flex: 1;
   overflow-wrap: anywhere;
 }

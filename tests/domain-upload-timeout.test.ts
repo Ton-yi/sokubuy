@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createBoothManagementWriter } from '../src/lib/booth-management.ts';
 import { createTaskEntryWriter } from '../src/lib/task-entry.ts';
 import { saveBoothPurchase } from '../src/lib/field-booth-purchase.ts';
+import { FieldWriteRejectedError } from '../src/lib/field-operations.ts';
 import { saveFieldPhoto } from '../src/lib/field-photos.ts';
 import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
 import { MissingTaskImageError, saveTaskLocation, STORAGE_UPLOAD_TIMEOUT_MS, uploadPreparedDemandImage } from '../src/lib/field-task-location.ts';
@@ -146,6 +147,22 @@ test('each upload bounds both session checks independently of the binary transfe
       assert.equal(signal.aborted, false);
     }
   }
+});
+
+test('booth purchase image preparation rejects invalid photos definitively and preserves cancellation', async () => {
+  const save = (file: File, signal = new AbortController().signal) => saveBoothPurchase({} as SupabaseClient,
+    scope, 'operation', [purchaseRow], new Map(), {
+      outcome: 'purchased', products: [], amountMinor: 100, note: '', images: [{ id: 'photo', file }],
+    }, signal);
+  const avif = new File(['unsupported'], 'photo.avif', { type: 'image/avif' });
+  for (const file of [avif, new File([], 'empty.png'), new File(['unsupported by booth storage'], 'anim.gif', { type: 'image/gif' }),
+    new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'camera.heic', { type: 'image/heic' })]) {
+    await assert.rejects(save(file), FieldWriteRejectedError);
+  }
+  const controller = new AbortController();
+  const pending = save(avif, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, error => error instanceof DOMException && error.name === 'AbortError' && error === controller.signal.reason);
 });
 
 test('the booth purchase RPC has a separate 30-second deadline after sequential uploads', async t => {

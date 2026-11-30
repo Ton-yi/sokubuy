@@ -1,53 +1,17 @@
-import { serializeMapTemplateFile, validMapImageSize, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { checkHeicExtents, hasHeicHeader, readRasterHeader } from './raster-header.ts';
+import { prepareUploadImage } from './upload-image.ts';
+import { MAP_IMAGE_MAX_EDGE, MAP_IMAGE_MAX_LONG_EDGE, MAP_IMAGE_MAX_PIXELS, serializeMapTemplateFile, validMapImageSize, validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 
 export type TemplateImage = { blob: Blob; name: string; width: number; height: number };
 const packageFormat = 'stallrun.map-template-package.v1';
 const maxTemplateBytes = 2 * 1024 * 1024;
-const maxImageBytes = 8 * 1024 * 1024;
-const maxBase64Length = Math.ceil(maxImageBytes / 3) * 4;
+export const MAP_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const maxBase64Length = Math.ceil(MAP_IMAGE_MAX_BYTES / 3) * 4;
 const maxPackageBytes = maxTemplateBytes + maxBase64Length + 1024;
-const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 
-function rasterHeader(bytes: Uint8Array) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const fourcc = (offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
-  if (bytes.length >= 24 && pngSignature.every((byte, index) => byte === bytes[index]) && fourcc(12) === 'IHDR') {
-    return { type: 'image/png', width: view.getUint32(16), height: view.getUint32(20) };
-  }
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-    for (let offset = 2; offset + 4 <= bytes.length;) {
-      if (bytes[offset++] !== 0xff) break;
-      while (bytes[offset] === 0xff) offset++;
-      if (offset + 2 >= bytes.length) break;
-      const marker = bytes[offset++];
-      if (marker === 0xda || marker === 0xd9) break;
-      const size = view.getUint16(offset);
-      if (size < 2 || offset + size > bytes.length) break;
-      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker) && size >= 8) {
-        return { type: 'image/jpeg', width: view.getUint16(offset + 5), height: view.getUint16(offset + 3) };
-      }
-      offset += size;
-    }
-  }
-  if (bytes.length >= 25 && fourcc(0) === 'RIFF' && fourcc(8) === 'WEBP') {
-    const chunk = fourcc(12);
-    if (chunk === 'VP8X' && bytes.length >= 30) {
-      const dimension = (offset: number) => 1 + view.getUint16(offset, true) + bytes[offset + 2] * 65536;
-      return { type: 'image/webp', width: dimension(24), height: dimension(27) };
-    }
-    if (chunk === 'VP8L' && bytes[20] === 0x2f) {
-      const dimensions = view.getUint32(21, true);
-      return { type: 'image/webp', width: 1 + (dimensions & 0x3fff), height: 1 + ((dimensions >>> 14) & 0x3fff) };
-    }
-    if (chunk === 'VP8 ' && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 1 && bytes[25] === 0x2a) {
-      return { type: 'image/webp', width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
-    }
-  }
-}
-
-async function decodeRaster(blob: Blob, name: string, declaredType?: string): Promise<TemplateImage> {
-  if (blob.size > maxImageBytes) throw new Error('底图不能超过 8 MiB。');
-  const header = rasterHeader(new Uint8Array(await blob.arrayBuffer()));
+export async function decodeRaster(blob: Blob, name: string, declaredType?: string): Promise<TemplateImage> {
+  if (blob.size > MAP_IMAGE_MAX_BYTES) throw new Error('底图不能超过 20 MiB。');
+  const header = await readRasterHeader(blob);
   if (!header || (declaredType !== undefined && declaredType !== header.type)) throw new Error('底图必须是有效的 PNG、JPEG 或 WebP 图片。');
   if (!validMapImageSize(header.width, header.height)) throw new Error('底图尺寸超过支持范围。');
 
@@ -61,9 +25,31 @@ async function decodeRaster(blob: Blob, name: string, declaredType?: string): Pr
   return { blob: raster, name, width, height };
 }
 
-export function readTemplateImage(file: File): Promise<TemplateImage> {
+function checkSourceDimensions(width: number, height: number) {
+  if (!width || !height || Math.max(width, height) > MAP_IMAGE_MAX_EDGE || width * height > 256 * 1024 * 1024) {
+    throw new Error('底图尺寸超过支持范围。');
+  }
+}
+
+export async function readTemplateImage(file: File): Promise<TemplateImage> {
   const name = [...file.name.replace(/[\u0000-\u001f\u007f]/gu, '').trim()].slice(0, 200).join('') || '地图底图';
-  return decodeRaster(file, name);
+  const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  const header = await readRasterHeader(file, head);
+  if (header) {
+    const { width, height } = header;
+    checkSourceDimensions(width, height);
+    if (file.size <= MAP_IMAGE_MAX_BYTES && Math.max(width, height) <= MAP_IMAGE_MAX_LONG_EDGE && width * height <= MAP_IMAGE_MAX_PIXELS) {
+      return decodeRaster(file, name);
+    }
+  } else if (hasHeicHeader(head)) {
+    await checkHeicExtents(file, checkSourceDimensions);
+  } else {
+    throw new Error('底图必须是有效的 PNG、JPEG 或 WebP 图片。');
+  }
+  const prepared = await prepareUploadImage(file, { profile: 'map-master', maxBytes: MAP_IMAGE_MAX_BYTES });
+  const extension = prepared.name.slice(prepared.name.lastIndexOf('.'));
+  const stem = [...name.replace(/\.[^.]+$/, '')].slice(0, 200 - extension.length).join('');
+  return decodeRaster(prepared, prepared.type === header?.type ? name : stem + extension);
 }
 
 function assertImageMatches(template: MapTemplateFile, image: TemplateImage) {
@@ -96,7 +82,15 @@ export async function readTemplateImport(file: File, includeImage: boolean): Pro
       base64.length > maxBase64Length || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/u.test(base64)) {
     throw new Error('模板包缺少有效的底图信息。');
   }
-  const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const byteLength = base64.length / 4 * 3 - padding;
+  if (byteLength > MAP_IMAGE_MAX_BYTES) throw new Error('底图不能超过 20 MiB。');
+  const bytes = new Uint8Array(byteLength);
+  for (let offset = 0; offset < base64.length; offset += 32768) {
+    const chunk = atob(base64.slice(offset, offset + 32768));
+    const start = offset / 4 * 3;
+    for (let i = 0; i < chunk.length; i++) bytes[start + i] = chunk.charCodeAt(i);
+  }
   const image = await decodeRaster(new Blob([bytes]), template.background.name, type);
   assertImageMatches(template, image);
   return { template, image };

@@ -1,8 +1,9 @@
+import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import type { FieldOperation } from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
-import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import type { FieldActivity } from './FieldPage.tsx';
 import { fieldInteger } from '../lib/field-money.ts';
@@ -34,6 +35,7 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [images, setImages] = useState<SelectedImage[]>([]);
+  const [hdImages, setHdImages] = useState(false);
   const [getPrepared] = useState(createDemandImagePreparer);
   const input = useRef<HTMLInputElement>(null);
   const urls = useRef(new Set<string>());
@@ -48,6 +50,7 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
     if (!files.length) return;
     try {
       if (files.length + images.length > 10) throw new Error('一个商品最多添加 10 张图片。');
+      Array.from(files).forEach(checkDemandImageInput);
       const next = files.map(file => {
         const preview = URL.createObjectURL(file);
         urls.current.add(preview);
@@ -89,7 +92,7 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
         const booth = Array.from(joinedBooths.values()).find(joined => joined.id === currentBoothId)?.halves[0].id ?? currentBoothId;
         const uploads = [];
         for (const image of images) {
-          const prepared = await getPrepared(image.file, controller.signal);
+          const prepared = await getPrepared(image.file, controller.signal, 'default', { hd: hdImages });
           const filename = demandImagePath(scope, taskId, prepared, image.id).split('/').at(-1);
           const path = [teamId, eventId, booth, 'field', taskId, filename].join('/');
           uploads.push({ path, prepared });
@@ -127,6 +130,11 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
       {images.length > 0 && <ul className="field-temporary-images" aria-label="已选商品图">{images.map((image, index) =>
         <li key={image.id}><img src={image.preview} alt={`商品图 ${index + 1}`} /><button type="button" aria-label={`移除商品图 ${index + 1}`}
           onClick={() => remove(image)}><X size={14} /></button></li>)}</ul>}
+      {images.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={busy || uploading}
+        onPressedChange={hd => {
+          setHdImages(hd);
+          setImages(current => current.map(image => ({ ...image, id: operationId() })));
+        }} />}
       <div className="field-entry-grid">
         <label>商品金额（日元／件）<input name="price" inputMode="numeric" placeholder="参考单价" /></label>
         <label>数量<input name="quantity" inputMode="numeric" defaultValue="1" required /></label>

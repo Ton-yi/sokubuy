@@ -17,6 +17,7 @@ export type BoothPurchaseInput = {
   unitPrices?: Record<string, string>;
   note: string;
   counts: Record<string, string>;
+  hdImages?: boolean;
   images: BoothPurchaseDraft['images'];
   versions: Record<string, string>;
 };
@@ -27,7 +28,7 @@ export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<
   return { outcome: draft.outcome, amount: draft.amountMinor == null ? '' : String(draft.amountMinor), note: draft.note,
     productEditRevisions: draft.productEditRevisions, amountSource: draft.amountSource ?? (draft.amountMinor == null ? 'products' : 'manual'), unitPrices,
     counts: Object.fromEntries(draft.products.map(product => [product.key, String(product.quantity)])),
-    images: draft.images, versions, restoredOperationId };
+    ...(draft.hdImages && { hdImages: true }), images: draft.images, versions, restoredOperationId };
 }
 
 export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], products: readonly FieldBoothProductGroup[],
@@ -276,7 +277,7 @@ export function boothPurchaseSubmission(input: BoothPurchaseInput, products: rea
     const entered = input.amount.trim();
     const amountMinor = input.outcome === 'unavailable' ? 0 : entered ? fieldInteger(entered) : null;
     if (entered && amountMinor === null) throw new Error('整摊实付请填写非负整数日元。');
-    return { outcome: input.outcome, amountMinor, note: input.note.trim(), images: input.images,
+    return { outcome: input.outcome, amountMinor, note: input.note.trim(), ...(input.hdImages && { hdImages: true }), images: input.images,
       products: quantities.map(({key, quantity}) => ({ key, quantity })) };
   }
   const amountSource = boothAmountSource(input);
@@ -286,7 +287,7 @@ export function boothPurchaseSubmission(input: BoothPurchaseInput, products: rea
     throw new Error('整摊商品合计过大。');
   }
   if (text && amountMinor === null) throw new Error('整摊实付请填写非负整数日元。');
-  return { ...(input.productEditRevisions && { productEditRevisions: input.productEditRevisions }), outcome: input.outcome, products: quantities, amountMinor, amountSource, note: input.note.trim(), images: input.images };
+  return { ...(input.productEditRevisions && { productEditRevisions: input.productEditRevisions }), outcome: input.outcome, products: quantities, amountMinor, amountSource, note: input.note.trim(), ...(input.hdImages && { hdImages: true }), images: input.images };
 }
 
 type StoredDraft = Omit<BoothPurchaseInput, 'images'> & {
@@ -311,7 +312,7 @@ export function readBoothPurchaseDraft(scope: string) {
       return { id: photo.id, file: photo.file };
     });
     return { id: saved.id, legacyRetry: saved.amountSource === undefined && saved.unitPrices === undefined, input: { outcome: saved.outcome, pendingOutcome: saved.pendingOutcome, amount: saved.amount, note: saved.note,
-      counts: saved.counts, productEditRevisions: saved.productEditRevisions, amountSource: saved.amountSource, unitPrices: saved.unitPrices ?? {}, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
+      hdImages: saved.hdImages, counts: saved.counts, productEditRevisions: saved.productEditRevisions, amountSource: saved.amountSource, unitPrices: saved.unitPrices ?? {}, versions: saved.versions, restoredOperationId: saved.restoredOperationId, images } };
   });
 }
 

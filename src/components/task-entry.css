@@ -540,7 +540,7 @@
   gap: 6px;
 }
 
-.task-entry-images li {
+.task-entry-images li:not(.task-entry-images__toggle) {
   position: relative;
   display: grid;
   place-items: center;
@@ -565,7 +565,9 @@
   overflow-wrap: anywhere;
 }
 
-.task-entry-images button {
+.task-entry-images__toggle { align-self: center; }
+
+.task-entry-images .task-entry-icon {
   position: absolute;
   top: 2px;
   right: 2px;

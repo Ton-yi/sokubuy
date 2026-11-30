@@ -40,7 +40,7 @@ export function useFieldChatImageOutbox(client: SupabaseClient, { userId, teamId
             signal.throwIfAborted();
             let input = job.input;
             if (!job.prepared) {
-              const files = await prepareFieldChatImages(input.files ?? [], signal);
+              const files = await prepareFieldChatImages(input.files ?? [], signal, { hd: input.hdImages });
               input = { ...input, files };
               signal.throwIfAborted();
               // Persist exact encoded bytes before any upload. Receipts and Storage paths stay identical on replay.
