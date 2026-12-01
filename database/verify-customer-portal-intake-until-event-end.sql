@@ -55,6 +55,8 @@ declare
   result jsonb;
   payload jsonb;
   child_expiry timestamptz;
+  claim_operation uuid := gen_random_uuid();
+  child_token text;
   today_jst date := (clock_timestamp() at time zone 'Asia/Tokyo')::date;
   last_day date := today_jst + 10;
   midnight_end timestamptz := (last_day + time '00:05:06.123456') at time zone 'Asia/Tokyo';
@@ -131,13 +133,16 @@ begin
 
     result := public.list_customer_portal_links(team,ev);
     assert result ? 'eventEndsAt' and (result->>'eventEndsAt')::timestamptz is not distinct from scenario.expected, scenario.label;
+    assert result#>>'{extendedIntakeLinks,0,childExpiryMode}' = 'until_event_end'
+      and result#>'{extendedIntakeLinks,0,childExpiryDays}' = 'null'::jsonb, scenario.label;
+    assert result->'intakeLinks' = jsonb_set(result->'extendedIntakeLinks','{0,childExpiryMode}','"never"'), scenario.label;
     perform pg_temp.actor(null);
     set local role anon;
     result := public.customer_portal_intake_snapshot(mother,'snapshot-visitor');
     if scenario.closed then
       past_event := ev;
       assert result->'available' = 'false'::jsonb and result->>'unavailableReason' = 'event_closed', scenario.label;
-      perform pg_temp.expect_err(format('select public.customer_portal_intake_claim(%L,gen_random_uuid(),''Buyer'',''wrong'',''claim-visitor'')',
+      perform pg_temp.expect_err(format('select public.customer_portal_intake_claim(%L,gen_random_uuid(),''Buyer'',''Fixture Secret'',''claim-visitor'')',
         mother),'23514','Event closed.');
       reset role;
       assert (select visit_count = 0 and claim_count = 0 from private.customer_portal_intake_links where id = intake), scenario.label;
@@ -152,6 +157,35 @@ begin
       assert child_expiry is not distinct from scenario.expected, scenario.label;
     end if;
   end loop;
+
+  -- Shortening the schedule closes new claims but preserves the issued child's receipt.
+  ev := gen_random_uuid();
+  insert into public.events(team_id,id,name,starts_at,ends_at)
+    values (team,ev,'Shortened schedule',midnight_end - interval '1 day',midnight_end);
+  perform pg_temp.actor(owner_id);
+  set local role authenticated;
+  result := public.create_customer_portal_intake_link(team,ev,gen_random_uuid(),'{"childExpiryMode":"until_event_end"}');
+  intake := (result#>>'{intakeLink,intakeId}')::uuid;
+  mother := result->>'token';
+  perform pg_temp.actor(null);
+  set local role anon;
+  result := public.customer_portal_intake_claim(mother,claim_operation,'Buyer',null,'original-visitor');
+  child_token := result->>'token';
+  assert result->'ok' = 'true'::jsonb and child_token is not null, 'initial claim';
+  reset role;
+  update public.events set starts_at = now() - interval '2 days', ends_at = now() - interval '1 day'
+    where (team_id,id) = (team,ev);
+  assert private.customer_portal_event_end_at(team,ev) < clock_timestamp(), 'shortened event cutoff';
+  assert (select expires_at = midnight_end and expires_at > clock_timestamp() from private.customer_portal_links
+    where source_intake_id = intake), 'issued child still valid';
+  set local role anon;
+  result := public.customer_portal_intake_claim(mother,claim_operation,'Buyer',null,'original-visitor');
+  assert result->'ok' = 'true'::jsonb and result->>'token' = child_token, 'replay returns the issued token';
+  perform pg_temp.expect_err(format('select public.customer_portal_intake_claim(%L,gen_random_uuid(),''Buyer'',null,''new-visitor'')',
+    mother),'23514','Event closed.');
+  reset role;
+  assert (select claim_count = 1 and visit_count = 1 from private.customer_portal_intake_links where id = intake),
+    'replay and rejected claim preserve counts';
 
   -- A past event end must not close intake for the three existing modes.
   foreach mode in array array['inherit','days','never'] loop

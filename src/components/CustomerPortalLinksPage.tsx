@@ -1533,8 +1533,11 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
               <span className="portal-page__toggle">
                 <input id={`${id}-notice-inherit-enabled`} type="checkbox" disabled={busy}
                   checked={defaults.notice.enabled}
-                  onChange={event => setRules(prev => ({ ...prev, noticeMode: 'custom',
-                    notice: { ...toNoticeInput(defaults.notice), enabled: event.currentTarget.checked } }))} />
+                  onChange={event => {
+                    const checked = event.currentTarget.checked;
+                    setRules(prev => ({ ...prev, noticeMode: 'custom',
+                      notice: { ...toNoticeInput(defaults.notice), enabled: checked } }));
+                  }} />
                 <span className="portal-page__toggle-track" aria-hidden="true" />
               </span>
             </label>
@@ -1772,6 +1775,12 @@ function IntakeRuleEditor({
     rules.childExpiryMode === 'never' ? null
     : rules.childExpiryMode === 'days' ? (parsedDays === 'invalid' ? undefined : parsedDays)
     : undefined;
+  const presetSaveDisabledReason =
+    rules.childExpiryMode === 'until_event_end' || rules.childExpiryMode === 'inherit'
+      ? '设定档仅保存「自定天数」或「长期有效」；如需另存或更新设定档，请先切换子链接有效期。'
+      : daysInvalid
+        ? '请先填写 1 至 365 之间的整数天数后再保存设定档。'
+        : undefined;
   const isPureInherit = isIntakeFormPureInherit(rules, defaults);
 
   const applyProfile = (profile: CustomerPortalProfile) => {
@@ -1837,10 +1846,10 @@ function IntakeRuleEditor({
           supportsStage8mControls={context.supportsStage8mControls}
           intakeDefaults={rules.intakeDefaults}
           supportsPublicIntake={true}
+          saveDisabledReason={presetSaveDisabledReason}
           onSelect={select}
           onTrack={profile => {
             uploads.commit(profile?.notice.images);
-            if (profile && isPureInherit) applyProfile(profile);
             setPreset(profile);
           }}
           onChange={context.onProfileChange}
@@ -2037,11 +2046,14 @@ function IntakeRuleEditor({
                     type="checkbox"
                     disabled={busy}
                     checked={defaults.notice.enabled}
-                    onChange={event => setRules(prev => ({
-                      ...prev,
-                      noticeMode: 'custom',
-                      notice: { ...toNoticeInput(defaults.notice), enabled: event.currentTarget.checked },
-                    }))}
+                    onChange={event => {
+                      const checked = event.currentTarget.checked;
+                      setRules(prev => ({
+                        ...prev,
+                        noticeMode: 'custom',
+                        notice: { ...toNoticeInput(defaults.notice), enabled: checked },
+                      }));
+                    }}
                   />
                   <span className="portal-page__toggle-track" aria-hidden="true" />
                 </span>
@@ -2144,7 +2156,8 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
   const nameInput = useRef<HTMLInputElement>(null);
   const getAttempt = useLinkAttempt();
   const [saving, setSaving] = useState(false);
-  const uploads = useDraftNoticeImages(scope);
+  const linkUploads = useDraftNoticeImages(scope);
+  const intakeUploads = useDraftNoticeImages(scope);
   const [uploading, setUploading] = useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
   const busy = saving || uploading || presetBusy;
@@ -2206,7 +2219,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
       );
       if (controller.signal.aborted) return;
       intakeAttemptRef.current = null;
-      uploads.commit(result.intakeLink.noticeOverride?.images);
+      intakeUploads.commit(result.intakeLink.noticeOverride?.images);
       onIntakeCreated?.(result.intakeLink, result.token);
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -2256,7 +2269,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
       }, attempt.id, controller.signal);
       if (controller.signal.aborted) return;
       const token = result.token ?? readPortalLinkToken(result.link);
-      uploads.commit(result.link.noticeOverride?.images);
+      linkUploads.commit(result.link.noticeOverride?.images);
       let updated: CustomerPortalLinkSummary;
       try {
         updated = await saveLegacyControls(scope, result.link, payload, context, attempt, controller.signal, Boolean(rotate));
@@ -2323,6 +2336,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                 size="sm"
                 scene="crisp"
                 fullWidth
+                disabled={busy}
                 value={source}
                 onValueChange={value => {
                   setSource(value);
@@ -2344,7 +2358,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
                   rules={intakeRules}
                   setRules={setIntakeRules}
                   busy={busy}
-                  uploads={uploads}
+                  uploads={intakeUploads}
                   onUploadingChange={setUploading}
                   onPresetBusyChange={setPresetBusy}
                 />
@@ -2440,7 +2454,7 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
             )}
 
             {source !== 'intake' && (
-              <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={uploads} busy={busy}
+              <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={linkUploads} busy={busy}
                 onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
             )}
 
@@ -3533,6 +3547,7 @@ export default function CustomerPortalLinksPage({
   const mutation = useRef<AbortController>(undefined);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const codeRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const bannerCodeRef = useRef<HTMLElement>(null);
 
   const refresh = useCallback(async () => {
     listRequest.current?.abort();
@@ -3783,7 +3798,18 @@ export default function CustomerPortalLinksPage({
     }
     setCopiedKey(null);
     setCopyFailedKey(copyId);
-    if (!linkId) return;
+    if (!linkId) {
+      window.requestAnimationFrame(() => {
+        const codeEl = bannerCodeRef.current;
+        if (!codeEl) return;
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(codeEl);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      });
+      return;
+    }
     setExpandedLinkIds(previous => new Set(previous).add(linkId));
     window.requestAnimationFrame(() => {
       const codeEl = codeRefs.current.get(linkId);
@@ -4040,7 +4066,19 @@ export default function CustomerPortalLinksPage({
 
       {banner && (
         <div className="portal-page__banner" data-tone={banner.tone} role="status">
-          <span className="portal-page__banner-text">{banner.message}</span>
+          <div className="portal-page__banner-main">
+            <span className="portal-page__banner-text">{banner.message}</span>
+            {banner.copyUrl && banner.copyKey && copyFailedKey === banner.copyKey && (
+              <div className="portal-page__banner-fallback">
+                <code ref={bannerCodeRef} className="portal-page__url-code ui-mono" tabIndex={0}>
+                  {banner.copyUrl}
+                </code>
+                <small className="portal-page__hint">
+                  当前浏览器限制自动复制，已为你选中完整链接，请按复制快捷键手动复制。
+                </small>
+              </div>
+            )}
+          </div>
           <div className="portal-page__banner-actions">
             {banner.copyUrl && banner.copyKey ? (
               <Button

@@ -476,3 +476,27 @@ test('IntakeDefaultsEditor renders 3 equal-level verification tabs with no hidde
   assert.match(managerHtml, /子链接默认截单/);
   assert.equal(managerHtml.includes('portal-intake-checkbox'), false);
 });
+
+test('resolveIntakeCardStatus distinguishes event-end cutoff from active and revoked states', () => {
+  const { isIntakeStoppedByEventEnd, resolveIntakeCardStatus } = managerMod;
+  const now = Date.parse('2026-12-31T15:00:00.000Z');
+  const pastEnd = '2026-12-31T08:00:00.000Z';
+  const futureEnd = '2027-01-02T08:00:00.000Z';
+
+  // Active until_event_end past scheduled end -> closed to new claims (muted, not revoked)
+  assert.equal(isIntakeStoppedByEventEnd({ status: 'active', childExpiryMode: 'until_event_end' }, pastEnd, now), true);
+  const stopped = resolveIntakeCardStatus({ status: 'active', childExpiryMode: 'until_event_end' }, pastEnd, now);
+  assert.equal(stopped.eventEnded, true);
+  assert.equal(stopped.tone, 'muted');
+  assert.match(stopped.label, /停止新领/);
+
+  // Before scheduled end -> still active
+  assert.equal(isIntakeStoppedByEventEnd({ status: 'active', childExpiryMode: 'until_event_end' }, futureEnd, now), false);
+  assert.equal(resolveIntakeCardStatus({ status: 'active', childExpiryMode: 'until_event_end' }, futureEnd, now).label, '招单进行中');
+
+  // Undated or other expiry modes -> unaffected by eventEndsAt
+  assert.equal(isIntakeStoppedByEventEnd({ status: 'active', childExpiryMode: 'until_event_end' }, null, now), false);
+  assert.equal(isIntakeStoppedByEventEnd({ status: 'active', childExpiryMode: 'never' }, pastEnd, now), false);
+  assert.equal(isIntakeStoppedByEventEnd({ status: 'revoked', childExpiryMode: 'until_event_end' }, pastEnd, now), false);
+  assert.equal(resolveIntakeCardStatus({ status: 'revoked', childExpiryMode: 'until_event_end' }, pastEnd, now).tone, 'danger');
+});

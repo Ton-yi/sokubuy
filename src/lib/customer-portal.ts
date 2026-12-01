@@ -1413,9 +1413,10 @@ export function decodeCustomerPortalIntakeLinkSummary(
 function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerPortalLinksResponse {
   const message = '分享链接列表资料无法识别，请刷新重试。';
   const row = asRecord(value, message);
-  const supportsIntakeUntilEventEnd = row.eventEndsAt !== undefined;
+  const supportsIntakeUntilEventEnd = row.eventEndsAt !== undefined && Array.isArray(row.extendedIntakeLinks);
   if (row.eventId !== expectedEventId
-    || (supportsIntakeUntilEventEnd && row.eventEndsAt !== null && !isTimestamp(row.eventEndsAt))
+    || (row.eventEndsAt !== undefined && row.eventEndsAt !== null && !isTimestamp(row.eventEndsAt))
+    || (row.extendedIntakeLinks !== undefined && !Array.isArray(row.extendedIntakeLinks))
     || typeof row.eventName !== 'string' || !row.eventName.trim()
     || !EVENT_STATUSES.has(row.eventStatus as CustomerPortalEventStatus)
     || !Array.isArray(row.customers)
@@ -1521,15 +1522,16 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   const eventSettingsRaw = isRecord(row.eventSettings) ? row.eventSettings : null;
   const supportsStage8fControls = Array.isArray(row.chatRooms)
     || typeof eventSettingsRaw?.allowRealtimeImport === 'boolean';
-  const supportsPublicIntake = Array.isArray(row.intakeLinks);
+  const rawIntakeLinks = Array.isArray(row.extendedIntakeLinks) ? row.extendedIntakeLinks : row.intakeLinks;
+  const supportsPublicIntake = Array.isArray(rawIntakeLinks);
   const intakeLinks: CustomerPortalTypedIntakeLinkSummary[] = supportsPublicIntake
-    ? (row.intakeLinks as unknown[]).map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
+    ? rawIntakeLinks.map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
     : [];
   return {
     isTeamMember, supportsStage8fControls, supportsStage8mControls: Array.isArray(eventSettingsRaw?.defaultChatPermissions),
     supportsPublicIntake, intakeLinks,
     supportsIntakeUntilEventEnd,
-    ...(supportsIntakeUntilEventEnd ? { eventEndsAt: row.eventEndsAt as string | null } : {}),
+    ...(row.eventEndsAt !== undefined ? { eventEndsAt: row.eventEndsAt as string | null } : {}),
     profiles, chatRooms,
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,

@@ -113,22 +113,37 @@ test('intake summaries require a day count in 1..365 exactly when the mode is da
   assert.throws(() => decodeCustomerPortalIntakeLinkSummary({ ...summary, childExpiryMode: 'event_end' }));
 });
 
-const listResponse = { eventId, eventName: 'Fixture', eventStatus: 'active', customers: [], links: [], recentEvents: [] };
+const listResponse = {
+  eventId, eventName: 'Fixture', eventStatus: 'active', customers: [], links: [], recentEvents: [],
+  intakeLinks: [{ ...summary, childExpiryMode: 'never' }],
+};
 
-test('the list RPC distinguishes an unknown event end from a legacy backend', async () => {
+test('the list RPC prefers extended intake links for dated and undated events', async () => {
   for (const eventEndsAt of [timestamp, null]) {
-    const { scope, calls } = mockManager({ ...listResponse, eventEndsAt, intakeLinks: [summary] });
+    const { scope, calls } = mockManager({ ...listResponse, eventEndsAt, extendedIntakeLinks: [summary] });
     const result = await loadCustomerPortalLinks(scope, signal);
     assert.deepEqual(calls, [{ name: 'list_customer_portal_links', args: { p_team_id: teamId, p_event_id: eventId } }]);
     assert.equal(result.supportsIntakeUntilEventEnd, true);
     assert.equal(result.eventEndsAt, eventEndsAt);
     assert.equal(result.intakeLinks?.[0].childExpiryMode, 'until_event_end');
   }
-  const { scope } = mockManager({ ...listResponse, intakeLinks: [] });
-  const legacy = await loadCustomerPortalLinks(scope, signal);
-  assert.equal(legacy.supportsIntakeUntilEventEnd, false);
-  assert.equal(legacy.eventEndsAt, undefined);
-  assert.equal(Object.hasOwn(legacy, 'eventEndsAt'), false);
+});
+
+test('the list RPC requires both capability fields and uses legacy intake links when the extended array is absent', async () => {
+  for (const fields of [{}, { eventEndsAt: timestamp }, { extendedIntakeLinks: [summary] }]) {
+    const { scope } = mockManager({ ...listResponse, ...fields });
+    const result = await loadCustomerPortalLinks(scope, signal);
+    assert.equal(result.supportsIntakeUntilEventEnd, false);
+    assert.equal(Object.hasOwn(result, 'eventEndsAt'), 'eventEndsAt' in fields);
+    assert.equal(result.intakeLinks?.[0].childExpiryMode, 'extendedIntakeLinks' in fields ? 'until_event_end' : 'never');
+  }
+});
+
+test('the list RPC rejects a present extended intake list that is not an array', async () => {
+  for (const extendedIntakeLinks of [null, {}, 'invalid']) {
+    const { scope } = mockManager({ ...listResponse, eventEndsAt: timestamp, extendedIntakeLinks });
+    await assert.rejects(loadCustomerPortalLinks(scope, signal), /分享链接列表资料无法识别/);
+  }
 });
 
 test('the list RPC rejects malformed event end timestamps', async () => {

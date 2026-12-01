@@ -394,13 +394,30 @@ export type CustomerPortalIntakeManagerProps = {
   onChanged: (banner?: { tone: 'ok' | 'warn'; text: string }) => void;
 };
 
-function intakeStatusMeta(status: CustomerPortalTypedIntakeLinkSummary['status']): { label: string; tone: string } {
-  switch (status) {
-    case 'active': return { label: '招单进行中', tone: 'ok' };
-    case 'full': return { label: '已达名额上限', tone: 'warn' };
-    case 'visit_limit_reached': return { label: '已达访问上限', tone: 'warn' };
-    case 'expired': return { label: '已过期', tone: 'muted' };
-    case 'revoked': return { label: '已停用', tone: 'danger' };
+export function isIntakeStoppedByEventEnd(
+  link: Pick<CustomerPortalTypedIntakeLinkSummary, 'status' | 'childExpiryMode'>,
+  eventEndsAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (link.status !== 'active' || link.childExpiryMode !== 'until_event_end' || !eventEndsAt) return false;
+  const t = Date.parse(eventEndsAt);
+  return !Number.isNaN(t) && t <= nowMs;
+}
+
+export function resolveIntakeCardStatus(
+  link: Pick<CustomerPortalTypedIntakeLinkSummary, 'status' | 'childExpiryMode'>,
+  eventEndsAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): { label: string; tone: string; eventEnded: boolean } {
+  if (isIntakeStoppedByEventEnd(link, eventEndsAt, nowMs)) {
+    return { label: '活动已结束（停止新领）', tone: 'muted', eventEnded: true };
+  }
+  switch (link.status) {
+    case 'active': return { label: '招单进行中', tone: 'ok', eventEnded: false };
+    case 'full': return { label: '已达名额上限', tone: 'warn', eventEnded: false };
+    case 'visit_limit_reached': return { label: '已达访问上限', tone: 'warn', eventEnded: false };
+    case 'expired': return { label: '已过期', tone: 'muted', eventEnded: false };
+    case 'revoked': return { label: '已停用', tone: 'danger', eventEnded: false };
   }
 }
 
@@ -536,7 +553,7 @@ export function CustomerPortalIntakeManager({
       ) : (
         <div className="portal-intake-card-grid">
           {visibleLinks.map(link => {
-            const meta = intakeStatusMeta(link.status);
+            const meta = resolveIntakeCardStatus(link, eventEndsAt);
             const progress = getIntakeQuotaProgress(link.claimCount, link.maxClaims);
             const url = link.token ? buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, link.token) : null;
             return (
@@ -611,6 +628,11 @@ export function CustomerPortalIntakeManager({
                   {link.status === 'visit_limit_reached' && (
                     <p className="portal-intake-progress-alert">
                       <AlertTriangle size={13} aria-hidden="true" /> 已达高级设置的访问人数上限（{link.visitCount}/{link.maxVisits}）。
+                    </p>
+                  )}
+                  {meta.eventEnded && (
+                    <p className="portal-intake-progress-alert">
+                      <AlertTriangle size={13} aria-hidden="true" /> 已过活动结束时间（{formatTimestamp(eventEndsAt)}），新客户已停止领取；既有子链接未被撤销。
                     </p>
                   )}
                 </div>

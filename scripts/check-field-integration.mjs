@@ -957,6 +957,19 @@ try {
   await verify('verify-media-objects-s3-foundation.sql');
   for (const fixture of ['verify-customer-portal.sql','verify-customer-portal-policies.sql','verify-customer-portal-public-intake.sql', 'verify-customer-portal-demand-images.sql',
     'verify-customer-portal-stage-8m.sql', 'verify-field-booth-purchase.sql', 'verify-hall-map-backgrounds.sql']) await verify(fixture);
+  stage = 'customer portal intake until event end';
+  const untilEndSource = await readFile(new URL('../database/customer-portal-intake-until-event-end.sql', import.meta.url));
+  const untilEndMigration = await readFile(new URL('../supabase/migrations/20261201200000_customer_portal_intake_until_event_end.sql', import.meta.url));
+  const untilEndFixture = await readFile(new URL('../database/verify-customer-portal-intake-until-event-end.sql', import.meta.url));
+  assert.deepEqual(untilEndSource, untilEndMigration, 'Event-end intake migration must match its SQL source byte for byte.');
+  for (const bytes of [untilEndSource, untilEndMigration, untilEndFixture]) {
+    assert.ok(!bytes.includes(13), 'Event-end intake SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Event-end intake SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(untilEndMigration));
+  await verify('verify-customer-portal-intake-until-event-end.sql', decoder.decode(untilEndFixture));
+  await verify('verify-customer-portal-public-intake.sql');
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');

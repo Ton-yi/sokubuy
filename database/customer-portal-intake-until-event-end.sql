@@ -161,12 +161,6 @@ begin
   i:=private.customer_portal_intake_resolve(p_token);
   if base is null or length(base)>200 then raise exception 'Invalid customer name.' using errcode='22023'; end if;
   if private.customer_portal_intake_event_closed(i.team_id,i.event_id) then raise exception 'Event closed.' using errcode='23514'; end if;
-  if i.child_expiry_mode = 'until_event_end' then
-    v_event_end := private.customer_portal_event_end_at(i.team_id,i.event_id);
-    if v_event_end is not null and v_event_end <= clock_timestamp() then
-      raise exception 'Event closed.' using errcode='23514';
-    end if;
-  end if;
   retry:=private.customer_portal_intake_retry(failure_scopes);
   if retry>0 then return jsonb_build_object('ok',false,'reason','rate_limited','retryAfterSeconds',retry); end if;
   if i.verification_mode<>'none' then
@@ -179,6 +173,12 @@ begin
       and revoked_at is null and (expires_at is null or expires_at>clock_timestamp()) and token_hash=result->>'tokenHash';
     if not found then raise exception 'Claimed link unavailable.' using errcode='42501'; end if;
     return (result-'tokenHash')||jsonb_build_object('token',private.customer_portal_decrypt(l.token_ciphertext));
+  end if;
+  if i.child_expiry_mode = 'until_event_end' then
+    v_event_end := private.customer_portal_event_end_at(i.team_id,i.event_id);
+    if v_event_end is not null and v_event_end <= clock_timestamp() then
+      raise exception 'Event closed.' using errcode='23514';
+    end if;
   end if;
   if i.max_claims>0 and i.claim_count>=i.max_claims then raise exception 'Claim limit reached.' using errcode='23514'; end if;
   if not private.customer_portal_intake_visit(i,p_visitor_key) then raise exception 'Visit limit reached.' using errcode='23514'; end if;
@@ -241,6 +241,9 @@ begin
   with links as materialized (
     select l.customer_id,l.created_at,l.id,l.revoked_at,private.customer_portal_link_summary(l,true) summary
     from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team_id,p_event_id)
+  ), intake_links as materialized (
+    select i.created_at,i.id,i.child_expiry_mode,private.customer_portal_intake_summary(i) summary
+    from private.customer_portal_intake_links i where (i.team_id,i.event_id)=(p_team_id,p_event_id)
   ), counts as (
     select r.customer_id,count(*) tasks,count(*) filter (where t.result_status<>'not_recorded' or exists(
       select from public.purchase_records p where (p.team_id,p.event_id,p.task_id)=(t.team_id,t.event_id,t.id))) recorded
@@ -294,8 +297,9 @@ begin
       left join public.venues v on (v.team_id,v.id)=(r.team_id,r.venue_id)
       where (r.team_id,r.event_id)=(p_team_id,p_event_id)
         and private.customer_portal_chat_room_active(r)),'[]'::jsonb),
-    'intakeLinks',coalesce((select jsonb_agg(private.customer_portal_intake_summary(i) order by i.created_at desc,i.id)
-      from private.customer_portal_intake_links i where (i.team_id,i.event_id)=(p_team_id,p_event_id)),'[]'),
+    'intakeLinks',coalesce((select jsonb_agg(case when child_expiry_mode='until_event_end'
+      then summary || '{"childExpiryMode":"never"}'::jsonb else summary end order by created_at desc,id) from intake_links),'[]'),
+    'extendedIntakeLinks',coalesce((select jsonb_agg(summary order by created_at desc,id) from intake_links),'[]'),
     'links',coalesce((select jsonb_agg(summary order by created_at desc,id) from links),'[]'::jsonb),
     'customers',coalesce((select jsonb_agg(jsonb_build_object('customerId',c.id,'customerName',identity->>'displayName','customerIdentity',identity,
       'sourceSystem',case when c.source_system='stallrun.field.temporary' then 'stallrun.task-entry' else c.source_system end,
