@@ -9,3 +9,6 @@ verify_jwt = false
 
 [functions.media-storage-gateway]
 verify_jwt = false
+
+[functions.tweet-ai-autofill]
+verify_jwt = false
