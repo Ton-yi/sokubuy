@@ -1,3 +1,4 @@
+import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import { prepareUploadImage } from './upload-image.ts';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { normalizeAccessDisplayName } from './access-passphrases.ts';
@@ -49,10 +50,8 @@ export async function loadAccountAvatar(client: SupabaseClient, user: User, sign
   const path = accountAvatarPath(user);
   if (!path) return;
   const bearer = await profileBearer(client, user.id, signal);
-  const { data, error } = await client.storage.from(accountAvatarBucket).setHeader('Authorization', `Bearer ${bearer}`)
-    .download(path, {}, { signal, cache: 'no-store' });
+  const data = await downloadManagedMediaBlob(client, accountAvatarBucket, path, signal, 'Bearer ' + bearer);
   await profileBearer(client, user.id, signal);
-  if (error || !data) throw new Error('头像暂时无法读取。');
   return data;
 }
 
@@ -60,11 +59,8 @@ export async function uploadAccountAvatar(client: SupabaseClient, userId: string
   const extension = checkAccountAvatar(file);
   if (avatarPath.exec(path)?.[1] !== userId || !path.endsWith(`.${extension}`)) throw new Error('头像归属无法核对，请重新选择图片。');
   const bearer = await profileBearer(client, userId, signal);
-  const { error } = await client.storage.from(accountAvatarBucket).setHeader('Authorization', `Bearer ${bearer}`)
-    .upload(path, file, { contentType: file.type, upsert: false, cacheControl: '3600' });
+  await uploadManagedMedia(client, accountAvatarBucket, path, file, signal, { cacheControl: '3600', headers: { Authorization: 'Bearer ' + bearer } });
   await profileBearer(client, userId, signal);
-  // A retry retains the same random path and File; never overwrite another image.
-  if (error && error.statusCode !== '409' && error.status !== 409) throw new Error('头像上传未确认，请重试。');
 }
 
 export async function saveAccountProfile(client: SupabaseClient, service: { url: string; publishableKey: string }, userId: string,

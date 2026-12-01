@@ -1,3 +1,4 @@
+import { listManagedEventFieldPhotos } from './media-storage.ts';
 import { loadCloudDemandTasks, type CloudDemandTask, type FieldDemandImage } from './cloud-demand.ts';
 import { taskBoothPhoto, taskCatalogImages, taskProductImages } from './field-task-images.ts';
 import { listBoothPurchaseNotePaths } from './field-booth-purchase.ts';
@@ -87,15 +88,16 @@ async function attachmentRows(scope: FieldImageScope, table: 'field_chat_message
 }
 
 async function listPhotoDirectory(scope: FieldImageScope, directory: string, signal: AbortSignal,
-  consume: (entry: {id?: string | null; name: string; metadata?: {size?: number} | null}) => void) {
+  consume: (entry: {id?: string | null; name: string; metadata?: {size?: number} | null}) => void, skipForbidden = false) {
   let previous = '';
   for (let offset = 0; ; offset += pageSize) {
     const entries = await withFieldRequestDeadline(signal, async active => {
       const bearer = await mapRequestBearer(scope.client, scope.userId, active);
       const { data, error } = await scope.client.storage.from(photoBucket).setHeader('Authorization', bearer)
         .list(directory, { limit: pageSize, offset, sortBy: { column: 'name', order: 'asc' } }, { signal: active });
-      if (error || !data) throw new Error('无法读取活动实拍图清单，请重试。');
       await mapRequestBearer(scope.client, scope.userId, active);
+      if (skipForbidden && error && Number(error.statusCode ?? error.status) === 403) return [];
+      if (error || !data) throw new Error('无法读取活动实拍图清单，请重试。');
       return data;
     });
     for (const entry of entries) if (entry.name && !entry.name.includes('/')) consume(entry);
@@ -104,6 +106,31 @@ async function listPhotoDirectory(scope: FieldImageScope, directory: string, sig
     if (last === previous) throw new Error('实拍图清单有变化，请重试。');
     previous = last;
   }
+}
+
+export async function collectEventFieldPhotos(scope: FieldImageScope, signal: AbortSignal,
+  add: (photo: StoredItem) => void, update: () => void) {
+  const root = scope.teamId + '/' + scope.eventId;
+  const folders = new Set<string>();
+  await listPhotoDirectory(scope, root, signal, entry => { if (!entry.id) folders.add(entry.name); });
+  await workers([...folders], 3, signal, async taskId => {
+    await listPhotoDirectory(scope, root + '/' + taskId, signal, entry => {
+      if (entry.id) add(stored(photoBucket, root + '/' + taskId + '/' + entry.name, undefined, entry.metadata?.size));
+    }, true);
+    update();
+  });
+  let cursor: string | null = null;
+  do {
+    const page = await withFieldRequestDeadline(signal, async active => {
+      const bearer = await mapRequestBearer(scope.client, scope.userId, active);
+      const result = await listManagedEventFieldPhotos(scope.client, scope.teamId, scope.eventId, cursor, active, bearer);
+      await mapRequestBearer(scope.client, scope.userId, active);
+      return result;
+    });
+    for (const row of page.items) add(stored(photoBucket, row.logical_path, undefined, row.byte_size));
+    update();
+    cursor = page.nextCursor;
+  } while (cursor !== null);
 }
 
 async function eventImages(scope: FieldImageScope, signal: AbortSignal, update: (count: number) => void) {
@@ -134,16 +161,7 @@ async function eventImages(scope: FieldImageScope, signal: AbortSignal, update: 
     for (const path of paths) add(stored('stallrun-booth-notes', path));
     update(manifest.size);
   }
-  const root = scope.teamId + '/' + scope.eventId;
-  const folders: string[] = [];
-  await listPhotoDirectory(scope, root, signal, entry => { if (!entry.id) folders.push(entry.name); });
-  await workers(folders, 3, signal, async folder => {
-    const directory = root + '/' + folder;
-    await listPhotoDirectory(scope, directory, signal, entry => {
-      if (entry.id) add(stored(photoBucket, directory + '/' + entry.name, undefined, entry.metadata?.size));
-    });
-    update(manifest.size);
-  });
+  await collectEventFieldPhotos(scope, signal, add, () => update(manifest.size));
   return [...manifest.values()];
 }
 

@@ -1,3 +1,4 @@
+import { downloadManagedMediaBlob } from '../lib/media-storage.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { accountAvatarBucket, accountAvatarPath, checkAccountAvatar } from '../lib/account-profile.ts';
@@ -40,9 +41,7 @@ async function loadChatAvatarPaths(client: SupabaseClient, scope: AvatarScope, a
 }
 
 async function loadChatAvatar(client: SupabaseClient, path: string, bearer: string, signal: AbortSignal) {
-  const { data, error } = await client.storage.from(accountAvatarBucket).setHeader('Authorization', bearer)
-    .download(path, {}, { signal, cache: 'no-store' });
-  if (error || !data) throw new Error('暂时无法读取聊天头像。');
+  const data = await downloadManagedMediaBlob(client, accountAvatarBucket, path, signal, bearer);
   checkAccountAvatar(data);
   return data;
 }

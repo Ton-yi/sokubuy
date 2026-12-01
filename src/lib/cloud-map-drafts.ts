@@ -1,3 +1,4 @@
+import { uploadManagedMedia, downloadManagedMediaBlob, signManagedMediaPaths } from './media-storage.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT, serializeMapTemplateFile, validateMapTemplateFile, type MapTemplateBackground, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { readCloudRows } from './cloud-rows.ts';
@@ -157,10 +158,8 @@ export async function loadHallMapBackgrounds(client: SupabaseClient, scope: Clou
   if (new Set(backgrounds.map(row => row.imageHash)).size !== backgrounds.length) throw new Error('底图库在读取过程中已更新，请重试。');
   if (!backgrounds.length) return [];
   const paths = backgrounds.map(row => row.imagePath);
-  const { data, error } = await client.storage.from(imageBucket).setHeader('Authorization', bearer).createSignedUrls(paths, 300);
+  const urls = await signManagedMediaPaths(client, imageBucket, paths, 300, signal, bearer).catch(() => new Map<string, string>());
   await mapRequestBearer(client, teamScope.userId, signal);
-  if (error) return backgrounds;
-  const urls = new Map(data.flatMap(row => row.path && row.signedUrl && !row.error ? [[row.path, row.signedUrl]] : []));
   return backgrounds.map(row => ({ ...row, previewUrl: urls.get(row.imagePath) }));
 }
 
@@ -238,15 +237,8 @@ async function uploadDraftImage(client: SupabaseClient, scope: CloudMapScope, in
   await mapRequestBearer(client, scope.userId, signal);
   const path = imagePath(scope, hash);
   if (uploadedPaths.get(client)?.has(path)) return { hash, path };
-  const result = await client.storage.from(imageBucket).setHeader('Authorization', bearer)
-    .upload(path, image.blob, { upsert: false, contentType: image.blob.type, cacheControl: '0' });
+  await uploadManagedMedia(client, imageBucket, path, image.blob, signal, { cacheControl: '0', headers: { Authorization: bearer } });
   await mapRequestBearer(client, scope.userId, signal);
-  const { error } = result;
-  const code = error && 'code' in error ? error.code : undefined;
-  const duplicate = code === 'Duplicate' || code === 'ResourceAlreadyExists' ||
-    (error && (error.status === 409 || error.statusCode === '409')) ||
-    (error && (error.status === 400 || error.statusCode === '400') && /^(?:asset|resource|the resource) already exists\.?$/i.test(error.message));
-  if (error && !duplicate) throw new Error('底图暂时无法上传到云端。请检查网络后重试。');
   rememberUpload(client, path);
   return { hash, path };
 }
@@ -263,9 +255,11 @@ export async function loadCloudMapDraftImage(client: SupabaseClient, scope: Clou
   if (!imageHash) return;
   if (!file.background) throw new Error('云端地图草稿缺少底图尺寸。');
   const path = storedPath ? checkedImagePath(selectedScope, imageHash, storedPath) : imagePath(selectedScope, imageHash);
-  const { data, error } = await client.storage.from(imageBucket).setHeader('Authorization', bearer).download(path, {}, { signal, cache: 'no-store' });
+  const data = await downloadManagedMediaBlob(client, imageBucket, path, signal, bearer).catch(cause => {
+    signal?.throwIfAborted();
+    throw new Error('云端底图暂时无法读取，请重试。', { cause });
+  });
   await mapRequestBearer(client, selectedScope.userId, signal);
-  if (error || !data) throw new Error('云端底图暂时无法读取，请重试。');
   if (data.size < 1 || data.size > MAP_IMAGE_MAX_BYTES || await blobDigest(data) !== imageHash) throw new Error('云端底图内容校验失败，请从原浏览器重新上传原图。');
   await mapRequestBearer(client, selectedScope.userId, signal);
   const image = await decodeRaster(data, file.background.name);

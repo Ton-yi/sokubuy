@@ -1,3 +1,4 @@
+import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { validMapCellLabelStyle, validMapLabelStyle } from '../domain/map-label-style.ts';
@@ -102,15 +103,6 @@ export function loadEventBooths(client: SupabaseClient, teamId: string, eventId:
     .overrideTypes<EventBoothRow[], { merge: false }>(), ...mapReadErrors);
 }
 
-async function uploadEventMapImage(client: SupabaseClient, path: string, image: TemplateImage, bearer?: string) {
-  const bucket = client.storage.from(imageBucket);
-  if (bearer) bucket.setHeader('Authorization', bearer);
-  const { error } = await bucket.upload(path, image.blob, { contentType: image.blob.type, upsert: false });
-  const code = error && 'code' in error ? error.code : undefined;
-  if (error && error.status !== 409 && error.statusCode !== '409' && code !== 'Duplicate' && code !== 'ResourceAlreadyExists') {
-    throw new Error('底图上传结果暂未确认。请重试同一份地图。');
-  }
-}
 
 function isPublishedMap(value: unknown): value is PublishedMap {
   if (!value || typeof value !== 'object') return false;
@@ -142,7 +134,7 @@ export async function replaceEventMap(client: SupabaseClient, input: MapReplacem
 }, signal: AbortSignal): Promise<PublishedMap> {
   const bearer = await mapRequestBearer(client, input.expectedUserId, signal);
   if (input.image) {
-    await uploadEventMapImage(client, `${input.teamId}/${input.eventId}/${input.operationId}`, input.image, bearer);
+    await uploadManagedMedia(client, imageBucket, `${input.teamId}/${input.eventId}/${input.operationId}`, input.image.blob, signal, { headers: { Authorization: bearer } });
     await mapRequestBearer(client, input.expectedUserId, signal);
   }
   const { data, error } = await client.rpc('replace_event_map', { ...replacementArgs(input),
@@ -236,11 +228,8 @@ async function readEventFieldMap(client: SupabaseClient, { teamId, eventId, mapI
   let image: Blob | undefined;
   if (path && downloadBackground) {
     const download = async (active: AbortSignal) => {
-      const storage = client.storage.from(bucket);
-      if (userId) storage.setHeader('Authorization', await mapRequestBearer(client, userId, active));
-      const result = await storage.download(path, {}, { signal: active, cache: 'no-store' });
-      if (result.error || !result.data) throw new Error('活动地图底图暂时无法读取，请重试。');
-      return result.data;
+      const bearer = userId ? await mapRequestBearer(client, userId, active) : undefined;
+      return downloadManagedMediaBlob(client, bucket, path, active, bearer);
     };
     try {
       image = userId ? await readFieldAttachmentBytes({ client, userId, teamId, eventId }, bucket, path,

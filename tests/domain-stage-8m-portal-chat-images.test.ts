@@ -314,6 +314,7 @@ function service() {
   let pending = false;
   const client = {
     rpc(name: string, args: Record<string, unknown>) {
+      if (name === 'media_lookup_objects' || name === 'media_mark_discarded') return { data: { objects: [], fallbackPaths: args.p_paths }, error: null };
       const short = name.replace('customer_portal_', '');
       calls.push({ name: short, args });
       const cleanup = pending && short === 'prepare_chat_image_upload';

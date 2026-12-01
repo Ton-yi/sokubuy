@@ -1,3 +1,4 @@
+import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -198,14 +199,12 @@ export async function writeFieldTaskComment(client: SupabaseClient, scope: Field
     const hash = await hashImage(file);
     const path = `${scope.teamId}/${scope.eventId}/${scope.userId}/${scope.taskId}/${operationId}/${index + 1}-${hash}.${extension}`;
     const bearer = await commentBearer(client, scope, signal);
-    const { error } = await client.storage.from(bucket).setHeader('Authorization', bearer)
-      .upload(path, file, { upsert: false, contentType: file.type, cacheControl: '0' });
-    signal?.throwIfAborted();
-    const code = error && 'code' in error ? error.code : undefined;
-    const duplicate = code === 'Duplicate' || code === 'ResourceAlreadyExists' || (error &&
-      (error.status === 409 || error.statusCode === '409' ||
-      ((error.status === 400 || error.statusCode === '400') && /^(?:asset|resource|the resource) already exists\.?$/i.test(error.message))));
-    if (error && !duplicate) throw new FieldTaskCommentError('图片上传未确认，可重试同一条评论。');
+    try {
+      await uploadManagedMedia(client, bucket, path, file, signal, { cacheControl: '0', headers: { Authorization: bearer } });
+    } catch (cause) {
+      signal?.throwIfAborted();
+      throw new FieldTaskCommentError('图片上传未确认，请重试。');
+    }
     images.push(path);
   }
   const data = await commentRpc(client, scope, draft.boothScope ? 'write_field_booth_comment' : 'write_field_task_comment', {
@@ -226,9 +225,8 @@ export async function downloadFieldTaskCommentImage(client: SupabaseClient, scop
   const { hash, contentType } = imageParts(path, scope);
   const bearer = await commentBearer(client, scope, signal);
   const blob = await readFieldAttachmentBytes({ client, ...scope }, bucket, path, async active => {
-    const { data, error } = await client.storage.from(bucket).setHeader('Authorization', bearer)
-      .download(path, {}, { signal: active, cache: 'no-store' });
-    if (error || !data || !data.size || data.size > maxImageBytes || await hashImage(data) !== hash) {
+    const data = await downloadManagedMediaBlob(client, bucket, path, active, bearer);
+    if (!data || !data.size || data.size > maxImageBytes || await hashImage(data) !== hash) {
       throw new FieldTaskCommentError('评论图片暂时无法读取。');
     }
     await commentBearer(client, scope, active);

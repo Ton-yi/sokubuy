@@ -1466,10 +1466,11 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
    Page shell states
    -------------------------------------------------------------------------- */
 
-function PortalNoticeDialog({ scene: portalScene, client, notice, open, mustRead, updated, onConfirm, onClose }: {
+function PortalNoticeDialog({ scene: portalScene, client, token, notice, open, mustRead, updated, onConfirm, onClose }: {
   scene: AppearanceScene;
   client: ReturnType<typeof getCustomerPortalAnonClient>;
   notice: CustomerPortalActiveNotice;
+  token: string | null;
   open: boolean;
   mustRead: boolean;
   updated: boolean;
@@ -1504,7 +1505,7 @@ function PortalNoticeDialog({ scene: portalScene, client, notice, open, mustRead
       </DialogHeader>
       <DialogBody className="customer-portal-notice-dialog__body">
         {notice.body && <div className="customer-portal-notice-dialog__content">{notice.body}</div>}
-        <PortalNoticeImages client={client} images={notice.images} />
+        <PortalNoticeImages client={client} kind="portal" token={token} images={notice.images} />
       </DialogBody>
       <DialogFooter>
         {mustRead
@@ -2749,7 +2750,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       open={Boolean(canRemove && rowWithdrawTask && !rowWithdrawTask.locked)}
       onOpenChange={open => { if (!open) setRowWithdrawId(undefined); }} onConfirm={withdraw} />
 
-    {activeNotice && <PortalNoticeDialog scene={portalScene} client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
+    {activeNotice && <PortalNoticeDialog token={token ?? null} scene={portalScene} client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
       updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
     {hasIdentityOrPinControls && token && (
       <PortalIdentityPinDialog

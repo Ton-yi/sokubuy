@@ -1,9 +1,10 @@
+import { portalMedia, type PortalMedia } from '../_shared/portal-media.ts';
+import { readS3MediaConfig, type MediaConfig } from '../_shared/s3-media.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.118.0';
 
 const bucket = 'stallrun-field-chat';
 const maxImageBytes = 8 * 1024 * 1024;
 const maxMultipartBytes = 9 * 1024 * 1024;
-const ttl = 600;
 const uuidSegment = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const uuid = new RegExp('^' + uuidSegment + '$', 'i');
 const portalImage = new RegExp('^portal/(?:' + uuidSegment + '/){3}' + uuidSegment + '-[0-9a-f]{64}\\.(?:jpg|png|webp|gif)$');
@@ -34,7 +35,7 @@ function invalid(): never { throw new HttpError(400, 'invalid_request', 'Invalid
 function tooLarge(): never { throw new HttpError(413, 'file_too_large', 'Image file exceeds the 8 MiB limit.'); }
 function unsupported(message: string): never { throw new HttpError(415, 'unsupported_media_type', message); }
 function reply(body: unknown, status = 200) { return Response.json(body, { status, headers: cors }); }
-function expiry() { return new Date(Date.now() + ttl * 1000).toISOString(); }
+function expiry(ttl: number) { return new Date(Date.now() + ttl * 1000).toISOString(); }
 
 export function parseTokenHeader(request: Request) {
   const value = request.headers.get('x-customer-portal-token');
@@ -115,24 +116,23 @@ async function bestEffort(run: () => PromiseLike<unknown>) {
   try { await run(); } catch { /* A failed cleanup must not mask the original outcome. */ }
 }
 
-async function removeFromStorage(client: SupabaseClient, paths: string[]): Promise<boolean> {
+async function removeFromStorage(media: PortalMedia, paths: string[]): Promise<boolean> {
   try {
     if (!Array.isArray(paths) || !paths.every(isPortalPath)) return false;
-    const result = await client.storage.from(bucket).remove(paths);
-    return !result.error;
+    return await media.remove(paths);
   } catch { return false; }
 }
 
-async function removeFromStorageAndComplete(client: SupabaseClient, paths: string[]): Promise<boolean> {
+async function removeFromStorageAndComplete(client: SupabaseClient, media: PortalMedia, paths: string[]): Promise<boolean> {
   if (!paths.length) return true;
-  if (!await removeFromStorage(client, paths)) return false;
+  if (!await removeFromStorage(media, paths)) return false;
   try {
     const result = await client.rpc('customer_portal_complete_chat_image_cleanup', { p_paths: paths });
     return !result.error;
   } catch { return false; }
 }
 
-async function upload(client: SupabaseClient, token: string, request: Request, contentType: string) {
+async function upload(client: SupabaseClient, media: PortalMedia, token: string, request: Request, contentType: string) {
   const body = await cappedBody(request, maxMultipartBytes);
   let form: FormData;
   try { form = await new Response(body, { headers: { 'content-type': contentType } }).formData(); }
@@ -156,33 +156,31 @@ async function upload(client: SupabaseClient, token: string, request: Request, c
   let data = await prepare();
   if (data?.status === 'cleanup_required') {
     const quotaError = new HttpError(429, 'quota_exceeded', 'Image upload quota exceeded.');
-    if (!await removeFromStorageAndComplete(client, data.cleanupPaths ?? [])) throw quotaError;
+    if (!await removeFromStorageAndComplete(client, media, data.cleanupPaths ?? [])) throw quotaError;
     data = await prepare();
     if (data?.status !== 'ready') throw quotaError;
   } else if (data?.status !== 'ready') {
     throw new HttpError(503, 'unavailable', unavailable);
   } else if (Array.isArray(data.cleanupPaths) && data.cleanupPaths.length) {
-    await removeFromStorageAndComplete(client, data.cleanupPaths);
+    await removeFromStorageAndComplete(client, media, data.cleanupPaths);
   }
   const { uploadId, storagePath } = data;
   const ext = mime === 'image/jpeg' ? 'jpg' : mime.slice(6);
   if (data.bucket !== bucket || !isPortalPath(storagePath) || storagePath.split('/')[3] !== roomId.toLowerCase()
     || storagePath.split('/')[4] !== uploadId + '-' + hash + '.' + ext) throw new HttpError(503, 'unavailable', unavailable);
-  const storage = client.storage.from(bucket);
   const abort = async () => {
     // A lost finalize response can arrive after the database committed. Claim the
     // unused reservation before deleting bytes so a concurrently attached image survives.
     await bestEffort(async () => {
       const args = { p_upload_id: uploadId, p_storage_deleted: false };
       const claim = await client.rpc('customer_portal_abort_chat_image_upload', args);
-      if (!claim.error && await removeFromStorage(client, [storagePath])) {
+      if (!claim.error && await removeFromStorage(media, [storagePath])) {
         await client.rpc('customer_portal_abort_chat_image_upload', { ...args, p_storage_deleted: true });
       }
     });
   };
   try {
-    const result = await storage.upload(storagePath, bytes, { contentType: mime, upsert: false });
-    if (result.error) throw result.error;
+    await media.upload(storagePath, bytes, mime, hash);
   } catch {
     await abort();
     throw new HttpError(503, 'upload_failed', 'Failed to store image. Please retry.');
@@ -198,16 +196,15 @@ async function upload(client: SupabaseClient, token: string, request: Request, c
     throw cause;
   }
   try {
-    const signed = await storage.createSignedUrl(storagePath, ttl);
-    if (!signed.data?.signedUrl || signed.error) throw new Error();
-    return reply({ path: storagePath, url: signed.data.signedUrl, mimeType: mime, size: bytes.byteLength, expiresAt: expiry() });
+    const url = await media.preview(storagePath);
+    return reply({ path: storagePath, url, mimeType: mime, size: bytes.byteLength, expiresAt: expiry(media.ttl) });
   } catch {
     await abort();
     throw new HttpError(503, 'sign_failed', 'Image preview signing failed. Please retry.');
   }
 }
 
-async function handleJson(client: SupabaseClient, token: string, request: Request) {
+async function handleJson(client: SupabaseClient, media: PortalMedia, token: string, request: Request) {
   const bytes = await cappedBody(request, 64 * 1024);
   let body;
   try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { return invalid(); }
@@ -219,7 +216,7 @@ async function handleJson(client: SupabaseClient, token: string, request: Reques
     if (error) handleRpcError(error);
     const discarded: string[] = data.discardPaths;
     const cleanupPaths: string[] = data.cleanupPaths ?? discarded;
-    if (cleanupPaths.length) await removeFromStorageAndComplete(client, cleanupPaths);
+    if (cleanupPaths.length) await removeFromStorageAndComplete(client, media, cleanupPaths);
     return reply({ discarded });
   }
   const { data, error } = await client.rpc('customer_portal_authorize_chat_image_reads', args);
@@ -227,18 +224,11 @@ async function handleJson(client: SupabaseClient, token: string, request: Reques
   if (!Array.isArray(data?.paths)) throw new HttpError(503, 'unavailable', unavailable);
   const paths: string[] = data.paths.filter((path: unknown) =>
     isPortalPath(path) && path.split('/')[3] === body.roomId.toLowerCase() && body.paths.includes(path));
-  const urls: Record<string, string> = {};
-  if (paths.length) {
-    const signed = await client.storage.from(bucket).createSignedUrls(paths, ttl);
-    if (signed.error) throw new HttpError(503, 'unavailable', unavailable);
-    for (const row of signed.data) {
-      if (!row.error && row.path && paths.includes(row.path) && row.signedUrl) urls[row.path] = row.signedUrl;
-    }
-  }
-  return reply({ urls, expiresAt: expiry() });
+  const urls = await media.sign(paths);
+  return reply({ urls, expiresAt: expiry(media.ttl) });
 }
 
-export function createChatImagesHandler(getClient: () => SupabaseClient | null) {
+export function createChatImagesHandler(getClient: () => SupabaseClient | null, config: MediaConfig = { provider: 'supabase' }) {
   return async (request: Request): Promise<Response> => {
     try {
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -246,10 +236,11 @@ export function createChatImagesHandler(getClient: () => SupabaseClient | null) 
       const token = parseTokenHeader(request);
       const client = getClient();
       if (!client) throw new HttpError(503, 'unavailable', unavailable);
+      const media = portalMedia(client, config, bucket);
       const contentType = request.headers.get('content-type') ?? '';
       switch (contentType.split(';')[0].trim().toLowerCase()) {
-        case 'multipart/form-data': return await upload(client, token, request, contentType);
-        case 'application/json': return await handleJson(client, token, request);
+        case 'multipart/form-data': return await upload(client, media, token, request, contentType);
+        case 'application/json': return await handleJson(client, media, token, request);
         default: unsupported('Unsupported Content-Type.');
       }
     } catch (cause) {
@@ -266,5 +257,5 @@ if (typeof Deno !== 'undefined' && typeof Deno.serve === 'function') {
   const client = url && key ? createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   }) : null;
-  Deno.serve(createChatImagesHandler(() => client));
+  Deno.serve(createChatImagesHandler(() => client, readS3MediaConfig(Deno.env)));
 }

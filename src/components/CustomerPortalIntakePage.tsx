@@ -776,7 +776,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                   <p className="cpi-notice__body">{snapshot.notice.body}</p>
                 ) : null}
                 {snapshot.notice.images.length > 0 ? (
-                  <PortalNoticeImages client={supabaseClient} images={snapshot.notice.images} />
+                  <PortalNoticeImages client={supabaseClient} kind="intake" token={token} images={snapshot.notice.images} />
                 ) : null}
               </div>
             ) : null}

@@ -1,3 +1,4 @@
+import { listManagedFieldPhotos } from './media-storage.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { prepareUploadImage } from './upload-image.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
@@ -28,12 +29,10 @@ export async function saveFieldPhoto(client: SupabaseClient, scope: PhotoScope, 
 
 export async function loadFieldPhotos(client: SupabaseClient, scope: PhotoScope, signal?: AbortSignal): Promise<FieldPhoto[]> {
   const bearer = await mapRequestBearer(client, scope.userId, signal);
-  const storage = client.storage.from(bucket).setHeader('Authorization', bearer);
-  const { data, error } = await storage.list(folder(scope), { limit: 100, sortBy: { column: 'created_at', order: 'desc' } });
-  if (error) throw new Error('暂时无法读取实拍图。');
-  if (!data?.length) return [];
+  const photos = await listManagedFieldPhotos(client, scope, signal, bearer);
+  if (!photos.length) return [];
   const owner = { client, ...scope };
-  const paths = data.filter(row => row.id).map(row => folder(scope) + '/' + row.name);
+  const paths = photos.map(photo => photo.path);
   const urls = await signFieldMediaPaths(owner, bucket, paths, signal);
   return [...urls].map(([path, url]) => ({ id: path, url, resource: { scope: owner, bucket, path } }));
 }

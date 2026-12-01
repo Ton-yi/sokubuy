@@ -1,3 +1,4 @@
+import { uploadManagedMedia, discardManagedDraftMedia } from './media-storage.ts';
 import { decodeEventPriorityMode, isDemandPriority, normalizeAllowedPriorities, resolveEffectivePortalPriorities, type EventPriorityMode } from '../domain/priority.ts';
 import { summarizePortalPriority } from './customer-portal-settings.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -913,12 +914,24 @@ export function createCustomerPortalDemandImageDraft(discard: (paths: string[]) 
   };
 }
 
+// The Edge Function chooses the delivery origin from secrets. Accept an external grant only
+// for the exact bucket and logical path returned by that authenticated response.
+function externalPortalGrant(parsed: URL, rawPath: string, bucket: string, expectedPath?: string) {
+  if (!expectedPath || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash ||
+    rawPath !== parsed.pathname || !parsed.pathname.endsWith('/' + bucket + '/' + expectedPath)) return false;
+  const q = parsed.searchParams;
+  return (q.get('X-Amz-Algorithm') === 'AWS4-HMAC-SHA256' && /^[a-f0-9]{64}$/.test(q.get('X-Amz-Signature') ?? '')
+    && !!q.get('X-Amz-Credential') && !!q.get('X-Amz-Date') && !!q.get('X-Amz-Expires'))
+    || (!!q.get('Key-Pair-Id') && /^\d+$/.test(q.get('Expires') ?? '') && /^[a-zA-Z0-9~_-]+$/.test(q.get('Signature') ?? ''));
+}
+
 export function isSafePortalSignedImageUrl(client: SupabaseClient | null, url: unknown, expectedPath?: string): url is string {
   if (typeof url !== 'string' || url.length > 2048 || /[\s\\\u0000-\u001f\u007f-\u009f]/u.test(url)) return false;
   const raw = /^https?:\/\/([^/?#]+)(\/[^?#]*)\?/i.exec(url);
   if (!raw || raw[1].includes('@')) return false;
   try {
     const parsed = new URL(url);
+    if (isCustomerPortalDemandImagePath(expectedPath) && externalPortalGrant(parsed, raw[2], CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET, expectedPath)) return true;
     const base = client?.['supabaseUrl'] || client?.['storageUrl'] || client?.['functionsUrl']
       || (portalCloudConfig.status === 'configured' ? portalCloudConfig.url : null);
     if (!base || parsed.origin !== new URL(base).origin || parsed.username || parsed.password) return false;
@@ -2327,14 +2340,13 @@ export async function uploadCustomerPortalNoticeImage(scope: TaskManagementScope
   try {
     return await withFieldRequestDeadline(signal, async deadline => {
       const bearer = await mapRequestBearer(scope.client, scope.userId, deadline);
-      // storage-js upload() has no signal option. POST the prepared bytes to the same Storage endpoint.
-      const endpoint = scope.client['storageUrl'] + '/object/' + CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET + '/' + path;
       dispatched = true;
-      const response = await fetch(endpoint, {
-        method: 'POST', body: prepared, signal: deadline,
-        headers: { Authorization: bearer, apikey: scope.client['supabaseKey'], 'Content-Type': prepared.type, 'x-upsert': 'false' },
-      });
-      if (!response.ok) throw new Error('告知附图上传失败，请重试。');
+      try {
+        await uploadManagedMedia(scope.client, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET, path, prepared, deadline, { headers: { Authorization: bearer } });
+      } catch (cause) {
+        deadline.throwIfAborted();
+        throw new Error('告知附图上传失败，请重试。', { cause });
+      }
       await mapRequestBearer(scope.client, scope.userId, deadline);
       return path;
     }, 60_000);
@@ -2367,7 +2379,7 @@ export async function deleteCustomerPortalNoticeImages(scope: TaskManagementScop
     const unique = [...new Set(paths.filter(path => typeof path === 'string' && noticeImagePath.test(path) && path.startsWith(ownPrefix)))];
     if (!unique.length) return;
     const bearer = await mapRequestBearer(scope.client, scope.userId);
-    await scope.client.storage.from(CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET).setHeader('Authorization', bearer).remove(unique);
+    await discardManagedDraftMedia(scope.client, CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET, unique, bearer);
   } catch {
     // Draft cleanup is best effort. Storage refuses to remove images referenced by saved notices.
   }
@@ -3330,6 +3342,7 @@ export function isSafePortalSignedChatImageUrl(client: SupabaseClient | null, ur
   if (!raw || raw[1].includes('@')) return false;
   try {
     const parsed = new URL(url);
+    if (isCustomerPortalChatImagePath(expectedPath) && externalPortalGrant(parsed, raw[2], CUSTOMER_PORTAL_CHAT_IMAGE_BUCKET, expectedPath)) return true;
     const base = client?.['supabaseUrl'] || client?.['storageUrl'] || client?.['functionsUrl']
       || (portalCloudConfig.status === 'configured' ? portalCloudConfig.url : null);
     if (!base || parsed.origin !== new URL(base).origin || parsed.username || parsed.password) return false;
