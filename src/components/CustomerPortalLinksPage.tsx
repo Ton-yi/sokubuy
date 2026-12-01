@@ -80,6 +80,13 @@ import {
 } from '../lib/customer-portal.ts';
 import { expiryDaysToState, resolveExpiryDays, tryResolveExpiryDays, type ExpiryDaysChoice } from '../lib/customer-portal-settings.ts';
 import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
+import { CustomerPortalIntakeManager, IntakeDefaultsEditor } from './CustomerPortalIntakeManager.tsx';
+import {
+  normalizeIntakeDefaults,
+  sameCustomerPortalIntakeDefaults,
+  validateIntakeDefaultsInput,
+  type CustomerPortalIntakeDefaults,
+} from '../lib/customer-portal-intake-model.ts';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
@@ -117,7 +124,7 @@ export type CustomerPortalLinksPageProps = {
   onOpenReconciliation?: () => void;
 };
 
-type PageTab = 'list' | 'history' | 'settings';
+type PageTab = 'list' | 'intake' | 'history' | 'settings';
 type StatusFilter = 'all' | 'active' | 'none' | 'expired' | 'legacy' | 'orphan';
 type Expiry = '7d' | '30d' | 'none' | 'custom';
 type EditExpiry = 'keep' | Expiry;
@@ -579,7 +586,12 @@ function LinkOverrideBadges({
   const showCutoff = supportsStage8fControls && Boolean(link.effectiveCutoffLocked);
   const showRealtimeBlocked = supportsStage8fControls && link.effectiveAllowRealtimeImport === false;
   const showChatCount = chatRooms.length > 0 || chatPerms.length > 0;
-  if (!hasFieldOverride && !noticeOverride && !showCutoff && !showRealtimeBlocked && !showChatCount) return null;
+  const fromIntake = Boolean(link.sourceIntakeId);
+  const hasCollision = Boolean(link.customerIdentity?.hasCollision);
+  const hasPin = Boolean(link.hasRecoveryPin);
+  const pinLocked = Boolean(link.recoveryPinLocked);
+  if (!hasFieldOverride && !noticeOverride && !showCutoff && !showRealtimeBlocked && !showChatCount
+    && !fromIntake && !hasCollision && !hasPin && !pinLocked) return null;
 
   const roomLabelById = new Map(chatRooms.map(room => [room.id, room.label] as const));
   const chatTitle = chatPerms
@@ -588,6 +600,33 @@ function LinkOverrideBadges({
 
   return (
     <>
+      {fromIntake && (
+        <span
+          className="portal-page__badge"
+          data-tone="info"
+          title={link.sourceIntakeLabel ? `来自公开招单：${link.sourceIntakeLabel}` : '来自公开招单母链接'}
+        >
+          公开招单{link.sourceIntakeLabel ? ` · ${link.sourceIntakeLabel}` : ''}
+        </span>
+      )}
+      {hasCollision && (
+        <span
+          className="portal-page__badge"
+          data-tone="warn"
+          title={`本活动存在同名客户，已自动附加尾码 #${link.customerIdentity?.nameSuffix ?? ''}，可随时改名或合并`}
+        >
+          同名尾码 #{link.customerIdentity?.nameSuffix ?? ''}
+        </span>
+      )}
+      {pinLocked ? (
+        <span className="portal-page__badge" data-tone="warn" title="该链接的 6 位找回码因多次试错已锁定，客户在专属页重设或管理员轮换后恢复">
+          找回码已锁定
+        </span>
+      ) : hasPin ? (
+        <span className="portal-page__badge" data-tone="neutral" title="客户已启用 6 位跨装置找回码">
+          已设找回码
+        </span>
+      ) : null}
       {showCutoff && (
         <span className="portal-page__badge" data-tone="warn" title={link.cutoffLocked ? '此链接已开启截单锁定' : '活动整场截单锁定生效中'}>
           <Lock size={10} aria-hidden="true" />
@@ -1504,7 +1543,12 @@ function portalNameForMatch(name: string) {
 
 function findMatchingCustomers(entries: readonly NormalCustomerEntry[], name: string) {
   const normalizedName = portalNameForMatch(name);
-  return entries.filter(entry => portalNameForMatch(entry.customer.customerName) === normalizedName);
+  return entries.filter(entry =>
+    portalNameForMatch(entry.customer.customerName) === normalizedName
+    || (entry.customer.customerIdentity?.baseName
+      ? portalNameForMatch(entry.customer.customerIdentity.baseName) === normalizedName
+      : false),
+  );
 }
 
 function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCreated, onCopied, issuedTokens,
@@ -2195,6 +2239,7 @@ function EventSettingsPanel({
   supportsStage8fControls,
   supportsStage8mControls,
   supportsPriorityControls,
+  supportsPublicIntake,
   chatRooms,
   eventPriorityMode,
   onProfileChange,
@@ -2208,6 +2253,7 @@ function EventSettingsPanel({
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
   supportsPriorityControls: boolean;
+  supportsPublicIntake: boolean;
   chatRooms: RuleContext['chatRooms'];
   eventPriorityMode: EventPriorityMode;
   onProfileChange: ProfileChange;
@@ -2225,6 +2271,9 @@ function EventSettingsPanel({
   const [cutoffLocked, setCutoffLocked] = useState<boolean>(eventSettings.cutoffLocked);
   const [chatGrants, setChatGrants] = useState(() => activeGrants(eventSettings.defaultChatPermissions, chatRooms));
   const defaultChatGrantList = useMemo(() => activeGrants(chatGrants, chatRooms), [chatGrants, chatRooms]);
+  const [intakeDefaults, setIntakeDefaults] = useState<CustomerPortalIntakeDefaults>(() =>
+    normalizeIntakeDefaults(eventSettings.intakeDefaults),
+  );
   const [fieldPolicy, setFieldPolicy] = useState<CustomerPortalFieldPolicy>(() =>
     cloneFieldPolicy(eventSettings.fieldPolicy),
   );
@@ -2236,6 +2285,7 @@ function EventSettingsPanel({
     profiles.find(p => p.profileId === eventSettings.sourceProfileId
       && p.accessMode === eventSettings.defaultAccessMode && p.defaultExpiryDays === eventSettings.defaultExpiryDays
       && (!supportsStage8mControls || sameCustomerPortalChatPermissions(p.defaultChatPermissions, eventSettings.defaultChatPermissions))
+      && (!supportsPublicIntake || sameCustomerPortalIntakeDefaults(p.intakeDefaults, eventSettings.intakeDefaults))
       && sameCustomerPortalFieldPolicy(p.fieldPolicy, eventSettings.fieldPolicy)
       && sameCustomerPortalNotice(p.notice, eventSettings.notice)
       && (!supportsStage8fControls || (p.allowRealtimeImport === eventSettings.allowRealtimeImport && p.cutoffLocked === eventSettings.cutoffLocked))) ?? null);
@@ -2267,6 +2317,7 @@ function EventSettingsPanel({
     if (!sameCustomerPortalFieldPolicy(fieldPolicy, baseSettings.fieldPolicy)) return true;
     if (!sameCustomerPortalNotice(normalizedNotice, baseSettings.notice)) return true;
     if (supportsStage8mControls && !sameCustomerPortalChatPermissions(defaultChatGrantList, activeGrants(baseSettings.defaultChatPermissions, chatRooms))) return true;
+    if (supportsPublicIntake && !sameCustomerPortalIntakeDefaults(intakeDefaults, baseSettings.intakeDefaults)) return true;
     if (sourceProfileId !== baseSourceProfileId) return true;
     return false;
   }, [
@@ -2279,6 +2330,7 @@ function EventSettingsPanel({
     normalizedNotice,
     sourceProfileId,
     baseSourceProfileId, defaultChatGrantList, chatRooms, supportsStage8mControls,
+    supportsPublicIntake, intakeDefaults,
     baseSettings,
   ]);
 
@@ -2300,6 +2352,7 @@ function EventSettingsPanel({
       setLoadedPreset(previous => previous?.profileId === settings.sourceProfileId ? previous : null);
       setBaseSettings(settings);
       setChatGrants(activeGrants(settings.defaultChatPermissions, chatRooms));
+      setIntakeDefaults(normalizeIntakeDefaults(settings.intakeDefaults));
       setAccessMode(settings.defaultAccessMode);
       setExpiryChoice(expiryState.choice);
       setCustomDays(expiryState.customDays);
@@ -2330,6 +2383,7 @@ function EventSettingsPanel({
     setExpiryChoice(expiryState.choice);
     setCustomDays(expiryState.customDays);
     setChatGrants(activeGrants(profile.defaultChatPermissions, chatRooms));
+    setIntakeDefaults(normalizeIntakeDefaults(profile.intakeDefaults));
     setAllowRealtimeImport(profile.allowRealtimeImport);
     setCutoffLocked(profile.cutoffLocked);
     setFieldPolicy(cloneFieldPolicy(profile.fieldPolicy));
@@ -2371,6 +2425,16 @@ function EventSettingsPanel({
       return;
     }
 
+    let validatedIntake: CustomerPortalIntakeDefaults | undefined;
+    if (supportsPublicIntake) {
+      const checked = validateIntakeDefaultsInput(intakeDefaults);
+      if (!checked.ok) {
+        setError(checked.error);
+        return;
+      }
+      validatedIntake = checked.value;
+    }
+
     const key = JSON.stringify([
       baseSettings.revision,
       defaultChatGrantList,
@@ -2378,6 +2442,7 @@ function EventSettingsPanel({
       defaultExpiryDays,
       supportsStage8fControls ? allowRealtimeImport : null,
       supportsStage8fControls ? cutoffLocked : null,
+      supportsPublicIntake ? validatedIntake : null,
       fieldPolicy,
       normalizedNotice,
       sourceProfileId,
@@ -2404,6 +2469,7 @@ function EventSettingsPanel({
           defaultAccessMode: accessMode,
           defaultExpiryDays,
           ...(supportsStage8fControls ? { allowRealtimeImport, cutoffLocked } : {}),
+          ...(supportsPublicIntake && validatedIntake ? { intakeDefaults: validatedIntake } : {}),
           fieldPolicy: policyForSubmit(fieldPolicy, supportsPriorityControls),
           notice: normalizedNotice,
           sourceProfileId,
@@ -2511,7 +2577,9 @@ function EventSettingsPanel({
           defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
           policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
           allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
-          supportsStage8fControls={supportsStage8fControls} disabled={busy || resolvedDays === 'invalid'} onChange={onProfileChange}
+          supportsStage8fControls={supportsStage8fControls}
+          intakeDefaults={intakeDefaults} supportsPublicIntake={supportsPublicIntake}
+          disabled={busy || resolvedDays === 'invalid'} onChange={onProfileChange}
           onRefresh={onRefresh} onBusyChange={setPresetBusy}
           onSelect={profile => {
             if (profile) applyProfileToForm(profile);
@@ -2622,6 +2690,17 @@ function EventSettingsPanel({
                 disabled={busy || !supportsStage8mControls} />
             </section>
           </div>
+          {supportsPublicIntake && (
+            <section className="portal-page__flat-section">
+              <div className="portal-page__flat-section-head"><h3>公开招单默认配置（人数上限与 Passcode）</h3></div>
+              <IntakeDefaultsEditor
+                value={intakeDefaults}
+                onChange={setIntakeDefaults}
+                disabled={busy}
+                compact
+              />
+            </section>
+          )}
         </div>
       </div>
 
@@ -3321,6 +3400,17 @@ export default function CustomerPortalLinksPage({
               链接管理
               {data && <span className="portal-page__tab-badge ui-num">{allRows.length}</span>}
             </TabsTrigger>
+            {data?.supportsPublicIntake && (
+              <TabsTrigger value="intake">
+                公开招单母链接
+                <span className="portal-page__tab-badge ui-num">
+                  {(data.intakeLinks ?? []).filter(l => l.status !== 'revoked').length}
+                </span>
+                {(data.intakeLinks ?? []).some(l => l.status === 'full' || l.status === 'visit_limit_reached') && (
+                  <span className="portal-page__tab-dot" aria-label="有母链接达到上限" />
+                )}
+              </TabsTrigger>
+            )}
             <TabsTrigger value="history">
               访问与变更记录
               {Boolean(data?.recentEvents.length) && (
@@ -3727,6 +3817,29 @@ export default function CustomerPortalLinksPage({
           )}
         </TabsContent>
 
+        {data?.supportsPublicIntake && (
+          <TabsContent value="intake" className="portal-page__tab-panel">
+            <CustomerPortalIntakeManager
+              scope={stableScope}
+              eventPriorityMode={effectiveEventPriorityMode}
+              eventStatus={data.eventStatus}
+              eventSettings={eventSettings}
+              profiles={profiles}
+              chatRooms={data.chatRooms}
+              intakeLinks={data.intakeLinks ?? []}
+              onChanged={noticeBanner => {
+                if (noticeBanner) {
+                  setBanner({
+                    tone: noticeBanner.tone === 'warn' ? 'info' : 'ok',
+                    message: noticeBanner.text,
+                  });
+                }
+                void refresh();
+              }}
+            />
+          </TabsContent>
+        )}
+
         <TabsContent value="history" className="portal-page__tab-panel">
           {!data?.recentEvents.length ? (
             <div className="portal-page__surface portal-page__empty">
@@ -3769,7 +3882,9 @@ export default function CustomerPortalLinksPage({
                 eventSettings={eventSettings}
                 profiles={profiles}
                 supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
-                supportsPriorityControls={supportsPriorityControls} chatRooms={data.chatRooms}
+                supportsPriorityControls={supportsPriorityControls}
+                supportsPublicIntake={Boolean(data.supportsPublicIntake)}
+                chatRooms={data.chatRooms}
                 eventPriorityMode={effectiveEventPriorityMode}
                 onProfileChange={onProfileChange}
                 onDirtyChange={setSettingsDirty}

@@ -18,8 +18,9 @@ const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
 const CustomerPortalPage = lazy(() => import('./components/CustomerPortalPage.tsx'));
+const CustomerPortalIntakePage = lazy(() => import('./components/CustomerPortalIntakePage.tsx'));
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'portal';
+type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'portal' | 'intake';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -103,8 +104,9 @@ function RoadmapPage(){return <><div className="page-heading"><span className="e
 
 function pageFromHash(): Page {
   const hash = window.location.hash;
-  // 客户免登录分享链接优先于登录与工作区路由；无效令牌也由客户页统一呈现失效提示。
+  // 客户免登录分享链接与公开招单链接优先于登录与工作区路由；无效令牌也由对应客户页统一呈现失效提示。
   if (hash.startsWith('#portal=')) return 'portal';
+  if (hash.startsWith('#intake=')) return 'intake';
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
   if (workspaceRoute(hash)) return 'environment';
@@ -118,7 +120,7 @@ function pageFromHash(): Page {
 
 export default function App({ client: workspaceClient }: { client?: SupabaseClient } = {}){
   const [page, setPage] = useState<Page>(pageFromHash);
-  const [portalHash, setPortalHash] = useState(() => page === 'portal' ? window.location.hash : '');
+  const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
   const [fieldLocation, setFieldLocation] = useState(() => eventFieldLocation(window.location.hash));
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
   const [viewHash, setViewHash] = useState(() => workspaceViewHash(page) ?? '#environment');
@@ -153,7 +155,7 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
       setTaskLocation(taskManagementLocation(window.location.hash));
       if (nextViewHash !== undefined) setViewHash(nextViewHash);
       if (location) setLastFieldMap(location);
-      setPortalHash(next === 'portal' ? window.location.hash : '');
+      setPortalHash(next === 'portal' || next === 'intake' ? window.location.hash : '');
       setPage(next);
       window.scrollTo({ top: 0 });
     }
@@ -246,11 +248,16 @@ export default function App({ client: workspaceClient }: { client?: SupabaseClie
     );
   }
 
-  // 客户分享页独立于员工工作区：不挂载（也不保留）EnvironmentPage，不传入员工会话客户端，
-  // 客户页内部只使用匿名客户端；切换到另一条 #portal= 链接时以 key 重建。
+  // 客户分享页与公开招单页独立于员工工作区：不挂载（也不保留）EnvironmentPage，不传入员工会话客户端，
+  // 内部只使用匿名客户端；切换到另一条 #portal= / #intake= 链接时以 key 重建。
   if (page === 'portal') {
     return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开客户需求清单…</div>}>
       <CustomerPortalPage key={portalHash} hash={portalHash} />
+    </Suspense>;
+  }
+  if (page === 'intake') {
+    return <Suspense fallback={<div role="status" style={{ padding: 24 }}>正在打开公开招单入口…</div>}>
+      <CustomerPortalIntakePage key={portalHash} hash={portalHash} />
     </Suspense>;
   }
 

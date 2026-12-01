@@ -12,6 +12,21 @@ import { withFieldRequestDeadline, type FieldTaskState } from './field-operation
 import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall, TaskEntryJoinedBooth } from './task-entry.ts';
 import type { ManagedTask, TaskManagementScope } from './task-management.ts';
+import {
+  decodeCustomerIdentity,
+  decodeIntakeDefaults,
+  decodeRecoveryPinStatus,
+  DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS,
+  sameCustomerPortalIntakeDefaults,
+  validateIntakeDefaultsInput,
+  type CustomerPortalCustomerIdentity,
+  type CustomerPortalIntakeChildExpiryMode,
+  type CustomerPortalIntakeDefaults,
+  type CustomerPortalIntakeLinkSummary,
+  type CustomerPortalIntakeStatus,
+  type CustomerPortalIntakeVerificationMode,
+  type CustomerPortalRecoveryPinStatus,
+} from './customer-portal-intake-model.ts';
 
 export type CustomerPortalEventStatus = 'draft' | 'prepared' | 'active' | 'settling' | 'closed' | 'archived';
 export type CustomerPortalAccessMode = 'read_only' | 'editable';
@@ -90,6 +105,7 @@ export type CustomerPortalEventSettings = {
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeConfig;
   defaultChatPermissions?: CustomerPortalChatPermissionGrant[];
+  intakeDefaults?: CustomerPortalIntakeDefaults;
   sourceProfileId: string | null;
   sourceProfileName: string | null;
   updatedAt: string | null;
@@ -106,6 +122,7 @@ export type CustomerPortalProfile = {
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeConfig;
   defaultChatPermissions?: CustomerPortalChatPermissionGrant[];
+  intakeDefaults?: CustomerPortalIntakeDefaults;
   revision: number;
   updatedAt: string;
 };
@@ -119,6 +136,7 @@ export type CustomerPortalUpdateEventSettingsInput = {
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
   defaultChatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
+  intakeDefaults?: CustomerPortalIntakeDefaults;
   sourceProfileId?: string | null;
 };
 export type CustomerPortalSaveProfileInput = {
@@ -134,6 +152,7 @@ export type CustomerPortalSaveProfileInput = {
   fieldPolicy: CustomerPortalFieldPolicy;
   notice: CustomerPortalNoticeInput;
   defaultChatPermissions?: readonly { roomId: string; permission: CustomerPortalChatPermission }[];
+  intakeDefaults?: CustomerPortalIntakeDefaults;
 };
 export type CustomerPortalDeleteProfileInput = { profileId: string; expectedRevision: number };
 
@@ -169,6 +188,13 @@ export type CustomerPortalSignedChatImagesResult = { urls: Record<string, string
 
 export const CUSTOMER_PORTAL_NOTICE_ACK_PREFIX = 'sokubuy.portal-notice-ack.v1:';
 
+export type CustomerPortalTypedIntakeLinkSummary = CustomerPortalIntakeLinkSummary<
+  CustomerPortalFieldPolicy,
+  CustomerPortalNoticeConfig,
+  CustomerPortalActiveNotice,
+  CustomerPortalChatPermissionGrant
+>;
+
 export type CustomerPortalLinkSummary = {
   fieldPolicyOverride: CustomerPortalFieldPolicy | null;
   effectiveFieldPolicy: CustomerPortalFieldPolicy;
@@ -180,6 +206,11 @@ export type CustomerPortalLinkSummary = {
   effectiveCutoffLocked: boolean;
   chatPermissionsOverride?: boolean;
   chatPermissions: CustomerPortalChatPermissionGrant[];
+  sourceIntakeId?: string | null;
+  sourceIntakeLabel?: string | null;
+  hasRecoveryPin?: boolean;
+  recoveryPinLocked?: boolean;
+  customerIdentity?: CustomerPortalCustomerIdentity | null;
   linkId: string;
   customerId: string;
   customerName: string;
@@ -199,6 +230,7 @@ export type CustomerPortalLinkSummary = {
 export type CustomerPortalCustomerRow = {
   customerId: string;
   customerName: string;
+  customerIdentity?: CustomerPortalCustomerIdentity | null;
   sourceSystem: string;
   taskCount: number;
   recordedCount: number;
@@ -207,7 +239,7 @@ export type CustomerPortalCustomerRow = {
 
 export type CustomerPortalAuditEvent = {
   id: string;
-  linkId: string;
+  linkId: string | null;
   customerId: string;
   customerName: string;
   eventKind:
@@ -220,7 +252,12 @@ export type CustomerPortalAuditEvent = {
     | 'demand_edited'
     | 'demand_removed'
     | 'chat_permissions_updated'
-    | 'chat_message_sent';
+    | 'chat_message_sent'
+    | 'intake_claimed'
+    | 'intake_pin_set'
+    | 'intake_pin_cleared'
+    | 'intake_pin_recovered'
+    | 'customer_identity_updated';
   actorKind: 'manager' | 'customer_portal';
   actorName: string;
   details: Record<string, unknown>;
@@ -230,12 +267,14 @@ export type CustomerPortalAuditEvent = {
 export type CustomerPortalLinksResponse = {
   eventPriorityMode: EventPriorityMode;
   supportsPriorityControls: boolean;
+  supportsPublicIntake?: boolean;
   isTeamMember: boolean;
   supportsStage8fControls: boolean;
   supportsStage8mControls?: boolean;
   eventSettings: CustomerPortalEventSettings;
   profiles: CustomerPortalProfile[];
   chatRooms: CustomerPortalChatRoomOption[];
+  intakeLinks?: CustomerPortalTypedIntakeLinkSummary[];
   eventId: string;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
@@ -256,6 +295,8 @@ export type CustomerPortalInfo = {
   writeLockReason: CustomerPortalLockReason | null;
   hasValidCustomerName: boolean;
   chatRooms: CustomerPortalAuthorizedChatRoom[];
+  identity?: CustomerPortalCustomerIdentity | null;
+  recoveryPin?: CustomerPortalRecoveryPinStatus | null;
   linkId: string;
   eventName: string;
   eventStatus: CustomerPortalEventStatus;
@@ -584,6 +625,11 @@ const AUDIT_EVENT_KINDS = new Set<CustomerPortalAuditEvent['eventKind']>([
   'demand_removed',
   'chat_permissions_updated',
   'chat_message_sent',
+  'intake_claimed',
+  'intake_pin_set',
+  'intake_pin_cleared',
+  'intake_pin_recovered',
+  'customer_identity_updated',
 ]);
 const SOURCE_TYPES = new Set<CustomerPortalSourceType>(['manual', 'portal', 'external_hub']);
 const CHAT_PERMISSIONS = new Set<CustomerPortalChatPermission>(['none', 'read', 'write']);
@@ -650,6 +696,11 @@ const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], string> =
   demand_removed: '客户删除需求',
   chat_permissions_updated: '更新聊天室授权',
   chat_message_sent: '客户发送聊天消息',
+  intake_claimed: '公开招单领取专属链接',
+  intake_pin_set: '客户设置 6 位找回码',
+  intake_pin_cleared: '客户关闭 6 位找回码',
+  intake_pin_recovered: '客户通过找回码恢复链接',
+  customer_identity_updated: '更新客户名称或尾码',
 };
 
 const portalCloudConfig = parseCloudConfig({
@@ -1052,16 +1103,18 @@ function decodeEventSettings(value: unknown, message: string): CustomerPortalEve
     || (row.configured ? !isTimestamp(row.updatedAt) : row.updatedAt !== null)
     || (row.sourceProfileId !== null && !isUuid(row.sourceProfileId))
     || (row.sourceProfileId === null) !== (row.sourceProfileName === null)) throw new Error(message);
-  const result = {
+  const result: CustomerPortalEventSettings = {
     configured: row.configured, revision: row.revision, defaultAccessMode: row.defaultAccessMode as CustomerPortalAccessMode,
     defaultExpiryDays: expiryDays(row.defaultExpiryDays, message), allowRealtimeImport, cutoffLocked,
     ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
+    ...(row.intakeDefaults === undefined ? {} : { intakeDefaults: decodeIntakeDefaults(row.intakeDefaults, message) }),
     fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message),
     notice: decodeNotice(row.notice, message), updatedAt: row.updatedAt as string | null, sourceProfileId: row.sourceProfileId,
     sourceProfileName: row.sourceProfileName === null ? null : profileName(row.sourceProfileName, message),
   };
   if (!result.configured && (result.defaultAccessMode !== 'read_only' || result.defaultExpiryDays !== 30 || result.sourceProfileId !== null
     || result.defaultChatPermissions?.length || !result.allowRealtimeImport || result.cutoffLocked
+    || (result.intakeDefaults && !sameCustomerPortalIntakeDefaults(result.intakeDefaults, DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS))
     || !sameCustomerPortalFieldPolicy(result.fieldPolicy, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY)
     || result.notice.version !== 0 || result.notice.enabled || result.notice.title || result.notice.body || result.notice.images.length)) throw new Error(message);
   return result;
@@ -1081,6 +1134,7 @@ function decodeProfile(value: unknown, message: string): CustomerPortalProfile {
     isDefault: row.isDefault, accessMode: row.accessMode as CustomerPortalAccessMode, defaultExpiryDays: expiryDays(row.defaultExpiryDays, message),
     allowRealtimeImport, cutoffLocked,
     ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
+    ...(row.intakeDefaults === undefined ? {} : { intakeDefaults: decodeIntakeDefaults(row.intakeDefaults, message) }),
     fieldPolicy: decodeFieldPolicy(row.fieldPolicy, message), notice, revision: row.revision, updatedAt: row.updatedAt,
   };
 }
@@ -1221,10 +1275,22 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
   if (cutoffLocked && !effectiveCutoffLocked) throw new Error(message);
   if (row.chatPermissionsOverride !== undefined && typeof row.chatPermissionsOverride !== 'boolean') throw new Error(message);
   const chatPermissions = decodeChatPermissionGrants(row.chatPermissions, message);
+  const sourceIntakeId = row.sourceIntakeId === undefined ? undefined : row.sourceIntakeId;
+  if (sourceIntakeId !== undefined && sourceIntakeId !== null && !isUuid(sourceIntakeId)) throw new Error(message);
+  const sourceIntakeLabel = row.sourceIntakeLabel === undefined ? undefined : row.sourceIntakeLabel;
+  if (sourceIntakeLabel !== undefined && sourceIntakeLabel !== null && typeof sourceIntakeLabel !== 'string') throw new Error(message);
+  if (row.hasRecoveryPin !== undefined && typeof row.hasRecoveryPin !== 'boolean') throw new Error(message);
+  if (row.recoveryPinLocked !== undefined && typeof row.recoveryPinLocked !== 'boolean') throw new Error(message);
+  const customerIdentity = row.customerIdentity === undefined ? undefined : decodeCustomerIdentity(row.customerIdentity, message);
   return {
     fieldPolicyOverride, effectiveFieldPolicy, noticeOverride, effectiveNotice,
     allowRealtimeImportOverride, effectiveAllowRealtimeImport, cutoffLocked, effectiveCutoffLocked, chatPermissions,
     ...(row.chatPermissionsOverride === undefined ? {} : { chatPermissionsOverride: row.chatPermissionsOverride }),
+    ...(sourceIntakeId === undefined ? {} : { sourceIntakeId: sourceIntakeId as string | null }),
+    ...(sourceIntakeLabel === undefined ? {} : { sourceIntakeLabel: sourceIntakeLabel as string | null }),
+    ...(row.hasRecoveryPin === undefined ? {} : { hasRecoveryPin: row.hasRecoveryPin }),
+    ...(row.recoveryPinLocked === undefined ? {} : { recoveryPinLocked: row.recoveryPinLocked }),
+    ...(customerIdentity === undefined ? {} : { customerIdentity }),
     linkId: row.linkId,
     customerId: row.customerId,
     customerName: row.customerName,
@@ -1238,6 +1304,92 @@ function decodeLinkSummary(value: unknown, message: string): CustomerPortalLinkS
     updatedAt: row.updatedAt,
     lastAccessedAt: row.lastAccessedAt as string | null,
     lastEditedAt: row.lastEditedAt as string | null,
+    revision: row.revision,
+  };
+}
+
+const INTAKE_STATUSES = new Set<CustomerPortalIntakeStatus>([
+  'active', 'full', 'visit_limit_reached', 'expired', 'revoked',
+]);
+const INTAKE_VERIFICATION_MODES = new Set<CustomerPortalIntakeVerificationMode>(['none', 'passcode', 'qa']);
+const INTAKE_CHILD_EXPIRY_MODES = new Set<CustomerPortalIntakeChildExpiryMode>(['inherit', 'days', 'never']);
+
+export function decodeCustomerPortalIntakeLinkSummary(
+  value: unknown,
+  message = '公开招单链接资料无法识别，请刷新重试。',
+): CustomerPortalTypedIntakeLinkSummary {
+  const row = asRecord(value, message);
+  const rawToken = row.token === undefined ? null : row.token;
+  if (
+    !isUuid(row.intakeId)
+    || typeof row.label !== 'string'
+    || !INTAKE_STATUSES.has(row.status as CustomerPortalIntakeStatus)
+    || typeof row.tokenHint !== 'string' || !TOKEN_HINT_RE.test(row.tokenHint)
+    || (rawToken !== null && (typeof rawToken !== 'string' || !isValidCustomerPortalToken(rawToken)
+      || rawToken.slice(-4) !== row.tokenHint || row.status === 'revoked'))
+    || (row.expiresAt !== null && !isTimestamp(row.expiresAt))
+    || (row.revokedAt !== null && !isTimestamp(row.revokedAt))
+    || !isNonNegativeSafeInt(row.maxClaims) || !isNonNegativeSafeInt(row.claimCount)
+    || !isNonNegativeSafeInt(row.maxVisits) || !isNonNegativeSafeInt(row.visitCount)
+    || !isNonNegativeSafeInt(row.activeSpawnedCount) || !isNonNegativeSafeInt(row.spawnedWithRecordedCount)
+    || !INTAKE_VERIFICATION_MODES.has(row.verificationMode as CustomerPortalIntakeVerificationMode)
+    || typeof row.verificationQuestion !== 'string'
+    || typeof row.passcode !== 'string'
+    || !Array.isArray(row.answers) || !row.answers.every(a => typeof a === 'string')
+    || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
+    || !INTAKE_CHILD_EXPIRY_MODES.has(row.childExpiryMode as CustomerPortalIntakeChildExpiryMode)
+    || (row.childExpiryDays !== null && (!isNonNegativeSafeInt(row.childExpiryDays) || row.childExpiryDays < 1 || row.childExpiryDays > 365))
+    || (row.allowRealtimeImportOverride !== null && typeof row.allowRealtimeImportOverride !== 'boolean')
+    || typeof row.cutoffLocked !== 'boolean'
+    || typeof row.chatPermissionsOverride !== 'boolean'
+    || (row.lastClaimedAt !== null && !isTimestamp(row.lastClaimedAt))
+    || (row.lastVisitedAt !== null && !isTimestamp(row.lastVisitedAt))
+    || !isTimestamp(row.createdAt)
+    || !isTimestamp(row.updatedAt)
+    || !isPortalCounter(row.revision) || row.revision < 1
+  ) {
+    throw new Error(message);
+  }
+  const fieldPolicyOverride = row.fieldPolicyOverride == null ? null : decodeFieldPolicy(row.fieldPolicyOverride, message);
+  const effectiveFieldPolicy = decodeFieldPolicy(row.effectiveFieldPolicy, message);
+  const noticeOverride = row.noticeOverride == null ? null : decodeNotice(row.noticeOverride, message);
+  const effectiveNotice = decodeActiveNotice(row.effectiveNotice, message);
+  const chatPermissions = decodeChatPermissionGrants(row.chatPermissions, message, 200);
+  const effectiveChatPermissions = decodeChatPermissionGrants(row.effectiveChatPermissions, message, 200);
+  return {
+    intakeId: row.intakeId,
+    label: row.label,
+    status: row.status as CustomerPortalIntakeStatus,
+    token: rawToken,
+    tokenHint: row.tokenHint,
+    expiresAt: row.expiresAt as string | null,
+    revokedAt: row.revokedAt as string | null,
+    maxClaims: row.maxClaims,
+    claimCount: row.claimCount,
+    maxVisits: row.maxVisits,
+    visitCount: row.visitCount,
+    activeSpawnedCount: row.activeSpawnedCount,
+    spawnedWithRecordedCount: row.spawnedWithRecordedCount,
+    verificationMode: row.verificationMode as CustomerPortalIntakeVerificationMode,
+    verificationQuestion: row.verificationQuestion,
+    passcode: row.passcode,
+    answers: [...row.answers],
+    accessMode: row.accessMode as CustomerPortalAccessMode,
+    childExpiryMode: row.childExpiryMode as CustomerPortalIntakeChildExpiryMode,
+    childExpiryDays: row.childExpiryDays as number | null,
+    allowRealtimeImportOverride: row.allowRealtimeImportOverride as boolean | null,
+    cutoffLocked: row.cutoffLocked,
+    fieldPolicyOverride,
+    effectiveFieldPolicy,
+    noticeOverride,
+    effectiveNotice,
+    chatPermissionsOverride: row.chatPermissionsOverride,
+    chatPermissions,
+    effectiveChatPermissions,
+    lastClaimedAt: row.lastClaimedAt as string | null,
+    lastVisitedAt: row.lastVisitedAt as string | null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
     revision: row.revision,
   };
 }
@@ -1270,9 +1422,11 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     if (activeLink && activeLink.customerId !== item.customerId) {
       throw new Error(message);
     }
+    const customerIdentity = item.customerIdentity === undefined ? undefined : decodeCustomerIdentity(item.customerIdentity, message);
     return {
       customerId: item.customerId,
       customerName: item.customerName,
+      ...(customerIdentity === undefined ? {} : { customerIdentity }),
       sourceSystem: item.sourceSystem,
       taskCount: item.taskCount,
       recordedCount: item.recordedCount,
@@ -1293,7 +1447,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     return entries.map(entry => {
       const item = asRecord(entry, message);
       if (!isUuid(item.id) || seenEvents.has(item.id)
-        || !isUuid(item.linkId) || !isUuid(item.customerId)
+        || (item.linkId !== null && !isUuid(item.linkId)) || !isUuid(item.customerId)
         || typeof item.customerName !== 'string'
         || !AUDIT_EVENT_KINDS.has(item.eventKind as CustomerPortalAuditEvent['eventKind'])
         || !ACTOR_KINDS.has(item.actorKind as CustomerPortalAuditEvent['actorKind'])
@@ -1305,7 +1459,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
       seenEvents.add(item.id);
       return {
         id: item.id,
-        linkId: item.linkId,
+        linkId: item.linkId as string | null,
         customerId: item.customerId,
         customerName: item.customerName,
         eventKind: item.eventKind as CustomerPortalAuditEvent['eventKind'],
@@ -1320,9 +1474,25 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   if (row.extendedRecentEvents !== undefined && !Array.isArray(row.extendedRecentEvents)) {
     throw new Error(message);
   }
-  const recentEvents = decodeAuditEvents(
+  if (row.intakeRecentEvents !== undefined && !Array.isArray(row.intakeRecentEvents)) {
+    throw new Error(message);
+  }
+  const baseAuditEvents = decodeAuditEvents(
     Array.isArray(row.extendedRecentEvents) ? row.extendedRecentEvents : row.recentEvents,
   );
+  const intakeAuditEvents = Array.isArray(row.intakeRecentEvents)
+    ? decodeAuditEvents(row.intakeRecentEvents)
+    : [];
+  const recentEvents = intakeAuditEvents.length === 0
+    ? baseAuditEvents
+    : (() => {
+        const mergedEventsMap = new Map<string, CustomerPortalAuditEvent>();
+        for (const event of baseAuditEvents) mergedEventsMap.set(event.id, event);
+        for (const event of intakeAuditEvents) mergedEventsMap.set(event.id, event);
+        return [...mergedEventsMap.values()]
+          .sort((a, b) => (Date.parse(b.occurredAt) - Date.parse(a.occurredAt)) || a.id.localeCompare(b.id))
+          .slice(0, 50);
+      })();
 
   const { isTeamMember = false, profiles: rawProfiles = [] } = row;
   if (typeof isTeamMember !== 'boolean' || !Array.isArray(rawProfiles) || rawProfiles.length > 30) throw new Error(message);
@@ -1333,8 +1503,14 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   const eventSettingsRaw = isRecord(row.eventSettings) ? row.eventSettings : null;
   const supportsStage8fControls = Array.isArray(row.chatRooms)
     || typeof eventSettingsRaw?.allowRealtimeImport === 'boolean';
+  const supportsPublicIntake = Array.isArray(row.intakeLinks);
+  const intakeLinks: CustomerPortalTypedIntakeLinkSummary[] = supportsPublicIntake
+    ? (row.intakeLinks as unknown[]).map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
+    : [];
   return {
-    isTeamMember, supportsStage8fControls, supportsStage8mControls: Array.isArray(eventSettingsRaw?.defaultChatPermissions), profiles, chatRooms,
+    isTeamMember, supportsStage8fControls, supportsStage8mControls: Array.isArray(eventSettingsRaw?.defaultChatPermissions),
+    supportsPublicIntake, intakeLinks,
+    profiles, chatRooms,
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,
     eventName: row.eventName,
@@ -1509,10 +1685,14 @@ function decodePortalSnapshot(value: unknown): CustomerPortalSnapshot {
   const effective = resolveEffectivePortalPriorities(priorityMode, fieldPolicy.priority === 'hidden' ? [] : fieldPolicy.allowedPriorities);
   const allowedPriorities = portalRaw.allowedPriorities === undefined ? effective : decodePriorityList(portalRaw.allowedPriorities, message);
   if (allowedPriorities.some(tier => !effective.includes(tier))) throw new Error(message);
+  const identity = portalRaw.identity === undefined ? undefined : decodeCustomerIdentity(portalRaw.identity, message);
+  const recoveryPin = portalRaw.recoveryPin === undefined ? undefined : decodeRecoveryPinStatus(portalRaw.recoveryPin, message);
   const portal: CustomerPortalInfo = {
     priorityMode, allowedPriorities, fieldPolicy,
     supportsBoothPriority: portalRaw.allowedPriorities !== undefined,
     ...(portalRaw.chatImagesSupported === undefined ? {} : { chatImagesSupported: portalRaw.chatImagesSupported }),
+    ...(identity === undefined ? {} : { identity }),
+    ...(recoveryPin === undefined ? {} : { recoveryPin }),
     notice: decodeActiveNotice(portalRaw.notice, message),
     allowRealtimeImport,
     cutoffLocked,
@@ -3054,6 +3234,8 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
     || (input.allowRealtimeImport !== undefined && typeof input.allowRealtimeImport !== 'boolean')
     || (input.cutoffLocked !== undefined && typeof input.cutoffLocked !== 'boolean')
     || (input.sourceProfileId != null && !isUuid(input.sourceProfileId))) throw new Error(message);
+  const validatedIntakeDefaults = input.intakeDefaults === undefined ? undefined : validateIntakeDefaultsInput(input.intakeDefaults);
+  if (validatedIntakeDefaults && !validatedIntakeDefaults.ok) throw new Error(validatedIntakeDefaults.error);
   const row = await portalSettingsRequest(scope, 'update_customer_portal_event_settings', {
     p_expected_revision: input.expectedRevision,
     p_settings: {
@@ -3061,6 +3243,7 @@ export async function updateCustomerPortalEventSettings(scope: TaskManagementSco
       ...(input.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: chatPermissionInput(input.defaultChatPermissions) }),
       ...(input.allowRealtimeImport === undefined ? {} : { allowRealtimeImport: input.allowRealtimeImport }),
       ...(input.cutoffLocked === undefined ? {} : { cutoffLocked: input.cutoffLocked }),
+      ...(validatedIntakeDefaults ? { intakeDefaults: validatedIntakeDefaults.value } : {}),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
       ...(input.sourceProfileId === undefined ? {} : { sourceProfileId: input.sourceProfileId }),
     },
@@ -3080,6 +3263,8 @@ export async function saveCustomerPortalProfile(scope: TaskManagementScope, inpu
   if (typeof isDefault !== 'boolean' || !ACCESS_MODES.has(accessMode)
     || (input.allowRealtimeImport !== undefined && typeof input.allowRealtimeImport !== 'boolean')
     || (input.cutoffLocked !== undefined && typeof input.cutoffLocked !== 'boolean')) throw new Error(message);
+  const validatedIntakeDefaults = input.intakeDefaults === undefined ? undefined : validateIntakeDefaultsInput(input.intakeDefaults);
+  if (validatedIntakeDefaults && !validatedIntakeDefaults.ok) throw new Error(validatedIntakeDefaults.error);
   const row = await portalSettingsRequest(scope, 'save_customer_portal_profile', {
     p_profile_id: profileId, p_expected_revision: expectedRevision,
     p_payload: {
@@ -3088,6 +3273,7 @@ export async function saveCustomerPortalProfile(scope: TaskManagementScope, inpu
       ...(input.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: chatPermissionInput(input.defaultChatPermissions) }),
       ...(input.allowRealtimeImport === undefined ? {} : { allowRealtimeImport: input.allowRealtimeImport }),
       ...(input.cutoffLocked === undefined ? {} : { cutoffLocked: input.cutoffLocked }),
+      ...(validatedIntakeDefaults ? { intakeDefaults: validatedIntakeDefaults.value } : {}),
       fieldPolicy: decodeFieldPolicy(input.fieldPolicy, message), notice: noticeInput(input.notice, message),
     },
   }, operationId, signal);

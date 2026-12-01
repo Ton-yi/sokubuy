@@ -933,9 +933,34 @@ try {
     await verify(file);
   }
 
+  stage = 'customer portal public intake';
+  const intakeSource = await readFile(new URL('../database/customer-portal-public-intake.sql', import.meta.url));
+  const intakeMigration = await readFile(new URL('../supabase/migrations/20261201120000_customer_portal_public_intake.sql', import.meta.url));
+  const intakeFixture = await readFile(new URL('../database/verify-customer-portal-public-intake.sql', import.meta.url));
+  assert.deepEqual(intakeMigration, intakeSource, 'Public intake migration must match its SQL source byte for byte.');
+  for (const bytes of [intakeSource, intakeMigration, intakeFixture]) {
+    assert.ok(!bytes.includes(13), 'Public intake SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Public intake SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(intakeMigration));
+  await verify('verify-customer-portal-public-intake.sql', decoder.decode(intakeFixture));
+  for (const file of ['verify-customer-portal-stage-8m.sql', 'verify-customer-portal-realtime-and-chat.sql',
+    'verify-customer-portal-demand-images.sql', 'verify-customer-portal-policies.sql', 'verify-customer-portal-reversible-links.sql',
+    'verify-customer-portal.sql', 'verify-five-tier-priority-and-portal-controls.sql', 'verify-booth-product-presets-and-merge.sql']) {
+    await verify(file);
+  }
+  // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
+  // backfill on its two seed links before exercising the original RPCs and assertions.
+  const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
+  const seedGrants = '  insert into private.customer_portal_chat_permissions(';
+  assert.equal(renameFixture.split(seedGrants).length, 2, 'Expected one legacy chat grant seed.');
+  await verify('verify-event-customer-rename-merge.sql', renameFixture.replace(seedGrants,
+    '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
-    'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
+    'private.customer_portal_intake_links', 'private.customer_portal_intake_visits', 'private.customer_portal_intake_auth_failures',
+    'private.event_customer_identities', 'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
     'private.customer_portal_chat_permissions', 'private.customer_portal_chat_uploads', 'storage.objects',
     'public.field_routes', 'public.field_route_changes', 'public.field_route_user_preferences', 'public.user_field_route_style_defaults',
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',

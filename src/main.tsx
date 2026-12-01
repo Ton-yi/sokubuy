@@ -42,12 +42,16 @@ function startStaffSessionSync() {
   });
 }
 
-// 客户免登录 #portal= 页面只使用无持久会话的匿名客户端；直接打开时不唤醒员工登录态、缓存或推送同步。
-if (!window.location.hash.startsWith('#portal=')) {
+function isAnonymousPortalHash(hash: string): boolean {
+  return hash.startsWith('#portal=') || hash.startsWith('#intake=');
+}
+
+// 客户免登录 #portal= 与 #intake= 页面只使用无持久会话的匿名客户端；直接打开时不唤醒员工登录态、缓存或推送同步。
+if (!isAnonymousPortalHash(window.location.hash)) {
   startStaffSessionSync();
 } else {
   const onLeavePortal = () => {
-    if (window.location.hash.startsWith('#portal=')) return;
+    if (isAnonymousPortalHash(window.location.hash)) return;
     window.removeEventListener('hashchange', onLeavePortal);
     startStaffSessionSync();
   };
