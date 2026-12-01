@@ -42,12 +42,13 @@ create table private.tweet_ai_parse_cache (
   model_id text not null check (model_id in ('agnes','gemini','openai','kimi')),
   include_vision boolean not null,
   has_user_note boolean not null default false check (has_user_note=false),
+  context_hash text not null default 'default' check (char_length(context_hash) between 1 and 64),
   has_custom_images boolean not null default false check (has_custom_images=false),
   payload jsonb not null check (jsonb_typeof(payload)='object' and octet_length(payload::text)<=131072),
   expires_at timestamptz not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  primary key (team_id,event_id,tweet_status_id,model_id,include_vision),
+  primary key (team_id,event_id,tweet_status_id,model_id,include_vision,context_hash),
   foreign key (team_id,event_id) references public.events(team_id,id) on delete cascade
 );
 create index tweet_ai_parse_cache_expiry on private.tweet_ai_parse_cache(expires_at);
@@ -73,6 +74,7 @@ create table private.tweet_ai_usage_events (
 create index tweet_ai_usage_events_member_created on private.tweet_ai_usage_events(actor_user_id,created_at desc) where actor_kind='member';
 create index tweet_ai_usage_events_portal_created on private.tweet_ai_usage_events(portal_link_id,created_at desc) where actor_kind='customer_portal';
 create index tweet_ai_usage_events_team_created on private.tweet_ai_usage_events(team_id,created_at desc);
+create index tweet_ai_usage_events_reserved on private.tweet_ai_usage_events(team_id,created_at) where status='reserved';
 
 alter table private.team_ai_quotas enable row level security;
 revoke all on private.team_ai_quotas from public, anon, authenticated, service_role;
@@ -210,6 +212,20 @@ begin
     'allowCatalogImageUpload',catalog);
 end $$;
 
+-- The caller locks the team quota before changing ledger rows.
+create function private.tweet_ai_reclaim_stale_reservations(p_team_id uuid) returns void
+language sql volatile security invoker set search_path = '' as $$
+  with reclaimed as (
+    update private.tweet_ai_usage_events set status='refunded',quota_charged=false,updated_at=clock_timestamp()
+    where team_id=p_team_id and status='reserved' and created_at<=clock_timestamp()-interval '3 minutes'
+    returning usage_ym
+  ), counts as (
+    select usage_ym,count(*) n from reclaimed group by usage_ym
+  )
+  update private.team_ai_quotas q set used_calls=greatest(0,q.used_calls-counts.n),updated_at=clock_timestamp()
+    from counts where q.team_id=p_team_id and q.usage_ym=counts.usage_ym;
+$$;
+
 create function private.tweet_ai_rate_usage(p_member uuid,p_link uuid,p_now timestamptz) returns jsonb
 language plpgsql stable security invoker set search_path = '' as $$
 declare hourly bigint; total bigint;
@@ -217,6 +233,8 @@ begin
   if p_link is null then
     select count(*) into hourly from private.tweet_ai_usage_events
       where actor_kind='member' and actor_user_id=p_member and status in ('reserved','committed')
+        -- Member rates span teams, including teams whose ledger has not yet been reclaimed.
+        and (status='committed' or created_at>p_now-interval '3 minutes')
         and created_at>=p_now-interval '1 hour';
   else
     select count(*) filter(where created_at>=p_now-interval '1 hour'),count(*) into hourly,total
@@ -240,7 +258,7 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   ctx jsonb:=private.tweet_ai_access(p_actor_kind,p_actor_user_id,p_team_id,p_event_id,p_portal_token,false);
   t uuid:=(ctx->>'teamId')::uuid; e uuid:=(ctx->>'eventId')::uuid;
-  days jsonb; halls jsonb; q private.team_ai_quotas; stamp timestamptz:=clock_timestamp();
+  days jsonb; halls jsonb; v_context_hash text; q private.team_ai_quotas; stamp timestamptz:=clock_timestamp();
 begin
   select coalesce(jsonb_agg(d.day order by d.day),'[]') into days from public.event_days d
     where (d.team_id,d.event_id)=(t,e) and (p_actor_kind='customer_portal' or private.can_operate_event_day(t,e,p_actor_user_id,d.day));
@@ -252,8 +270,14 @@ begin
     from public.event_maps m join public.halls h on (h.team_id,h.id)=(m.team_id,m.hall_id) and h.archived_at is null
     join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id) and v.archived_at is null
     where (m.team_id,m.event_id)=(t,e) and (p_actor_kind='customer_portal' or private.can_operate_event_day(t,e,p_actor_user_id,m.event_day));
+  v_context_hash:=encode(sha256(convert_to(jsonb_build_object('days',days,'halls',halls)::text,'UTF8')),'hex');
+  if exists(select from private.tweet_ai_usage_events where team_id=t and status='reserved'
+    and created_at<=stamp-interval '3 minutes') then
+    perform 1 from private.team_ai_quotas where team_id=t for update;
+    perform private.tweet_ai_reclaim_stale_reservations(t);
+  end if;
   select * into q from private.team_ai_quotas where team_id=t;
-  return ctx||jsonb_build_object('days',days,'halls',halls,'quota',private.tweet_ai_month_usage(q,stamp)
+  return ctx||jsonb_build_object('days',days,'halls',halls,'contextHash',v_context_hash,'quota',private.tweet_ai_month_usage(q,stamp)
     ||private.tweet_ai_rate_usage(p_actor_user_id,(ctx->>'portalLinkId')::uuid,stamp));
 end $$;
 
@@ -275,6 +299,8 @@ begin
     and jsonb_typeof(p_payload)='object' and octet_length(p_payload::text)<=131072 and p_ttl_seconds between 60 and 604800) is not true then
     raise exception 'Invalid tweet scrape cache entry.' using errcode='22023';
   end if;
+  delete from private.tweet_ai_scrape_cache where tweet_status_id in (
+    select tweet_status_id from private.tweet_ai_scrape_cache where expires_at<=clock_timestamp() order by expires_at limit 100 for update skip locked);
   insert into private.tweet_ai_scrape_cache(tweet_status_id,source_tier,payload,expires_at)
     values(p_tweet_status_id,p_source_tier,p_payload,clock_timestamp()+make_interval(secs=>p_ttl_seconds))
     on conflict(tweet_status_id) do update set source_tier=excluded.source_tier,payload=excluded.payload,
@@ -283,9 +309,13 @@ begin
 end $$;
 
 create function public.tweet_ai_get_parse_cache(p_team_id uuid,p_event_id uuid,p_tweet_status_id text,p_model_id text,
-  p_include_vision boolean,p_has_user_note boolean default false,p_has_custom_images boolean default false) returns jsonb
+  p_include_vision boolean,p_has_user_note boolean default false,p_has_custom_images boolean default false,
+  p_context_hash text default 'default') returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 begin
+  if p_context_hash is null or char_length(btrim(p_context_hash)) not between 1 and 64 then
+    raise exception 'Invalid parse context hash.' using errcode='22023';
+  end if;
   if coalesce(p_has_user_note,true) or coalesce(p_has_custom_images,true) then return null; end if;
   if (p_team_id is not null and p_event_id is not null and p_tweet_status_id ~ '^[0-9]{1,30}$'
     and p_model_id in ('agnes','gemini','openai','kimi') and p_include_vision is not null) is not true then
@@ -294,14 +324,14 @@ begin
   return (select jsonb_build_object('tweetStatusId',tweet_status_id,'modelId',model_id,'includeVision',include_vision,
     'payload',payload,'expiresAt',expires_at,'updatedAt',updated_at) from private.tweet_ai_parse_cache
     where (team_id,event_id,tweet_status_id,model_id,include_vision)=(p_team_id,p_event_id,p_tweet_status_id,p_model_id,p_include_vision)
-      and not has_user_note and not has_custom_images and expires_at>clock_timestamp());
+      and context_hash=btrim(p_context_hash) and not has_user_note and not has_custom_images and expires_at>clock_timestamp());
 end $$;
 
 create function public.tweet_ai_reserve_quota(p_actor_kind text,p_actor_user_id uuid default null,p_team_id uuid default null,
   p_event_id uuid default null,p_portal_token text default null,p_model_id text default null,p_include_vision boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  ctx jsonb; rates jsonb; month jsonb; q private.team_ai_quotas; t uuid; e uuid; link uuid; reservation uuid; stamp timestamptz;
+  ctx jsonb; rates jsonb; ym text; q private.team_ai_quotas; t uuid; e uuid; link uuid; reservation uuid; stamp timestamptz;
 begin
   if (p_model_id in ('agnes','gemini','openai','kimi') and p_include_vision is not null) is not true then
     raise exception 'Invalid AI model or vision flag.' using errcode='22023';
@@ -314,9 +344,11 @@ begin
   t:=(ctx->>'teamId')::uuid; e:=(ctx->>'eventId')::uuid; link:=(ctx->>'portalLinkId')::uuid;
   perform pg_advisory_xact_lock(hashtextextended('tweet_ai:'||p_actor_kind||':'||coalesce(p_actor_user_id,link)::text,7));
   stamp:=clock_timestamp();
+  ym:=to_char(stamp at time zone 'Asia/Tokyo','YYYY-MM');
+  update private.team_ai_quotas set usage_ym=ym,used_calls=0,updated_at=stamp where team_id=t and usage_ym<>ym;
+  perform private.tweet_ai_reclaim_stale_reservations(t);
   select * into strict q from private.team_ai_quotas where team_id=t;
-  month:=private.tweet_ai_month_usage(q,stamp);
-  if (month->>'usedCalls')::integer>=q.monthly_call_limit then
+  if q.used_calls>=q.monthly_call_limit then
     raise exception 'Team monthly AI quota exceeded.' using errcode='23514';
   end if;
   rates:=private.tweet_ai_rate_usage(p_actor_user_id,link,stamp);
@@ -326,7 +358,7 @@ begin
   elsif (rates->>'totalUsed')::bigint>=60 then
     raise exception 'Portal link total AI quota exceeded.' using errcode='23514';
   end if;
-  update private.team_ai_quotas set usage_ym=month->>'usageYm',used_calls=(month->>'usedCalls')::integer+1,updated_at=stamp
+  update private.team_ai_quotas set used_calls=used_calls+1,updated_at=stamp
     where team_id=t returning * into q;
   insert into private.tweet_ai_usage_events(team_id,event_id,actor_kind,actor_user_id,portal_link_id,model_id,
     include_vision,usage_ym,status,quota_charged,created_at,updated_at)
@@ -338,27 +370,32 @@ end $$;
 
 create function public.tweet_ai_finalize_quota(p_reservation_id uuid,p_tweet_status_id text default null,
   p_has_user_note boolean default false,p_has_custom_images boolean default false,p_parse_payload jsonb default null,
-  p_cache_ttl_seconds integer default 86400) returns jsonb
+  p_cache_ttl_seconds integer default 86400,p_context_hash text default 'default') returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare u private.tweet_ai_usage_events; q private.team_ai_quotas; written boolean:=false; stamp timestamptz;
 begin
   if p_reservation_id is null then raise exception 'Missing AI reservation ID.' using errcode='22023'; end if;
   select * into u from private.tweet_ai_usage_events where id=p_reservation_id for update;
   if not found then raise exception 'AI reservation unavailable.' using errcode='42501'; end if;
-  if u.status='refunded' then raise exception 'AI quota reservation has already been refunded.' using errcode='23514'; end if;
   stamp:=clock_timestamp();
-  if u.status='reserved' then
-    update private.tweet_ai_usage_events set status='committed',updated_at=stamp where id=u.id;
+  if u.status<>'reserved' or u.created_at<=stamp-interval '3 minutes' then
+    raise exception 'AI quota reservation expired or already closed.' using errcode='40001';
   end if;
+  if p_context_hash is null or char_length(btrim(p_context_hash)) not between 1 and 64 then
+    raise exception 'Invalid parse context hash.' using errcode='22023';
+  end if;
+  update private.tweet_ai_usage_events set status='committed',updated_at=stamp where id=u.id;
   if p_tweet_status_id is not null and p_parse_payload is not null and not coalesce(p_has_user_note,true)
     and not coalesce(p_has_custom_images,true) then
     if (p_tweet_status_id ~ '^[0-9]{1,30}$' and jsonb_typeof(p_parse_payload)='object'
       and octet_length(p_parse_payload::text)<=131072 and p_cache_ttl_seconds between 60 and 604800) is not true then
       raise exception 'Invalid tweet parse cache entry.' using errcode='22023';
     end if;
-    insert into private.tweet_ai_parse_cache(team_id,event_id,tweet_status_id,model_id,include_vision,payload,expires_at)
-      values(u.team_id,u.event_id,p_tweet_status_id,u.model_id,u.include_vision,p_parse_payload,stamp+make_interval(secs=>p_cache_ttl_seconds))
-      on conflict(team_id,event_id,tweet_status_id,model_id,include_vision) do update
+    delete from private.tweet_ai_parse_cache where ctid in (
+      select ctid from private.tweet_ai_parse_cache where expires_at<=clock_timestamp() order by expires_at limit 100 for update skip locked);
+    insert into private.tweet_ai_parse_cache(team_id,event_id,tweet_status_id,model_id,include_vision,context_hash,payload,expires_at)
+      values(u.team_id,u.event_id,p_tweet_status_id,u.model_id,u.include_vision,btrim(p_context_hash),p_parse_payload,stamp+make_interval(secs=>p_cache_ttl_seconds))
+      on conflict(team_id,event_id,tweet_status_id,model_id,include_vision,context_hash) do update
         set payload=excluded.payload,expires_at=excluded.expires_at,updated_at=stamp;
     written:=true;
   end if;
@@ -372,25 +409,25 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare u private.tweet_ai_usage_events; q private.team_ai_quotas;
 begin
   if p_reservation_id is null then raise exception 'Missing AI reservation ID.' using errcode='22023'; end if;
+  -- Match the reclaimer's quota-then-ledger lock order.
+  select quota.* into q from private.team_ai_quotas quota join private.tweet_ai_usage_events usage on usage.team_id=quota.team_id
+    where usage.id=p_reservation_id for update of quota;
   select * into u from private.tweet_ai_usage_events where id=p_reservation_id for update;
   if not found then raise exception 'AI reservation unavailable.' using errcode='42501'; end if;
   if u.status='committed' then raise exception 'AI quota reservation has already been committed.' using errcode='23514'; end if;
   if u.status='reserved' then
-    select * into strict q from private.team_ai_quotas where team_id=u.team_id for update;
     if u.quota_charged and q.usage_ym=u.usage_ym then
       update private.team_ai_quotas set used_calls=greatest(0,used_calls-1),updated_at=clock_timestamp()
         where team_id=u.team_id returning * into q;
     end if;
     update private.tweet_ai_usage_events set status='refunded',quota_charged=false,updated_at=clock_timestamp() where id=u.id;
-  else
-    select * into strict q from private.team_ai_quotas where team_id=u.team_id;
   end if;
   return jsonb_build_object('reservationId',u.id,'status','refunded','refunded',u.status='reserved')
     ||private.tweet_ai_month_usage(q,clock_timestamp());
 end $$;
 
 create function public.tweet_ai_match_booth(p_team_id uuid,p_event_id uuid,p_hall_id uuid default null,
-  p_event_day date default null,p_booth_code text default null) returns jsonb
+  p_event_day date default null,p_booth_code text default null,p_actor_kind text default null,p_actor_user_id uuid default null) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
   miss constant jsonb:=jsonb_build_object('matched',false,'boothId',null,'joinedBoothId',null,'hallId',null,
@@ -398,6 +435,16 @@ declare
   hit record; result jsonb;
 begin
   if p_team_id is null or p_event_id is null then raise exception 'Missing team or activity.' using errcode='22023'; end if;
+  if p_actor_kind not in ('member','customer_portal') then raise exception 'Invalid AI actor kind.' using errcode='22023'; end if;
+  if p_actor_kind='member' then
+    if p_actor_user_id is null then raise exception 'Provide the member.' using errcode='22023'; end if;
+    if not exists(select from public.events where (team_id,id)=(p_team_id,p_event_id))
+      or not exists(select from public.team_members where (team_id,user_id)=(p_team_id,p_actor_user_id) and status='active')
+      or not (private.has_full_event_access(p_team_id,p_event_id,p_actor_user_id)
+        or private.has_day_event_access(p_team_id,p_event_id,p_actor_user_id)) then
+      raise exception 'This activity is unavailable.' using errcode='42501';
+    end if;
+  end if;
   if nullif(btrim(p_booth_code),'') is null then return miss; end if;
   with inputs(code) as (
     values (btrim(p_booth_code)),
@@ -413,6 +460,7 @@ begin
     join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id) and v.archived_at is null
     where (m.team_id,m.event_id)=(p_team_id,p_event_id) and (p_hall_id is null or m.hall_id=p_hall_id)
       and (p_event_day is null or m.event_day=p_event_day)
+      and (p_actor_kind is distinct from 'member' or private.can_operate_event_day(p_team_id,p_event_id,p_actor_user_id,m.event_day))
   ), matches as (
     select b.id first_id,null::uuid second_id,b.normalized_booth_code code,(map).hall_id,hall_name,(map).event_day
     from maps cross join candidates c join public.event_booths b on true
@@ -467,6 +515,115 @@ alter table private.customer_portal_events drop constraint customer_portal_event
     'link_created','link_rotated','link_updated','link_revoked','portal_accessed','demand_added','demand_edited','demand_removed',
     'chat_permissions_updated','chat_message_sent','intake_claimed','intake_pin_set','intake_pin_cleared','intake_pin_recovered',
     'customer_identity_updated','booth_metadata_filled'));
+
+create or replace function private.list_customer_portal_links(p_team_id uuid,p_event_id uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare
+  v_actor uuid:=private.customer_portal_manager(p_team_id,p_event_id);
+  v_team_member boolean;
+  v_result jsonb;
+begin
+  v_team_member:=exists(select from public.team_members m where (m.team_id,m.user_id)=(p_team_id,v_actor)
+    and m.membership_kind='member' and m.status='active');
+  with links as materialized (
+    select l.customer_id,l.created_at,l.id,l.revoked_at,private.customer_portal_link_summary(l,true) summary
+    from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team_id,p_event_id)
+  ), intake_links as materialized (
+    select i.created_at,i.id,i.child_expiry_mode,private.customer_portal_intake_summary(i) summary
+    from private.customer_portal_intake_links i where (i.team_id,i.event_id)=(p_team_id,p_event_id)
+  ), counts as (
+    select r.customer_id,count(*) tasks,count(*) filter (where t.result_status<>'not_recorded' or exists(
+      select from public.purchase_records p where (p.team_id,p.event_id,p.task_id)=(t.team_id,t.event_id,t.id))) recorded
+    from public.booth_tasks t join private.task_booth_effective_requests r
+      on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+    where (t.team_id,t.event_id)=(p_team_id,p_event_id) and t.archived_at is null group by r.customer_id
+  ), recent as (
+    select a.*,n.display_name customer_name,case when a.actor_kind='manager' then coalesce(nullif(tm.display_name,''),'成员')
+      else '客户自主维护（'||coalesce(nullif(n.display_name,''),'客户')||'）' end actor_name
+    from private.customer_portal_events a
+    join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
+    cross join lateral private.event_customer_identity_info(a.team_id,a.event_id,a.customer_id) n
+    left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+      and a.event_kind in ('link_created','link_rotated','link_updated','link_revoked',
+        'portal_accessed','demand_added','demand_edited','demand_removed')
+    order by a.occurred_at desc,a.id limit 50
+  ), extended_recent as (
+    select a.*,n.display_name customer_name,case when a.actor_kind='manager' then coalesce(nullif(tm.display_name,''),'成员')
+      else '客户自主维护（'||coalesce(nullif(n.display_name,''),'客户')||'）' end actor_name
+    from private.customer_portal_events a
+    join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
+    cross join lateral private.event_customer_identity_info(a.team_id,a.event_id,a.customer_id) n
+    left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+      -- The deployed manager client strictly decodes these ten event kinds.
+      and a.event_kind in ('link_created','link_rotated','link_updated','link_revoked','portal_accessed',
+        'demand_added','demand_edited','demand_removed','chat_permissions_updated','chat_message_sent')
+    order by a.occurred_at desc,a.id limit 50
+  ), intake_recent as (
+    select a.*,n.display_name customer_name,case when a.actor_kind='manager' then coalesce(nullif(tm.display_name,''),'成员')
+      else '客户自主维护（'||coalesce(nullif(n.display_name,''),'客户')||'）' end actor_name
+    from private.customer_portal_events a
+    join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
+    cross join lateral private.event_customer_identity_info(a.team_id,a.event_id,a.customer_id) n
+    left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+      and a.event_kind in ('intake_claimed','intake_pin_set','intake_pin_cleared','intake_pin_recovered','customer_identity_updated')
+    order by a.occurred_at desc,a.id limit 50
+  ), booth_metadata_recent as (
+    select a.*,n.display_name customer_name,case when a.actor_kind='manager' then coalesce(nullif(tm.display_name,''),'成员')
+      else '客户自主维护（'||coalesce(nullif(n.display_name,''),'客户')||'）' end actor_name
+    from private.customer_portal_events a
+    join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
+    cross join lateral private.event_customer_identity_info(a.team_id,a.event_id,a.customer_id) n
+    left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+      and a.event_kind='booth_metadata_filled'
+    order by a.occurred_at desc,a.id limit 50
+  )
+  select jsonb_build_object('eventId',e.id,'eventName',e.name,'eventPriorityMode',e.priority_mode,'eventStatus',case when e.status='settling' then 'active' else e.status end,
+    'eventEndsAt',private.customer_portal_event_end_at(p_team_id,p_event_id),
+    'isTeamMember',v_team_member,
+    'eventSettings',private.customer_portal_event_settings_json(p_team_id,p_event_id),
+    'profiles',coalesce((select jsonb_agg(private.customer_portal_profile_json(p)
+      order by p.is_default desc,p.updated_at desc,p.id) from private.customer_portal_profiles p
+      where (p.team_id,p.event_id)=(p_team_id,p_event_id) and p.archived_at is null),'[]'::jsonb),
+    'chatRooms',coalesce((select jsonb_agg(private.field_chat_room_json(r,v.name)
+      order by case r.kind when 'main' then 0 when 'day' then 1 else 2 end, r.event_day nulls first, v.name nulls first, r.id)
+      from private.field_chat_rooms r
+      left join public.venues v on (v.team_id,v.id)=(r.team_id,r.venue_id)
+      where (r.team_id,r.event_id)=(p_team_id,p_event_id)
+        and private.customer_portal_chat_room_active(r)),'[]'::jsonb),
+    'intakeLinks',coalesce((select jsonb_agg(case when child_expiry_mode='until_event_end'
+      then summary || '{"childExpiryMode":"never"}'::jsonb else summary end order by created_at desc,id) from intake_links),'[]'),
+    'extendedIntakeLinks',coalesce((select jsonb_agg(summary order by created_at desc,id) from intake_links),'[]'),
+    'links',coalesce((select jsonb_agg(summary order by created_at desc,id) from links),'[]'::jsonb),
+    'customers',coalesce((select jsonb_agg(jsonb_build_object('customerId',c.id,'customerName',identity->>'displayName','customerIdentity',identity,
+      'sourceSystem',case when c.source_system='stallrun.field.temporary' then 'stallrun.task-entry' else c.source_system end,
+      'taskCount',coalesce(n.tasks,0),'recordedCount',coalesce(n.recorded,0),
+      'activeLink',(select summary from links l where l.customer_id=c.id and l.revoked_at is null))
+      order by scope.in_event desc,identity->>'displayName',c.id) from private.demand_customers c left join counts n on n.customer_id=c.id
+      cross join lateral (select coalesce(n.tasks,0)>0 or exists(select from links l where l.customer_id=c.id) as in_event) scope
+      cross join lateral private.event_customer_identity_json(p_team_id,p_event_id,c.id) identity
+      where c.team_id=p_team_id and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)
+        and (v_team_member or scope.in_event)),'[]'::jsonb),
+    'recentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
+      'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from recent),'[]'::jsonb),
+    'intakeRecentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
+      'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from intake_recent),'[]'::jsonb),
+    'boothMetadataRecentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
+      'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from booth_metadata_recent),'[]'::jsonb),
+    'extendedRecentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
+      'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from extended_recent),'[]'::jsonb))
+    into strict v_result from public.events e where (e.team_id,e.id)=(p_team_id,p_event_id);
+  return v_result;
+end $$;
+revoke all on function private.list_customer_portal_links(uuid,uuid) from public, anon, authenticated, service_role;
+grant execute on function private.list_customer_portal_links(uuid,uuid) to authenticated;
 
 create or replace function private.customer_portal_demand_image_in_use(p_team_id uuid, p_event_id uuid, p_path text)
 returns boolean language sql stable security invoker set search_path = '' as $$
@@ -800,7 +957,7 @@ $$;
 
 -- The callers hold the event write lock acquired by customer_portal_resolve.
 create function private.customer_portal_apply_booth_metadata_fill(v_link private.customer_portal_links,v_booth public.event_booths,
-  v_other uuid,v_joined uuid,v_policy jsonb,p_command jsonb) returns jsonb
+  v_other uuid,v_joined uuid,v_policy jsonb,p_command jsonb,p_standalone boolean default false) returns jsonb
 language plpgsql volatile security invoker set search_path = '' as $$
 declare
   v_name text; v_url text; v_images jsonb:=p_command->'catalogImages'; v_path text; v_existing_paths jsonb;
@@ -808,30 +965,8 @@ declare
 begin
   if p_command ? 'boothName' and p_command->'boothName'<>'null'::jsonb then
     v_name:=private.task_entry_customer_name(private.demand_text(p_command->'boothName',0,200,'booth circle name'));
-    if v_name<>'' then
-      insert into private.activity_booth_circles(team_id,event_id,event_booth_id,joined_booth_id,booth_name)
-        values(v_link.team_id,v_link.event_id,v_booth.id,v_joined,v_name)
-        on conflict(team_id,event_id,event_booth_id,joined_booth_id) do nothing returning true into name_filled;
-    end if;
   end if;
   v_url:=private.parse_booth_info_url_patch(p_command->'boothInfoUrl');
-  if v_url is not null then
-    -- Re-read the effective URL after any concurrent writer of the same booth finishes.
-    if v_joined is null then
-      perform 1 from public.event_booths where id=v_booth.id for no key update;
-    else
-      perform 1 from private.task_joined_booths where (team_id,event_id,id)=(v_link.team_id,v_link.event_id,v_joined) for no key update;
-    end if;
-  end if;
-  if v_url is not null and nullif(btrim(private.booth_group_info_url(v_link.team_id,v_link.event_id,coalesce(v_joined,v_booth.id))),'') is null then
-    if v_joined is null then
-      update public.event_booths set info_url=v_url,info_url_cleared=false where id=v_booth.id;
-    else
-      update private.task_joined_booths set info_url=v_url,info_url_cleared=false
-        where (team_id,event_id,id)=(v_link.team_id,v_link.event_id,v_joined);
-    end if;
-    url_filled:=found;
-  end if;
   if v_images is not null then
     perform private.customer_portal_check_image_list(v_images,4);
     if (select count(distinct path)<>count(*) or count(private.customer_portal_demand_image_path(path))<>count(*)
@@ -851,25 +986,57 @@ begin
           raise exception 'This catalog image is unavailable or expired.' using errcode='23503';
         end if;
       end loop;
+    end if;
+  end if;
+  if p_standalone then
+    if v_other is not null and v_joined is null and (v_name<>'' or v_url is not null or jsonb_array_length(v_images)>0) then
+      v_joined:=private.ensure_task_joined_booth(v_booth,v_other);
+    end if;
+    if v_other is null or v_joined is not null then
+      perform private.check_task_booth_overlap(v_link.team_id,v_link.event_id,v_booth.id,v_joined,null);
+    end if;
+  end if;
+  if v_name<>'' then
+    insert into private.activity_booth_circles(team_id,event_id,event_booth_id,joined_booth_id,booth_name)
+      values(v_link.team_id,v_link.event_id,v_booth.id,v_joined,v_name)
+      on conflict(team_id,event_id,event_booth_id,joined_booth_id) do nothing returning true into name_filled;
+  end if;
+  if v_url is not null then
+    -- Re-read the effective URL after any concurrent writer of the same booth finishes.
+    if v_joined is null then
+      perform 1 from public.event_booths where id=v_booth.id for no key update;
+    else
+      perform 1 from private.task_joined_booths where (team_id,event_id,id)=(v_link.team_id,v_link.event_id,v_joined) for no key update;
+    end if;
+  end if;
+  if v_url is not null and nullif(btrim(private.booth_group_info_url(v_link.team_id,v_link.event_id,coalesce(v_joined,v_booth.id))),'') is null then
+    if v_joined is null then
+      update public.event_booths set info_url=v_url,info_url_cleared=false where id=v_booth.id;
+    else
+      update private.task_joined_booths set info_url=v_url,info_url_cleared=false
+        where (team_id,event_id,id)=(v_link.team_id,v_link.event_id,v_joined);
+    end if;
+    url_filled:=found;
+  end if;
+  if jsonb_array_length(v_images)>0 then
+    if v_joined is null then
+      select n.image_paths into v_existing_paths from private.booth_task_notes n
+        where (n.team_id,n.event_id,n.event_booth_id)=(v_link.team_id,v_link.event_id,v_booth.id) for update;
+    else
+      select j.image_paths into strict v_existing_paths from private.task_joined_booths j
+        where (j.team_id,j.event_id,j.id)=(v_link.team_id,v_link.event_id,v_joined) for update;
+    end if;
+    if jsonb_array_length(private.activity_booth_catalog_images(v_link.team_id,v_link.event_id,v_booth.id,v_joined,v_existing_paths))=0 then
       if v_joined is null then
-        select n.image_paths into v_existing_paths from private.booth_task_notes n
-          where (n.team_id,n.event_id,n.event_booth_id)=(v_link.team_id,v_link.event_id,v_booth.id) for update;
+        insert into private.booth_task_notes as n(team_id,event_id,event_booth_id,note,image_paths,version)
+          values(v_link.team_id,v_link.event_id,v_booth.id,'',v_images,1)
+          on conflict(team_id,event_id,event_booth_id) do update set image_paths=excluded.image_paths,version=n.version+1
+            where jsonb_array_length(private.activity_booth_catalog_images(n.team_id,n.event_id,n.event_booth_id,null,n.image_paths))=0;
       else
-        select j.image_paths into strict v_existing_paths from private.task_joined_booths j
-          where (j.team_id,j.event_id,j.id)=(v_link.team_id,v_link.event_id,v_joined) for update;
+        update private.task_joined_booths set image_paths=v_images,version=coalesce(version,0)+1
+          where (team_id,event_id,id)=(v_link.team_id,v_link.event_id,v_joined);
       end if;
-      if jsonb_array_length(private.activity_booth_catalog_images(v_link.team_id,v_link.event_id,v_booth.id,v_joined,v_existing_paths))=0 then
-        if v_joined is null then
-          insert into private.booth_task_notes as n(team_id,event_id,event_booth_id,note,image_paths,version)
-            values(v_link.team_id,v_link.event_id,v_booth.id,'',v_images,1)
-            on conflict(team_id,event_id,event_booth_id) do update set image_paths=excluded.image_paths,version=n.version+1
-              where jsonb_array_length(private.activity_booth_catalog_images(n.team_id,n.event_id,n.event_booth_id,null,n.image_paths))=0;
-        else
-          update private.task_joined_booths set image_paths=v_images,version=coalesce(version,0)+1
-            where (team_id,event_id,id)=(v_link.team_id,v_link.event_id,v_joined);
-        end if;
-        if found then image_count:=jsonb_array_length(v_images); end if;
-      end if;
+      if found then image_count:=jsonb_array_length(v_images); end if;
     end if;
   end if;
   return jsonb_build_object('boothId',v_booth.id,'joinedBoothId',v_other,'boothNameFilled',coalesce(name_filled,false),
@@ -915,10 +1082,12 @@ begin
   end if;
   if p_command->>'joinedBoothId' is not null then other:=private.customer_portal_uuid(p_command->'joinedBoothId'); end if;
   b:=private.customer_portal_metadata_target(l,private.customer_portal_uuid(p_command->'boothId'),other);
-  joined:=private.ensure_task_joined_booth(b,other);
-  perform private.check_task_booth_overlap(l.team_id,l.event_id,b.id,joined,null);
+  if other is not null then
+    select j.id into joined from private.task_joined_booths j
+      where (j.team_id,j.event_id,j.booth_a_id,j.booth_b_id)=(l.team_id,l.event_id,b.id,other);
+  end if;
   select event_day into strict day from public.event_maps where id=b.event_map_id;
-  result:=private.customer_portal_apply_booth_metadata_fill(l,b,other,joined,policy,p_command);
+  result:=private.customer_portal_apply_booth_metadata_fill(l,b,other,joined,policy,p_command,true);
   changes:=private.customer_portal_metadata_changes(result,day);
   if changes<>'[]'::jsonb then
     return private.customer_portal_finish(l,p_operation_id,gen_random_uuid(),cmd,'booth_metadata_filled',hash,changes,result);
@@ -1131,6 +1300,7 @@ revoke all on function
   private.customer_portal_valid_field_policy(jsonb),
   private.tweet_ai_access(text,uuid,uuid,uuid,text,boolean),
   private.tweet_ai_rate_usage(uuid,uuid,timestamptz),
+  private.tweet_ai_reclaim_stale_reservations(uuid),
   private.tweet_ai_month_usage(private.team_ai_quotas,timestamptz),
   private.customer_portal_demand_image_in_use(uuid,uuid,text),
   private.customer_portal_validate_demand_images(jsonb,private.customer_portal_links,public.booth_tasks),
@@ -1138,7 +1308,7 @@ revoke all on function
   private.customer_portal_check_catalog_upload_scope(private.customer_portal_links,text,uuid,uuid,boolean),
   private.customer_portal_check_upload_scope(private.customer_portal_links,text,text,uuid,uuid,boolean),
   private.customer_portal_reserve_image_upload(private.customer_portal_links,text,text,integer,uuid,uuid,uuid),
-  private.customer_portal_apply_booth_metadata_fill(private.customer_portal_links,public.event_booths,uuid,uuid,jsonb,jsonb),
+  private.customer_portal_apply_booth_metadata_fill(private.customer_portal_links,public.event_booths,uuid,uuid,jsonb,jsonb,boolean),
   private.customer_portal_metadata_changes(jsonb,date),
   private.customer_portal_finish(private.customer_portal_links,uuid,uuid,text,text,text,jsonb,jsonb),
   private.customer_portal_catalog_with_prices(uuid,uuid,jsonb,boolean)
@@ -1157,11 +1327,11 @@ revoke all on function
   public.tweet_ai_resolve_context(text,uuid,uuid,uuid,text),
   public.tweet_ai_get_scrape_cache(text),
   public.tweet_ai_put_scrape_cache(text,text,jsonb,integer),
-  public.tweet_ai_get_parse_cache(uuid,uuid,text,text,boolean,boolean,boolean),
+  public.tweet_ai_get_parse_cache(uuid,uuid,text,text,boolean,boolean,boolean,text),
   public.tweet_ai_reserve_quota(text,uuid,uuid,uuid,text,text,boolean),
-  public.tweet_ai_finalize_quota(uuid,text,boolean,boolean,jsonb,integer),
+  public.tweet_ai_finalize_quota(uuid,text,boolean,boolean,jsonb,integer,text),
   public.tweet_ai_refund_quota(uuid),
-  public.tweet_ai_match_booth(uuid,uuid,uuid,date,text),
+  public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid),
   public.customer_portal_finalize_demand_image_upload(text,uuid),
   public.customer_portal_authorize_demand_image_reads(text,jsonb),
   public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid),
@@ -1173,11 +1343,11 @@ grant execute on function
   public.tweet_ai_resolve_context(text,uuid,uuid,uuid,text),
   public.tweet_ai_get_scrape_cache(text),
   public.tweet_ai_put_scrape_cache(text,text,jsonb,integer),
-  public.tweet_ai_get_parse_cache(uuid,uuid,text,text,boolean,boolean,boolean),
+  public.tweet_ai_get_parse_cache(uuid,uuid,text,text,boolean,boolean,boolean,text),
   public.tweet_ai_reserve_quota(text,uuid,uuid,uuid,text,text,boolean),
-  public.tweet_ai_finalize_quota(uuid,text,boolean,boolean,jsonb,integer),
+  public.tweet_ai_finalize_quota(uuid,text,boolean,boolean,jsonb,integer,text),
   public.tweet_ai_refund_quota(uuid),
-  public.tweet_ai_match_booth(uuid,uuid,uuid,date,text),
+  public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid),
   public.customer_portal_finalize_demand_image_upload(text,uuid),
   public.customer_portal_authorize_demand_image_reads(text,jsonb),
   public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid),

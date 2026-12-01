@@ -179,6 +179,31 @@ export const DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY: CustomerPortalFieldPolicy = O
   priority: 'optional', note: 'optional',
 });
 
+export function cloneCustomerPortalFieldPolicy(
+  policy: CustomerPortalFieldPolicy | null | undefined,
+): CustomerPortalFieldPolicy {
+  const source = policy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
+  return {
+    allowAdd: source.allowAdd,
+    allowRemove: source.allowRemove,
+    referenceUnitPriceMinor: source.referenceUnitPriceMinor,
+    maxUnitPriceMinor: source.maxUnitPriceMinor,
+    priority: source.priority,
+    note: source.note,
+    ...(source.allowedPriorities !== undefined
+      ? { allowedPriorities: normalizeAllowedPriorities(source.allowedPriorities) }
+      : {}),
+    ...(source.aiAutofillEnabled !== undefined ? { aiAutofillEnabled: source.aiAutofillEnabled } : {}),
+    ...(source.allowedAiModels !== undefined
+      ? { allowedAiModels: normalizeAllowedAiModels(source.allowedAiModels) }
+      : {}),
+    ...(source.allowAiVision !== undefined ? { allowAiVision: source.allowAiVision } : {}),
+    ...(source.allowCatalogImageUpload !== undefined
+      ? { allowCatalogImageUpload: source.allowCatalogImageUpload }
+      : {}),
+  };
+}
+
 export function resolveEffectivePortalAiPolicy(policy: CustomerPortalFieldPolicy | null | undefined): EffectivePortalAiPolicy {
   const allowedAiModels = policy?.allowedAiModels === undefined
     ? null
@@ -294,7 +319,8 @@ export type CustomerPortalAuditEvent = {
     | 'intake_pin_set'
     | 'intake_pin_cleared'
     | 'intake_pin_recovered'
-    | 'customer_identity_updated';
+    | 'customer_identity_updated'
+    | 'booth_metadata_filled';
   actorKind: 'manager' | 'customer_portal';
   actorName: string;
   details: Record<string, unknown>;
@@ -693,6 +719,7 @@ const AUDIT_EVENT_KINDS = new Set<CustomerPortalAuditEvent['eventKind']>([
   'intake_pin_cleared',
   'intake_pin_recovered',
   'customer_identity_updated',
+  'booth_metadata_filled',
 ]);
 const SOURCE_TYPES = new Set<CustomerPortalSourceType>(['manual', 'portal', 'external_hub']);
 const CHAT_PERMISSIONS = new Set<CustomerPortalChatPermission>(['none', 'read', 'write']);
@@ -764,6 +791,7 @@ const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], string> =
   intake_pin_cleared: '客户关闭 6 位找回码',
   intake_pin_recovered: '客户通过找回码恢复链接',
   customer_identity_updated: '更新客户名称或尾码',
+  booth_metadata_filled: '客户补全摊位资料',
 };
 
 const portalCloudConfig = parseCloudConfig({
@@ -1615,18 +1643,25 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   if (row.intakeRecentEvents !== undefined && !Array.isArray(row.intakeRecentEvents)) {
     throw new Error(message);
   }
+  if (row.boothMetadataRecentEvents !== undefined && !Array.isArray(row.boothMetadataRecentEvents)) {
+    throw new Error(message);
+  }
   const baseAuditEvents = decodeAuditEvents(
     Array.isArray(row.extendedRecentEvents) ? row.extendedRecentEvents : row.recentEvents,
   );
   const intakeAuditEvents = Array.isArray(row.intakeRecentEvents)
     ? decodeAuditEvents(row.intakeRecentEvents)
     : [];
-  const recentEvents = intakeAuditEvents.length === 0
+  const boothMetadataAuditEvents = Array.isArray(row.boothMetadataRecentEvents)
+    ? decodeAuditEvents(row.boothMetadataRecentEvents)
+    : [];
+  const recentEvents = intakeAuditEvents.length === 0 && boothMetadataAuditEvents.length === 0
     ? baseAuditEvents
     : (() => {
         const mergedEventsMap = new Map<string, CustomerPortalAuditEvent>();
         for (const event of baseAuditEvents) mergedEventsMap.set(event.id, event);
         for (const event of intakeAuditEvents) mergedEventsMap.set(event.id, event);
+        for (const event of boothMetadataAuditEvents) mergedEventsMap.set(event.id, event);
         return [...mergedEventsMap.values()]
           .sort((a, b) => (Date.parse(b.occurredAt) - Date.parse(a.occurredAt)) || a.id.localeCompare(b.id))
           .slice(0, 50);

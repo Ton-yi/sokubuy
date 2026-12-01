@@ -12,9 +12,12 @@ import {
   CustomerPortalReadOnlyError,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
   addCustomerPortalDemand,
+  cloneCustomerPortalFieldPolicy,
   createCustomerPortalLink,
   fillCustomerPortalBoothMetadata,
+  loadCustomerPortalLinks,
   loadCustomerPortalSnapshot,
+  portalEventKindLabel,
   resolveEffectivePortalAiPolicy,
   sameCustomerPortalFieldPolicy,
   summarizePortalFieldPolicy,
@@ -1025,4 +1028,338 @@ test('addCustomerPortalDemand optional fill-if-empty metadata and fillCustomerPo
     );
   }
   assert.equal(mock.getAuthCalls(), 0);
+});
+
+test('large multi-megabyte Base64 images validate and decode without stack overflow', () => {
+  // 6 MiB PNG payload (~8,388,608 Base64 chars) previously overflowed V8 regex stack.
+  const size = 6 * 1024 * 1024;
+  const largeBytes = new Uint8Array(size);
+  largeBytes.set(PNG_BYTES, 0);
+  const largeBase64 = Buffer.from(largeBytes).toString('base64');
+  assert.ok(largeBase64.length >= 8_000_000);
+
+  const decoded = decodeTweetAiParseResult({
+    status: 'ok',
+    cacheHit: false,
+    scrapeSourceTier: 'fxtwitter',
+    modelId: 'gemini',
+    includeVision: true,
+    tweet: null,
+    draft: {
+      eventDay: null,
+      hallId: null,
+      hallName: null,
+      boothCode: null,
+      circleName: null,
+      boothNotice: null,
+      products: [],
+    },
+    boothMatch: null,
+    fetchedImages: [{
+      index: 0,
+      sourceUrl: 'https://pbs.twimg.com/media/LargeMenu.png?name=orig',
+      mimeType: 'image/png',
+      byteSize: size,
+      dataBase64: largeBase64,
+    }],
+    quota: {
+      monthlyLimit: 500,
+      usedCalls: 1,
+      remainingCalls: 499,
+      usageYm: '2026-12',
+      hourlyLimit: 60,
+      hourlyUsed: 1,
+      totalLimit: null,
+      totalUsed: null,
+    },
+  });
+  assert.equal(decoded.status, 'ok');
+  const file = decodeFetchedTweetImageToFile(decoded.fetchedImages[0], 'large');
+  assert.equal(file.size, size);
+  assert.equal(file.type, 'image/png');
+});
+
+test('cloneCustomerPortalFieldPolicy preserves AI restrictions across unrelated edits and decodes booth_metadata_filled audit events', async () => {
+  const restricted: CustomerPortalFieldPolicy = {
+    ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+    allowedPriorities: ['high', 'normal'],
+    aiAutofillEnabled: false,
+    allowedAiModels: ['gemini', 'agnes'],
+    allowAiVision: false,
+    allowCatalogImageUpload: false,
+  };
+  const cloned = cloneCustomerPortalFieldPolicy(restricted);
+  assert.deepEqual(cloned, {
+    ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+    allowedPriorities: ['high', 'normal'],
+    aiAutofillEnabled: false,
+    allowedAiModels: ['agnes', 'gemini'],
+    allowAiVision: false,
+    allowCatalogImageUpload: false,
+  });
+  assert.equal(sameCustomerPortalFieldPolicy(restricted, cloned), true);
+  // Mutating the clone's allowedAiModels array must not mutate the source policy.
+  cloned.allowedAiModels?.push('openai');
+  assert.deepEqual(restricted.allowedAiModels, ['gemini', 'agnes']);
+
+  assert.equal(portalEventKindLabel('booth_metadata_filled'), '客户补全摊位资料');
+
+  const client = {
+    auth: {
+      getSession: async () => ({
+        data: { session: { access_token: 'member-jwt', user: { id: USER_ID } } },
+        error: null,
+      }),
+    },
+    rpc: (name: string) => {
+      assert.equal(name, 'list_customer_portal_links');
+      const result = {
+        data: {
+          eventId: EVENT_ID,
+          eventName: 'C109',
+          eventPriorityMode: 'three_tier',
+          eventStatus: 'prepared',
+          isTeamMember: true,
+          eventSettings: {
+            configured: true,
+            revision: 1,
+            defaultAccessMode: 'editable',
+            defaultExpiryDays: 30,
+            allowRealtimeImport: true,
+            cutoffLocked: false,
+            fieldPolicy: restricted,
+            notice: { enabled: false, title: '', body: '', version: 0, images: [] },
+            sourceProfileId: null,
+            sourceProfileName: null,
+            updatedAt: '2026-12-01T10:00:00.000Z',
+          },
+          profiles: [],
+          chatRooms: [],
+          links: [],
+          customers: [],
+          recentEvents: [],
+          extendedRecentEvents: [],
+          boothMetadataRecentEvents: [{
+            id: OP_ID,
+            linkId: LINK_ID,
+            customerId: USER_ID,
+            customerName: 'Alice',
+            eventKind: 'booth_metadata_filled',
+            actorKind: 'customer_portal',
+            actorName: '客户自主维护（Alice）',
+            details: { boothNameFilled: true, catalogImageCount: 1 },
+            occurredAt: '2026-12-01T12:00:00.000Z',
+          }],
+        },
+        error: null,
+      };
+      return {
+        setHeader() { return this; },
+        abortSignal: async () => result,
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  const listed = await loadCustomerPortalLinks({ client, teamId: TEAM_ID, eventId: EVENT_ID, userId: USER_ID }, new AbortController().signal);
+  assert.equal(listed.recentEvents.length, 1);
+  assert.equal(listed.recentEvents[0].eventKind, 'booth_metadata_filled');
+  assert.equal(listed.eventSettings.fieldPolicy.allowAiVision, false);
+  assert.equal(listed.eventSettings.fieldPolicy.allowCatalogImageUpload, false);
+});
+
+test('Edge Function tweet-ai-autofill and demand-images catalog verification runs in CI test suite', async () => {
+  const edgeMod = await import(new URL('../supabase/functions/tweet-ai-autofill/index.ts', import.meta.url).href) as {
+    createTweetAiAutofillHandler: (deps: Record<string, unknown>) => (req: Request) => Promise<Response>;
+  };
+  const providersMod = await import(new URL('../supabase/functions/tweet-ai-autofill/providers.ts', import.meta.url).href) as {
+    callTweetAiProvider: (args: Record<string, unknown>) => Promise<unknown>;
+  };
+
+  // 1. Malformed provider output without products array throws instead of normalizing empty draft
+  await assert.rejects(
+    providersMod.callTweetAiProvider({
+      modelId: 'openai',
+      env: { get: (k: string) => (k === 'OPENAI_API_KEY' ? 'sk-test' : undefined) },
+      tweetText: 'test',
+      images: [],
+      includeVision: false,
+      fetchImpl: async () => Response.json({ choices: [{ message: { content: '{"error":"rate_limit"}' } }] }),
+    }),
+    /malformed draft/i,
+  );
+
+  // 2. Quota-exhausted portal link does NOT invoke paid Tier 4 X API v2 and fails fast on uncacheable request
+  let paidApiCalled = false;
+  const exhaustedService = {
+    rpc: async (name: string) => {
+      if (name === 'tweet_ai_resolve_context') {
+        return {
+          data: {
+            actorKind: 'customer_portal',
+            teamId: TEAM_ID,
+            eventId: EVENT_ID,
+            eventName: 'C109',
+            eventStatus: 'prepared',
+            portalLinkId: LINK_ID,
+            canUseAi: true,
+            denyReason: null,
+            aiEnabled: true,
+            allowedModels: ['gemini'],
+            allowVision: true,
+            allowCatalogImageUpload: true,
+            days: ['2026-12-30'],
+            halls: [],
+            contextHash: 'ctx-hash-1',
+            quota: {
+              monthlyLimit: 500,
+              usedCalls: 500,
+              remainingCalls: 0,
+              usageYm: '2026-12',
+              hourlyLimit: 15,
+              hourlyUsed: 15,
+              totalLimit: 60,
+              totalUsed: 60,
+            },
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_get_scrape_cache' || name === 'tweet_ai_get_parse_cache') {
+        return { data: null, error: null };
+      }
+      return { data: null, error: { code: '23514', message: 'Team monthly AI quota exceeded.' } };
+    },
+  };
+  const exhaustedHandler = edgeMod.createTweetAiAutofillHandler({
+    service: exhaustedService,
+    caller: () => ({ auth: { getUser: async () => ({ data: { user: null }, error: new Error('none') }) } }),
+    env: { get: (k: string) => (k === 'GEMINI_API_KEY' ? 'g-key' : k === 'X_BEARER_TOKEN' ? 'x-paid-token' : undefined) },
+    fetchImpl: async (url: string | URL) => {
+      if (String(url).includes('api.x.com')) paidApiCalled = true;
+      return new Response('not found', { status: 404 });
+    },
+  });
+
+  // Uncacheable request (with userPurchaseNote) rejects with 429 before any scrape
+  const uncacheableRes = await exhaustedHandler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+    body: JSON.stringify({
+      action: 'parse',
+      modelId: 'gemini',
+      tweetUrl: 'https://x.com/u/status/123456',
+      userPurchaseNote: '买1个',
+    }),
+  }));
+  assert.equal(uncacheableRes.status, 429);
+  assert.equal(paidApiCalled, false);
+
+  // Cacheable request with scrape miss must STILL not invoke paid Tier 4 X API v2
+  const cacheableRes = await exhaustedHandler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+    body: JSON.stringify({
+      action: 'parse',
+      modelId: 'gemini',
+      tweetUrl: 'https://x.com/u/status/123456',
+    }),
+  }));
+  assert.equal(cacheableRes.status, 200);
+  assert.equal((await cacheableRes.json()).status, 'scrape_unavailable');
+  assert.equal(paidApiCalled, false);
+
+  // 3. Cached crop coordinates are bypassed when downloaded image source URLs differ
+  const rpcCalls: string[] = [];
+  let servedSecondImage = false;
+  const cacheService = {
+    rpc: async (name: string) => {
+      rpcCalls.push(name);
+      if (name === 'tweet_ai_resolve_context') {
+        return {
+          data: {
+            actorKind: 'member',
+            teamId: TEAM_ID,
+            eventId: EVENT_ID,
+            eventName: 'C109',
+            eventStatus: 'prepared',
+            portalLinkId: null,
+            canUseAi: true,
+            denyReason: null,
+            aiEnabled: true,
+            allowedModels: ['openai'],
+            allowVision: true,
+            allowCatalogImageUpload: true,
+            days: ['2026-12-30'],
+            halls: [],
+            contextHash: 'ctx-hash-img',
+            quota: {
+              monthlyLimit: 500, usedCalls: 1, remainingCalls: 499, usageYm: '2026-12',
+              hourlyLimit: 60, hourlyUsed: 1, totalLimit: null, totalUsed: null,
+            },
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_get_scrape_cache') {
+        return {
+          data: {
+            sourceTier: 'fxtwitter',
+            payload: {
+              statusId: '123456',
+              url: 'https://x.com/u/status/123456',
+              text: 'menu',
+              mediaUrls: ['https://pbs.twimg.com/media/ImgA.png', 'https://pbs.twimg.com/media/ImgB.png'],
+            },
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_get_parse_cache') {
+        // Cached draft was built when ONLY ImgB succeeded!
+        return {
+          data: {
+            payload: {
+              eventDay: null, hallId: null, hallName: null, boothCode: null, circleName: 'Cached', boothNotice: null,
+              products: [{ name: 'Item B', referenceUnitPriceMinor: 500, purchaseLimitText: null, selected: true, quantity: 1, cropBox: { imageIndex: 0, ymin: 0, xmin: 0, ymax: 200, xmax: 200 } }],
+              _imageSourceUrls: ['https://pbs.twimg.com/media/ImgB.png?name=orig'],
+            },
+          },
+          error: null,
+        };
+      }
+      if (name === 'tweet_ai_reserve_quota') {
+        return { data: { reservationId: OP_ID, usedCalls: 2, remainingCalls: 498, monthlyLimit: 500, usageYm: '2026-12' }, error: null };
+      }
+      if (name === 'tweet_ai_finalize_quota') {
+        return { data: { committed: true, cached: true }, error: null };
+      }
+      return { data: null, error: null };
+    },
+  };
+  const cacheHandler = edgeMod.createTweetAiAutofillHandler({
+    service: cacheService,
+    caller: () => ({ auth: { getUser: async () => ({ data: { user: { id: USER_ID } }, error: null }) } }),
+    env: { get: (k: string) => (k === 'OPENAI_API_KEY' ? 'sk-test' : undefined) },
+    fetchImpl: async (url: string | URL) => {
+      const target = String(url);
+      if (target.startsWith('https://pbs.twimg.com/')) {
+        if (target.includes('ImgB')) servedSecondImage = true;
+        return new Response(PNG_BYTES, { status: 200 });
+      }
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ eventDay: null, hallId: null, hallName: null, boothCode: null, circleName: 'Fresh', boothNotice: null, products: [] }) } }],
+      });
+    },
+  });
+  const cacheBypassRes = await cacheHandler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer member-jwt' },
+    body: JSON.stringify({ action: 'parse', teamId: TEAM_ID, eventId: EVENT_ID, modelId: 'openai', tweetUrl: 'https://x.com/u/status/123456' }),
+  }));
+  assert.equal(cacheBypassRes.status, 200);
+  const bypassBody = await cacheBypassRes.json();
+  assert.equal(servedSecondImage, true);
+  assert.equal(bypassBody.cacheHit, false, 'Parse cache MUST be bypassed when downloaded image set differs');
+  assert.equal(bypassBody.draft.circleName, 'Fresh');
+  assert.ok(rpcCalls.includes('tweet_ai_reserve_quota'));
 });

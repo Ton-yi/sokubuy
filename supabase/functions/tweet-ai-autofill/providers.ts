@@ -604,6 +604,9 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
   }
 
   const parsedJson = extractJsonFromLlmText(rawContentText);
+  if (!isRecord(parsedJson) || !Array.isArray(parsedJson.products)) {
+    throw new Error(`AI provider ${spec.id} returned a malformed draft payload.`);
+  }
   const validHallIds = options.halls ? options.halls.map((h) => h.id) : undefined;
   const validDays = options.days ? [...options.days] : undefined;
 

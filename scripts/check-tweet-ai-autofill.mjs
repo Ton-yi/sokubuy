@@ -302,12 +302,9 @@ async function verifySdkContracts() {
   console.log('Verified Part 1: tweet-ai-autofill SDK, FieldPolicy extensions, catalog upload & fill-if-empty contracts.');
 }
 
-async function verifyEdgeFunctionsIfPresent() {
+async function verifyEdgeFunctions() {
   const edgeEntryUrl = new URL('../supabase/functions/tweet-ai-autofill/index.ts', import.meta.url);
-  if (!(await fileExists(edgeEntryUrl))) {
-    console.log('Skipped Part 2: supabase/functions/tweet-ai-autofill/index.ts is not yet present in this worktree.');
-    return;
-  }
+  assert.ok(await fileExists(edgeEntryUrl), 'Missing required Edge Function entry: supabase/functions/tweet-ai-autofill/index.ts');
 
   const scraperMod = await import(new URL('../supabase/functions/tweet-ai-autofill/scraper.ts', import.meta.url).href);
   const providersMod = await import(new URL('../supabase/functions/tweet-ai-autofill/providers.ts', import.meta.url).href);
@@ -552,7 +549,7 @@ async function verifyEdgeFunctionsIfPresent() {
     });
 
     let scrapeShouldFail = false;
-    const llmJsonPayload = JSON.stringify({
+    let llmJsonPayload = JSON.stringify({
       eventDay: '2026-12-30',
       hallId: HALL_ID,
       hallName: '東1',
@@ -677,7 +674,7 @@ async function verifyEdgeFunctionsIfPresent() {
     assert.equal(finalizeWithNote.args.p_has_user_note, true);
     assert.equal(finalizeWithNote.args.p_parse_payload, null);
 
-    // 4b. Parse WITH manualImages -> bypasses Layer 2 cache & NEVER writes shared parse payload!
+    // 4b. Parse WITH manualImages -> bypasses Layer 2 cache, prioritizes manual images, shifts fetchedImages index!
     rpcLog.length = 0;
     const parseManualImgResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
       method: 'POST',
@@ -694,10 +691,76 @@ async function verifyEdgeFunctionsIfPresent() {
     const parsedManualImg = decodeTweetAiParseResult(await parseManualImgResp.json());
     assert.equal(parsedManualImg.status, 'ok');
     assert.equal(parsedManualImg.cacheHit, false);
+    assert.equal(parsedManualImg.fetchedImages[0]?.index, 1, 'Auto-fetched image index must shift after explicit manualImages');
     const finalizeWithImg = rpcLog.find(c => c.name === 'tweet_ai_finalize_quota');
     assert.ok(finalizeWithImg);
     assert.equal(finalizeWithImg.args.p_has_custom_images, true);
     assert.equal(finalizeWithImg.args.p_parse_payload, null);
+    assert.ok(typeof finalizeWithImg.args.p_context_hash === 'string' && finalizeWithImg.args.p_context_hash.length > 0);
+    const matchCall = rpcLog.find(c => c.name === 'tweet_ai_match_booth');
+    assert.ok(matchCall);
+    assert.equal(matchCall.args.p_actor_kind, 'customer_portal');
+    assert.equal(matchCall.args.p_actor_user_id, null);
+
+    // 4c. Malformed provider JSON (missing products array) -> 502 + refund (never charged or cached!)
+    rpcLog.length = 0;
+    const savedPayload = llmJsonPayload;
+    llmJsonPayload = JSON.stringify({ error: 'upstream overloaded' });
+    const malformedResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        includeVision: false,
+        manualText: 'お品書き テスト',
+      }),
+    }));
+    llmJsonPayload = savedPayload;
+    assert.equal(malformedResp.status, 502);
+    assert.ok(rpcLog.some(c => c.name === 'tweet_ai_refund_quota' && c.args.p_reservation_id === RESERVATION_ID));
+    assert.ok(!rpcLog.some(c => c.name === 'tweet_ai_finalize_quota'));
+
+    // 4d. Unicode code-point counting parity (2000 emoji = 2000 code points, 4000 UTF-16 units)
+    rpcLog.length = 0;
+    const emojiNoteResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        includeVision: false,
+        manualText: 'お品書き テスト',
+        userPurchaseNote: '🎁'.repeat(2000),
+      }),
+    }));
+    assert.equal(emojiNoteResp.status, 200);
+
+    // 4e. Early portal session validation rejects revoked token BEFORE reading a huge body
+    let bodyRead = false;
+    const revokedService = {
+      async rpc(name) {
+        if (name === 'tweet_ai_resolve_context') return { data: null, error: { code: '42501', message: 'revoked' } };
+        throw new Error(`Unexpected RPC after revoked token: ${name}`);
+      },
+    };
+    const revokedHandler = edgeMod.createTweetAiAutofillHandler({ service: revokedService, caller, env, fetchImpl });
+    const unreadStream = new ReadableStream({
+      pull() {
+        bodyRead = true;
+        throw new Error('Body must not be read for revoked portal token');
+      },
+    }, { highWaterMark: 0 });
+    const revokedReq = new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: unreadStream,
+      duplex: 'half',
+    });
+    const revokedResp = await revokedHandler(revokedReq);
+    assert.equal(revokedResp.status, 403);
+    assert.equal(revokedReq.bodyUsed, false, 'Revoked portal session must fail before reading request body');
+    assert.equal(bodyRead, false, 'Revoked portal session must fail before buffering request body');
 
     // 5. LLM failure -> refunds reserved quota & leaks no secrets
     rpcLog.length = 0;
@@ -839,4 +902,4 @@ async function verifyEdgeFunctionsIfPresent() {
 }
 
 await verifySdkContracts();
-await verifyEdgeFunctionsIfPresent();
+await verifyEdgeFunctions();

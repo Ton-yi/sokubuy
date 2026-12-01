@@ -33,11 +33,11 @@ declare
     'public.tweet_ai_resolve_context(text,uuid,uuid,uuid,text)'::regprocedure,
     'public.tweet_ai_get_scrape_cache(text)'::regprocedure,
     'public.tweet_ai_put_scrape_cache(text,text,jsonb,integer)'::regprocedure,
-    'public.tweet_ai_get_parse_cache(uuid,uuid,text,text,boolean,boolean,boolean)'::regprocedure,
+    'public.tweet_ai_get_parse_cache(uuid,uuid,text,text,boolean,boolean,boolean,text)'::regprocedure,
     'public.tweet_ai_reserve_quota(text,uuid,uuid,uuid,text,text,boolean)'::regprocedure,
-    'public.tweet_ai_finalize_quota(uuid,text,boolean,boolean,jsonb,integer)'::regprocedure,
+    'public.tweet_ai_finalize_quota(uuid,text,boolean,boolean,jsonb,integer,text)'::regprocedure,
     'public.tweet_ai_refund_quota(uuid)'::regprocedure,
-    'public.tweet_ai_match_booth(uuid,uuid,uuid,date,text)'::regprocedure,
+    'public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid)'::regprocedure,
     'public.portal_catalog_image_prepare_upload(text,text,integer,uuid,uuid)'::regprocedure];
   policy jsonb:=private.customer_portal_default_field_policy(); bad jsonb;
   core text[]:=array['allowAdd','allowRemove','referenceUnitPriceMinor','maxUnitPriceMinor','priority','note'];
@@ -123,6 +123,8 @@ begin
     'hallId',s.hall,'hallName','Hall'),null,gen_random_uuid());
   m:=(public.apply_activity_map_for_day(s.team,s.ev,s.hall,template,1,0,gen_random_uuid(),s.day)->>'published_map_id')::uuid;
   template:=gen_random_uuid();
+  -- A09ab exists only on day two. A01 remains ambiguous across both days.
+  mapfile:=jsonb_set(mapfile,'{cells,2,number}','9');
   perform public.save_map_draft(s.team,null,template,0,jsonb_set(mapfile,'{numbering,format}','"compact"'),
     jsonb_build_object('venueId',venue,'venueName','Venue','hallId',s.hall,'hallName','Hall'),null,gen_random_uuid());
   perform public.apply_activity_map_for_day(s.team,s.ev,s.hall,template,1,0,gen_random_uuid(),s.day+1);
@@ -245,6 +247,7 @@ declare s ai_seed; a jsonb; b jsonb; result jsonb; reservation uuid; n integer;
   key text:=(floor(random()*1e15)::bigint)::text;
   ym text:=to_char(clock_timestamp() at time zone 'Asia/Tokyo','YYYY-MM');
   note_flag boolean; image_flag boolean; ctx jsonb;
+  member_hash text; full_hash text; used_before integer;
 begin
   select * into strict s from ai_seed;
   perform public.tweet_ai_upsert_team_quota(s.team,p_monthly_call_limit=>2);
@@ -257,7 +260,7 @@ begin
   result:=public.tweet_ai_refund_quota(reservation);
   perform pg_temp.check_ai(result @> '{"status":"refunded","refunded":true,"usedCalls":1,"remainingCalls":1}'
     and public.tweet_ai_refund_quota(reservation) @> '{"refunded":false,"usedCalls":1}', 'refund once');
-  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'23514','AI quota reservation has already been refunded.');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
   ctx:=public.tweet_ai_resolve_context('customer_portal',p_portal_token=>s.token);
   perform pg_temp.check_ai(ctx->'quota' @> '{"hourlyUsed":0,"totalUsed":0}', 'refunded portal call releases both rate limits');
   b:=pg_temp.reserve_ai(s,true);
@@ -279,6 +282,8 @@ begin
   perform pg_temp.check_ai(public.tweet_ai_get_scrape_cache(key)#>>'{payload,text}'='two','scrape replacement');
   update private.tweet_ai_scrape_cache set expires_at=clock_timestamp() where tweet_status_id=key;
   perform pg_temp.check_ai(public.tweet_ai_get_scrape_cache(key) is null,'expired scrape');
+  perform public.tweet_ai_put_scrape_cache(key||'1','syndication','{}');
+  perform pg_temp.check_ai(not exists(select from private.tweet_ai_scrape_cache where tweet_status_id=key),'write evicts expired scrape');
   perform pg_temp.expect_ai('select public.tweet_ai_get_scrape_cache(null)','22023');
   perform pg_temp.expect_ai('select public.tweet_ai_put_scrape_cache(''abc'',''fxtwitter'',''{}'')','22023');
   perform pg_temp.expect_ai('select public.tweet_ai_put_scrape_cache(''1'',''unknown'',''{}'')','22023');
@@ -301,11 +306,14 @@ begin
     end if;
   end loop;
   reservation:=(a->>'reservationId')::uuid;
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L,p_context_hash=>null)',reservation),'22023');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_get_parse_cache(%L,%L,%L,''agnes'',false,p_context_hash=>'' '')',
+    s.team,s.ev,key),'22023');
   perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L,%L,false,false,''[]'')',reservation,key),'22023');
   perform pg_temp.check_ai((select status='reserved' from private.tweet_ai_usage_events where id=reservation),'invalid cache rolls back commit');
   result:=public.tweet_ai_finalize_quota(reservation,key,false,false,'{"base":true}');
-  perform pg_temp.check_ai(result @> '{"cacheWritten":true,"status":"committed"}'
-    and public.tweet_ai_finalize_quota(reservation)->'usedCalls'=result->'usedCalls','commit replay');
+  perform pg_temp.check_ai(result @> '{"cacheWritten":true,"status":"committed"}','commit writes default cache');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
   perform pg_temp.expect_ai(format('select public.tweet_ai_refund_quota(%L)',reservation),'23514','AI quota reservation has already been committed.');
   perform pg_temp.check_ai(public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false)->'payload'='{"base":true}'
     and public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false,true,false) is null
@@ -317,6 +325,20 @@ begin
     'free base hit, isolated by privacy, event, team, model and vision');
   update private.tweet_ai_parse_cache set expires_at=now() where team_id=s.team;
   perform pg_temp.check_ai(public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false) is null,'expired parse');
+  member_hash:=public.tweet_ai_resolve_context('member',s.runner,s.team,s.ev)->>'contextHash';
+  full_hash:=public.tweet_ai_resolve_context('member',s.owner_id,s.team,s.ev)->>'contextHash';
+  perform pg_temp.check_ai(member_hash ~ '^[0-9a-f]{64}$' and full_hash ~ '^[0-9a-f]{64}$' and member_hash<>full_hash
+    and member_hash=public.tweet_ai_resolve_context('member',s.runner,s.team,s.ev)->>'contextHash','stable hash of authorized days and halls');
+  reservation:=(pg_temp.reserve_ai(s,false)->>'reservationId')::uuid;
+  perform public.tweet_ai_finalize_quota(reservation,key,false,false,'{"scope":"full"}',p_context_hash=>full_hash);
+  perform pg_temp.check_ai(not exists(select from private.tweet_ai_parse_cache where team_id=s.team and tweet_status_id=key and context_hash='default')
+    and public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false,p_context_hash=>member_hash) is null,
+    'write evicts expired parse and full-event cache misses for a day member');
+  reservation:=(public.tweet_ai_reserve_quota('member',s.runner,s.team,s.ev,p_model_id=>'agnes')->>'reservationId')::uuid;
+  perform public.tweet_ai_finalize_quota(reservation,key,false,false,'{"scope":"day"}',p_context_hash=>member_hash);
+  perform pg_temp.check_ai(public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false,p_context_hash=>member_hash)#>>'{payload,scope}'='day'
+    and public.tweet_ai_get_parse_cache(s.team,s.ev,key,'agnes',false,p_context_hash=>full_hash)#>>'{payload,scope}'='full',
+    'writing a day-member parse preserves the full-event parse');
 
   -- Fill each remaining slot with a real reservation and check the exact boundary.
   ctx:=public.tweet_ai_resolve_context('member',s.owner_id,s.team,s.ev);
@@ -325,13 +347,32 @@ begin
   perform pg_temp.expect_ai('select pg_temp.reserve_ai(s,false) from ai_seed s','23514','Member hourly AI rate limit exceeded.');
   for n in 1..60 loop
     result:=pg_temp.reserve_ai(s,true);
+    reservation:=(result->>'reservationId')::uuid;
+    if n<60 then perform public.tweet_ai_finalize_quota(reservation); end if;
     if n%15=0 then
       perform pg_temp.check_ai(result->'hourlyUsed'='15' and result->>'totalUsed'=n::text,'15th portal call');
       perform pg_temp.expect_ai('select pg_temp.reserve_ai(s,true) from ai_seed s','23514','Portal link hourly AI rate limit exceeded.');
-      update private.tweet_ai_usage_events set created_at=clock_timestamp()-interval '2 hours' where portal_link_id=s.link;
+      update private.tweet_ai_usage_events set created_at=clock_timestamp()-interval '2 hours' where portal_link_id=s.link and status='committed';
     end if;
   end loop;
   perform pg_temp.expect_ai('select pg_temp.reserve_ai(s,true) from ai_seed s','23514','Portal link total AI quota exceeded.');
+  select used_calls into strict used_before from private.team_ai_quotas where team_id=s.team;
+  perform public.tweet_ai_upsert_team_quota(s.team,p_monthly_call_limit=>used_before);
+  update private.tweet_ai_usage_events set created_at=clock_timestamp()-interval '4 minutes' where id=reservation;
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  result:=pg_temp.reserve_ai(s,true);
+  perform pg_temp.check_ai((result->>'usedCalls')::int=used_before and result @> '{"hourlyUsed":1,"totalUsed":60}'
+    and (select status='refunded' and not quota_charged from private.tweet_ai_usage_events where id=reservation),
+    'reserve reclaims the abandoned monthly and link slots before checking limits');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
+  reservation:=(result->>'reservationId')::uuid;
+  update private.tweet_ai_usage_events set created_at=clock_timestamp()-interval '4 minutes' where id=reservation;
+  ctx:=public.tweet_ai_resolve_context('customer_portal',p_portal_token=>s.token);
+  perform pg_temp.check_ai(ctx->'quota' @> '{"hourlyUsed":0,"totalUsed":59,"remainingCalls":1}' and (ctx#>>'{quota,usedCalls}')::int=used_before-1
+    and (select used_calls=used_before-1 from private.team_ai_quotas where team_id=s.team)
+    and (select status='refunded' and not quota_charged from private.tweet_ai_usage_events where id=reservation),
+    'resolve reclaims abandoned reservations and reports the restored monthly and link slots');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_finalize_quota(%L)',reservation),'40001','AI quota reservation expired or already closed.');
 end $$;
 rollback to quota_scenarios;
 release quota_scenarios;
@@ -364,6 +405,14 @@ declare
 begin
   select * into strict s from ai_seed;
   hit:=public.tweet_ai_match_booth(s.team,s.ev,s.hall,s.day,'　Ａ　０１ ');
+  perform pg_temp.check_ai(public.tweet_ai_match_booth(s.team,s.ev,null,null,'A09ab','member',s.owner_id)->>'eventDay'=(s.day+1)::text
+    and public.tweet_ai_match_booth(s.team,s.ev,null,null,'A09ab','member',s.runner)=miss
+    and public.tweet_ai_match_booth(s.team,s.ev,null,s.day+1,'A09ab','member',s.runner)=miss
+    and public.tweet_ai_match_booth(s.team,s.ev,null,null,'A01','member',s.runner)->>'boothId'=s.single_booth::text,
+    'member booth candidates exclude unauthorized days before matching and counting');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_match_booth(%L,%L,p_actor_kind=>''unknown'')',s.team,s.ev),'22023');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_match_booth(%L,%L,p_actor_kind=>''member'')',s.team,s.ev),'22023');
+  perform pg_temp.expect_ai(format('select public.tweet_ai_match_booth(%L,%L,p_actor_kind=>''member'',p_actor_user_id=>%L)',s.team,s.ev,s.excluded),'42501');
   perform pg_temp.check_ai(hit->>'boothId'=s.single_booth::text and hit->'joinedBoothId'='null'
     and hit->>'hallName'='Hall' and hit->>'boothCode'='A-01' and hit->'hasCatalogImages'='false','compact/fullwidth single match');
   perform pg_temp.check_ai(public.tweet_ai_match_booth(s.team,s.ev,s.hall,s.day,'Ａ−０１')->>'boothId'=s.single_booth::text
@@ -389,6 +438,11 @@ begin
   joined_path:=pg_temp.ai_upload(s.token,s.half_a,s.half_b);
   task_path:=pg_temp.ai_upload(s.token,s.single_booth,null,false);
   perform pg_temp.check_ai(not exists(select from private.task_joined_booths where booth_a_id=s.half_a),'draft does not create joined group');
+  r:=public.customer_portal_fill_booth_metadata(s.token,gen_random_uuid(),jsonb_build_object(
+    'boothId',s.half_a,'joinedBoothId',s.half_b,'boothName','　 ','boothInfoUrl',null,'catalogImages','[]'::jsonb));
+  perform pg_temp.check_ai(r @> '{"boothNameFilled":false,"boothInfoUrlFilled":false,"catalogImagesFilled":false,"catalogImageCount":0}'
+    and r->>'joinedBoothId'=s.half_b::text and not exists(select from private.task_joined_booths where booth_a_id=s.half_a),
+    'blank standalone fill leaves joined pair unmaterialized');
   select private.ensure_task_joined_booth(b,s.half_b) into j from public.event_booths b where id=s.half_a;
   perform pg_temp.check_ai(pg_temp.ai_catalog_booth(s.token,s.half_a)#>'{joinedBooth,hasCatalogImages}'='false','empty joined projection');
 
@@ -463,6 +517,16 @@ begin
   perform pg_temp.check_ai((select count(*)=1 from private.customer_portal_events where link_id=s.link and event_kind='booth_metadata_filled')
     and (select note='Staff note' and version=4 and image_paths=jsonb_build_array(a_path) from private.booth_task_notes where event_booth_id=s.single_booth),
     'single audit and note/version preservation');
+  perform pg_temp.actor_ai(s.owner_id);
+  set local role authenticated;
+  pre:=public.list_customer_portal_links(s.team,s.ev);
+  reset role;
+  perform pg_temp.actor_ai(null);
+  perform pg_temp.check_ai(pre ?& array['recentEvents','extendedRecentEvents','intakeRecentEvents','intakeLinks','extendedIntakeLinks','eventEndsAt']
+    and pre->'boothMetadataRecentEvents' @> jsonb_build_array(jsonb_build_object('eventKind','booth_metadata_filled','linkId',s.link,
+      'details',jsonb_build_object('boothId',s.single_booth)))
+    and not exists(select from jsonb_array_elements((pre->'recentEvents')||(pre->'extendedRecentEvents')) item
+      where item->>'eventKind'='booth_metadata_filled'),'standalone fill appears only in the dedicated manager event list');
   hit:=public.tweet_ai_match_booth(s.team,s.ev,null,s.day,'Ａ－０１');
   perform pg_temp.check_ai(hit @> '{"existingBoothName":"Circle","existingBoothInfoUrl":"https://example.test/first","hasCatalogImages":true}'
     and pg_temp.ai_catalog_booth(s.other_token,s.single_booth)->'hasCatalogImages'='true','match metadata and shared catalog flag');

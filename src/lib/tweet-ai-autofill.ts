@@ -173,7 +173,8 @@ const STATUS_ID_RE = /^\d{1,30}$/;
 const X_USERNAME_RE = /^[A-Za-z0-9_]{1,30}$/;
 const USAGE_YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const CALENDAR_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const BASE64_LINEAR_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const MAX_IMAGE_BASE64_LENGTH = Math.ceil(MAX_FETCHED_IMAGE_BYTES / 3) * 4;
 
 const ALLOWED_TWEET_HOSTS = new Set([
   'x.com',
@@ -279,16 +280,22 @@ function isSafePbsImageUrl(value: string): boolean {
     || parsed.pathname.startsWith('/amplify_video_thumb/');
 }
 
+function isValidCompactBase64(compact: string): boolean {
+  if (compact.length === 0 || compact.length % 4 !== 0 || compact.length > MAX_IMAGE_BASE64_LENGTH) {
+    return false;
+  }
+  return BASE64_LINEAR_RE.test(compact);
+}
+
 function isValidBase64Payload(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0) return false;
   const compact = value.replace(/\s+/g, '');
-  if (compact.length === 0 || compact.length % 4 !== 0) return false;
-  return BASE64_RE.test(compact);
+  return isValidCompactBase64(compact);
 }
 
 function decodeBase64ToBytes(rawBase64: string): Uint8Array {
   const compact = rawBase64.replace(/\s+/g, '');
-  if (!compact || compact.length % 4 !== 0 || !BASE64_RE.test(compact)) {
+  if (!isValidCompactBase64(compact)) {
     throw new Error('图片编码数据无效。');
   }
   const binary = atob(compact);
@@ -985,7 +992,7 @@ export async function parseTweetAiAutofill(
     ...(userPurchaseNote ? { userPurchaseNote } : {}),
   };
 
-  const row = await invokeTweetAiEdge(client, scope, payload, 60_000, signal);
+  const row = await invokeTweetAiEdge(client, scope, payload, 90_000, signal);
   return decodeTweetAiParseResult(row);
 }
 

@@ -29,6 +29,11 @@ const MAX_USER_NOTE_LENGTH = 2000;
 const MAX_MANUAL_IMAGES = 4;
 const MAX_MANUAL_IMAGE_BYTES = 15 * 1024 * 1024;
 const CACHE_TTL_SECONDS = 86400;
+const PARSE_END_TO_END_TIMEOUT_MS = 75_000;
+const SCRAPE_TIER_TIMEOUT_MS = 5_000;
+const IMAGE_FETCH_TIMEOUT_MS = 10_000;
+const MAX_PROVIDER_TIMEOUT_MS = 45_000;
+const MIN_STAGE_TIMEOUT_MS = 1_000;
 
 const PORTAL_TOKEN_RE = /^[0-9a-f]{64}$/i;
 const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -78,6 +83,7 @@ type ResolvedContext = {
   allowCatalogImageUpload: boolean;
   days: string[];
   halls: TweetAiHallContext[];
+  contextHash: string;
   quota: TweetAiQuotaSummary;
 };
 
@@ -293,7 +299,44 @@ function normalizeQuota(raw: unknown): TweetAiQuotaSummary {
   };
 }
 
-function normalizeContext(raw: unknown): ResolvedContext {
+function codePointLength(value: string): number {
+  return Array.from(value).length;
+}
+
+async function computeFallbackContextHash(days: readonly string[], halls: readonly TweetAiHallContext[]): Promise<string> {
+  const canonical = JSON.stringify({
+    days: [...days].sort(),
+    halls: [...halls]
+      .map((hall) => ({
+        id: hall.id,
+        day: hall.day,
+        name: hall.name,
+        prefixes: [...(hall.prefixes ?? [])].sort(),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id) || (a.day ?? '').localeCompare(b.day ?? '')),
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function isQuotaExhausted(quota: TweetAiQuotaSummary): { exhausted: boolean; code: 'quota_exceeded' | 'rate_limited' } {
+  if (quota.remainingCalls <= 0 || quota.usedCalls >= quota.monthlyLimit) {
+    return { exhausted: true, code: 'quota_exceeded' };
+  }
+  if (quota.hourlyLimit > 0 && quota.hourlyUsed >= quota.hourlyLimit) {
+    return { exhausted: true, code: 'rate_limited' };
+  }
+  if (quota.totalLimit !== null && (quota.totalUsed ?? 0) >= quota.totalLimit) {
+    return { exhausted: true, code: 'quota_exceeded' };
+  }
+  return { exhausted: false, code: 'quota_exceeded' };
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, idx) => item === b[idx]);
+}
+
+async function normalizeContext(raw: unknown): Promise<ResolvedContext> {
   if (!isRecord(raw) || typeof raw.teamId !== 'string' || typeof raw.eventId !== 'string') {
     throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
   }
@@ -325,6 +368,10 @@ function normalizeContext(raw: unknown): ResolvedContext {
       });
     }
   }
+  const rawContextHash = readOptionalString(raw.contextHash);
+  const contextHash = rawContextHash && rawContextHash.length <= 64
+    ? rawContextHash
+    : await computeFallbackContextHash(days, halls);
 
   return {
     actorKind: raw.actorKind === 'customer_portal' ? 'customer_portal' : 'member',
@@ -341,6 +388,7 @@ function normalizeContext(raw: unknown): ResolvedContext {
     allowCatalogImageUpload: Boolean(raw.allowCatalogImageUpload),
     days,
     halls,
+    contextHash,
     quota: normalizeQuota(raw.quota),
   };
 }
@@ -460,6 +508,7 @@ function normalizeBoothMatch(raw: unknown): TweetAiBoothMatch | null {
 
 async function bestEffortMatchBooth(
   service: SupabaseClient,
+  actor: Actor,
   teamId: string,
   eventId: string,
   draft: TweetAiParsedDraft,
@@ -472,6 +521,8 @@ async function bestEffortMatchBooth(
       p_hall_id: draft.hallId,
       p_event_day: draft.eventDay,
       p_booth_code: draft.boothCode,
+      p_actor_kind: actor.kind,
+      p_actor_user_id: actor.kind === 'member' ? actor.userId : null,
     });
     if (error || !data) return null;
     return normalizeBoothMatch(data);
@@ -548,6 +599,27 @@ export function createTweetAiAutofillHandler({
 
       const actor = await authenticateRequest(request, caller);
 
+      const resolveContext = async (
+        teamId: string | null,
+        eventId: string | null,
+      ): Promise<ResolvedContext> => {
+        const { data, error } = await service.rpc('tweet_ai_resolve_context', {
+          p_actor_kind: actor.kind,
+          p_actor_user_id: actor.kind === 'member' ? actor.userId : null,
+          p_team_id: teamId,
+          p_event_id: eventId,
+          p_portal_token: actor.kind === 'customer_portal' ? actor.token : null,
+        });
+        if (error) handleResolveContextRpcError(error, actor.kind);
+        return await normalizeContext(data);
+      };
+
+      // Resolve header-only portal sessions BEFORE buffering up to 20 MiB of JSON/image data.
+      let preResolvedPortalContext: ResolvedContext | null = null;
+      if (actor.kind === 'customer_portal') {
+        preResolvedPortalContext = await resolveContext(null, null);
+      }
+
       const rawBytes = await readBodyBytesCapped(request, MAX_PARSE_BODY_BYTES);
       let body: unknown;
       try {
@@ -578,22 +650,13 @@ export function createTweetAiAutofillHandler({
         requestedEventId = body.eventId;
       }
 
-      const resolveContext = async (): Promise<ResolvedContext> => {
-        const { data, error } = await service.rpc('tweet_ai_resolve_context', {
-          p_actor_kind: actor.kind,
-          p_actor_user_id: actor.kind === 'member' ? actor.userId : null,
-          p_team_id: requestedTeamId,
-          p_event_id: requestedEventId,
-          p_portal_token: actor.kind === 'customer_portal' ? actor.token : null,
-        });
-        if (error) handleResolveContextRpcError(error, actor.kind);
-        return normalizeContext(data);
-      };
+      const getContext = async (): Promise<ResolvedContext> =>
+        preResolvedPortalContext ?? await resolveContext(requestedTeamId, requestedEventId);
 
       const configuredProviders = getConfiguredTweetAiProviders(env);
 
       if (body.action === 'capabilities') {
-        const context = await resolveContext();
+        const context = await getContext();
         const allowedSet = new Set(context.allowedModels);
         const models = configuredProviders.filter((provider) => allowedSet.has(provider.id));
         const enabled = Boolean(context.canUseAi && models.length > 0);
@@ -612,6 +675,18 @@ export function createTweetAiAutofillHandler({
       }
 
       // action === 'parse'
+      const parseDeadlineAt = Date.now() + PARSE_END_TO_END_TIMEOUT_MS;
+      const remainingBudgetMs = (capMs: number): number => {
+        if (request.signal?.aborted) {
+          throw new HttpError(499, 'request_aborted', 'Request was cancelled.');
+        }
+        const left = parseDeadlineAt - Date.now();
+        if (left < MIN_STAGE_TIMEOUT_MS) {
+          throw new HttpError(504, 'timeout', 'AI parsing timed out. Quota was not charged.');
+        }
+        return Math.min(capMs, left);
+      };
+
       if (!isTweetAiModelId(body.modelId)) {
         throw new HttpError(400, 'invalid_request', 'Invalid AI model selection.');
       }
@@ -638,7 +713,7 @@ export function createTweetAiAutofillHandler({
 
       let manualText = '';
       if (body.manualText !== undefined && body.manualText !== null) {
-        if (typeof body.manualText !== 'string' || body.manualText.length > MAX_MANUAL_TEXT_LENGTH) {
+        if (typeof body.manualText !== 'string' || codePointLength(body.manualText) > MAX_MANUAL_TEXT_LENGTH) {
           throw new HttpError(400, 'invalid_request', 'Manual text must be at most 8000 characters.');
         }
         manualText = body.manualText.trim();
@@ -647,7 +722,7 @@ export function createTweetAiAutofillHandler({
 
       let userPurchaseNote = '';
       if (body.userPurchaseNote !== undefined && body.userPurchaseNote !== null) {
-        if (typeof body.userPurchaseNote !== 'string' || body.userPurchaseNote.length > MAX_USER_NOTE_LENGTH) {
+        if (typeof body.userPurchaseNote !== 'string' || codePointLength(body.userPurchaseNote) > MAX_USER_NOTE_LENGTH) {
           throw new HttpError(400, 'invalid_request', 'Purchase note must be at most 2000 characters.');
         }
         userPurchaseNote = body.userPurchaseNote.trim();
@@ -669,7 +744,7 @@ export function createTweetAiAutofillHandler({
         throw new HttpError(400, 'invalid_request', 'Provide a tweet URL, manual text, or catalog image.');
       }
 
-      const context = await resolveContext();
+      const context = await getContext();
       if (!context.canUseAi) {
         throw safeDenyError(context.denyReason);
       }
@@ -681,6 +756,17 @@ export function createTweetAiAutofillHandler({
 
       const effectiveIncludeVision = Boolean(requestedIncludeVision) && Boolean(context.allowVision);
       const canUseParseCache = Boolean(parsedTweetUrl) && !hasUserNote && !hasCustomImages && !hasManualText;
+      const budgetStatus = isQuotaExhausted(context.quota);
+
+      if (!canUseParseCache && budgetStatus.exhausted) {
+        throw new HttpError(
+          429,
+          budgetStatus.code,
+          budgetStatus.code === 'rate_limited'
+            ? 'AI autofill rate limit exceeded. Please try again later.'
+            : 'AI autofill quota exceeded.',
+        );
+      }
 
       let scraped: ScrapedTweet | null = null;
       let scrapeSourceTier: ScrapeSourceTierWire = 'manual';
@@ -704,7 +790,8 @@ export function createTweetAiAutofillHandler({
         if (!scraped) {
           const fresh = await scrapeTweetWithFallback(parsedTweetUrl.statusId, {
             fetchImpl,
-            xBearerToken: env.get('X_BEARER_TOKEN') ?? null,
+            xBearerToken: budgetStatus.exhausted ? null : (env.get('X_BEARER_TOKEN') ?? null),
+            timeoutMs: remainingBudgetMs(SCRAPE_TIER_TIMEOUT_MS),
           });
           if (fresh) {
             scraped = fresh;
@@ -741,16 +828,26 @@ export function createTweetAiAutofillHandler({
         }
       }
 
+      // Reserve slots for explicitly supplied manual images before fetching tweet images
+      // so user-provided catalog scans are never silently dropped and crop indices align.
+      const remainingAutoImageSlots = Math.max(0, MAX_MANUAL_IMAGES - manualImages.length);
       let fetchedImages: FetchedTweetImage[] = [];
-      if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0) {
-        fetchedImages = await fetchTweetImagesSafe(scraped.mediaUrls, { fetchImpl });
+      if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0 && remainingAutoImageSlots > 0) {
+        const rawFetched = await fetchTweetImagesSafe(scraped.mediaUrls, {
+          fetchImpl,
+          maxImages: remainingAutoImageSlots,
+          timeoutMs: remainingBudgetMs(IMAGE_FETCH_TIMEOUT_MS),
+        });
+        fetchedImages = manualImages.length === 0
+          ? rawFetched
+          : rawFetched.map((img, i) => ({ ...img, index: manualImages.length + i }));
       }
 
       const promptImages: TweetAiPromptImage[] = effectiveIncludeVision
         ? [
-          ...fetchedImages.map((img) => ({ mimeType: img.mimeType, dataBase64: img.dataBase64 })),
           ...manualImages,
-        ].slice(0, MAX_MANUAL_IMAGES)
+          ...fetchedImages.map((img) => ({ mimeType: img.mimeType, dataBase64: img.dataBase64 })),
+        ]
         : [];
 
       const hasUsableText = Boolean(scraped?.text.trim()) || hasManualText;
@@ -769,6 +866,7 @@ export function createTweetAiAutofillHandler({
 
       const validHallIds = context.halls.map((hall) => hall.id);
       const validDays = context.days;
+      const fetchedSourceUrls = fetchedImages.map((img) => img.sourceUrl);
 
       if (canUseParseCache && parsedTweetUrl) {
         let cachedDraftRaw: unknown = null;
@@ -781,6 +879,7 @@ export function createTweetAiAutofillHandler({
             p_include_vision: effectiveIncludeVision,
             p_has_user_note: hasUserNote,
             p_has_custom_images: hasCustomImages,
+            p_context_hash: context.contextHash,
           });
           if (!parseCacheRes.error && parseCacheRes.data) {
             cachedDraftRaw = isRecord(parseCacheRes.data) && isRecord(parseCacheRes.data.payload)
@@ -792,27 +891,39 @@ export function createTweetAiAutofillHandler({
         }
 
         if (isRecord(cachedDraftRaw)) {
-          const draft = normalizeParsedDraft(cachedDraftRaw, {
-            imageCount: promptImages.length,
-            hasUserPurchaseNote: false,
-            validHallIds,
-            validDays,
-          });
-          const boothMatch = await bestEffortMatchBooth(service, context.teamId, context.eventId, draft);
-          return reply({
-            status: 'ok',
-            cacheHit: true,
-            scrapeSourceTier,
-            modelId,
-            includeVision: effectiveIncludeVision,
-            tweet: scraped ? toPublicTweetMeta(scraped) : null,
-            draft,
-            boothMatch,
-            fetchedImages,
-            quota: context.quota,
-          });
+          const rawCachedUrls = Array.isArray(cachedDraftRaw._imageSourceUrls)
+            && cachedDraftRaw._imageSourceUrls.every((u): u is string => typeof u === 'string')
+            ? cachedDraftRaw._imageSourceUrls
+            : null;
+          const imageSetMatches = rawCachedUrls !== null
+            ? sameStringList(rawCachedUrls, fetchedSourceUrls)
+            : (!effectiveIncludeVision || fetchedSourceUrls.length === 0);
+
+          if (imageSetMatches) {
+            const draft = normalizeParsedDraft(cachedDraftRaw, {
+              imageCount: promptImages.length,
+              hasUserPurchaseNote: false,
+              validHallIds,
+              validDays,
+            });
+            const boothMatch = await bestEffortMatchBooth(service, actor, context.teamId, context.eventId, draft);
+            return reply({
+              status: 'ok',
+              cacheHit: true,
+              scrapeSourceTier,
+              modelId,
+              includeVision: effectiveIncludeVision,
+              tweet: scraped ? toPublicTweetMeta(scraped) : null,
+              draft,
+              boothMatch,
+              fetchedImages,
+              quota: context.quota,
+            });
+          }
         }
       }
+
+      const providerTimeoutMs = remainingBudgetMs(MAX_PROVIDER_TIMEOUT_MS);
 
       const reserveRes = await service.rpc('tweet_ai_reserve_quota', {
         p_actor_kind: actor.kind,
@@ -833,6 +944,9 @@ export function createTweetAiAutofillHandler({
 
       let draft: TweetAiParsedDraft;
       try {
+        if (request.signal?.aborted) {
+          throw new Error('Request aborted before provider call.');
+        }
         draft = await callTweetAiProvider({
           modelId,
           env,
@@ -848,19 +962,30 @@ export function createTweetAiAutofillHandler({
           images: promptImages,
           includeVision: effectiveIncludeVision,
           fetchImpl,
+          timeoutMs: providerTimeoutMs,
         });
       } catch {
         await bestEffortRefundQuota(service, reservationId);
         throw new HttpError(502, 'ai_provider_failed', MSG_PROVIDER_FAILED);
       }
 
+      if (request.signal?.aborted) {
+        await bestEffortRefundQuota(service, reservationId);
+        throw new HttpError(499, 'request_aborted', 'Request was cancelled.');
+      }
+
+      const cachedPayload = canUseParseCache
+        ? { ...draft, _imageSourceUrls: fetchedSourceUrls }
+        : null;
+
       const finalizeRes = await service.rpc('tweet_ai_finalize_quota', {
         p_reservation_id: reservationId,
         p_tweet_status_id: canUseParseCache && parsedTweetUrl ? parsedTweetUrl.statusId : null,
         p_has_user_note: hasUserNote,
         p_has_custom_images: hasCustomImages,
-        p_parse_payload: canUseParseCache ? draft : null,
+        p_parse_payload: cachedPayload,
         p_cache_ttl_seconds: CACHE_TTL_SECONDS,
+        p_context_hash: context.contextHash,
       });
       if (finalizeRes.error) {
         await bestEffortRefundQuota(service, reservationId);
@@ -868,7 +993,7 @@ export function createTweetAiAutofillHandler({
       }
 
       const updatedQuota = mergeUpdatedQuota(context.quota, reserveRes.data, finalizeRes.data);
-      const boothMatch = await bestEffortMatchBooth(service, context.teamId, context.eventId, draft);
+      const boothMatch = await bestEffortMatchBooth(service, actor, context.teamId, context.eventId, draft);
 
       return reply({
         status: 'ok',
