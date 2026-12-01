@@ -307,8 +307,8 @@ begin
   perform pg_temp.expect_err(format('select public.customer_portal_set_recovery_pin(%L,gen_random_uuid(),''654321'')',manual_token),
     '23514','只有通过公开招募链接加入的客户才能设置 6 位跨设备找回码。');
   invalid:='{"ok":false,"reason":"invalid_credentials","retryAfterSeconds":0}';
-  assert public.customer_portal_intake_recover_link(mother,'小明B','123456','Fixture Secret',visitor)
-    ='{"ok":false,"reason":"ambiguous_name","retryAfterSeconds":0}','suffix required even for one active name';
+  assert public.customer_portal_intake_recover_link(mother,'小明B','123456','Fixture Secret',visitor)->>'token'=child,
+    'unique active customer recovers without explicit suffix';
   assert public.customer_portal_intake_recover_link(mother,'小明B #OSAKA','123456','wrong',visitor)=invalid,'mother verification required';
   assert public.customer_portal_intake_recover_link(mother,'小明B #OSAKA','format','Fixture Secret',visitor)=invalid,'malformed PIN';
   assert public.customer_portal_intake_recover_link(mother,'Unknown #OSAKA','123456','Fixture Secret',visitor)=invalid,'unknown name';

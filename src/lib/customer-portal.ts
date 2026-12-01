@@ -1477,13 +1477,22 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   if (row.intakeRecentEvents !== undefined && !Array.isArray(row.intakeRecentEvents)) {
     throw new Error(message);
   }
-  const recentEvents = decodeAuditEvents(
-    Array.isArray(row.intakeRecentEvents)
-      ? row.intakeRecentEvents
-      : Array.isArray(row.extendedRecentEvents)
-        ? row.extendedRecentEvents
-        : row.recentEvents,
+  const baseAuditEvents = decodeAuditEvents(
+    Array.isArray(row.extendedRecentEvents) ? row.extendedRecentEvents : row.recentEvents,
   );
+  const intakeAuditEvents = Array.isArray(row.intakeRecentEvents)
+    ? decodeAuditEvents(row.intakeRecentEvents)
+    : [];
+  const recentEvents = intakeAuditEvents.length === 0
+    ? baseAuditEvents
+    : (() => {
+        const mergedEventsMap = new Map<string, CustomerPortalAuditEvent>();
+        for (const event of baseAuditEvents) mergedEventsMap.set(event.id, event);
+        for (const event of intakeAuditEvents) mergedEventsMap.set(event.id, event);
+        return [...mergedEventsMap.values()]
+          .sort((a, b) => (Date.parse(b.occurredAt) - Date.parse(a.occurredAt)) || a.id.localeCompare(b.id))
+          .slice(0, 50);
+      })();
 
   const { isTeamMember = false, profiles: rawProfiles = [] } = row;
   if (typeof isTeamMember !== 'boolean' || !Array.isArray(rawProfiles) || rawProfiles.length > 30) throw new Error(message);

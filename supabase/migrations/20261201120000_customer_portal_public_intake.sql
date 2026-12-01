@@ -799,18 +799,23 @@ declare
   ambiguous constant jsonb:='{"ok":false,"reason":"ambiguous_name","retryAfterSeconds":0}';
   gate_ok boolean; usable boolean; correct boolean; checked_hash text;
 begin
-  select array_agg(l.id) into ids from private.customer_portal_recovery_candidates(i,full_base,base,suffix) l;
-  if suffix is null or cardinality(ids)>1 then return ambiguous; end if;
-
-  if ids is not null then
-    select * into candidate from private.customer_portal_links where id=ids[1];
-    scopes:=array_append(scopes,scope||':recover_name:'||candidate.id);
-  end if;
-  all_scopes:=array_append(scopes,scope||':gate_global');
+  all_scopes:=array[scopes[1],scope||':gate_global'];
   retry:=private.customer_portal_intake_retry(all_scopes);
   if retry>0 then return jsonb_build_object('ok',false,'reason','rate_limited','retryAfterSeconds',retry); end if;
 
   gate_ok:=private.customer_portal_intake_gate(i,p_verification_input);
+  if gate_ok then
+    select array_agg(l.id) into ids from private.customer_portal_recovery_candidates(i,full_base,base,suffix) l;
+    if cardinality(ids)>1 then return ambiguous; end if;
+    if ids is not null then
+      select * into candidate from private.customer_portal_links where id=ids[1];
+      scopes:=array_append(scopes,scope||':recover_name:'||candidate.id);
+      all_scopes:=array_append(scopes,scope||':gate_global');
+      retry:=private.customer_portal_intake_retry(array[scope||':recover_name:'||candidate.id]);
+      if retry>0 then return jsonb_build_object('ok',false,'reason','rate_limited','retryAfterSeconds',retry); end if;
+    end if;
+  end if;
+
   usable:=gate_ok and candidate.recovery_pin_hash is not null and candidate.recovery_pin_locked_at is null and candidate.token_ciphertext is not null;
   checked_hash:=case when usable then candidate.recovery_pin_hash else dummy end;
   -- Exactly one comparison on all credential paths. Only a real, selected hash can authorize recovery.
