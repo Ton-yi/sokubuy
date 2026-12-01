@@ -239,7 +239,7 @@ export type CustomerPortalCustomerRow = {
 
 export type CustomerPortalAuditEvent = {
   id: string;
-  linkId: string;
+  linkId: string | null;
   customerId: string;
   customerName: string;
   eventKind:
@@ -1447,7 +1447,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
     return entries.map(entry => {
       const item = asRecord(entry, message);
       if (!isUuid(item.id) || seenEvents.has(item.id)
-        || !isUuid(item.linkId) || !isUuid(item.customerId)
+        || (item.linkId !== null && !isUuid(item.linkId)) || !isUuid(item.customerId)
         || typeof item.customerName !== 'string'
         || !AUDIT_EVENT_KINDS.has(item.eventKind as CustomerPortalAuditEvent['eventKind'])
         || !ACTOR_KINDS.has(item.actorKind as CustomerPortalAuditEvent['actorKind'])
@@ -1459,7 +1459,7 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
       seenEvents.add(item.id);
       return {
         id: item.id,
-        linkId: item.linkId,
+        linkId: item.linkId as string | null,
         customerId: item.customerId,
         customerName: item.customerName,
         eventKind: item.eventKind as CustomerPortalAuditEvent['eventKind'],
@@ -1474,8 +1474,15 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   if (row.extendedRecentEvents !== undefined && !Array.isArray(row.extendedRecentEvents)) {
     throw new Error(message);
   }
+  if (row.intakeRecentEvents !== undefined && !Array.isArray(row.intakeRecentEvents)) {
+    throw new Error(message);
+  }
   const recentEvents = decodeAuditEvents(
-    Array.isArray(row.extendedRecentEvents) ? row.extendedRecentEvents : row.recentEvents,
+    Array.isArray(row.intakeRecentEvents)
+      ? row.intakeRecentEvents
+      : Array.isArray(row.extendedRecentEvents)
+        ? row.extendedRecentEvents
+        : row.recentEvents,
   );
 
   const { isTeamMember = false, profiles: rawProfiles = [] } = row;

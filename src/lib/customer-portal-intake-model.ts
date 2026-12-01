@@ -96,7 +96,7 @@ export type CustomerPortalIntakeRecoverResult =
       linkId: string;
       customerName: string;
       baseName: string;
-      nameSuffix: string;
+      nameSuffix: string | null;
       hasCollision: boolean;
     }
   | {
@@ -223,6 +223,7 @@ export function isValidSixDigitPin(pin: string): boolean {
 export function isValidCustomerSuffix(suffix: string): boolean {
   if (typeof suffix !== 'string' || TEXT_CONTROLS_RE.test(suffix) || suffix.includes('#')) return false;
   const trimmed = suffix.trim();
+  if (/[\s\u3000]/u.test(trimmed)) return false;
   const len = [...trimmed].length;
   return len >= 1 && len <= 16;
 }
@@ -484,6 +485,8 @@ export function getIntakeQuotaProgress(claimCount: number, maxClaims: number): {
   return { unlimited: false, percent, tone };
 }
 
+const ephemeralVisitorKeys = new Map<string, string>();
+
 export function getOrCreateIntakeVisitorKey(token: string): string {
   const suffix = token.slice(0, 12).toLowerCase();
   const key = `${INTAKE_VISITOR_STORAGE_PREFIX}${suffix}`;
@@ -496,7 +499,11 @@ export function getOrCreateIntakeVisitorKey(token: string): string {
     window.localStorage.setItem(key, created);
     return created;
   } catch {
-    return `ephemeral-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    const cached = ephemeralVisitorKeys.get(key);
+    if (cached) return cached;
+    const fallback = `ephemeral-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    ephemeralVisitorKeys.set(key, fallback);
+    return fallback;
   }
 }
 

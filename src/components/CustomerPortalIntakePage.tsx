@@ -148,6 +148,10 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
   const [handoffPinSaving, setHandoffPinSaving] = useState<boolean>(false);
   const [handoffPinError, setHandoffPinError] = useState<string | null>(null);
   const [handoffPinSaved, setHandoffPinSaved] = useState<boolean>(false);
+  const actionCtrlRef = useRef<AbortController | null>(null);
+  const handoffPinOpRef = useRef<{ key: string; id: string } | null>(null);
+
+  useEffect(() => () => { actionCtrlRef.current?.abort(); }, []);
 
   const [pathname, setPathname] = useState<string>(() => {
     if (typeof window === 'undefined') return '/';
@@ -349,7 +353,9 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
     }
     setRecoverError(null);
     setRecoverSubmitting(true);
+    actionCtrlRef.current?.abort();
     const ctrl = new AbortController();
+    actionCtrlRef.current = ctrl;
     try {
       const visitorKey = getOrCreateIntakeVisitorKey(token);
       const res: CustomerPortalIntakeRecoverResult = await recoverCustomerPortalIntakeLink(
@@ -362,6 +368,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
         },
         ctrl.signal,
       );
+      if (ctrl.signal.aborted) return;
       if (res.ok) {
         try {
           writeRememberedIntakeClaim(snapshot.intakeId, {
@@ -369,29 +376,36 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
             linkId: res.linkId,
             customerName: res.customerName,
             baseName: res.baseName,
-            nameSuffix: res.nameSuffix,
+            nameSuffix: res.nameSuffix ?? '',
             claimedAt: new Date().toISOString(),
           });
         } catch {
           // ignore storage errors
         }
         setRecoverRedirecting(true);
-        if (typeof window !== 'undefined') {
+        if (typeof window !== 'undefined' && !ctrl.signal.aborted) {
           window.location.hash = formatCustomerPortalHash(res.token);
         }
       } else if (res.reason === 'invalid_credentials') {
-        setRecoverError('客户名称或 6 位找回码不正确，请核对后重试。');
+        setRecoverError(
+          snapshot.verificationMode === 'passcode'
+            ? '客户名称、领取口令或 6 位找回码不正确，请核对后重试。'
+            : snapshot.verificationMode === 'qa'
+            ? '客户名称、安全问题答案或 6 位找回码不正确，请核对后重试。'
+            : '客户名称或 6 位找回码不正确，请核对后重试。',
+        );
       } else if (res.reason === 'ambiguous_name') {
-        setRecoverError('该活动中存在多位同名客户，请在客户名后附加「#尾码」区分，例如：小明#2。');
+        setRecoverError('该活动中存在多位同名客户，请在客户名后附加「#尾码」区分，例如：小明#A3F7。');
       } else if (res.reason === 'rate_limited') {
         const wait = res.retryAfterSeconds ?? 60;
         setRecoverError(`尝试过于频繁，请在 ${wait} 秒后再试。`);
       }
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       const message = err instanceof Error ? err.message : '找回专属链接失败，请稍后重试。';
       setRecoverError(message);
     } finally {
-      setRecoverSubmitting(false);
+      if (!ctrl.signal.aborted) setRecoverSubmitting(false);
     }
   }, [recoverName, recoverPin, recoverVerification, snapshot, token]);
 
@@ -415,17 +429,26 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
       setHandoffPinError('请输入 6 位数字找回码。');
       return;
     }
+    const payloadKey = `${claimResult.linkId}:${handoffPin}`;
+    const opId = handoffPinOpRef.current?.key === payloadKey
+      ? handoffPinOpRef.current.id
+      : (handoffPinOpRef.current = { key: payloadKey, id: operationId() }).id;
     setHandoffPinError(null);
     setHandoffPinSaving(true);
+    actionCtrlRef.current?.abort();
     const ctrl = new AbortController();
+    actionCtrlRef.current = ctrl;
     try {
-      await setCustomerPortalRecoveryPin(claimResult.token, operationId(), handoffPin, ctrl.signal);
+      await setCustomerPortalRecoveryPin(claimResult.token, opId, handoffPin, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      handoffPinOpRef.current = null;
       setHandoffPinSaved(true);
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       const message = err instanceof Error ? err.message : '保存 6 位找回码失败，请重试。';
       setHandoffPinError(message);
     } finally {
-      setHandoffPinSaving(false);
+      if (!ctrl.signal.aborted) setHandoffPinSaving(false);
     }
   }, [claimResult, handoffPin]);
 

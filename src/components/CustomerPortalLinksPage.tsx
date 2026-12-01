@@ -1543,7 +1543,12 @@ function portalNameForMatch(name: string) {
 
 function findMatchingCustomers(entries: readonly NormalCustomerEntry[], name: string) {
   const normalizedName = portalNameForMatch(name);
-  return entries.filter(entry => portalNameForMatch(entry.customer.customerName) === normalizedName);
+  return entries.filter(entry =>
+    portalNameForMatch(entry.customer.customerName) === normalizedName
+    || (entry.customer.customerIdentity?.baseName
+      ? portalNameForMatch(entry.customer.customerIdentity.baseName) === normalizedName
+      : false),
+  );
 }
 
 function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCreated, onCopied, issuedTokens,

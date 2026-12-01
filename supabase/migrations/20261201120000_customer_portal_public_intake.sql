@@ -231,6 +231,21 @@ language sql stable set search_path = '' as $$
     where (t.team_id,t.event_id)=(p_team_id,p_event_id) and t.archived_at is null and r.customer_id is not null;
 $$;
 
+create function private.event_customer_identities_map(p_team_id uuid,p_event_id uuid)
+returns table(customer_id uuid,base_name text,name_suffix text,has_collision boolean,display_name text)
+language sql stable set search_path = '' as $$
+  with roster as (
+    select c.id,coalesce(i.base_name,c.display_name) base,i.name_suffix suffix
+    from private.event_active_customer_ids(p_team_id,p_event_id) a
+    join private.demand_customers c on (c.team_id,c.id)=(p_team_id,a.customer_id)
+    left join private.event_customer_identities i on (i.team_id,i.event_id,i.customer_id)=(p_team_id,p_event_id,c.id)
+  ), labels as (
+    select *, count(*) over (partition by private.customer_portal_name_for_match(base))>1 collision from roster
+  )
+  select id,base,suffix,collision,case when collision and suffix is not null then base||' #'||suffix else base end from labels;
+$$;
+revoke all on function private.event_customer_identities_map(uuid,uuid) from public, anon, authenticated, service_role;
+
 create function private.event_customer_identity_info(p_team_id uuid,p_event_id uuid,p_customer_id uuid)
 returns table(base_name text,name_suffix text,has_collision boolean,display_name text)
 language sql stable set search_path = '' as $$
@@ -596,6 +611,27 @@ begin
   return i;
 end $$;
 
+-- Claims and recoveries serialize authentication attempts per mother. Acquire this
+-- mutex before any event lock so a PIN comparison never stalls another intake's event operations.
+create function private.customer_portal_intake_auth_lock(token text) returns private.customer_portal_intake_links
+language plpgsql volatile set search_path = '' as $$
+declare i private.customer_portal_intake_links; digest text;
+begin
+  if token collate "C" ~ '^[0-9a-f]{64}$' then
+    digest:=private.customer_portal_digest(token);
+    select * into i from private.customer_portal_intake_links where token_hash=digest and revoked_at is null
+      and (expires_at is null or expires_at>clock_timestamp());
+    if found then
+      perform pg_advisory_xact_lock(hashtextextended('intake-auth:'||i.id,0));
+      select * into i from private.customer_portal_intake_links where token_hash=digest and revoked_at is null
+        and (expires_at is null or expires_at>clock_timestamp());
+    end if;
+  end if;
+  if i.id is null then raise exception 'This share link is invalid, expired, or has been revoked.' using errcode='42501'; end if;
+  return i;
+end $$;
+revoke all on function private.customer_portal_intake_auth_lock(text) from public, anon, authenticated, service_role;
+
 create function private.customer_portal_intake_visit(i private.customer_portal_intake_links,visitor text) returns boolean
 language plpgsql volatile set search_path = '' as $$
 declare digest text;
@@ -640,7 +676,7 @@ language sql stable set search_path = '' as $$
   select case when length(visitor) between 8 and 128 then private.customer_portal_digest(visitor) else 'global' end;
 $$;
 
--- All attempts for an intake hold the same event and intake locks. A rejection that
+-- All authentication attempts hold the same per-intake mutex. A rejection that
 -- changes counters is a normal return so the RPC transaction can commit it.
 create function private.customer_portal_intake_retry(scopes text[]) returns integer
 language sql volatile set search_path = '' as $$
@@ -656,7 +692,8 @@ begin
     select s,ts,1 from unnest(scopes) s
     on conflict (scope_key) do update set
       failures=case when f.window_started_at<=ts-interval '15 minutes' then 1 else f.failures+1 end,
-      locked_until=case when f.window_started_at>ts-interval '15 minutes' and f.failures+1>=5 then ts+interval '15 minutes' end,
+      locked_until=case when f.window_started_at>ts-interval '15 minutes'
+        and f.failures+1 >= case when split_part(f.scope_key,':',-1)='gate_global' then 20 else 5 end then ts+interval '15 minutes' end,
       window_started_at=case when f.window_started_at<=ts-interval '15 minutes' then ts else f.window_started_at end;
   retry:=private.customer_portal_intake_retry(scopes);
   return jsonb_build_object('ok',false,'reason',case when retry>0 then 'rate_limited' else reason end,'retryAfterSeconds',retry);
@@ -666,15 +703,23 @@ create function public.customer_portal_intake_claim(p_token text,p_operation_id 
   p_verification_input text default null,p_visitor_key text default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
-  i private.customer_portal_intake_links:=private.customer_portal_intake_resolve(p_token);
+  i private.customer_portal_intake_links:=private.customer_portal_intake_auth_lock(p_token);
   scope text:='intake:'||i.id;
   scopes text[]:=array[scope||':claim:'||private.customer_portal_intake_visitor_scope(p_visitor_key)];
+  failure_scopes text[]:=array_append(scopes,scope||':gate_global');
   base text:=private.customer_portal_valid_customer_name(p_customer_name);
   fingerprint text:=private.customer_portal_digest(jsonb_build_array(base,p_verification_input)::text);
-  retry integer; result jsonb; token text; cid uuid; lid uuid:=gen_random_uuid(); l private.customer_portal_links;
+  retry integer; result jsonb; token text; cid uuid; affected_peer uuid; lid uuid:=gen_random_uuid(); l private.customer_portal_links;
 begin
+  i:=private.customer_portal_intake_resolve(p_token);
   if base is null or length(base)>200 then raise exception 'Invalid customer name.' using errcode='22023'; end if;
   if private.customer_portal_intake_event_closed(i.team_id,i.event_id) then raise exception 'Event closed.' using errcode='23514'; end if;
+  retry:=private.customer_portal_intake_retry(failure_scopes);
+  if retry>0 then return jsonb_build_object('ok',false,'reason','rate_limited','retryAfterSeconds',retry); end if;
+  if i.verification_mode<>'none' then
+    if not private.customer_portal_intake_gate(i,p_verification_input) then return private.customer_portal_intake_failure(failure_scopes,'verification_failed'); end if;
+    delete from private.customer_portal_intake_auth_failures where scope_key=any(scopes);
+  end if;
   result:=private.customer_portal_replay(scope,p_operation_id,'intake_claimed',fingerprint);
   if result is not null then
     select * into l from private.customer_portal_links where (team_id,event_id,source_intake_id,id)=(i.team_id,i.event_id,i.id,(result->>'linkId')::uuid)
@@ -684,12 +729,6 @@ begin
   end if;
   if i.max_claims>0 and i.claim_count>=i.max_claims then raise exception 'Claim limit reached.' using errcode='23514'; end if;
   if not private.customer_portal_intake_visit(i,p_visitor_key) then raise exception 'Visit limit reached.' using errcode='23514'; end if;
-  if i.verification_mode<>'none' then
-    retry:=private.customer_portal_intake_retry(scopes);
-    if retry>0 then return jsonb_build_object('ok',false,'reason','rate_limited','retryAfterSeconds',retry); end if;
-    if not private.customer_portal_intake_gate(i,p_verification_input) then return private.customer_portal_intake_failure(scopes,'verification_failed'); end if;
-    delete from private.customer_portal_intake_auth_failures where scope_key=any(scopes);
-  end if;
   insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
     values(i.team_id,'stallrun.public-intake',i.event_id::text||':'||lid,base) returning id into cid;
   token:=private.customer_portal_random();
@@ -708,6 +747,19 @@ begin
   insert into private.event_customer_identities(team_id,event_id,customer_id,base_name,name_suffix)
     values(i.team_id,i.event_id,cid,base,private.event_customer_generate_suffix(i.team_id,i.event_id,base));
   perform private.event_customer_ensure_collision_suffixes(i.team_id,i.event_id,base);
+  -- Only the second active namesake changes a previously unsuffixed peer's label.
+  select peer.customer_id into affected_peer from (
+    select n.customer_id,count(*) over () peers from private.event_customer_identities_map(i.team_id,i.event_id) n
+    where private.customer_portal_name_for_match(n.base_name)=private.customer_portal_name_for_match(base)
+  ) peer where peers=2 and peer.customer_id<>cid and exists (
+    select from public.booth_tasks t join private.task_booth_effective_requests r
+      on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+    where (t.team_id,t.event_id,r.customer_id)=(i.team_id,i.event_id,peer.customer_id) and t.archived_at is null);
+  if affected_peer is not null then
+    insert into public.event_changes(team_id,event_id,op_id,command_type,changes)
+      values(i.team_id,i.event_id,gen_random_uuid(),'customer_identity_updated',
+        jsonb_build_array(jsonb_build_object('entity','customer_identity_updated','action','upsert','entityId',affected_peer)));
+  end if;
   update private.customer_portal_intake_links set claim_count=claim_count+1,last_claimed_at=clock_timestamp() where id=i.id;
   perform private.customer_portal_audit(l,'intake_claimed',null,'{}');
   select jsonb_build_object('ok',true,'linkId',lid,'customerName',display_name,'baseName',base_name,'nameSuffix',name_suffix,
@@ -717,53 +769,80 @@ begin
   return result||jsonb_build_object('token',token);
 end $$;
 
+-- Count every active namesake, including links with unset or locked PINs.
+create function private.customer_portal_recovery_candidates(i private.customer_portal_intake_links,
+  full_base text, split_base text, suffix text) returns setof private.customer_portal_links
+language sql stable set search_path = '' as $$
+  select l.* from private.customer_portal_links l
+    join private.demand_customers c on (c.team_id,c.id)=(l.team_id,l.customer_id)
+    left join private.event_customer_identities n on (n.team_id,n.event_id,n.customer_id)=(l.team_id,l.event_id,l.customer_id)
+    cross join lateral (select private.customer_portal_name_for_match(coalesce(n.base_name,c.display_name)) base) normalized
+    where (l.team_id,l.event_id,l.source_intake_id)=(i.team_id,i.event_id,i.id) and l.revoked_at is null
+      and (l.expires_at is null or l.expires_at>clock_timestamp())
+      and (normalized.base=full_base or (normalized.base=split_base and lower(btrim(n.name_suffix))=suffix));
+$$;
+revoke all on function private.customer_portal_recovery_candidates(private.customer_portal_intake_links,text,text,text)
+  from public, anon, authenticated, service_role;
+
 create function public.customer_portal_intake_recover_link(p_token text,p_customer_name text,p_pin text,
   p_verification_input text default null,p_visitor_key text default null) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
-  i private.customer_portal_intake_links:=private.customer_portal_intake_resolve(p_token);
-  base text:=private.task_entry_customer_name(p_customer_name);
-  parts text[]; suffix text; scopes text[]; retry integer;
-  candidate private.customer_portal_links; winner private.customer_portal_links;
-  matches integer:=0; checked uuid[]:='{}'; valid_pin boolean:=coalesce(p_pin collate "C" ~ '^[0-9]{6}$',false);
+  i private.customer_portal_intake_links:=private.customer_portal_intake_auth_lock(p_token);
+  full_base text:=private.customer_portal_name_for_match(p_customer_name);
+  parts text[]:=regexp_match(full_base,'^(.*)#([^#]+)$');
+  base text:=private.customer_portal_name_for_match(parts[1]);
+  suffix text:=nullif(lower(private.task_entry_customer_name(parts[2])),'');
+  scope text:='intake:'||i.id; scopes text[]:=array[scope||':recover:'||private.customer_portal_intake_visitor_scope(p_visitor_key)];
+  all_scopes text[]; ids uuid[]; retry integer; candidate private.customer_portal_links; winner private.customer_portal_links;
+  dummy constant text:='$2a$10$abcdefghijklmnopqrstuuG2VaM9i9lD9KDAzIJgMX9MKQFmkI.KW';
+  ambiguous constant jsonb:='{"ok":false,"reason":"ambiguous_name","retryAfterSeconds":0}';
+  gate_ok boolean; usable boolean; correct boolean; checked_hash text;
 begin
-  parts:=regexp_match(base,'^(.*)#([^#]+)$');
-  if parts is not null then base:=private.task_entry_customer_name(parts[1]); suffix:=private.task_entry_customer_name(parts[2]); end if;
-  base:=private.customer_portal_name_for_match(base);
-  scopes:=array['intake:'||i.id||':recover:'||private.customer_portal_intake_visitor_scope(p_visitor_key),
-    'intake:'||i.id||':recover_name:'||private.customer_portal_digest(coalesce(base,''))];
-  retry:=private.customer_portal_intake_retry(scopes);
+  select array_agg(l.id) into ids from private.customer_portal_recovery_candidates(i,full_base,base,suffix) l;
+  if suffix is null or cardinality(ids)>1 then return ambiguous; end if;
+
+  if ids is not null then
+    select * into candidate from private.customer_portal_links where id=ids[1];
+    scopes:=array_append(scopes,scope||':recover_name:'||candidate.id);
+  end if;
+  all_scopes:=array_append(scopes,scope||':gate_global');
+  retry:=private.customer_portal_intake_retry(all_scopes);
   if retry>0 then return jsonb_build_object('ok',false,'reason','rate_limited','retryAfterSeconds',retry); end if;
-  if not private.customer_portal_intake_gate(i,p_verification_input) then
-    return private.customer_portal_intake_failure(scopes,'invalid_credentials');
-  end if;
-  for candidate in select l.* from private.customer_portal_links l
-    join private.demand_customers c on (c.team_id,c.id)=(l.team_id,l.customer_id)
-    left join private.event_customer_identities n on (n.team_id,n.event_id,n.customer_id)=(l.team_id,l.event_id,l.customer_id)
-    where (l.team_id,l.event_id,l.source_intake_id)=(i.team_id,i.event_id,i.id) and l.revoked_at is null
-      and (l.expires_at is null or l.expires_at>clock_timestamp()) and l.token_ciphertext is not null
-      and l.recovery_pin_hash is not null and l.recovery_pin_locked_at is null
-      and private.customer_portal_name_for_match(coalesce(n.base_name,c.display_name))=base
-      and (suffix is null or lower(btrim(n.name_suffix))=lower(suffix))
-    order by l.id for update of l
-  loop
-    checked:=array_append(checked,candidate.id);
-    if private.customer_portal_verify_pin(case when valid_pin then p_pin else '' end,candidate.recovery_pin_hash) and valid_pin then
-      matches:=matches+1; winner:=candidate;
+
+  gate_ok:=private.customer_portal_intake_gate(i,p_verification_input);
+  usable:=gate_ok and candidate.recovery_pin_hash is not null and candidate.recovery_pin_locked_at is null and candidate.token_ciphertext is not null;
+  checked_hash:=case when usable then candidate.recovery_pin_hash else dummy end;
+  -- Exactly one comparison on all credential paths. Only a real, selected hash can authorize recovery.
+  correct:=private.customer_portal_verify_pin(case when p_pin collate "C" ~ '^[0-9]{6}$' then p_pin else '' end,checked_hash);
+  if not (usable and correct and coalesce(p_pin collate "C" ~ '^[0-9]{6}$',false)) then
+    if usable then
+      update private.customer_portal_links set recovery_pin_failed_total=recovery_pin_failed_total+1,
+        recovery_pin_locked_at=case when recovery_pin_failed_total+1>=15 then clock_timestamp() end
+        where id=candidate.id and source_intake_id=i.id and recovery_pin_hash=checked_hash
+          and recovery_pin_updated_at is not distinct from candidate.recovery_pin_updated_at
+          and recovery_pin_locked_at is null and revoked_at is null and (expires_at is null or expires_at>clock_timestamp());
     end if;
-  end loop;
-  if matches=0 then
-    -- Also do one bcrypt comparison when the name is unknown or has no usable PIN.
-    if cardinality(checked)=0 then
-      perform private.customer_portal_verify_pin('', '$2a$10$abcdefghijklmnopqrstuuG2VaM9i9lD9KDAzIJgMX9MKQFmkI.KW');
-    end if;
-    update private.customer_portal_links set recovery_pin_failed_total=recovery_pin_failed_total+1,
-      recovery_pin_locked_at=case when recovery_pin_failed_total+1>=15 then clock_timestamp() end where id=any(checked);
-    return private.customer_portal_intake_failure(scopes,'invalid_credentials');
+    return private.customer_portal_intake_failure(all_scopes,'invalid_credentials');
   end if;
-  delete from private.customer_portal_intake_auth_failures where scope_key=any(scopes);
-  if matches>1 then return jsonb_build_object('ok',false,'reason','ambiguous_name','retryAfterSeconds',0); end if;
+
+  -- Take the audit FK's shared parent lock only after bcrypt, before locking the child.
+  -- All identity, rotation and mother-link writers take FOR UPDATE on this event.
+  perform from public.events where (team_id,id)=(i.team_id,i.event_id) for key share;
+  if not exists(select from private.customer_portal_intake_links m where m.id=i.id and m.token_hash=i.token_hash
+    and m.revoked_at is null and (m.expires_at is null or m.expires_at>clock_timestamp())
+    and private.customer_portal_intake_gate(m,p_verification_input)) then
+    return private.customer_portal_intake_failure(all_scopes,'invalid_credentials');
+  end if;
+  select array_agg(l.id) into ids from private.customer_portal_recovery_candidates(i,full_base,base,suffix) l;
+  if cardinality(ids)>1 then return ambiguous; end if;
+  select * into winner from private.customer_portal_links l where l.id=candidate.id and l.id=any(ids)
+    and l.source_intake_id=i.id and l.revoked_at is null and (l.expires_at is null or l.expires_at>clock_timestamp())
+    and l.recovery_pin_locked_at is null and l.recovery_pin_hash=checked_hash and l.token_ciphertext is not null
+    and l.recovery_pin_updated_at is not distinct from candidate.recovery_pin_updated_at for update;
+  if not found then return private.customer_portal_intake_failure(all_scopes,'invalid_credentials'); end if;
   update private.customer_portal_links set recovery_pin_failed_total=0 where id=winner.id;
+  delete from private.customer_portal_intake_auth_failures where scope_key=any(scopes);
   perform private.customer_portal_audit(winner,'intake_pin_recovered',null,'{}');
   return (select jsonb_build_object('ok',true,'token',private.customer_portal_decrypt(winner.token_ciphertext),'linkId',winner.id,
     'baseName',base_name,'nameSuffix',name_suffix,'hasCollision',has_collision,'customerName',display_name)
@@ -780,6 +859,9 @@ declare
 begin
   if exists(select from public.events where (team_id,id)=(l.team_id,l.event_id) and status in ('closed','archived')) then
     raise exception 'Event closed.' using errcode='23514';
+  end if;
+  if l.source_intake_id is null then
+    raise exception '只有通过公开招募链接加入的客户才能设置 6 位跨设备找回码。' using errcode='23514';
   end if;
   result:=private.customer_portal_replay(scope,p_operation_id,command,fingerprint);
   if result is not null then return result; end if;
@@ -836,10 +918,21 @@ begin
   return private.event_customer_identity_json(t,e,c);
 end $$;
 
+create function private.event_customer_has_frozen_tasks(t uuid,e uuid,c uuid) returns boolean
+language sql stable set search_path = '' as $$
+  select exists(select from public.booth_tasks task
+    join public.source_requests r on (r.team_id,r.event_id,r.id)=(task.team_id,task.event_id,task.source_request_id)
+    left join private.task_booth_request_edits edit on (edit.team_id,edit.event_id,edit.source_request_id)=(r.team_id,r.event_id,r.id)
+    where (task.team_id,task.event_id)=(t,e) and task.archived_at is null
+      and c in (coalesce(edit.customer_id,r.customer_id),coalesce(edit.imported_note_customer_id,r.customer_id))
+      and private.field_settlement_day_frozen(t,e,private.field_task_day(t,e,task.id)));
+$$;
+revoke all on function private.event_customer_has_frozen_tasks(uuid,uuid,uuid) from public, anon, authenticated, service_role;
+
 create function private.customer_portal_change_identity(t uuid,e uuid,c uuid,op uuid,base text,suffix text,actor uuid,l private.customer_portal_links)
 returns jsonb language plpgsql volatile set search_path = '' as $$
 declare scope text:=case when actor is null then 'portal:'||l.id else 'manager:'||actor end;
-  fingerprint text:=private.customer_portal_payload_hash(jsonb_build_array(t,e,c,base,suffix)); result jsonb;
+  fingerprint text:=private.customer_portal_payload_hash(jsonb_build_array(t,e,c,base,suffix)); result jsonb; previous_name text;
 begin
   if private.customer_portal_intake_event_closed(t,e) then raise exception 'Event closed.' using errcode='23514'; end if;
   result:=private.customer_portal_replay(scope,op,'customer_identity_updated',fingerprint);
@@ -847,7 +940,16 @@ begin
   if not exists(select from private.event_active_customer_ids(t,e) a where a.customer_id=c) then
     raise exception 'Event customer unavailable.' using errcode='42501';
   end if;
+  if private.event_customer_has_frozen_tasks(t,e,c) then
+    raise exception '涉及的活动日已正式结算，无法修改客户。' using errcode='23514';
+  end if;
+  select display_name into strict previous_name from private.event_customer_identity_info(t,e,c);
   result:=private.event_customer_write_identity(t,e,c,base,suffix);
+  if previous_name is distinct from result->>'displayName' then
+    insert into public.event_changes(team_id,event_id,op_id,command_type,changes)
+      values(t,e,gen_random_uuid(),'customer_identity_updated',
+        jsonb_build_array(jsonb_build_object('entity','customer_identity_updated','entityId',c,'action','upsert')));
+  end if;
   if l.id is not null then
     perform private.customer_portal_audit(l,'customer_identity_updated',actor,'{}');
   else
@@ -1176,6 +1278,453 @@ begin
   return old;
 end $$;
 
+create or replace function private.create_customer_portal_link(p_team_id uuid,p_event_id uuid,p_operation_id uuid,
+  p_customer_id uuid default null,p_customer_name text default null,p_access_mode text default 'read_only',
+  p_expires_at timestamptz default null,p_rotate boolean default false,
+  p_expected_link_id uuid default null,p_expected_revision integer default null,
+  p_field_policy_override jsonb default null,p_notice_override jsonb default null,
+  p_realtime_mode text default 'keep',p_allow_realtime_import_override boolean default null,
+  p_cutoff_locked boolean default null,p_chat_permissions_mode text default 'keep',p_chat_permissions jsonb default null,
+  p_policy_mode text default null,p_notice_mode text default null) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare
+  v_actor uuid:=private.customer_portal_manager(p_team_id,p_event_id);
+  v_scope text:='manager:'||v_actor;
+  v_name text:=nullif(private.task_entry_customer_name(p_customer_name),'');
+  v_duplicate_name constant text:='A customer with this name already exists. Select the customer from the list.';
+  v_team_member boolean;
+  v_hash text:=private.customer_portal_payload_hash(jsonb_build_array(p_team_id,p_event_id,p_customer_id,p_customer_name,
+    p_access_mode,p_expires_at at time zone 'UTC',p_rotate,p_expected_link_id,p_expected_revision)
+    || case when p_field_policy_override is null and p_notice_override is null then '[]'::jsonb
+      else jsonb_build_array(p_field_policy_override,p_notice_override) end
+    || case when p_realtime_mode='keep' and p_allow_realtime_import_override is null and p_cutoff_locked is null
+      and p_chat_permissions_mode='keep' and p_chat_permissions is null then '[]'::jsonb
+      else jsonb_build_array(p_realtime_mode,p_allow_realtime_import_override,p_cutoff_locked,p_chat_permissions_mode,p_chat_permissions) end
+    || case when coalesce(p_policy_mode,'keep')='keep' and coalesce(p_notice_mode,'keep')='keep' then '[]'::jsonb
+      else jsonb_build_array(coalesce(p_policy_mode,'keep'),coalesce(p_notice_mode,'keep')) end);
+  v_result jsonb;
+  v_receipt jsonb;
+  v_customer uuid:=p_customer_id;
+  v_source_system text;
+  v_existing private.customer_portal_links;
+  v_grants jsonb;
+  v_policy_override jsonb;
+  v_notice record;
+  v_token text;
+  v_link private.customer_portal_links;
+begin
+  v_result:=private.customer_portal_replay(v_scope,p_operation_id,'link_created',v_hash);
+  if v_result is not null then
+    select * into v_link from private.customer_portal_links
+      where (team_id,event_id,id)=(p_team_id,p_event_id,(v_result #>> '{link,linkId}')::uuid);
+    return jsonb_set(v_result, '{link,token}', case when found and v_link.revoked_at is null and v_link.token_ciphertext is not null
+      then to_jsonb(private.customer_portal_decrypt(v_link.token_ciphertext)) else 'null'::jsonb end);
+  end if;
+  if (p_realtime_mode in ('keep','inherit','custom')) is not true
+    or (p_realtime_mode='custom')<>(p_allow_realtime_import_override is not null)
+    or (p_chat_permissions_mode in ('keep','inherit','custom')) is not true
+    or (p_chat_permissions_mode='custom')<>(p_chat_permissions is not null) then
+    raise exception 'Invalid override mode or value.' using errcode='22023';
+  end if;
+  if p_chat_permissions_mode='custom' then
+    v_grants:=private.customer_portal_parse_chat_permissions(p_team_id,p_event_id,p_chat_permissions);
+  end if;
+  if coalesce(p_policy_mode,'keep') not in ('keep','inherit','custom') or coalesce(p_notice_mode,'keep') not in ('keep','inherit','custom')
+    or (p_policy_mode='custom' and p_field_policy_override is null) or (p_policy_mode='inherit' and p_field_policy_override is not null)
+    or (p_notice_mode='custom' and p_notice_override is null) or (p_notice_mode='inherit' and p_notice_override is not null) then
+    raise exception 'Invalid policy or notice override mode or value.' using errcode='22023';
+  end if;
+  if p_field_policy_override is not null and not private.customer_portal_valid_field_policy(p_field_policy_override) then
+    raise exception 'Invalid field policy override.' using errcode='22023';
+  end if;
+  perform private.customer_portal_check_event_priorities(p_team_id,p_event_id,p_field_policy_override);
+  if p_notice_override is not null then
+    select * into strict v_notice from private.customer_portal_parse_notice(p_notice_override,p_team_id,p_event_id,v_actor);
+  end if;
+  perform private.customer_portal_settings(p_access_mode,p_expires_at);
+  if (p_customer_id is null)=(v_name is null) or p_rotate is null then
+    raise exception 'Choose one customer or enter one name.' using errcode='22023';
+  end if;
+  if p_rotate and (p_expected_link_id is null or p_expected_revision is null or p_expected_revision<=0) then
+    raise exception 'Choose the current link and revision before rotating.' using errcode='22023';
+  elsif not p_rotate and (p_expected_link_id is not null or p_expected_revision is not null) then
+    raise exception 'Link expectations apply only to rotation.' using errcode='22023';
+  end if;
+  v_team_member:=exists(select from public.team_members tm where (tm.team_id,tm.user_id)=(p_team_id,v_actor)
+    and tm.membership_kind='member' and tm.status='active');
+  if p_customer_id is null then
+    v_name:=nullif(private.task_entry_customer_name(private.demand_text(to_jsonb(p_customer_name),1,200,'customer name')),'');
+  end if;
+  if not v_team_member then
+    with event_customers as (
+      select q.customer_id from public.booth_tasks t join private.task_booth_effective_requests q
+        on (q.team_id,q.event_id,q.id)=(t.team_id,t.event_id,t.source_request_id)
+      where (t.team_id,t.event_id)=(p_team_id,p_event_id) and t.archived_at is null
+      union
+      select l.customer_id from private.customer_portal_links l where (l.team_id,l.event_id)=(p_team_id,p_event_id)
+    )
+    select c.id,c.source_system into v_customer,v_source_system
+    from event_customers ec join private.demand_customers c on (c.team_id,c.id)=(p_team_id,ec.customer_id)
+    where c.id=p_customer_id or (p_customer_id is null and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)
+      and private.customer_portal_name_for_match(c.display_name)=private.customer_portal_name_for_match(v_name))
+    limit 1;
+    if p_customer_id is null then
+      if found then raise exception using errcode='23505',message=v_duplicate_name; end if;
+      raise exception 'Only team members can create new customer records.' using errcode='42501';
+    elsif not found then
+      raise exception 'This customer is unavailable.' using errcode='42501';
+    end if;
+  elsif p_customer_id is null then
+    if exists(select from private.demand_customers c where c.team_id=p_team_id
+      and private.customer_portal_name_for_match(c.display_name)=private.customer_portal_name_for_match(v_name)
+      and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)) then
+      raise exception using errcode='23505',message=v_duplicate_name;
+    end if;
+    insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
+      values(p_team_id,'stallrun.task-entry',encode(sha256(convert_to(v_name,'UTF8')),'hex'),v_name)
+      on conflict (team_id,source_system,customer_ref) do nothing returning id into v_customer;
+    if v_customer is null then raise exception using errcode='23505',message=v_duplicate_name; end if;
+  else
+    select c.source_system into v_source_system from private.demand_customers c
+      where (c.team_id,c.id)=(p_team_id,p_customer_id);
+    if not found then raise exception 'This customer is unavailable.' using errcode='42501'; end if;
+  end if;
+  if private.customer_portal_is_temporary_customer(p_team_id,v_customer,v_source_system) then
+    raise exception 'Temporary field additions cannot use share links.' using errcode='22023';
+  end if;
+  select * into v_existing from private.customer_portal_links where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_customer)
+    and revoked_at is null for update;
+  if p_rotate then
+    if not found or (v_existing.id,v_existing.revision) is distinct from (p_expected_link_id,p_expected_revision) then
+      raise exception 'The share link changed. Refresh before rotating.' using errcode='40001';
+    end if;
+    if p_notice_override is null and p_notice_mode is distinct from 'inherit' then
+      perform private.customer_portal_check_image_access(v_existing.notice_override_images,p_team_id,p_event_id,v_actor);
+    end if;
+    update private.customer_portal_links set revoked_at=clock_timestamp(),revoked_by=v_actor,token_ciphertext=null,
+      updated_at=clock_timestamp(),updated_by=v_actor,revision=revision+1 where id=v_existing.id;
+  elsif found then
+    raise exception 'A link already exists for this customer.' using errcode='23505';
+  end if;
+  v_policy_override:=coalesce(p_field_policy_override,case when p_rotate and p_policy_mode is distinct from 'inherit' then v_existing.field_policy_override end);
+  if p_notice_override is not null then
+    if v_notice.enabled and (v_existing.notice_override_enabled is distinct from true or coalesce(v_existing.notice_override_version,0)=0
+      or (v_existing.notice_override_title,v_existing.notice_override_body,v_existing.notice_override_images)
+        is distinct from (v_notice.title,v_notice.body,v_notice.images)) then
+      v_existing.notice_override_version:=coalesce(v_existing.notice_override_version,0)+1;
+    end if;
+    v_existing.notice_override_enabled:=v_notice.enabled;
+    v_existing.notice_override_title:=v_notice.title;
+    v_existing.notice_override_body:=v_notice.body;
+    v_existing.notice_override_images:=v_notice.images;
+  elsif p_notice_mode='inherit' then
+    v_existing.notice_override_enabled:=null;
+    v_existing.notice_override_title:=null;
+    v_existing.notice_override_body:=null;
+    v_existing.notice_override_images:=null;
+  end if;
+  v_token:=private.customer_portal_random();
+  insert into private.customer_portal_links(team_id,event_id,customer_id,access_mode,expires_at,token_hash,token_hint,
+      token_ciphertext,source_intake_id,created_by,updated_by,field_policy_override,
+      notice_override_enabled,notice_override_title,notice_override_body,notice_override_images,notice_override_version,
+      allow_realtime_import_override,cutoff_locked,chat_permissions_override)
+    values(p_team_id,p_event_id,v_customer,p_access_mode,p_expires_at,private.customer_portal_digest(v_token),right(v_token,4),
+      private.customer_portal_encrypt(v_token),case when p_rotate then v_existing.source_intake_id end,v_actor,v_actor,v_policy_override,
+      v_existing.notice_override_enabled,v_existing.notice_override_title,v_existing.notice_override_body,v_existing.notice_override_images,coalesce(v_existing.notice_override_version,0),
+      case when p_realtime_mode='custom' then p_allow_realtime_import_override
+        when p_rotate and p_realtime_mode='keep' then v_existing.allow_realtime_import_override end,
+      coalesce(p_cutoff_locked,case when p_rotate then v_existing.cutoff_locked end,false),
+      p_chat_permissions_mode='custom' or (p_rotate and p_chat_permissions_mode='keep' and v_existing.chat_permissions_override))
+    returning * into v_link;
+  if p_chat_permissions_mode='custom' then
+    insert into private.customer_portal_chat_permissions(team_id,event_id,link_id,room_id,permission,updated_by)
+    select v_link.team_id,v_link.event_id,v_link.id,g."roomId",g.permission,v_actor
+      from jsonb_to_recordset(v_grants) g("roomId" uuid,permission text);
+  elsif p_rotate and v_link.chat_permissions_override then
+    insert into private.customer_portal_chat_permissions(team_id,event_id,link_id,room_id,permission,updated_by)
+    select v_link.team_id,v_link.event_id,v_link.id,g.room_id,g.permission,v_actor
+      from private.customer_portal_effective_chat_permissions(v_existing) g;
+  end if;
+  perform private.customer_portal_audit(v_link,case when p_rotate then 'link_rotated' else 'link_created' end,v_actor,
+    jsonb_strip_nulls(jsonb_build_object('replacedLinkId',v_existing.id,'accessMode',p_access_mode,'expiresAt',p_expires_at)));
+  v_receipt:=jsonb_build_object('link',private.customer_portal_link_summary(v_link,false),'token',null,'duplicate',true);
+  insert into private.customer_portal_receipts(scope_key,operation_id,command_type,payload_hash,response)
+    values(v_scope,p_operation_id,'link_created',v_hash,v_receipt);
+  return jsonb_build_object('link',private.customer_portal_link_summary(v_link,true),'token',v_token,'duplicate',false);
+end $$;
+
+create or replace function private.task_entry_add(p_team_id uuid,p_event_id uuid,p_operation_id uuid,p_command jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare
+  v_actor uuid:=private.member_actor();
+  v_source constant text:='stallrun.task-entry';
+  v_command constant text:='task_entry_add';
+  v_existing public.operation_receipts%rowtype;
+  v_booth public.event_booths%rowtype;
+  v_map public.event_maps%rowtype;
+  v_day date;
+  v_joined_id uuid;
+  v_booth_name text;
+  v_current_booth_name text;
+  v_expected_booth_name text;
+  v_info_url text;
+  v_info_url_cleared boolean;
+  v_note_version bigint;
+  v_previous_note_text text;
+  v_previous_note_images jsonb;
+  v_hash text;
+  v_name text;
+  v_name_ref text;
+  v_customer_id uuid;
+  v_anchor_task_id uuid;
+  v_priority text; v_priority_mode text;
+  v_note_command jsonb:=p_command->'boothNote';
+  v_note_text text;
+  v_note_images jsonb;
+  v_items jsonb:=p_command->'items';
+  v_item jsonb;
+  v_task_id uuid;
+  v_request_id uuid;
+  v_item_name text;
+  v_quantity integer;
+  v_price bigint;
+  v_limit bigint;
+  v_images jsonb;
+  v_task_ids uuid[]:=array[]::uuid[];
+  v_changes jsonb:='[]'::jsonb;
+  v_revision bigint;
+  v_response jsonb;
+begin
+  if p_operation_id is null or jsonb_typeof(p_command) is distinct from 'object' or octet_length(p_command::text)>131072
+    or jsonb_typeof(p_command->'boothId') is distinct from 'string' or jsonb_typeof(v_items) is distinct from 'array' then
+    raise exception 'Choose a booth and enter the products to purchase.' using errcode='22023';
+  end if;
+  if jsonb_array_length(v_items) not between 1 and 50 then
+    raise exception 'Enter between one and fifty products.' using errcode='22023';
+  end if;
+  if not private.can_manage_event(p_team_id,p_event_id) then
+    raise exception 'An activity manager is required.' using errcode='42501';
+  end if;
+  perform private.lock_member_scope(p_team_id,p_event_id,array[v_actor]);
+  if not private.can_manage_event(p_team_id,p_event_id) then
+    raise exception 'An activity manager is required.' using errcode='42501';
+  end if;
+  select b.* into v_booth from public.event_booths b
+  join public.event_maps m on (m.team_id,m.event_id,m.id)=(b.team_id,b.event_id,b.event_map_id)
+  join public.halls h on (h.team_id,h.id)=(m.team_id,m.hall_id) and h.archived_at is null
+  join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id) and v.archived_at is null
+  where (b.team_id,b.event_id,b.id)=(p_team_id,p_event_id,(p_command->>'boothId')::uuid);
+  if not found then
+    raise exception 'Choose a booth from the current activity map.' using errcode='40001';
+  end if;
+  select * into strict v_map from public.event_maps m where (m.team_id,m.event_id,m.id)=(p_team_id,p_event_id,v_booth.event_map_id);
+  v_day:=v_map.event_day;
+  if not private.can_operate_event_day(p_team_id,p_event_id,v_actor,v_day) then
+    raise exception 'The activity day is unavailable.' using errcode='42501';
+  end if;
+  v_hash:=encode(sha256(convert_to(p_command::text,'UTF8')),'hex');
+  select * into v_existing from public.operation_receipts r
+    where (r.team_id,r.event_id,r.op_id)=(p_team_id,p_event_id,p_operation_id);
+  if found then
+    if (v_existing.actor_id,v_existing.command_type,v_existing.payload_hash) is distinct from (v_actor,v_command,v_hash) then
+      raise exception 'This operation identifier has already been used.' using errcode='23505';
+    end if;
+    return v_existing.response;
+  end if;
+  if not private.task_entry_current_booth(v_booth,v_map) then
+    raise exception 'Choose a booth from the current activity map.' using errcode='40001';
+  end if;
+  if p_command ? 'joinedBoothId' then
+    if jsonb_typeof(p_command->'joinedBoothId') is distinct from 'string' then
+      raise exception 'Select the two halves of the same booth.' using errcode='22023';
+    end if;
+    v_joined_id:=private.ensure_task_joined_booth(v_booth,(p_command->>'joinedBoothId')::uuid);
+  end if;
+  perform private.check_task_booth_overlap(p_team_id,p_event_id,v_booth.id,v_joined_id,null);
+  if not private.task_entry_day_open(p_team_id,p_event_id,v_day) then
+    raise exception 'The activity day no longer accepts requests.' using errcode='23514';
+  end if;
+  v_name:=private.task_entry_customer_name(private.demand_text(p_command->'customerName',1,case when p_command?'customerId' then 218 else 200 end,'customer name'));
+  select priority_mode into strict v_priority_mode from public.events where (team_id,id)=(p_team_id,p_event_id);
+  v_priority:=case when p_command ? 'priority' then p_command->>'priority' else 'normal' end;
+  if v_name='' or v_priority is null or not (private.event_priority_mode_allows(v_priority_mode,v_priority) or (v_priority_mode='off' and v_priority='normal')) then
+    raise exception 'Enter a customer name and a valid priority.' using errcode='22023';
+  end if;
+
+  if p_command ? 'boothName' then
+    v_booth_name:=private.demand_text(p_command->'boothName',1,200,'booth circle name');
+    if private.task_entry_customer_name(v_booth_name)='' then
+      raise exception 'Enter a booth circle name.' using errcode='22023';
+    end if;
+    if p_command ? 'expectedBoothName' and p_command->'expectedBoothName'<>'null'::jsonb then
+      v_expected_booth_name:=private.demand_text(p_command->'expectedBoothName',1,200,'expected booth circle name');
+    end if;
+    -- The activity row lock serializes this check with other entry commands and map replacements.
+    select c.booth_name into v_current_booth_name
+      from private.activity_booth_circles c
+      where (c.team_id,c.event_id,c.event_booth_id)=(p_team_id,p_event_id,v_booth.id)
+        and c.joined_booth_id is not distinct from v_joined_id;
+    if v_booth_name collate "C" is distinct from v_current_booth_name then
+      if v_expected_booth_name collate "C" is distinct from v_current_booth_name then
+        raise exception 'The booth circle name changed. Refresh before saving.' using errcode='40001';
+      end if;
+      insert into private.activity_booth_circles(team_id,event_id,event_booth_id,joined_booth_id,booth_name)
+        values(p_team_id,p_event_id,v_booth.id,v_joined_id,v_booth_name)
+      on conflict (team_id,event_id,event_booth_id,joined_booth_id) do update set booth_name=excluded.booth_name;
+    end if;
+  end if;
+
+  if p_command ? 'boothInfoUrl' then
+    v_info_url:=private.parse_booth_info_url_patch(p_command->'boothInfoUrl');
+    v_info_url_cleared:=v_info_url is null;
+    if v_joined_id is null then
+      update public.event_booths b
+        set info_url=v_info_url,info_url_cleared=v_info_url_cleared
+        where (b.team_id,b.event_id,b.id)=(p_team_id,p_event_id,v_booth.id)
+          and (b.info_url,b.info_url_cleared) is distinct from (v_info_url,v_info_url_cleared);
+    else
+      update private.task_joined_booths j
+        set info_url=v_info_url,info_url_cleared=v_info_url_cleared
+        where (j.team_id,j.event_id,j.id)=(p_team_id,p_event_id,v_joined_id)
+          and (j.info_url,j.info_url_cleared) is distinct from (v_info_url,v_info_url_cleared);
+    end if;
+  end if;
+
+  if v_note_command is not null then
+    if jsonb_typeof(v_note_command) is distinct from 'object'
+      or not (v_note_command ? 'version')
+      or jsonb_typeof(v_note_command->'version') not in ('string','null') then
+      raise exception 'Provide the current booth note version.' using errcode='22023';
+    end if;
+    if v_joined_id is null then
+      select n.version,n.note,n.image_paths into v_note_version,v_previous_note_text,v_previous_note_images
+      from private.booth_task_notes n where (n.team_id,n.event_id,n.event_booth_id)=(p_team_id,p_event_id,v_booth.id);
+    else
+      select j.version,j.note,j.image_paths into v_note_version,v_previous_note_text,v_previous_note_images
+      from private.task_joined_booths j where (j.team_id,j.event_id,j.id)=(p_team_id,p_event_id,v_joined_id);
+    end if;
+    if v_note_version::text is distinct from v_note_command->>'version' then
+      raise exception 'The booth note changed. Refresh before saving.' using errcode='40001';
+    end if;
+    v_note_text:=private.demand_text(v_note_command->'text',0,2000,'booth note');
+    v_note_images:=coalesce(v_previous_note_images,'[]'::jsonb)||
+      private.task_entry_images(v_note_command->'images',p_team_id,p_event_id,v_booth.id,'note',v_actor);
+    select coalesce(jsonb_agg(path order by position),'[]'::jsonb) into v_note_images from (
+      select image.path,min(image.position) position from jsonb_array_elements_text(v_note_images) with ordinality image(path,position)
+      group by image.path
+    ) unique_images;
+    if jsonb_array_length(v_note_images)>10 then
+      raise exception 'Up to ten booth note images are allowed.' using errcode='22023';
+    end if;
+    if (v_note_text,v_note_images) is distinct from (coalesce(v_previous_note_text,''),coalesce(v_previous_note_images,'[]'::jsonb)) then
+      if v_joined_id is null then
+        insert into private.booth_task_notes as current_note(team_id,event_id,event_booth_id,note,image_paths,version)
+          values(p_team_id,p_event_id,v_booth.id,v_note_text,v_note_images,1)
+        on conflict (team_id,event_id,event_booth_id) do update set
+          note=excluded.note,image_paths=excluded.image_paths,version=current_note.version+1;
+      else
+        update private.task_joined_booths j set note=v_note_text,image_paths=v_note_images,version=coalesce(j.version,0)+1
+        where (j.team_id,j.event_id,j.id)=(p_team_id,p_event_id,v_joined_id);
+      end if;
+    end if;
+  end if;
+
+  if p_command ? 'customerId' or p_command ? 'anchorTaskId' then
+    if jsonb_typeof(p_command->'customerId') is distinct from 'string' then
+      raise exception 'Invalid customer ID.' using errcode='22023';
+    end if;
+    begin
+      v_customer_id:=(p_command->>'customerId')::uuid;
+    exception when invalid_text_representation then
+      raise exception 'Invalid customer ID.' using errcode='22023';
+    end;
+    if p_command ? 'anchorTaskId' then
+      if jsonb_typeof(p_command->'anchorTaskId') is distinct from 'string' then
+        raise exception 'Invalid anchor task ID.' using errcode='22023';
+      end if;
+      begin
+        v_anchor_task_id:=(p_command->>'anchorTaskId')::uuid;
+      exception when invalid_text_representation then
+        raise exception 'Invalid anchor task ID.' using errcode='22023';
+      end;
+      perform 1 from public.booth_tasks t
+        join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+        left join private.task_booth_request_edits e on (e.team_id,e.event_id,e.source_request_id)=(r.team_id,r.event_id,r.id)
+        join private.demand_customers c on (c.team_id,c.id)=(t.team_id,coalesce(e.customer_id,r.customer_id))
+        where (t.team_id,t.event_id,t.id)=(p_team_id,p_event_id,v_anchor_task_id) and t.archived_at is null
+          and c.id=v_customer_id and (private.task_entry_customer_name(c.display_name)=v_name or exists (
+        select from private.event_customer_identity_info(p_team_id,p_event_id,c.id) n
+        where v_name in (private.task_entry_customer_name(n.base_name),private.task_entry_customer_name(n.display_name))))
+        for update of t;
+      if not found then
+        raise exception 'The task customer changed. Refresh before saving.' using errcode='40001';
+      end if;
+    elsif not exists(select from private.demand_customers c where (c.team_id,c.id)=(p_team_id,v_customer_id)
+      and (private.task_entry_customer_name(c.display_name)=v_name or exists (
+        select from private.event_customer_identity_info(p_team_id,p_event_id,c.id) n
+        where v_name in (private.task_entry_customer_name(n.base_name),private.task_entry_customer_name(n.display_name))))) then
+      raise exception 'The selected customer no longer matches.' using errcode='40001';
+    end if;
+  else
+    select c.id into v_customer_id from private.demand_customers c
+      where c.team_id=p_team_id and private.task_entry_customer_name(c.display_name)=v_name
+      order by (c.source_system=v_source) desc,(c.source_system='stallrun.field.temporary'),c.id limit 1;
+    if v_customer_id is null then
+      v_name_ref:=encode(sha256(convert_to(v_name,'UTF8')),'hex');
+      insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
+        values(p_team_id,v_source,v_name_ref,v_name) on conflict (team_id,source_system,customer_ref) do nothing;
+      select c.id into v_customer_id from private.demand_customers c
+        where (c.team_id,c.source_system,c.customer_ref)=(p_team_id,v_source,v_name_ref)
+          and c.display_name=v_name;
+      if v_customer_id is null then
+        raise exception 'The customer name could not be matched.' using errcode='23505';
+      end if;
+    end if;
+  end if;
+  insert into private.customer_demands(team_id,event_id,id,event_booth_id,customer_id,priority)
+    values(p_team_id,p_event_id,p_operation_id,v_booth.id,v_customer_id,v_priority);
+
+  for v_item in select value from jsonb_array_elements(v_items) loop
+    if jsonb_typeof(v_item) is distinct from 'object' or jsonb_typeof(v_item->'taskId') is distinct from 'string'
+      or not (v_item ?& array['referenceUnitPriceMinor','maxUnitPriceMinor']) then
+      raise exception 'Provide a task ID and prices for every product.' using errcode='22023';
+    end if;
+    v_task_id:=(v_item->>'taskId')::uuid;
+    if v_task_id=any(v_task_ids) then
+      raise exception 'Each product needs its own task ID.' using errcode='22023';
+    end if;
+    v_item_name:=private.task_entry_customer_name(private.demand_text(v_item->'name',1,300,'item name'));
+    if v_item_name='' then
+      raise exception 'Enter the product name.' using errcode='22023';
+    end if;
+    v_quantity:=private.field_integer(v_item->'quantity',1,1000000);
+    v_price:=case when v_item->'referenceUnitPriceMinor'<>'null'::jsonb
+      then private.field_integer(v_item->'referenceUnitPriceMinor',0,9007199254740991) end;
+    v_limit:=case when v_item->'maxUnitPriceMinor'<>'null'::jsonb
+      then private.field_integer(v_item->'maxUnitPriceMinor',0,9007199254740991) end;
+    v_images:=private.task_entry_images(v_item->'images',p_team_id,p_event_id,v_booth.id,v_task_id::text,v_actor);
+    insert into public.source_requests(team_id,event_id,source_system,external_request_id,raw_payload,payload_hash,
+      requested_booth_code,item_name,quantity_requested,max_unit_price_minor,reference_unit_price_minor,priority,
+      event_booth_id,resolved_at,customer_id,customer_demand_id,joined_booth_id)
+    values(p_team_id,p_event_id,v_source,v_task_id::text,v_item,encode(sha256(convert_to(v_item::text,'UTF8')),'hex'),
+      v_booth.normalized_booth_code,v_item_name,v_quantity,v_limit,v_price,v_priority,v_booth.id,now(),v_customer_id,p_operation_id,v_joined_id)
+    returning id into v_request_id;
+    insert into public.booth_tasks(id,team_id,event_id,source_request_id,event_booth_id,field_request_images)
+      values(v_task_id,p_team_id,p_event_id,v_request_id,v_booth.id,v_images);
+    v_task_ids:=array_append(v_task_ids,v_task_id);
+    v_changes:=v_changes||jsonb_build_array(
+      jsonb_build_object('entity','source_request','entityId',v_request_id,'action','upsert'),
+      jsonb_build_object('entity','booth_task','entityId',v_task_id,'action','upsert','eventDay',v_day));
+  end loop;
+  insert into public.event_changes(team_id,event_id,op_id,command_type,changes)
+    values(p_team_id,p_event_id,p_operation_id,v_command,v_changes) returning revision into v_revision;
+  v_response:=jsonb_build_object('taskIds',to_jsonb(v_task_ids),'revision',v_revision::text);
+  insert into public.operation_receipts(team_id,event_id,op_id,actor_id,command_type,payload_hash,outcome,revision,response)
+    values(p_team_id,p_event_id,p_operation_id,v_actor,v_command,v_hash,'accepted',v_revision,v_response);
+  return v_response;
+end;
+$$;
+
 create or replace function private.customer_portal_link_summary(l private.customer_portal_links, p_include_token boolean default false)
 returns jsonb language sql stable security invoker set search_path = '' as $$
   select jsonb_build_object(
@@ -1245,6 +1794,16 @@ begin
       and a.event_kind in ('link_created','link_rotated','link_updated','link_revoked','portal_accessed',
         'demand_added','demand_edited','demand_removed','chat_permissions_updated','chat_message_sent')
     order by a.occurred_at desc,a.id limit 50
+  ), intake_recent as (
+    select a.*,n.display_name customer_name,case when a.actor_kind='manager' then coalesce(nullif(tm.display_name,''),'成员')
+      else '客户自主维护（'||coalesce(nullif(n.display_name,''),'客户')||'）' end actor_name
+    from private.customer_portal_events a
+    join private.demand_customers c on (c.team_id,c.id)=(a.team_id,a.customer_id)
+    cross join lateral private.event_customer_identity_info(a.team_id,a.event_id,a.customer_id) n
+    left join public.team_members tm on (tm.team_id,tm.user_id)=(a.team_id,a.actor_user_id)
+    where (a.team_id,a.event_id)=(p_team_id,p_event_id)
+      and a.event_kind in ('intake_claimed','intake_pin_set','intake_pin_cleared','intake_pin_recovered','customer_identity_updated')
+    order by a.occurred_at desc,a.id limit 50
   )
   select jsonb_build_object('eventId',e.id,'eventName',e.name,'eventPriorityMode',e.priority_mode,'eventStatus',case when e.status='settling' then 'active' else e.status end,
     'isTeamMember',v_team_member,
@@ -1273,6 +1832,9 @@ begin
     'recentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
       'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
       'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from recent),'[]'::jsonb),
+    'intakeRecentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
+      'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
+      'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from intake_recent),'[]'::jsonb),
     'extendedRecentEvents',coalesce((select jsonb_agg(jsonb_build_object('id',id,'linkId',link_id,'customerId',customer_id,
       'customerName',customer_name,'eventKind',event_kind,'actorKind',actor_kind,'actorName',actor_name,
       'details',details,'occurredAt',occurred_at) order by occurred_at desc,id) from extended_recent),'[]'::jsonb))
@@ -1392,7 +1954,8 @@ begin
 
   return jsonb_build_object('portal',jsonb_build_object('chatImagesSupported',true,'linkId',v_link.id,'eventName',v_event.name,
     'eventStatus',case when v_event.status='settling' then 'active' else v_event.status end,
-    'identity',identity||jsonb_build_object('canEditIdentity',not v_closed and not v_finalized),
+    'identity',identity||jsonb_build_object('canEditIdentity',not v_closed and not v_finalized
+      and not private.event_customer_has_frozen_tasks(v_link.team_id,v_link.event_id,v_link.customer_id)),
     'recoveryPin',jsonb_build_object('enabled',v_link.recovery_pin_hash is not null,'updatedAt',v_link.recovery_pin_updated_at,
       'locked',v_link.recovery_pin_locked_at is not null,'fromPublicIntake',v_link.source_intake_id is not null),
     'eventClosed',v_closed,'eventFinalized',v_finalized,'customerName',v_customer,'accessMode',v_link.access_mode,'effectiveCanEdit',v_edit,
@@ -1415,13 +1978,14 @@ begin
     raise exception 'This activity is unavailable.' using errcode='42501';
   end if;
   return query
+    with labels as materialized (select * from private.event_customer_identities_map(p_team_id,p_event_id))
     select jsonb_build_object(
       'taskId',t.id,'taskVersion',t.version::text,'requestId',r.id,'eventBoothId',l.booth_group_id,'eventMapId',coalesce(l.map_id::text,''),
       'boothIsMapped',l.mapped_booth_id is not null,'eventDay',l.event_day,'venueName',v.name,'hallName',h.name,
       'boothCode',l.booth_code,'boothName',circle.booth_name,'sourceSystem',coalesce(c.source_system,r.source_system),
       'sourceType',r.source_type,'externalOrderId',r.external_order_id,'externalItemId',r.external_item_id,
       'customerRef',coalesce(c.customer_ref,r.id::text),
-      'customerName',coalesce((select display_name from private.event_customer_identity_info(p_team_id,p_event_id,c.id)),'未指定客户'),'itemName',effective.item_name,'quantityRequested',effective.quantity_requested,'unitLabel',coalesce(r.unit_label,'件'),
+      'customerName',coalesce(labels.display_name,'未指定客户'),'itemName',effective.item_name,'quantityRequested',effective.quantity_requested,'unitLabel',coalesce(r.unit_label,'件'),
       'maxUnitPriceMinor',effective.max_unit_price_minor,'priority',effective.priority,'note',effective.note,
       'requestImage',case when r.customer_demand_id is not null then private.task_product_images(t,r)
         when private.can_operate_event_day(l.team_id,l.event_id,v_user,private.event_booth_day(l.team_id,l.event_id,l.source_booth_id))
@@ -1447,6 +2011,7 @@ begin
     from public.booth_tasks t
     join public.source_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
     join private.task_booth_effective_requests effective on (effective.team_id,effective.event_id,effective.id)=(r.team_id,r.event_id,r.id)
+    left join labels on labels.customer_id=effective.customer_id
     left join private.demand_customers c on (c.team_id,c.id)=(r.team_id,effective.customer_id)
     join private.field_task_locations l on (l.team_id,l.event_id,l.task_id)=(t.team_id,t.event_id,t.id)
     join public.halls h on (h.team_id,h.id)=(l.team_id,l.hall_id)
@@ -1629,70 +2194,29 @@ begin
 end;
 $$;
 
-create or replace function private.field_snapshot(p_team_id uuid,p_event_id uuid)
-returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare
-  v_user uuid := private.member_actor();
-  v_event public.events%rowtype;
-  v_final public.settlement_versions%rowtype;
-  v_open boolean;
-  v_full boolean:=private.has_full_event_access(p_team_id,p_event_id,v_user);
-  v_tasks jsonb;
-  v_remaining integer;
-  v_pending_prices integer;
-  v_known numeric;
+-- Project labels onto the already-authorized task set once, including events without product edits.
+create or replace function private.field_edits_snapshot(p_team_id uuid,p_event_id uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare base jsonb:=private.field_booth_purchase_snapshot(p_team_id,p_event_id); adjusted jsonb;
 begin
-  if not v_full and not private.has_day_event_access(p_team_id,p_event_id,v_user) then
-    raise exception 'The activity is unavailable.' using errcode='42501';
-  end if;
-  select * into strict v_event from public.events e where (e.team_id,e.id)=(p_team_id,p_event_id);
-  select * into v_final from public.settlement_versions s
-  where (s.team_id,s.event_id)=(p_team_id,p_event_id) and s.status='finalized'
-  order by s.version desc limit 1;
-  v_open := v_event.status not in ('closed','archived') and v_final.id is null;
-
-  select coalesce(jsonb_agg(jsonb_build_object(
-    'taskId',t.id,'customerName',(select n.display_name from private.task_booth_effective_requests r
-      cross join lateral private.event_customer_identity_info(t.team_id,t.event_id,r.customer_id) n
-      where (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)),'version',t.version::text,'assignedTo',null,
-    'executionStatus',t.execution_status,'resultStatus',t.result_status,'provisional',t.provisional_result,
-    'purchase',case when p.id is not null then jsonb_build_object(
-      'id',p.id,'quantity',p.quantity,'unitPriceMinor',p.unit_price_minor,
-      'amountMinor',p.amount_minor,'note',p.note,'resultStatus',p.result_status,
-      'recordedBy',p.recorded_by,'recordedAt',p.recorded_at
-    ) else null end
-  ) order by t.id),'[]'::jsonb),
-    count(*) filter (where p.id is null)::integer,
-    count(*) filter (where p.id is not null and p.amount_minor is null)::integer,
-    coalesce(sum(p.amount_minor),0)
-    into v_tasks,v_remaining,v_pending_prices,v_known
-  from public.booth_tasks t
-  left join private.field_latest_purchases(p_team_id,p_event_id) p on p.task_id=t.id
-  where (t.team_id,t.event_id)=(p_team_id,p_event_id)
-    and t.archived_at is null
-    and private.can_operate_event_day(t.team_id,t.event_id,v_user,private.field_task_day(t.team_id,t.event_id,t.id));
-
-  -- Older unresolved requests may not yet have a booth task. They still block
-  -- settlement, so report them among the remaining original requests.
-  select v_remaining+count(*)::integer into v_remaining from public.source_requests r
-  where (r.team_id,r.event_id)=(p_team_id,p_event_id) and (v_full or
-    private.can_operate_event_day(r.team_id,r.event_id,v_user,private.event_booth_day(r.team_id,r.event_id,r.event_booth_id))) and not exists(
-    select 1 from public.booth_tasks t where (t.team_id,t.event_id,t.source_request_id)=(r.team_id,r.event_id,r.id)
-  );
-
-  return jsonb_build_object(
-    'tasks',v_tasks,'revision',v_event.last_revision::text,'startsAt',v_event.starts_at,
-    'canWrite',v_open,
-    'canFinalize',v_open and private.can_manage_event(p_team_id,p_event_id),
-    'finalized',v_final.id is not null,'settlementId',case when v_full then v_final.id end,
-    'remainingCount',v_remaining,'pendingPriceCount',v_pending_prices,
-    'knownTotalMinor',case when v_known<=9007199254740991 then v_known end,
-    'totalMinor',case when v_full and v_final.id is not null then v_final.total_minor
-      when jsonb_array_length(v_tasks)>0 and v_remaining=0 and v_pending_prices=0
-        and v_known<=9007199254740991 then v_known end
-  );
-end;
-$$;
+  with labels as materialized (select * from private.event_customer_identities_map(p_team_id,p_event_id)),
+  scopes as (
+    select distinct ed.booth_id,ed.event_day from private.field_booth_product_edits ed
+    where (ed.team_id,ed.event_id)=(p_team_id,p_event_id) and private.can_operate_event_day(p_team_id,p_event_id,private.member_actor(),ed.event_day)
+  ), edits as (
+    select unnest(g.task_ids) id,ed.fields from scopes s cross join lateral private.field_edit_products(p_team_id,p_event_id,s.booth_id,s.event_day) g
+    join private.field_booth_product_edits ed on (ed.team_id,ed.event_id,ed.booth_id,ed.product_key,ed.roster)=(p_team_id,p_event_id,s.booth_id,g.product_key,g.roster)
+      and ed.event_day is not distinct from s.event_day
+  )
+  select coalesce(jsonb_agg(task||jsonb_build_object('customerName',labels.display_name)
+    ||case when edits.id is not null then jsonb_build_object('boothProductEdit',edits.fields) else '{}'::jsonb end order by ord),'[]')
+    into adjusted from jsonb_array_elements(base->'tasks') with ordinality tasks(task,ord)
+    join public.booth_tasks t on (t.team_id,t.event_id,t.id)=(p_team_id,p_event_id,(task->>'taskId')::uuid)
+    left join private.task_booth_effective_requests r on (r.team_id,r.event_id,r.id)=(t.team_id,t.event_id,t.source_request_id)
+    left join labels on labels.customer_id=r.customer_id
+    left join edits on edits.id=t.id;
+  return jsonb_set(base,'{tasks}',adjusted);
+end $$;
 
 create or replace function private.list_field_booth_purchase_allocations(p_team_id uuid,p_event_id uuid,p_expected_user_id uuid,p_event_day date,p_all_days boolean)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
@@ -1780,10 +2304,11 @@ declare
   v_target record;
   v_candidate record;
   v_checked_at timestamptz := clock_timestamp(); -- Evaluated after acquiring the event lock.
+  v_match_rank integer:=0;
   v_mode text;
   v_plan jsonb;
 begin
-  if v_name is null or length(v_name)>200 then
+  if v_name is null or length(v_name)>218 then
     raise exception '请输入有效的客户名（1–200 字）。' using errcode='22023';
   end if;
   if exists(select from public.events where (team_id,id)=(p_team_id,p_event_id) and status in ('closed','archived')) then
@@ -1805,23 +2330,29 @@ begin
         (array_agg(id) filter (where revoked_at is null and (expires_at is null or expires_at>v_checked_at)))[1] usable_id
       from private.customer_portal_links where (team_id,event_id)=(p_team_id,p_event_id) group by customer_id
     )
-    select c.id,coalesce(i.base_name,c.display_name) display_name,coalesce(n.tasks,0) tasks,l.open_id,l.usable_id
+    select c.id,coalesce(labels.display_name,i.base_name,c.display_name) display_name,
+      coalesce(i.base_name,c.display_name) base_name,coalesce(n.tasks,0) tasks,l.open_id,l.usable_id,
+      case when labels.has_collision and labels.display_name=v_name then 2
+        when private.task_entry_customer_name(coalesce(i.base_name,c.display_name))=v_name then 1 else 0 end match_rank
     from private.demand_customers c left join counts n on n.id=c.id left join links l on l.customer_id=c.id
     left join private.event_customer_identities i on (i.team_id,i.event_id,i.customer_id)=(p_team_id,p_event_id,c.id)
+    left join private.event_customer_identities_map(p_team_id,p_event_id) labels on labels.customer_id=c.id
     where c.team_id=p_team_id and (n.id is not null or l.customer_id is not null)
-      and (c.id=p_source_customer_id or private.task_entry_customer_name(coalesce(i.base_name,c.display_name))=v_name)
+      and (c.id=p_source_customer_id or private.task_entry_customer_name(coalesce(i.base_name,c.display_name))=v_name
+        or labels.display_name=v_name)
       and not private.customer_portal_is_temporary_customer(p_team_id,c.id,c.source_system)
-    order by (c.id=p_source_customer_id) desc, (c.source_system='stallrun.task-entry') desc,c.id
+    order by match_rank desc,(c.id=p_source_customer_id) desc,(c.source_system='stallrun.task-entry') desc,c.id
   loop
     if v_candidate.id=p_source_customer_id then v_source:=v_candidate; end if;
-    if private.task_entry_customer_name(v_candidate.display_name)=v_name then
-      if v_target.id is null then v_target:=v_candidate;
-      elsif v_target.id<>p_source_customer_id then
+    if v_candidate.match_rank>0 then
+      if v_target.id is null then v_target:=v_candidate; v_match_rank:=v_candidate.match_rank;
+      elsif v_candidate.match_rank=v_match_rank and (v_match_rank=2 or v_target.id<>p_source_customer_id) then
         raise exception '本活动有多个同名客户，请先为其中一位改名。' using errcode='22023';
       end if;
     end if;
   end loop;
   if v_source.id is null then raise exception '本活动中找不到该客户。' using errcode='42501'; end if;
+  if v_target.id is null and length(v_name)>200 then raise exception '客户名不能超过 200 字。' using errcode='22023'; end if;
   v_mode:=case when v_target.id=v_source.id then 'noop' when v_target.id is null then 'rename' else 'merge' end;
   -- Use the task's current location, including day overrides and undated maps.
   -- Imported notes can still belong to the source after an individual item was reassigned.
@@ -1895,8 +2426,15 @@ begin
       end if;
     end if;
 
-    -- A global dictionary match can have a different event-local name. Never implicitly merge an active identity.
-    if v_plan->>'mode'='rename' and exists(select from private.event_active_customer_ids(p_team_id,p_event_id) a where a.customer_id=v_target) then
+    -- Reuse a dictionary entry only when it has no history in this event.
+    if v_plan->>'mode'='rename' and (
+      exists(select from private.event_active_customer_ids(p_team_id,p_event_id) a where a.customer_id=v_target)
+      or exists(select from private.customer_portal_links where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_target))
+      or exists(select from private.event_customer_identities where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_target))
+      or exists(select from public.source_requests where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_target))
+      or exists(select from public.field_chat_messages where (team_id,event_id,portal_customer_id)=(p_team_id,p_event_id,v_target))
+      or exists(select from private.demand_booth_customer_notes where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_target))
+      or exists(select from private.demand_joined_booth_customer_notes where (team_id,event_id,customer_id)=(p_team_id,p_event_id,v_target))) then
       insert into private.demand_customers(team_id,source_system,customer_ref,display_name)
         values(p_team_id,'stallrun.task-entry',gen_random_uuid()::text,v_name) returning id into v_target;
     end if;
@@ -1986,7 +2524,8 @@ begin
     if v_plan->>'mode'='rename' then
       perform private.event_customer_write_identity(p_team_id,p_event_id,v_target,v_name,null);
     else
-      perform private.event_customer_ensure_collision_suffixes(p_team_id,p_event_id,v_plan->>'targetName');
+      perform private.event_customer_ensure_collision_suffixes(p_team_id,p_event_id,
+        (select base_name from private.event_customer_identity_info(p_team_id,p_event_id,v_target)));
     end if;
     insert into public.event_changes(team_id,event_id,op_id,command_type,changes)
       values(p_team_id,p_event_id,p_operation_id,v_command,jsonb_build_array(jsonb_build_object(

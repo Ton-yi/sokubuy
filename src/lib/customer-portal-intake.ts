@@ -319,7 +319,7 @@ export async function recoverCustomerPortalIntakeLink(
       || typeof row.linkId !== 'string' || !UUID_RE.test(row.linkId)
       || typeof row.customerName !== 'string'
       || typeof row.baseName !== 'string'
-      || typeof row.nameSuffix !== 'string'
+      || (row.nameSuffix !== null && typeof row.nameSuffix !== 'string')
       || typeof row.hasCollision !== 'boolean'
     ) {
       throw new Error(msg);
@@ -330,7 +330,7 @@ export async function recoverCustomerPortalIntakeLink(
       linkId: row.linkId,
       customerName: row.customerName,
       baseName: row.baseName,
-      nameSuffix: row.nameSuffix,
+      nameSuffix: row.nameSuffix as string | null,
       hasCollision: row.hasCollision,
     };
   });
@@ -386,7 +386,7 @@ export async function updateCustomerPortalIdentity(
   }
   const suffix = input.nameSuffix?.trim() || null;
   if (suffix !== null && !isValidCustomerSuffix(suffix)) {
-    throw new Error('尾码须为 1 至 16 个字符，且不可包含 # 或控制字符。');
+    throw new Error('尾码须为 1 至 16 个字符，且不可包含空格、# 或控制字符。');
   }
   const client = getCustomerPortalAnonClient(clientOverride);
   if (!client) throw new Error('云端服务尚未配置。');
@@ -563,7 +563,7 @@ export async function updateEventCustomerIdentity(
   }
   const suffix = input.nameSuffix?.trim() || null;
   if (suffix !== null && !isValidCustomerSuffix(suffix)) {
-    throw new Error('尾码须为 1 至 16 个字符，且不可包含 # 或控制字符。');
+    throw new Error('尾码须为 1 至 16 个字符，且不可包含空格、# 或控制字符。');
   }
   const { client, teamId, eventId, userId } = scope;
   return withFieldRequestDeadline(signal, async deadline => {

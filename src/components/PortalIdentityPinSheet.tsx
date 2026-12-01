@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -201,9 +201,20 @@ export function PortalIdentityPinDialog({
   const [pinClearing, setPinClearing] = useState<boolean>(false);
 
   const [copied, setCopied] = useState<boolean>(false);
+  const wasOpenRef = useRef<boolean>(false);
+  const lastTokenRef = useRef<string>(token);
+  const identityOpRef = useRef<{ key: string; id: string } | null>(null);
+  const pinOpRef = useRef<{ key: string; id: string } | null>(null);
+  const activeCtrlRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => { activeCtrlRef.current?.abort(); }, []);
 
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    const tokenChangedWhileOpen = open && lastTokenRef.current !== token;
+    wasOpenRef.current = open;
+    lastTokenRef.current = token;
+    if (!justOpened && !tokenChangedWhileOpen) return;
     setIdentityError(null);
     setIdentitySaved(false);
     setPinError(null);
@@ -213,7 +224,7 @@ export function PortalIdentityPinDialog({
     setCopied(false);
     setBaseName(identity?.baseName ?? '');
     setNameSuffix(identity?.nameSuffix ?? '');
-  }, [open, identity]);
+  }, [open, token, identity]);
 
   const pinStatusText = useMemo(() => {
     if (!recoveryPin) return '未设置';
@@ -235,24 +246,33 @@ export function PortalIdentityPinDialog({
       return;
     }
     const suffix = nameSuffix.trim() || null;
+    const payloadKey = JSON.stringify({ baseName: trimmed, nameSuffix: suffix });
+    const opId = identityOpRef.current?.key === payloadKey
+      ? identityOpRef.current.id
+      : (identityOpRef.current = { key: payloadKey, id: operationId() }).id;
     setIdentityError(null);
     setIdentitySaved(false);
     setIdentitySaving(true);
+    activeCtrlRef.current?.abort();
     const ctrl = new AbortController();
+    activeCtrlRef.current = ctrl;
     try {
       await updateCustomerPortalIdentity(
         token,
-        operationId(),
+        opId,
         { baseName: trimmed, nameSuffix: suffix },
         ctrl.signal,
       );
+      if (ctrl.signal.aborted) return;
+      identityOpRef.current = null;
       setIdentitySaved(true);
       onUpdated();
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       const message = err instanceof Error ? err.message : '更新客户名称或尾码失败，请重试。';
       setIdentityError(message);
     } finally {
-      setIdentitySaving(false);
+      if (!ctrl.signal.aborted) setIdentitySaving(false);
     }
   }, [baseName, canEditIdentity, nameSuffix, onUpdated, token]);
 
@@ -265,38 +285,56 @@ export function PortalIdentityPinDialog({
       setPinError('两次输入的 6 位找回码不一致，请核对后重试。');
       return;
     }
+    const payloadKey = `set:${pinValue}`;
+    const opId = pinOpRef.current?.key === payloadKey
+      ? pinOpRef.current.id
+      : (pinOpRef.current = { key: payloadKey, id: operationId() }).id;
     setPinError(null);
     setPinSaved(false);
     setPinSaving(true);
+    activeCtrlRef.current?.abort();
     const ctrl = new AbortController();
+    activeCtrlRef.current = ctrl;
     try {
-      await setCustomerPortalRecoveryPin(token, operationId(), pinValue, ctrl.signal);
+      await setCustomerPortalRecoveryPin(token, opId, pinValue, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      pinOpRef.current = null;
       setPinSaved(true);
       setPinValue('');
       setPinConfirm('');
       onUpdated();
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       const message = err instanceof Error ? err.message : '保存 6 位找回码失败，请重试。';
       setPinError(message);
     } finally {
-      setPinSaving(false);
+      if (!ctrl.signal.aborted) setPinSaving(false);
     }
   }, [onUpdated, pinConfirm, pinValue, token]);
 
   const handlePinClear = useCallback(async () => {
+    const payloadKey = 'clear';
+    const opId = pinOpRef.current?.key === payloadKey
+      ? pinOpRef.current.id
+      : (pinOpRef.current = { key: payloadKey, id: operationId() }).id;
     setPinError(null);
     setPinSaved(false);
     setPinClearing(true);
+    activeCtrlRef.current?.abort();
     const ctrl = new AbortController();
+    activeCtrlRef.current = ctrl;
     try {
-      await setCustomerPortalRecoveryPin(token, operationId(), null, ctrl.signal);
+      await setCustomerPortalRecoveryPin(token, opId, null, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      pinOpRef.current = null;
       setPinSaved(true);
       onUpdated();
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       const message = err instanceof Error ? err.message : '关闭 6 位找回码失败，请重试。';
       setPinError(message);
     } finally {
-      setPinClearing(false);
+      if (!ctrl.signal.aborted) setPinClearing(false);
     }
   }, [onUpdated, token]);
 
@@ -384,7 +422,7 @@ export function PortalIdentityPinDialog({
                     />
                   </div>
                   <span className="cpi-field__hint">
-                    留空则清除尾码。若仍存在同名客户，系统可能会重新分配。
+                    留空将保留当前尾码。如要消除同名尾码，请直接修改上方的客户名称。
                   </span>
                 </div>
 
@@ -414,28 +452,30 @@ export function PortalIdentityPinDialog({
                 </div>
               </section>
 
-            <section className="cpi-sheet__section" aria-label="跨装置 6 位找回码">
+            <section className="cpi-sheet__section" aria-label={recoveryPin?.fromPublicIntake ? '跨装置 6 位找回码' : '我的专属链接'}>
               <h3 className="cpi-sheet__heading">
                 <KeyRound size={16} aria-hidden="true" />
-                跨装置 6 位找回码
+                {recoveryPin?.fromPublicIntake ? '跨装置 6 位找回码' : '我的专属链接'}
               </h3>
 
-              <div className="cpi-sheet__row">
-                <span className="cpi-sheet__note">当前状态</span>
-                <span
-                  className={`cpi-pill ${
-                    pinStatusTone === 'ok'
-                      ? 'cpi-pill--ok'
-                      : pinStatusTone === 'warn'
-                      ? 'cpi-pill--warn'
-                      : 'cpi-pill--muted'
-                  }`}
-                  style={{ alignSelf: 'flex-start' }}
-                >
-                  <ShieldCheck size={12} aria-hidden="true" />
-                  {pinStatusText}
-                </span>
-              </div>
+              {recoveryPin?.fromPublicIntake ? (
+                <div className="cpi-sheet__row">
+                  <span className="cpi-sheet__note">当前状态</span>
+                  <span
+                    className={`cpi-pill ${
+                      pinStatusTone === 'ok'
+                        ? 'cpi-pill--ok'
+                        : pinStatusTone === 'warn'
+                        ? 'cpi-pill--warn'
+                        : 'cpi-pill--muted'
+                    }`}
+                    style={{ alignSelf: 'flex-start' }}
+                  >
+                    <ShieldCheck size={12} aria-hidden="true" />
+                    {pinStatusText}
+                  </span>
+                </div>
+              ) : null}
 
               <div className="cpi-field">
                 <label className="cpi-field__label">您的专属链接</label>
@@ -462,81 +502,90 @@ export function PortalIdentityPinDialog({
                     )}
                   </button>
                 </div>
-              </div>
-
-              <div className="cpi-field">
-                <label htmlFor="cpi-dialog-pin" className="cpi-field__label">设置 6 位数字找回码</label>
-                <input
-                  id="cpi-dialog-pin"
-                  className="cpi-input cpi-input--pin"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  pattern="[0-9]{6}"
-                  value={pinValue}
-                  onChange={e => setPinValue(sanitizeDigits(e.currentTarget.value, 6))}
-                  placeholder="••••••"
-                  disabled={pinSaving}
-                  autoFocus={focusPin}
-                />
-              </div>
-
-              <div className="cpi-field">
-                <label htmlFor="cpi-dialog-pin-confirm" className="cpi-field__label">再次输入 6 位找回码</label>
-                <input
-                  id="cpi-dialog-pin-confirm"
-                  className="cpi-input cpi-input--pin"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  pattern="[0-9]{6}"
-                  value={pinConfirm}
-                  onChange={e => setPinConfirm(sanitizeDigits(e.currentTarget.value, 6))}
-                  placeholder="••••••"
-                  disabled={pinSaving}
-                />
-                <span className="cpi-field__hint">
-                  设置后，换手机或清除缓存时可在原公开招单链接中凭「客户名 + 6 位找回码」找回本页；不设置仍可继续正常使用。
-                </span>
-              </div>
-
-              {pinError ? (
-                <div className="cpi-alert cpi-alert--danger" role="alert">
-                  <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
-                  <div className="cpi-alert__body">{pinError}</div>
-                </div>
-              ) : null}
-
-              {pinSaved ? (
-                <div className="cpi-alert cpi-alert--ok" role="status">
-                  <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
-                  <div className="cpi-alert__body">6 位找回码设置已更新。</div>
-                </div>
-              ) : null}
-
-              <div className="cpi-card__actions">
-                <button
-                  type="button"
-                  className="cpi-btn cpi-btn--primary"
-                  onClick={handlePinSave}
-                  disabled={pinSaving || pinValue.length !== 6 || pinConfirm.length !== 6}
-                >
-                  {pinSaving ? '保存中…' : recoveryPin?.enabled ? '更新 6 位找回码' : '保存 6 位找回码'}
-                </button>
-                {recoveryPin?.enabled ? (
-                  <button
-                    type="button"
-                    className="cpi-btn cpi-btn--danger"
-                    onClick={handlePinClear}
-                    disabled={pinClearing}
-                  >
-                    <RotateCcw size={14} aria-hidden="true" />
-                    {pinClearing ? '处理中…' : '关闭并清除找回码'}
-                  </button>
+                {!recoveryPin?.fromPublicIntake ? (
+                  <span className="cpi-field__hint">
+                    此链接由主办团队直接生成，若不慎遗失请联系主办团队重新发送。
+                  </span>
                 ) : null}
               </div>
+
+              {recoveryPin?.fromPublicIntake ? (
+                <>
+                  <div className="cpi-field">
+                    <label htmlFor="cpi-dialog-pin" className="cpi-field__label">设置 6 位数字找回码</label>
+                    <input
+                      id="cpi-dialog-pin"
+                      className="cpi-input cpi-input--pin"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      pattern="[0-9]{6}"
+                      value={pinValue}
+                      onChange={e => setPinValue(sanitizeDigits(e.currentTarget.value, 6))}
+                      placeholder="••••••"
+                      disabled={pinSaving}
+                      autoFocus={focusPin}
+                    />
+                  </div>
+
+                  <div className="cpi-field">
+                    <label htmlFor="cpi-dialog-pin-confirm" className="cpi-field__label">再次输入 6 位找回码</label>
+                    <input
+                      id="cpi-dialog-pin-confirm"
+                      className="cpi-input cpi-input--pin"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      pattern="[0-9]{6}"
+                      value={pinConfirm}
+                      onChange={e => setPinConfirm(sanitizeDigits(e.currentTarget.value, 6))}
+                      placeholder="••••••"
+                      disabled={pinSaving}
+                    />
+                    <span className="cpi-field__hint">
+                      设置后，换手机或清除缓存时可在原公开招单链接中凭「客户名 + 6 位找回码」找回本页；不设置仍可继续正常使用。
+                    </span>
+                  </div>
+
+                  {pinError ? (
+                    <div className="cpi-alert cpi-alert--danger" role="alert">
+                      <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
+                      <div className="cpi-alert__body">{pinError}</div>
+                    </div>
+                  ) : null}
+
+                  {pinSaved ? (
+                    <div className="cpi-alert cpi-alert--ok" role="status">
+                      <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
+                      <div className="cpi-alert__body">6 位找回码设置已更新。</div>
+                    </div>
+                  ) : null}
+
+                  <div className="cpi-card__actions">
+                    <button
+                      type="button"
+                      className="cpi-btn cpi-btn--primary"
+                      onClick={handlePinSave}
+                      disabled={pinSaving || pinValue.length !== 6 || pinConfirm.length !== 6}
+                    >
+                      {pinSaving ? '保存中…' : recoveryPin?.enabled ? '更新 6 位找回码' : '保存 6 位找回码'}
+                    </button>
+                    {recoveryPin?.enabled ? (
+                      <button
+                        type="button"
+                        className="cpi-btn cpi-btn--danger"
+                        onClick={handlePinClear}
+                        disabled={pinClearing}
+                      >
+                        <RotateCcw size={14} aria-hidden="true" />
+                        {pinClearing ? '处理中…' : '关闭并清除找回码'}
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
             </section>
           </div>
         </DialogBody>

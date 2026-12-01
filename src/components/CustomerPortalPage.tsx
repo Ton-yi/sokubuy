@@ -2429,10 +2429,17 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         ? '活动期只读'
         : '只读查看';
   const displayCustomerName = portal.customerName.trim() || '未命名客户';
-  const portalUrl = token
-    ? buildCustomerPortalUrl(window.location.origin, window.location.pathname, token)
-    : window.location.href;
-  const hasIdentityOrPinControls = Boolean(portal.identity || portal.recoveryPin);
+  const portalUrl = (() => {
+    if (!token) return window.location.href;
+    try {
+      return buildCustomerPortalUrl(window.location.origin, window.location.pathname, token);
+    } catch {
+      return '';
+    }
+  })();
+  const hasIdentityOrPinControls = Boolean(
+    portal.identity?.hasCollision || portal.identity?.canEditIdentity || portal.recoveryPin?.fromPublicIntake,
+  );
 
   const modeBadges = <>
       {isLiveDirectThrough && (
@@ -2498,7 +2505,11 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           })}
         >
           <KeyRound size={14} aria-hidden="true" />
-          {!isMobileTouch && (portal.recoveryPin?.enabled ? '找回码已设' : '名称 / 找回码')}
+          {!isMobileTouch && (
+            portal.recoveryPin?.fromPublicIntake
+              ? (portal.recoveryPin.enabled ? '找回码已设' : '名称 / 找回码')
+              : '名称 / 尾码'
+          )}
         </Button>
       )}
       {activeNotice && <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"

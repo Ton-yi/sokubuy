@@ -488,7 +488,7 @@ function buildInitialEditorState(
       passcode: defs.passcode,
       answers: [...defs.answers],
     },
-    accessMode: eventSettings.defaultAccessMode === 'read_only' ? 'editable' : eventSettings.defaultAccessMode,
+    accessMode: eventSettings.configured ? eventSettings.defaultAccessMode : 'editable',
     childExpiryMode: 'inherit',
     childExpiryDays: eventSettings.defaultExpiryDays ?? 30,
     overrideRules: false,
@@ -625,7 +625,7 @@ export function CustomerPortalIntakeManager({
       childExpiryMode: editor.childExpiryMode,
       childExpiryDays: editor.childExpiryMode === 'days' ? editor.childExpiryDays : null,
       allowRealtimeImportOverride: editor.overrideRules ? editor.allowRealtimeImport : null,
-      cutoffLocked: editor.overrideRules ? editor.cutoffLocked : eventSettings.cutoffLocked,
+      cutoffLocked: editor.overrideRules ? editor.cutoffLocked : false,
       fieldPolicyOverride: editor.overrideRules ? editor.fieldPolicy : null,
       noticeOverride: editor.overrideRules ? editor.notice : null,
       chatPermissionsOverride: editor.overrideRules && editor.chatPermissionsOverride,
@@ -643,6 +643,7 @@ export function CustomerPortalIntakeManager({
     try {
       if (editor.mode === 'create') {
         await createCustomerPortalIntakeLink(scope, payload, attemptRef.current.id, controller.signal);
+        attemptRef.current = null;
         setEditor(null);
         onChanged({ tone: 'ok', text: '已生成公开招单母链接。外部客户填写名称后将自动派生独立专属子链接。' });
       } else if (editor.editingLink) {
@@ -652,6 +653,7 @@ export function CustomerPortalIntakeManager({
           attemptRef.current.id,
           controller.signal,
         );
+        attemptRef.current = null;
         setEditor(null);
         onChanged({ tone: 'ok', text: '已更新公开招单母链接设置。' });
       }
@@ -733,6 +735,7 @@ export function CustomerPortalIntakeManager({
             size="sm"
             disabled={eventClosed}
             onClick={() => {
+              attemptRef.current = null;
               setEditorError('');
               setEditor(buildInitialEditorState(eventSettings, chatRooms));
             }}
@@ -792,6 +795,7 @@ export function CustomerPortalIntakeManager({
                         variant="ghost"
                         size="sm"
                         onClick={() => {
+                          attemptRef.current = null;
                           setEditorError('');
                           setEditor(buildInitialEditorState(eventSettings, chatRooms, link));
                         }}

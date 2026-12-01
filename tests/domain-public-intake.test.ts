@@ -43,6 +43,8 @@ test('6-digit PIN and collision suffix validation', () => {
   assert.equal(isValidCustomerSuffix('A3F7'), true);
   assert.equal(isValidCustomerSuffix('大阪'), true);
   assert.equal(isValidCustomerSuffix('  ok  '), true);
+  assert.equal(isValidCustomerSuffix('A 1'), false);
+  assert.equal(isValidCustomerSuffix('A　1'), false);
   assert.equal(isValidCustomerSuffix(''), false);
   assert.equal(isValidCustomerSuffix('A#1'), false);
   assert.equal(isValidCustomerSuffix('12345678901234567'), false);
