@@ -1,9 +1,10 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { allowedPrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
 import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ImagePlus, Plus, X } from 'lucide-react';
-import { extractBoothInfoUrlFromPaste, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
@@ -11,22 +12,38 @@ import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
 import { customerNameKey, readLastSelectedCustomerName, sortCustomerCandidates, writeLastSelectedCustomerName, type CustomerSelectionScope } from '../lib/customer-selection-memory.ts';
 import { taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
+import type { TweetAiAuthScope } from '../lib/tweet-ai-autofill.ts';
+import {
+  buildTaskEntryProductsFromAi,
+  detectTweetUrlFromInput,
+  mergeBoothNoticeIntoNote,
+  mergePurchaseLimitsIntoOrderNote,
+  resolveBoothNameApplyAction,
+  resolveCatalogBoothStateForAi,
+  resolveEntryTargetLocationFromAi,
+} from '../lib/tweet-ai-entry-adapters.ts';
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
+import TweetAiAutofillPanel, {
+  TweetUrlQuickTrigger,
+  type TweetAiApplyPayload,
+  type TweetAiBoothContext,
+} from './TweetAiAutofillPanel.tsx';
 import './task-entry.css';
 
 type Props = {
   priorityMode?: EventPriorityMode;
   catalog: TaskEntryCatalog;
-  scope?: CustomerSelectionScope;
+  scope?: CustomerSelectionScope & { client?: SupabaseClient };
   customerTaskCounts?: ReadonlyMap<string, number>;
   initialDay?: string | null;
   initialHallId?: string;
   initialBoothId?: string;
   initialJoinedBoothCode?: string;
+  initialAiPrefill?: TweetAiApplyPayload | null;
   lockedDays?: readonly (string | null)[];
   renderCatalogImages?: (images: readonly FieldDemandImage[]) => ReactNode;
   onSave: (draft: TaskEntryDraft, signal: AbortSignal) => Promise<void>;
@@ -93,7 +110,7 @@ function DraftImages({ images, onRemove, children }: { images: DraftImage[]; chi
   </ul>;
 }
 
-export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
+export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, initialAiPrefill, lockedDays,
   renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
@@ -149,6 +166,12 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState('');
+  const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
+  const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState('');
+  const [pendingAiCircleName, setPendingAiCircleName] = useState<{ key: string; value: string } | null>(null);
+  const initialAiAppliedRef = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const request = useRef<AbortController>(undefined);
   const urlToastTimer = useRef<number>(undefined);
@@ -156,6 +179,21 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const orderNotesId = useId();
   const notesId = useId();
   const circleId = useId();
+  const aiScope = useMemo<TweetAiAuthScope | null>(() => (
+    scope?.client ? { kind: 'member', teamId: scope.teamId, eventId: scope.eventId } : null
+  ), [scope?.client, scope?.teamId, scope?.eventId]);
+  const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    days: catalog.days,
+    halls: catalog.halls.map(item => ({
+      id: item.id,
+      day: item.day,
+      name: item.name,
+      venueName: item.venueName,
+      canAdd: item.canAdd,
+    })),
+    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) =>
+      resolveCatalogBoothStateForAi(catalog.halls, query),
+  }), [catalog]);
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
   const rankedCustomers = useMemo(() => sortCustomerCandidates(catalog.customers, customerTaskCounts ?? new Map(), lastSelectedCustomer),
     [catalog.customers, customerTaskCounts, lastSelectedCustomer]);
@@ -171,6 +209,14 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const boothUrlChanged = Boolean(supportsBoothInfoUrl && boothUrlDraft && boothUrlDraft.value !== boothUrlDraft.original);
   const locked = lockedDays?.includes(day) ?? false;
   const unavailable = !catalog.canAdd || locked || hall?.canAdd === false || !catalog.days.length;
+  const detectedQuickTweetUrl = useMemo(() => (
+    detectTweetUrlFromInput(currentBoothInfoUrl)?.canonicalUrl
+    ?? detectTweetUrlFromInput(boothField.circleNameValue)?.canonicalUrl
+    ?? null
+  ), [currentBoothInfoUrl, boothField.circleNameValue]);
+  const quickTriggerUrl = detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
+    ? detectedQuickTweetUrl
+    : null;
   const hasDraft = Boolean(boothNameError) || isTaskEntryDraftDirty({
     customer,
     baselineCustomer,
@@ -199,13 +245,181 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     onDirtyChangeRef.current?.(false);
   }, []);
 
+  useEffect(() => {
+    if (!pendingAiCircleName || !boothNoteKey || boothLocationError || boothNoteKey !== pendingAiCircleName.key) return;
+    boothField.setCircleName(pendingAiCircleName.value);
+    setPendingAiCircleName(null);
+  }, [boothNoteKey, boothLocationError, pendingAiCircleName]);
+
+  function applyAiPayload(payload: TweetAiApplyPayload) {
+    setError('');
+    setSaved('');
+    setAiNotice('');
+    const notices: string[] = [];
+    const resolved = resolveEntryTargetLocationFromAi(catalog.halls, payload, {
+      lockedDays,
+      requireCanAdd: true,
+    });
+
+    let targetKey: string | null = null;
+    let targetExistingName: string | null = null;
+    let targetExistingUrl: string | null = null;
+    let targetExistingNoteText = '';
+    let targetExistingNoteVersion: string | null = null;
+    let targetHasCatalogImages = false;
+    let targetCatalogUploadCount = 0;
+    let targetSupportsUrl = false;
+
+    if (resolved.matched && resolved.hallId && resolved.boothCode) {
+      setDay(resolved.day);
+      setHallId(resolved.hallId);
+      boothField.reset(resolved.boothCode);
+      targetKey = resolved.boothNoteKey;
+      targetExistingName = resolved.existingBoothName;
+      targetExistingUrl = resolved.existingBoothInfoUrl;
+      targetExistingNoteText = resolved.existingBoothNoteText;
+      targetExistingNoteVersion = resolved.existingBoothNoteVersion;
+      targetHasCatalogImages = resolved.hasCatalogImages;
+      targetCatalogUploadCount = resolved.existingCatalogUploadCount;
+      targetSupportsUrl = resolved.supportsBoothInfoUrl;
+    } else {
+      if (resolved.lockedDayBlocked) {
+        notices.push('AI 识别到的活动日已结算，未能自动切换日期，请手动选择可用日期与摊位。');
+      } else if (resolved.hallId) {
+        setDay(resolved.day);
+        setHallId(resolved.hallId);
+        boothField.reset();
+        if (payload.boothCode) {
+          notices.push(`AI 识别到摊位「${payload.boothCode}」，未在当前地图中匹配，请手动核对摊位号。`);
+        }
+      } else if (resolved.day !== null && catalog.days.includes(resolved.day)) {
+        setDay(resolved.day);
+        const availableHalls = catalog.halls.filter(current => current.day === resolved.day);
+        setHallId(availableHalls.length === 1 ? availableHalls[0].id : '');
+        boothField.reset();
+        if (payload.boothCode) {
+          notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动选择展厅与摊位。`);
+        }
+      } else {
+        if (payload.boothCode) {
+          notices.push(`AI 识别到摊位「${payload.boothCode}」，未在可用展厅地图中匹配，请手动核对位置。`);
+        }
+        if (booth && !boothLocationError && boothNoteKey) {
+          targetKey = boothNoteKey;
+          targetExistingName = existingBoothName;
+          targetExistingUrl = existingBoothInfoUrl;
+          targetExistingNoteText = boothNote?.text ?? '';
+          targetExistingNoteVersion = boothNote?.version ?? null;
+          targetHasCatalogImages = catalogImages.length > 0;
+          targetCatalogUploadCount = boothUploadCount;
+          targetSupportsUrl = supportsBoothInfoUrl;
+        }
+      }
+    }
+
+    if (targetKey) {
+      const nextCircleName = resolveBoothNameApplyAction({
+        existingBoothName: targetExistingName,
+        aiCircleName: payload.circleName,
+        mode: 'member',
+      });
+      if (nextCircleName !== null) {
+        setPendingAiCircleName({ key: targetKey, value: nextCircleName });
+      } else {
+        setPendingAiCircleName(null);
+      }
+
+      if (targetSupportsUrl && payload.boothInfoUrl?.trim()) {
+        const normalizedUrl = normalizeBoothInfoUrl(payload.boothInfoUrl);
+        if (normalizedUrl) {
+          const urlKey = targetKey;
+          const originalUrl = targetExistingUrl;
+          setBoothUrlDrafts(previous => {
+            const existing = previous[urlKey];
+            const original = existing ? existing.original : originalUrl;
+            return { ...previous, [urlKey]: { value: normalizedUrl, original } };
+          });
+        }
+      }
+
+      const validCatalogFiles: File[] = [];
+      if (payload.uploadCatalogImages && payload.catalogImageFiles.length > 0 && !targetHasCatalogImages) {
+        for (const file of payload.catalogImageFiles) {
+          if (targetCatalogUploadCount + validCatalogFiles.length >= maxImages) break;
+          try {
+            checkDemandImageInput(file);
+            validCatalogFiles.push(file);
+          } catch {
+            // Skip invalid image files safely without blocking form autofill.
+          }
+        }
+      }
+
+      const draftKey = targetKey;
+      const baseNoteText = targetExistingNoteText;
+      const baseNoteVersion = targetExistingNoteVersion;
+      if (payload.boothNotice?.trim() || validCatalogFiles.length > 0) {
+        setBoothDrafts(previous => {
+          const existing = previous[draftKey];
+          const currentDraft: BoothDraft = existing ?? {
+            text: baseNoteText,
+            original: baseNoteText,
+            catalogImages: [],
+            version: baseNoteVersion,
+          };
+          const nextText = mergeBoothNoticeIntoNote(currentDraft.text, payload.boothNotice);
+          const remaining = Math.max(0, maxImages - targetCatalogUploadCount - currentDraft.catalogImages.length);
+          const addedCatalogImages: DraftImage[] = validCatalogFiles
+            .slice(0, remaining)
+            .map(file => ({ id: nextId.current++, file }));
+          return {
+            ...previous,
+            [draftKey]: {
+              ...currentDraft,
+              text: nextText,
+              catalogImages: addedCatalogImages.length
+                ? [...currentDraft.catalogImages, ...addedCatalogImages]
+                : currentDraft.catalogImages,
+            },
+          };
+        });
+      }
+    } else {
+      setPendingAiCircleName(null);
+    }
+
+    if (payload.products.length > 0) {
+      const { products: nextProducts, truncatedCount } = buildTaskEntryProductsFromAi(
+        products,
+        payload.products,
+        () => nextId.current++,
+        maxProducts,
+      );
+      if (truncatedCount > 0) {
+        notices.push(`单次最多录入 ${maxProducts} 项商品，已带入前 ${nextProducts.length} 项。`);
+      }
+      setProducts(nextProducts);
+      setOrderNote(previous => mergePurchaseLimitsIntoOrderNote(previous, payload.products));
+    }
+
+    setAiNotice(notices.length ? notices.join(' ') : '已将 AI 识别结果填入表单草稿，请核对后点击「添加任务」。');
+  }
+
+  useEffect(() => {
+    if (!initialAiPrefill || initialAiAppliedRef.current) return;
+    initialAiAppliedRef.current = true;
+    applyAiPayload(initialAiPrefill);
+  }, [initialAiPrefill]);
+
   function changeHall(id: string) {
+    setPendingAiCircleName(null);
     setHallId(id);
     boothField.reset();
   }
 
   function selectDay(date: string | null) {
     if (date === day) return;
+    setPendingAiCircleName(null);
     const availableHalls = catalog.halls.filter(current => current.day === date);
     setDay(date);
     changeHall(availableHalls.length === 1 ? availableHalls[0].id : '');
@@ -269,6 +483,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
     if (request.current || unavailable || boothWarning) return;
     setSaved('');
     setError('');
+    setAiNotice('');
     if (!booth || !boothNoteKey) { setError('请选择所选展厅地图上的摊位。'); return; }
     if (nameChangeUnconfirmed) { setError('请先确认更新社团名。'); return; }
     if (!customer.trim()) { setError('请填写客户名。'); return; }
@@ -320,6 +535,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
       });
       setPriority('normal');
       setAdvanced(false);
+      setPendingAiCircleName(null);
+      setAiNotice('');
       setSaved('已添加，可以继续录入。');
       requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('[data-product-name]')?.focus());
     } catch (cause) {
@@ -338,7 +555,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const singleDay = catalog.days.length === 1 ? catalog.days[0] : undefined;
   const singleDayLocked = singleDay !== undefined && (lockedDays?.includes(singleDay) ?? false);
 
-  return <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
+  return <div className="task-entry-shell">
     <header className="task-entry-heading">
       <div className="task-entry-heading-lead">
         <div className="task-entry-heading-title-row">
@@ -387,6 +604,24 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         <X size={17} aria-hidden="true" />
       </button>
     </header>
+    {aiScope && catalog.canAdd && (
+      <div className="task-entry-ai-slot">
+        <TweetAiAutofillPanel
+          client={scope?.client ?? null}
+          scope={aiScope}
+          initialTweetUrl={aiInitialUrl}
+          autoOpenKey={aiAutoOpenKey}
+          boothContext={aiBoothContext}
+          allowCatalogImageUpload={catalog.canAdd}
+          scene="crisp"
+          compact
+          disabled={busy || !catalog.canAdd}
+          onApply={applyAiPayload}
+        />
+      </div>
+    )}
+    {aiNotice && <p className="task-entry-hint" role="status">{aiNotice}</p>}
+    <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>
     <fieldset disabled={busy || !catalog.canAdd} className="task-entry-fields">
       {locked && <p className="task-entry-hint" role="status">这一天已经结算，请选择其他举办日。</p>}
       <div className="task-entry-location-row">
@@ -395,7 +630,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           {halls.map(current => <option key={current.id} value={current.id}>{current.venueName ? `${current.venueName} · ${current.name}` : current.name}</option>)}
         </select></label>
         <div className="task-entry-booth-field">
-          <TaskBoothInput field={boothField} disabled={busy || !hall || locked} hideCircleNamePreview hideNameConfirm onChange={() => setError('')} />
+          <TaskBoothInput field={boothField} disabled={busy || !hall || locked} hideCircleNamePreview hideNameConfirm onChange={() => { setPendingAiCircleName(null); setError(''); }} />
         </div>
       </div>
       <div className="task-entry-circle-row">
@@ -409,6 +644,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             onChange={next => {
               if (!supportsBoothInfoUrl) return;
               updateBoothInfoUrl(next);
+              const tweet = detectTweetUrlFromInput(next);
+              if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
               setError('');
             }}
           />
@@ -423,6 +660,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             : '选摊位后填写，可直接粘贴摊位链接'}
           aria-invalid={boothNameError ? true : undefined}
           onChange={event => {
+            setPendingAiCircleName(null);
             boothField.setCircleName(event.currentTarget.value);
             setError('');
           }}
@@ -433,6 +671,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             if (!extracted) return;
             event.preventDefault();
             updateBoothInfoUrl(extracted.url);
+            const tweet = detectTweetUrlFromInput(extracted.url);
+            if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
             if (extracted.remainingText) {
               const currentText = boothField.circleNameValue;
               const start = event.currentTarget.selectionStart ?? currentText.length;
@@ -444,6 +684,19 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
             triggerUrlFeedback();
           }}
         />
+        {aiScope && quickTriggerUrl && (
+          <TweetUrlQuickTrigger
+            tweetUrl={quickTriggerUrl}
+            disabled={busy || !catalog.canAdd || locked}
+            scene="crisp"
+            compact
+            onTrigger={(canonicalUrl: string) => {
+              setAiInitialUrl(canonicalUrl);
+              setAiAutoOpenKey(previous => previous + 1);
+            }}
+            onDismiss={() => setDismissedTriggerUrl(quickTriggerUrl)}
+          />
+        )}
         {boothNameError && <p className="task-entry-booth-warning" role="status">{boothNameError}</p>}
         {booth && !boothLocationError && existingBoothName && !boothField.circleNameValue.trim() && (
           <p className="task-entry-hint">留空将保留现有社团名「{existingBoothName}」。</p>
@@ -567,5 +820,6 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         添加并继续
       </Button>
     </div>
-  </form>;
+  </form>
+  </div>;
 }

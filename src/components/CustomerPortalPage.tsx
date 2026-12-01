@@ -4,27 +4,45 @@ import {
 } from '../domain/priority.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, Info, KeyRound, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
+  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, ImagePlus, Info, KeyRound, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
 } from 'lucide-react';
+import { extractBoothInfoUrlFromPaste } from '../lib/booth-info-url.ts';
 import {
-  addCustomerPortalDemand, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
+  addCustomerPortalDemand, buildCustomerPortalUrl, CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
+  CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
   CustomerPortalOverlapError, CustomerPortalPolicyError, CustomerPortalQuotaError, CustomerPortalReadOnlyError,
   createCustomerPortalDemandImageDraft, discardCustomerPortalDemandImages, isCustomerPortalDemandImagePath,
-  sameCustomerPortalDemandImages, signCustomerPortalDemandImages, updateCustomerPortalBoothPriority, uploadCustomerPortalDemandImage,
-  type CustomerPortalBoothPriorityInput, type CustomerPortalDemandImageUploadResult, type CustomerPortalDemandImageUploadScope,
+  resolveEffectivePortalAiPolicy, sameCustomerPortalDemandImages, signCustomerPortalDemandImages, updateCustomerPortalBoothPriority, uploadCustomerPortalDemandImage,
+  type CustomerPortalBoothPriorityInput, type CustomerPortalCatalog, type CustomerPortalDemandImageUploadResult, type CustomerPortalDemandImageUploadScope,
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, editCustomerPortalTask, getCustomerPortalAnonClient,
   loadCustomerPortalSnapshot, parseCustomerPortalHash, portalCatalogToTaskEntryCatalog, portalLockReasonLabel,
   portalTaskToManagedTask, removeCustomerPortalTask, shouldShowPortalNotice, summarizePortalTasks, writePortalNoticeAck,
-  type CustomerPortalActiveNotice, type CustomerPortalAddDraft, type CustomerPortalAddItemDraft, type CustomerPortalAddResult,
+  type CustomerPortalActiveNotice, type CustomerPortalAddDraft, type CustomerPortalAddResult,
   type CustomerPortalEditPatch, type CustomerPortalEditResult, type CustomerPortalExternalImage, type CustomerPortalFieldMode,
   type CustomerPortalFieldPolicy, type CustomerPortalInfo, type CustomerPortalLockReason, type CustomerPortalSnapshot,
-  type CustomerPortalTask,
+  type CustomerPortalTask, type EffectivePortalAiPolicy,
 } from '../lib/customer-portal.ts';
+import { checkDemandImageInput } from '../lib/field-task-location.ts';
+import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall } from '../lib/task-entry.ts';
 import { managedTaskStatus, sortManagedTasks, taskBoothGroup, type ManagedTask } from '../lib/task-management.ts';
 import { isInteractiveRowTarget, shouldGuardEditorSwitch } from '../lib/task-management-ux.ts';
+import type { TweetAiAuthScope } from '../lib/tweet-ai-autofill.ts';
+import {
+  buildPortalProductsFromAi,
+  computePortalFillIfEmptyState,
+  detectTweetUrlFromInput,
+  finalizePortalSubmissionDraft,
+  findPortalCatalogSelectedBooth,
+  mergePurchaseLimitsIntoOrderNote,
+  preparePortalSubmissionWithUploads,
+  resolveCatalogBoothStateForAi,
+  resolveEntryTargetLocationFromAi,
+  type PortalCroppedImageDraft,
+  type PortalProductRow,
+} from '../lib/tweet-ai-entry-adapters.ts';
 import {
   AppearanceSwitcher, Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger, SegmentedControl, SegmentedControlItem,
@@ -41,6 +59,11 @@ import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
+import TweetAiAutofillPanel, {
+  TweetUrlQuickTrigger,
+  type TweetAiApplyPayload,
+  type TweetAiBoothContext,
+} from './TweetAiAutofillPanel.tsx';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
 import { MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar } from './CustomerPortalMobileShell.tsx';
@@ -52,7 +75,7 @@ import './customer-portal-mobile.css';
 type Phase = 'loading' | 'ready' | 'invalid' | 'unavailable';
 type StatusFilter = 'all' | 'pending' | 'pending_allocation' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
 type TaskStatus = Exclude<StatusFilter, 'all'>;
-type AddTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
+type AddTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string; aiExpanded?: boolean };
 type Panel =
   | { kind: 'none' }
   | { kind: 'task'; taskId: string }
@@ -66,7 +89,8 @@ type EditFields = {
 };
 type FieldKey = keyof EditFields;
 type Choice = 'mine' | 'theirs';
-type ProductDraft = ReturnType<typeof blankProduct>;
+type ProductDraft = PortalProductRow;
+type LocalCatalogDraft = PortalCroppedImageDraft;
 type EditSession = {
   base: CustomerPortalTask;
   fields: EditFields;
@@ -82,6 +106,9 @@ type AddSession = {
   boothValue: string;
   boothId?: string;
   partnerId?: string;
+  draftBoothName: string;
+  draftBoothInfoUrl: string;
+  pendingCatalogFiles: LocalCatalogDraft[];
   priority: DemandPriority | '';
   note: string;
   demandImages: string[];
@@ -146,6 +173,24 @@ const DISCARD_BATCH_SIZE = 20;
 
 function demandPreviewItems(paths: readonly string[]): PortalImagePreviewItem[] {
   return paths.map((path, i) => ({ key: path, kind: 'demand', path, alt: `需求附图 ${i + 1}` }));
+}
+
+function revokeLocalImages(images: readonly PortalCroppedImageDraft[] | undefined) {
+  if (!images) return;
+  for (const image of images) {
+    try { URL.revokeObjectURL(image.previewUrl); } catch { /* ignore */ }
+  }
+}
+
+function revokeAddSessionUrls(session: AddSession | undefined) {
+  if (!session) return;
+  revokeLocalImages(session.pendingCatalogFiles);
+  for (const product of session.products) revokeLocalImages(product.croppedImages);
+}
+
+function clearAddSessionsWithRevoke(sessions: Map<number, AddSession>) {
+  for (const session of sessions.values()) revokeAddSessionUrls(session);
+  sessions.clear();
 }
 
 function discardPathsFor(client: ReturnType<typeof getCustomerPortalAnonClient>, token: ReturnType<typeof parseCustomerPortalHash>,
@@ -1060,15 +1105,20 @@ function BoothDetail({ scene: portalScene, task, boothTasks, portal, canEdit, ca
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transitioning, catalog, existingTasks, fieldPolicy, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey, sessions, draft, transitioning, catalog, portalCatalog, existingTasks, fieldPolicy, effectiveAi, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   scene: AppearanceScene;
+  compact: boolean;
+  client: ReturnType<typeof getCustomerPortalAnonClient>;
+  token: ReturnType<typeof parseCustomerPortalHash>;
   sessionKey: number;
   draft: DemandImageDraft;
   sessions: MutableRefObject<Map<number, AddSession>>;
   transitioning: boolean;
   catalog: TaskEntryCatalog;
+  portalCatalog: CustomerPortalCatalog | null;
   existingTasks?: readonly CustomerPortalTask[];
   fieldPolicy: CustomerPortalFieldPolicy;
+  effectiveAi: EffectivePortalAiPolicy;
   priorityMode: EventPriorityMode;
   allowedPriorities: readonly DemandPriority[];
   frozenDays: readonly (string | null)[];
@@ -1082,6 +1132,7 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
   const formId = useId();
   const savedSession = sessions.current.get(sessionKey);
   const boothInput = useRef<HTMLDivElement>(null);
+  const catalogFileInput = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState(savedSession?.feedback ?? '');
   const usableHalls = useMemo(() => catalog.halls.filter(hall => hall.canAdd !== false && hall.booths.length > 0
     && !frozenDays.includes(hall.day)), [catalog, frozenDays]);
@@ -1111,6 +1162,13 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
   const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
   const [note, setNote] = useState(() => savedSession?.note ?? '');
   const [demandImages, setDemandImages] = useState<string[]>(() => savedSession?.demandImages ?? []);
+  const [draftBoothName, setDraftBoothName] = useState(() => savedSession?.draftBoothName ?? '');
+  const [draftBoothInfoUrl, setDraftBoothInfoUrl] = useState(() => savedSession?.draftBoothInfoUrl ?? '');
+  const [pendingCatalogFiles, setPendingCatalogFiles] = useState<LocalCatalogDraft[]>(() => savedSession?.pendingCatalogFiles ?? []);
+  const [catalogFileError, setCatalogFileError] = useState('');
+  const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
+  const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
   const [busy, setBusy] = useState(() => Boolean(savedSession?.submitting) || transitioning);
@@ -1129,6 +1187,39 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
   const priorityOff = priorityMode === 'off';
   const showPriority = !priorityOff && fieldPolicy.priority !== 'hidden' && allowedPriorities.length > 0;
   const showNote = fieldPolicy.note !== 'hidden';
+  const selectedPortalBooth = useMemo(
+    () => (field.booth && !field.locationError
+      ? findPortalCatalogSelectedBooth(portalCatalog, field.booth.id, field.joined?.right.id)
+      : null),
+    [portalCatalog, field.booth, field.locationError, field.joined?.right.id],
+  );
+  const fillState = useMemo(() => computePortalFillIfEmptyState({
+    selectedBooth: selectedPortalBooth,
+    allowCatalogImageUpload: effectiveAi.allowCatalogImageUpload,
+  }), [selectedPortalBooth, effectiveAi.allowCatalogImageUpload]);
+  const aiScope = useMemo<TweetAiAuthScope | null>(() => (
+    effectiveAi.aiAutofillEnabled && client && token ? { kind: 'customer_portal', token } : null
+  ), [effectiveAi.aiAutofillEnabled, client, token]);
+  const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    days: dayOptions,
+    halls: usableHalls.map(item => ({
+      id: item.id,
+      day: item.day,
+      name: item.name,
+      venueName: item.venueName,
+      canAdd: item.canAdd,
+    })),
+    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) =>
+      resolveCatalogBoothStateForAi(usableHalls, query, { portalCatalog }),
+  }), [dayOptions, usableHalls, portalCatalog]);
+  const detectedQuickTweetUrl = useMemo(() => (
+    detectTweetUrlFromInput(draftBoothInfoUrl)?.canonicalUrl
+    ?? detectTweetUrlFromInput(draftBoothName)?.canonicalUrl
+    ?? null
+  ), [draftBoothInfoUrl, draftBoothName]);
+  const quickTriggerUrl = aiScope && detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
+    ? detectedQuickTweetUrl
+    : null;
   useEffect(() => {
     if (!showPriority) return;
     if (fieldPolicy.priority === 'optional' && (priority === '' || !allowedPriorities.includes(priority))) {
@@ -1137,12 +1228,18 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
   }, [showPriority, fieldPolicy.priority, priority, allowedPriorities]);
   const priorityDirty = showPriority && priority !== priorityInitial;
   const noteDirty = showNote && Boolean(note.trim());
-  const dirty = products.length > 1 || priorityDirty || noteDirty || demandImages.length > 0
+  const boothMetaDirty = Boolean(
+    (fillState.canFillBoothName && draftBoothName.trim())
+    || (fillState.canFillBoothInfoUrl && draftBoothInfoUrl.trim())
+    || (fillState.canFillCatalogImages && pendingCatalogFiles.length > 0),
+  );
+  const dirty = products.length > 1 || priorityDirty || noteDirty || demandImages.length > 0 || boothMetaDirty
     || products.some(product => {
       if (product.name.trim()) return true;
       if (normalizeDigits(product.quantity) !== '1') return true;
       if (showRef && normalizeDigits(product.price)) return true;
       if (showMax && normalizeDigits(product.cap)) return true;
+      if ((product.croppedImages?.length ?? 0) > 0) return true;
       return false;
     });
 
@@ -1169,6 +1266,9 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
       feedback,
       boothId: selectedBoothId,
       partnerId: selectedPartnerId,
+      draftBoothName,
+      draftBoothInfoUrl,
+      pendingCatalogFiles,
       priority,
       note,
       demandImages,
@@ -1178,12 +1278,20 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
       submitting: submitting.current || transitioning,
       attempt: attempt.current,
     });
-  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, priority, note, products, demandImages, error, feedback, transitioning]);
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, draftBoothName, draftBoothInfoUrl, pendingCatalogFiles, priority, note, products, demandImages, error, feedback, transitioning]);
 
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
   useEffect(() => () => {
     request.current?.abort();
   }, []);
+
+  function clearPendingBoothMetadata() {
+    revokeLocalImages(pendingCatalogFiles);
+    setDraftBoothName('');
+    setDraftBoothInfoUrl('');
+    setPendingCatalogFiles([]);
+    setCatalogFileError('');
+  }
 
   function selectDay(value: string) {
     const next = value === noDay ? null : value;
@@ -1192,12 +1300,14 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
     setDay(next);
     setHallId(nextHalls.length === 1 ? nextHalls[0].id : '');
     field.reset();
+    clearPendingBoothMetadata();
     setError('');
   }
 
   function selectHall(id: string) {
     setHallId(id);
     field.reset();
+    clearPendingBoothMetadata();
     setError('');
   }
 
@@ -1206,13 +1316,160 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
     setError('');
   }
 
+  function removeProduct(productId: number) {
+    const targetProduct = products.find(item => item.id === productId);
+    revokeLocalImages(targetProduct?.croppedImages);
+    setProducts(previous => previous.filter(item => item.id !== productId));
+    setError('');
+  }
+
+  function removeProductCroppedImage(productId: number, imageId: number) {
+    const targetProduct = products.find(item => item.id === productId);
+    const targetImg = targetProduct?.croppedImages?.find(img => img.id === imageId);
+    if (targetImg) revokeLocalImages([targetImg]);
+    setProducts(previous => previous.map(item => (
+      item.id === productId
+        ? { ...item, croppedImages: (item.croppedImages ?? []).filter(img => img.id !== imageId) }
+        : item
+    )));
+    setError('');
+  }
+
+  function addPendingCatalogFiles(files: File[]) {
+    if (!files.length || formLocked || !fillState.canFillCatalogImages) return;
+    const remaining = CUSTOMER_PORTAL_MAX_CATALOG_IMAGES - pendingCatalogFiles.length;
+    if (remaining <= 0) {
+      setCatalogFileError(`品书图最多补录 ${CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张。`);
+      return;
+    }
+    if (files.length > remaining) {
+      setCatalogFileError(`品书图最多补录 ${CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张，本次还可选择 ${remaining} 张。`);
+      return;
+    }
+    try {
+      files.forEach(checkDemandImageInput);
+    } catch (cause) {
+      setCatalogFileError(cause instanceof Error ? cause.message : '请选择有效的图片文件。');
+      return;
+    }
+    setCatalogFileError('');
+    setError('');
+    const staged: LocalCatalogDraft[] = files.map(file => ({
+      id: nextId.current++,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    }));
+    setPendingCatalogFiles(previous => [...previous, ...staged]);
+  }
+
+  function removePendingCatalogFile(imageId: number) {
+    const targetImg = pendingCatalogFiles.find(img => img.id === imageId);
+    if (targetImg) revokeLocalImages([targetImg]);
+    setPendingCatalogFiles(previous => previous.filter(img => img.id !== imageId));
+    setCatalogFileError('');
+  }
+
+  function handleAiApply(payload: TweetAiApplyPayload) {
+    setError('');
+    setCatalogFileError('');
+    const notices: string[] = [];
+    const resolved = resolveEntryTargetLocationFromAi(usableHalls, payload, {
+      lockedDays: frozenDays,
+      requireCanAdd: true,
+      portalCatalog,
+    });
+
+    let targetExistingName: string | null = fillState.existingBoothName;
+    let targetExistingUrl: string | null = fillState.existingBoothInfoUrl;
+    let targetHasCatalogImages = fillState.hasCatalogImages;
+
+    if (resolved.matched && resolved.hallId && resolved.boothCode) {
+      setDay(resolved.day);
+      setHallId(resolved.hallId);
+      field.reset(resolved.boothCode);
+      targetExistingName = resolved.existingBoothName;
+      targetExistingUrl = resolved.existingBoothInfoUrl;
+      targetHasCatalogImages = resolved.hasCatalogImages;
+    } else {
+      if (resolved.lockedDayBlocked) {
+        notices.push('AI 识别到的活动日已冻结，未能自动切换日期，请手动选择可用活动日与摊位。');
+      } else if (resolved.hallId) {
+        setDay(resolved.day);
+        setHallId(resolved.hallId);
+        field.reset();
+        if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动核对摊位编号。`);
+      } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
+        setDay(resolved.day);
+        const nextHalls = usableHalls.filter(item => item.day === resolved.day);
+        setHallId(nextHalls.length === 1 ? nextHalls[0].id : '');
+        field.reset();
+        if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动选择展厅与摊位。`);
+      } else if (payload.boothCode) {
+        notices.push(`AI 识别到摊位「${payload.boothCode}」，未在开放新增的展厅中匹配，请手动选择。`);
+      }
+    }
+
+    // Strictly fill-if-empty for booth metadata; never overwrite existing circle name, link, or catalog images.
+    setDraftBoothName(!targetExistingName && payload.circleName?.trim() ? payload.circleName.trim() : '');
+    setDraftBoothInfoUrl(!targetExistingUrl && payload.boothInfoUrl?.trim() ? payload.boothInfoUrl.trim() : '');
+
+    revokeLocalImages(pendingCatalogFiles);
+    if (
+      effectiveAi.allowCatalogImageUpload
+      && !targetHasCatalogImages
+      && payload.uploadCatalogImages
+      && payload.catalogImageFiles.length > 0
+    ) {
+      const stagedCatalog: LocalCatalogDraft[] = [];
+      for (const file of payload.catalogImageFiles) {
+        if (stagedCatalog.length >= CUSTOMER_PORTAL_MAX_CATALOG_IMAGES) break;
+        try {
+          checkDemandImageInput(file);
+          stagedCatalog.push({ id: nextId.current++, file, previewUrl: URL.createObjectURL(file) });
+        } catch {
+          // Skip invalid files safely.
+        }
+      }
+      setPendingCatalogFiles(stagedCatalog);
+    } else {
+      setPendingCatalogFiles([]);
+    }
+
+    if (payload.products.length > 0) {
+      const { products: nextProducts, truncatedCount } = buildPortalProductsFromAi(products, payload.products, {
+        showRef,
+        allocateId: () => nextId.current++,
+        createPreviewUrl: file => URL.createObjectURL(file),
+        maxProducts: MAX_PRODUCTS,
+      });
+      if (truncatedCount > 0) {
+        notices.push(`单次最多提交 ${MAX_PRODUCTS} 项商品，已带入前 ${nextProducts.length} 项。`);
+      }
+      setProducts(nextProducts);
+      if (showNote) {
+        setNote(previous => mergePurchaseLimitsIntoOrderNote(previous, payload.products));
+      }
+    }
+
+    setFeedback(notices.length ? notices.join(' ') : '已将 AI 识别结果填入表单，请核对后点击「提交需求」。');
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (formLocked || submitting.current) return;
     const keepOpen = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'continue';
     setFeedback('');
     setError('');
-    let submission: CustomerPortalAddDraft;
+    setCatalogFileError('');
+    let validatedItems: {
+      name: string;
+      quantity: number;
+      referenceUnitPriceMinor?: number | null;
+      maxUnitPriceMinor?: number | null;
+      croppedFiles: File[];
+    }[];
+    let targetBoothId: string;
+    let targetJoinedBoothId: string | undefined;
     try {
       if (!hall) throw new Error('请选择活动日与展厅。');
       if (!field.booth) throw new Error('请从所选展厅的地图中选择摊位。');
@@ -1223,13 +1480,25 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
       if (showNote && fieldPolicy.note === 'required' && !note.trim()) {
         throw new Error('请填写必填项「备注」。');
       }
-      const items: CustomerPortalAddItemDraft[] = products.map((product, index) => {
+      targetBoothId = field.booth.id;
+      targetJoinedBoothId = field.joined ? field.joined.right.id : undefined;
+      validatedItems = products.map((product, index) => {
         const label = products.length > 1 ? `第 ${index + 1} 项商品的` : '';
         const name = product.name.trim();
         if (!name) throw new Error(`请填写${label}商品名称。`);
         const quantity = parseAmount(product.quantity, `${label}需求数量`, 1, 1_000_000);
         if (quantity == null) throw new Error(`请填写${label}需求数量。`);
-        const item: CustomerPortalAddItemDraft = { name, quantity, ...(demandImages.length ? { images: [...demandImages] } : {}) };
+        const item: {
+          name: string;
+          quantity: number;
+          referenceUnitPriceMinor?: number | null;
+          maxUnitPriceMinor?: number | null;
+          croppedFiles: File[];
+        } = {
+          name,
+          quantity,
+          croppedFiles: (product.croppedImages ?? []).map(img => img.file),
+        };
         if (showRef) {
           const ref = parseAmount(product.price, `${label}参考单价`, 0);
           if (fieldPolicy.referenceUnitPriceMinor === 'required' && ref == null) {
@@ -1246,36 +1515,65 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
         }
         return item;
       });
-      submission = {
-        boothId: field.booth.id,
-        ...(field.joined ? { joinedBoothId: field.joined.right.id } : {}),
-        ...(showPriority ? { priority: (priority || defaultPriorityForAllowed(allowedPriorities)) as DemandPriority } : {}),
-        ...(showNote && note.trim() ? { note } : {}),
-        items,
-      };
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '请核对输入内容。');
       return;
     }
-    const payload = JSON.stringify(submission);
-    const id = attempt.current?.payload === payload ? attempt.current.id : operationId();
-    setAttempt({ payload, id });
+
     const controller = new AbortController();
     request.current = controller;
     submitting.current = true;
     setBusy(true);
     let rpcSucceeded = false;
+    const hasLocalUploads = validatedItems.some(item => item.croppedFiles.length > 0)
+      || (fillState.canFillCatalogImages && pendingCatalogFiles.length > 0);
     try {
-      const result = await actions.add(submission, id, controller.signal);
-      draft.commit(demandImages);
-      draft.retain();
+      const prepared = await preparePortalSubmissionWithUploads({
+        boothId: targetBoothId,
+        joinedBoothId: targetJoinedBoothId,
+        priority: showPriority ? ((priority || defaultPriorityForAllowed(allowedPriorities)) as DemandPriority) : undefined,
+        note: showNote && note.trim() ? note : undefined,
+        sharedDemandImages: demandImages,
+        items: validatedItems,
+        pendingCatalogFiles: fillState.canFillCatalogImages ? pendingCatalogFiles.map(img => img.file) : [],
+        canFillBoothName: fillState.canFillBoothName,
+        draftBoothName,
+        canFillBoothInfoUrl: fillState.canFillBoothInfoUrl,
+        draftBoothInfoUrl,
+        canFillCatalogImages: fillState.canFillCatalogImages,
+        uploadDemandImage: actions.uploadDemandImage,
+        draft,
+        signal: controller.signal,
+      });
+      const payload = JSON.stringify(prepared.submission);
+      const id = !hasLocalUploads && attempt.current?.payload === payload ? attempt.current.id : operationId();
+      setAttempt({ payload, id });
+      const result = await actions.add(prepared.submission, id, controller.signal);
+      const { catalogSkippedAlreadyExists } = finalizePortalSubmissionDraft({
+        draft,
+        sharedDemandImages: demandImages,
+        prepared,
+        result,
+      });
       if (controller.signal.aborted) return;
       rpcSucceeded = true;
+      const catalogSkipSuffix = catalogSkippedAlreadyExists ? '（此摊位已有品书图，已跳过品书图补录）' : '';
       if (keepOpen) {
+        revokeLocalImages(pendingCatalogFiles);
+        for (const product of products) revokeLocalImages(product.croppedImages);
         const reset = nextPortalAddDraft(day, hallId, nextId.current++, fieldPolicy);
-        const message = '已新增 ' + result.taskIds.length + ' 项需求，可以继续录入。';
-        sessions.current.set(sessionKey, { ...reset, feedback: message });
+        const message = `已新增 ${result.taskIds.length} 项需求，可以继续录入。${catalogSkipSuffix}`;
+        sessions.current.set(sessionKey, {
+          ...reset,
+          draftBoothName: '',
+          draftBoothInfoUrl: '',
+          pendingCatalogFiles: [],
+          feedback: message,
+        });
         field.reset();
+        setDraftBoothName('');
+        setDraftBoothInfoUrl('');
+        setPendingCatalogFiles([]);
         setProducts(reset.products);
         setNote(reset.note);
         setDemandImages(reset.demandImages);
@@ -1292,10 +1590,15 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
       }
       setSessionSubmitting(true);
       dirtyReporter.current(false);
-      await onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。`);
+      await onAdded(result.taskIds, `已新增 ${result.taskIds.length} 项需求。${catalogSkipSuffix}`);
       if (controller.signal.aborted) return;
       setAttempt(undefined);
     } catch (cause) {
+      if (hasLocalUploads) {
+        // Reclaim any newly uploaded single-item or catalog paths from this failed attempt; local File drafts stay intact.
+        draft.retain(demandImages);
+        setAttempt(undefined);
+      }
       if (controller.signal.aborted) return;
       if (
         cause instanceof CustomerPortalConflictError ||
@@ -1317,8 +1620,8 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
     }
   }
 
-  const boothName = selected?.boothName;
-  const boothInfoUrl = selected?.boothInfoUrl ?? null;
+  const boothName = fillState.existingBoothName;
+  const boothInfoUrl = fillState.existingBoothInfoUrl;
   const boothExistingProducts = useMemo(() => {
     if (!field.booth || field.locationError) return [];
     const ownRows = (existingTasks ?? []).filter(item => {
@@ -1337,8 +1640,8 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
       allowMaxPriceFallback: false,
     });
   }, [field.booth, field.joined, field.locationError, selected, existingTasks, showRef]);
-  return <form className="customer-portal-detail customer-portal-detail__form" data-ui-scene={portalScene} onSubmit={submit}
-    aria-labelledby={`${formId}-title`} noValidate>
+  const catalogInputEvents = imageInputEvents(addPendingCatalogFiles, formLocked || !fillState.canFillCatalogImages);
+  return <div className="customer-portal-detail customer-portal-detail--add" data-ui-scene={portalScene}>
     <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
       <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
@@ -1347,6 +1650,27 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
     </header>
     {feedback && <p className="customer-portal-detail__hint" role="status">{feedback}</p>}
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
+      {aiScope && (
+        <div className="customer-portal-detail__ai-slot">
+          <TweetAiAutofillPanel
+            client={client}
+            scope={aiScope}
+            initialTweetUrl={aiInitialUrl}
+            autoOpenKey={aiAutoOpenKey}
+            boothContext={aiBoothContext}
+            allowCatalogImageUpload={effectiveAi.allowCatalogImageUpload}
+            catalogUploadDisabledReason={!effectiveAi.allowCatalogImageUpload ? '主办团队未开放客户补空品书图' : undefined}
+            fillIfEmptyHint
+            hideReferencePrice={!showRef}
+            scene={portalScene}
+            compact={compact}
+            disabled={formLocked}
+            defaultExpanded={Boolean(target.aiExpanded)}
+            onApply={handleAiApply}
+          />
+        </div>
+      )}
+      <form className="customer-portal-detail__form" onSubmit={submit} aria-labelledby={`${formId}-title`} noValidate>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>摊位</legend>
         <div className="customer-portal-detail__grid" data-columns="2">
@@ -1371,8 +1695,16 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
             labelEnd={field.joined && !field.locationError ? <span className="task-entry-joined-tag"
               title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>合摊</span> : undefined}
             suggestions={field.suggestions}
-            onChange={value => { field.change(value); setError(''); }}
-            onChoose={option => { field.choose(option); setError(''); }}
+            onChange={value => {
+              field.change(value);
+              clearPendingBoothMetadata();
+              setError('');
+            }}
+            onChoose={option => {
+              field.choose(option);
+              clearPendingBoothMetadata();
+              setError('');
+            }}
             onConfirm={() => field.confirm('')} />
         </div>
         {field.booth && !field.locationError && <div className="customer-portal-detail__booth-info" aria-live="polite">
@@ -1380,7 +1712,122 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
           {boothInfoUrl ? <BoothInfoLink url={boothInfoUrl} label={boothName || '摊位资讯链接'} />
             : <span>{boothName || '未登记社团名'}</span>}
         </div>}
-        <p className="customer-portal-detail__hint">社团名、摊位链接与品书图由主办团队维护，此处仅供核对。</p>
+        {field.booth && !field.locationError && (fillState.canFillBoothName || fillState.canFillBoothInfoUrl || effectiveAi.allowCatalogImageUpload) && (
+          <div className="customer-portal-detail__booth-fill">
+            {fillState.canFillBoothName && (
+              <label className="customer-portal-detail__field">
+                <span>补充社团名（空缺时补录）</span>
+                <input
+                  value={draftBoothName}
+                  maxLength={200}
+                  placeholder="选填；粘贴推文链接将自动识别"
+                  onChange={event => { setDraftBoothName(event.currentTarget.value); setError(''); }}
+                  onPaste={event => {
+                    const pasted = event.clipboardData.getData('text');
+                    const extracted = extractBoothInfoUrlFromPaste(pasted);
+                    if (!extracted) return;
+                    const tweet = detectTweetUrlFromInput(extracted.url);
+                    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+                    if (fillState.canFillBoothInfoUrl) {
+                      event.preventDefault();
+                      setDraftBoothInfoUrl(extracted.url);
+                      if (extracted.remainingText) {
+                        const targetEl = event.currentTarget;
+                        const start = targetEl.selectionStart ?? draftBoothName.length;
+                        const end = targetEl.selectionEnd ?? draftBoothName.length;
+                        setDraftBoothName(draftBoothName.slice(0, start) + extracted.remainingText + draftBoothName.slice(end));
+                      }
+                      setError('');
+                    }
+                  }}
+                />
+              </label>
+            )}
+            {fillState.canFillBoothInfoUrl && (
+              <label className="customer-portal-detail__field">
+                <span>补充摊位链接（空缺时补录）</span>
+                <input
+                  type="url"
+                  inputMode="url"
+                  value={draftBoothInfoUrl}
+                  maxLength={2048}
+                  placeholder="选填；例如 https://x.com/… 推文或主页链接"
+                  onChange={event => {
+                    const nextVal = event.currentTarget.value;
+                    setDraftBoothInfoUrl(nextVal);
+                    const tweet = detectTweetUrlFromInput(nextVal);
+                    if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
+                    setError('');
+                  }}
+                />
+              </label>
+            )}
+            {quickTriggerUrl && (
+              <TweetUrlQuickTrigger
+                tweetUrl={quickTriggerUrl}
+                disabled={formLocked}
+                scene={portalScene}
+                compact={compact}
+                onTrigger={(canonicalUrl: string) => {
+                  setAiInitialUrl(canonicalUrl);
+                  setAiAutoOpenKey(previous => previous + 1);
+                }}
+                onDismiss={() => setDismissedTriggerUrl(quickTriggerUrl)}
+              />
+            )}
+            {fillState.hasCatalogImages ? (
+              <p className="customer-portal-detail__hint" role="status">此摊位已有品书图，不重复追加。</p>
+            ) : effectiveAi.allowCatalogImageUpload ? (
+              <div className="customer-portal-detail__catalog-stage" {...catalogInputEvents}>
+                <div className="customer-portal-detail__catalog-head">
+                  <span>补充品书图（最多 {CUSTOMER_PORTAL_MAX_CATALOG_IMAGES} 张，提交时上传）</span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    scene={portalScene}
+                    disabled={formLocked || pendingCatalogFiles.length >= CUSTOMER_PORTAL_MAX_CATALOG_IMAGES}
+                    onClick={() => catalogFileInput.current?.click()}
+                  >
+                    <ImagePlus size={13} aria-hidden="true" />选择品书图
+                  </Button>
+                  <input
+                    ref={catalogFileInput}
+                    type="file"
+                    accept={CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT}
+                    multiple
+                    hidden
+                    disabled={formLocked || pendingCatalogFiles.length >= CUSTOMER_PORTAL_MAX_CATALOG_IMAGES}
+                    onChange={event => {
+                      const files = Array.from(event.currentTarget.files ?? []);
+                      event.currentTarget.value = '';
+                      addPendingCatalogFiles(files);
+                    }}
+                  />
+                </div>
+                {catalogFileError && <p className="customer-portal-detail__error" role="alert">{catalogFileError}</p>}
+                {pendingCatalogFiles.length > 0 && (
+                  <ul className="customer-portal-detail__local-thumbs" aria-label="待提交品书图">
+                    {pendingCatalogFiles.map((image, idx) => (
+                      <li key={image.id}>
+                        <img src={image.previewUrl} alt={`待提交品书图 ${idx + 1}`} />
+                        <button
+                          type="button"
+                          aria-label={`移除待提交品书图 ${idx + 1}`}
+                          disabled={formLocked}
+                          onClick={() => removePendingCatalogFile(image.id)}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+        <p className="customer-portal-detail__hint">已有社团名、摊位链接与品书图由主办团队维护，不会覆盖；空缺项可在提交需求时同步补录。</p>
       </fieldset>
 
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
@@ -1390,11 +1837,12 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
             const price = softAmount(product.price);
             const cap = softAmount(product.cap);
             const capWarning = showRef && showMax && price != null && cap != null && cap < price;
+            const croppedImages = product.croppedImages ?? [];
             return <li key={product.id} className="customer-portal-detail__product">
               <div className="customer-portal-detail__product-head">
                 <strong className="ui-num">商品 {index + 1}</strong>
                 {products.length > 1 && <Button variant="ghost" size="sm" scene={portalScene} disabled={locked} aria-label={`移除商品 ${index + 1}`}
-                  onClick={() => setProducts(previous => previous.filter(item => item.id !== product.id))}>
+                  onClick={() => removeProduct(product.id)}>
                   <X size={13} aria-hidden="true" />移除
                 </Button>}
               </div>
@@ -1416,6 +1864,26 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
                   })}
                 />
               </div>
+              {croppedImages.length > 0 && (
+                <div className="customer-portal-detail__cropped-row">
+                  <small className="customer-portal-detail__hint">单品裁切图（提交时随此商品上传）</small>
+                  <ul className="customer-portal-detail__local-thumbs" aria-label={`商品 ${index + 1} 单品裁切图`}>
+                    {croppedImages.map((image, imgIdx) => (
+                      <li key={image.id}>
+                        <img src={image.previewUrl} alt={`商品 ${index + 1} 裁切图 ${imgIdx + 1}`} />
+                        <button
+                          type="button"
+                          aria-label={`移除商品 ${index + 1} 裁切图 ${imgIdx + 1}`}
+                          disabled={formLocked}
+                          onClick={() => removeProductCroppedImage(product.id, image.id)}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <PortalPricingBlock refMode={fieldPolicy.referenceUnitPriceMinor} maxMode={fieldPolicy.maxUnitPriceMinor}
                 quantityValue={product.quantity} onQuantityChange={value => updateProduct(product.id, { quantity: value })}
                 refValue={product.price} onRefChange={value => updateProduct(product.id, { price: value })}
@@ -1458,8 +1926,9 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
         </Button>
         <Button type="submit" value="continue" variant="secondary" size="md" scene={portalScene} disabled={formLocked}>添加并继续</Button>
       </div>
+      </form>
     </>}
-  </form>;
+  </div>;
 }
 
 /* --------------------------------------------------------------------------
@@ -1656,8 +2125,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
   useEffect(() => {
     const controllers = signControllersRef.current;
+    const sessions = addSessions.current;
     return () => {
       for (const controller of controllers) controller.abort();
+      clearAddSessionsWithRevoke(sessions);
       discardAllDrafts();
     };
   }, [token, discardAllDrafts]);
@@ -1696,7 +2167,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         setSnapshot(undefined);
         setPanel({ kind: 'none' });
         editSessions.current.clear();
-        addSessions.current.clear();
+        clearAddSessionsWithRevoke(addSessions.current);
         editDrafts.current.clear();
         addDrafts.current.clear();
         for (const controller of signControllersRef.current) controller.abort();
@@ -1882,6 +2353,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const days = portal?.days ?? [];
   const canEdit = Boolean(portal?.effectiveCanEdit);
   const fieldPolicy: CustomerPortalFieldPolicy = portal?.fieldPolicy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
+  const effectiveAi = useMemo(() => resolveEffectivePortalAiPolicy(fieldPolicy), [fieldPolicy]);
   const priorityMode: EventPriorityMode = portal?.priorityMode ?? 'three_tier';
   const allowedPriorities: readonly DemandPriority[] = portal?.allowedPriorities ?? [];
   const priorityOff = priorityMode === 'off';
@@ -1889,6 +2361,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const canAdd = canEdit && fieldPolicy.allowAdd && Boolean(catalog?.canAdd)
     && Boolean(catalog?.halls.some(item => item.canAdd !== false && item.booths.length > 0
       && !portal?.frozenDays.includes(item.day)));
+  const canUseAi = canAdd && effectiveAi.aiAutofillEnabled && Boolean(client && token);
   const canRemove = canEdit && fieldPolicy.allowRemove;
   const panelHasEditor = canEdit && (
     (panel.kind === 'add' && fieldPolicy.allowAdd && Boolean(catalog))
@@ -1898,7 +2371,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     if (panelHasEditor) return;
     discardAllDrafts();
     editSessions.current.clear();
-    addSessions.current.clear();
+    clearAddSessionsWithRevoke(addSessions.current);
     if (dirtyRef.current) {
       dirtyRef.current = false;
       setDirty(false);
@@ -1977,7 +2450,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     if (addingSessionKey === panel.key) return;
     for (const draft of addDrafts.current.values()) draft.retain();
     addDrafts.current.clear();
-    addSessions.current.clear();
+    clearAddSessionsWithRevoke(addSessions.current);
     dirtyRef.current = false;
     setDirty(false);
     setPendingSwitch(undefined);
@@ -1998,7 +2471,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   function commitSwitch(run: () => void) {
     discardAllDrafts();
     editSessions.current.clear();
-    addSessions.current.clear();
+    clearAddSessionsWithRevoke(addSessions.current);
     dirtyRef.current = false;
     setDirty(false);
     setPendingSwitch(undefined);
@@ -2189,7 +2662,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       await load();
     } finally {
       if (activeKey !== null) addDrafts.current.delete(activeKey);
-      addSessions.current.clear();
+      clearAddSessionsWithRevoke(addSessions.current);
       setAddingSessionKey(null);
       dirtyRef.current = false;
       setDirty(false);
@@ -2382,11 +2855,12 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
-    detail = <AddDemandForm scene={portalScene} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
-      transitioning={addingSessionKey === panel.key} catalog={catalog} existingTasks={snapshot.tasks} fieldPolicy={fieldPolicy}
+    detail = <AddDemandForm scene={portalScene} compact={compact} client={client} token={token} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
+      transitioning={addingSessionKey === panel.key} catalog={catalog} portalCatalog={snapshot.catalog} existingTasks={snapshot.tasks} fieldPolicy={fieldPolicy}
+      effectiveAi={effectiveAi}
       priorityMode={priorityMode} allowedPriorities={allowedPriorities}
       frozenDays={portal.frozenDays} days={days}
-      target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}
+      target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode, aiExpanded: panel.aiExpanded }}
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }
 
@@ -2728,7 +3202,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     </div>
 
     {isMobileTouch && !mobileSheetOpen && <MobilePortalThumbBar scene={portalScene} tabs={viewTabs}
-      count={summary.total} recorded={summary.recorded} onAdd={effectiveTab === 'demands' && canAdd ? () => requestAdd() : undefined} />}
+      count={summary.total} recorded={summary.recorded}
+      onAdd={effectiveTab === 'demands' && canAdd ? () => requestAdd() : undefined}
+      onAiAdd={effectiveTab === 'demands' && canUseAi ? () => requestAdd({ aiExpanded: true }) : undefined} />}
     {!isMobileTouch && compact && effectiveTab === 'demands' && canAdd && panel.kind === 'none' && <Button variant="primary" size="lg" scene={portalScene} className="customer-portal__fab"
       aria-label="新增需求" onClick={() => requestAdd()}>
       <Plus size={18} aria-hidden="true" />新增需求

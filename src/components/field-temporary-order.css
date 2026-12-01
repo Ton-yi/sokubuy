@@ -1,4 +1,43 @@
+.field-temporary-order-shell { display: grid; gap: 12px; min-width: 0; }
 .field-temporary-order > fieldset { display: grid; gap: 12px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.field-temporary-items { display: grid; gap: 10px; min-width: 0; }
+.field-temporary-item-single { display: grid; gap: 12px; min-width: 0; }
+.field-temporary-item-card {
+  display: grid; gap: 10px; min-width: 0;
+  padding: 10px 12px; border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-border-subtle); background: var(--ui-surface-low);
+}
+.field-temporary-item-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 0.82rem; color: var(--ui-ink-secondary);
+}
+.field-temporary-item-remove {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-lowest); color: var(--ui-ink-secondary);
+  font-size: 0.74rem; cursor: pointer;
+}
+.field-temporary-add-item {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.field-temporary-booth-fill {
+  display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-accent-soft-border); background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg); font-size: 0.78rem;
+}
+.field-temporary-booth-fill__row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+}
+.field-temporary-booth-fill__row > span { min-width: 0; overflow-wrap: anywhere; }
+.field-temporary-booth-fill__url {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-temporary-booth-fill__row button {
+  flex: none; display: grid; place-items: center; width: 24px; height: 24px;
+  padding: 0; border: 0; border-radius: 50%;
+  background: color-mix(in oklch, var(--ui-surface-lowest) 75%, transparent);
+  color: var(--ui-ink); cursor: pointer;
+}
 .field-temporary-product { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .field-temporary-product input[hidden] { display: none; }
 .field-temporary-images { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
