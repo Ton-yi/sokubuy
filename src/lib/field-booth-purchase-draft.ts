@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { fieldInteger } from './field-money.ts';
-import { fieldBoothProductGroups, type FieldBoothProductGroup } from './field-booth-todos.ts';
+import { fieldBoothProductGroups, suggestedPurchasePrice, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
 import { matchBoothReceiptProduct, matchBoothReceiptProducts, type BoothProductEdit, type BoothPurchaseDraft, type BoothPurchaseSummary } from './field-booth-purchase.ts';
@@ -53,6 +53,112 @@ export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<
     productEditRevisions: draft.productEditRevisions, amountSource: draft.amountSource ?? (draft.amountMinor == null ? 'products' : 'manual'), unitPrices,
     counts: Object.fromEntries(draft.products.map(product => [product.key, String(product.quantity)])),
     ...(draft.hdImages && { hdImages: true }), images: draft.images, versions, restoredOperationId };
+}
+
+function legacyKeyReferencePrice(key: string): string | undefined {
+  try {
+    const tuple: unknown = JSON.parse(key);
+    if (Array.isArray(tuple) && tuple.length >= 2) {
+      if (typeof tuple[1] === 'number' && Number.isSafeInteger(tuple[1]) && tuple[1] >= 0) return String(tuple[1]);
+      if (tuple[1] === null) return '';
+    }
+  } catch {
+    // Ignore non-tuple keys.
+  }
+}
+
+/** Migrate persisted pre-merge draft counts/prices onto the current merged product keys. */
+export function migrateBoothPurchaseInput(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[]): BoothPurchaseInput {
+  const unitPriceEntries = input.unitPrices ?? {};
+  const revisionEntries = input.productEditRevisions ?? {};
+  const allKeys = [...new Set([...Object.keys(input.counts), ...Object.keys(unitPriceEntries), ...Object.keys(revisionEntries)])];
+  if (!allKeys.length) return input;
+  const currentKeys = new Set(products.map(product => product.key));
+  if (allKeys.every(key => currentKeys.has(key))) return input;
+
+  const keyEntries = allKeys.map(key => ({ key }));
+  const counts: Record<string, string> = {};
+  const unitPrices: Record<string, string> = {};
+  const revisions: NonNullable<BoothPurchaseInput['productEditRevisions']> = {};
+  let priceConflicted = false;
+
+  for (const product of products) {
+    const matched = matchBoothReceiptProducts({ products: keyEntries }, product).map(entry => entry.key);
+    if (!matched.length) continue;
+
+    const legacyRequested = new Map<string, number>();
+    for (const row of product.rows) {
+      const legacyKey = JSON.stringify([row.itemName, suggestedPurchasePrice(row), row.unitLabel ?? '件']);
+      legacyRequested.set(legacyKey, (legacyRequested.get(legacyKey) ?? 0) + row.quantityRequested);
+    }
+
+    if (matched.length === 1 && legacyRequested.size <= 1) {
+      const [oldKey] = matched;
+      if (oldKey in input.counts) counts[product.key] = input.counts[oldKey];
+      if (oldKey in unitPriceEntries) unitPrices[product.key] = unitPriceEntries[oldKey];
+      if (oldKey === product.key && revisionEntries[oldKey]) revisions[product.key] = revisionEntries[oldKey];
+      continue;
+    }
+
+    const matchedCountKeys = matched.filter(key => key in input.counts);
+    if (matchedCountKeys.length) {
+      const nonBlank = matchedCountKeys.filter(key => input.counts[key].trim() !== '');
+      if (!nonBlank.length) {
+        counts[product.key] = '';
+      } else {
+        let total = 0;
+        let valid = true;
+        for (const key of nonBlank) {
+          const parsed = fieldInteger(input.counts[key].trim(), MAX_FIELD_PRODUCT_QUANTITY);
+          if (parsed === null) { valid = false; break; }
+          total += parsed;
+        }
+        if (valid && input.outcome === 'purchased') {
+          for (const [legacyKey, req] of legacyRequested) {
+            if (!nonBlank.includes(legacyKey)) total += req;
+          }
+        }
+        counts[product.key] = valid ? String(Math.min(total, MAX_FIELD_PRODUCT_QUANTITY)) : '';
+      }
+    }
+
+    const matchedPriceKeys = matched.filter(key => key in unitPriceEntries);
+    if (matchedPriceKeys.length) {
+      const priceKeys = [...new Set([...matched, ...legacyRequested.keys()])];
+      const effectivePrices = new Set<string>();
+      for (const key of priceKeys) {
+        if (key in unitPriceEntries) effectivePrices.add(unitPriceEntries[key].trim());
+        else effectivePrices.add(legacyKeyReferencePrice(key) ?? '');
+      }
+      if (effectivePrices.size === 1) {
+        const [only] = effectivePrices;
+        unitPrices[product.key] = only;
+      } else {
+        unitPrices[product.key] = '';
+        priceConflicted = true;
+      }
+    }
+  }
+
+  let outcome = input.outcome;
+  if (outcome === 'partial' && products.length > 0) {
+    const allReached = products.every(product => {
+      const raw = counts[product.key]?.trim() ?? '';
+      const parsed = raw ? fieldInteger(raw, MAX_FIELD_PRODUCT_QUANTITY) : null;
+      return parsed !== null && parsed >= product.quantity;
+    });
+    if (allReached) outcome = 'purchased';
+  }
+
+  const amountSource = priceConflicted && input.amount.trim() ? 'manual' : input.amountSource;
+  return {
+    ...input,
+    outcome,
+    amountSource,
+    counts,
+    unitPrices,
+    productEditRevisions: Object.keys(revisions).length ? revisions : undefined,
+  };
 }
 
 function receiptMemberKeys(rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>) {
