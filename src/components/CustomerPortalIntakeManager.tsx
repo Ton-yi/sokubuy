@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -23,7 +24,9 @@ import {
   type CustomerPortalChatRoomOption,
   type CustomerPortalTypedIntakeLinkSummary,
   summarizePortalChatPermissions,
+  summarizePortalFieldPolicy,
 } from '../lib/customer-portal.ts';
+import { summarizePortalAiPolicyTags } from '../lib/portal-ai-policy-editor.ts';
 import {
   buildCustomerPortalIntakeUrl,
   getIntakeQuotaProgress,
@@ -449,6 +452,7 @@ export function resolveIntakeCardStatus(
 
 export function CustomerPortalIntakeManager({
   scope,
+  eventPriorityMode,
   eventStatus,
   eventEndsAt,
   chatRooms,
@@ -582,6 +586,10 @@ export function CustomerPortalIntakeManager({
             const meta = resolveIntakeCardStatus(link, eventEndsAt);
             const progress = getIntakeQuotaProgress(link.claimCount, link.maxClaims);
             const url = link.token ? buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, link.token) : null;
+            const fieldPolicySummary = summarizePortalFieldPolicy(link.effectiveFieldPolicy, eventPriorityMode);
+            const aiPolicyTags = summarizePortalAiPolicyTags(link.effectiveFieldPolicy, {
+              accessMode: link.accessMode,
+            });
             return (
               <article key={link.intakeId} className={`portal-intake-card portal-intake-card--${meta.tone}`}>
                 <header className="portal-intake-card__head">
@@ -682,9 +690,15 @@ export function CustomerPortalIntakeManager({
                       eventEndsAt,
                     )}
                   </span>
-                  <span className="portal-intake-chip">
+                  <span className="portal-intake-chip" title={fieldPolicySummary}>
                     {link.fieldPolicyOverride ? '自定义字段规则' : '继承活动默认规则'}
                   </span>
+                  {aiPolicyTags.map(tag => (
+                    <span key={tag} className="portal-intake-chip" title={fieldPolicySummary}>
+                      {tag.includes('AI') && <Sparkles size={12} aria-hidden="true" />}
+                      {tag}
+                    </span>
+                  ))}
                   {link.noticeOverride && (
                     <span className="portal-intake-chip">
                       {link.noticeOverride.enabled ? '自定义告知' : '已关闭告知'}
