@@ -3,7 +3,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   Copy,
   ExternalLink,
   Eye,
@@ -15,7 +15,6 @@ import {
   Pencil,
   Plus,
   ShieldAlert,
-  SlidersHorizontal,
   Trash2,
   Users,
   X,
@@ -31,7 +30,6 @@ import {
   revokeCustomerPortalIntakeLink,
   revokeIntakeSpawnedPortalLinks,
   summarizeIntakeVerification,
-  VISIT_LIMIT_PRESETS,
   type CustomerPortalIntakeChildExpiryMode,
   type CustomerPortalIntakeDefaults,
   type CustomerPortalIntakeVerificationMode,
@@ -112,14 +110,119 @@ export type IntakeDefaultsEditorProps = {
   compact?: boolean;
 };
 
-export function IntakeDefaultsEditor({
+export type IntakeQuotaFieldProps = {
+  value: CustomerPortalIntakeDefaults;
+  onChange: (next: CustomerPortalIntakeDefaults) => void;
+  disabled?: boolean;
+  idPrefix?: string;
+};
+
+export function IntakeQuotaField({
   value,
   onChange,
   disabled = false,
-  compact = false,
-}: IntakeDefaultsEditorProps) {
-  const idPrefix = useId();
+  idPrefix,
+}: IntakeQuotaFieldProps) {
+  const autoId = useId();
+  const prefix = idPrefix ?? autoId;
   const [showAdvancedVisits, setShowAdvancedVisits] = useState(value.maxVisits > 0);
+
+  function update(patch: Partial<CustomerPortalIntakeDefaults>) {
+    onChange({ ...value, ...patch });
+  }
+
+  return (
+    <div className="portal-intake-field">
+      <div className="portal-intake-label-row">
+        <label className="portal-intake-label" htmlFor={`${prefix}-max-claims`}>
+          <Users size={14} aria-hidden="true" />
+          <span>可加入客户人数上限</span>
+        </label>
+        <button
+          type="button"
+          className="portal-intake-chevron-btn"
+          aria-expanded={showAdvancedVisits}
+          aria-controls={`${prefix}-max-visits`}
+          aria-label={showAdvancedVisits ? '收起访问人数上限' : '展开访问人数上限'}
+          title={showAdvancedVisits ? '收起访问人数上限' : '展开访问人数上限'}
+          disabled={disabled}
+          onClick={() => setShowAdvancedVisits(v => !v)}
+        >
+          {!showAdvancedVisits && value.maxVisits > 0 && (
+            <span className="portal-intake-chevron-tag">访问≤{value.maxVisits}</span>
+          )}
+          {showAdvancedVisits
+            ? <ChevronUp size={14} aria-hidden="true" />
+            : <ChevronDown size={14} aria-hidden="true" />}
+        </button>
+      </div>
+      <div className="portal-intake-number-row">
+        <input
+          id={`${prefix}-max-claims`}
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={10000}
+          step={1}
+          disabled={disabled}
+          placeholder="留空或 0 为不限"
+          className="portal-intake-input portal-intake-input--num"
+          value={value.maxClaims > 0 ? value.maxClaims : ''}
+          onChange={e => {
+            const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(10000, Math.floor(Number(e.target.value) || 0)));
+            update({ maxClaims: raw });
+          }}
+        />
+        <button
+          type="button"
+          className="portal-intake-step-btn"
+          disabled={disabled}
+          title="在当前值上 +10 人"
+          aria-label="在当前值上 +10 人"
+          onClick={() => update({ maxClaims: Math.min(10000, Math.max(0, value.maxClaims) + 10) })}
+        >
+          +10人
+        </button>
+      </div>
+      {showAdvancedVisits && (
+        <input
+          id={`${prefix}-max-visits`}
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={1000000}
+          step={1}
+          disabled={disabled}
+          placeholder="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+          title="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+          aria-label="访问人数上限"
+          className="portal-intake-input portal-intake-input--visits"
+          value={value.maxVisits > 0 ? value.maxVisits : ''}
+          onChange={e => {
+            const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(1000000, Math.floor(Number(e.target.value) || 0)));
+            update({ maxVisits: raw });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export type IntakeVerificationFieldProps = {
+  value: CustomerPortalIntakeDefaults;
+  onChange: (next: CustomerPortalIntakeDefaults) => void;
+  disabled?: boolean;
+  idPrefix?: string;
+};
+
+export function IntakeVerificationField({
+  value,
+  onChange,
+  disabled = false,
+  idPrefix,
+}: IntakeVerificationFieldProps) {
+  const autoId = useId();
+  const prefix = idPrefix ?? autoId;
   const [showPasscode, setShowPasscode] = useState(false);
 
   const answers = value.answers.length > 0 ? value.answers : [''];
@@ -171,209 +274,128 @@ export function IntakeDefaultsEditor({
   }
 
   return (
-    <div className={compact ? 'portal-intake-fields portal-intake-fields--compact' : 'portal-intake-fields'}>
-      {/* Standard Quota: Max Claims */}
-      <div className="portal-intake-field">
-        <label className="portal-intake-label" htmlFor={`${idPrefix}-max-claims`}>
-          <Users size={14} aria-hidden="true" />
-          <span>可加入客户人数上限</span>
-          <span className="portal-intake-hint-inline">0 表示不设上限</span>
-        </label>
-        <div className="portal-intake-number-row">
-          <input
-            id={`${idPrefix}-max-claims`}
-            type="number"
-            min={0}
-            max={10000}
-            step={1}
-            disabled={disabled}
-            className="portal-intake-input portal-intake-input--num"
-            value={value.maxClaims}
-            onChange={e => {
-              const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(10000, Math.floor(Number(e.target.value) || 0)));
-              update({ maxClaims: raw });
-            }}
-          />
-          <div className="portal-intake-presets">
-            {[0, 10, 30, 50, 100].map(preset => (
-              <button
-                key={preset}
-                type="button"
-                disabled={disabled}
-                className={`portal-intake-preset-chip ${value.maxClaims === preset ? 'is-active' : ''}`}
-                onClick={() => update({ maxClaims: preset })}
-              >
-                {preset === 0 ? '不上限' : `${preset} 人`}
-              </button>
-            ))}
+    <div className="portal-intake-field">
+      <span className="portal-intake-label">
+        <KeyRound size={14} aria-hidden="true" />
+        <span>领取验证</span>
+      </span>
+
+      <SegmentedControl
+        value={value.verificationMode}
+        onValueChange={next => {
+          if (next === 'none' || next === 'passcode' || next === 'qa') {
+            setVerificationMode(next);
+          }
+        }}
+        disabled={disabled}
+        size="sm"
+        scene="crisp"
+        fullWidth
+        className="portal-intake-verify-seg"
+      >
+        <SegmentedControlItem value="none">无需验证</SegmentedControlItem>
+        <SegmentedControlItem value="passcode">口令（Passcode）</SegmentedControlItem>
+        <SegmentedControlItem value="qa">安全问答</SegmentedControlItem>
+      </SegmentedControl>
+
+      {value.verificationMode === 'passcode' && (
+        <div className="portal-intake-subbox">
+          <label className="portal-intake-sublabel" htmlFor={`${prefix}-passcode`}>
+            口令内容（1–80 字符，保存到设定档后可一键套用）
+          </label>
+          <div className="portal-intake-secret-row">
+            <input
+              id={`${prefix}-passcode`}
+              type={showPasscode ? 'text' : 'password'}
+              maxLength={80}
+              disabled={disabled}
+              placeholder="例如：M3秋群专用2026"
+              className="portal-intake-input"
+              value={value.passcode}
+              onChange={e => update({ passcode: e.target.value })}
+            />
+            <button
+              type="button"
+              className="portal-intake-icon-btn"
+              aria-label={showPasscode ? '隐藏口令' : '显示口令'}
+              onClick={() => setShowPasscode(v => !v)}
+            >
+              {showPasscode ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Verification Gate: 3 equal-level tabs (None / Passcode / Q&A) */}
-      <div className="portal-intake-field">
-        <span className="portal-intake-label">
-          <KeyRound size={14} aria-hidden="true" />
-          <span>领取验证</span>
-        </span>
-
-        <SegmentedControl
-          value={value.verificationMode}
-          onValueChange={next => {
-            if (next === 'none' || next === 'passcode' || next === 'qa') {
-              setVerificationMode(next);
-            }
-          }}
-          disabled={disabled}
-          size="sm"
-          scene="crisp"
-          fullWidth
-          className="portal-intake-verify-seg"
-        >
-          <SegmentedControlItem value="none">无需验证</SegmentedControlItem>
-          <SegmentedControlItem value="passcode">口令（Passcode）</SegmentedControlItem>
-          <SegmentedControlItem value="qa">安全问答</SegmentedControlItem>
-        </SegmentedControl>
-
-        {value.verificationMode === 'passcode' && (
-          <div className="portal-intake-subbox">
-            <label className="portal-intake-sublabel" htmlFor={`${idPrefix}-passcode`}>
-              口令内容（1–80 字符，保存到设定档后可一键套用）
-            </label>
-            <div className="portal-intake-secret-row">
-              <input
-                id={`${idPrefix}-passcode`}
-                type={showPasscode ? 'text' : 'password'}
-                maxLength={80}
-                disabled={disabled}
-                placeholder="例如：M3秋群专用2026"
-                className="portal-intake-input"
-                value={value.passcode}
-                onChange={e => update({ passcode: e.target.value })}
-              />
+      {value.verificationMode === 'qa' && (
+        <div className="portal-intake-subbox">
+          <label className="portal-intake-sublabel" htmlFor={`${prefix}-qa-question`}>
+            <HelpCircle size={13} aria-hidden="true" /> 安全问题（将在公开招单页面展示给客户）
+          </label>
+          <input
+            id={`${prefix}-qa-question`}
+            type="text"
+            maxLength={300}
+            disabled={disabled}
+            placeholder="例如：本次跑摊群的群主昵称是什么？"
+            className="portal-intake-input"
+            value={value.verificationQuestion}
+            onChange={e => update({ verificationQuestion: e.target.value })}
+          />
+          <div className="portal-intake-answers">
+            <div className="portal-intake-label-row">
+              <span className="portal-intake-sublabel">可接受的正确答案（命中任一即通过，不区分大小写与首尾空格）</span>
               <button
                 type="button"
-                className="portal-intake-icon-btn"
-                aria-label={showPasscode ? '隐藏口令' : '显示口令'}
-                onClick={() => setShowPasscode(v => !v)}
+                disabled={disabled || answers.length >= 20}
+                className="portal-intake-link-toggle"
+                onClick={addAnswer}
               >
-                {showPasscode ? <EyeOff size={15} /> : <Eye size={15} />}
+                <Plus size={13} aria-hidden="true" />
+                <span>追加答案（{answers.length}/20）</span>
               </button>
             </div>
-          </div>
-        )}
-
-        {value.verificationMode === 'qa' && (
-          <div className="portal-intake-subbox">
-            <label className="portal-intake-sublabel" htmlFor={`${idPrefix}-qa-question`}>
-              <HelpCircle size={13} aria-hidden="true" /> 安全问题（将在公开招单页面展示给客户）
-            </label>
-            <input
-              id={`${idPrefix}-qa-question`}
-              type="text"
-              maxLength={300}
-              disabled={disabled}
-              placeholder="例如：本次跑摊群的群主昵称是什么？"
-              className="portal-intake-input"
-              value={value.verificationQuestion}
-              onChange={e => update({ verificationQuestion: e.target.value })}
-            />
-            <div className="portal-intake-answers">
-              <div className="portal-intake-label-row">
-                <span className="portal-intake-sublabel">可接受的正确答案（命中任一即通过，不区分大小写与首尾空格）</span>
-                <button
-                  type="button"
-                  disabled={disabled || answers.length >= 20}
-                  className="portal-intake-link-toggle"
-                  onClick={addAnswer}
-                >
-                  <Plus size={13} aria-hidden="true" />
-                  <span>追加答案（{answers.length}/20）</span>
-                </button>
-              </div>
-              <div className="portal-intake-answer-list">
-                {answers.map((ans, index) => (
-                  <div key={index} className="portal-intake-answer-row">
-                    <span className="portal-intake-answer-idx">{index + 1}</span>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      disabled={disabled}
-                      placeholder={`正确答案 ${index + 1}`}
-                      className="portal-intake-input"
-                      value={ans}
-                      onChange={e => updateAnswer(index, e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      disabled={disabled || answers.length <= 1}
-                      className="portal-intake-icon-btn"
-                      aria-label={`移除答案 ${index + 1}`}
-                      onClick={() => removeAnswer(index)}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Advanced Setting: Max Visits */}
-      <div className="portal-intake-advanced">
-        <button
-          type="button"
-          className="portal-intake-advanced-trigger"
-          aria-expanded={showAdvancedVisits}
-          onClick={() => setShowAdvancedVisits(v => !v)}
-        >
-          {showAdvancedVisits ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-          <SlidersHorizontal size={13} aria-hidden="true" />
-          <span>高级设置：访问人数上限</span>
-          <span className="portal-intake-advanced-summary">
-            {value.maxVisits > 0 ? `上限 ${value.maxVisits} 次` : '默认不上限（0）'}
-          </span>
-        </button>
-
-        {showAdvancedVisits && (
-          <div className="portal-intake-advanced-body">
-            <label className="portal-intake-sublabel" htmlFor={`${idPrefix}-max-visits`}>
-              同一浏览器重复刷新不会重复扣减；建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。
-            </label>
-            <div className="portal-intake-number-row">
-              <input
-                id={`${idPrefix}-max-visits`}
-                type="number"
-                min={0}
-                max={1000000}
-                step={1}
-                disabled={disabled}
-                className="portal-intake-input portal-intake-input--num"
-                value={value.maxVisits}
-                onChange={e => {
-                  const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(1000000, Math.floor(Number(e.target.value) || 0)));
-                  update({ maxVisits: raw });
-                }}
-              />
-              <div className="portal-intake-presets">
-                {VISIT_LIMIT_PRESETS.map(preset => (
-                  <button
-                    key={preset.value}
-                    type="button"
+            <div className="portal-intake-answer-list">
+              {answers.map((ans, index) => (
+                <div key={index} className="portal-intake-answer-row">
+                  <span className="portal-intake-answer-idx">{index + 1}</span>
+                  <input
+                    type="text"
+                    maxLength={120}
                     disabled={disabled}
-                    className={`portal-intake-preset-chip ${value.maxVisits === preset.value ? 'is-active' : ''}`}
-                    onClick={() => update({ maxVisits: preset.value })}
+                    placeholder={`正确答案 ${index + 1}`}
+                    className="portal-intake-input"
+                    value={ans}
+                    onChange={e => updateAnswer(index, e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={disabled || answers.length <= 1}
+                    className="portal-intake-icon-btn"
+                    aria-label={`移除答案 ${index + 1}`}
+                    onClick={() => removeAnswer(index)}
                   >
-                    {preset.label}
+                    <X size={14} />
                   </button>
-                ))}
-              </div>
+                </div>
+              ))}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function IntakeDefaultsEditor({
+  value,
+  onChange,
+  disabled = false,
+  compact = false,
+}: IntakeDefaultsEditorProps) {
+  return (
+    <div className={compact ? 'portal-intake-fields portal-intake-fields--compact' : 'portal-intake-fields'}>
+      <IntakeQuotaField value={value} onChange={onChange} disabled={disabled} />
+      <IntakeVerificationField value={value} onChange={onChange} disabled={disabled} />
     </div>
   );
 }

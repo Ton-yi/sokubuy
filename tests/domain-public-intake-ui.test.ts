@@ -264,9 +264,30 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
   });
   assert.equal(unconfigured.accessMode, 'editable');
 
-  // Edit mode restores all 5 overrides + until_event_end
+  // Create mode with future eventEndsAt auto-fills expiresAtLocal while keeping childExpiryMode = 'inherit'
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const futureEndIso = '2026-12-31T14:59:00.000Z';
+  const createdWithEventEnd = initialIntakeFormRules(
+    { ...ctx, eventEndsAt: futureEndIso },
+    undefined,
+    now,
+  );
+  assert.match(createdWithEventEnd.expiresAtLocal, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  assert.equal(createdWithEventEnd.childExpiryMode, 'inherit');
+  assert.equal(isIntakeFormPureInherit(createdWithEventEnd, BASE_EVENT_SETTINGS), true);
+
+  // Past or unset eventEndsAt leaves expiresAtLocal empty
+  const createdPastEventEnd = initialIntakeFormRules(
+    { ...ctx, eventEndsAt: '2026-12-01T00:00:00.000Z' },
+    undefined,
+    now,
+  );
+  assert.equal(createdPastEventEnd.expiresAtLocal, '');
+  assert.equal(createdPastEventEnd.childExpiryMode, 'inherit');
+
+  // Edit mode restores all 5 overrides + until_event_end; null editing.expiresAt stays empty even if eventEndsAt is future
   const link = sampleIntakeLink();
-  const edited = initialIntakeFormRules(ctx, link);
+  const edited = initialIntakeFormRules({ ...ctx, eventEndsAt: futureEndIso }, link, now);
   assert.equal(edited.label, 'Twitter 公开招单');
   assert.ok(edited.expiresAtLocal.length > 0);
   assert.equal(edited.childExpiryMode, 'until_event_end');
@@ -279,6 +300,13 @@ test('initialIntakeFormRules initializes create defaults and restores all 5 over
   assert.equal(edited.chatMode, 'custom');
   assert.deepEqual(edited.grants, [{ roomId: ROOM_DAY.id, permission: 'write' }]);
   assert.equal(isIntakeFormPureInherit(edited, BASE_EVENT_SETTINGS), false);
+
+  const editedUnlimitedExpiry = initialIntakeFormRules(
+    { ...ctx, eventEndsAt: futureEndIso },
+    sampleIntakeLink({ expiresAt: null }),
+    now,
+  );
+  assert.equal(editedUnlimitedExpiry.expiresAtLocal, '');
 
   // Edit mode with null noticeOverride falls back to eventSettings.notice (preserving enabled: true)
   const editedInheritNotice = initialIntakeFormRules(
@@ -438,7 +466,7 @@ test('buildIntakeSubmitPayload validates inputs and assembles inherit/custom/leg
   }
 });
 
-test('IntakeDefaultsEditor renders 3 equal-level verification tabs with no hidden QA toggle, and manager cards show child expiry without legacy checkboxes', () => {
+test('IntakeDefaultsEditor renders +10人 stepper, chevron-collapsed visit limit with placeholder, 3 verification tabs, and manager cards show child expiry without legacy checkboxes', () => {
   const { IntakeDefaultsEditor, CustomerPortalIntakeManager } = managerMod;
 
   const editorHtml = renderToStaticMarkup(
@@ -447,11 +475,27 @@ test('IntakeDefaultsEditor renders 3 equal-level verification tabs with no hidde
       onChange() {},
     }),
   );
+  assert.match(editorHtml, /\+10人/);
+  assert.match(editorHtml, /展开访问人数上限/);
+  assert.equal(editorHtml.includes('高级设置：访问人数上限'), false);
+  assert.equal(editorHtml.includes('portal-intake-preset-chip'), false);
+  assert.equal(editorHtml.includes('value="0"'), false);
   assert.match(editorHtml, /无需验证/);
   assert.match(editorHtml, /口令（Passcode）/);
   assert.match(editorHtml, /安全问答/);
   assert.equal(editorHtml.includes('高级设置：安全问答认证'), false);
   assert.equal(editorHtml.includes('portal-intake-checkbox'), false);
+
+  // When maxVisits > 0, the visit-limit input renders expanded with exact guidance placeholder
+  const editorWithVisitsHtml = renderToStaticMarkup(
+    createElement(IntakeDefaultsEditor, {
+      value: { ...DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS, maxClaims: 20, maxVisits: 300 },
+      onChange() {},
+    }),
+  );
+  assert.match(editorWithVisitsHtml, /建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。/);
+  assert.match(editorWithVisitsHtml, /value="300"/);
+  assert.match(editorWithVisitsHtml, /value="20"/);
 
   const managerHtml = renderToStaticMarkup(
     createElement(CustomerPortalIntakeManager, {

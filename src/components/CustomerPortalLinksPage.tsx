@@ -91,6 +91,8 @@ import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetB
 import {
   CustomerPortalIntakeManager,
   IntakeDefaultsEditor,
+  IntakeQuotaField,
+  IntakeVerificationField,
   describeUntilEventEndHint,
   type IntakeChildExpiryModeOption,
 } from './CustomerPortalIntakeManager.tsx';
@@ -1590,8 +1592,9 @@ export function parseIntakeChildExpiryDays(raw: string): number | 'invalid' {
 }
 
 export function initialIntakeFormRules(
-  context: Pick<RuleContext, 'eventSettings' | 'chatRooms'>,
+  context: Pick<RuleContext, 'eventSettings' | 'chatRooms'> & { eventEndsAt?: string | null },
   editing?: CustomerPortalTypedIntakeLinkSummary,
+  nowMs: number = Date.now(),
 ): IntakeFormRules {
   const { eventSettings, chatRooms } = context;
   if (editing) {
@@ -1627,9 +1630,16 @@ export function initialIntakeFormRules(
       ),
     };
   }
+  let defaultExpiresAtLocal = '';
+  if (context.eventEndsAt) {
+    const parsedMs = Date.parse(context.eventEndsAt);
+    if (Number.isFinite(parsedMs) && parsedMs > nowMs) {
+      defaultExpiresAtLocal = localInputValue(new Date(parsedMs));
+    }
+  }
   return {
     label: '',
-    expiresAtLocal: '',
+    expiresAtLocal: defaultExpiresAtLocal,
     intakeDefaults: normalizeIntakeDefaults(eventSettings.intakeDefaults),
     accessMode: eventSettings.configured ? eventSettings.defaultAccessMode : 'editable',
     childExpiryMode: 'inherit',
@@ -1808,56 +1818,65 @@ function IntakeRuleEditor({
 
   return (
     <div className="portal-intake-fields portal-intake-fields--compact">
-      <div className="portal-intake-field">
-        <label className="portal-intake-label" htmlFor={`${id}-intake-label`}>母链接备注名称（选填）</label>
-        <input
-          id={`${id}-intake-label`}
-          type="text"
-          maxLength={120}
+      <div className="portal-intake-top-row">
+        <div className="portal-intake-field">
+          <label className="portal-intake-label" htmlFor={`${id}-intake-label`}>母链接备注名称（选填）</label>
+          <input
+            id={`${id}-intake-label`}
+            type="text"
+            maxLength={120}
+            disabled={busy}
+            placeholder="例如：Twitter 公开招单 / 亲友群专用"
+            className="portal-intake-input"
+            value={rules.label}
+            onChange={e => patch({ label: e.target.value })}
+          />
+        </div>
+        <IntakeQuotaField
+          value={rules.intakeDefaults}
+          onChange={intakeDefaults => patch({ intakeDefaults })}
           disabled={busy}
-          placeholder="例如：Twitter 公开招单 / 亲友群专用"
-          className="portal-intake-input"
-          value={rules.label}
-          onChange={e => patch({ label: e.target.value })}
+          idPrefix={`${id}-intake-quota`}
         />
       </div>
 
-      <IntakeDefaultsEditor
-        value={rules.intakeDefaults}
-        onChange={intakeDefaults => patch({ intakeDefaults })}
+      <PortalPolicyPresetBar
+        scope={scope}
+        profiles={profiles}
+        selectedId={preset?.profileId ?? null}
+        loadedPreset={preset}
+        mode={isPureInherit ? 'inherit' : 'custom'}
+        accessMode={rules.accessMode}
+        defaultExpiryDays={presetDefaultExpiryDays}
+        policy={policyForSubmit(policy, context.supportsPriorityControls)}
+        notice={notice}
+        allowRealtimeImport={rules.realtime ?? defaults.allowRealtimeImport}
+        cutoffLocked={rules.cutoff}
+        defaultChatPermissions={grants}
+        supportsStage8fControls={supportsStage8fControls}
+        supportsStage8mControls={context.supportsStage8mControls}
+        intakeDefaults={rules.intakeDefaults}
+        supportsPublicIntake={true}
+        saveDisabledReason={presetSaveDisabledReason}
+        onSelect={select}
+        onTrack={profile => {
+          uploads.commit(profile?.notice.images);
+          setPreset(profile);
+        }}
+        onChange={context.onProfileChange}
+        onRefresh={context.onRefresh}
+        onBusyChange={onPresetBusyChange}
         disabled={busy}
       />
 
-      <div className="portal-page__override-section">
-        <PortalPolicyPresetBar
-          scope={scope}
-          profiles={profiles}
-          selectedId={preset?.profileId ?? null}
-          loadedPreset={preset}
-          mode={isPureInherit ? 'inherit' : 'custom'}
-          accessMode={rules.accessMode}
-          defaultExpiryDays={presetDefaultExpiryDays}
-          policy={policyForSubmit(policy, context.supportsPriorityControls)}
-          notice={notice}
-          allowRealtimeImport={rules.realtime ?? defaults.allowRealtimeImport}
-          cutoffLocked={rules.cutoff}
-          defaultChatPermissions={grants}
-          supportsStage8fControls={supportsStage8fControls}
-          supportsStage8mControls={context.supportsStage8mControls}
-          intakeDefaults={rules.intakeDefaults}
-          supportsPublicIntake={true}
-          saveDisabledReason={presetSaveDisabledReason}
-          onSelect={select}
-          onTrack={profile => {
-            uploads.commit(profile?.notice.images);
-            setPreset(profile);
-          }}
-          onChange={context.onProfileChange}
-          onRefresh={context.onRefresh}
-          onBusyChange={onPresetBusyChange}
-          disabled={busy}
-        />
-        <div className="portal-page__flat-sections">
+      <IntakeVerificationField
+        value={rules.intakeDefaults}
+        onChange={intakeDefaults => patch({ intakeDefaults })}
+        disabled={busy}
+        idPrefix={`${id}-intake-verify`}
+      />
+
+      <div className="portal-page__flat-sections">
           <section className="portal-page__flat-section">
             <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
             <AccessControl
@@ -1867,6 +1886,7 @@ function IntakeRuleEditor({
               label="派生子链接权限"
               disabled={busy}
             />
+            <div className="portal-intake-expiry-row">
             <div className="portal-page__field">
               <span>母链接停止领取时间（选填）</span>
               <div className="portal-page__datetime-row">
@@ -1947,6 +1967,7 @@ function IntakeRuleEditor({
               {rules.childExpiryMode === 'never' && (
                 <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
               )}
+            </div>
             </div>
           </section>
 
@@ -2102,7 +2123,6 @@ function IntakeRuleEditor({
             )}
           </section>
         </div>
-      </div>
     </div>
   );
 }
