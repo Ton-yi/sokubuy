@@ -1571,18 +1571,17 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
       ? ((priority || defaultPriorityForAllowed(allowedPriorities)) as DemandPriority)
       : undefined;
     const effectiveNote = showNote && note.trim() ? note : undefined;
+    // Build retry identity purely from user-controlled draft state (independent of server-refreshed fillState)
+    // so reconnect snapshot refreshes after a committed-but-lost response still replay the exact operationId.
     const draftKey = JSON.stringify({
       boothId: targetBoothId,
       joinedBoothId: targetJoinedBoothId ?? null,
       priority: effectivePriority ?? null,
       note: effectiveNote ?? null,
       sharedDemandImages: demandImages,
-      canFillBoothName: fillState.canFillBoothName,
-      draftBoothName: fillState.canFillBoothName ? draftBoothName.trim() : '',
-      canFillBoothInfoUrl: fillState.canFillBoothInfoUrl,
-      draftBoothInfoUrl: fillState.canFillBoothInfoUrl ? draftBoothInfoUrl.trim() : '',
-      canFillCatalogImages: fillState.canFillCatalogImages,
-      pendingCatalogIds: fillState.canFillCatalogImages ? pendingCatalogFiles.map(img => img.id) : [],
+      draftBoothName: draftBoothName.trim(),
+      draftBoothInfoUrl: draftBoothInfoUrl.trim(),
+      pendingCatalogIds: pendingCatalogFiles.map(img => img.id),
       items: validatedItems.map((item, idx) => ({
         name: item.name,
         quantity: item.quantity,
