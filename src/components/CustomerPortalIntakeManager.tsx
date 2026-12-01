@@ -185,24 +185,28 @@ export function IntakeQuotaField({
         </button>
       </div>
       {showAdvancedVisits && (
-        <input
-          id={`${prefix}-max-visits`}
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={1000000}
-          step={1}
-          disabled={disabled}
-          placeholder="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
-          title="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
-          aria-label="访问人数上限"
-          className="portal-intake-input portal-intake-input--visits"
-          value={value.maxVisits > 0 ? value.maxVisits : ''}
-          onChange={e => {
-            const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(1000000, Math.floor(Number(e.target.value) || 0)));
-            update({ maxVisits: raw });
-          }}
-        />
+        <div className="portal-intake-visits-sub">
+          <label className="portal-intake-sublabel" htmlFor={`${prefix}-max-visits`}>
+            访问人数上限
+          </label>
+          <input
+            id={`${prefix}-max-visits`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={1000000}
+            step={1}
+            disabled={disabled}
+            placeholder="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+            title="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+            className="portal-intake-input portal-intake-input--visits"
+            value={value.maxVisits > 0 ? value.maxVisits : ''}
+            onChange={e => {
+              const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(1000000, Math.floor(Number(e.target.value) || 0)));
+              update({ maxVisits: raw });
+            }}
+          />
+        </div>
       )}
     </div>
   );

@@ -2839,6 +2839,13 @@ label.portal-page__radio {
   cursor: default;
 }
 
+.portal-intake-visits-sub {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
 .portal-intake-input--visits {
   width: 100%;
   padding-inline: 8px;

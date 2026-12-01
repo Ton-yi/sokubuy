@@ -493,6 +493,7 @@ test('IntakeDefaultsEditor renders +10人 stepper, chevron-collapsed visit limit
       onChange() {},
     }),
   );
+  assert.match(editorWithVisitsHtml, />访问人数上限<\/label>/);
   assert.match(editorWithVisitsHtml, /建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。/);
   assert.match(editorWithVisitsHtml, /value="300"/);
   assert.match(editorWithVisitsHtml, /value="20"/);
