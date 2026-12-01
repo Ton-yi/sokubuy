@@ -1,0 +1,2055 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Crop,
+  ImagePlus,
+  Info,
+  Link2,
+  Lock,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AppearanceScene } from '../lib/appearance.ts';
+import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { imageInputEvents } from '../lib/image-input-events.ts';
+import {
+  TWEET_AI_MODEL_LABELS,
+  TweetAiAutofillError,
+  decodeFetchedTweetImageToFile,
+  fetchTweetAiCapabilities,
+  parseTweetAiAutofill,
+  type TweetAiAuthScope,
+  type TweetAiBoothMatch,
+  type TweetAiCapabilities,
+  type TweetAiCropBox,
+  type TweetAiModelId,
+  type TweetAiParseInput,
+  type TweetAiParseResult,
+  type TweetAiQuotaSummary,
+} from '../lib/tweet-ai-autofill.ts';
+import {
+  cropImageFileByBox,
+  detectTweetUrlInText,
+  fileToManualTweetImageInput,
+  resolveCatalogUploadCheckboxState,
+} from '../lib/tweet-ai-cropper.ts';
+import { Button } from '../ui/index.ts';
+import { TweetAiCropModal, type TweetAiSourceImage } from './TweetAiCropModal.tsx';
+import { TweetAiModelChips } from './TweetAiModelChips.tsx';
+import './tweet-ai-autofill.css';
+
+export type TweetAiBoothContext = {
+  days?: readonly (string | null)[];
+  halls?: readonly {
+    id: string;
+    day: string | null;
+    name: string;
+    venueName?: string;
+    canAdd?: boolean;
+  }[];
+  resolveBoothState?: (query: {
+    eventDay: string | null;
+    hallId: string | null;
+    boothCode: string | null;
+  }) => {
+    matched: boolean;
+    boothId?: string | null;
+    joinedBoothId?: string | null;
+    existingBoothName?: string | null;
+    existingBoothInfoUrl?: string | null;
+    hasCatalogImages: boolean;
+  } | null;
+  lockLocation?: boolean;
+  lockedLocationLabel?: string;
+  lockedHasCatalogImages?: boolean;
+};
+
+export type TweetAiConfirmedProduct = {
+  name: string;
+  referenceUnitPriceMinor: number | null;
+  quantity: number;
+  purchaseLimitText: string | null;
+  croppedImageFile: File | null;
+  cropBox: TweetAiCropBox | null;
+};
+
+export type TweetAiApplyPayload = {
+  eventDay: string | null;
+  hallId: string | null;
+  hallName: string | null;
+  boothCode: string | null;
+  circleName: string | null;
+  boothInfoUrl: string | null;
+  boothNotice: string | null;
+  products: TweetAiConfirmedProduct[];
+  catalogImageFiles: File[];
+  uploadCatalogImages: boolean;
+  boothMatch: TweetAiBoothMatch | null;
+  hasPersonalPurchaseNote: boolean;
+};
+
+export type TweetAiAutofillPanelProps = {
+  client: SupabaseClient | null;
+  scope: TweetAiAuthScope | null;
+  capabilitiesOverride?: TweetAiCapabilities | null;
+  parseOverride?: (input: TweetAiParseInput, signal: AbortSignal) => Promise<TweetAiParseResult>;
+  initialTweetUrl?: string | null;
+  autoOpenKey?: number;
+  boothContext?: TweetAiBoothContext;
+  mode?: 'full' | 'booth_metadata_only';
+  allowCatalogImageUpload?: boolean;
+  catalogUploadDisabledReason?: string;
+  fillIfEmptyHint?: boolean;
+  hideReferencePrice?: boolean;
+  confirmLabel?: string;
+  scene?: AppearanceScene;
+  compact?: boolean;
+  disabled?: boolean;
+  defaultExpanded?: boolean;
+  onApply: (payload: TweetAiApplyPayload) => void | Promise<void>;
+  onClose?: () => void;
+};
+
+export type TweetUrlQuickTriggerProps = {
+  tweetUrl: string | null | undefined;
+  disabled?: boolean;
+  scene?: AppearanceScene;
+  compact?: boolean;
+  onTrigger: (canonicalUrl: string) => void;
+  onDismiss?: () => void;
+};
+
+type LocalManualImage = {
+  id: number;
+  file: File;
+  previewUrl: string;
+};
+
+type SourceCatalogImage = TweetAiSourceImage & {
+  origin: 'manual' | 'fetched';
+  removed: boolean;
+};
+
+type EditableProductRow = {
+  id: number;
+  selected: boolean;
+  name: string;
+  priceText: string;
+  quantityText: string;
+  purchaseLimitText: string;
+  cropBox: TweetAiCropBox | null;
+  originalAiCropBox: TweetAiCropBox | null;
+  croppedFile: File | null;
+  croppedPreviewUrl: string | null;
+  cropping: boolean;
+  cropGen: number;
+};
+
+type ParseSuccessMeta = {
+  cacheHit: boolean;
+  scrapeSourceTier: string;
+  modelId: TweetAiModelId;
+  includeVision: boolean;
+  hasPersonalPurchaseNote: boolean;
+  initialEventDay: string | null;
+  initialHallId: string | null;
+  initialBoothCode: string | null;
+  serverBoothMatch: TweetAiBoothMatch | null;
+};
+
+const MAX_MANUAL_IMAGES = 4;
+const MANUAL_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif';
+
+const FALLBACK_OVERRIDE_CAPABILITIES: TweetAiCapabilities = Object.freeze<TweetAiCapabilities>({
+  enabled: true,
+  denyReason: null,
+  allowVision: true,
+  allowCatalogImageUpload: true,
+  models: [
+    { id: 'agnes', label: TWEET_AI_MODEL_LABELS.agnes, supportsVision: true },
+    { id: 'gemini', label: TWEET_AI_MODEL_LABELS.gemini, supportsVision: true },
+  ],
+  quota: {
+    monthlyLimit: 500,
+    usedCalls: 0,
+    remainingCalls: 500,
+    usageYm: '2026-12',
+    hourlyLimit: 60,
+    hourlyUsed: 0,
+    totalLimit: null,
+    totalUsed: null,
+  },
+});
+
+function formatShortDay(day: string | null, index: number): string {
+  if (!day) return '未指定日期';
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(day);
+  const short = match ? `${match[1]}/${match[2]}` : day;
+  return `第 ${index + 1} 天 · ${short}`;
+}
+
+function mapDenyReasonMessage(reason: string | null): string {
+  switch (reason) {
+    case 'no_models_configured':
+      return '当前尚未配置可用的 AI 解析模型，请联系团队管理员。';
+    case 'event_closed':
+      return '活动已结束或已归档，无法使用 AI 解析填单。';
+    case 'read_only':
+      return '当前分享链接为只读模式，无法使用 AI 解析填单。';
+    case 'locked':
+    case 'cutoff_locked':
+      return '当前活动或分享链接已锁定，暂不可使用 AI 解析填单。';
+    case 'policy_disabled':
+    case 'ai_disabled':
+    case 'team_ai_disabled':
+    case 'allow_add_disabled':
+      return '当前活动或分享链接未开放 AI 解析填单功能。';
+    default:
+      return '当前暂不可使用 AI 解析填单功能。';
+  }
+}
+
+function parsePriceMinorInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function parseQuantityInput(raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return 1;
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < 1) return 1;
+  return Math.min(1_000_000, value);
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError')
+    || (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+function formatErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof TweetAiAutofillError) return error.message;
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return fallback;
+}
+
+function formatQuotaText(quota: TweetAiQuotaSummary | null): string | null {
+  if (!quota) return null;
+  if (quota.totalLimit !== null && quota.totalUsed !== null) {
+    const linkRemaining = Math.max(0, quota.totalLimit - quota.totalUsed);
+    const effective = Math.min(linkRemaining, quota.remainingCalls);
+    return `剩余 ${effective} 次`;
+  }
+  return `本月剩余 ${quota.remainingCalls}/${quota.monthlyLimit}`;
+}
+
+export function TweetUrlQuickTrigger({
+  tweetUrl,
+  disabled = false,
+  scene,
+  compact = false,
+  onTrigger,
+  onDismiss,
+}: TweetUrlQuickTriggerProps): ReactElement | null {
+  const detected = useMemo(() => detectTweetUrlInText(tweetUrl), [tweetUrl]);
+  if (!detected) return null;
+
+  return (
+    <div
+      className="tweet-ai-quick-trigger"
+      data-ui-root=""
+      data-ui-scene={scene}
+      data-compact={compact ? '' : undefined}
+    >
+      <button
+        type="button"
+        className="tweet-ai-quick-trigger-btn"
+        disabled={disabled}
+        onClick={() => onTrigger(detected.canonicalUrl)}
+      >
+        <Sparkles size={14} aria-hidden="true" />
+        <span>解析推文与品书填单</span>
+      </button>
+      {onDismiss && (
+        <button
+          type="button"
+          className="tweet-ai-quick-trigger-dismiss"
+          aria-label="忽略推文识别提示"
+          title="忽略"
+          disabled={disabled}
+          onClick={onDismiss}
+        >
+          <X size={13} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function TweetAiAutofillPanel({
+  client,
+  scope,
+  capabilitiesOverride = null,
+  parseOverride,
+  initialTweetUrl = null,
+  autoOpenKey,
+  boothContext,
+  mode = 'full',
+  allowCatalogImageUpload,
+  catalogUploadDisabledReason,
+  fillIfEmptyHint = false,
+  hideReferencePrice = false,
+  confirmLabel,
+  scene,
+  compact = false,
+  disabled = false,
+  defaultExpanded = false,
+  onApply,
+  onClose,
+}: TweetAiAutofillPanelProps): ReactElement | null {
+  const panelId = useId();
+  const urlInputId = `${panelId}-tweet-url`;
+  const noteInputId = `${panelId}-purchase-note`;
+  const manualTextId = `${panelId}-manual-text`;
+
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const manualFileInputRef = useRef<HTMLInputElement | null>(null);
+  const scopeRef = useRef<TweetAiAuthScope | null>(scope);
+  scopeRef.current = scope;
+
+  const nextImageIdRef = useRef(1);
+  const nextProductIdRef = useRef(1);
+  const lastAutoOpenKeyRef = useRef<number | undefined>(autoOpenKey);
+  const activeParseAbortRef = useRef<AbortController | null>(null);
+  const activeCropAbortRef = useRef<AbortController | null>(null);
+  const trackedUrlsRef = useRef<Set<string>>(new Set());
+
+  const trackObjectUrl = useCallback((file: File): string => {
+    const url = URL.createObjectURL(file);
+    trackedUrlsRef.current.add(url);
+    return url;
+  }, []);
+
+  const revokeTrackedUrl = useCallback((url: string | null | undefined) => {
+    if (!url) return;
+    if (trackedUrlsRef.current.has(url)) {
+      URL.revokeObjectURL(url);
+      trackedUrlsRef.current.delete(url);
+    }
+  }, []);
+
+  const revokeAllTrackedUrls = useCallback(() => {
+    for (const url of trackedUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    trackedUrlsRef.current.clear();
+  }, []);
+
+  useEffect(() => () => {
+    activeParseAbortRef.current?.abort();
+    activeCropAbortRef.current?.abort();
+    revokeAllTrackedUrls();
+  }, [revokeAllTrackedUrls]);
+
+  const scopeKey = scope === null
+    ? ''
+    : scope.kind === 'member'
+      ? `member:${scope.teamId}:${scope.eventId}:${scope.accessToken ?? ''}`
+      : `portal:${scope.token}`;
+
+  const canRunCloud = Boolean(client && scope);
+  const hasOverrideCap = capabilitiesOverride !== null && capabilitiesOverride !== undefined;
+  const hasParseOverride = Boolean(parseOverride);
+
+  const [expanded, setExpanded] = useState<boolean>(() => Boolean(defaultExpanded));
+  const [fetchedCapabilities, setFetchedCapabilities] = useState<{
+    scopeKey: string;
+    data: TweetAiCapabilities;
+  } | null>(null);
+  const [loadingCapabilities, setLoadingCapabilities] = useState(false);
+  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [latestQuota, setLatestQuota] = useState<TweetAiQuotaSummary | null>(null);
+
+  const [selectedModelId, setSelectedModelId] = useState<TweetAiModelId | null>(null);
+  const [includeVision, setIncludeVision] = useState(true);
+
+  const [tweetUrlInput, setTweetUrlInput] = useState(() => (initialTweetUrl ?? '').trim());
+  const [userPurchaseNote, setUserPurchaseNote] = useState('');
+  const [manualSectionOpen, setManualSectionOpen] = useState(false);
+  const [manualText, setManualText] = useState('');
+  const [manualImages, setManualImages] = useState<LocalManualImage[]>([]);
+  const [manualImageWarning, setManualImageWarning] = useState<string | null>(null);
+
+  const [scrapeFallbackActive, setScrapeFallbackActive] = useState(false);
+  const [preservedTweetUrl, setPreservedTweetUrl] = useState<string | null>(null);
+  const [scrapeFallbackMessage, setScrapeFallbackMessage] = useState<string | null>(null);
+
+  const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState<string | null>(null);
+
+  // Confirmation card editable state
+  const [parseMeta, setParseMeta] = useState<ParseSuccessMeta | null>(null);
+  const [sourceImages, setSourceImages] = useState<SourceCatalogImage[]>([]);
+  const [draftEventDay, setDraftEventDay] = useState<string | null>(null);
+  const [draftHallId, setDraftHallId] = useState<string>('');
+  const [draftHallName, setDraftHallName] = useState<string | null>(null);
+  const [draftBoothCode, setDraftBoothCode] = useState('');
+  const [draftCircleName, setDraftCircleName] = useState('');
+  const [draftBoothInfoUrl, setDraftBoothInfoUrl] = useState('');
+  const [draftBoothNotice, setDraftBoothNotice] = useState('');
+  const [draftProducts, setDraftProducts] = useState<EditableProductRow[]>([]);
+  const [catalogUploadPref, setCatalogUploadPref] = useState<boolean | null>(null);
+  const [cropModalProductId, setCropModalProductId] = useState<number | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+
+  const sourceImagesRef = useRef<SourceCatalogImage[]>(sourceImages);
+  sourceImagesRef.current = sourceImages;
+  const draftProductsRef = useRef<EditableProductRow[]>(draftProducts);
+  draftProductsRef.current = draftProducts;
+
+  // Sync autoOpenKey & initialTweetUrl without ever firing an automatic AI call
+  useEffect(() => {
+    if (autoOpenKey !== undefined && autoOpenKey !== lastAutoOpenKeyRef.current && autoOpenKey > 0) {
+      lastAutoOpenKeyRef.current = autoOpenKey;
+      setExpanded(true);
+      const nextUrl = (initialTweetUrl ?? '').trim();
+      if (nextUrl) {
+        setTweetUrlInput(nextUrl);
+        const parsed = detectTweetUrlInText(nextUrl);
+        if (preservedTweetUrl && parsed?.canonicalUrl !== preservedTweetUrl) {
+          setScrapeFallbackActive(false);
+          setPreservedTweetUrl(null);
+          setScrapeFallbackMessage(null);
+        }
+      }
+      requestAnimationFrame(() => {
+        urlInputRef.current?.focus();
+      });
+    }
+  }, [autoOpenKey, initialTweetUrl, preservedTweetUrl]);
+
+  useEffect(() => {
+    const nextUrl = (initialTweetUrl ?? '').trim();
+    if (!nextUrl) return;
+    setTweetUrlInput(prev => (prev.trim() ? prev : nextUrl));
+  }, [initialTweetUrl]);
+
+  useEffect(() => {
+    setLatestQuota(null);
+  }, [scopeKey]);
+
+  // Fetch capabilities lazily when expanded
+  useEffect(() => {
+    if (!expanded || hasOverrideCap || !canRunCloud || !client || !scopeKey) return;
+    if (fetchedCapabilities && fetchedCapabilities.scopeKey === scopeKey) return;
+
+    const controller = new AbortController();
+    let active = true;
+    setLoadingCapabilities(true);
+    setCapabilitiesError(null);
+
+    const currentScope = scopeRef.current;
+    if (!currentScope) {
+      setLoadingCapabilities(false);
+      return;
+    }
+
+    fetchTweetAiCapabilities(client, currentScope, controller.signal)
+      .then(data => {
+        if (!active) return;
+        setFetchedCapabilities({ scopeKey, data });
+        setLatestQuota(data.quota);
+        setIncludeVision(prev => (data.allowVision ? prev : false));
+      })
+      .catch(error => {
+        if (!active || isAbortError(error)) return;
+        setCapabilitiesError(formatErrorMessage(error, '暂时无法加载 AI 填单配置，请稍后重试。'));
+      })
+      .finally(() => {
+        if (active) setLoadingCapabilities(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [expanded, hasOverrideCap, canRunCloud, client, scopeKey, fetchedCapabilities]);
+
+  const effectiveCapabilities: TweetAiCapabilities | null = useMemo(() => {
+    if (capabilitiesOverride) return capabilitiesOverride;
+    if (fetchedCapabilities && fetchedCapabilities.scopeKey === scopeKey) {
+      return fetchedCapabilities.data;
+    }
+    if (hasParseOverride && !canRunCloud) {
+      return FALLBACK_OVERRIDE_CAPABILITIES;
+    }
+    return null;
+  }, [capabilitiesOverride, fetchedCapabilities, scopeKey, hasParseOverride, canRunCloud]);
+
+  // Keep selectedModelId aligned with available models
+  useEffect(() => {
+    if (!effectiveCapabilities) return;
+    const models = effectiveCapabilities.models;
+    if (models.length === 0) {
+      setSelectedModelId(null);
+      return;
+    }
+    setSelectedModelId(prev => (prev && models.some(m => m.id === prev) ? prev : models[0].id));
+    if (!effectiveCapabilities.allowVision) {
+      setIncludeVision(false);
+    }
+  }, [effectiveCapabilities]);
+
+  const activeQuota = latestQuota ?? effectiveCapabilities?.quota ?? null;
+  const detectedTweetUrl = useMemo(() => detectTweetUrlInText(tweetUrlInput), [tweetUrlInput]);
+
+  const clearDraftResources = useCallback(() => {
+    activeCropAbortRef.current?.abort();
+    activeCropAbortRef.current = null;
+    for (const img of sourceImagesRef.current) {
+      revokeTrackedUrl(img.previewUrl);
+    }
+    for (const product of draftProductsRef.current) {
+      revokeTrackedUrl(product.croppedPreviewUrl);
+    }
+    setSourceImages([]);
+    setDraftProducts([]);
+    setParseMeta(null);
+    setCropModalProductId(null);
+    setApplyError(null);
+    setCatalogUploadPref(null);
+  }, [revokeTrackedUrl]);
+
+  const addManualImageFiles = useCallback((files: File[]) => {
+    const valid = files.filter(file => file.size > 0 && (!file.type || file.type.startsWith('image/')));
+    if (valid.length === 0) return;
+
+    setManualSectionOpen(true);
+    setParseError(null);
+    setManualImages(prev => {
+      const remaining = Math.max(0, MAX_MANUAL_IMAGES - prev.length);
+      if (remaining === 0) {
+        setManualImageWarning(`最多可添加 ${MAX_MANUAL_IMAGES} 张品书截图`);
+        return prev;
+      }
+      const accepted = valid.slice(0, remaining);
+      setManualImageWarning(valid.length > remaining ? `已达到上限，最多保留 ${MAX_MANUAL_IMAGES} 张品书截图` : null);
+      const created: LocalManualImage[] = accepted.map(file => ({
+        id: nextImageIdRef.current++,
+        file,
+        previewUrl: trackObjectUrl(file),
+      }));
+      return [...prev, ...created];
+    });
+  }, [trackObjectUrl]);
+
+  const removeManualImage = useCallback((id: number) => {
+    setManualImageWarning(null);
+    setManualImages(prev => {
+      const target = prev.find(item => item.id === id);
+      if (target) revokeTrackedUrl(target.previewUrl);
+      return prev.filter(item => item.id !== id);
+    });
+  }, [revokeTrackedUrl]);
+
+  const runCropForProduct = useCallback(async (
+    productId: number,
+    cropGen: number,
+    sourceFile: File,
+    box: TweetAiCropBox,
+    productName: string,
+    signal: AbortSignal,
+  ) => {
+    try {
+      const croppedFile = await cropImageFileByBox(sourceFile, box, {
+        outputName: productName || `item-${productId}`,
+        signal,
+      });
+      if (signal.aborted) return;
+      const previewUrl = trackObjectUrl(croppedFile);
+      let adopted = false;
+      setDraftProducts(prev => prev.map(row => {
+        if (row.id !== productId || row.cropGen !== cropGen) return row;
+        adopted = true;
+        revokeTrackedUrl(row.croppedPreviewUrl);
+        return {
+          ...row,
+          croppedFile,
+          croppedPreviewUrl: previewUrl,
+          cropping: false,
+        };
+      }));
+      if (!adopted) {
+        revokeTrackedUrl(previewUrl);
+      }
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) return;
+      setDraftProducts(prev => prev.map(row => (
+        row.id === productId && row.cropGen === cropGen
+          ? { ...row, cropping: false, croppedFile: null }
+          : row
+      )));
+    }
+  }, [trackObjectUrl, revokeTrackedUrl]);
+
+  const resolveInitialDayAndHall = useCallback((
+    aiDay: string | null,
+    aiHallId: string | null,
+    aiHallName: string | null,
+    match: TweetAiBoothMatch | null,
+  ): { eventDay: string | null; hallId: string; hallName: string | null } => {
+    const days = boothContext?.days ?? [];
+    const halls = boothContext?.halls ?? [];
+
+    let eventDay = aiDay ?? match?.eventDay ?? null;
+    if (!eventDay && days.length === 1) {
+      eventDay = days[0];
+    }
+
+    let hallId = aiHallId ?? match?.hallId ?? '';
+    if (hallId && halls.length > 0 && !halls.some(h => h.id === hallId)) {
+      hallId = '';
+    }
+    if (!hallId && aiHallName && halls.length > 0) {
+      const targetName = aiHallName.trim().toLowerCase();
+      const matchedHall = halls.find(h =>
+        (eventDay === null || h.day === eventDay)
+        && h.name.trim().toLowerCase() === targetName,
+      ) ?? halls.find(h => h.name.trim().toLowerCase() === targetName);
+      if (matchedHall) {
+        hallId = matchedHall.id;
+        if (!eventDay && matchedHall.day) eventDay = matchedHall.day;
+      }
+    }
+    if (!hallId && halls.length > 0) {
+      const dayHalls = eventDay !== null ? halls.filter(h => h.day === eventDay) : halls;
+      if (dayHalls.length === 1) {
+        hallId = dayHalls[0].id;
+      }
+    }
+    const matchedHallObj = halls.find(h => h.id === hallId);
+    if (matchedHallObj && !eventDay && matchedHallObj.day) {
+      eventDay = matchedHallObj.day;
+    }
+
+    return {
+      eventDay,
+      hallId,
+      hallName: matchedHallObj?.name ?? aiHallName ?? match?.hallName ?? null,
+    };
+  }, [boothContext]);
+
+  const handleParse = async () => {
+    if (disabled || parsing) return;
+    if (!effectiveCapabilities) {
+      setParseError('正在加载 AI 配置，请稍后再试。');
+      return;
+    }
+    if (!effectiveCapabilities.enabled) {
+      setParseError(mapDenyReasonMessage(effectiveCapabilities.denyReason));
+      return;
+    }
+    const activeModel = effectiveCapabilities.models.find(m => m.id === selectedModelId)
+      ?? effectiveCapabilities.models[0];
+    if (!activeModel) {
+      setParseError('当前没有可用的 AI 解析模型。');
+      return;
+    }
+
+    const trimmedUrl = tweetUrlInput.trim();
+    if (trimmedUrl && !detectedTweetUrl) {
+      setParseError('请输入有效的 X / Twitter 推文链接（例如 https://x.com/用户名/status/...）。');
+      return;
+    }
+
+    const trimmedManualText = manualText.trim();
+    const trimmedPurchaseNote = mode === 'full' ? userPurchaseNote.trim() : '';
+    const effectiveVision = Boolean(includeVision && effectiveCapabilities.allowVision && activeModel.supportsVision);
+    const useFallbackManualOnly = Boolean(
+      scrapeFallbackActive
+      && preservedTweetUrl
+      && (!detectedTweetUrl || detectedTweetUrl.canonicalUrl === preservedTweetUrl),
+    );
+
+    const requestTweetUrl = useFallbackManualOnly ? undefined : detectedTweetUrl?.canonicalUrl;
+
+    if (useFallbackManualOnly && !trimmedManualText && manualImages.length === 0) {
+      setParseError('请先粘贴推文文字或上传／粘贴品书截图，再使用粘贴内容重新解析。');
+      return;
+    }
+    if (!requestTweetUrl && !trimmedManualText && manualImages.length === 0) {
+      setParseError('请输入推文链接、粘贴推文文字，或上传至少一张品书截图。');
+      return;
+    }
+    if (!requestTweetUrl && !trimmedManualText && manualImages.length > 0 && !effectiveVision) {
+      setParseError('当前仅上传了图片，请勾选「连同品书图识别」或同时粘贴推文文字。');
+      return;
+    }
+
+    activeParseAbortRef.current?.abort();
+    const parseController = new AbortController();
+    activeParseAbortRef.current = parseController;
+
+    setParsing(true);
+    setParseError(null);
+    setApplyError(null);
+
+    const sentManualFiles = effectiveVision ? manualImages.map(item => item.file) : [];
+
+    try {
+      const encodedManualImages = sentManualFiles.length > 0
+        ? await Promise.all(sentManualFiles.map(file => fileToManualTweetImageInput(file, parseController.signal)))
+        : undefined;
+
+      const parseInput: TweetAiParseInput = {
+        modelId: activeModel.id,
+        includeVision: effectiveVision,
+        ...(requestTweetUrl ? { tweetUrl: requestTweetUrl } : {}),
+        ...(trimmedManualText ? { manualText: trimmedManualText } : {}),
+        ...(encodedManualImages && encodedManualImages.length > 0 ? { manualImages: encodedManualImages } : {}),
+        ...(trimmedPurchaseNote ? { userPurchaseNote: trimmedPurchaseNote } : {}),
+      };
+
+      const result = parseOverride
+        ? await parseOverride(parseInput, parseController.signal)
+        : await (async () => {
+            if (!client || !scopeRef.current) {
+              throw new TweetAiAutofillError('unavailable', 503, '未连接云端服务，暂不可使用 AI 解析。');
+            }
+            return parseTweetAiAutofill(client, scopeRef.current, parseInput, parseController.signal);
+          })();
+
+      if (parseController.signal.aborted) return;
+      setLatestQuota(result.quota);
+
+      if (result.status === 'scrape_unavailable') {
+        setPreservedTweetUrl(result.tweetUrl);
+        setScrapeFallbackActive(true);
+        setScrapeFallbackMessage(
+          '未能自动抓取该推文（可能为锁推、已删除或接口暂不可用）。原推文链接已保留，请直接粘贴推文文字或 Ctrl+V 粘贴品书截图后重新解析。',
+        );
+        setManualSectionOpen(true);
+        setTweetUrlInput(result.tweetUrl);
+        return;
+      }
+
+      // Parse succeeded! Clear old draft object URLs and construct aligned source images
+      clearDraftResources();
+      const retainedFallbackUrl = preservedTweetUrl;
+      setScrapeFallbackActive(false);
+      setScrapeFallbackMessage(null);
+      setPreservedTweetUrl(null);
+
+      const mergedSourceImages: SourceCatalogImage[] = [];
+      for (let i = 0; i < sentManualFiles.length; i += 1) {
+        const file = sentManualFiles[i];
+        mergedSourceImages.push({
+          index: i,
+          file,
+          previewUrl: trackObjectUrl(file),
+          origin: 'manual',
+          label: file.name ? `上传图 ${i + 1}` : `品书图 ${i + 1}`,
+          removed: false,
+        });
+      }
+      for (const fetched of result.fetchedImages) {
+        try {
+          const decodedFile = decodeFetchedTweetImageToFile(fetched, 'tweet-catalog');
+          mergedSourceImages.push({
+            index: fetched.index,
+            file: decodedFile,
+            previewUrl: trackObjectUrl(decodedFile),
+            origin: 'fetched',
+            label: `推文图 ${fetched.index + 1}`,
+            removed: false,
+          });
+        } catch {
+          // Skip malformed image entry without failing the whole parse result.
+        }
+      }
+      mergedSourceImages.sort((a, b) => a.index - b.index);
+
+      const sourceByIndex = new Map<number, SourceCatalogImage>(
+        mergedSourceImages.map(img => [img.index, img]),
+      );
+
+      const { eventDay, hallId, hallName } = resolveInitialDayAndHall(
+        result.draft.eventDay,
+        result.draft.hallId,
+        result.draft.hallName,
+        result.boothMatch,
+      );
+      const nextBoothCode = result.draft.boothCode ?? result.boothMatch?.boothCode ?? '';
+      const nextBoothInfoUrl = result.tweet?.url
+        ?? retainedFallbackUrl
+        ?? detectedTweetUrl?.canonicalUrl
+        ?? '';
+
+      const cropController = new AbortController();
+      activeCropAbortRef.current = cropController;
+
+      const initialProducts: EditableProductRow[] = result.draft.products.map(product => {
+        const id = nextProductIdRef.current++;
+        const matchedSource = product.cropBox !== null
+          ? sourceByIndex.get(product.cropBox.imageIndex) ?? null
+          : null;
+        const validCropBox = matchedSource ? product.cropBox : null;
+        return {
+          id,
+          selected: product.selected,
+          name: product.name,
+          priceText: product.referenceUnitPriceMinor !== null ? String(product.referenceUnitPriceMinor) : '',
+          quantityText: String(Math.max(1, product.quantity)),
+          purchaseLimitText: product.purchaseLimitText ?? '',
+          cropBox: validCropBox,
+          originalAiCropBox: validCropBox,
+          croppedFile: null,
+          croppedPreviewUrl: null,
+          cropping: Boolean(validCropBox && matchedSource),
+          cropGen: 1,
+        };
+      });
+
+      setSourceImages(mergedSourceImages);
+      setDraftEventDay(eventDay);
+      setDraftHallId(hallId);
+      setDraftHallName(hallName);
+      setDraftBoothCode(nextBoothCode);
+      setDraftCircleName(result.draft.circleName ?? '');
+      setDraftBoothInfoUrl(nextBoothInfoUrl);
+      setDraftBoothNotice(result.draft.boothNotice ?? '');
+      setDraftProducts(initialProducts);
+      setCatalogUploadPref(null);
+      setParseMeta({
+        cacheHit: result.cacheHit,
+        scrapeSourceTier: result.scrapeSourceTier,
+        modelId: result.modelId,
+        includeVision: result.includeVision,
+        hasPersonalPurchaseNote: Boolean(trimmedPurchaseNote),
+        initialEventDay: eventDay,
+        initialHallId: hallId || null,
+        initialBoothCode: nextBoothCode.trim() || null,
+        serverBoothMatch: result.boothMatch,
+      });
+
+      // Kick off automatic canvas cropping ONLY for products that have a non-null cropBox
+      for (const row of initialProducts) {
+        if (!row.cropBox) continue;
+        const matchedSource = sourceByIndex.get(row.cropBox.imageIndex);
+        if (!matchedSource) continue;
+        void runCropForProduct(
+          row.id,
+          row.cropGen,
+          matchedSource.file,
+          row.cropBox,
+          row.name,
+          cropController.signal,
+        );
+      }
+    } catch (error) {
+      if (isAbortError(error) || parseController.signal.aborted) return;
+      setParseError(formatErrorMessage(error, 'AI 解析失败，请稍后重试。'));
+    } finally {
+      if (activeParseAbortRef.current === parseController) {
+        activeParseAbortRef.current = null;
+        setParsing(false);
+      }
+    }
+  };
+
+  const handleCancelParse = () => {
+    activeParseAbortRef.current?.abort();
+    activeParseAbortRef.current = null;
+    setParsing(false);
+  };
+
+  const handleTweetUrlChange = (nextValue: string) => {
+    setTweetUrlInput(nextValue);
+    setParseError(null);
+    if (scrapeFallbackActive) {
+      const nextDetected = detectTweetUrlInText(nextValue);
+      if (!nextValue.trim() || (nextDetected && nextDetected.canonicalUrl !== preservedTweetUrl)) {
+        setScrapeFallbackActive(false);
+        setPreservedTweetUrl(null);
+        setScrapeFallbackMessage(null);
+      }
+    }
+  };
+
+  const handleUrlInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void handleParse();
+    }
+  };
+
+  // Filtered halls for selected day in confirmation card
+  const availableDays = useMemo(() => {
+    const list = boothContext?.days ? [...boothContext.days] : [];
+    if (draftEventDay && !list.includes(draftEventDay)) {
+      list.push(draftEventDay);
+    }
+    return list;
+  }, [boothContext?.days, draftEventDay]);
+
+  const availableHalls = useMemo(() => {
+    const all = boothContext?.halls ?? [];
+    if (all.length === 0) return [];
+    if (draftEventDay === null) return all;
+    const filtered = all.filter(h => h.day === draftEventDay);
+    return filtered.length > 0 ? filtered : all;
+  }, [boothContext?.halls, draftEventDay]);
+
+  const handleDraftDayChange = (nextDayValue: string) => {
+    const nextDay = nextDayValue === '__none__' ? null : nextDayValue;
+    setDraftEventDay(nextDay);
+    const allHalls = boothContext?.halls ?? [];
+    if (allHalls.length === 0) return;
+    const dayHalls = nextDay !== null ? allHalls.filter(h => h.day === nextDay) : allHalls;
+    if (dayHalls.some(h => h.id === draftHallId)) return;
+    const currentName = allHalls.find(h => h.id === draftHallId)?.name;
+    const sameName = currentName ? dayHalls.find(h => h.name === currentName) : undefined;
+    if (sameName) {
+      setDraftHallId(sameName.id);
+      setDraftHallName(sameName.name);
+    } else if (dayHalls.length === 1) {
+      setDraftHallId(dayHalls[0].id);
+      setDraftHallName(dayHalls[0].name);
+    } else {
+      setDraftHallId('');
+      setDraftHallName(null);
+    }
+  };
+
+  const handleDraftHallChange = (nextHallId: string) => {
+    setDraftHallId(nextHallId);
+    const found = boothContext?.halls?.find(h => h.id === nextHallId);
+    setDraftHallName(found?.name ?? null);
+    if (found?.day && draftEventDay !== found.day) {
+      setDraftEventDay(found.day);
+    }
+  };
+
+  // Dynamic target booth lookup (updates instantaneously when user edits day/hall/boothCode!)
+  const resolvedBoothState = useMemo(() => {
+    if (boothContext?.lockLocation) {
+      return {
+        boothMatch: parseMeta?.serverBoothMatch ?? null,
+        targetHasCatalogImages: Boolean(boothContext.lockedHasCatalogImages),
+        existingBoothName: parseMeta?.serverBoothMatch?.existingBoothName ?? null,
+        existingBoothInfoUrl: parseMeta?.serverBoothMatch?.existingBoothInfoUrl ?? null,
+        matched: true,
+      };
+    }
+
+    const trimmedCode = draftBoothCode.trim() || null;
+    const resolvedHall = boothContext?.halls?.find(h => h.id === draftHallId);
+    const resolvedHallName = resolvedHall?.name ?? draftHallName ?? null;
+
+    if (boothContext?.resolveBoothState) {
+      const live = boothContext.resolveBoothState({
+        eventDay: draftEventDay,
+        hallId: draftHallId || null,
+        boothCode: trimmedCode,
+      });
+      if (live) {
+        const boothMatch: TweetAiBoothMatch = {
+          matched: live.matched,
+          boothId: live.boothId ?? null,
+          joinedBoothId: live.joinedBoothId ?? null,
+          hallId: draftHallId || null,
+          hallName: resolvedHallName,
+          eventDay: draftEventDay,
+          boothCode: trimmedCode,
+          existingBoothName: live.existingBoothName ?? null,
+          existingBoothInfoUrl: live.existingBoothInfoUrl ?? null,
+          hasCatalogImages: live.hasCatalogImages,
+        };
+        return {
+          boothMatch,
+          targetHasCatalogImages: live.hasCatalogImages,
+          existingBoothName: live.existingBoothName ?? null,
+          existingBoothInfoUrl: live.existingBoothInfoUrl ?? null,
+          matched: live.matched,
+        };
+      }
+    }
+
+    const sameAsServer = Boolean(
+      parseMeta
+      && parseMeta.initialEventDay === draftEventDay
+      && (parseMeta.initialHallId ?? '') === draftHallId
+      && (parseMeta.initialBoothCode ?? '').toLowerCase() === (trimmedCode ?? '').toLowerCase(),
+    );
+    const serverMatch = sameAsServer ? parseMeta?.serverBoothMatch ?? null : null;
+    return {
+      boothMatch: serverMatch,
+      targetHasCatalogImages: Boolean(serverMatch?.hasCatalogImages),
+      existingBoothName: serverMatch?.existingBoothName ?? null,
+      existingBoothInfoUrl: serverMatch?.existingBoothInfoUrl ?? null,
+      matched: Boolean(serverMatch?.matched),
+    };
+  }, [boothContext, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
+
+  const activeCatalogImages = useMemo(
+    () => sourceImages.filter(img => !img.removed),
+    [sourceImages],
+  );
+
+  const effectiveAllowCatalogUpload = Boolean(
+    (allowCatalogImageUpload ?? true) && (effectiveCapabilities?.allowCatalogImageUpload ?? true),
+  );
+
+  const catalogCheckboxState = useMemo(
+    () => resolveCatalogUploadCheckboxState({
+      sourceImageCount: activeCatalogImages.length,
+      allowCatalogImageUpload: effectiveAllowCatalogUpload,
+      targetHasCatalogImages: resolvedBoothState.targetHasCatalogImages,
+      userPreference: catalogUploadPref,
+    }),
+    [
+      activeCatalogImages.length,
+      effectiveAllowCatalogUpload,
+      resolvedBoothState.targetHasCatalogImages,
+      catalogUploadPref,
+    ],
+  );
+
+  const catalogDisabledHint = useMemo(() => {
+    if (!catalogCheckboxState.disabled) return null;
+    if (resolvedBoothState.targetHasCatalogImages) {
+      return catalogCheckboxState.reason;
+    }
+    if (!effectiveAllowCatalogUpload && catalogUploadDisabledReason) {
+      return catalogUploadDisabledReason;
+    }
+    return catalogCheckboxState.reason;
+  }, [
+    catalogCheckboxState,
+    resolvedBoothState.targetHasCatalogImages,
+    effectiveAllowCatalogUpload,
+    catalogUploadDisabledReason,
+  ]);
+
+  const removeCatalogSourceImage = (index: number) => {
+    setSourceImages(prev => prev.map(img => (img.index === index ? { ...img, removed: true } : img)));
+  };
+
+  const restoreAllCatalogSourceImages = () => {
+    setSourceImages(prev => prev.map(img => ({ ...img, removed: false })));
+  };
+
+  const updateProductRow = (id: number, patch: Partial<EditableProductRow>) => {
+    setDraftProducts(prev => prev.map(row => (row.id === id ? { ...row, ...patch } : row)));
+    setApplyError(null);
+  };
+
+  const removeProductCrop = (id: number) => {
+    setDraftProducts(prev => prev.map(row => {
+      if (row.id !== id) return row;
+      revokeTrackedUrl(row.croppedPreviewUrl);
+      return {
+        ...row,
+        cropBox: null,
+        croppedFile: null,
+        croppedPreviewUrl: null,
+        cropping: false,
+        cropGen: row.cropGen + 1,
+      };
+    }));
+  };
+
+  const handleAddManualProductRow = () => {
+    const id = nextProductIdRef.current++;
+    setDraftProducts(prev => [
+      ...prev,
+      {
+        id,
+        selected: true,
+        name: '',
+        priceText: '',
+        quantityText: '1',
+        purchaseLimitText: '',
+        cropBox: null,
+        originalAiCropBox: null,
+        croppedFile: null,
+        croppedPreviewUrl: null,
+        cropping: false,
+        cropGen: 1,
+      },
+    ]);
+  };
+
+  const handleToggleAllProducts = () => {
+    const allSelected = draftProducts.length > 0 && draftProducts.every(p => p.selected);
+    setDraftProducts(prev => prev.map(row => ({ ...row, selected: !allSelected })));
+  };
+
+  const cropModalProduct = useMemo(
+    () => draftProducts.find(row => row.id === cropModalProductId) ?? null,
+    [draftProducts, cropModalProductId],
+  );
+
+  const cropModalSourceImages = useMemo<TweetAiSourceImage[]>(
+    () => (activeCatalogImages.length > 0 ? activeCatalogImages : sourceImages).map(img => ({
+      index: img.index,
+      file: img.file,
+      previewUrl: img.previewUrl,
+      label: img.label,
+    })),
+    [activeCatalogImages, sourceImages],
+  );
+
+  const handleCropModalConfirm = (nextBox: TweetAiCropBox | null) => {
+    const targetId = cropModalProductId;
+    setCropModalProductId(null);
+    if (targetId === null) return;
+
+    if (nextBox === null) {
+      removeProductCrop(targetId);
+      return;
+    }
+
+    const matchedSource = sourceImages.find(img => img.index === nextBox.imageIndex);
+    if (!matchedSource) return;
+
+    let nextGen = 1;
+    let nextName = '';
+    setDraftProducts(prev => prev.map(row => {
+      if (row.id !== targetId) return row;
+      nextGen = row.cropGen + 1;
+      nextName = row.name;
+      revokeTrackedUrl(row.croppedPreviewUrl);
+      return {
+        ...row,
+        cropBox: nextBox,
+        croppedFile: null,
+        croppedPreviewUrl: null,
+        cropping: true,
+        cropGen: nextGen,
+      };
+    }));
+
+    if (!activeCropAbortRef.current || activeCropAbortRef.current.signal.aborted) {
+      activeCropAbortRef.current = new AbortController();
+    }
+    void runCropForProduct(
+      targetId,
+      nextGen,
+      matchedSource.file,
+      nextBox,
+      nextName,
+      activeCropAbortRef.current.signal,
+    );
+  };
+
+  const selectedProductRows = useMemo(
+    () => draftProducts.filter(row => row.selected),
+    [draftProducts],
+  );
+  const croppingCount = useMemo(
+    () => selectedProductRows.filter(row => row.cropping).length,
+    [selectedProductRows],
+  );
+
+  const handleConfirmApply = async () => {
+    if (!parseMeta || applying || disabled || croppingCount > 0) return;
+
+    if (mode !== 'booth_metadata_only') {
+      const unnamed = selectedProductRows.find(row => !row.name.trim());
+      if (unnamed) {
+        setApplyError('请为已勾选的商品填写商品名称，或取消勾选空白行。');
+        return;
+      }
+    }
+
+    const trimmedUrl = draftBoothInfoUrl.trim();
+    const normalizedBoothUrl = trimmedUrl ? normalizeBoothInfoUrl(trimmedUrl) : null;
+    if (trimmedUrl && !normalizedBoothUrl) {
+      setApplyError('摊位信息链接格式无效，请修正或清空后再带入。');
+      return;
+    }
+
+    const resolvedHall = boothContext?.halls?.find(h => h.id === draftHallId);
+    const confirmedProducts: TweetAiConfirmedProduct[] = mode === 'booth_metadata_only'
+      ? []
+      : selectedProductRows.map(row => ({
+          name: row.name.trim(),
+          referenceUnitPriceMinor: parsePriceMinorInput(row.priceText),
+          quantity: parseQuantityInput(row.quantityText),
+          purchaseLimitText: row.purchaseLimitText.trim() || null,
+          croppedImageFile: row.cropBox ? row.croppedFile : null,
+          cropBox: row.cropBox,
+        }));
+
+    const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
+    const payload: TweetAiApplyPayload = {
+      eventDay: draftEventDay,
+      hallId: draftHallId || null,
+      hallName: resolvedHall?.name ?? draftHallName ?? null,
+      boothCode: draftBoothCode.trim() || null,
+      circleName: draftCircleName.trim() || null,
+      boothInfoUrl: normalizedBoothUrl,
+      boothNotice: draftBoothNotice.trim() || null,
+      products: confirmedProducts,
+      catalogImageFiles: uploadCatalog ? activeCatalogImages.map(img => img.file) : [],
+      uploadCatalogImages: uploadCatalog,
+      boothMatch: resolvedBoothState.boothMatch,
+      hasPersonalPurchaseNote: parseMeta.hasPersonalPurchaseNote,
+    };
+
+    setApplying(true);
+    setApplyError(null);
+    try {
+      await onApply(payload);
+      setExpanded(false);
+    } catch (error) {
+      setApplyError(formatErrorMessage(error, '带入表单失败，请稍后重试。'));
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  // Hide panel completely if neither cloud client+scope nor any test override is available
+  if (!canRunCloud && !hasOverrideCap && !hasParseOverride) {
+    return null;
+  }
+
+  // If caller explicitly passed disabled capabilities override, hide cleanly
+  if (capabilitiesOverride && !capabilitiesOverride.enabled) {
+    return null;
+  }
+
+  const quotaText = formatQuotaText(activeQuota);
+  const removedCatalogCount = sourceImages.length - activeCatalogImages.length;
+  const resolvedConfirmLabel = confirmLabel
+    ?? (mode === 'booth_metadata_only' ? '应用摊位信息到表单' : '带入表单');
+  const confirmButtonText = croppingCount > 0
+    ? `正在裁切单品图 (${croppingCount})…`
+    : mode === 'full' && selectedProductRows.length > 0
+      ? `${resolvedConfirmLabel}（${selectedProductRows.length} 项）`
+      : resolvedConfirmLabel;
+
+  const pasteHandlers = imageInputEvents(addManualImageFiles, disabled || parsing);
+
+  return (
+    <section
+      className={`tweet-ai-panel${expanded ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}`}
+      aria-label="AI 推文与品书识别填单"
+      data-ui-root=""
+      data-ui-scene={scene}
+      data-compact={compact ? '' : undefined}
+      onPaste={pasteHandlers.onPaste}
+    >
+      <div className="tweet-ai-panel-header">
+        <button
+          type="button"
+          className="tweet-ai-panel-toggle"
+          aria-expanded={expanded}
+          disabled={disabled}
+          onClick={() => setExpanded(prev => !prev)}
+        >
+          <span className="tweet-ai-panel-icon" aria-hidden="true">
+            <Sparkles size={15} />
+          </span>
+          <span className="tweet-ai-panel-heading-text">
+            <span className="tweet-ai-panel-title-row">
+              <strong>AI 推文与品书填单</strong>
+              {quotaText && expanded && (
+                <span className="tweet-ai-quota-pill ui-num">{quotaText}</span>
+              )}
+              {parseMeta && !expanded && (
+                <span className="tweet-ai-ready-pill">已有识别草稿</span>
+              )}
+            </span>
+            {!expanded && (
+              <span className="tweet-ai-panel-subtitle">
+                粘贴 X 推文链接或品书截图，自动识别摊位与商品清单
+              </span>
+            )}
+          </span>
+          <span className="tweet-ai-panel-chevron" aria-hidden="true">
+            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </span>
+        </button>
+
+        {expanded && onClose && (
+          <button
+            type="button"
+            className="tweet-ai-icon-btn"
+            aria-label="关闭 AI 填单面板"
+            title="关闭"
+            onClick={() => {
+              setExpanded(false);
+              onClose();
+            }}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="tweet-ai-panel-body">
+          {loadingCapabilities && !effectiveCapabilities && (
+            <div className="tweet-ai-status-banner tweet-ai-status-banner--info" role="status">
+              <span className="tweet-ai-spinner" aria-hidden="true" />
+              <span>正在检查 AI 解析可用模型与配额…</span>
+            </div>
+          )}
+
+          {capabilitiesError && !effectiveCapabilities && (
+            <div className="tweet-ai-status-banner tweet-ai-status-banner--danger" role="alert">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>{capabilitiesError}</span>
+              <button
+                type="button"
+                className="tweet-ai-inline-link"
+                onClick={() => setFetchedCapabilities(null)}
+              >
+                重试
+              </button>
+            </div>
+          )}
+
+          {effectiveCapabilities && !effectiveCapabilities.enabled && (
+            <div className="tweet-ai-status-banner tweet-ai-status-banner--warn" role="status">
+              <Info size={15} aria-hidden="true" />
+              <span>{mapDenyReasonMessage(effectiveCapabilities.denyReason)}</span>
+            </div>
+          )}
+
+          {(!effectiveCapabilities || effectiveCapabilities.enabled) && (
+            <>
+              {/* Step 1: Input Area */}
+              <div className="tweet-ai-input-card">
+                <div className="tweet-ai-field">
+                  <div className="tweet-ai-field-head">
+                    <label htmlFor={urlInputId}>X / Twitter 推文链接</label>
+                    {detectedTweetUrl && (
+                      <span className="tweet-ai-url-ok">
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        <span>已识别推文</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="tweet-ai-url-input-wrap">
+                    <Link2 size={14} className="tweet-ai-url-icon" aria-hidden="true" />
+                    <input
+                      ref={urlInputRef}
+                      id={urlInputId}
+                      type="text"
+                      value={tweetUrlInput}
+                      disabled={disabled || parsing}
+                      placeholder="粘贴 x.com / twitter.com 推文链接，或直接 Ctrl+V 粘贴品书图"
+                      onChange={event => handleTweetUrlChange(event.currentTarget.value)}
+                      onKeyDown={handleUrlInputKeyDown}
+                    />
+                    {tweetUrlInput && !parsing && (
+                      <button
+                        type="button"
+                        className="tweet-ai-input-clear"
+                        aria-label="清空推文链接"
+                        onClick={() => handleTweetUrlChange('')}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {mode !== 'booth_metadata_only' && (
+                  <div className="tweet-ai-field">
+                    <div className="tweet-ai-field-head">
+                      <label htmlFor={noteInputId}>购买附文（可选）</label>
+                      <span className="tweet-ai-field-meta">自动勾选对应商品与数量，不写入共享缓存</span>
+                    </div>
+                    <input
+                      id={noteInputId}
+                      type="text"
+                      value={userPurchaseNote}
+                      maxLength={2000}
+                      disabled={disabled || parsing}
+                      placeholder="例：想买 800 日元钥匙扣 2 个、右下角新刊套装 1 份"
+                      onChange={event => {
+                        setUserPurchaseNote(event.currentTarget.value);
+                        setParseError(null);
+                      }}
+                      onKeyDown={handleUrlInputKeyDown}
+                    />
+                  </div>
+                )}
+
+                {scrapeFallbackActive && scrapeFallbackMessage && (
+                  <div className="tweet-ai-status-banner tweet-ai-status-banner--warn" role="status">
+                    <AlertTriangle size={15} aria-hidden="true" />
+                    <span>{scrapeFallbackMessage}</span>
+                  </div>
+                )}
+
+                <div className="tweet-ai-manual-bar">
+                  <button
+                    type="button"
+                    className="tweet-ai-manual-toggle"
+                    aria-expanded={manualSectionOpen}
+                    disabled={disabled || parsing}
+                    onClick={() => setManualSectionOpen(prev => !prev)}
+                  >
+                    <ImagePlus size={14} aria-hidden="true" />
+                    <span>
+                      {manualSectionOpen
+                        ? '收起手动文字与品书截图'
+                        : manualImages.length > 0 || manualText.trim()
+                          ? `手动内容（${manualImages.length} 张图）`
+                          : '粘贴推文文字 / 上传品书截图（最多 4 张）'}
+                    </span>
+                  </button>
+
+                  {!manualSectionOpen && (
+                    <button
+                      type="button"
+                      className="tweet-ai-quick-upload"
+                      disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
+                      onClick={() => manualFileInputRef.current?.click()}
+                    >
+                      选择图片
+                    </button>
+                  )}
+
+                  <input
+                    ref={manualFileInputRef}
+                    type="file"
+                    accept={MANUAL_IMAGE_ACCEPT}
+                    multiple
+                    hidden
+                    onChange={event => {
+                      addManualImageFiles(Array.from(event.currentTarget.files ?? []));
+                      event.currentTarget.value = '';
+                    }}
+                  />
+                </div>
+
+                {manualSectionOpen && (
+                  <div
+                    className="tweet-ai-manual-drawer"
+                    onDragOver={pasteHandlers.onDragOver}
+                    onDrop={pasteHandlers.onDrop}
+                  >
+                    <div className="tweet-ai-field">
+                      <label htmlFor={manualTextId}>粘贴推文文字（锁推／无链接时可用）</label>
+                      <textarea
+                        id={manualTextId}
+                        rows={compact ? 2 : 3}
+                        value={manualText}
+                        maxLength={8000}
+                        disabled={disabled || parsing}
+                        placeholder="粘贴推文正文、日/展厅/摊位号与商品价格列表…"
+                        onChange={event => {
+                          setManualText(event.currentTarget.value);
+                          setParseError(null);
+                        }}
+                      />
+                    </div>
+
+                    <div className="tweet-ai-manual-images-section">
+                      <div className="tweet-ai-field-head">
+                        <span>品书截图（{manualImages.length}/{MAX_MANUAL_IMAGES}，支持 Ctrl+V 粘贴或拖拽）</span>
+                        <button
+                          type="button"
+                          className="tweet-ai-inline-link"
+                          disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
+                          onClick={() => manualFileInputRef.current?.click()}
+                        >
+                          + 添加图片
+                        </button>
+                      </div>
+
+                      {manualImages.length > 0 ? (
+                        <ul className="tweet-ai-image-strip">
+                          {manualImages.map((item, idx) => (
+                            <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || `品书图 ${idx + 1}`}>
+                              <img src={item.previewUrl} alt={item.file.name || `上传图 ${idx + 1}`} />
+                              <span className="tweet-ai-image-badge">图 {idx + 1}</span>
+                              <button
+                                type="button"
+                                className="tweet-ai-image-remove"
+                                aria-label={`移除上传图 ${idx + 1}`}
+                                disabled={disabled || parsing}
+                                onClick={() => removeManualImage(item.id)}
+                              >
+                                <X size={12} aria-hidden="true" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <button
+                          type="button"
+                          className="tweet-ai-dropzone"
+                          disabled={disabled || parsing}
+                          onClick={() => manualFileInputRef.current?.click()}
+                        >
+                          <ImagePlus size={16} aria-hidden="true" />
+                          <span>点击选择品书图，或直接在此按 Ctrl+V 粘贴截图</span>
+                        </button>
+                      )}
+
+                      {manualImageWarning && (
+                        <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="tweet-ai-action-row">
+                  {effectiveCapabilities && (
+                    <TweetAiModelChips
+                      models={effectiveCapabilities.models}
+                      selectedModelId={selectedModelId}
+                      onSelectModel={setSelectedModelId}
+                      includeVision={includeVision}
+                      allowVision={effectiveCapabilities.allowVision}
+                      onIncludeVisionChange={setIncludeVision}
+                      disabled={disabled || parsing}
+                      scene={scene}
+                      compact={compact}
+                    />
+                  )}
+
+                  <div className="tweet-ai-action-buttons">
+                    {parsing && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        scene={scene}
+                        onClick={handleCancelParse}
+                      >
+                        取消
+                      </Button>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      scene={scene}
+                      loading={parsing}
+                      disabled={disabled || loadingCapabilities || !effectiveCapabilities}
+                      onClick={() => { void handleParse(); }}
+                    >
+                      {!parsing && (parseMeta ? <RefreshCw size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />)}
+                      <span>
+                        {parsing
+                          ? '正在识别…'
+                          : scrapeFallbackActive
+                            ? '用粘贴内容重新解析'
+                            : parseMeta
+                              ? '重新识别'
+                              : '开始识别'}
+                      </span>
+                    </Button>
+                  </div>
+                </div>
+
+                {parseError && (
+                  <div className="tweet-ai-status-banner tweet-ai-status-banner--danger" role="alert">
+                    <AlertTriangle size={15} aria-hidden="true" />
+                    <span>{parseError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Step 2: Editable Confirmation Card */}
+              {parseMeta && (
+                <div className="tweet-ai-confirm-card">
+                  <div className="tweet-ai-confirm-header">
+                    <div className="tweet-ai-confirm-title-group">
+                      <h3>识别结果确认（可先编辑再带入）</h3>
+                      <div className="tweet-ai-confirm-badges">
+                        <span className="tweet-ai-meta-badge">
+                          {TWEET_AI_MODEL_LABELS[parseMeta.modelId]}
+                        </span>
+                        {parseMeta.cacheHit ? (
+                          <span className="tweet-ai-meta-badge tweet-ai-meta-badge--ok">
+                            命中品书缓存 · 0 额度
+                          </span>
+                        ) : parseMeta.scrapeSourceTier === 'manual' ? (
+                          <span className="tweet-ai-meta-badge">手动内容识别</span>
+                        ) : (
+                          <span className="tweet-ai-meta-badge">推文抓取</span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tweet-ai-inline-link tweet-ai-clear-draft-btn"
+                      disabled={applying}
+                      onClick={clearDraftResources}
+                    >
+                      清空结果
+                    </button>
+                  </div>
+
+                  {/* Booth & Circle Metadata Section */}
+                  <div className="tweet-ai-confirm-section">
+                    <div className="tweet-ai-section-head">
+                      <h4>摊位与社团信息</h4>
+                      {!boothContext?.lockLocation && draftBoothCode.trim() && (
+                        <span
+                          className={`tweet-ai-match-badge${resolvedBoothState.matched ? ' tweet-ai-match-badge--ok' : ''}`}
+                        >
+                          {resolvedBoothState.matched ? '已匹配现有摊位' : '将按当前定位带入'}
+                        </span>
+                      )}
+                    </div>
+
+                    {boothContext?.lockLocation ? (
+                      <div className="tweet-ai-locked-location">
+                        <Lock size={13} aria-hidden="true" />
+                        <span>目标摊位：{boothContext.lockedLocationLabel || draftBoothCode || '当前编辑摊位'}</span>
+                      </div>
+                    ) : (
+                      <div className="tweet-ai-location-grid">
+                        {availableDays.length > 0 && (
+                          <label className="tweet-ai-confirm-field">
+                            <span>举办日</span>
+                            <select
+                              value={draftEventDay ?? '__none__'}
+                              disabled={disabled || applying}
+                              onChange={event => handleDraftDayChange(event.currentTarget.value)}
+                            >
+                              {!availableDays.includes(null) && draftEventDay === null && (
+                                <option value="__none__">请选择日期</option>
+                              )}
+                              {availableDays.map((day, idx) => (
+                                <option key={day ?? '__none__'} value={day ?? '__none__'}>
+                                  {formatShortDay(day, idx)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+
+                        {availableHalls.length > 0 && (
+                          <label className="tweet-ai-confirm-field">
+                            <span>展厅</span>
+                            <select
+                              value={draftHallId}
+                              disabled={disabled || applying}
+                              onChange={event => handleDraftHallChange(event.currentTarget.value)}
+                            >
+                              <option value="">选择展厅</option>
+                              {availableHalls.map(hall => (
+                                <option key={hall.id} value={hall.id}>
+                                  {hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+
+                        <label className="tweet-ai-confirm-field">
+                          <span>摊位号</span>
+                          <input
+                            type="text"
+                            value={draftBoothCode}
+                            maxLength={40}
+                            disabled={disabled || applying}
+                            placeholder="如 シ01ab"
+                            onChange={event => setDraftBoothCode(event.currentTarget.value)}
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    <div className="tweet-ai-meta-grid">
+                      <label className="tweet-ai-confirm-field">
+                        <span>社团名</span>
+                        <input
+                          type="text"
+                          value={draftCircleName}
+                          maxLength={200}
+                          disabled={disabled || applying}
+                          placeholder="识别到的社团名"
+                          onChange={event => setDraftCircleName(event.currentTarget.value)}
+                        />
+                        {fillIfEmptyHint && resolvedBoothState.existingBoothName && (
+                          <span className="tweet-ai-fill-hint">
+                            该摊位已有社团名「{resolvedBoothState.existingBoothName}」，提交时保留原值不覆盖
+                          </span>
+                        )}
+                      </label>
+
+                      <label className="tweet-ai-confirm-field">
+                        <span>摊位信息链接</span>
+                        <input
+                          type="text"
+                          value={draftBoothInfoUrl}
+                          maxLength={2048}
+                          disabled={disabled || applying}
+                          placeholder="https://x.com/..."
+                          onChange={event => {
+                            setDraftBoothInfoUrl(event.currentTarget.value);
+                            setApplyError(null);
+                          }}
+                        />
+                        {fillIfEmptyHint && resolvedBoothState.existingBoothInfoUrl && (
+                          <span className="tweet-ai-fill-hint">
+                            该摊位已有信息链接，提交时保留原值不覆盖
+                          </span>
+                        )}
+                      </label>
+                    </div>
+
+                    <label className="tweet-ai-confirm-field">
+                      <span>全摊限购 / 注意事项</span>
+                      <input
+                        type="text"
+                        value={draftBoothNotice}
+                        maxLength={300}
+                        disabled={disabled || applying}
+                        placeholder="全摊限购规则或购买注意事项（将并入备注）"
+                        onChange={event => setDraftBoothNotice(event.currentTarget.value)}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Catalog Source Images Section */}
+                  {(sourceImages.length > 0 || resolvedBoothState.targetHasCatalogImages) && (
+                    <div className="tweet-ai-confirm-section">
+                      <div className="tweet-ai-section-head">
+                        <h4>品书原图（确认时才上传）</h4>
+                        {removedCatalogCount > 0 && (
+                          <button
+                            type="button"
+                            className="tweet-ai-inline-link"
+                            disabled={disabled || applying}
+                            onClick={restoreAllCatalogSourceImages}
+                          >
+                            恢复已剔除的 {removedCatalogCount} 张
+                          </button>
+                        )}
+                      </div>
+
+                      {activeCatalogImages.length > 0 && (
+                        <ul className="tweet-ai-image-strip">
+                          {activeCatalogImages.map(img => (
+                            <li key={img.index} className="tweet-ai-image-tile" title={img.label || `品书图 ${img.index + 1}`}>
+                              <img src={img.previewUrl} alt={img.label || `品书图 ${img.index + 1}`} />
+                              <span className="tweet-ai-image-badge">{img.label || `图 ${img.index + 1}`}</span>
+                              <button
+                                type="button"
+                                className="tweet-ai-image-remove"
+                                aria-label={`剔除品书原图 ${img.label || img.index + 1}`}
+                                title="剔除此图（不上传至品书图栏位）"
+                                disabled={disabled || applying}
+                                onClick={() => removeCatalogSourceImage(img.index)}
+                              >
+                                <X size={12} aria-hidden="true" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      <div className="tweet-ai-catalog-upload-row">
+                        <label
+                          className="tweet-ai-checkbox-line"
+                          data-disabled={catalogCheckboxState.disabled ? '' : undefined}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={catalogCheckboxState.checked}
+                            disabled={disabled || applying || catalogCheckboxState.disabled}
+                            onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
+                          />
+                          <span>
+                            将该图上传至品书图栏位
+                            {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
+                              ? `（${activeCatalogImages.length} 张）`
+                              : ''}
+                          </span>
+                        </label>
+                        {catalogDisabledHint ? (
+                          <p className="tweet-ai-catalog-reason" role="status">
+                            <Info size={13} aria-hidden="true" />
+                            <span>{catalogDisabledHint}</span>
+                          </p>
+                        ) : fillIfEmptyHint ? (
+                          <p className="tweet-ai-fill-hint">
+                            仅当目标摊位尚无品书图时补录，已有品书图时自动跳过
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Products List Section */}
+                  {mode !== 'booth_metadata_only' && (
+                    <div className="tweet-ai-confirm-section">
+                      <div className="tweet-ai-section-head">
+                        <div className="tweet-ai-section-title-group">
+                          <h4>识别商品清单</h4>
+                          <span className="tweet-ai-count-pill ui-num">
+                            已选 {selectedProductRows.length}/{draftProducts.length}
+                          </span>
+                        </div>
+                        <div className="tweet-ai-section-tools">
+                          {draftProducts.length > 0 && (
+                            <button
+                              type="button"
+                              className="tweet-ai-inline-link"
+                              disabled={disabled || applying}
+                              onClick={handleToggleAllProducts}
+                            >
+                              {draftProducts.every(p => p.selected) ? '全不选' : '全选'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="tweet-ai-inline-link"
+                            disabled={disabled || applying}
+                            onClick={handleAddManualProductRow}
+                          >
+                            <Plus size={13} aria-hidden="true" />
+                            <span>加一行</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="tweet-ai-limit-notice">
+                        <Info size={13} aria-hidden="true" />
+                        <span>限购文字将自动并入备注，不会误填至单价上限；纯文字商品保持无图，不塞入整张品书图。</span>
+                      </p>
+
+                      {draftProducts.length === 0 ? (
+                        <div className="tweet-ai-products-empty">
+                          未识别到具体商品，可点击「加一行」手动补充，或直接仅带入摊位信息。
+                        </div>
+                      ) : (
+                        <ul className="tweet-ai-product-list">
+                          {draftProducts.map((row, idx) => (
+                            <li
+                              key={row.id}
+                              className="tweet-ai-product-card"
+                              data-selected={row.selected ? '' : undefined}
+                            >
+                              <div className="tweet-ai-product-lead">
+                                <label className="tweet-ai-product-check" aria-label={`勾选商品 ${row.name || idx + 1}`}>
+                                  <input
+                                    type="checkbox"
+                                    checked={row.selected}
+                                    disabled={disabled || applying}
+                                    onChange={event => updateProductRow(row.id, { selected: event.currentTarget.checked })}
+                                  />
+                                </label>
+
+                                <div className="tweet-ai-product-thumb-slot">
+                                  {row.cropping ? (
+                                    <div className="tweet-ai-product-thumb tweet-ai-product-thumb--loading" aria-label="正在裁切单品缩略图">
+                                      <span className="tweet-ai-spinner" aria-hidden="true" />
+                                    </div>
+                                  ) : row.croppedPreviewUrl ? (
+                                    <div className="tweet-ai-product-thumb-wrap">
+                                      <button
+                                        type="button"
+                                        className="tweet-ai-product-thumb"
+                                        title="点击微调单品裁切框"
+                                        aria-label={`微调「${row.name || `商品 ${idx + 1}`}」的单品裁切区域`}
+                                        disabled={disabled || applying || cropModalSourceImages.length === 0}
+                                        onClick={() => setCropModalProductId(row.id)}
+                                      >
+                                        <img src={row.croppedPreviewUrl} alt={row.name || `单品 ${idx + 1}`} />
+                                        <span className="tweet-ai-product-thumb-edit">
+                                          <Crop size={11} aria-hidden="true" />
+                                          <span>微调</span>
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="tweet-ai-product-thumb-remove"
+                                        aria-label={`移除「${row.name || `商品 ${idx + 1}`}」的单品裁切图`}
+                                        title="移除单品裁切图"
+                                        disabled={disabled || applying}
+                                        onClick={() => removeProductCrop(row.id)}
+                                      >
+                                        <X size={11} aria-hidden="true" />
+                                      </button>
+                                    </div>
+                                  ) : cropModalSourceImages.length > 0 ? (
+                                    <button
+                                      type="button"
+                                      className="tweet-ai-product-thumb tweet-ai-product-thumb--empty"
+                                      title="纯文字商品 · 点击从品书图手动框选裁切"
+                                      aria-label={`为「${row.name || `商品 ${idx + 1}`}」手动框选单品图`}
+                                      disabled={disabled || applying}
+                                      onClick={() => setCropModalProductId(row.id)}
+                                    >
+                                      <Crop size={14} aria-hidden="true" />
+                                      <span>框选</span>
+                                    </button>
+                                  ) : (
+                                    <div
+                                      className="tweet-ai-product-thumb tweet-ai-product-thumb--none"
+                                      title="纯文字商品（无单品配图）"
+                                    >
+                                      <span>无图</span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="tweet-ai-product-fields">
+                                <div className="tweet-ai-product-name-row">
+                                  <input
+                                    type="text"
+                                    className="tweet-ai-product-name-input"
+                                    value={row.name}
+                                    maxLength={200}
+                                    disabled={disabled || applying}
+                                    placeholder="商品名称"
+                                    aria-label={`第 ${idx + 1} 项商品名称`}
+                                    onChange={event => updateProductRow(row.id, { name: event.currentTarget.value })}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="tweet-ai-row-delete"
+                                    aria-label={`删除第 ${idx + 1} 项商品`}
+                                    title="移除此行"
+                                    disabled={disabled || applying}
+                                    onClick={() => {
+                                      revokeTrackedUrl(row.croppedPreviewUrl);
+                                      setDraftProducts(prev => prev.filter(item => item.id !== row.id));
+                                    }}
+                                  >
+                                    <Trash2 size={13} aria-hidden="true" />
+                                  </button>
+                                </div>
+
+                                <div
+                                  className={`tweet-ai-product-metrics${hideReferencePrice ? ' tweet-ai-product-metrics--no-price' : ''}`}
+                                >
+                                  {!hideReferencePrice && (
+                                    <label className="tweet-ai-mini-field">
+                                      <span>参考单价</span>
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        step={1}
+                                        value={row.priceText}
+                                        disabled={disabled || applying}
+                                        placeholder="可空"
+                                        className="ui-num"
+                                        onChange={event => updateProductRow(row.id, { priceText: event.currentTarget.value })}
+                                      />
+                                    </label>
+                                  )}
+
+                                  <label className="tweet-ai-mini-field">
+                                    <span>数量</span>
+                                    <input
+                                      type="number"
+                                      inputMode="numeric"
+                                      min={1}
+                                      max={1000000}
+                                      step={1}
+                                      value={row.quantityText}
+                                      disabled={disabled || applying}
+                                      className="ui-num"
+                                      onChange={event => updateProductRow(row.id, { quantityText: event.currentTarget.value })}
+                                    />
+                                  </label>
+
+                                  <label className="tweet-ai-mini-field tweet-ai-mini-field--limit">
+                                    <span>限购备注</span>
+                                    <input
+                                      type="text"
+                                      value={row.purchaseLimitText}
+                                      maxLength={120}
+                                      disabled={disabled || applying}
+                                      placeholder="将并入备注，非单价上限"
+                                      onChange={event => updateProductRow(row.id, { purchaseLimitText: event.currentTarget.value })}
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {applyError && (
+                    <div className="tweet-ai-status-banner tweet-ai-status-banner--danger" role="alert">
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>{applyError}</span>
+                    </div>
+                  )}
+
+                  <div className="tweet-ai-confirm-footer">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      scene={scene}
+                      disabled={applying}
+                      onClick={clearDraftResources}
+                    >
+                      放弃草稿
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      scene={scene}
+                      loading={applying || croppingCount > 0}
+                      disabled={disabled || applying || croppingCount > 0}
+                      onClick={() => { void handleConfirmApply(); }}
+                    >
+                      {!applying && croppingCount === 0 && <Check size={14} aria-hidden="true" />}
+                      <span>{confirmButtonText}</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      <TweetAiCropModal
+        open={cropModalProduct !== null}
+        productName={cropModalProduct?.name ?? ''}
+        sourceImages={cropModalSourceImages}
+        initialCropBox={cropModalProduct?.cropBox ?? null}
+        originalAiCropBox={cropModalProduct?.originalAiCropBox ?? null}
+        scene={scene}
+        onConfirm={handleCropModalConfirm}
+        onClose={() => setCropModalProductId(null)}
+      />
+    </section>
+  );
+}
+
+export default TweetAiAutofillPanel;
