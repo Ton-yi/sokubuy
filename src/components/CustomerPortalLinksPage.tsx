@@ -1609,7 +1609,7 @@ export function initialIntakeFormRules(
         answers: editing.answers.length > 0 ? [...editing.answers] : [],
       }),
       accessMode: editing.accessMode,
-      childExpiryMode: editing.childExpiryMode as IntakeChildExpiryModeOption,
+      childExpiryMode: editing.childExpiryMode,
       childExpiryDays: String(editing.childExpiryDays ?? eventSettings.defaultExpiryDays ?? 30),
       realtime: editing.allowRealtimeImportOverride,
       cutoff: editing.cutoffLocked,
@@ -1723,7 +1723,7 @@ export function buildIntakeSubmitPayload(
     passcode: checked.value.passcode,
     answers: checked.value.answers,
     accessMode: rules.accessMode,
-    childExpiryMode: rules.childExpiryMode as CustomerPortalIntakeChildExpiryMode,
+    childExpiryMode: rules.childExpiryMode,
     childExpiryDays,
     allowRealtimeImportOverride: context.supportsStage8fControls ? rules.realtime : null,
     cutoffLocked: context.supportsStage8fControls ? rules.cutoff : false,
@@ -3867,12 +3867,8 @@ export default function CustomerPortalLinksPage({
     void refresh();
   }
 
-  const extendedData = data as (CustomerPortalLinksResponse & {
-    eventEndsAt?: string | null;
-    supportsIntakeUntilEventEnd?: boolean;
-  }) | undefined;
-  const eventEndsAt: string | null = extendedData?.eventEndsAt ?? null;
-  const supportsIntakeUntilEventEnd = extendedData?.supportsIntakeUntilEventEnd !== false;
+  const eventEndsAt: string | null = data?.eventEndsAt ?? null;
+  const supportsIntakeUntilEventEnd = Boolean(data?.supportsIntakeUntilEventEnd);
   const supportsPublicIntake = Boolean(data?.supportsPublicIntake);
   const eventClosedForIntake = resolvedEventStatus === 'closed' || resolvedEventStatus === 'archived';
 

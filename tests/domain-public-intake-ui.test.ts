@@ -149,7 +149,7 @@ function sampleIntakeLink(
     passcode: '',
     answers: ['小王'],
     accessMode: 'editable',
-    childExpiryMode: 'until_event_end' as CustomerPortalIntakeChildExpiryMode,
+    childExpiryMode: 'until_event_end',
     childExpiryDays: null,
     allowRealtimeImportOverride: false,
     cutoffLocked: true,

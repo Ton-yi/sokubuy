@@ -68,7 +68,7 @@ function formatTimestamp(iso: string | null | undefined): string {
   return Number.isNaN(parsed) ? iso : `${dateTimeFormat.format(new Date(parsed))} JST`;
 }
 
-export type IntakeChildExpiryModeOption = CustomerPortalIntakeChildExpiryMode | 'until_event_end';
+export type IntakeChildExpiryModeOption = CustomerPortalIntakeChildExpiryMode;
 
 export function summarizeIntakeChildExpiry(
   mode: IntakeChildExpiryModeOption,
@@ -629,7 +629,7 @@ export function CustomerPortalIntakeManager({
                   </span>
                   <span className="portal-intake-chip">
                     {summarizeIntakeChildExpiry(
-                      link.childExpiryMode as IntakeChildExpiryModeOption,
+                      link.childExpiryMode,
                       link.childExpiryDays,
                       eventEndsAt,
                     )}
