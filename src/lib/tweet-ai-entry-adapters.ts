@@ -100,6 +100,7 @@ export type ResolvedEntryLocation = {
 const MAX_NOTE_LENGTH = 2000;
 const MAX_PRODUCTS_DEFAULT = 50;
 const MAX_QUANTITY = 1_000_000;
+export const PORTAL_MAX_UNUSED_UPLOADS = 20;
 const LIMIT_KEYWORD_RE = /(?:限[购購]|制限|每人|1人|一人|お一人|limit|max|最多|限\s*\d)/iu;
 const TEXT_CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
 
@@ -954,6 +955,31 @@ export async function preparePortalSubmissionWithUploads(options: {
     uploadedCatalogImagePaths: [],
   });
 
+  // Validate per-item combined attachment count and total draft upload quota before uploading any file.
+  const uniqueSharedImages = [...new Set(options.sharedDemandImages)];
+  let plannedItemUploadCount = 0;
+  for (let idx = 0; idx < options.items.length; idx += 1) {
+    const item = options.items[idx]!;
+    const combinedCount = item.croppedFiles.length + uniqueSharedImages.length;
+    if (combinedCount > CUSTOMER_PORTAL_MAX_DEMAND_IMAGES) {
+      const label = options.items.length > 1 ? `第 ${idx + 1} 项商品「${item.name}」` : `商品「${item.name}」`;
+      throw new Error(
+        `${label}的单品裁切图（${item.croppedFiles.length} 张）与共用需求附图（${uniqueSharedImages.length} 张）合计超过 ${CUSTOMER_PORTAL_MAX_DEMAND_IMAGES} 张，请先移除部分图片后再提交。`,
+      );
+    }
+    plannedItemUploadCount += item.croppedFiles.length;
+  }
+
+  const plannedCatalogCount = options.canFillCatalogImages
+    ? Math.min(options.pendingCatalogFiles.length, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES)
+    : 0;
+  const totalUnusedUploads = uniqueSharedImages.length + plannedItemUploadCount + plannedCatalogCount;
+  if (totalUnusedUploads > PORTAL_MAX_UNUSED_UPLOADS) {
+    throw new Error(
+      `单次提交最多可附带 ${PORTAL_MAX_UNUSED_UPLOADS} 张待提交图片（含需求附图、单品裁切图与补空品书图），当前共 ${totalUnusedUploads} 张，请分批提交或移除部分图片。`,
+    );
+  }
+
   const uploadedItemPaths: string[] = [];
   const uploadedCatalogPaths: string[] = [];
   let catalogSkippedAlreadyExists = false;
@@ -974,8 +1000,7 @@ export async function preparePortalSubmissionWithUploads(options: {
         uploadedItemPaths.push(uploaded.path);
         itemPaths.push(uploaded.path);
       }
-      const mergedImages = [...new Set([...itemPaths, ...options.sharedDemandImages])]
-        .slice(0, CUSTOMER_PORTAL_MAX_DEMAND_IMAGES);
+      const mergedImages = [...new Set([...itemPaths, ...uniqueSharedImages])];
       builtItems.push({
         name: item.name,
         quantity: item.quantity,
@@ -1057,9 +1082,14 @@ export function finalizePortalSubmissionDraft(options: {
     options.prepared.uploadedCatalogPaths.length > 0
     && options.result.boothMetadata?.catalogImagesFilled,
   );
+  const referencedItemPaths = new Set<string>();
+  for (const item of options.prepared.submission.items) {
+    for (const path of item.images ?? []) {
+      referencedItemPaths.add(path);
+    }
+  }
   const committedPaths = [
-    ...options.sharedDemandImages,
-    ...options.prepared.uploadedItemPaths,
+    ...referencedItemPaths,
     ...(catalogCommitted ? options.prepared.uploadedCatalogPaths : []),
   ];
   options.draft.commit(committedPaths);
@@ -1116,14 +1146,62 @@ function sameLooseBoothCode(a: string, b: string): boolean {
   return Boolean(chatA && chatB && chatA === chatB);
 }
 
+export type FieldLocationMismatchReason = 'day' | 'hall';
+
+function checkFieldLocationMismatch(options: {
+  activeEventDay?: string | null;
+  activeHallId?: string | null;
+  activeHallName?: string | null;
+  incomingEventDay?: string | null;
+  incomingHallId?: string | null;
+  incomingHallName?: string | null;
+}): FieldLocationMismatchReason | null {
+  const activeDay = options.activeEventDay?.trim() || null;
+  const incomingDay = options.incomingEventDay?.trim() || null;
+  if (activeDay && incomingDay && activeDay !== incomingDay) {
+    return 'day';
+  }
+  const activeHallId = options.activeHallId?.trim() || null;
+  const incomingHallId = options.incomingHallId?.trim() || null;
+  if (activeHallId && incomingHallId && activeHallId !== incomingHallId) {
+    return 'hall';
+  }
+  if (!incomingHallId) {
+    const activeNameKey = normalizeHallNameKey(options.activeHallName);
+    const incomingNameKey = normalizeHallNameKey(options.incomingHallName);
+    if (
+      activeNameKey
+      && incomingNameKey
+      && activeNameKey !== incomingNameKey
+      && !activeNameKey.includes(incomingNameKey)
+      && !incomingNameKey.includes(activeNameKey)
+    ) {
+      return 'hall';
+    }
+  }
+  return null;
+}
+
 export function resolveFieldTempBoothStateForAi(options: {
   booths: readonly { id: string; code: string }[];
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
   boothMetaIndex?: ReadonlyMap<string, FieldBoothExistingMeta>;
+  activeEventDay?: string | null;
+  activeHallId?: string | null;
   query: { eventDay: string | null; hallId: string | null; boothCode: string | null };
 }): TweetAiResolvedBoothState | null {
   const rawCode = options.query.boothCode?.trim();
   if (!rawCode) return null;
+  if (
+    checkFieldLocationMismatch({
+      activeEventDay: options.activeEventDay,
+      activeHallId: options.activeHallId,
+      incomingEventDay: options.query.eventDay,
+      incomingHallId: options.query.hallId,
+    }) !== null
+  ) {
+    return null;
+  }
 
   for (const joined of options.joinedBooths.values()) {
     if (sameLooseBoothCode(joined.code, rawCode)) {
@@ -1152,11 +1230,31 @@ export function resolveFieldTempBoothStateForAi(options: {
   };
 }
 
-export function resolveFieldTempTargetBooth(options: {
+export type FieldTempTargetBoothResolution =
+  | { status: 'matched'; boothId: string; code: string; isJoined: boolean }
+  | { status: 'mismatch'; reason: FieldLocationMismatchReason }
+  | { status: 'unmatched' };
+
+export function matchFieldTempTargetBooth(options: {
   units: readonly { id: string; code: string }[];
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
   payload: TweetAiAdapterApplyPayload;
-}): { boothId: string; code: string; isJoined: boolean } | null {
+  activeEventDay?: string | null;
+  activeHallId?: string | null;
+  activeHallName?: string | null;
+}): FieldTempTargetBoothResolution {
+  const mismatch = checkFieldLocationMismatch({
+    activeEventDay: options.activeEventDay,
+    activeHallId: options.activeHallId,
+    activeHallName: options.activeHallName,
+    incomingEventDay: options.payload.eventDay ?? options.payload.boothMatch?.eventDay ?? null,
+    incomingHallId: options.payload.hallId ?? options.payload.boothMatch?.hallId ?? null,
+    incomingHallName: options.payload.hallName ?? options.payload.boothMatch?.hallName ?? null,
+  });
+  if (mismatch) {
+    return { status: 'mismatch', reason: mismatch };
+  }
+
   const joinedByHalf = new Map<string, FieldJoinedBooth>();
   for (const joined of options.joinedBooths.values()) {
     for (const half of joined.halves) joinedByHalf.set(half.id, joined);
@@ -1166,15 +1264,15 @@ export function resolveFieldTempTargetBooth(options: {
   if (rawCode) {
     for (const joined of options.joinedBooths.values()) {
       if (sameLooseBoothCode(joined.code, rawCode)) {
-        return { boothId: joined.id, code: joined.code, isJoined: true };
+        return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };
       }
     }
 
     const matchedUnit = options.units.find(unit => sameLooseBoothCode(unit.code, rawCode));
     if (matchedUnit) {
       const joined = joinedByHalf.get(matchedUnit.id);
-      if (joined) return { boothId: joined.id, code: joined.code, isJoined: true };
-      return { boothId: matchedUnit.id, code: matchedUnit.code, isJoined: false };
+      if (joined) return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };
+      return { status: 'matched', boothId: matchedUnit.id, code: matchedUnit.code, isJoined: false };
     }
   }
 
@@ -1185,20 +1283,34 @@ export function resolveFieldTempTargetBooth(options: {
       if (match.joinedBoothId) {
         for (const joined of options.joinedBooths.values()) {
           if (joined.id === match.joinedBoothId || joined.halves.some(half => half.id === match.boothId)) {
-            return { boothId: joined.id, code: joined.code, isJoined: true };
+            return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };
           }
         }
       }
       const unit = options.units.find(item => item.id === match.boothId);
       if (unit) {
         const joined = joinedByHalf.get(unit.id);
-        if (joined) return { boothId: joined.id, code: joined.code, isJoined: true };
-        return { boothId: unit.id, code: unit.code, isJoined: false };
+        if (joined) return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };
+        return { status: 'matched', boothId: unit.id, code: unit.code, isJoined: false };
       }
     }
   }
 
-  return null;
+  return { status: 'unmatched' };
+}
+
+export function resolveFieldTempTargetBooth(options: {
+  units: readonly { id: string; code: string }[];
+  joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
+  payload: TweetAiAdapterApplyPayload;
+  activeEventDay?: string | null;
+  activeHallId?: string | null;
+  activeHallName?: string | null;
+}): { boothId: string; code: string; isJoined: boolean } | null {
+  const result = matchFieldTempTargetBooth(options);
+  return result.status === 'matched'
+    ? { boothId: result.boothId, code: result.code, isJoined: result.isJoined }
+    : null;
 }
 
 /**

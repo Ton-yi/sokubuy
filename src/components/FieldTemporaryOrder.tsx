@@ -2,17 +2,25 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Plus, X } from 'lucide-react';
 import { BoothManagementConflictError, createBoothManagementWriter } from '../lib/booth-management.ts';
-import type { FieldOperation } from '../lib/field-operations.ts';
+import { resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import {
+  FieldWriteRejectedError,
+  loadFieldOperations,
+  withFieldRequestDeadline,
+  type FieldOperation,
+} from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldInteger } from '../lib/field-money.ts';
+import { loadTaskEntryCatalog } from '../lib/task-entry.ts';
 import {
   buildFieldTempProductsFromAi,
   computeFieldBoothFillIfEmptyDraft,
+  matchFieldTempTargetBooth,
+  mergeBoothNoticeIntoNote,
   mergePurchaseLimitsIntoOrderNote,
   resolveFieldTempBoothStateForAi,
-  resolveFieldTempTargetBooth,
   type FieldBoothExistingMeta,
   type FieldTempProductRow,
   type FieldTempSelectedImage,
@@ -31,6 +39,60 @@ type PendingBoothMetaDraft = {
   boothInfoUrl: string | null;
   catalogImages: FieldTempSelectedImage[];
 };
+
+type FieldItemAttempt = {
+  opId: string;
+  commandKey: string;
+  uncertain: boolean;
+};
+
+async function readConsistentFieldBoothMeta(
+  scope: FieldTaskLocationScope,
+  targetBoothId: string,
+  physicalBoothId: string,
+  fallbackMeta: FieldBoothExistingMeta,
+  signal: AbortSignal,
+): Promise<{ revision: string; existing: FieldBoothExistingMeta } | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const snapBefore = await withFieldRequestDeadline(signal, deadline =>
+      loadFieldOperations(scope.client, scope.teamId, scope.eventId, deadline, scope.userId));
+    const [catalog, snapAfter] = await withFieldRequestDeadline(signal, deadline => Promise.all([
+      loadTaskEntryCatalog(scope, deadline),
+      loadFieldOperations(scope.client, scope.teamId, scope.eventId, deadline, scope.userId),
+    ]));
+    if (snapBefore.revision !== snapAfter.revision) continue;
+
+    let liveName: string | null = fallbackMeta.boothName;
+    let liveUrl: string | null = fallbackMeta.boothInfoUrl;
+    let liveHasCatalog = fallbackMeta.hasCatalogImages;
+    for (const hall of catalog.halls) {
+      for (const booth of hall.booths) {
+        if (booth.joinedBooth && booth.joinedBooth.id === targetBoothId) {
+          liveName = liveName || booth.joinedBooth.boothName?.trim() || null;
+          liveUrl = liveUrl || resolveBoothInfoUrl(booth.joinedBooth) || null;
+          liveHasCatalog = liveHasCatalog
+            || (booth.joinedBooth.catalogImages?.length ?? 0) > 0
+            || (booth.joinedBooth.note?.images?.length ?? 0) > 0;
+        } else if (booth.id === targetBoothId || booth.id === physicalBoothId) {
+          liveName = liveName || booth.boothName?.trim() || null;
+          liveUrl = liveUrl || resolveBoothInfoUrl(booth) || null;
+          liveHasCatalog = liveHasCatalog
+            || (booth.catalogImages?.length ?? 0) > 0
+            || (booth.note?.images?.length ?? 0) > 0;
+        }
+      }
+    }
+    return {
+      revision: snapAfter.revision,
+      existing: {
+        boothName: liveName,
+        boothInfoUrl: liveUrl,
+        hasCatalogImages: liveHasCatalog,
+      },
+    };
+  }
+  return null;
+}
 
 const MAX_ITEMS = 50;
 const MAX_CATALOG_IMAGES = 4;
@@ -114,7 +176,7 @@ export default function FieldTemporaryOrder({
   const uploaded = useRef(new Set<string>());
   const savedItemIds = useRef(new Set<string>());
   const savedTotalCount = useRef(0);
-  const itemOpIds = useRef(new Map<string, string>());
+  const itemAttempts = useRef(new Map<string, FieldItemAttempt>());
   const request = useRef<AbortController | null>(null);
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
@@ -148,6 +210,8 @@ export default function FieldTemporaryOrder({
       booths: activity.map.units.map(unit => ({ id: unit.id, code: unit.code })),
       joinedBooths,
       boothMetaIndex,
+      activeEventDay: activity.eventDay ?? null,
+      activeHallId: hallId || activity.map.id,
       query,
     }),
   }), [activity.eventDay, activity.hallName, activity.venueName, activity.map.id, activity.map.units, hallId, joinedBooths, boothMetaIndex]);
@@ -199,7 +263,7 @@ export default function FieldTemporaryOrder({
       for (const img of target.images) revokePreview(img.preview);
     }
     savedItemIds.current.delete(itemId);
-    itemOpIds.current.delete(itemId);
+    itemAttempts.current.delete(itemId);
     setItems(current => (current.length > 1 ? current.filter(item => item.id !== itemId) : current));
   }
 
@@ -218,16 +282,29 @@ export default function FieldTemporaryOrder({
     setAiNotice('');
     const notices: string[] = [];
 
-    const matched = resolveFieldTempTargetBooth({
+    const matchResult = matchFieldTempTargetBooth({
       units: activity.map.units.map(unit => ({ id: unit.id, code: unit.code })),
       joinedBooths,
       payload,
+      activeEventDay: activity.eventDay ?? null,
+      activeHallId: hallId || activity.map.id,
+      activeHallName: activity.hallName,
     });
     let targetBoothId = currentBoothId;
-    if (matched) {
-      if (matched.isJoined) setAiMatchedJoinedId(matched.boothId);
-      setBoothId(matched.boothId);
-      targetBoothId = matched.boothId;
+    let locationMismatched = false;
+    if (matchResult.status === 'matched') {
+      if (matchResult.isJoined) setAiMatchedJoinedId(matchResult.boothId);
+      setBoothId(matchResult.boothId);
+      targetBoothId = matchResult.boothId;
+    } else if (matchResult.status === 'mismatch') {
+      locationMismatched = true;
+      setBoothId('');
+      targetBoothId = '';
+      const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || '其他日期或展厅';
+      const activeLocLabel = [activity.eventDay, activity.hallName].filter(Boolean).join(' · ');
+      notices.push(
+        `AI 识别位置为「${aiLocLabel}」，与当前地图「${activeLocLabel}」不一致，未自动选定摊位；请切换至对应日期／展厅，或确认无误后再手动选择摊位。`,
+      );
     } else if (payload.boothCode) {
       notices.push(`AI 识别到摊位「${payload.boothCode}」（不在当前展厅地图「${activity.hallName}」中），请手动确认目标摊位。`);
     }
@@ -246,11 +323,20 @@ export default function FieldTemporaryOrder({
         notices.push(`单次最多追加 ${MAX_ITEMS} 项商品，已带入前 ${nextItems.length} 项。`);
       }
       setItems(nextItems);
-      setNote(previous => mergePurchaseLimitsIntoOrderNote(previous, payload.products));
+    }
+
+    if (payload.boothNotice?.trim() || payload.products.length > 0) {
+      setNote(previous => {
+        const withNotice = mergeBoothNoticeIntoNote(previous, payload.boothNotice);
+        return payload.products.length > 0
+          ? mergePurchaseLimitsIntoOrderNote(withNotice, payload.products)
+          : withNotice;
+      });
     }
 
     // Track backend boothMatch state if it corresponds to this booth.
-    const matchInfo = payload.boothMatch?.matched
+    const matchInfo = !locationMismatched
+      && payload.boothMatch?.matched
       && targetBoothId
       && (payload.boothMatch.boothId === targetBoothId || payload.boothMatch.joinedBoothId === targetBoothId)
       ? {
@@ -267,7 +353,7 @@ export default function FieldTemporaryOrder({
     }
 
     for (const img of pendingBoothMeta.catalogImages) revokePreview(img.preview);
-    if (canManageEvent && targetBoothId) {
+    if (canManageEvent && targetBoothId && !locationMismatched) {
       const indexMeta = boothMetaIndex?.get(targetBoothId);
       const existingName = indexMeta?.boothName || matchInfo?.boothName || null;
       const existingUrl = indexMeta?.boothInfoUrl || matchInfo?.boothInfoUrl || null;
@@ -376,13 +462,30 @@ export default function FieldTemporaryOrder({
 
         controller.signal.throwIfAborted();
         if (onSaveItem) {
-          let opId = itemOpIds.current.get(row.id);
-          if (!opId) {
+          const commandKey = JSON.stringify(command);
+          const prevAttempt = itemAttempts.current.get(row.id);
+          let opId: string;
+          if (prevAttempt && prevAttempt.commandKey === commandKey) {
+            opId = prevAttempt.opId;
+          } else if (prevAttempt && prevAttempt.uncertain) {
+            throw new Error(
+              `第 ${index + 1} 项商品「${name}」上次提交结果尚未确认，现已修改内容；请先关闭并刷新共享待办确认是否已保存，避免重复追加。`,
+            );
+          } else {
             opId = operationId();
-            itemOpIds.current.set(row.id, opId);
           }
-          const receipt = await onSaveItem(command, opId, controller.signal);
-          latestRevision = receipt.revision;
+          itemAttempts.current.set(row.id, { opId, commandKey, uncertain: true });
+          try {
+            const receipt = await onSaveItem(command, opId, controller.signal);
+            latestRevision = receipt.revision;
+            itemAttempts.current.delete(row.id);
+          } catch (saveCause) {
+            if (saveCause instanceof FieldWriteRejectedError) {
+              // Server definitively rejected this write without committing; allow editing and resubmitting under a new ID.
+              itemAttempts.current.set(row.id, { opId, commandKey, uncertain: false });
+            }
+            throw saveCause;
+          }
         } else {
           const ok = await onSave(command);
           if (!ok) {
@@ -397,27 +500,43 @@ export default function FieldTemporaryOrder({
 
       controller.signal.throwIfAborted();
       let metadataWarning: string | undefined;
-      if (canManageEvent && latestRevision) {
-        const metaDraft = computeFieldBoothFillIfEmptyDraft({
-          canManageEvent,
-          boothId: currentBoothId,
-          expectedEventRevision: latestRevision,
-          existing: existingMetaForBooth(currentBoothId),
-          pending: {
-            boothName: pendingBoothMeta.boothName,
-            boothInfoUrl: pendingBoothMeta.boothInfoUrl,
-            catalogImageFiles: pendingBoothMeta.catalogImages.map(image => image.file),
-          },
-        });
-        if (metaDraft) {
-          try {
-            await boothWriter(metaDraft, physicalBoothId, controller.signal);
-          } catch (metaCause) {
-            if (controller.signal.aborted) return;
-            metadataWarning = metaCause instanceof BoothManagementConflictError
-              ? '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。'
-              : '临时商品已添加到共享待办；摊位补空资料暂未保存，可在摊位编辑中补充。';
+      const hasPendingMeta = Boolean(
+        pendingBoothMeta.boothName?.trim()
+        || pendingBoothMeta.boothInfoUrl?.trim()
+        || pendingBoothMeta.catalogImages.length > 0,
+      );
+      if (canManageEvent && latestRevision && hasPendingMeta) {
+        try {
+          const consistent = await readConsistentFieldBoothMeta(
+            scope,
+            currentBoothId,
+            physicalBoothId,
+            existingMetaForBooth(currentBoothId),
+            controller.signal,
+          );
+          if (!consistent) {
+            metadataWarning = '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。';
+          } else {
+            const metaDraft = computeFieldBoothFillIfEmptyDraft({
+              canManageEvent,
+              boothId: currentBoothId,
+              expectedEventRevision: consistent.revision,
+              existing: consistent.existing,
+              pending: {
+                boothName: pendingBoothMeta.boothName,
+                boothInfoUrl: pendingBoothMeta.boothInfoUrl,
+                catalogImageFiles: pendingBoothMeta.catalogImages.map(image => image.file),
+              },
+            });
+            if (metaDraft) {
+              await boothWriter(metaDraft, physicalBoothId, controller.signal);
+            }
           }
+        } catch (metaCause) {
+          if (controller.signal.aborted) return;
+          metadataWarning = metaCause instanceof BoothManagementConflictError
+            ? '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。'
+            : '临时商品已添加到共享待办；摊位补空资料暂未保存，可在摊位编辑中补充。';
         }
       }
 

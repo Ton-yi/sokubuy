@@ -36,12 +36,14 @@ import {
   detectTweetUrlFromInput,
   finalizePortalSubmissionDraft,
   findPortalCatalogSelectedBooth,
+  mergeBoothNoticeIntoNote,
   mergePurchaseLimitsIntoOrderNote,
   preparePortalSubmissionWithUploads,
   resolveCatalogBoothStateForAi,
   resolveEntryTargetLocationFromAi,
   type PortalCroppedImageDraft,
   type PortalProductRow,
+  type PortalSubmissionPreparedResult,
 } from '../lib/tweet-ai-entry-adapters.ts';
 import {
   AppearanceSwitcher, Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -100,6 +102,12 @@ type EditSession = {
   error: string;
   attempt?: { payload: string; id: string };
 };
+type PortalAddAttempt = {
+  draftKey: string;
+  payload: string;
+  id: string;
+  prepared?: PortalSubmissionPreparedResult;
+};
 type AddSession = {
   day: string | null;
   hallId: string;
@@ -117,7 +125,7 @@ type AddSession = {
   error: string;
   submitting: boolean;
   feedback?: string;
-  attempt?: { payload: string; id: string };
+  attempt?: PortalAddAttempt;
 };
 
 type BoothPriorityUpdateResult = { eventBoothId: string; eventDay: string | null; priority: DemandPriority;
@@ -1178,7 +1186,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   const locked = busy || transitioning;
   const formLocked = locked || uploading;
   const request = useRef<AbortController>(undefined);
-  const attempt = useRef<{ payload: string; id: string }>(savedSession?.attempt);
+  const attempt = useRef<PortalAddAttempt>(savedSession?.attempt);
   const dirtyReporter = useRef(onDirtyChange);
   dirtyReporter.current = onDirtyChange;
   const selected = field.selected;
@@ -1243,7 +1251,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
       return false;
     });
 
-  function setAttempt(next: { payload: string; id: string } | undefined) {
+  function setAttempt(next: PortalAddAttempt | undefined) {
     attempt.current = next;
     const current = sessions.current.get(sessionKey);
     if (current) current.attempt = next;
@@ -1382,11 +1390,20 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
     let targetExistingName: string | null = fillState.existingBoothName;
     let targetExistingUrl: string | null = fillState.existingBoothInfoUrl;
     let targetHasCatalogImages = fillState.hasCatalogImages;
+    let targetChanged = false;
 
     if (resolved.matched && resolved.hallId && resolved.boothCode) {
-      setDay(resolved.day);
-      setHallId(resolved.hallId);
-      field.reset(resolved.boothCode);
+      targetChanged = (
+        resolved.boothId !== (field.booth?.id ?? null)
+        || (resolved.partnerBoothId ?? null) !== (field.joined?.right.id ?? null)
+        || resolved.hallId !== hallId
+        || resolved.day !== day
+      );
+      if (targetChanged) {
+        setDay(resolved.day);
+        setHallId(resolved.hallId);
+        field.reset(resolved.boothCode);
+      }
       targetExistingName = resolved.existingBoothName;
       targetExistingUrl = resolved.existingBoothInfoUrl;
       targetHasCatalogImages = resolved.hasCatalogImages;
@@ -1394,14 +1411,17 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
       if (resolved.lockedDayBlocked) {
         notices.push('AI 识别到的活动日已冻结，未能自动切换日期，请手动选择可用活动日与摊位。');
       } else if (resolved.hallId) {
+        targetChanged = resolved.hallId !== hallId || resolved.day !== day || Boolean(field.booth);
         setDay(resolved.day);
         setHallId(resolved.hallId);
         field.reset();
         if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动核对摊位编号。`);
       } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
-        setDay(resolved.day);
         const nextHalls = usableHalls.filter(item => item.day === resolved.day);
-        setHallId(nextHalls.length === 1 ? nextHalls[0].id : '');
+        const nextHallId = nextHalls.length === 1 ? nextHalls[0].id : '';
+        targetChanged = resolved.day !== day || nextHallId !== hallId || Boolean(field.booth);
+        setDay(resolved.day);
+        setHallId(nextHallId);
         field.reset();
         if (payload.boothCode) notices.push(`AI 识别到摊位「${payload.boothCode}」，请手动选择展厅与摊位。`);
       } else if (payload.boothCode) {
@@ -1409,17 +1429,31 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
       }
     }
 
-    // Strictly fill-if-empty for booth metadata; never overwrite existing circle name, link, or catalog images.
-    setDraftBoothName(!targetExistingName && payload.circleName?.trim() ? payload.circleName.trim() : '');
-    setDraftBoothInfoUrl(!targetExistingUrl && payload.boothInfoUrl?.trim() ? payload.boothInfoUrl.trim() : '');
+    // Strictly fill-if-empty for booth metadata; preserve manually staged fields on the same booth when AI omits them.
+    const nextAiCircleName = payload.circleName?.trim() ?? '';
+    const nextAiBoothUrl = payload.boothInfoUrl?.trim() ?? '';
+    if (targetExistingName) {
+      setDraftBoothName('');
+    } else if (nextAiCircleName) {
+      setDraftBoothName(nextAiCircleName);
+    } else if (targetChanged) {
+      setDraftBoothName('');
+    }
 
-    revokeLocalImages(pendingCatalogFiles);
-    if (
-      effectiveAi.allowCatalogImageUpload
+    if (targetExistingUrl) {
+      setDraftBoothInfoUrl('');
+    } else if (nextAiBoothUrl) {
+      setDraftBoothInfoUrl(nextAiBoothUrl);
+    } else if (targetChanged) {
+      setDraftBoothInfoUrl('');
+    }
+
+    const canStageAiCatalog = effectiveAi.allowCatalogImageUpload
       && !targetHasCatalogImages
       && payload.uploadCatalogImages
-      && payload.catalogImageFiles.length > 0
-    ) {
+      && payload.catalogImageFiles.length > 0;
+    if (canStageAiCatalog) {
+      revokeLocalImages(pendingCatalogFiles);
       const stagedCatalog: LocalCatalogDraft[] = [];
       for (const file of payload.catalogImageFiles) {
         if (stagedCatalog.length >= CUSTOMER_PORTAL_MAX_CATALOG_IMAGES) break;
@@ -1431,7 +1465,8 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
         }
       }
       setPendingCatalogFiles(stagedCatalog);
-    } else {
+    } else if (!effectiveAi.allowCatalogImageUpload || targetHasCatalogImages || targetChanged) {
+      revokeLocalImages(pendingCatalogFiles);
       setPendingCatalogFiles([]);
     }
 
@@ -1446,9 +1481,15 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
         notices.push(`单次最多提交 ${MAX_PRODUCTS} 项商品，已带入前 ${nextProducts.length} 项。`);
       }
       setProducts(nextProducts);
-      if (showNote) {
-        setNote(previous => mergePurchaseLimitsIntoOrderNote(previous, payload.products));
-      }
+    }
+
+    if (showNote && (payload.boothNotice?.trim() || payload.products.length > 0)) {
+      setNote(previous => {
+        const withNotice = mergeBoothNoticeIntoNote(previous, payload.boothNotice);
+        return payload.products.length > 0
+          ? mergePurchaseLimitsIntoOrderNote(withNotice, payload.products)
+          : withNotice;
+      });
     }
 
     setFeedback(notices.length ? notices.join(' ') : '已将 AI 识别结果填入表单，请核对后点击「提交需求」。');
@@ -1525,14 +1566,43 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
     submitting.current = true;
     setBusy(true);
     let rpcSucceeded = false;
-    const hasLocalUploads = validatedItems.some(item => item.croppedFiles.length > 0)
-      || (fillState.canFillCatalogImages && pendingCatalogFiles.length > 0);
+    let rpcDispatched = false;
+    const effectivePriority = showPriority
+      ? ((priority || defaultPriorityForAllowed(allowedPriorities)) as DemandPriority)
+      : undefined;
+    const effectiveNote = showNote && note.trim() ? note : undefined;
+    const draftKey = JSON.stringify({
+      boothId: targetBoothId,
+      joinedBoothId: targetJoinedBoothId ?? null,
+      priority: effectivePriority ?? null,
+      note: effectiveNote ?? null,
+      sharedDemandImages: demandImages,
+      canFillBoothName: fillState.canFillBoothName,
+      draftBoothName: fillState.canFillBoothName ? draftBoothName.trim() : '',
+      canFillBoothInfoUrl: fillState.canFillBoothInfoUrl,
+      draftBoothInfoUrl: fillState.canFillBoothInfoUrl ? draftBoothInfoUrl.trim() : '',
+      canFillCatalogImages: fillState.canFillCatalogImages,
+      pendingCatalogIds: fillState.canFillCatalogImages ? pendingCatalogFiles.map(img => img.id) : [],
+      items: validatedItems.map((item, idx) => ({
+        name: item.name,
+        quantity: item.quantity,
+        referenceUnitPriceMinor: item.referenceUnitPriceMinor ?? null,
+        maxUnitPriceMinor: item.maxUnitPriceMinor ?? null,
+        croppedIds: (products[idx]?.croppedImages ?? []).map(img => img.id),
+      })),
+    });
+    const reusableAttempt = attempt.current?.draftKey === draftKey ? attempt.current : undefined;
+    if (attempt.current && !reusableAttempt) {
+      // Draft changed since a previous uncertain attempt: discard any unreferenced staged uploads before rebuilding.
+      draft.retain(demandImages);
+      setAttempt(undefined);
+    }
     try {
-      const prepared = await preparePortalSubmissionWithUploads({
+      const prepared = reusableAttempt?.prepared ?? await preparePortalSubmissionWithUploads({
         boothId: targetBoothId,
         joinedBoothId: targetJoinedBoothId,
-        priority: showPriority ? ((priority || defaultPriorityForAllowed(allowedPriorities)) as DemandPriority) : undefined,
-        note: showNote && note.trim() ? note : undefined,
+        priority: effectivePriority,
+        note: effectiveNote,
         sharedDemandImages: demandImages,
         items: validatedItems,
         pendingCatalogFiles: fillState.canFillCatalogImages ? pendingCatalogFiles.map(img => img.file) : [],
@@ -1546,8 +1616,9 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
         signal: controller.signal,
       });
       const payload = JSON.stringify(prepared.submission);
-      const id = !hasLocalUploads && attempt.current?.payload === payload ? attempt.current.id : operationId();
-      setAttempt({ payload, id });
+      const id = reusableAttempt && reusableAttempt.payload === payload ? reusableAttempt.id : operationId();
+      setAttempt({ draftKey, payload, id, prepared });
+      rpcDispatched = true;
       const result = await actions.add(prepared.submission, id, controller.signal);
       const { catalogSkippedAlreadyExists } = finalizePortalSubmissionDraft({
         draft,
@@ -1594,22 +1665,20 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
       if (controller.signal.aborted) return;
       setAttempt(undefined);
     } catch (cause) {
-      if (hasLocalUploads) {
-        // Reclaim any newly uploaded single-item or catalog paths from this failed attempt; local File drafts stay intact.
-        draft.retain(demandImages);
-        setAttempt(undefined);
-      }
-      if (controller.signal.aborted) return;
-      if (
+      const confirmedRejection =
         cause instanceof CustomerPortalConflictError ||
         cause instanceof CustomerPortalLockedError ||
         cause instanceof CustomerPortalPolicyError ||
         cause instanceof CustomerPortalAccessError ||
         cause instanceof CustomerPortalReadOnlyError ||
-        cause instanceof CustomerPortalOverlapError
-      ) {
+        cause instanceof CustomerPortalOverlapError;
+      if (!rpcDispatched || confirmedRejection) {
+        // Reclaim newly uploaded files only when the RPC never ran or returned a definitive rejection;
+        // preserve prepared paths & operationId across ambiguous timeouts/network drops so retry replays idempotently.
+        draft.retain(demandImages);
         setAttempt(undefined);
       }
+      if (controller.signal.aborted) return;
       setError(actions.reportError(cause));
     } finally {
       if (request.current === controller) request.current = undefined;
@@ -1662,6 +1731,7 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
             catalogUploadDisabledReason={!effectiveAi.allowCatalogImageUpload ? '主办团队未开放客户补空品书图' : undefined}
             fillIfEmptyHint
             hideReferencePrice={!showRef}
+            hideBoothNotice={!showNote}
             scene={portalScene}
             compact={compact}
             disabled={formLocked}

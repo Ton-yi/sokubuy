@@ -22,8 +22,10 @@ import {
   finalizePortalSubmissionDraft,
   findPortalCatalogSelectedBooth,
   isCatalogAlreadyExistsError,
+  matchFieldTempTargetBooth,
   mergeBoothNoticeIntoNote,
   mergePurchaseLimitsIntoOrderNote,
+  PORTAL_MAX_UNUSED_UPLOADS,
   preparePortalSubmissionWithUploads,
   resolveBoothNameApplyAction,
   resolveCatalogBoothStateForAi,
@@ -639,4 +641,111 @@ test('field temporary order adapters resolve booths and enforce manager-only fil
     boothInfoUrl: 'https://x.com/a/status/1',
     catalogImages: [catFile],
   });
+
+  // Cross-day and cross-hall matches are strictly rejected even when booth code exists on active map
+  const dayMismatch = matchFieldTempTargetBooth({
+    units,
+    joinedBooths: joinedMap,
+    payload: makePayload({ eventDay: '2026-12-31', boothCode: 'A-01ab' }),
+    activeEventDay: '2026-12-30',
+    activeHallId: HALL_EAST,
+    activeHallName: '東1',
+  });
+  assert.deepEqual(dayMismatch, { status: 'mismatch', reason: 'day' });
+  assert.equal(
+    resolveFieldTempTargetBooth({
+      units,
+      joinedBooths: joinedMap,
+      payload: makePayload({ eventDay: '2026-12-31', boothCode: 'A-01ab' }),
+      activeEventDay: '2026-12-30',
+      activeHallId: HALL_EAST,
+      activeHallName: '東1',
+    }),
+    null,
+  );
+  assert.equal(
+    resolveFieldTempBoothStateForAi({
+      booths: [{ id: BOOTH_B1, code: 'B-08' }],
+      joinedBooths: joinedMap,
+      boothMetaIndex: metaIndex,
+      activeEventDay: '2026-12-30',
+      activeHallId: HALL_EAST,
+      query: { eventDay: '2026-12-31', hallId: HALL_EAST, boothCode: 'A-01ab' },
+    }),
+    null,
+  );
+  const hallMismatch = matchFieldTempTargetBooth({
+    units,
+    joinedBooths: joinedMap,
+    payload: makePayload({ eventDay: '2026-12-30', hallId: null, hallName: '西2', boothCode: 'B-08' }),
+    activeEventDay: '2026-12-30',
+    activeHallId: HALL_EAST,
+    activeHallName: '東1',
+  });
+  assert.deepEqual(hallMismatch, { status: 'mismatch', reason: 'hall' });
+});
+
+test('preparePortalSubmissionWithUploads validates combined per-item limit and 20-file draft quota before any upload', async () => {
+  let uploadCalls = 0;
+  const dummyDraft = {
+    add: () => {},
+    commit: () => {},
+    retain: () => {},
+  };
+  const uploadStub = async () => {
+    uploadCalls += 1;
+    return {
+      path: `portal/a/b/c/${uploadCalls}.webp`,
+      url: 'https://example.invalid/x.webp',
+      mimeType: 'image/webp' as const,
+      size: 123,
+      expiresAt: '2099-01-01T00:00:00Z',
+    };
+  };
+
+  // 6 shared images + 1 crop on an item exceeds 6-image per-item limit before any upload runs
+  const sixShared = Array.from({ length: 6 }, (_, i) => `portal/t/e/l/shared-${i}.webp`);
+  await assert.rejects(
+    () => preparePortalSubmissionWithUploads({
+      boothId: BOOTH_A1,
+      sharedDemandImages: sixShared,
+      items: [{ name: '新刊', quantity: 1, croppedFiles: [makeFile('crop.webp')] }],
+      pendingCatalogFiles: [],
+      canFillBoothName: false,
+      draftBoothName: '',
+      canFillBoothInfoUrl: false,
+      draftBoothInfoUrl: '',
+      canFillCatalogImages: false,
+      uploadDemandImage: uploadStub,
+      draft: dummyDraft,
+      signal: new AbortController().signal,
+    }),
+    /合计超过 6 张/,
+  );
+  assert.equal(uploadCalls, 0);
+
+  // 21 cropped items exceeds the 20 unused upload quota before any upload runs
+  const twentyOneItems = Array.from({ length: PORTAL_MAX_UNUSED_UPLOADS + 1 }, (_, i) => ({
+    name: `商品 ${i + 1}`,
+    quantity: 1,
+    croppedFiles: [makeFile(`crop-${i}.webp`)],
+  }));
+  await assert.rejects(
+    () => preparePortalSubmissionWithUploads({
+      boothId: BOOTH_A1,
+      sharedDemandImages: [],
+      items: twentyOneItems,
+      pendingCatalogFiles: [],
+      canFillBoothName: false,
+      draftBoothName: '',
+      canFillBoothInfoUrl: false,
+      draftBoothInfoUrl: '',
+      canFillCatalogImages: false,
+      uploadDemandImage: uploadStub,
+      draft: dummyDraft,
+      signal: new AbortController().signal,
+    }),
+    /最多可附带 20 张/,
+  );
+  assert.equal(uploadCalls, 0);
 });

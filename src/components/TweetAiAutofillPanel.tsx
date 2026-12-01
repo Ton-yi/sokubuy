@@ -118,6 +118,7 @@ export type TweetAiAutofillPanelProps = {
   catalogUploadDisabledReason?: string;
   fillIfEmptyHint?: boolean;
   hideReferencePrice?: boolean;
+  hideBoothNotice?: boolean;
   confirmLabel?: string;
   scene?: AppearanceScene;
   compact?: boolean;
@@ -226,20 +227,36 @@ function mapDenyReasonMessage(reason: string | null): string {
   }
 }
 
-function parsePriceMinorInput(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (!/^\d+$/.test(trimmed)) return null;
+const MAX_CONFIRMED_PRICE_MINOR = 1_000_000_000;
+const MAX_CONFIRMED_QUANTITY = 1_000_000;
+
+function parsePriceMinorInputStrict(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.normalize('NFKC').trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: '参考单价须为非负整数（或留空）。' };
+  }
   const value = Number(trimmed);
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CONFIRMED_PRICE_MINOR) {
+    return { ok: false, error: '参考单价超出允许范围。' };
+  }
+  return { ok: true, value };
 }
 
-function parseQuantityInput(raw: string): number {
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return 1;
+function parseQuantityInputStrict(
+  raw: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const trimmed = raw.normalize('NFKC').trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) {
+    return { ok: false, error: '需求数量须为正整数。' };
+  }
   const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 1) return 1;
-  return Math.min(1_000_000, value);
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_CONFIRMED_QUANTITY) {
+    return { ok: false, error: `需求数量须为 1 至 ${MAX_CONFIRMED_QUANTITY} 的整数。` };
+  }
+  return { ok: true, value };
 }
 
 function isAbortError(error: unknown): boolean {
@@ -321,6 +338,7 @@ export function TweetAiAutofillPanel({
   catalogUploadDisabledReason,
   fillIfEmptyHint = false,
   hideReferencePrice = false,
+  hideBoothNotice = false,
   confirmLabel,
   scene,
   compact = false,
@@ -367,10 +385,18 @@ export function TweetAiAutofillPanel({
     trackedUrlsRef.current.clear();
   }, []);
 
-  useEffect(() => () => {
-    activeParseAbortRef.current?.abort();
-    activeCropAbortRef.current?.abort();
-    revokeAllTrackedUrls();
+  const mountedRef = useRef(true);
+  const cropGenByProductRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeParseAbortRef.current?.abort();
+      activeCropAbortRef.current?.abort();
+      cropGenByProductRef.current.clear();
+      revokeAllTrackedUrls();
+    };
   }, [revokeAllTrackedUrls]);
 
   const scopeKey = scope === null
@@ -390,6 +416,7 @@ export function TweetAiAutofillPanel({
   } | null>(null);
   const [loadingCapabilities, setLoadingCapabilities] = useState(false);
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [capabilitiesRetryCount, setCapabilitiesRetryCount] = useState(0);
   const [latestQuota, setLatestQuota] = useState<TweetAiQuotaSummary | null>(null);
 
   const [selectedModelId, setSelectedModelId] = useState<TweetAiModelId | null>(null);
@@ -496,7 +523,7 @@ export function TweetAiAutofillPanel({
       active = false;
       controller.abort();
     };
-  }, [expanded, hasOverrideCap, canRunCloud, client, scopeKey, fetchedCapabilities]);
+  }, [expanded, hasOverrideCap, canRunCloud, client, scopeKey, fetchedCapabilities, capabilitiesRetryCount]);
 
   const effectiveCapabilities: TweetAiCapabilities | null = useMemo(() => {
     if (capabilitiesOverride) return capabilitiesOverride;
@@ -588,12 +615,16 @@ export function TweetAiAutofillPanel({
         outputName: productName || `item-${productId}`,
         signal,
       });
-      if (signal.aborted) return;
+      if (
+        signal.aborted
+        || !mountedRef.current
+        || cropGenByProductRef.current.get(productId) !== cropGen
+      ) {
+        return;
+      }
       const previewUrl = trackObjectUrl(croppedFile);
-      let adopted = false;
       setDraftProducts(prev => prev.map(row => {
         if (row.id !== productId || row.cropGen !== cropGen) return row;
-        adopted = true;
         revokeTrackedUrl(row.croppedPreviewUrl);
         return {
           ...row,
@@ -602,11 +633,9 @@ export function TweetAiAutofillPanel({
           cropping: false,
         };
       }));
-      if (!adopted) {
-        revokeTrackedUrl(previewUrl);
-      }
     } catch (error) {
-      if (isAbortError(error) || signal.aborted) return;
+      if (isAbortError(error) || signal.aborted || !mountedRef.current) return;
+      if (cropGenByProductRef.current.get(productId) !== cropGen) return;
       setDraftProducts(prev => prev.map(row => (
         row.id === productId && row.cropGen === cropGen
           ? { ...row, cropping: false, croppedFile: null }
@@ -650,7 +679,10 @@ export function TweetAiAutofillPanel({
         hallId = dayHalls[0].id;
       }
     }
-    const matchedHallObj = halls.find(h => h.id === hallId);
+    const matchedHallObj = (eventDay !== null
+      ? halls.find(h => h.id === hallId && h.day === eventDay)
+      : undefined)
+      ?? halls.find(h => h.id === hallId);
     if (matchedHallObj && !eventDay && matchedHallObj.day) {
       eventDay = matchedHallObj.day;
     }
@@ -833,6 +865,7 @@ export function TweetAiAutofillPanel({
         };
       });
 
+      cropGenByProductRef.current = new Map(initialProducts.map(row => [row.id, row.cropGen]));
       setSourceImages(mergedSourceImages);
       setDraftEventDay(eventDay);
       setDraftHallId(hallId);
@@ -946,9 +979,11 @@ export function TweetAiAutofillPanel({
 
   const handleDraftHallChange = (nextHallId: string) => {
     setDraftHallId(nextHallId);
-    const found = boothContext?.halls?.find(h => h.id === nextHallId);
+    const found = availableHalls.find(h => h.id === nextHallId)
+      ?? boothContext?.halls?.find(h => h.id === nextHallId && (draftEventDay === null || h.day === draftEventDay))
+      ?? boothContext?.halls?.find(h => h.id === nextHallId);
     setDraftHallName(found?.name ?? null);
-    if (found?.day && draftEventDay !== found.day) {
+    if (draftEventDay === null && found?.day) {
       setDraftEventDay(found.day);
     }
   };
@@ -966,7 +1001,9 @@ export function TweetAiAutofillPanel({
     }
 
     const trimmedCode = draftBoothCode.trim() || null;
-    const resolvedHall = boothContext?.halls?.find(h => h.id === draftHallId);
+    const resolvedHall = availableHalls.find(h => h.id === draftHallId)
+      ?? boothContext?.halls?.find(h => h.id === draftHallId && (draftEventDay === null || h.day === draftEventDay))
+      ?? boothContext?.halls?.find(h => h.id === draftHallId);
     const resolvedHallName = resolvedHall?.name ?? draftHallName ?? null;
 
     if (boothContext?.resolveBoothState) {
@@ -1012,7 +1049,7 @@ export function TweetAiAutofillPanel({
       existingBoothInfoUrl: serverMatch?.existingBoothInfoUrl ?? null,
       matched: Boolean(serverMatch?.matched),
     };
-  }, [boothContext, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
+  }, [boothContext, availableHalls, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
 
   const activeCatalogImages = useMemo(
     () => sourceImages.filter(img => !img.removed),
@@ -1068,6 +1105,9 @@ export function TweetAiAutofillPanel({
   };
 
   const removeProductCrop = (id: number) => {
+    const currentRow = draftProductsRef.current.find(row => row.id === id);
+    const nextGen = (cropGenByProductRef.current.get(id) ?? currentRow?.cropGen ?? 0) + 1;
+    cropGenByProductRef.current.set(id, nextGen);
     setDraftProducts(prev => prev.map(row => {
       if (row.id !== id) return row;
       revokeTrackedUrl(row.croppedPreviewUrl);
@@ -1077,13 +1117,14 @@ export function TweetAiAutofillPanel({
         croppedFile: null,
         croppedPreviewUrl: null,
         cropping: false,
-        cropGen: row.cropGen + 1,
+        cropGen: nextGen,
       };
     }));
   };
 
   const handleAddManualProductRow = () => {
     const id = nextProductIdRef.current++;
+    cropGenByProductRef.current.set(id, 1);
     setDraftProducts(prev => [
       ...prev,
       {
@@ -1136,12 +1177,14 @@ export function TweetAiAutofillPanel({
     const matchedSource = sourceImages.find(img => img.index === nextBox.imageIndex);
     if (!matchedSource) return;
 
-    let nextGen = 1;
-    let nextName = '';
+    const currentRow = draftProductsRef.current.find(row => row.id === targetId);
+    if (!currentRow) return;
+    const nextGen = (cropGenByProductRef.current.get(targetId) ?? currentRow.cropGen) + 1;
+    const nextName = currentRow.name;
+    cropGenByProductRef.current.set(targetId, nextGen);
+
     setDraftProducts(prev => prev.map(row => {
       if (row.id !== targetId) return row;
-      nextGen = row.cropGen + 1;
-      nextName = row.name;
       revokeTrackedUrl(row.croppedPreviewUrl);
       return {
         ...row,
@@ -1178,11 +1221,37 @@ export function TweetAiAutofillPanel({
   const handleConfirmApply = async () => {
     if (!parseMeta || applying || disabled || croppingCount > 0) return;
 
+    const confirmedProducts: TweetAiConfirmedProduct[] = [];
     if (mode !== 'booth_metadata_only') {
-      const unnamed = selectedProductRows.find(row => !row.name.trim());
-      if (unnamed) {
-        setApplyError('请为已勾选的商品填写商品名称，或取消勾选空白行。');
-        return;
+      for (let idx = 0; idx < selectedProductRows.length; idx += 1) {
+        const row = selectedProductRows[idx]!;
+        const trimmedName = row.name.trim();
+        if (!trimmedName) {
+          setApplyError(`请为第 ${idx + 1} 项已勾选商品填写商品名称，或取消勾选空白行。`);
+          return;
+        }
+        const parsedQty = parseQuantityInputStrict(row.quantityText);
+        if (!parsedQty.ok) {
+          setApplyError(`第 ${idx + 1} 项商品「${trimmedName}」：${parsedQty.error}`);
+          return;
+        }
+        let parsedPriceMinor: number | null = null;
+        if (!hideReferencePrice) {
+          const parsedPrice = parsePriceMinorInputStrict(row.priceText);
+          if (!parsedPrice.ok) {
+            setApplyError(`第 ${idx + 1} 项商品「${trimmedName}」：${parsedPrice.error}`);
+            return;
+          }
+          parsedPriceMinor = parsedPrice.value;
+        }
+        confirmedProducts.push({
+          name: trimmedName,
+          referenceUnitPriceMinor: parsedPriceMinor,
+          quantity: parsedQty.value,
+          purchaseLimitText: row.purchaseLimitText.trim() || null,
+          croppedImageFile: row.cropBox ? row.croppedFile : null,
+          cropBox: row.cropBox,
+        });
       }
     }
 
@@ -1193,17 +1262,9 @@ export function TweetAiAutofillPanel({
       return;
     }
 
-    const resolvedHall = boothContext?.halls?.find(h => h.id === draftHallId);
-    const confirmedProducts: TweetAiConfirmedProduct[] = mode === 'booth_metadata_only'
-      ? []
-      : selectedProductRows.map(row => ({
-          name: row.name.trim(),
-          referenceUnitPriceMinor: parsePriceMinorInput(row.priceText),
-          quantity: parseQuantityInput(row.quantityText),
-          purchaseLimitText: row.purchaseLimitText.trim() || null,
-          croppedImageFile: row.cropBox ? row.croppedFile : null,
-          cropBox: row.cropBox,
-        }));
+    const resolvedHall = availableHalls.find(h => h.id === draftHallId)
+      ?? boothContext?.halls?.find(h => h.id === draftHallId && (draftEventDay === null || h.day === draftEventDay))
+      ?? boothContext?.halls?.find(h => h.id === draftHallId);
 
     const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
     const payload: TweetAiApplyPayload = {
@@ -1213,7 +1274,7 @@ export function TweetAiAutofillPanel({
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,
-      boothNotice: draftBoothNotice.trim() || null,
+      boothNotice: hideBoothNotice ? null : (draftBoothNotice.trim() || null),
       products: confirmedProducts,
       catalogImageFiles: uploadCatalog ? activeCatalogImages.map(img => img.file) : [],
       uploadCatalogImages: uploadCatalog,
@@ -1328,7 +1389,11 @@ export function TweetAiAutofillPanel({
               <button
                 type="button"
                 className="tweet-ai-inline-link"
-                onClick={() => setFetchedCapabilities(null)}
+                onClick={() => {
+                  setCapabilitiesError(null);
+                  setFetchedCapabilities(null);
+                  setCapabilitiesRetryCount(count => count + 1);
+                }}
               >
                 重试
               </button>
@@ -1661,7 +1726,7 @@ export function TweetAiAutofillPanel({
                             >
                               <option value="">选择展厅</option>
                               {availableHalls.map(hall => (
-                                <option key={hall.id} value={hall.id}>
+                                <option key={`${hall.day ?? '__none__'}:${hall.id}`} value={hall.id}>
                                   {hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name}
                                 </option>
                               ))}
@@ -1722,17 +1787,19 @@ export function TweetAiAutofillPanel({
                       </label>
                     </div>
 
-                    <label className="tweet-ai-confirm-field">
-                      <span>全摊限购 / 注意事项</span>
-                      <input
-                        type="text"
-                        value={draftBoothNotice}
-                        maxLength={300}
-                        disabled={disabled || applying}
-                        placeholder="全摊限购规则或购买注意事项（将并入备注）"
-                        onChange={event => setDraftBoothNotice(event.currentTarget.value)}
-                      />
-                    </label>
+                    {!hideBoothNotice && (
+                      <label className="tweet-ai-confirm-field">
+                        <span>全摊限购 / 注意事项</span>
+                        <input
+                          type="text"
+                          value={draftBoothNotice}
+                          maxLength={300}
+                          disabled={disabled || applying}
+                          placeholder="全摊限购规则或购买注意事项（将并入备注）"
+                          onChange={event => setDraftBoothNotice(event.currentTarget.value)}
+                        />
+                      </label>
+                    )}
                   </div>
 
                   {/* Catalog Source Images Section */}
