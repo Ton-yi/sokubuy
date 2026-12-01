@@ -22,6 +22,7 @@ import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, ma
   type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import TweetAiAutofillPanel, {
+  TweetAiHeaderTrigger,
   TweetUrlQuickTrigger,
   type TweetAiApplyPayload,
   type TweetAiBoothContext,
@@ -267,6 +268,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
   const [urlAnnouncement, setUrlAnnouncement] = useState('');
   const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
   const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const [aiHasDraft, setAiHasDraft] = useState(false);
   const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState('');
   const [pendingAiDemands, setPendingAiDemands] = useState<{
@@ -509,28 +512,41 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         </p>
         <p className="booth-edit-hint">{[first.eventDay, first.venueName, first.hallName].filter(Boolean).join(' · ')}</p>
       </div>
-      <button type="button" className="task-entry-icon" disabled={busy} aria-label="关闭摊位编辑" onClick={() => {
-        if (onDirtyChange) onClose();
-        else if (dirty) setConfirmClose(true);
-        else onClose();
-      }}><X size={17} /></button>
+      <div className="booth-edit-header-actions">
+        {canEdit && (
+          <TweetAiHeaderTrigger
+            expanded={aiExpanded}
+            hasDraft={aiHasDraft}
+            disabled={inputsDisabled}
+            scene="crisp"
+            onClick={() => setAiExpanded(prev => !prev)}
+          />
+        )}
+        <button type="button" className="task-entry-icon" disabled={busy} aria-label="关闭摊位编辑" onClick={() => {
+          if (onDirtyChange) onClose();
+          else if (dirty) setConfirmClose(true);
+          else onClose();
+        }}><X size={17} /></button>
+      </div>
     </header>
     {canEdit && (
-      <div className="booth-edit-ai-slot">
-        <TweetAiAutofillPanel
-          client={scope.client}
-          scope={{ kind: 'member', teamId: scope.teamId, eventId: scope.eventId }}
-          initialTweetUrl={aiInitialUrl}
-          autoOpenKey={aiAutoOpenKey}
-          boothContext={aiBoothContext}
-          mode={onAiAddDemands ? 'full' : 'booth_metadata_only'}
-          allowCatalogImageUpload={canEdit}
-          scene="crisp"
-          compact
-          disabled={inputsDisabled}
-          onApply={handleAiApply}
-        />
-      </div>
+      <TweetAiAutofillPanel
+        client={scope.client}
+        scope={{ kind: 'member', teamId: scope.teamId, eventId: scope.eventId }}
+        initialTweetUrl={aiInitialUrl}
+        autoOpenKey={aiAutoOpenKey}
+        expanded={aiExpanded}
+        onExpandedChange={setAiExpanded}
+        hideCollapsedBar
+        onDraftStateChange={setAiHasDraft}
+        boothContext={aiBoothContext}
+        mode={onAiAddDemands ? 'full' : 'booth_metadata_only'}
+        allowCatalogImageUpload={canEdit}
+        scene="crisp"
+        compact
+        disabled={inputsDisabled}
+        onApply={handleAiApply}
+      />
     )}
     {aiNotice && <p className="booth-edit-hint" role="status">{aiNotice}</p>}
     {pendingAiDemands && onAiAddDemands && (

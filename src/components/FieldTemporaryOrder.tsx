@@ -122,6 +122,9 @@ export default function FieldTemporaryOrder({
   busy,
   canManageEvent = false,
   boothMetaIndex,
+  aiExpanded,
+  onAiExpandedChange,
+  onAiDraftStateChange,
   onSave,
   onSaveItem,
   onBatchFinished,
@@ -134,6 +137,9 @@ export default function FieldTemporaryOrder({
   canManageEvent?: boolean;
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
   boothMetaIndex?: ReadonlyMap<string, FieldBoothExistingMeta>;
+  aiExpanded?: boolean;
+  onAiExpandedChange?: (expanded: boolean) => void;
+  onAiDraftStateChange?: (hasDraft: boolean) => void;
   onSave: (command: AddCommand) => Promise<boolean>;
   onSaveItem?: (command: AddCommand, opId: string, signal: AbortSignal) => Promise<{ revision: string }>;
   onBatchFinished?: (summary: { count: number; metadataWarning?: string }) => void;
@@ -592,6 +598,10 @@ export default function FieldTemporaryOrder({
       confirmLabel="带入临时追加列表"
       scene="expressive"
       compact
+      expanded={aiExpanded}
+      onExpandedChange={onAiExpandedChange}
+      hideCollapsedBar={onAiExpandedChange !== undefined}
+      onDraftStateChange={onAiDraftStateChange}
       disabled={busy || uploading}
       onApply={handleAiApply}
     />

@@ -93,6 +93,7 @@ import { useFieldMarkCommands } from './useFieldMarkCommands.ts';
 import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, suggestedPurchasePrice,
   type PurchaseEditorRecovery, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
+import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
 import FieldProductImageEditor from './FieldProductImageEditor.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import FieldBoothPurchaseEditor, { boothRecordingRows, type BoothPurchaseEditorHandle } from './FieldBoothPurchaseEditor.tsx';
@@ -299,6 +300,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const hasStackedOverlay = sheetStack.length > 1;
   const settingsOpen = sheetStack.some(entry => entry.sheet.kind === 'settings');
   const markOpen = sheetStack.some(entry => entry.sheet.kind === 'mark');
+  const addSheetOpen = sheetStack.some(entry => entry.sheet.kind === 'add');
+  const [tempOrderAiExpanded, setTempOrderAiExpanded] = useState(false);
+  const [tempOrderAiHasDraft, setTempOrderAiHasDraft] = useState(false);
+  useEffect(() => {
+    if (!addSheetOpen) {
+      setTempOrderAiExpanded(false);
+      setTempOrderAiHasDraft(false);
+    }
+  }, [addSheetOpen]);
   const visibleSheet = useRef(sheet);
   visibleSheet.current = sheet;
   const navigation = useRef<HTMLElement>(null);
@@ -2906,6 +2916,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
     return <FieldSheet stacked={index > 0}
       navigation={baseMapDetailOpen ? undefined : navigation} detailHeader={header} revealEditor={sheet.kind === 'mark'}
+      headerAction={sheet.kind === 'add' && activity
+        ? <TweetAiHeaderTrigger
+            scene="expressive"
+            expanded={tempOrderAiExpanded}
+            hasDraft={tempOrderAiHasDraft}
+            disabled={busy || batchBusy}
+            onClick={() => setTempOrderAiExpanded(prev => !prev)}
+          />
+        : undefined}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -3113,6 +3132,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         busy={busy}
         canManageEvent={Boolean(canManageEvent)}
         boothMetaIndex={temporaryBoothMetaIndex}
+        aiExpanded={tempOrderAiExpanded}
+        onAiExpandedChange={setTempOrderAiExpanded}
+        onAiDraftStateChange={setTempOrderAiHasDraft}
         onSave={command => save(command, true)}
         onSaveItem={saveTemporaryOrderItem}
         onBatchFinished={finishTemporaryOrderBatch}

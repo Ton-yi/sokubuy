@@ -62,6 +62,7 @@ import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import TweetAiAutofillPanel, {
+  TweetAiHeaderTrigger,
   TweetUrlQuickTrigger,
   type TweetAiApplyPayload,
   type TweetAiBoothContext,
@@ -1176,6 +1177,8 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   const [catalogFileError, setCatalogFileError] = useState('');
   const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
   const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [aiExpanded, setAiExpanded] = useState(() => Boolean(target.aiExpanded));
+  const [aiHasDraft, setAiHasDraft] = useState(false);
   const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
@@ -1712,32 +1715,45 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
   return <div className="customer-portal-detail customer-portal-detail--add" data-ui-scene={portalScene}>
     <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
-      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
-        <X size={15} aria-hidden="true" />
-      </Button>
+      <div className="customer-portal-detail__head-actions">
+        {aiScope && usableHalls.length > 0 && (
+          <TweetAiHeaderTrigger
+            expanded={aiExpanded}
+            hasDraft={aiHasDraft}
+            disabled={formLocked}
+            scene={portalScene}
+            onClick={() => setAiExpanded(prev => !prev)}
+          />
+        )}
+        <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
+          <X size={15} aria-hidden="true" />
+        </Button>
+      </div>
     </header>
     {feedback && <p className="customer-portal-detail__hint" role="status">{feedback}</p>}
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
       {aiScope && (
-        <div className="customer-portal-detail__ai-slot">
-          <TweetAiAutofillPanel
-            client={client}
-            scope={aiScope}
-            initialTweetUrl={aiInitialUrl}
-            autoOpenKey={aiAutoOpenKey}
-            boothContext={aiBoothContext}
-            allowCatalogImageUpload={effectiveAi.allowCatalogImageUpload}
-            catalogUploadDisabledReason={!effectiveAi.allowCatalogImageUpload ? '主办团队未开放客户补空品书图' : undefined}
-            fillIfEmptyHint
-            hideReferencePrice={!showRef}
-            hideBoothNotice={!showNote}
-            scene={portalScene}
-            compact={compact}
-            disabled={formLocked}
-            defaultExpanded={Boolean(target.aiExpanded)}
-            onApply={handleAiApply}
-          />
-        </div>
+        <TweetAiAutofillPanel
+          client={client}
+          scope={aiScope}
+          initialTweetUrl={aiInitialUrl}
+          autoOpenKey={aiAutoOpenKey}
+          expanded={aiExpanded}
+          onExpandedChange={setAiExpanded}
+          hideCollapsedBar
+          onDraftStateChange={setAiHasDraft}
+          boothContext={aiBoothContext}
+          allowCatalogImageUpload={effectiveAi.allowCatalogImageUpload}
+          catalogUploadDisabledReason={!effectiveAi.allowCatalogImageUpload ? '主办团队未开放客户补空品书图' : undefined}
+          fillIfEmptyHint
+          hideReferencePrice={!showRef}
+          hideBoothNotice={!showNote}
+          scene={portalScene}
+          compact={compact}
+          disabled={formLocked}
+          defaultExpanded={Boolean(target.aiExpanded)}
+          onApply={handleAiApply}
+        />
       )}
       <form className="customer-portal-detail__form" onSubmit={submit} aria-labelledby={`${formId}-title`} noValidate>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>

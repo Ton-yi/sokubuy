@@ -9,8 +9,11 @@
   min-height: 100%;
 }
 
-.booth-edit-ai-slot {
-  min-width: 0;
+.booth-edit-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .booth-edit-ai-handoff {

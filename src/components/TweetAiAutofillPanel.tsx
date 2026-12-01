@@ -124,8 +124,21 @@ export type TweetAiAutofillPanelProps = {
   compact?: boolean;
   disabled?: boolean;
   defaultExpanded?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  hideCollapsedBar?: boolean;
+  onDraftStateChange?: (hasDraft: boolean) => void;
   onApply: (payload: TweetAiApplyPayload) => void | Promise<void>;
   onClose?: () => void;
+};
+
+export type TweetAiHeaderTriggerProps = {
+  expanded: boolean;
+  hasDraft?: boolean;
+  disabled?: boolean;
+  scene?: AppearanceScene;
+  className?: string;
+  onClick: () => void;
 };
 
 export type TweetUrlQuickTriggerProps = {
@@ -282,6 +295,40 @@ function formatQuotaText(quota: TweetAiQuotaSummary | null): string | null {
   return `本月剩余 ${quota.remainingCalls}/${quota.monthlyLimit}`;
 }
 
+export function TweetAiHeaderTrigger({
+  expanded,
+  hasDraft = false,
+  disabled = false,
+  scene,
+  className,
+  onClick,
+}: TweetAiHeaderTriggerProps): ReactElement {
+  const isExpressive = scene === 'expressive';
+  const composedClassName = `tweet-ai-header-trigger${className ? ` ${className}` : ''}`;
+  return (
+    <button
+      type="button"
+      className={composedClassName}
+      data-ui-root=""
+      data-ui-scene={scene}
+      data-expanded={expanded ? '' : undefined}
+      data-has-draft={hasDraft && !expanded ? '' : undefined}
+      data-no-swipe=""
+      aria-label="AI 推文与品书填单"
+      title={expanded ? '收起 AI 推文与品书填单' : 'AI 推文与品书填单'}
+      aria-expanded={expanded}
+      aria-pressed={expanded}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Sparkles size={isExpressive ? 17 : 15} aria-hidden="true" />
+      {hasDraft && !expanded && (
+        <span className="tweet-ai-header-trigger-dot" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
 export function TweetUrlQuickTrigger({
   tweetUrl,
   disabled = false,
@@ -344,6 +391,10 @@ export function TweetAiAutofillPanel({
   compact = false,
   disabled = false,
   defaultExpanded = false,
+  expanded: expandedProp,
+  onExpandedChange,
+  hideCollapsedBar = false,
+  onDraftStateChange,
   onApply,
   onClose,
 }: TweetAiAutofillPanelProps): ReactElement | null {
@@ -409,7 +460,23 @@ export function TweetAiAutofillPanel({
   const hasOverrideCap = capabilitiesOverride !== null && capabilitiesOverride !== undefined;
   const hasParseOverride = Boolean(parseOverride);
 
-  const [expanded, setExpanded] = useState<boolean>(() => Boolean(defaultExpanded));
+  const [internalExpanded, setInternalExpanded] = useState<boolean>(() => Boolean(defaultExpanded));
+  const isExpandedControlled = expandedProp !== undefined;
+  const expanded = isExpandedControlled ? Boolean(expandedProp) : internalExpanded;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const setExpandedState = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved = typeof next === 'function'
+        ? (next as (prev: boolean) => boolean)(expandedRef.current)
+        : next;
+      if (!isExpandedControlled) {
+        setInternalExpanded(resolved);
+      }
+      onExpandedChange?.(resolved);
+    },
+    [isExpandedControlled, onExpandedChange],
+  );
   const [fetchedCapabilities, setFetchedCapabilities] = useState<{
     scopeKey: string;
     data: TweetAiCapabilities;
@@ -461,7 +528,7 @@ export function TweetAiAutofillPanel({
   useEffect(() => {
     if (autoOpenKey !== undefined && autoOpenKey !== lastAutoOpenKeyRef.current && autoOpenKey > 0) {
       lastAutoOpenKeyRef.current = autoOpenKey;
-      setExpanded(true);
+      setExpandedState(true);
       const nextUrl = (initialTweetUrl ?? '').trim();
       if (nextUrl) {
         setTweetUrlInput(nextUrl);
@@ -476,7 +543,7 @@ export function TweetAiAutofillPanel({
         urlInputRef.current?.focus();
       });
     }
-  }, [autoOpenKey, initialTweetUrl, preservedTweetUrl]);
+  }, [autoOpenKey, initialTweetUrl, preservedTweetUrl, setExpandedState]);
 
   useEffect(() => {
     const nextUrl = (initialTweetUrl ?? '').trim();
@@ -487,6 +554,15 @@ export function TweetAiAutofillPanel({
   useEffect(() => {
     setLatestQuota(null);
   }, [scopeKey]);
+
+  const hasDraft = Boolean(parseMeta);
+  const lastDraftStateRef = useRef<boolean>(hasDraft);
+  useEffect(() => {
+    if (lastDraftStateRef.current !== hasDraft) {
+      lastDraftStateRef.current = hasDraft;
+      onDraftStateChange?.(hasDraft);
+    }
+  }, [hasDraft, onDraftStateChange]);
 
   // Fetch capabilities lazily when expanded
   useEffect(() => {
@@ -574,7 +650,6 @@ export function TweetAiAutofillPanel({
     const valid = files.filter(file => file.size > 0 && (!file.type || file.type.startsWith('image/')));
     if (valid.length === 0) return;
 
-    setManualSectionOpen(true);
     setParseError(null);
     setManualImages(prev => {
       const remaining = Math.max(0, MAX_MANUAL_IMAGES - prev.length);
@@ -1286,7 +1361,7 @@ export function TweetAiAutofillPanel({
     setApplyError(null);
     try {
       await onApply(payload);
-      setExpanded(false);
+      setExpandedState(false);
     } catch (error) {
       setApplyError(formatErrorMessage(error, '带入表单失败，请稍后重试。'));
     } finally {
@@ -1301,6 +1376,10 @@ export function TweetAiAutofillPanel({
 
   // If caller explicitly passed disabled capabilities override, hide cleanly
   if (capabilitiesOverride && !capabilitiesOverride.enabled) {
+    return null;
+  }
+
+  if (hideCollapsedBar && !expanded) {
     return null;
   }
 
@@ -1331,7 +1410,7 @@ export function TweetAiAutofillPanel({
           className="tweet-ai-panel-toggle"
           aria-expanded={expanded}
           disabled={disabled}
-          onClick={() => setExpanded(prev => !prev)}
+          onClick={() => setExpandedState(prev => !prev)}
         >
           <span className="tweet-ai-panel-icon" aria-hidden="true">
             <Sparkles size={15} />
@@ -1364,7 +1443,7 @@ export function TweetAiAutofillPanel({
             aria-label="关闭 AI 填单面板"
             title="关闭"
             onClick={() => {
-              setExpanded(false);
+              setExpandedState(false);
               onClose();
             }}
           >
@@ -1421,28 +1500,67 @@ export function TweetAiAutofillPanel({
                       </span>
                     )}
                   </div>
-                  <div className="tweet-ai-url-input-wrap">
-                    <Link2 size={14} className="tweet-ai-url-icon" aria-hidden="true" />
-                    <input
-                      ref={urlInputRef}
-                      id={urlInputId}
-                      type="text"
-                      value={tweetUrlInput}
+                  <div className="tweet-ai-url-row">
+                    <div className="tweet-ai-url-input-wrap">
+                      <Link2 size={14} className="tweet-ai-url-icon" aria-hidden="true" />
+                      <input
+                        ref={urlInputRef}
+                        id={urlInputId}
+                        type="text"
+                        className="tweet-ai-url-input"
+                        value={tweetUrlInput}
+                        disabled={disabled || parsing}
+                        placeholder="粘贴 x.com / twitter.com 推文链接，或直接 Ctrl+V 粘贴品书图"
+                        onChange={event => handleTweetUrlChange(event.currentTarget.value)}
+                        onKeyDown={handleUrlInputKeyDown}
+                      />
+                      <div className="tweet-ai-url-inline-actions">
+                        {tweetUrlInput && !parsing && (
+                          <button
+                            type="button"
+                            className="tweet-ai-input-clear"
+                            aria-label="清空推文链接"
+                            onClick={() => handleTweetUrlChange('')}
+                          >
+                            <X size={13} aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="tweet-ai-url-upload-btn"
+                          aria-label="上传品书图片"
+                          title="上传品书图片（最多 4 张）"
+                          disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
+                          onClick={() => manualFileInputRef.current?.click()}
+                        >
+                          <ImagePlus size={15} aria-hidden="true" />
+                          {manualImages.length > 0 && (
+                            <span className="tweet-ai-url-upload-count ui-num" aria-hidden="true">
+                              {manualImages.length}
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="tweet-ai-manual-plus-btn"
+                      data-open={manualSectionOpen ? '' : undefined}
+                      aria-label={manualSectionOpen
+                        ? '收起粘贴推文文字与品书截图'
+                        : '粘贴推文文字 / 上传品书截图（最多 4 张）'}
+                      title={manualSectionOpen
+                        ? '收起手动推文文字与品书截图'
+                        : '粘贴推文文字 / 上传品书截图（最多 4 张）'}
+                      aria-expanded={manualSectionOpen}
                       disabled={disabled || parsing}
-                      placeholder="粘贴 x.com / twitter.com 推文链接，或直接 Ctrl+V 粘贴品书图"
-                      onChange={event => handleTweetUrlChange(event.currentTarget.value)}
-                      onKeyDown={handleUrlInputKeyDown}
-                    />
-                    {tweetUrlInput && !parsing && (
-                      <button
-                        type="button"
-                        className="tweet-ai-input-clear"
-                        aria-label="清空推文链接"
-                        onClick={() => handleTweetUrlChange('')}
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    )}
+                      onClick={() => setManualSectionOpen(prev => !prev)}
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                      {!manualSectionOpen && (manualText.trim().length > 0 || manualImages.length > 0) && (
+                        <span className="tweet-ai-manual-plus-dot" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 </div>
 
@@ -1475,47 +1593,42 @@ export function TweetAiAutofillPanel({
                   </div>
                 )}
 
-                <div className="tweet-ai-manual-bar">
-                  <button
-                    type="button"
-                    className="tweet-ai-manual-toggle"
-                    aria-expanded={manualSectionOpen}
-                    disabled={disabled || parsing}
-                    onClick={() => setManualSectionOpen(prev => !prev)}
-                  >
-                    <ImagePlus size={14} aria-hidden="true" />
-                    <span>
-                      {manualSectionOpen
-                        ? '收起手动文字与品书截图'
-                        : manualImages.length > 0 || manualText.trim()
-                          ? `手动内容（${manualImages.length} 张图）`
-                          : '粘贴推文文字 / 上传品书截图（最多 4 张）'}
-                    </span>
-                  </button>
+                <input
+                  ref={manualFileInputRef}
+                  type="file"
+                  accept={MANUAL_IMAGE_ACCEPT}
+                  multiple
+                  hidden
+                  onChange={event => {
+                    addManualImageFiles(Array.from(event.currentTarget.files ?? []));
+                    event.currentTarget.value = '';
+                  }}
+                />
 
-                  {!manualSectionOpen && (
-                    <button
-                      type="button"
-                      className="tweet-ai-quick-upload"
-                      disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
-                      onClick={() => manualFileInputRef.current?.click()}
-                    >
-                      选择图片
-                    </button>
-                  )}
-
-                  <input
-                    ref={manualFileInputRef}
-                    type="file"
-                    accept={MANUAL_IMAGE_ACCEPT}
-                    multiple
-                    hidden
-                    onChange={event => {
-                      addManualImageFiles(Array.from(event.currentTarget.files ?? []));
-                      event.currentTarget.value = '';
-                    }}
-                  />
-                </div>
+                {!manualSectionOpen && manualImages.length > 0 && (
+                  <div className="tweet-ai-url-image-preview">
+                    <ul className="tweet-ai-image-strip">
+                      {manualImages.map((item, idx) => (
+                        <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || `品书图 ${idx + 1}`}>
+                          <img src={item.previewUrl} alt={item.file.name || `上传图 ${idx + 1}`} />
+                          <span className="tweet-ai-image-badge">图 {idx + 1}</span>
+                          <button
+                            type="button"
+                            className="tweet-ai-image-remove"
+                            aria-label={`移除上传图 ${idx + 1}`}
+                            disabled={disabled || parsing}
+                            onClick={() => removeManualImage(item.id)}
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {manualImageWarning && (
+                      <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
+                    )}
+                  </div>
+                )}
 
                 {manualSectionOpen && (
                   <div

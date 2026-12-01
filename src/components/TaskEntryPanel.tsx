@@ -28,6 +28,7 @@ import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import TweetAiAutofillPanel, {
+  TweetAiHeaderTrigger,
   TweetUrlQuickTrigger,
   type TweetAiApplyPayload,
   type TweetAiBoothContext,
@@ -168,6 +169,8 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [saved, setSaved] = useState('');
   const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
   const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const [aiHasDraft, setAiHasDraft] = useState(false);
   const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState('');
   const [pendingAiCircleName, setPendingAiCircleName] = useState<{ key: string; value: string } | null>(null);
@@ -600,25 +603,38 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           </div>
         )}
       </div>
-      <button type="button" className="task-entry-icon" aria-label="关闭添加任务" title="关闭" disabled={busy} onClick={onClose}>
-        <X size={17} aria-hidden="true" />
-      </button>
+      <div className="task-entry-heading-actions">
+        {aiScope && catalog.canAdd && (
+          <TweetAiHeaderTrigger
+            expanded={aiExpanded}
+            hasDraft={aiHasDraft}
+            disabled={busy || !catalog.canAdd}
+            scene="crisp"
+            onClick={() => setAiExpanded(prev => !prev)}
+          />
+        )}
+        <button type="button" className="task-entry-icon" aria-label="关闭添加任务" title="关闭" disabled={busy} onClick={onClose}>
+          <X size={17} aria-hidden="true" />
+        </button>
+      </div>
     </header>
     {aiScope && catalog.canAdd && (
-      <div className="task-entry-ai-slot">
-        <TweetAiAutofillPanel
-          client={scope?.client ?? null}
-          scope={aiScope}
-          initialTweetUrl={aiInitialUrl}
-          autoOpenKey={aiAutoOpenKey}
-          boothContext={aiBoothContext}
-          allowCatalogImageUpload={catalog.canAdd}
-          scene="crisp"
-          compact
-          disabled={busy || !catalog.canAdd}
-          onApply={applyAiPayload}
-        />
-      </div>
+      <TweetAiAutofillPanel
+        client={scope?.client ?? null}
+        scope={aiScope}
+        initialTweetUrl={aiInitialUrl}
+        autoOpenKey={aiAutoOpenKey}
+        expanded={aiExpanded}
+        onExpandedChange={setAiExpanded}
+        hideCollapsedBar
+        onDraftStateChange={setAiHasDraft}
+        boothContext={aiBoothContext}
+        allowCatalogImageUpload={catalog.canAdd}
+        scene="crisp"
+        compact
+        disabled={busy || !catalog.canAdd}
+        onApply={applyAiPayload}
+      />
     )}
     {aiNotice && <p className="task-entry-hint" role="status">{aiNotice}</p>}
     <form ref={form} className="task-entry" noValidate onSubmit={submit} onChange={() => { if (saved) setSaved(''); }}>

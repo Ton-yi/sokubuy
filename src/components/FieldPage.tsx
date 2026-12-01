@@ -68,10 +68,10 @@ type MapSheet = {
   onSubpanelChange?: (open: boolean) => void;
 };
 
-export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, revealEditor = false, navigation, back, stacked = false }: {
+export function FieldSheet({ title, close, beforeClose, restoreTo, children, label = '摊位详情', closeLabel, initialFocus, dragBody = false, dismissDisabled = false, mapSheet, settingsList = false, detailHeader, headerAction, revealEditor = false, navigation, back, stacked = false }: {
   title: string; close: () => boolean | void; beforeClose?: () => boolean; restoreTo: HTMLElement | SVGElement | null; children: ReactNode;
   label?: string; closeLabel?: string; initialFocus?: string; dragBody?: boolean; dismissDisabled?: boolean; mapSheet?: MapSheet; settingsList?: boolean;
-  detailHeader?: FieldDetailHeaderOptions; revealEditor?: boolean; navigation?: RefObject<HTMLElement | null>;
+  detailHeader?: FieldDetailHeaderOptions; headerAction?: ReactNode; revealEditor?: boolean; navigation?: RefObject<HTMLElement | null>;
   back?: { label?: string; onBack: () => void };
   stacked?: boolean;
 }) {
@@ -273,7 +273,14 @@ export function FieldSheet({ title, close, beforeClose, restoreTo, children, lab
               {back && <button type="button" data-no-swipe className="field-icon-button field-sheet-back"
                 aria-label={back.label ?? '返回上一级'} onClick={back.onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
               <div><small>{label} · {mapSheet && mapSheet.level !== 'high' ? '上滑展开' : '下滑收起'}</small><h2 id={titleId}>{title}</h2></div>
-              <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={closeLabel ?? ('关闭' + label)}><X size={21} /></button>
+              {headerAction ? (
+                <div className="field-sheet-head-actions" data-no-swipe>
+                  {headerAction}
+                  <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={closeLabel ?? ('关闭' + label)}><X size={21} /></button>
+                </div>
+              ) : (
+                <button type="button" data-no-swipe className="field-icon-button" onClick={requestClose} aria-label={closeLabel ?? ('关闭' + label)}><X size={21} /></button>
+              )}
             </header>}
         </div>
         <div className="field-sheet-content">{children}</div>
