@@ -269,6 +269,8 @@ export type CustomerPortalLinksResponse = {
   eventPriorityMode: EventPriorityMode;
   supportsPriorityControls: boolean;
   supportsPublicIntake?: boolean;
+  supportsIntakeUntilEventEnd?: boolean;
+  eventEndsAt?: string | null;
   isTeamMember: boolean;
   supportsStage8fControls: boolean;
   supportsStage8mControls?: boolean;
@@ -1325,7 +1327,7 @@ const INTAKE_STATUSES = new Set<CustomerPortalIntakeStatus>([
   'active', 'full', 'visit_limit_reached', 'expired', 'revoked',
 ]);
 const INTAKE_VERIFICATION_MODES = new Set<CustomerPortalIntakeVerificationMode>(['none', 'passcode', 'qa']);
-const INTAKE_CHILD_EXPIRY_MODES = new Set<CustomerPortalIntakeChildExpiryMode>(['inherit', 'days', 'never']);
+const INTAKE_CHILD_EXPIRY_MODES = new Set<CustomerPortalIntakeChildExpiryMode>(['inherit', 'until_event_end', 'days', 'never']);
 
 export function decodeCustomerPortalIntakeLinkSummary(
   value: unknown,
@@ -1351,6 +1353,7 @@ export function decodeCustomerPortalIntakeLinkSummary(
     || !Array.isArray(row.answers) || !row.answers.every(a => typeof a === 'string')
     || !ACCESS_MODES.has(row.accessMode as CustomerPortalAccessMode)
     || !INTAKE_CHILD_EXPIRY_MODES.has(row.childExpiryMode as CustomerPortalIntakeChildExpiryMode)
+    || (row.childExpiryMode === 'days') !== (row.childExpiryDays !== null)
     || (row.childExpiryDays !== null && (!isNonNegativeSafeInt(row.childExpiryDays) || row.childExpiryDays < 1 || row.childExpiryDays > 365))
     || (row.allowRealtimeImportOverride !== null && typeof row.allowRealtimeImportOverride !== 'boolean')
     || typeof row.cutoffLocked !== 'boolean'
@@ -1410,7 +1413,10 @@ export function decodeCustomerPortalIntakeLinkSummary(
 function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerPortalLinksResponse {
   const message = '分享链接列表资料无法识别，请刷新重试。';
   const row = asRecord(value, message);
+  const supportsIntakeUntilEventEnd = row.eventEndsAt !== undefined && Array.isArray(row.extendedIntakeLinks);
   if (row.eventId !== expectedEventId
+    || (row.eventEndsAt !== undefined && row.eventEndsAt !== null && !isTimestamp(row.eventEndsAt))
+    || (row.extendedIntakeLinks !== undefined && !Array.isArray(row.extendedIntakeLinks))
     || typeof row.eventName !== 'string' || !row.eventName.trim()
     || !EVENT_STATUSES.has(row.eventStatus as CustomerPortalEventStatus)
     || !Array.isArray(row.customers)
@@ -1516,13 +1522,16 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   const eventSettingsRaw = isRecord(row.eventSettings) ? row.eventSettings : null;
   const supportsStage8fControls = Array.isArray(row.chatRooms)
     || typeof eventSettingsRaw?.allowRealtimeImport === 'boolean';
-  const supportsPublicIntake = Array.isArray(row.intakeLinks);
+  const rawIntakeLinks = Array.isArray(row.extendedIntakeLinks) ? row.extendedIntakeLinks : row.intakeLinks;
+  const supportsPublicIntake = Array.isArray(rawIntakeLinks);
   const intakeLinks: CustomerPortalTypedIntakeLinkSummary[] = supportsPublicIntake
-    ? (row.intakeLinks as unknown[]).map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
+    ? rawIntakeLinks.map(entry => decodeCustomerPortalIntakeLinkSummary(entry, message))
     : [];
   return {
     isTeamMember, supportsStage8fControls, supportsStage8mControls: Array.isArray(eventSettingsRaw?.defaultChatPermissions),
     supportsPublicIntake, intakeLinks,
+    supportsIntakeUntilEventEnd,
+    ...(row.eventEndsAt !== undefined ? { eventEndsAt: row.eventEndsAt as string | null } : {}),
     profiles, chatRooms,
     eventSettings: row.eventSettings === undefined ? defaultEventSettings() : decodeEventSettings(row.eventSettings, message),
     eventId: row.eventId,

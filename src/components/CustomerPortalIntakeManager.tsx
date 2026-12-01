@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   Copy,
   ExternalLink,
   Eye,
@@ -15,37 +15,23 @@ import {
   Pencil,
   Plus,
   ShieldAlert,
-  SlidersHorizontal,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
 import {
-  type CustomerPortalAccessMode,
-  type CustomerPortalChatPermission,
   type CustomerPortalChatRoomOption,
-  type CustomerPortalEventSettings,
-  type CustomerPortalFieldPolicy,
-  type CustomerPortalNoticeInput,
-  type CustomerPortalProfile,
   type CustomerPortalTypedIntakeLinkSummary,
   summarizePortalChatPermissions,
-  summarizePortalFieldPolicy,
 } from '../lib/customer-portal.ts';
 import {
   buildCustomerPortalIntakeUrl,
-  createCustomerPortalIntakeLink,
-  DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS,
   getIntakeQuotaProgress,
   revokeCustomerPortalIntakeLink,
   revokeIntakeSpawnedPortalLinks,
   summarizeIntakeVerification,
-  updateCustomerPortalIntakeLink,
-  validateIntakeDefaultsInput,
-  VISIT_LIMIT_PRESETS,
   type CustomerPortalIntakeChildExpiryMode,
   type CustomerPortalIntakeDefaults,
-  type CustomerPortalIntakeLinkPayloadInput,
   type CustomerPortalIntakeVerificationMode,
 } from '../lib/customer-portal-intake.ts';
 import { operationId } from '../lib/id.ts';
@@ -74,30 +60,47 @@ const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-function formatTimestamp(iso: string | null): string {
+function formatTimestamp(iso: string | null | undefined): string {
   if (!iso) return '未设置';
   const parsed = Date.parse(iso);
   return Number.isNaN(parsed) ? iso : `${dateTimeFormat.format(new Date(parsed))} JST`;
 }
 
-function toDatetimeLocalValue(iso: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+export type IntakeChildExpiryModeOption = CustomerPortalIntakeChildExpiryMode;
+
+export function summarizeIntakeChildExpiry(
+  mode: IntakeChildExpiryModeOption,
+  days: number | null,
+  _eventEndsAt?: string | null,
+): string {
+  if (mode === 'until_event_end') return '子链接：直到活动结束';
+  if (mode === 'days') return `子链接：${days ?? 30} 天`;
+  if (mode === 'never') return '子链接：长期有效';
+  return '子链接：跟随母链接';
 }
 
-function fromDatetimeLocalValue(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toISOString();
+export function describeUntilEventEndHint(
+  eventEndsAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): { tone: 'info' | 'warn'; text: string } {
+  if (!eventEndsAt || Number.isNaN(Date.parse(eventEndsAt))) {
+    return {
+      tone: 'info',
+      text: '当前活动尚未设定举办日或结束时间；未设定时暂按不设期限生效，设定后新领取将自动同步。',
+    };
+  }
+  const t = Date.parse(eventEndsAt);
+  if (t <= nowMs) {
+    return {
+      tone: 'warn',
+      text: `当前活动结束时间（${formatTimestamp(eventEndsAt)}）已过；如需继续开放领取，建议改选其他有效期或调整活动日程。`,
+    };
+  }
+  return { tone: 'info', text: `将与本活动结束时间同步（${formatTimestamp(eventEndsAt)}）` };
 }
 
 /* --------------------------------------------------------------------------
-   Reusable Intake Defaults Editor (used in Event Settings, Profiles & Modal)
+   Reusable Intake Defaults Editor (used in Event Settings, Profiles & intake dialogs)
    -------------------------------------------------------------------------- */
 
 export type IntakeDefaultsEditorProps = {
@@ -107,15 +110,123 @@ export type IntakeDefaultsEditorProps = {
   compact?: boolean;
 };
 
-export function IntakeDefaultsEditor({
+export type IntakeQuotaFieldProps = {
+  value: CustomerPortalIntakeDefaults;
+  onChange: (next: CustomerPortalIntakeDefaults) => void;
+  disabled?: boolean;
+  idPrefix?: string;
+};
+
+export function IntakeQuotaField({
   value,
   onChange,
   disabled = false,
-  compact = false,
-}: IntakeDefaultsEditorProps) {
-  const idPrefix = useId();
+  idPrefix,
+}: IntakeQuotaFieldProps) {
+  const autoId = useId();
+  const prefix = idPrefix ?? autoId;
   const [showAdvancedVisits, setShowAdvancedVisits] = useState(value.maxVisits > 0);
-  const [showAdvancedQa, setShowAdvancedQa] = useState(value.verificationMode === 'qa');
+
+  function update(patch: Partial<CustomerPortalIntakeDefaults>) {
+    onChange({ ...value, ...patch });
+  }
+
+  return (
+    <div className="portal-intake-field">
+      <div className="portal-intake-label-row">
+        <label className="portal-intake-label" htmlFor={`${prefix}-max-claims`}>
+          <Users size={14} aria-hidden="true" />
+          <span>可加入客户人数上限</span>
+        </label>
+        <button
+          type="button"
+          className="portal-intake-chevron-btn"
+          aria-expanded={showAdvancedVisits}
+          aria-controls={`${prefix}-max-visits`}
+          aria-label={showAdvancedVisits ? '收起访问人数上限' : '展开访问人数上限'}
+          title={showAdvancedVisits ? '收起访问人数上限' : '展开访问人数上限'}
+          disabled={disabled}
+          onClick={() => setShowAdvancedVisits(v => !v)}
+        >
+          {!showAdvancedVisits && value.maxVisits > 0 && (
+            <span className="portal-intake-chevron-tag">访问≤{value.maxVisits}</span>
+          )}
+          {showAdvancedVisits
+            ? <ChevronUp size={14} aria-hidden="true" />
+            : <ChevronDown size={14} aria-hidden="true" />}
+        </button>
+      </div>
+      <div className="portal-intake-number-row">
+        <input
+          id={`${prefix}-max-claims`}
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={10000}
+          step={1}
+          disabled={disabled}
+          placeholder="留空或 0 为不限"
+          className="portal-intake-input portal-intake-input--num"
+          value={value.maxClaims > 0 ? value.maxClaims : ''}
+          onChange={e => {
+            const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(10000, Math.floor(Number(e.target.value) || 0)));
+            update({ maxClaims: raw });
+          }}
+        />
+        <button
+          type="button"
+          className="portal-intake-step-btn"
+          disabled={disabled}
+          title="在当前值上 +10 人"
+          aria-label="在当前值上 +10 人"
+          onClick={() => update({ maxClaims: Math.min(10000, Math.max(0, value.maxClaims) + 10) })}
+        >
+          +10人
+        </button>
+      </div>
+      {showAdvancedVisits && (
+        <div className="portal-intake-visits-sub">
+          <label className="portal-intake-sublabel" htmlFor={`${prefix}-max-visits`}>
+            访问人数上限
+          </label>
+          <input
+            id={`${prefix}-max-visits`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={1000000}
+            step={1}
+            disabled={disabled}
+            placeholder="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+            title="建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。"
+            className="portal-intake-input portal-intake-input--visits"
+            value={value.maxVisits > 0 ? value.maxVisits : ''}
+            onChange={e => {
+              const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(1000000, Math.floor(Number(e.target.value) || 0)));
+              update({ maxVisits: raw });
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export type IntakeVerificationFieldProps = {
+  value: CustomerPortalIntakeDefaults;
+  onChange: (next: CustomerPortalIntakeDefaults) => void;
+  disabled?: boolean;
+  idPrefix?: string;
+};
+
+export function IntakeVerificationField({
+  value,
+  onChange,
+  disabled = false,
+  idPrefix,
+}: IntakeVerificationFieldProps) {
+  const autoId = useId();
+  const prefix = idPrefix ?? autoId;
   const [showPasscode, setShowPasscode] = useState(false);
 
   const answers = value.answers.length > 0 ? value.answers : [''];
@@ -126,7 +237,6 @@ export function IntakeDefaultsEditor({
 
   function setVerificationMode(mode: CustomerPortalIntakeVerificationMode) {
     if (mode === 'qa') {
-      setShowAdvancedQa(true);
       update({
         verificationMode: 'qa',
         passcode: '',
@@ -168,367 +278,185 @@ export function IntakeDefaultsEditor({
   }
 
   return (
-    <div className={compact ? 'portal-intake-fields portal-intake-fields--compact' : 'portal-intake-fields'}>
-      {/* Standard Quota: Max Claims */}
-      <div className="portal-intake-field">
-        <label className="portal-intake-label" htmlFor={`${idPrefix}-max-claims`}>
-          <Users size={14} aria-hidden="true" />
-          <span>可加入客户人数上限</span>
-          <span className="portal-intake-hint-inline">0 表示不设上限</span>
-        </label>
-        <div className="portal-intake-number-row">
-          <input
-            id={`${idPrefix}-max-claims`}
-            type="number"
-            min={0}
-            max={10000}
-            step={1}
-            disabled={disabled}
-            className="portal-intake-input portal-intake-input--num"
-            value={value.maxClaims}
-            onChange={e => {
-              const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(10000, Math.floor(Number(e.target.value) || 0)));
-              update({ maxClaims: raw });
-            }}
-          />
-          <div className="portal-intake-presets">
-            {[0, 10, 30, 50, 100].map(preset => (
-              <button
-                key={preset}
-                type="button"
-                disabled={disabled}
-                className={`portal-intake-preset-chip ${value.maxClaims === preset ? 'is-active' : ''}`}
-                onClick={() => update({ maxClaims: preset })}
-              >
-                {preset === 0 ? '不上限' : `${preset} 人`}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+    <div className="portal-intake-field">
+      <span className="portal-intake-label">
+        <KeyRound size={14} aria-hidden="true" />
+        <span>领取验证</span>
+      </span>
 
-      {/* Verification Gate: Passcode + Advanced Q&A */}
-      <div className="portal-intake-field">
-        <div className="portal-intake-label-row">
-          <span className="portal-intake-label">
-            <KeyRound size={14} aria-hidden="true" />
-            <span>领取验证（Passcode）</span>
-          </span>
-          <button
-            type="button"
-            disabled={disabled}
-            className="portal-intake-link-toggle"
-            onClick={() => {
-              const next = !showAdvancedQa;
-              setShowAdvancedQa(next);
-              if (next && value.verificationMode !== 'qa') {
-                setVerificationMode('qa');
-              }
-            }}
-          >
-            {showAdvancedQa ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-            <span>高级设置：安全问答认证</span>
-          </button>
-        </div>
+      <SegmentedControl
+        value={value.verificationMode}
+        onValueChange={next => {
+          if (next === 'none' || next === 'passcode' || next === 'qa') {
+            setVerificationMode(next);
+          }
+        }}
+        disabled={disabled}
+        size="sm"
+        scene="crisp"
+        fullWidth
+        className="portal-intake-verify-seg"
+      >
+        <SegmentedControlItem value="none">无需验证</SegmentedControlItem>
+        <SegmentedControlItem value="passcode">口令（Passcode）</SegmentedControlItem>
+        <SegmentedControlItem value="qa">安全问答</SegmentedControlItem>
+      </SegmentedControl>
 
-        <SegmentedControl
-          value={value.verificationMode}
-          onValueChange={next => {
-            if (next === 'none' || next === 'passcode' || next === 'qa') {
-              setVerificationMode(next);
-            }
-          }}
-          disabled={disabled}
-          size="sm"
-        >
-          <SegmentedControlItem value="none">无需验证</SegmentedControlItem>
-          <SegmentedControlItem value="passcode">口令（Passcode）</SegmentedControlItem>
-          {(showAdvancedQa || value.verificationMode === 'qa') && (
-            <SegmentedControlItem value="qa">安全问答（复数答案）</SegmentedControlItem>
-          )}
-        </SegmentedControl>
-
-        {value.verificationMode === 'passcode' && (
-          <div className="portal-intake-subbox">
-            <label className="portal-intake-sublabel" htmlFor={`${idPrefix}-passcode`}>
-              口令内容（1–80 字符，保存到设定档后可一键套用）
-            </label>
-            <div className="portal-intake-secret-row">
-              <input
-                id={`${idPrefix}-passcode`}
-                type={showPasscode ? 'text' : 'password'}
-                maxLength={80}
-                disabled={disabled}
-                placeholder="例如：M3秋群专用2026"
-                className="portal-intake-input"
-                value={value.passcode}
-                onChange={e => update({ passcode: e.target.value })}
-              />
-              <button
-                type="button"
-                className="portal-intake-icon-btn"
-                aria-label={showPasscode ? '隐藏口令' : '显示口令'}
-                onClick={() => setShowPasscode(v => !v)}
-              >
-                {showPasscode ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {value.verificationMode === 'qa' && (
-          <div className="portal-intake-subbox">
-            <label className="portal-intake-sublabel" htmlFor={`${idPrefix}-qa-question`}>
-              <HelpCircle size={13} aria-hidden="true" /> 安全问题（将在公开招单页面展示给客户）
-            </label>
+      {value.verificationMode === 'passcode' && (
+        <div className="portal-intake-subbox">
+          <label className="portal-intake-sublabel" htmlFor={`${prefix}-passcode`}>
+            口令内容（1–80 字符，保存到设定档后可一键套用）
+          </label>
+          <div className="portal-intake-secret-row">
             <input
-              id={`${idPrefix}-qa-question`}
-              type="text"
-              maxLength={300}
+              id={`${prefix}-passcode`}
+              type={showPasscode ? 'text' : 'password'}
+              maxLength={80}
               disabled={disabled}
-              placeholder="例如：本次跑摊群的群主昵称是什么？"
+              placeholder="例如：M3秋群专用2026"
               className="portal-intake-input"
-              value={value.verificationQuestion}
-              onChange={e => update({ verificationQuestion: e.target.value })}
+              value={value.passcode}
+              onChange={e => update({ passcode: e.target.value })}
             />
-            <div className="portal-intake-answers">
-              <div className="portal-intake-label-row">
-                <span className="portal-intake-sublabel">可接受的正确答案（命中任一即通过，不区分大小写与首尾空格）</span>
-                <button
-                  type="button"
-                  disabled={disabled || answers.length >= 20}
-                  className="portal-intake-link-toggle"
-                  onClick={addAnswer}
-                >
-                  <Plus size={13} aria-hidden="true" />
-                  <span>追加答案（{answers.length}/20）</span>
-                </button>
-              </div>
-              <div className="portal-intake-answer-list">
-                {answers.map((ans, index) => (
-                  <div key={index} className="portal-intake-answer-row">
-                    <span className="portal-intake-answer-idx">{index + 1}</span>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      disabled={disabled}
-                      placeholder={`正确答案 ${index + 1}`}
-                      className="portal-intake-input"
-                      value={ans}
-                      onChange={e => updateAnswer(index, e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      disabled={disabled || answers.length <= 1}
-                      className="portal-intake-icon-btn"
-                      aria-label={`移除答案 ${index + 1}`}
-                      onClick={() => removeAnswer(index)}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <button
+              type="button"
+              className="portal-intake-icon-btn"
+              aria-label={showPasscode ? '隐藏口令' : '显示口令'}
+              onClick={() => setShowPasscode(v => !v)}
+            >
+              {showPasscode ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Advanced Setting: Max Visits */}
-      <div className="portal-intake-advanced">
-        <button
-          type="button"
-          className="portal-intake-advanced-trigger"
-          aria-expanded={showAdvancedVisits}
-          onClick={() => setShowAdvancedVisits(v => !v)}
-        >
-          {showAdvancedVisits ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-          <SlidersHorizontal size={13} aria-hidden="true" />
-          <span>高级设置：访问人数上限</span>
-          <span className="portal-intake-advanced-summary">
-            {value.maxVisits > 0 ? `上限 ${value.maxVisits} 次` : '默认不上限（0）'}
-          </span>
-        </button>
-
-        {showAdvancedVisits && (
-          <div className="portal-intake-advanced-body">
-            <label className="portal-intake-sublabel" htmlFor={`${idPrefix}-max-visits`}>
-              同一浏览器重复刷新不会重复扣减；建议按预期客户数的 3–5 倍设置（如 300 次），0 表示不设上限。
-            </label>
-            <div className="portal-intake-number-row">
-              <input
-                id={`${idPrefix}-max-visits`}
-                type="number"
-                min={0}
-                max={1000000}
-                step={1}
-                disabled={disabled}
-                className="portal-intake-input portal-intake-input--num"
-                value={value.maxVisits}
-                onChange={e => {
-                  const raw = e.target.value === '' ? 0 : Math.max(0, Math.min(1000000, Math.floor(Number(e.target.value) || 0)));
-                  update({ maxVisits: raw });
-                }}
-              />
-              <div className="portal-intake-presets">
-                {VISIT_LIMIT_PRESETS.map(preset => (
-                  <button
-                    key={preset.value}
-                    type="button"
+      {value.verificationMode === 'qa' && (
+        <div className="portal-intake-subbox">
+          <label className="portal-intake-sublabel" htmlFor={`${prefix}-qa-question`}>
+            <HelpCircle size={13} aria-hidden="true" /> 安全问题（将在公开招单页面展示给客户）
+          </label>
+          <input
+            id={`${prefix}-qa-question`}
+            type="text"
+            maxLength={300}
+            disabled={disabled}
+            placeholder="例如：本次跑摊群的群主昵称是什么？"
+            className="portal-intake-input"
+            value={value.verificationQuestion}
+            onChange={e => update({ verificationQuestion: e.target.value })}
+          />
+          <div className="portal-intake-answers">
+            <div className="portal-intake-label-row">
+              <span className="portal-intake-sublabel">可接受的正确答案（命中任一即通过，不区分大小写与首尾空格）</span>
+              <button
+                type="button"
+                disabled={disabled || answers.length >= 20}
+                className="portal-intake-link-toggle"
+                onClick={addAnswer}
+              >
+                <Plus size={13} aria-hidden="true" />
+                <span>追加答案（{answers.length}/20）</span>
+              </button>
+            </div>
+            <div className="portal-intake-answer-list">
+              {answers.map((ans, index) => (
+                <div key={index} className="portal-intake-answer-row">
+                  <span className="portal-intake-answer-idx">{index + 1}</span>
+                  <input
+                    type="text"
+                    maxLength={120}
                     disabled={disabled}
-                    className={`portal-intake-preset-chip ${value.maxVisits === preset.value ? 'is-active' : ''}`}
-                    onClick={() => update({ maxVisits: preset.value })}
+                    placeholder={`正确答案 ${index + 1}`}
+                    className="portal-intake-input"
+                    value={ans}
+                    onChange={e => updateAnswer(index, e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={disabled || answers.length <= 1}
+                    className="portal-intake-icon-btn"
+                    aria-label={`移除答案 ${index + 1}`}
+                    onClick={() => removeAnswer(index)}
                   >
-                    {preset.label}
+                    <X size={14} />
                   </button>
-                ))}
-              </div>
+                </div>
+              ))}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function IntakeDefaultsEditor({
+  value,
+  onChange,
+  disabled = false,
+  compact = false,
+}: IntakeDefaultsEditorProps) {
+  return (
+    <div className={compact ? 'portal-intake-fields portal-intake-fields--compact' : 'portal-intake-fields'}>
+      <IntakeQuotaField value={value} onChange={onChange} disabled={disabled} />
+      <IntakeVerificationField value={value} onChange={onChange} disabled={disabled} />
     </div>
   );
 }
 
 /* --------------------------------------------------------------------------
-   Public Intake Mother Links Section + Create/Edit/Revoke/Bulk-Revoke Modals
+   Public Intake Mother Links Section (Slimmed: dialogs are now owned by parent)
    -------------------------------------------------------------------------- */
 
 export type CustomerPortalIntakeManagerProps = {
   scope: TaskManagementScope;
   eventPriorityMode: EventPriorityMode;
   eventStatus: string;
-  eventSettings: CustomerPortalEventSettings;
-  profiles: readonly CustomerPortalProfile[];
+  eventEndsAt?: string | null;
   chatRooms: readonly CustomerPortalChatRoomOption[];
   intakeLinks: readonly CustomerPortalTypedIntakeLinkSummary[];
+  onCreateIntake: () => void;
+  onEditIntake: (link: CustomerPortalTypedIntakeLinkSummary) => void;
   onChanged: (banner?: { tone: 'ok' | 'warn'; text: string }) => void;
 };
 
-type IntakeEditorState = {
-  mode: 'create' | 'edit';
-  editingLink?: CustomerPortalTypedIntakeLinkSummary;
-  label: string;
-  expiresAtLocal: string;
-  intakeDefaults: CustomerPortalIntakeDefaults;
-  accessMode: CustomerPortalAccessMode;
-  childExpiryMode: CustomerPortalIntakeChildExpiryMode;
-  childExpiryDays: number;
-  overrideRules: boolean;
-  allowRealtimeImport: boolean;
-  cutoffLocked: boolean;
-  fieldPolicy: CustomerPortalFieldPolicy;
-  notice: CustomerPortalNoticeInput;
-  chatPermissionsOverride: boolean;
-  chatPermissions: Record<string, CustomerPortalChatPermission>;
-};
-
-function buildInitialEditorState(
-  eventSettings: CustomerPortalEventSettings,
-  chatRooms: readonly CustomerPortalChatRoomOption[],
-  editing?: CustomerPortalTypedIntakeLinkSummary,
-): IntakeEditorState {
-  const defaultGrants: Record<string, CustomerPortalChatPermission> = {};
-  for (const room of chatRooms) defaultGrants[room.id] = 'none';
-  if (editing) {
-    for (const g of editing.chatPermissionsOverride ? editing.chatPermissions : editing.effectiveChatPermissions) {
-      defaultGrants[g.roomId] = g.permission;
-    }
-    const hasCustomRules = Boolean(
-      editing.fieldPolicyOverride
-      || editing.noticeOverride
-      || editing.allowRealtimeImportOverride !== null
-      || editing.cutoffLocked !== eventSettings.cutoffLocked
-      || editing.chatPermissionsOverride,
-    );
-    return {
-      mode: 'edit',
-      editingLink: editing,
-      label: editing.label,
-      expiresAtLocal: toDatetimeLocalValue(editing.expiresAt),
-      intakeDefaults: {
-        maxClaims: editing.maxClaims,
-        maxVisits: editing.maxVisits,
-        verificationMode: editing.verificationMode,
-        verificationQuestion: editing.verificationQuestion,
-        passcode: editing.passcode,
-        answers: editing.answers.length > 0 ? [...editing.answers] : [],
-      },
-      accessMode: editing.accessMode,
-      childExpiryMode: editing.childExpiryMode,
-      childExpiryDays: editing.childExpiryDays ?? eventSettings.defaultExpiryDays ?? 30,
-      overrideRules: hasCustomRules,
-      allowRealtimeImport: editing.allowRealtimeImportOverride ?? eventSettings.allowRealtimeImport,
-      cutoffLocked: editing.cutoffLocked,
-      fieldPolicy: editing.fieldPolicyOverride ?? editing.effectiveFieldPolicy,
-      notice: editing.noticeOverride ?? {
-        enabled: Boolean(editing.effectiveNotice),
-        title: editing.effectiveNotice?.title ?? '',
-        body: editing.effectiveNotice?.body ?? '',
-        images: [...(editing.effectiveNotice?.images ?? [])],
-      },
-      chatPermissionsOverride: editing.chatPermissionsOverride,
-      chatPermissions: defaultGrants,
-    };
-  }
-  for (const g of eventSettings.defaultChatPermissions ?? []) {
-    defaultGrants[g.roomId] = g.permission;
-  }
-  const defs = eventSettings.intakeDefaults ?? DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS;
-  return {
-    mode: 'create',
-    label: '',
-    expiresAtLocal: '',
-    intakeDefaults: {
-      maxClaims: defs.maxClaims,
-      maxVisits: defs.maxVisits,
-      verificationMode: defs.verificationMode,
-      verificationQuestion: defs.verificationQuestion,
-      passcode: defs.passcode,
-      answers: [...defs.answers],
-    },
-    accessMode: eventSettings.configured ? eventSettings.defaultAccessMode : 'editable',
-    childExpiryMode: 'inherit',
-    childExpiryDays: eventSettings.defaultExpiryDays ?? 30,
-    overrideRules: false,
-    allowRealtimeImport: eventSettings.allowRealtimeImport,
-    cutoffLocked: eventSettings.cutoffLocked,
-    fieldPolicy: { ...eventSettings.fieldPolicy },
-    notice: {
-      enabled: eventSettings.notice.enabled,
-      title: eventSettings.notice.title,
-      body: eventSettings.notice.body,
-      images: [...eventSettings.notice.images],
-    },
-    chatPermissionsOverride: false,
-    chatPermissions: defaultGrants,
-  };
+export function isIntakeStoppedByEventEnd(
+  link: Pick<CustomerPortalTypedIntakeLinkSummary, 'status' | 'childExpiryMode'>,
+  eventEndsAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (link.status !== 'active' || link.childExpiryMode !== 'until_event_end' || !eventEndsAt) return false;
+  const t = Date.parse(eventEndsAt);
+  return !Number.isNaN(t) && t <= nowMs;
 }
 
-function intakeStatusMeta(status: CustomerPortalTypedIntakeLinkSummary['status']): { label: string; tone: string } {
-  switch (status) {
-    case 'active': return { label: '招单进行中', tone: 'ok' };
-    case 'full': return { label: '已达名额上限', tone: 'warn' };
-    case 'visit_limit_reached': return { label: '已达访问上限', tone: 'warn' };
-    case 'expired': return { label: '已过期', tone: 'muted' };
-    case 'revoked': return { label: '已停用', tone: 'danger' };
+export function resolveIntakeCardStatus(
+  link: Pick<CustomerPortalTypedIntakeLinkSummary, 'status' | 'childExpiryMode'>,
+  eventEndsAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): { label: string; tone: string; eventEnded: boolean } {
+  if (isIntakeStoppedByEventEnd(link, eventEndsAt, nowMs)) {
+    return { label: '活动已结束（停止新领）', tone: 'muted', eventEnded: true };
+  }
+  switch (link.status) {
+    case 'active': return { label: '招单进行中', tone: 'ok', eventEnded: false };
+    case 'full': return { label: '已达名额上限', tone: 'warn', eventEnded: false };
+    case 'visit_limit_reached': return { label: '已达访问上限', tone: 'warn', eventEnded: false };
+    case 'expired': return { label: '已过期', tone: 'muted', eventEnded: false };
+    case 'revoked': return { label: '已停用', tone: 'danger', eventEnded: false };
   }
 }
 
 export function CustomerPortalIntakeManager({
   scope,
-  eventPriorityMode,
   eventStatus,
-  eventSettings,
-  profiles,
+  eventEndsAt,
   chatRooms,
   intakeLinks,
+  onCreateIntake,
+  onEditIntake,
   onChanged,
 }: CustomerPortalIntakeManagerProps) {
-  const [editor, setEditor] = useState<IntakeEditorState | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [editorError, setEditorError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<CustomerPortalTypedIntakeLinkSummary | null>(null);
   const [bulkRevokeTarget, setBulkRevokeTarget] = useState<CustomerPortalTypedIntakeLinkSummary | null>(null);
@@ -537,7 +465,6 @@ export function CustomerPortalIntakeManager({
   const [actionError, setActionError] = useState('');
   const [showRevoked, setShowRevoked] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
-  const attemptRef = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => () => { requestRef.current?.abort(); }, []);
 
@@ -556,113 +483,6 @@ export function CustomerPortalIntakeManager({
       window.setTimeout(() => setCopiedId(prev => (prev === link.intakeId ? null : prev)), 2200);
     } catch {
       // Fallback: ignore clipboard error silently
-    }
-  }
-
-  function applyProfileToEditor(profileId: string) {
-    if (!editor) return;
-    const profile = profiles.find(p => p.profileId === profileId);
-    if (!profile) return;
-    const defs = profile.intakeDefaults ?? DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS;
-    const nextGrants: Record<string, CustomerPortalChatPermission> = {};
-    for (const room of chatRooms) nextGrants[room.id] = 'none';
-    for (const g of profile.defaultChatPermissions ?? []) nextGrants[g.roomId] = g.permission;
-    setEditor({
-      ...editor,
-      accessMode: profile.accessMode,
-      childExpiryMode: profile.defaultExpiryDays == null ? 'never' : 'days',
-      childExpiryDays: profile.defaultExpiryDays ?? 30,
-      intakeDefaults: {
-        maxClaims: defs.maxClaims,
-        maxVisits: defs.maxVisits,
-        verificationMode: defs.verificationMode,
-        verificationQuestion: defs.verificationQuestion,
-        passcode: defs.passcode,
-        answers: [...defs.answers],
-      },
-      overrideRules: true,
-      allowRealtimeImport: profile.allowRealtimeImport,
-      cutoffLocked: profile.cutoffLocked,
-      fieldPolicy: { ...profile.fieldPolicy },
-      notice: {
-        enabled: profile.notice.enabled,
-        title: profile.notice.title,
-        body: profile.notice.body,
-        images: [...profile.notice.images],
-      },
-      chatPermissionsOverride: true,
-      chatPermissions: nextGrants,
-    });
-  }
-
-  async function handleSave(e: FormEvent) {
-    e.preventDefault();
-    if (!editor || saving) return;
-    const checked = validateIntakeDefaultsInput(editor.intakeDefaults);
-    if (!checked.ok) {
-      setEditorError(checked.error);
-      return;
-    }
-    const expiresAt = fromDatetimeLocalValue(editor.expiresAtLocal);
-    if (editor.expiresAtLocal.trim() && !expiresAt) {
-      setEditorError('请填写有效的过期时间。');
-      return;
-    }
-    if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
-      setEditorError('母链接过期时间须晚于当前时间。');
-      return;
-    }
-    const payload: CustomerPortalIntakeLinkPayloadInput = {
-      label: editor.label.trim(),
-      expiresAt,
-      maxClaims: checked.value.maxClaims,
-      maxVisits: checked.value.maxVisits,
-      verificationMode: checked.value.verificationMode,
-      verificationQuestion: checked.value.verificationQuestion,
-      passcode: checked.value.passcode,
-      answers: checked.value.answers,
-      accessMode: editor.accessMode,
-      childExpiryMode: editor.childExpiryMode,
-      childExpiryDays: editor.childExpiryMode === 'days' ? editor.childExpiryDays : null,
-      allowRealtimeImportOverride: editor.overrideRules ? editor.allowRealtimeImport : null,
-      cutoffLocked: editor.overrideRules ? editor.cutoffLocked : false,
-      fieldPolicyOverride: editor.overrideRules ? editor.fieldPolicy : null,
-      noticeOverride: editor.overrideRules ? editor.notice : null,
-      chatPermissionsOverride: editor.overrideRules && editor.chatPermissionsOverride,
-      chatPermissions: editor.overrideRules && editor.chatPermissionsOverride
-        ? Object.entries(editor.chatPermissions).map(([roomId, permission]) => ({ roomId, permission }))
-        : [],
-    };
-    const key = JSON.stringify([editor.mode, editor.editingLink?.intakeId ?? null, editor.editingLink?.revision ?? 0, payload]);
-    if (attemptRef.current?.key !== key) attemptRef.current = { key, id: operationId() };
-    requestRef.current?.abort();
-    const controller = new AbortController();
-    requestRef.current = controller;
-    setSaving(true);
-    setEditorError('');
-    try {
-      if (editor.mode === 'create') {
-        await createCustomerPortalIntakeLink(scope, payload, attemptRef.current.id, controller.signal);
-        attemptRef.current = null;
-        setEditor(null);
-        onChanged({ tone: 'ok', text: '已生成公开招单母链接。外部客户填写名称后将自动派生独立专属子链接。' });
-      } else if (editor.editingLink) {
-        await updateCustomerPortalIntakeLink(
-          scope,
-          { intakeId: editor.editingLink.intakeId, expectedRevision: editor.editingLink.revision, payload },
-          attemptRef.current.id,
-          controller.signal,
-        );
-        attemptRef.current = null;
-        setEditor(null);
-        onChanged({ tone: 'ok', text: '已更新公开招单母链接设置。' });
-      }
-    } catch (cause) {
-      if (!controller.signal.aborted) {
-        setEditorError(cause instanceof Error ? cause.message : '保存公开招单母链接失败，请重试。');
-      }
-    } finally {
-      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -734,11 +554,7 @@ export function CustomerPortalIntakeManager({
             variant="primary"
             size="sm"
             disabled={eventClosed}
-            onClick={() => {
-              attemptRef.current = null;
-              setEditorError('');
-              setEditor(buildInitialEditorState(eventSettings, chatRooms));
-            }}
+            onClick={onCreateIntake}
           >
             <Plus size={15} aria-hidden="true" />
             <span>新建公开母链接</span>
@@ -763,7 +579,7 @@ export function CustomerPortalIntakeManager({
       ) : (
         <div className="portal-intake-card-grid">
           {visibleLinks.map(link => {
-            const meta = intakeStatusMeta(link.status);
+            const meta = resolveIntakeCardStatus(link, eventEndsAt);
             const progress = getIntakeQuotaProgress(link.claimCount, link.maxClaims);
             const url = link.token ? buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, link.token) : null;
             return (
@@ -794,11 +610,7 @@ export function CustomerPortalIntakeManager({
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => {
-                          attemptRef.current = null;
-                          setEditorError('');
-                          setEditor(buildInitialEditorState(eventSettings, chatRooms, link));
-                        }}
+                        onClick={() => onEditIntake(link)}
                       >
                         <Pencil size={14} />
                         <span>编辑</span>
@@ -844,6 +656,11 @@ export function CustomerPortalIntakeManager({
                       <AlertTriangle size={13} aria-hidden="true" /> 已达高级设置的访问人数上限（{link.visitCount}/{link.maxVisits}）。
                     </p>
                   )}
+                  {meta.eventEnded && (
+                    <p className="portal-intake-progress-alert">
+                      <AlertTriangle size={13} aria-hidden="true" /> 已过活动结束时间（{formatTimestamp(eventEndsAt)}），新客户已停止领取；既有子链接未被撤销。
+                    </p>
+                  )}
                 </div>
 
                 {/* Rule & Verification Summary Pills */}
@@ -859,8 +676,23 @@ export function CustomerPortalIntakeManager({
                     {link.expiresAt ? `母链接截止 ${formatTimestamp(link.expiresAt)}` : '母链接长期有效'}
                   </span>
                   <span className="portal-intake-chip">
+                    {summarizeIntakeChildExpiry(
+                      link.childExpiryMode,
+                      link.childExpiryDays,
+                      eventEndsAt,
+                    )}
+                  </span>
+                  <span className="portal-intake-chip">
                     {link.fieldPolicyOverride ? '自定义字段规则' : '继承活动默认规则'}
                   </span>
+                  {link.noticeOverride && (
+                    <span className="portal-intake-chip">
+                      {link.noticeOverride.enabled ? '自定义告知' : '已关闭告知'}
+                    </span>
+                  )}
+                  {link.cutoffLocked && (
+                    <span className="portal-intake-chip">子链接默认截单</span>
+                  )}
                   {link.effectiveChatPermissions.length > 0 && (
                     <span className="portal-intake-chip">
                       聊天授权：{summarizePortalChatPermissions(link.effectiveChatPermissions, chatRooms)}
@@ -910,209 +742,21 @@ export function CustomerPortalIntakeManager({
         </div>
       )}
 
-      {/* Create / Edit Mother Link Dialog */}
-      <Dialog open={editor !== null} onOpenChange={open => { if (!open && !saving) setEditor(null); }}>
-        <DialogContent size="lg">
-          <form className="portal-page__form" onSubmit={handleSave}>
-            <DialogHeader>
-              <DialogTitle>{editor?.mode === 'edit' ? '编辑公开招单母链接' : '新建公开招单母链接'}</DialogTitle>
-              <DialogDescription>
-                默认完整继承本活动的五档优先级、字段规则、首次告知与聊天室授权；也可快速套用已保存的设定档。
-              </DialogDescription>
-            </DialogHeader>
-            {editor && (
-              <DialogBody className="portal-page__dialog-body portal-intake-dialog-body">
-                {profiles.length > 0 && (
-                  <div className="portal-intake-profile-strip">
-                    <span>快速套用设定档：</span>
-                    <select
-                      className="portal-intake-select"
-                      defaultValue=""
-                      onChange={e => { if (e.target.value) applyProfileToEditor(e.target.value); }}
-                    >
-                      <option value="">选择设定档自动填入人数上限、口令与规则…</option>
-                      {profiles.map(p => (
-                        <option key={p.profileId} value={p.profileId}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="portal-intake-field-grid">
-                  <div className="portal-intake-field">
-                    <label className="portal-intake-label" htmlFor="intake-label-input">母链接备注名称（选填）</label>
-                    <input
-                      id="intake-label-input"
-                      type="text"
-                      maxLength={120}
-                      placeholder="例如：Twitter 公开招单 / 親友群专用"
-                      className="portal-intake-input"
-                      value={editor.label}
-                      onChange={e => setEditor({ ...editor, label: e.target.value })}
-                    />
-                  </div>
-                  <div className="portal-intake-field">
-                    <label className="portal-intake-label" htmlFor="intake-expires-input">母链接停止领取时间（选填）</label>
-                    <input
-                      id="intake-expires-input"
-                      type="datetime-local"
-                      className="portal-intake-input"
-                      value={editor.expiresAtLocal}
-                      onChange={e => setEditor({ ...editor, expiresAtLocal: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                <IntakeDefaultsEditor
-                  value={editor.intakeDefaults}
-                  onChange={next => setEditor({ ...editor, intakeDefaults: next })}
-                  disabled={saving}
-                />
-
-                <div className="portal-intake-field-grid">
-                  <div className="portal-intake-field">
-                    <span className="portal-intake-label">派生子链接存取模式</span>
-                    <SegmentedControl
-                      value={editor.accessMode}
-                      onValueChange={v => {
-                        if (v === 'editable' || v === 'read_only') setEditor({ ...editor, accessMode: v });
-                      }}
-                      size="sm"
-                    >
-                      <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
-                      <SegmentedControlItem value="read_only">仅只读查看</SegmentedControlItem>
-                    </SegmentedControl>
-                  </div>
-                  <div className="portal-intake-field">
-                    <span className="portal-intake-label">派生子链接有效期</span>
-                    <div className="portal-intake-number-row">
-                      <SegmentedControl
-                        value={editor.childExpiryMode}
-                        onValueChange={v => {
-                          if (v === 'inherit' || v === 'days' || v === 'never') setEditor({ ...editor, childExpiryMode: v });
-                        }}
-                        size="sm"
-                      >
-                        <SegmentedControlItem value="inherit">继承活动默认</SegmentedControlItem>
-                        <SegmentedControlItem value="days">自定天数</SegmentedControlItem>
-                        <SegmentedControlItem value="never">长期有效</SegmentedControlItem>
-                      </SegmentedControl>
-                      {editor.childExpiryMode === 'days' && (
-                        <input
-                          type="number"
-                          min={1}
-                          max={365}
-                          className="portal-intake-input portal-intake-input--num"
-                          value={editor.childExpiryDays}
-                          onChange={e => setEditor({
-                            ...editor,
-                            childExpiryDays: Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 30))),
-                          })}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="portal-intake-inherit-box">
-                  <label className="portal-intake-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={!editor.overrideRules}
-                      onChange={e => setEditor({ ...editor, overrideRules: !e.target.checked })}
-                    />
-                    <span>完整继承本活动默认规则（{summarizePortalFieldPolicy(eventSettings.fieldPolicy, eventPriorityMode)}）</span>
-                  </label>
-                  {editor.overrideRules && (
-                    <div className="portal-intake-override-grid">
-                      <label className="portal-intake-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={editor.allowRealtimeImport}
-                          onChange={e => setEditor({ ...editor, allowRealtimeImport: e.target.checked })}
-                        />
-                        <span>活动进行中允许实时直通改单</span>
-                      </label>
-                      <label className="portal-intake-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={editor.cutoffLocked}
-                          onChange={e => setEditor({ ...editor, cutoffLocked: e.target.checked })}
-                        />
-                        <span>新派生子链接默认开启截单锁定</span>
-                      </label>
-                      {chatRooms.length > 0 && (
-                        <div className="portal-intake-chat-override">
-                          <label className="portal-intake-checkbox">
-                            <input
-                              type="checkbox"
-                              checked={editor.chatPermissionsOverride}
-                              onChange={e => setEditor({ ...editor, chatPermissionsOverride: e.target.checked })}
-                            />
-                            <span>为此母链接单独覆写现场聊天室授权</span>
-                          </label>
-                          {editor.chatPermissionsOverride && (
-                            <div className="portal-intake-chat-list">
-                              {chatRooms.map(room => (
-                                <div key={room.id} className="portal-intake-chat-row">
-                                  <span>{room.label}</span>
-                                  <select
-                                    className="portal-intake-select portal-intake-select--sm"
-                                    value={editor.chatPermissions[room.id] ?? 'none'}
-                                    onChange={e => setEditor({
-                                      ...editor,
-                                      chatPermissions: {
-                                        ...editor.chatPermissions,
-                                        [room.id]: e.target.value as CustomerPortalChatPermission,
-                                      },
-                                    })}
-                                  >
-                                    <option value="none">禁止访问</option>
-                                    <option value="read">仅查看</option>
-                                    <option value="write">查看并发言</option>
-                                  </select>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {editorError && (
-                  <p className="portal-intake-error" role="alert">
-                    <AlertTriangle size={14} aria-hidden="true" /> {editorError}
-                  </p>
-                )}
-              </DialogBody>
-            )}
-            <DialogFooter>
-              <Button variant="ghost" type="button" disabled={saving} onClick={() => setEditor(null)}>取消</Button>
-              <Button variant="primary" type="submit" disabled={saving}>
-                {saving ? '正在保存…' : editor?.mode === 'edit' ? '保存修改' : '生成公开母链接'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
       {/* Revoke Mother Link Only Dialog */}
       <Dialog open={revokeTarget !== null} onOpenChange={open => { if (!open && !actionBusy) setRevokeTarget(null); }}>
-        <DialogContent size="sm">
-          <DialogHeader>
+        <DialogContent size="sm" scene="crisp" className="portal-page__dialog-content">
+          <DialogHeader className="portal-page__dialog-header">
             <DialogTitle>停用此公开招单母链接？</DialogTitle>
             <DialogDescription>
               停用后，外部访客将无法再通过此入口领取新链接或自助找回；<strong>此前已派生的 {revokeTarget?.activeSpawnedCount ?? 0} 条客户专属子链接仍可继续正常使用</strong>。
             </DialogDescription>
           </DialogHeader>
           {actionError && (
-            <DialogBody>
+            <DialogBody className="portal-page__dialog-body">
               <p className="portal-intake-error" role="alert">{actionError}</p>
             </DialogBody>
           )}
-          <DialogFooter>
+          <DialogFooter className="portal-page__dialog-footer">
             <Button variant="ghost" disabled={actionBusy} onClick={() => setRevokeTarget(null)}>取消</Button>
             <Button variant="danger" disabled={actionBusy} onClick={handleConfirmRevoke}>
               {actionBusy ? '停用中…' : '确认停用母链接'}
@@ -1123,15 +767,15 @@ export function CustomerPortalIntakeManager({
 
       {/* Emergency Bulk Revoke Spawned Child Links Dialog */}
       <Dialog open={bulkRevokeTarget !== null} onOpenChange={open => { if (!open && !actionBusy) setBulkRevokeTarget(null); }}>
-        <DialogContent size="sm">
-          <DialogHeader>
+        <DialogContent size="sm" scene="crisp" className="portal-page__dialog-content">
+          <DialogHeader className="portal-page__dialog-header">
             <DialogTitle>紧急止血：一键撤销全部派生子链接</DialogTitle>
             <DialogDescription>
               此操作将立即撤销由「{bulkRevokeTarget?.label || `公开招单入口 #${bulkRevokeTarget?.tokenHint}`}」派生的全部{' '}
               <strong>{bulkRevokeTarget?.activeSpawnedCount ?? 0}</strong> 条生效客户子链接（管理端手动建立的普通单客链接不受影响）。
             </DialogDescription>
           </DialogHeader>
-          <DialogBody className="portal-intake-dialog-body">
+          <DialogBody className="portal-page__dialog-body portal-intake-dialog-body">
             {(bulkRevokeTarget?.spawnedWithRecordedCount ?? 0) > 0 && (
               <div className="portal-intake-limit-banner" role="alert">
                 <AlertTriangle size={15} aria-hidden="true" />
@@ -1140,17 +784,27 @@ export function CustomerPortalIntakeManager({
                 </span>
               </div>
             )}
-            <label className="portal-intake-checkbox">
-              <input
-                type="checkbox"
-                checked={bulkConfirmChecked}
-                onChange={e => setBulkConfirmChecked(e.target.checked)}
-              />
-              <span>我已确认：立即作废该母链接派生的全部生效子链接，且此操作不可撤销。</span>
+            <label
+              className="portal-page__switch-inline portal-page__switch-inline--danger"
+              data-checked={bulkConfirmChecked || undefined}
+            >
+              <span className="portal-page__switch-text">
+                <strong>确认紧急撤销全部派生子链接</strong>
+                <small>立即作废该母链接派生的全部生效子链接，且此操作不可撤销。</small>
+              </span>
+              <span className="portal-page__toggle">
+                <input
+                  type="checkbox"
+                  disabled={actionBusy}
+                  checked={bulkConfirmChecked}
+                  onChange={e => setBulkConfirmChecked(e.target.checked)}
+                />
+                <span className="portal-page__toggle-track" aria-hidden="true" />
+              </span>
             </label>
             {actionError && <p className="portal-intake-error" role="alert">{actionError}</p>}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="portal-page__dialog-footer">
             <Button variant="ghost" disabled={actionBusy} onClick={() => setBulkRevokeTarget(null)}>取消</Button>
             <Button variant="danger" disabled={actionBusy || !bulkConfirmChecked} onClick={handleConfirmBulkRevoke}>
               <Trash2 size={14} aria-hidden="true" />

@@ -18,7 +18,7 @@ type Action = 'create' | 'rename' | 'delete' | 'update';
 export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPreset, mode, policy, notice,
   accessMode, defaultExpiryDays, defaultChatPermissions, supportsStage8mControls = false,
   allowRealtimeImport, cutoffLocked, supportsStage8fControls = false,
-  intakeDefaults, supportsPublicIntake = false, disabled,
+  intakeDefaults, supportsPublicIntake = false, disabled, saveDisabledReason,
   onSelect, onTrack, onChange, onRefresh, onBusyChange }: {
   scope: TaskManagementScope;
   profiles: readonly CustomerPortalProfile[];
@@ -37,6 +37,7 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   intakeDefaults?: CustomerPortalIntakeDefaults;
   supportsPublicIntake?: boolean;
   disabled: boolean;
+  saveDisabledReason?: string;
   onSelect: (profile: CustomerPortalProfile | null, inherit: boolean) => void;
   onTrack: (profile: CustomerPortalProfile | null) => void;
   onChange: ProfileChange;
@@ -86,8 +87,20 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
     setName(action === 'rename' ? selected?.name ?? '' : '');
   }
 
+  const saveDisabled = disabled || Boolean(saveDisabledReason);
+
+  useEffect(() => {
+    if (saveDisabledReason && drawer && (drawer.action === 'create' || drawer.action === 'update')) {
+      setDrawer(null);
+    }
+  }, [saveDisabledReason, drawer]);
+
   async function save(action: Action, profile?: CustomerPortalProfile) {
     if (request.current || disabled || (action !== 'create' && !profile)) return;
+    if ((action === 'create' || action === 'update') && saveDisabledReason) {
+      setError(saveDisabledReason);
+      return;
+    }
     const title = (action === 'update' ? profile?.name ?? '' : name).trim();
     if (action !== 'delete' && (!title || [...title].length > 80)) {
       setError('请输入 1 至 80 个字符的设定档名称。');
@@ -189,14 +202,14 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       <div className="portal-page__preset-actions">
         {changed && base && (
           <button type="button" className="portal-page__preset-text-btn" data-tone="primary"
-            title={`将当前设定覆盖更新「${base.name}」`} disabled={disabled}
+            title={saveDisabledReason ?? `将当前设定覆盖更新「${base.name}」`} disabled={saveDisabled}
             onClick={() => void save('update', base)}>
             <Save size={13} aria-hidden="true" />更新当前设定档
           </button>
         )}
         {canCreate && (
           <button type="button" className="portal-page__preset-text-btn"
-            title="以当前设定另存为新设定档" disabled={disabled}
+            title={saveDisabledReason ?? '以当前设定另存为新设定档'} disabled={saveDisabled}
             onClick={() => toggle('create')}>
             <BookmarkPlus size={13} aria-hidden="true" />另存为…
           </button>
@@ -205,6 +218,7 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
         {base && iconBtn('删除所选设定档', Trash2, () => toggle('delete'))}
       </div>
     </div>
+    {saveDisabledReason && <small className="portal-page__preset-note">{saveDisabledReason}</small>}
     {needsReload && <div className="portal-page__preset-notice" role="status">
       <span>{base ? `「${selected?.name}」已有新版本可套用` : '载入当前版本后可编辑设定档'}</span>
       <button type="button" className="portal-page__preset-text-btn"

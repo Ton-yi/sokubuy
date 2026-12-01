@@ -18,6 +18,7 @@ import {
 import {
   decodeCustomerIdentity,
   decodeIntakeSnapshot,
+  isCustomerPortalIntakeChildExpiryMode,
   isValidCustomerSuffix,
   isValidSixDigitPin,
   validateIntakeDefaultsInput,
@@ -112,7 +113,7 @@ function mapIntakeRpcError(error: { code?: string; message?: string }, fallback:
   throw new Error(msg || fallback);
 }
 
-function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInput): Record<string, unknown> {
+export function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInput): Record<string, unknown> {
   const label = (input.label ?? '').trim();
   if ([...label].length > 120 || TEXT_CONTROLS_RE.test(label)) {
     throw new Error('母链接名称最多 120 个字符，且不要包含控制字符。');
@@ -126,6 +127,9 @@ function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInput): Re
     answers: input.answers ?? [],
   });
   if (!checked.ok) throw new Error(checked.error);
+  if (!isCustomerPortalIntakeChildExpiryMode(input.childExpiryMode)) {
+    throw new Error('派生子链接有效期模式无效。');
+  }
   if (input.childExpiryMode === 'days') {
     const days = input.childExpiryDays;
     if (typeof days !== 'number' || !Number.isSafeInteger(days) || days < 1 || days > 365) {
