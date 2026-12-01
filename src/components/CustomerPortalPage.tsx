@@ -4,11 +4,11 @@ import {
 } from '../domain/priority.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, Info, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
+  AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, Info, KeyRound, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
 } from 'lucide-react';
 import {
-  addCustomerPortalDemand, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
+  addCustomerPortalDemand, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError,
   CustomerPortalOverlapError, CustomerPortalPolicyError, CustomerPortalQuotaError, CustomerPortalReadOnlyError,
   createCustomerPortalDemandImageDraft, discardCustomerPortalDemandImages, isCustomerPortalDemandImagePath,
   sameCustomerPortalDemandImages, signCustomerPortalDemandImages, updateCustomerPortalBoothPriority, uploadCustomerPortalDemandImage,
@@ -45,6 +45,7 @@ import type { AppearanceScene } from '../lib/appearance.ts';
 import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
 import { MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar } from './CustomerPortalMobileShell.tsx';
 import { MobileBottomSheet } from './MobileBottomSheet.tsx';
+import { PortalIdentityPinDialog, PortalIntakeWelcomeBanner } from './PortalIdentityPinSheet.tsx';
 import './customer-portal.css';
 import './customer-portal-mobile.css';
 
@@ -1594,6 +1595,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const [addingSessionKey, setAddingSessionKey] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [noticeManualOpen, setNoticeManualOpen] = useState(false);
+  const [identityDialog, setIdentityDialog] = useState<{ open: boolean; section: 'identity' | 'pin' }>({
+    open: false,
+    section: 'identity',
+  });
   const [ackedNotices, setAckedNotices] = useState<ReadonlySet<string>>(() => new Set());
   const [noticeUpdated, setNoticeUpdated] = useState(false);
   const [activeTab, setActiveTab] = useState<'demands' | 'chat'>('demands');
@@ -2424,6 +2429,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         ? '活动期只读'
         : '只读查看';
   const displayCustomerName = portal.customerName.trim() || '未命名客户';
+  const portalUrl = token
+    ? buildCustomerPortalUrl(window.location.origin, window.location.pathname, token)
+    : window.location.href;
+  const hasIdentityOrPinControls = Boolean(portal.identity || portal.recoveryPin);
 
   const modeBadges = <>
       {isLiveDirectThrough && (
@@ -2475,6 +2484,23 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         </span>
       </div>
       {!isMobileTouch && modeBadges}
+      {hasIdentityOrPinControls && (
+        <Button
+          variant="ghost"
+          size="sm"
+          scene={portalScene}
+          className="customer-portal__notice-trigger"
+          aria-label="名称、尾码与 6 位找回码设置"
+          title="名称、尾码与 6 位找回码设置"
+          onClick={() => setIdentityDialog({
+            open: true,
+            section: portal.identity?.hasCollision ? 'identity' : 'pin',
+          })}
+        >
+          <KeyRound size={14} aria-hidden="true" />
+          {!isMobileTouch && (portal.recoveryPin?.enabled ? '找回码已设' : '名称 / 找回码')}
+        </Button>
+      )}
       {activeNotice && <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
         aria-label="查看填写须知" title="查看填写须知" onClick={() => setNoticeManualOpen(true)}>
         <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && '填写须知'}
@@ -2501,6 +2527,32 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       {expiresSoon && expiresAt && <section className="customer-portal__banner" data-tone="info" role="status">
         <Info size={15} aria-hidden="true" /><span>此链接将于 <span className="ui-num">{formatTime(portal.expiresAt)}</span> 到期。</span>
       </section>}
+      {portal.recoveryPin?.fromPublicIntake && (
+        <PortalIntakeWelcomeBanner
+          linkId={portal.linkId}
+          portalUrl={portalUrl}
+          recoveryPin={portal.recoveryPin}
+          onOpenPinDialog={() => setIdentityDialog({ open: true, section: 'pin' })}
+        />
+      )}
+      {portal.identity?.hasCollision && (
+        <section className="customer-portal__banner" data-tone="info" role="status">
+          <Info size={15} aria-hidden="true" />
+          <span>
+            当前活动存在同名客户，已为您自动附加尾码 <strong>#{portal.identity.nameSuffix}</strong>。可随时自定义尾码或修改名称以消除尾码。
+          </span>
+          {portal.identity.canEditIdentity !== false && (
+            <Button
+              variant="ghost"
+              size="sm"
+              scene={portalScene}
+              onClick={() => setIdentityDialog({ open: true, section: 'identity' })}
+            >
+              修改名称 / 尾码
+            </Button>
+          )}
+        </section>
+      )}
       {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
         <AlertTriangle size={15} aria-hidden="true" /><span>{refreshError}</span>
         <Button variant="ghost" size="sm" scene={portalScene} onClick={() => void load()}>重试</Button>
@@ -2688,6 +2740,18 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
     {activeNotice && <PortalNoticeDialog scene={portalScene} client={client} notice={activeNotice} open={noticeOpen} mustRead={mustReadNotice}
       updated={noticeUpdated} onConfirm={confirmNotice} onClose={() => setNoticeManualOpen(false)} />}
+    {hasIdentityOrPinControls && token && (
+      <PortalIdentityPinDialog
+        open={identityDialog.open}
+        onOpenChange={open => setIdentityDialog(prev => ({ ...prev, open }))}
+        token={token}
+        portalUrl={portalUrl}
+        identity={portal.identity ?? null}
+        recoveryPin={portal.recoveryPin ?? null}
+        initialSection={identityDialog.section}
+        onUpdated={() => void load()}
+      />
+    )}
     <PortalImageLightbox open={lightbox !== null} title={lightbox?.title ?? '图片预览'} items={lightbox?.items ?? []}
       index={lightbox?.index ?? 0} signedUrls={signedUrls} failedPaths={failedImagePaths} onImageError={handleSignedImageError}
       onRetry={handleRetrySignedImage} onIndexChange={next => setLightbox(prev => prev ? { ...prev, index: next } : null)}

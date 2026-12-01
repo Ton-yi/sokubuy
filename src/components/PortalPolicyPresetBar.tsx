@@ -5,6 +5,10 @@ import {
   sameCustomerPortalChatPermissions, type CustomerPortalChatPermissionGrant, type CustomerPortalAccessMode,
   saveCustomerPortalProfile, type CustomerPortalFieldPolicy, type CustomerPortalNoticeInput, type CustomerPortalProfile,
 } from '../lib/customer-portal.ts';
+import {
+  sameCustomerPortalIntakeDefaults,
+  type CustomerPortalIntakeDefaults,
+} from '../lib/customer-portal-intake-model.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
 
@@ -13,7 +17,8 @@ type Action = 'create' | 'rename' | 'delete' | 'update';
 
 export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPreset, mode, policy, notice,
   accessMode, defaultExpiryDays, defaultChatPermissions, supportsStage8mControls = false,
-  allowRealtimeImport, cutoffLocked, supportsStage8fControls = false, disabled,
+  allowRealtimeImport, cutoffLocked, supportsStage8fControls = false,
+  intakeDefaults, supportsPublicIntake = false, disabled,
   onSelect, onTrack, onChange, onRefresh, onBusyChange }: {
   scope: TaskManagementScope;
   profiles: readonly CustomerPortalProfile[];
@@ -29,6 +34,8 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   allowRealtimeImport?: boolean;
   cutoffLocked?: boolean;
   supportsStage8fControls?: boolean;
+  intakeDefaults?: CustomerPortalIntakeDefaults;
+  supportsPublicIntake?: boolean;
   disabled: boolean;
   onSelect: (profile: CustomerPortalProfile | null, inherit: boolean) => void;
   onTrack: (profile: CustomerPortalProfile | null) => void;
@@ -45,8 +52,12 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       || (cutoffLocked !== undefined && cutoffLocked !== base.cutoffLocked)
     ),
   );
+  const intakeChanged = Boolean(
+    base && supportsPublicIntake && intakeDefaults !== undefined
+      && !sameCustomerPortalIntakeDefaults(intakeDefaults, base.intakeDefaults),
+  );
   const changed = base && (!sameCustomerPortalFieldPolicy(policy, base.fieldPolicy)
-    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged
+    || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged || intakeChanged
     || (accessMode !== undefined && accessMode !== base.accessMode)
     || (defaultExpiryDays !== undefined && defaultExpiryDays !== base.defaultExpiryDays)
     || (supportsStage8mControls && defaultChatPermissions !== undefined
@@ -101,6 +112,9 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       ...(supportsStage8mControls && { defaultChatPermissions: (grants ?? [])
         .filter(({ permission }) => permission === 'read' || permission === 'write')
         .map(({ roomId, permission }) => ({ roomId, permission })) }),
+      ...(supportsPublicIntake && {
+        intakeDefaults: renaming ? profile.intakeDefaults : intakeDefaults ?? profile?.intakeDefaults,
+      }),
       fieldPolicy: renaming ? profile.fieldPolicy : policy,
       notice: renaming ? profile.notice : notice,
     };
