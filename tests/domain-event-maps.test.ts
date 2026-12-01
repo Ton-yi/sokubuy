@@ -12,7 +12,10 @@ function reply(rows: unknown[], total: number) {
 function clientWith(fetch: typeof globalThis.fetch) {
   return createClient('https://example.test', 'test-key', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { fetch },
+    global: {
+      fetch: (input, init) => new URL(String(input)).pathname === '/functions/v1/media-storage-gateway'
+        ? Promise.resolve(Response.json({ mode: 'supabase_fallback' })) : fetch(input, init)
+    },
   });
 }
 

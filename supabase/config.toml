@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.customer-portal-chat-images]
 verify_jwt = false
+
+[functions.media-storage-gateway]
+verify_jwt = false

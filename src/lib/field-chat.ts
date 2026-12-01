@@ -1,3 +1,4 @@
+import { uploadManagedMedia, downloadManagedMediaBlob } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import { readFieldAttachmentBytes } from './field-media-cache.ts';
 import { prepareUploadImage } from './upload-image.ts';
@@ -282,13 +283,12 @@ export async function sendFieldChatMessage(client: SupabaseClient, input: FieldC
     const roomSegment = scope.roomId ? `${scope.roomId}/` : '';
     const path = `${scopePrefix(scope)}${scope.userId}/${roomSegment}${operationId}/${index + 1}-${digest}.${imageExt[file.type]}`;
     const bearer = await getBearer(client, scope, signal);
-    const { error } = await client.storage.from(bucket).setHeader('Authorization', bearer)
-      .upload(path, file, { upsert: false, contentType: file.type, cacheControl: '0' });
-    signal?.throwIfAborted();
-    const code = error && 'code' in error ? error.code : undefined;
-    const duplicate = code === 'Duplicate' || code === 'ResourceAlreadyExists' || (error && (error.status === 409 || error.statusCode === '409')) ||
-      (error && (error.status === 400 || error.statusCode === '400') && /^(?:asset|resource|the resource) already exists\.?$/i.test(error.message));
-    if (error && !duplicate) throw new FieldChatError('图片上传未确认，可以重试发送同一条消息。');
+    try {
+      await uploadManagedMedia(client, bucket, path, file, signal, { cacheControl: '0', headers: { Authorization: bearer } });
+    } catch (cause) {
+      signal?.throwIfAborted();
+      throw new FieldChatError('图片上传未确认，请重试。');
+    }
     images.push(path);
   }
   const bearer = await getBearer(client, scope, signal);
@@ -322,9 +322,9 @@ export async function downloadFieldChatImage(client: SupabaseClient, scope: Fiel
   const { hash, extension } = imageParts(path, scope);
   const bearer = await getBearer(client, scope, signal);
   const blob = await readFieldAttachmentBytes({ client, ...scope }, bucket, path, async active => {
-    const { data, error } = await client.storage.from(bucket).setHeader('Authorization', bearer).download(path, {}, { signal: active, cache: 'no-store' });
+    const data = await downloadManagedMediaBlob(client, bucket, path, active, bearer);
     const contentType = Object.entries(imageExt).find(([, value]) => value === extension)?.[0];
-    if (error || !data || data.size > maxImageBytes || !data.size || await hashImage(data) !== hash) {
+    if (!data || data.size > maxImageBytes || !data.size || await hashImage(data) !== hash) {
       throw new FieldChatError('聊天图片暂时无法读取。');
     }
     await getBearer(client, scope, active);

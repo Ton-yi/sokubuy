@@ -949,6 +949,14 @@ try {
     'verify-customer-portal.sql', 'verify-five-tier-priority-and-portal-controls.sql', 'verify-booth-product-presets-and-merge.sql']) {
     await verify(file);
   }
+  stage = 'media objects S3 foundation';
+  const mediaSource = await readFile(new URL('../database/media-objects-s3-foundation.sql', import.meta.url));
+  const mediaMigration = await readFile(new URL('../supabase/migrations/20261201180000_media_objects_s3_foundation.sql', import.meta.url));
+  assert.deepEqual(mediaMigration, mediaSource);
+  await db.exec(decoder.decode(mediaMigration));
+  await verify('verify-media-objects-s3-foundation.sql');
+  for (const fixture of ['verify-customer-portal.sql','verify-customer-portal-policies.sql','verify-customer-portal-public-intake.sql', 'verify-customer-portal-demand-images.sql',
+    'verify-customer-portal-stage-8m.sql', 'verify-field-booth-purchase.sql', 'verify-hall-map-backgrounds.sql']) await verify(fixture);
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
@@ -958,7 +966,7 @@ try {
     '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
 
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
-  for (const table of ['private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
+  for (const table of ['private.media_objects', 'private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_intake_links', 'private.customer_portal_intake_visits', 'private.customer_portal_intake_auth_failures',
     'private.event_customer_identities', 'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
     'private.customer_portal_chat_permissions', 'private.customer_portal_chat_uploads', 'storage.objects',

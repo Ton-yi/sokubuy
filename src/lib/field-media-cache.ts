@@ -1,3 +1,4 @@
+import { signManagedMediaPaths, mediaUrlExpiresAt } from './media-storage.ts';
 import type { FieldPreloadBudget } from './field-image-byte-store.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withFieldRequestDeadline } from './field-operations.ts';
@@ -13,7 +14,10 @@ export class FieldMediaCache<T> {
   private readonly lifetime: number;
   private readonly capacity: number;
 
-  constructor(lifetime: number, capacity: number) {
+  private readonly expiresAt?: (value: T) => number | undefined;
+
+  constructor(lifetime: number, capacity: number, expiresAt?: (value: T) => number | undefined) {
+    this.expiresAt = expiresAt;
     this.lifetime = lifetime;
     this.capacity = capacity;
   }
@@ -42,7 +46,10 @@ export class FieldMediaCache<T> {
         const entry: Entry<T> = { expires: now + this.lifetime };
         entry.pending = batch.then(values => {
           const value = values.get(key);
-          if (value !== undefined) entry.value = value;
+          if (value !== undefined) {
+            entry.value = value;
+            entry.expires = Math.min(entry.expires, this.expiresAt?.(value) ?? Infinity);
+          }
           return value;
         }).finally(() => {
           entry.pending = undefined;
@@ -73,7 +80,7 @@ export function fieldMediaCache(scope: Scope) {
   const key = scopeKey(scope);
   let cache = byScope.get(key);
   if (!cache) {
-    cache = { urls: new FieldMediaCache<string>(80_000, 384), albums: new FieldMediaCache<FieldPhoto[]>(40_000, 64) };
+    cache = { urls: new FieldMediaCache<string>(80_000, 384, mediaUrlExpiresAt), albums: new FieldMediaCache<FieldPhoto[]>(40_000, 64) };
     byScope.set(key, cache);
   }
   return cache;
@@ -98,11 +105,9 @@ export async function signFieldMediaPaths(scope: FieldImageScope, bucket: string
   const bearer = await mapRequestBearer(scope.client, scope.userId, signal);
   const urls = await fieldMediaCache(scope).urls.read(paths.map(path => fieldMediaPathKey(bucket, path)), async (keys, active) => {
     const missing = keys.map(key => (JSON.parse(key) as [string, string])[1]);
-    const { data, error } = await scope.client.storage.from(bucket).setHeader('Authorization', bearer).createSignedUrls(missing, 120);
+    const signed = await signManagedMediaPaths(scope.client, bucket, missing, 120, active, bearer);
     await mapRequestBearer(scope.client, scope.userId, active);
-    if (error) throw new Error('暂时无法读取图片。');
-    return new Map((data ?? []).flatMap(item => item.path && item.signedUrl && !item.error
-      ? [[fieldMediaPathKey(bucket, item.path), item.signedUrl]] : []));
+    return new Map([...signed].map(([path, url]) => [fieldMediaPathKey(bucket, path), url]));
   });
   await mapRequestBearer(scope.client, scope.userId, signal);
   return new Map(paths.flatMap(path => {

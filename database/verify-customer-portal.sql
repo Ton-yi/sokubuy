@@ -32,6 +32,7 @@ begin
     end if;
     if strpos(r.proname,'customer_portal')=0 then continue; end if;
     if r.nspname='public' and r.oid=any(array[
+      to_regprocedure('public.customer_portal_authorize_notice_image_reads(text,text,text[])'),
       to_regprocedure('public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid)'),
       to_regprocedure('public.customer_portal_finalize_demand_image_upload(text,uuid)'),
       to_regprocedure('public.customer_portal_abort_demand_image_upload(uuid,boolean)'),
