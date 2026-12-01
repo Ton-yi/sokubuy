@@ -8,7 +8,9 @@
 .booth-edit-booth-photo,
 .booth-edit-pictures {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+  min-inline-size: 0;
   gap: 10px;
 }
 
@@ -129,15 +131,17 @@
   display: flex;
   align-items: stretch;
   gap: 6px;
+  min-width: 0;
   min-height: 40px;
 }
 
 .booth-edit-item-summary {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
   padding: 6px 10px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
@@ -249,6 +253,8 @@
 
 .booth-edit-item-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 10px;
   padding: 10px;
   margin-top: 2px;
