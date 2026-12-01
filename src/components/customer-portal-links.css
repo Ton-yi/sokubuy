@@ -2571,19 +2571,6 @@ label.portal-page__radio {
   gap: 14px;
 }
 
-.portal-intake-profile-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
 .portal-intake-fields {
   display: grid;
   gap: 14px;
@@ -2642,8 +2629,7 @@ label.portal-page__radio {
   gap: 8px;
 }
 
-.portal-intake-input,
-.portal-intake-select {
+.portal-intake-input {
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
@@ -2655,8 +2641,7 @@ label.portal-page__radio {
   font-size: 0.85rem;
 }
 
-.portal-intake-input:focus,
-.portal-intake-select:focus {
+.portal-intake-input:focus {
   outline: none;
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
@@ -2665,17 +2650,6 @@ label.portal-page__radio {
 .portal-intake-input--num {
   width: 112px;
   flex: none;
-}
-
-.portal-intake-select {
-  flex: 1 1 200px;
-}
-
-.portal-intake-select--sm {
-  width: auto;
-  flex: none;
-  min-height: 32px;
-  font-size: 0.8rem;
 }
 
 .portal-intake-presets {
@@ -2798,49 +2772,6 @@ label.portal-page__radio {
   padding: 0 12px 12px;
 }
 
-.portal-intake-inherit-box {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-low);
-}
-
-.portal-intake-checkbox {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 0.83rem;
-  color: var(--ui-ink);
-  cursor: pointer;
-}
-
-.portal-intake-override-grid {
-  display: grid;
-  gap: 8px;
-  padding-left: 22px;
-}
-
-.portal-intake-chat-override {
-  display: grid;
-  gap: 8px;
-}
-
-.portal-intake-chat-list {
-  display: grid;
-  gap: 6px;
-  padding-left: 22px;
-}
-
-.portal-intake-chat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.82rem;
-}
-
 .portal-intake-error {
   display: flex;
   align-items: center;
@@ -2852,4 +2783,123 @@ label.portal-page__radio {
   border: 1px solid var(--ui-danger-border);
   color: var(--ui-danger-fg);
   font-size: 0.82rem;
+}
+
+/* v0.4.0 Item 6-2: Dual-viewport polish + shared control fusion */
+
+.portal-page__switch-inline--danger {
+  border-color: var(--ui-danger-border);
+}
+
+.portal-page__switch-inline--danger[data-checked='true'] {
+  border-color: var(--ui-danger-border);
+  background-color: color-mix(in oklch, var(--ui-danger-bg) 55%, var(--ui-surface-lowest));
+  color: var(--ui-danger-fg);
+}
+
+.portal-page__switch-inline--danger[data-checked='true'] .portal-page__toggle input:checked + .portal-page__toggle-track {
+  background-color: var(--ui-danger-fg);
+  border-color: var(--ui-danger-border);
+}
+
+.portal-page__datetime-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portal-page__datetime-row > input[type='datetime-local'] {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.portal-page__datetime-row > button,
+.portal-page__datetime-row > .ui-button {
+  flex: none;
+}
+
+.portal-page__hint--warn {
+  color: var(--ui-warn-fg);
+}
+
+/* Child expiry segmented control: inline on desktop, 2×2 grid on mobile */
+.portal-intake-child-expiry-seg {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 560px) {
+  .portal-intake-child-expiry-seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    border-radius: var(--ui-r-md);
+  }
+  .portal-intake-child-expiry-seg > [role='tab'],
+  .portal-intake-child-expiry-seg > button {
+    min-width: 0;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+/* Source / Verification segmented controls: crisp 3-column fit on narrow mobile */
+@media (max-width: 480px) {
+  .portal-page__source-seg,
+  .portal-intake-verify-seg {
+    min-width: 0;
+  }
+  .portal-page__source-seg > [role='tab'],
+  .portal-page__source-seg > button,
+  .portal-intake-verify-seg > [role='tab'],
+  .portal-intake-verify-seg > button {
+    min-width: 0;
+    padding-inline: 6px;
+    font-size: 0.72rem;
+  }
+}
+
+/* 4-tab subnav row: balance into 2×2 grid on narrow screens instead of 3+1 wrap */
+@media (max-width: 680px) {
+  .portal-page__subnav-row [role='tablist']:has([role='tab']:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .portal-page__subnav-row [role='tablist']:has([role='tab']:nth-child(4)) > [role='tab'] {
+    min-width: 0;
+  }
+}
+
+/* Intake card / dialog rows: ensure zero horizontal overflow on 375–430px */
+.portal-intake-card__head,
+.portal-intake-card__tools,
+.portal-intake-number-row,
+.portal-intake-field-grid {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.portal-page__realtime-row {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 430px) {
+  .portal-intake-card__head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .portal-intake-card__tools {
+    width: 100%;
+  }
+  .portal-intake-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .portal-page__realtime-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }

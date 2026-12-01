@@ -77,10 +77,23 @@ import {
   sameCustomerPortalChatPermissions,
   summarizePortalChatPermissions,
   type CustomerPortalProfile,
+  type CustomerPortalTypedIntakeLinkSummary,
 } from '../lib/customer-portal.ts';
+import {
+  buildCustomerPortalIntakeUrl,
+  createCustomerPortalIntakeLink,
+  updateCustomerPortalIntakeLink,
+  type CustomerPortalIntakeChildExpiryMode,
+  type CustomerPortalIntakeLinkPayloadInput,
+} from '../lib/customer-portal-intake.ts';
 import { expiryDaysToState, resolveExpiryDays, tryResolveExpiryDays, type ExpiryDaysChoice } from '../lib/customer-portal-settings.ts';
 import { PortalPolicyPresetBar, type ProfileChange } from './PortalPolicyPresetBar.tsx';
-import { CustomerPortalIntakeManager, IntakeDefaultsEditor } from './CustomerPortalIntakeManager.tsx';
+import {
+  CustomerPortalIntakeManager,
+  IntakeDefaultsEditor,
+  describeUntilEventEndHint,
+  type IntakeChildExpiryModeOption,
+} from './CustomerPortalIntakeManager.tsx';
 import {
   normalizeIntakeDefaults,
   sameCustomerPortalIntakeDefaults,
@@ -141,6 +154,9 @@ type FeedbackBanner = {
   message: string;
   linkId?: string;
   customerName?: string;
+  copyUrl?: string;
+  copyKey?: string;
+  copyLabel?: string;
 };
 
 type NormalCustomerEntry = {
@@ -1250,6 +1266,10 @@ type RuleContext = {
   supportsStage8fControls: boolean;
   supportsStage8mControls: boolean;
   supportsPriorityControls: boolean;
+  supportsPublicIntake: boolean;
+  eventEndsAt: string | null;
+  supportsIntakeUntilEventEnd: boolean;
+  eventClosed: boolean;
   eventPriorityMode: EventPriorityMode;
 };
 
@@ -1537,6 +1557,544 @@ function LinkRuleEditor({ context, rules, setRules, link, busy, uploads, onPrese
   </div>;
 }
 
+/* --------------------------------------------------------------------------
+   Shared Intake Form helpers (pure, for reuse by GenerateDialog & EditIntakeDialog)
+   -------------------------------------------------------------------------- */
+
+export type IntakeFormRules = {
+  label: string;
+  expiresAtLocal: string;
+  intakeDefaults: CustomerPortalIntakeDefaults;
+  accessMode: CustomerPortalAccessMode;
+  childExpiryMode: IntakeChildExpiryModeOption;
+  childExpiryDays: string;
+  realtime: boolean | null;
+  cutoff: boolean;
+  policyMode: OverrideChoice;
+  policy: CustomerPortalFieldPolicy;
+  noticeMode: OverrideChoice;
+  notice: CustomerPortalNoticeInput;
+  chatMode: OverrideChoice;
+  grants: Grant[];
+};
+
+export function parseIntakeChildExpiryDays(raw: string): number | 'invalid' {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return 'invalid';
+  const n = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(n) || n < 1 || n > 365) return 'invalid';
+  return n;
+}
+
+export function initialIntakeFormRules(
+  context: Pick<RuleContext, 'eventSettings' | 'chatRooms'>,
+  editing?: CustomerPortalTypedIntakeLinkSummary,
+): IntakeFormRules {
+  const { eventSettings, chatRooms } = context;
+  if (editing) {
+    let expiresAtLocal = '';
+    if (editing.expiresAt) {
+      const parsed = new Date(editing.expiresAt);
+      if (Number.isFinite(parsed.getTime())) expiresAtLocal = localInputValue(parsed);
+    }
+    return {
+      label: editing.label,
+      expiresAtLocal,
+      intakeDefaults: normalizeIntakeDefaults({
+        maxClaims: editing.maxClaims,
+        maxVisits: editing.maxVisits,
+        verificationMode: editing.verificationMode,
+        verificationQuestion: editing.verificationQuestion,
+        passcode: editing.passcode,
+        answers: editing.answers.length > 0 ? [...editing.answers] : [],
+      }),
+      accessMode: editing.accessMode,
+      childExpiryMode: editing.childExpiryMode as IntakeChildExpiryModeOption,
+      childExpiryDays: String(editing.childExpiryDays ?? eventSettings.defaultExpiryDays ?? 30),
+      realtime: editing.allowRealtimeImportOverride,
+      cutoff: editing.cutoffLocked,
+      policyMode: editing.fieldPolicyOverride ? 'custom' : 'inherit',
+      policy: cloneFieldPolicy(editing.fieldPolicyOverride ?? editing.effectiveFieldPolicy),
+      noticeMode: editing.noticeOverride ? 'custom' : 'inherit',
+      notice: toNoticeInput(editing.noticeOverride ?? eventSettings.notice),
+      chatMode: editing.chatPermissionsOverride ? 'custom' : 'inherit',
+      grants: activeGrants(
+        editing.chatPermissionsOverride ? editing.chatPermissions : editing.effectiveChatPermissions,
+        chatRooms,
+      ),
+    };
+  }
+  return {
+    label: '',
+    expiresAtLocal: '',
+    intakeDefaults: normalizeIntakeDefaults(eventSettings.intakeDefaults),
+    accessMode: eventSettings.configured ? eventSettings.defaultAccessMode : 'editable',
+    childExpiryMode: 'inherit',
+    childExpiryDays: String(eventSettings.defaultExpiryDays ?? 30),
+    realtime: null,
+    cutoff: false,
+    policyMode: 'inherit',
+    policy: cloneFieldPolicy(eventSettings.fieldPolicy),
+    noticeMode: 'inherit',
+    notice: toNoticeInput(eventSettings.notice),
+    chatMode: 'inherit',
+    grants: activeGrants(eventSettings.defaultChatPermissions, chatRooms),
+  };
+}
+
+export function applyProfileToIntakeFormRules(
+  current: IntakeFormRules,
+  profile: CustomerPortalProfile,
+  chatRooms: readonly CustomerPortalChatRoomOption[],
+): IntakeFormRules {
+  return {
+    ...current,
+    intakeDefaults: normalizeIntakeDefaults(profile.intakeDefaults),
+    accessMode: profile.accessMode,
+    childExpiryMode: profile.defaultExpiryDays == null ? 'never' : 'days',
+    childExpiryDays: String(profile.defaultExpiryDays ?? 30),
+    realtime: profile.allowRealtimeImport,
+    cutoff: profile.cutoffLocked,
+    policyMode: 'custom',
+    policy: cloneFieldPolicy(profile.fieldPolicy),
+    noticeMode: 'custom',
+    notice: toNoticeInput(profile.notice),
+    chatMode: 'custom',
+    grants: activeGrants(profile.defaultChatPermissions, chatRooms),
+  };
+}
+
+export function isIntakeFormPureInherit(
+  rules: IntakeFormRules,
+  defaults: CustomerPortalEventSettings,
+): boolean {
+  return (
+    rules.policyMode === 'inherit'
+    && rules.noticeMode === 'inherit'
+    && rules.chatMode === 'inherit'
+    && rules.realtime === null
+    && !rules.cutoff
+    && rules.childExpiryMode === 'inherit'
+    && rules.accessMode === (defaults.configured ? defaults.defaultAccessMode : 'editable')
+    && sameCustomerPortalIntakeDefaults(rules.intakeDefaults, defaults.intakeDefaults)
+  );
+}
+
+export function buildIntakeSubmitPayload(
+  rules: IntakeFormRules,
+  context: Pick<RuleContext, 'chatRooms' | 'supportsStage8fControls' | 'supportsPriorityControls'>,
+  nowMs: number = Date.now(),
+): { ok: true; payload: CustomerPortalIntakeLinkPayloadInput } | { ok: false; error: string } {
+  const label = rules.label.trim();
+  if ([...label].length > 120) return { ok: false, error: '母链接备注名称最多 120 个字符。' };
+
+  const checked = validateIntakeDefaultsInput(rules.intakeDefaults);
+  if (!checked.ok) return { ok: false, error: checked.error };
+
+  let expiresAt: string | null = null;
+  const trimmedExpires = rules.expiresAtLocal.trim();
+  if (trimmedExpires) {
+    const parsed = new Date(trimmedExpires);
+    if (!Number.isFinite(parsed.getTime())) return { ok: false, error: '请填写有效的母链接停止领取时间。' };
+    if (parsed.getTime() <= nowMs) return { ok: false, error: '母链接停止领取时间须晚于当前时间。' };
+    expiresAt = parsed.toISOString();
+  }
+
+  let childExpiryDays: number | null = null;
+  if (rules.childExpiryMode === 'days') {
+    const parsedDays = parseIntakeChildExpiryDays(rules.childExpiryDays);
+    if (parsedDays === 'invalid') return { ok: false, error: '请填写 1 至 365 之间的子链接有效期天数。' };
+    childExpiryDays = parsedDays;
+  }
+
+  const normalizedNotice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : rules.notice;
+  if (rules.noticeMode === 'custom') {
+    const noticeErr = validateNoticeInput(normalizedNotice);
+    if (noticeErr) return { ok: false, error: noticeErr };
+  }
+
+  const payload: CustomerPortalIntakeLinkPayloadInput = {
+    label,
+    expiresAt,
+    maxClaims: checked.value.maxClaims,
+    maxVisits: checked.value.maxVisits,
+    verificationMode: checked.value.verificationMode,
+    verificationQuestion: checked.value.verificationQuestion,
+    passcode: checked.value.passcode,
+    answers: checked.value.answers,
+    accessMode: rules.accessMode,
+    childExpiryMode: rules.childExpiryMode as CustomerPortalIntakeChildExpiryMode,
+    childExpiryDays,
+    allowRealtimeImportOverride: context.supportsStage8fControls ? rules.realtime : null,
+    cutoffLocked: context.supportsStage8fControls ? rules.cutoff : false,
+    fieldPolicyOverride:
+      rules.policyMode === 'custom'
+        ? policyForSubmit(rules.policy, context.supportsPriorityControls)
+        : null,
+    noticeOverride: rules.noticeMode === 'custom' ? normalizedNotice : null,
+    chatPermissionsOverride: context.supportsStage8fControls && rules.chatMode === 'custom',
+    chatPermissions:
+      context.supportsStage8fControls && rules.chatMode === 'custom'
+        ? activeGrants(rules.grants, context.chatRooms)
+        : [],
+  };
+  return { ok: true, payload };
+}
+
+function IntakeRuleEditor({
+  context,
+  rules,
+  setRules,
+  busy,
+  uploads,
+  onPresetBusyChange,
+  onUploadingChange,
+}: {
+  context: LinkEditorProps;
+  rules: IntakeFormRules;
+  setRules: Dispatch<SetStateAction<IntakeFormRules>>;
+  busy: boolean;
+  uploads: ReturnType<typeof useDraftNoticeImages>;
+  onPresetBusyChange: (busy: boolean) => void;
+  onUploadingChange: (busy: boolean) => void;
+}) {
+  const id = useId();
+  const { scope, profiles, eventSettings: defaults, chatRooms, supportsStage8fControls } = context;
+  const [preset, setPreset] = useState<CustomerPortalProfile | null>(null);
+  const patch = (changes: Partial<IntakeFormRules>) => setRules(previous => ({ ...previous, ...changes }));
+
+  const parsedDays = parseIntakeChildExpiryDays(rules.childExpiryDays);
+  const daysInvalid = rules.childExpiryMode === 'days' && parsedDays === 'invalid';
+  const policy = rules.policyMode === 'custom' ? rules.policy : defaults.fieldPolicy;
+  const notice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : toNoticeInput(defaults.notice);
+  const grants = rules.chatMode === 'custom' ? rules.grants : activeGrants(defaults.defaultChatPermissions, chatRooms);
+  const presetDefaultExpiryDays =
+    rules.childExpiryMode === 'never' ? null
+    : rules.childExpiryMode === 'days' ? (parsedDays === 'invalid' ? undefined : parsedDays)
+    : undefined;
+  const isPureInherit = isIntakeFormPureInherit(rules, defaults);
+
+  const applyProfile = (profile: CustomerPortalProfile) => {
+    uploads.retain(profile.notice.images);
+    setRules(prev => applyProfileToIntakeFormRules(prev, profile, chatRooms));
+  };
+  const resetToInherit = () => {
+    uploads.retain();
+    setRules(prev => ({
+      ...initialIntakeFormRules(context),
+      label: prev.label,
+      expiresAtLocal: prev.expiresAtLocal,
+    }));
+  };
+  const select = (profile: CustomerPortalProfile | null, inherit: boolean) => {
+    setPreset(profile);
+    if (!profile) {
+      if (inherit) resetToInherit();
+      return;
+    }
+    applyProfile(profile);
+  };
+
+  const untilHint = describeUntilEventEndHint(context.eventEndsAt);
+
+  return (
+    <div className="portal-intake-fields portal-intake-fields--compact">
+      <div className="portal-intake-field">
+        <label className="portal-intake-label" htmlFor={`${id}-intake-label`}>母链接备注名称（选填）</label>
+        <input
+          id={`${id}-intake-label`}
+          type="text"
+          maxLength={120}
+          disabled={busy}
+          placeholder="例如：Twitter 公开招单 / 亲友群专用"
+          className="portal-intake-input"
+          value={rules.label}
+          onChange={e => patch({ label: e.target.value })}
+        />
+      </div>
+
+      <IntakeDefaultsEditor
+        value={rules.intakeDefaults}
+        onChange={intakeDefaults => patch({ intakeDefaults })}
+        disabled={busy}
+      />
+
+      <div className="portal-page__override-section">
+        <PortalPolicyPresetBar
+          scope={scope}
+          profiles={profiles}
+          selectedId={preset?.profileId ?? null}
+          loadedPreset={preset}
+          mode={isPureInherit ? 'inherit' : 'custom'}
+          accessMode={rules.accessMode}
+          defaultExpiryDays={presetDefaultExpiryDays}
+          policy={policyForSubmit(policy, context.supportsPriorityControls)}
+          notice={notice}
+          allowRealtimeImport={rules.realtime ?? defaults.allowRealtimeImport}
+          cutoffLocked={rules.cutoff}
+          defaultChatPermissions={grants}
+          supportsStage8fControls={supportsStage8fControls}
+          supportsStage8mControls={context.supportsStage8mControls}
+          intakeDefaults={rules.intakeDefaults}
+          supportsPublicIntake={true}
+          onSelect={select}
+          onTrack={profile => {
+            uploads.commit(profile?.notice.images);
+            if (profile && isPureInherit) applyProfile(profile);
+            setPreset(profile);
+          }}
+          onChange={context.onProfileChange}
+          onRefresh={context.onRefresh}
+          onBusyChange={onPresetBusyChange}
+          disabled={busy}
+        />
+        <div className="portal-page__flat-sections">
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>
+            <AccessControl
+              value={rules.accessMode}
+              onChange={accessMode => patch({ accessMode })}
+              idPrefix={id}
+              label="派生子链接权限"
+              disabled={busy}
+            />
+            <div className="portal-page__field">
+              <span>母链接停止领取时间（选填）</span>
+              <div className="portal-page__datetime-row">
+                <input
+                  type="datetime-local"
+                  disabled={busy}
+                  value={rules.expiresAtLocal}
+                  onChange={e => patch({ expiresAtLocal: e.currentTarget.value })}
+                />
+                {rules.expiresAtLocal && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    scene="crisp"
+                    disabled={busy}
+                    onClick={() => patch({ expiresAtLocal: '' })}
+                  >
+                    清空
+                  </Button>
+                )}
+              </div>
+              <small className="portal-page__hint">留空即母链接长期开放领取，直到手动停用或达到人数上限。</small>
+            </div>
+            <div className="portal-page__field">
+              <span id={`${id}-child-expiry`}>派生子链接有效期</span>
+              <SegmentedControl<IntakeChildExpiryModeOption>
+                aria-labelledby={`${id}-child-expiry`}
+                className="portal-intake-child-expiry-seg"
+                size="sm"
+                scene="crisp"
+                disabled={busy}
+                value={rules.childExpiryMode}
+                onValueChange={next => patch({ childExpiryMode: next })}
+              >
+                <SegmentedControlItem value="inherit">跟随母链接</SegmentedControlItem>
+                <SegmentedControlItem
+                  value="until_event_end"
+                  disabled={!context.supportsIntakeUntilEventEnd}
+                >
+                  直到活动结束
+                </SegmentedControlItem>
+                <SegmentedControlItem value="days">自定天数</SegmentedControlItem>
+                <SegmentedControlItem value="never">长期有效</SegmentedControlItem>
+              </SegmentedControl>
+              {rules.childExpiryMode === 'inherit' && (
+                <small className="portal-page__hint">
+                  新派生子链接的到期时间将跟随母链接停止领取时间；母链接长期有效时子链接也长期有效。
+                </small>
+              )}
+              {rules.childExpiryMode === 'until_event_end' && (
+                <small className={untilHint.tone === 'warn' ? 'portal-page__hint portal-page__hint--warn' : 'portal-page__hint'}>
+                  {untilHint.text}
+                </small>
+              )}
+              {rules.childExpiryMode === 'days' && (
+                <>
+                  <div className="portal-page__days-input-row">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={365}
+                      step={1}
+                      disabled={busy}
+                      value={rules.childExpiryDays}
+                      aria-label="子链接自定义有效天数"
+                      aria-invalid={daysInvalid || undefined}
+                      onChange={e => patch({ childExpiryDays: e.currentTarget.value })}
+                    />
+                    <span className="portal-page__days-suffix">天（1–365）</span>
+                  </div>
+                  {daysInvalid && (
+                    <small className="portal-page__error">请填写 1 至 365 之间的整数天数。</small>
+                  )}
+                </>
+              )}
+              {rules.childExpiryMode === 'never' && (
+                <small className="portal-page__hint">活动结束或完成结算后，客户仍只能查看，不能再修改。</small>
+              )}
+            </div>
+          </section>
+
+          {supportsStage8fControls && (
+            <section className="portal-page__flat-section">
+              <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
+              <div className="portal-page__realtime-row">
+                <SegmentedControl<'inherit' | 'allow' | 'block'>
+                  aria-label="即时直通策略"
+                  size="sm"
+                  scene="crisp"
+                  disabled={busy}
+                  value={rules.realtime === null ? 'inherit' : rules.realtime ? 'allow' : 'block'}
+                  onValueChange={next => patch({ realtime: next === 'inherit' ? null : next === 'allow' })}
+                >
+                  <SegmentedControlItem value="inherit">跟随活动默认</SegmentedControlItem>
+                  <SegmentedControlItem value="allow">允许即时直通</SegmentedControlItem>
+                  <SegmentedControlItem value="block">暂停即时直通</SegmentedControlItem>
+                </SegmentedControl>
+                <label
+                  className="portal-page__switch-inline"
+                  data-checked={rules.cutoff || undefined}
+                >
+                  <span className="portal-page__switch-text">
+                    <strong>派生子链接默认截单锁定</strong>
+                  </span>
+                  <span className="portal-page__toggle">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={rules.cutoff}
+                      onChange={e => patch({ cutoff: e.currentTarget.checked })}
+                    />
+                    <span className="portal-page__toggle-track" aria-hidden="true" />
+                  </span>
+                </label>
+              </div>
+              {defaults.cutoffLocked && (
+                <small className="portal-page__hint">活动已开启整场截单锁定，适用于全部链接。</small>
+              )}
+            </section>
+          )}
+
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head">
+              <h3>{groupTitles.fields}</h3>
+              <ModeControl
+                label="字段规则来源"
+                value={rules.policyMode}
+                onChange={policyMode => patch({ policyMode })}
+                customLabel="自定义"
+                disabled={busy}
+              />
+            </div>
+            {rules.policyMode === 'inherit' ? (
+              <p className="portal-page__flat-summary">
+                {summarizePortalFieldPolicy(defaults.fieldPolicy, context.eventPriorityMode)}
+              </p>
+            ) : (
+              <FieldPolicyEditor
+                value={rules.policy}
+                onChange={next => patch({ policy: next })}
+                accessMode={rules.accessMode}
+                idPrefix={id}
+                disabled={busy}
+                compact
+                eventPriorityMode={context.eventPriorityMode}
+                supportsPriorityControls={context.supportsPriorityControls}
+              />
+            )}
+          </section>
+
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head">
+              <h3>{groupTitles.notice}</h3>
+              <ModeControl
+                label="首次告知来源"
+                value={rules.noticeMode}
+                onChange={noticeMode => patch({ noticeMode })}
+                customLabel="自定义"
+                disabled={busy}
+              />
+            </div>
+            {rules.noticeMode === 'inherit' ? (
+              <label
+                className="portal-page__switch-inline"
+                htmlFor={`${id}-intake-notice-inherit`}
+                data-checked={defaults.notice.enabled || undefined}
+              >
+                <span className="portal-page__switch-text">
+                  <strong>首次打开时弹出告知</strong>
+                  <small>{summarizeNoticeShort(defaults.notice)}（跟随活动默认，点击开关即改为自定义覆写）</small>
+                </span>
+                <span className="portal-page__toggle">
+                  <input
+                    id={`${id}-intake-notice-inherit`}
+                    type="checkbox"
+                    disabled={busy}
+                    checked={defaults.notice.enabled}
+                    onChange={event => setRules(prev => ({
+                      ...prev,
+                      noticeMode: 'custom',
+                      notice: { ...toNoticeInput(defaults.notice), enabled: event.currentTarget.checked },
+                    }))}
+                  />
+                  <span className="portal-page__toggle-track" aria-hidden="true" />
+                </span>
+              </label>
+            ) : (
+              <NoticeEditor
+                scope={scope}
+                uploads={uploads}
+                value={rules.notice}
+                onChange={next =>
+                  setRules(prev => ({
+                    ...prev,
+                    notice: typeof next === 'function' ? next(prev.notice) : next,
+                  }))
+                }
+                onUploadingChange={onUploadingChange}
+                idPrefix={id}
+                disabled={busy}
+                compact
+              />
+            )}
+          </section>
+
+          <section className="portal-page__flat-section">
+            <div className="portal-page__flat-section-head">
+              <h3>{groupTitles.chat}</h3>
+              <ModeControl
+                label="聊天室授权来源"
+                value={rules.chatMode}
+                onChange={chatMode => patch({ chatMode })}
+                customLabel="自定义"
+                disabled={busy || !supportsStage8fControls}
+              />
+            </div>
+            {rules.chatMode === 'inherit' ? (
+              <p className="portal-page__flat-summary">
+                {summarizePortalChatPermissions(defaults.defaultChatPermissions, chatRooms)}
+              </p>
+            ) : (
+              <ChatRoomEditor
+                chatRooms={chatRooms}
+                grants={rules.grants}
+                onChange={grants => patch({ grants })}
+                disabled={busy || !supportsStage8fControls}
+              />
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function portalNameForMatch(name: string) {
   return normalizeCustomerName(name).replace(/\s+/gu, ' ');
 }
@@ -1552,16 +2110,24 @@ function findMatchingCustomers(entries: readonly NormalCustomerEntry[], name: st
 }
 
 function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCreated, onCopied, issuedTokens,
-  onDuplicateWithoutToken }: {
+  onDuplicateWithoutToken, initialSource, onIntakeCreated }: {
   context: LinkEditorProps; onClose: () => void; entries: readonly NormalCustomerEntry[]; preselectCustomerId?: string;
   onCreated: (token: string | null, link: CustomerPortalLinkSummary, oldId?: string, partial?: string) => void;
   onCopied: (link: CustomerPortalLinkSummary) => void; issuedTokens: Readonly<Record<string, string>>;
   onDuplicateWithoutToken: () => void;
+  initialSource?: 'existing' | 'new' | 'intake';
+  onIntakeCreated?: (intakeLink: CustomerPortalTypedIntakeLinkSummary, token: string) => void;
 }) {
   const { scope, onRefresh } = context;
   const id = useId();
   const eligible = useMemo(() => entries.filter(entry => !entry.link), [entries]);
-  const [source, setSource] = useState<'existing' | 'new'>(() => (eligible.length ? 'existing' : 'new'));
+  const [source, setSource] = useState<'existing' | 'new' | 'intake'>(() =>
+    initialSource === 'intake' && context.supportsPublicIntake
+      ? 'intake'
+      : initialSource === 'existing' || initialSource === 'new'
+        ? initialSource
+        : (eligible.length ? 'existing' : 'new'),
+  );
   const [customerId, setCustomerId] = useState(() =>
     preselectCustomerId && eligible.some(entry => entry.customer.customerId === preselectCustomerId)
       ? preselectCustomerId
@@ -1570,6 +2136,8 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
   const [pickerQuery, setPickerQuery] = useState('');
   const [newName, setNewName] = useState('');
   const [rules, setRules] = useState(() => initialRules(context));
+  const [intakeRules, setIntakeRules] = useState<IntakeFormRules>(() => initialIntakeFormRules(context));
+  const intakeAttemptRef = useRef<{ key: string; id: string } | null>(null);
   const [matches, setMatches] = useState<NormalCustomerEntry[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState('');
   const matched = matches.length === 1 ? matches[0] : matches.find(entry => entry.customer.customerId === selectedMatchId);
@@ -1615,9 +2183,45 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
     requestAnimationFrame(() => nameInput.current?.focus());
   }
 
+  async function submitIntake() {
+    if (busy || submitting.current) return;
+    setError('');
+    const built = buildIntakeSubmitPayload(intakeRules, context);
+    if (!built.ok) { setError(built.error); return; }
+    const payload = built.payload;
+    const key = JSON.stringify(['intake:create', payload]);
+    if (intakeAttemptRef.current?.key !== key) {
+      intakeAttemptRef.current = { key, id: operationId() };
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    submitting.current = true;
+    setSaving(true);
+    try {
+      const result = await createCustomerPortalIntakeLink(
+        scope,
+        payload,
+        intakeAttemptRef.current.id,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      intakeAttemptRef.current = null;
+      uploads.commit(result.intakeLink.noticeOverride?.images);
+      onIntakeCreated?.(result.intakeLink, result.token);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setError(errorMessage(cause, '暂时无法生成公开招单母链接，请稍后重试。'));
+    } finally {
+      if (request.current === controller) request.current = undefined;
+      submitting.current = false;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
   async function submit(target?: NormalCustomerEntry) {
     if (busy || submitting.current) return;
     setError('');
+    if (source === 'intake') return submitIntake();
     const name = normalizeCustomerName(newName);
     if (!target && source === 'existing' && !hasValidExistingSelection) return setError('请选择一位客户。');
     if (source === 'new' && !name) return setError('请填写客户名称。');
@@ -1703,16 +2307,19 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
       <DialogContent className="portal-page__dialog-content" size="lg" scene="crisp" closeLabel="关闭新增分享链接">
         <form className="portal-page__form" onSubmit={event => { event.preventDefault(); void submit(); }} noValidate>
           <DialogHeader className="portal-page__dialog-header">
-            <DialogTitle>新增客户分享链接</DialogTitle>
+            <DialogTitle>{source === 'intake' ? '新建公开招单母链接' : '新增客户分享链接'}</DialogTitle>
             <DialogDescription>
-              已自动带入本活动默认权限与有效期；生成后可在列表中随时查看完整网址、一键复制或调整设置。
+              {source === 'intake'
+                ? '发到群里或公开帖即可招单；外部客户自填昵称后原子派生独立专属子链接。'
+                : '已自动带入本活动默认权限与有效期；生成后可在列表中随时查看完整网址、一键复制或调整设置。'}
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="portal-page__dialog-body">
             <div className="portal-page__field">
               <span id={`${id}-source`}>选择方式</span>
-              <SegmentedControl<'existing' | 'new'>
+              <SegmentedControl<'existing' | 'new' | 'intake'>
                 aria-labelledby={`${id}-source`}
+                className="portal-page__source-seg"
                 size="sm"
                 scene="crisp"
                 fullWidth
@@ -1724,10 +2331,28 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
               >
                 <SegmentedControlItem value="existing">已有客户</SegmentedControlItem>
                 <SegmentedControlItem value="new">输入新客户名</SegmentedControlItem>
+                {context.supportsPublicIntake && (
+                  <SegmentedControlItem value="intake">公开母链接</SegmentedControlItem>
+                )}
               </SegmentedControl>
             </div>
 
-            {source === 'existing' ? (
+            {source === 'intake' ? (
+              <>
+                <IntakeRuleEditor
+                  context={context}
+                  rules={intakeRules}
+                  setRules={setIntakeRules}
+                  busy={busy}
+                  uploads={uploads}
+                  onUploadingChange={setUploading}
+                  onPresetBusyChange={setPresetBusy}
+                />
+                {context.eventClosed && (
+                  <p className="portal-page__hint">活动已结束或归档，暂无法新建公开招单母链接。</p>
+                )}
+              </>
+            ) : source === 'existing' ? (
               <div className="portal-page__field">
                 {entries.length > 6 && (
                   <div className="portal-page__search">
@@ -1814,8 +2439,10 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
               </label>
             )}
 
-            <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={uploads} busy={busy}
-              onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+            {source !== 'intake' && (
+              <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={uploads} busy={busy}
+                onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+            )}
 
             {error && (
               <p className="portal-page__error" role="alert">
@@ -1833,10 +2460,16 @@ function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCrea
               size="md"
               scene="crisp"
               loading={saving}
-              disabled={busy || (source === 'existing' && !hasValidExistingSelection)}
+              disabled={
+                busy
+                || (source === 'existing' && !hasValidExistingSelection)
+                || (source === 'intake' && context.eventClosed)
+              }
             >
               <Link2 size={14} aria-hidden="true" />
-              {busy ? '正在生成…' : '生成分享链接'}
+              {source === 'intake'
+                ? (saving ? '正在生成…' : '生成公开母链接')
+                : (busy ? '正在生成…' : '生成分享链接')}
             </Button>
           </DialogFooter>
         </form>
@@ -2230,6 +2863,114 @@ function SettingsDialog({ context, link, latest, onClose, onReload, onSaved }: {
       </form>
     </DialogContent>
   </Dialog>;
+}
+
+function EditIntakeDialog({
+  context, link, latest, onClose, onReload, onSaved,
+}: {
+  context: LinkEditorProps;
+  link: CustomerPortalTypedIntakeLinkSummary;
+  latest?: CustomerPortalTypedIntakeLinkSummary;
+  onClose: () => void;
+  onReload: (next: CustomerPortalTypedIntakeLinkSummary) => void;
+  onSaved: (updated: CustomerPortalTypedIntakeLinkSummary) => void;
+}) {
+  const [rules, setRules] = useState<IntakeFormRules>(() => initialIntakeFormRules(context, link));
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const busy = saving || uploading || presetBusy;
+  const uploads = useDraftNoticeImages(context.scope);
+  const request = useRef<AbortController | null>(null);
+  const attemptRef = useRef<{ key: string; id: string } | null>(null);
+  const stale = conflict || !latest || latest.status === 'revoked' || latest.revision !== link.revision;
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || stale || request.current) return;
+    setError('');
+    const built = buildIntakeSubmitPayload(rules, context);
+    if (!built.ok) { setError(built.error); return; }
+    const payload = built.payload;
+    const key = JSON.stringify(['intake:update', link.intakeId, link.revision, payload]);
+    if (attemptRef.current?.key !== key) {
+      attemptRef.current = { key, id: operationId() };
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setSaving(true);
+    try {
+      const updated = await updateCustomerPortalIntakeLink(
+        context.scope,
+        { intakeId: link.intakeId, expectedRevision: link.revision, payload },
+        attemptRef.current.id,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      attemptRef.current = null;
+      uploads.commit(updated.noticeOverride?.images);
+      onSaved(updated);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError) {
+        setConflict(true);
+        context.onRefresh();
+      }
+      setError(errorMessage(cause, '暂时无法更新公开招单母链接，请稍后重试。'));
+    } finally {
+      if (request.current === controller) request.current = null;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={next => { if (!next && !busy) onClose(); }}>
+      <DialogContent className="portal-page__dialog-content" size="lg" scene="crisp" closeLabel="关闭公开招单母链接编辑">
+        <form className="portal-page__form" onSubmit={submit} noValidate>
+          <DialogHeader className="portal-page__dialog-header">
+            <DialogTitle>编辑公开招单母链接</DialogTitle>
+            <DialogDescription>
+              {link.label || `公开招单入口 #${link.tokenHint}`} · 当前已领取 {link.claimCount} 位
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="portal-page__dialog-body">
+            {stale && (
+              <div className="portal-page__error" role="alert">
+                公开招单母链接状态已变化，请核对最新设置。
+                {latest && latest.status !== 'revoked' && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => (latest.revision !== link.revision ? onReload(latest) : context.onRefresh())}
+                  >
+                    载入最新设置
+                  </Button>
+                )}
+              </div>
+            )}
+            <IntakeRuleEditor
+              context={context}
+              rules={rules}
+              setRules={setRules}
+              busy={busy || stale}
+              uploads={uploads}
+              onUploadingChange={setUploading}
+              onPresetBusyChange={setPresetBusy}
+            />
+            {error && <p className="portal-page__error" role="alert">{error}</p>}
+          </DialogBody>
+          <DialogFooter className="portal-page__dialog-footer">
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+            <Button type="submit" variant="primary" loading={saving} disabled={busy || stale}>保存修改</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function EventSettingsPanel({
@@ -2777,10 +3518,12 @@ export default function CustomerPortalLinksPage({
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
 
   const [generateOpen, setGenerateOpen] = useState(false);
+  const [generateInitialSource, setGenerateInitialSource] = useState<'existing' | 'new' | 'intake' | undefined>();
   const [preselectCustomerId, setPreselectCustomerId] = useState<string>();
   const [renaming, setRenaming] = useState<CustomerPortalCustomerRow | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [editing, setEditing] = useState<CustomerPortalLinkSummary | null>(null);
+  const [editingIntake, setEditingIntake] = useState<CustomerPortalTypedIntakeLinkSummary | null>(null);
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
   const [conflictNotice, setConflictNotice] = useState('');
 
@@ -2846,6 +3589,7 @@ export default function CustomerPortalLinksPage({
         !renaming &&
         !confirm &&
         !editing &&
+        !editingIntake &&
         !settingsDirty
       ) {
         void refresh();
@@ -2857,7 +3601,7 @@ export default function CustomerPortalLinksPage({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onFocus);
     };
-  }, [refresh, generateOpen, renaming, confirm, editing, settingsDirty]);
+  }, [refresh, generateOpen, renaming, confirm, editing, editingIntake, settingsDirty]);
 
   const eventSettings = data?.eventSettings ?? DEFAULT_EVENT_SETTINGS;
   const profiles = data?.profiles ?? [];
@@ -3025,7 +3769,7 @@ export default function CustomerPortalLinksPage({
     });
   }
 
-  async function handleCopyUrl(copyId: string, linkId: string, url: string | null) {
+  async function handleCopyUrl(copyId: string, linkId: string | null, url: string | null) {
     if (!url) return;
     const ok = await copyTextToClipboard(url);
     if (copyTimer.current) clearTimeout(copyTimer.current);
@@ -3039,6 +3783,7 @@ export default function CustomerPortalLinksPage({
     }
     setCopiedKey(null);
     setCopyFailedKey(copyId);
+    if (!linkId) return;
     setExpandedLinkIds(previous => new Set(previous).add(linkId));
     window.requestAnimationFrame(() => {
       const codeEl = codeRefs.current.get(linkId);
@@ -3051,9 +3796,10 @@ export default function CustomerPortalLinksPage({
     });
   }
 
-  function openGenerateDialog(customerId?: string) {
+  function openGenerateDialog(customerId?: string, initialSource?: 'existing' | 'new' | 'intake') {
     setConflictNotice('');
     setPreselectCustomerId(customerId);
+    setGenerateInitialSource(initialSource);
     setGenerateOpen(true);
   }
 
@@ -3121,8 +3867,18 @@ export default function CustomerPortalLinksPage({
     void refresh();
   }
 
+  const extendedData = data as (CustomerPortalLinksResponse & {
+    eventEndsAt?: string | null;
+    supportsIntakeUntilEventEnd?: boolean;
+  }) | undefined;
+  const eventEndsAt: string | null = extendedData?.eventEndsAt ?? null;
+  const supportsIntakeUntilEventEnd = extendedData?.supportsIntakeUntilEventEnd !== false;
+  const supportsPublicIntake = Boolean(data?.supportsPublicIntake);
+  const eventClosedForIntake = resolvedEventStatus === 'closed' || resolvedEventStatus === 'archived';
+
   const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, chatRooms: data?.chatRooms ?? [],
     supportsStage8fControls, supportsStage8mControls, supportsPriorityControls, eventPriorityMode: effectiveEventPriorityMode,
+    supportsPublicIntake, eventEndsAt, supportsIntakeUntilEventEnd, eventClosed: eventClosedForIntake,
     onProfileChange, onRefresh: () => void refresh() };
 
   function openSettings(link: CustomerPortalLinkSummary) {
@@ -3259,7 +4015,7 @@ export default function CustomerPortalLinksPage({
             size="sm"
             scene="crisp"
             disabled={!data}
-            onClick={() => openGenerateDialog()}
+            onClick={() => openGenerateDialog(undefined, tab === 'intake' && supportsPublicIntake ? 'intake' : undefined)}
           >
             <Plus size={15} aria-hidden="true" />
             新增分享链接
@@ -3290,7 +4046,22 @@ export default function CustomerPortalLinksPage({
         <div className="portal-page__banner" data-tone={banner.tone} role="status">
           <span className="portal-page__banner-text">{banner.message}</span>
           <div className="portal-page__banner-actions">
-            {banner.linkId && bannerFullUrl && (
+            {banner.copyUrl && banner.copyKey ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                scene="crisp"
+                className={copiedKey === banner.copyKey ? 'portal-page__copy-btn--ok' : undefined}
+                onClick={() => void handleCopyUrl(banner.copyKey!, banner.linkId ?? null, banner.copyUrl!)}
+              >
+                {copiedKey === banner.copyKey ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
+                )}
+                {copiedKey === banner.copyKey ? '已复制' : (banner.copyLabel ?? '复制链接')}
+              </Button>
+            ) : banner.linkId && bannerFullUrl && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -3823,10 +4594,11 @@ export default function CustomerPortalLinksPage({
               scope={stableScope}
               eventPriorityMode={effectiveEventPriorityMode}
               eventStatus={data.eventStatus}
-              eventSettings={eventSettings}
-              profiles={profiles}
+              eventEndsAt={eventEndsAt}
               chatRooms={data.chatRooms}
               intakeLinks={data.intakeLinks ?? []}
+              onCreateIntake={() => openGenerateDialog(undefined, 'intake')}
+              onEditIntake={link => { setConflictNotice(''); setEditingIntake(link); }}
               onChanged={noticeBanner => {
                 if (noticeBanner) {
                   setBanner({
@@ -3915,23 +4687,48 @@ export default function CustomerPortalLinksPage({
           void refresh();
         }} />}
       {generateOpen && data && <GenerateDialog context={editorContext} entries={normalEntries} issuedTokens={issuedTokensByLinkId}
-        preselectCustomerId={preselectCustomerId} onClose={() => setGenerateOpen(false)}
+        preselectCustomerId={preselectCustomerId}
+        initialSource={generateInitialSource}
+        onClose={() => { setGenerateOpen(false); setGenerateInitialSource(undefined); }}
         onCopied={link => {
           setGenerateOpen(false);
+          setGenerateInitialSource(undefined);
           setBanner({ tone: 'ok', linkId: link.linkId, message: '已复制「' + link.customerName + '」的现有链接。' });
           void refresh();
         }}
         onCreated={(token, link, oldId, partial) => {
           setGenerateOpen(false);
+          setGenerateInitialSource(undefined);
           recordIssuedLink(token, link, Boolean(oldId), oldId);
           if (partial) setBanner({ tone: 'info', linkId: link.linkId, message: partial });
         }}
         onDuplicateWithoutToken={() => {
           setGenerateOpen(false);
+          setGenerateInitialSource(undefined);
           setPreselectCustomerId(undefined);
           setBanner({
             tone: 'info',
             message: '此生成操作此前已完成，已为你刷新最新链接列表。',
+          });
+          void refresh();
+        }}
+        onIntakeCreated={(intakeLink, token) => {
+          setGenerateOpen(false);
+          setGenerateInitialSource(undefined);
+          setPreselectCustomerId(undefined);
+          setTab('intake');
+          let copyUrl: string | undefined;
+          try {
+            copyUrl = buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, token);
+          } catch {
+            copyUrl = undefined;
+          }
+          setBanner({
+            tone: 'ok',
+            message: `已生成公开招单母链接「${intakeLink.label || '公开招单入口 #' + intakeLink.tokenHint}」，可直接群发招单。`,
+            copyUrl,
+            copyKey: 'banner:intake:' + intakeLink.intakeId,
+            copyLabel: '复制母链接',
           });
           void refresh();
         }}
@@ -3958,6 +4755,26 @@ export default function CustomerPortalLinksPage({
           void refresh();
         }}
       />}
+
+      {editingIntake && data && (
+        <EditIntakeDialog
+          key={editingIntake.intakeId + '/' + editingIntake.revision}
+          context={editorContext}
+          link={editingIntake}
+          latest={(data.intakeLinks ?? []).find(item => item.intakeId === editingIntake.intakeId)}
+          onClose={() => setEditingIntake(null)}
+          onReload={setEditingIntake}
+          onSaved={updated => {
+            setEditingIntake(null);
+            setConflictNotice('');
+            setBanner({
+              tone: 'ok',
+              message: `已更新公开招单母链接「${updated.label || '公开招单入口 #' + updated.tokenHint}」的设置。`,
+            });
+            void refresh();
+          }}
+        />
+      )}
 
     </section>
   );
