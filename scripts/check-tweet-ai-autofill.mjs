@@ -1,0 +1,842 @@
+/**
+ * Standalone Node 24 ESM verification script for PR 7-1 (v0.4.0 Item 7 Stage 1):
+ *   node --experimental-strip-types scripts/check-tweet-ai-autofill.mjs
+ *
+ * Part 1: Verifies all Frontend SDK & CustomerPortalFieldPolicy / Catalog Fill-if-empty contracts.
+ * Part 2: When supabase/functions/tweet-ai-autofill/index.ts is present (post-merge),
+ *         runs end-to-end handler tests against scraper.ts, providers.ts,
+ *         createTweetAiAutofillHandler, and createDemandImagesHandler (mode: 'catalog').
+ */
+import assert from 'node:assert/strict';
+import { access } from 'node:fs/promises';
+import {
+  CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET,
+  CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION,
+  CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
+  CustomerPortalConflictError,
+  CustomerPortalPolicyError,
+  DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+  addCustomerPortalDemand,
+  fillCustomerPortalBoothMetadata,
+  loadCustomerPortalSnapshot,
+  resolveEffectivePortalAiPolicy,
+  sameCustomerPortalFieldPolicy,
+  summarizePortalFieldPolicy,
+  uploadCustomerPortalDemandImage,
+} from '../src/lib/customer-portal.ts';
+import {
+  TWEET_AI_FUNCTION,
+  TWEET_AI_MODEL_LABELS,
+  TWEET_AI_MODELS,
+  TweetAiAutofillError,
+  clampTweetAiCropBox,
+  cropBoxToNormalizedRect,
+  decodeFetchedTweetImageToFile,
+  decodeTweetAiCapabilities,
+  decodeTweetAiParseResult,
+  fetchTweetAiCapabilities,
+  isTweetAiModelId,
+  normalizeAllowedAiModels,
+  parseTweetAiAutofill,
+  parseTweetAutofillUrl,
+  validateTweetAiCropBox,
+} from '../src/lib/tweet-ai-autofill.ts';
+
+const TEAM_ID = '11111111-1111-4111-8111-111111111111';
+const EVENT_ID = '22222222-2222-4222-8222-222222222222';
+const USER_ID = '33333333-3333-4333-8333-333333333333';
+const LINK_ID = '44444444-4444-4444-8444-444444444444';
+const HALL_ID = '66666666-6666-4666-8666-666666666666';
+const BOOTH_ID_1 = '77777777-7777-4777-8777-777777777771';
+const BOOTH_ID_2 = '77777777-7777-4777-8777-777777777772';
+const TASK_ID_1 = '88888888-8888-4888-8888-888888888881';
+const OP_ID = '99999999-9999-4999-8999-999999999999';
+const RESERVATION_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const VALID_TOKEN = 'a'.repeat(64);
+const ORIGIN = 'https://verify.example.test';
+
+const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+const GIF_BYTES = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+const PNG_BASE64 = Buffer.from(PNG_BYTES).toString('base64');
+
+function catalogPath(index) {
+  return `portal/${TEAM_ID}/${EVENT_ID}/${LINK_ID}/00000000-0000-4000-8000-${String(index).padStart(12, '0')}.png`;
+}
+
+function signedImage(path) {
+  return `${ORIGIN}/storage/v1/object/sign/${CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET}/${path}?token=signed-fixture`;
+}
+
+async function fileExists(url) {
+  try {
+    await access(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function makeQuota(overrides = {}) {
+  return {
+    monthlyLimit: 500,
+    usedCalls: 10,
+    remainingCalls: 490,
+    usageYm: '2026-12',
+    hourlyLimit: 15,
+    hourlyUsed: 1,
+    totalLimit: 60,
+    totalUsed: 2,
+    ...overrides,
+  };
+}
+
+async function verifySdkContracts() {
+  // 1. Model registry & canonicalization
+  assert.equal(TWEET_AI_FUNCTION, 'tweet-ai-autofill');
+  assert.deepEqual([...TWEET_AI_MODELS], ['agnes', 'gemini', 'openai', 'kimi']);
+  assert.equal(TWEET_AI_MODEL_LABELS.agnes, 'Agnes AI');
+  assert.equal(isTweetAiModelId('kimi'), true);
+  assert.equal(isTweetAiModelId('other'), false);
+  assert.deepEqual(normalizeAllowedAiModels(['kimi', 'gemini', 'agnes', 'kimi', 'bad']), ['agnes', 'gemini', 'kimi']);
+
+  // 2. Strict URL parsing & SSRF defense
+  assert.deepEqual(parseTweetAutofillUrl('https://x.com/demo_circle/status/1900000000000000001'), {
+    statusId: '1900000000000000001',
+    canonicalUrl: 'https://x.com/demo_circle/status/1900000000000000001',
+    username: 'demo_circle',
+  });
+  assert.deepEqual(parseTweetAutofillUrl('https://mobile.twitter.com/i/web/statuses/42?s=20'), {
+    statusId: '42',
+    canonicalUrl: 'https://x.com/i/web/status/42',
+    username: null,
+  });
+  for (const bad of [
+    'https://evil.example/user/status/123',
+    'https://x.com:443/user/status/123',
+    'https://user@x.com/user/status/123',
+    'https://127.0.0.1/user/status/123',
+    'https://t.co/xyz',
+    'https://x.com/user/status/123\n',
+    'https://x.com/a/../user/status/123',
+    'https://x.com/user/status/' + '1'.repeat(31),
+  ]) {
+    assert.equal(parseTweetAutofillUrl(bad), null, `URL must be rejected: ${bad}`);
+  }
+
+  // 3. CropBox validation, clamping & normalized Canvas rect
+  assert.deepEqual(validateTweetAiCropBox({ imageIndex: 0, ymin: -5, xmin: 100.4, ymax: 500.6, xmax: 1050 }, 1), {
+    imageIndex: 0,
+    ymin: 0,
+    xmin: 100,
+    ymax: 501,
+    xmax: 1000,
+  });
+  assert.equal(clampTweetAiCropBox({ imageIndex: 1, ymin: 0, xmin: 0, ymax: 100, xmax: 100 }, 1), null);
+  assert.equal(validateTweetAiCropBox({ imageIndex: 0, ymin: 100, xmin: 100, ymax: 105, xmax: 200 }, 1), null);
+  const rect = cropBoxToNormalizedRect({ imageIndex: 0, ymin: 200, xmin: 100, ymax: 600, xmax: 500 }, 0.05);
+  assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 1 && rect.y + rect.height <= 1);
+  assert.ok(rect.width > 0.4 && rect.height > 0.4);
+
+  // 4. Fetched image -> local in-memory File conversion
+  const localFile = decodeFetchedTweetImageToFile({
+    index: 0,
+    sourceUrl: 'https://pbs.twimg.com/media/TestCatalog.png?name=orig',
+    mimeType: 'image/png',
+    byteSize: PNG_BYTES.byteLength,
+    dataBase64: PNG_BASE64,
+  });
+  assert.equal(localFile.type, 'image/png');
+  assert.equal(localFile.name, 'tweet-catalog-1.png');
+  assert.deepEqual(new Uint8Array(await localFile.arrayBuffer()), PNG_BYTES);
+  assert.throws(() => decodeFetchedTweetImageToFile({
+    index: 0,
+    sourceUrl: 'https://pbs.twimg.com/media/TestCatalog.jpg?name=orig',
+    mimeType: 'image/jpeg',
+    byteSize: PNG_BYTES.byteLength,
+    dataBase64: PNG_BASE64,
+  }));
+
+  // 5. CustomerPortalFieldPolicy extensions (base 6 keys intact!)
+  assert.deepEqual(Object.keys(DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY).sort(), [
+    'allowAdd', 'allowRemove', 'maxUnitPriceMinor', 'note', 'priority', 'referenceUnitPriceMinor',
+  ]);
+  assert.equal(resolveEffectivePortalAiPolicy(DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY).aiAutofillEnabled, true);
+  assert.equal(resolveEffectivePortalAiPolicy({ ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, allowedAiModels: [] }).aiAutofillEnabled, false);
+  assert.equal(sameCustomerPortalFieldPolicy(
+    { ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, allowedAiModels: ['kimi', 'agnes'] },
+    { ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, allowedAiModels: ['agnes', 'kimi'] },
+  ), true);
+  assert.ok(summarizePortalFieldPolicy({ ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, allowCatalogImageUpload: false }).includes('禁止补空品书图'));
+
+  // 6. SDK callers & portal catalog/fill-if-empty RPC contracts (mocked fetch + RPC)
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/' + TWEET_AI_FUNCTION)) {
+        const body = JSON.parse(String(init.body));
+        if (body.action === 'capabilities') {
+          return Response.json({
+            enabled: true,
+            denyReason: null,
+            allowVision: true,
+            allowCatalogImageUpload: true,
+            models: [{ id: 'gemini', label: 'Gemini Flash', supportsVision: true }],
+            quota: makeQuota(),
+          });
+        }
+        return Response.json({
+          status: 'scrape_unavailable',
+          tweetUrl: body.tweetUrl,
+          tweetStatusId: '42',
+          scrapeError: 'Unable to fetch tweet automatically.',
+          quota: makeQuota(),
+        });
+      }
+      if (String(url).endsWith('/' + CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION)) {
+        assert.equal(init.body.get('mode'), 'catalog');
+        assert.equal(init.body.get('boothId'), BOOTH_ID_1);
+        const p = catalogPath(1);
+        return Response.json({ path: p, url: signedImage(p), mimeType: 'image/png', size: PNG_BYTES.byteLength, expiresAt: '2099-01-01T00:00:00Z' });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    const rpcCalls = [];
+    const mockClient = {
+      supabaseUrl: ORIGIN,
+      functionsUrl: `${ORIGIN}/functions/v1`,
+      supabaseKey: 'pub-key',
+      auth: {
+        async getSession() {
+          return { data: { session: { access_token: 'jwt-token', user: { id: USER_ID } } }, error: null };
+        },
+      },
+      rpc(name, args) {
+        rpcCalls.push({ name, args });
+        let data;
+        if (name === 'customer_portal_snapshot') {
+          data = {
+            portal: {
+              linkId: LINK_ID, eventName: 'C109', eventStatus: 'prepared', eventClosed: false, eventFinalized: false,
+              customerName: 'Bob', accessMode: 'editable', effectiveCanEdit: true, expiresAt: null, tokenHint: 'aaaa',
+              revision: '1', days: ['2026-12-30'], frozenDays: [], fieldPolicy: { ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, allowedAiModels: ['kimi', 'agnes'] },
+              notice: null, allowRealtimeImport: true, cutoffLocked: false, writeLockReason: null, chatRooms: [],
+            },
+            tasks: [],
+            catalog: {
+              days: ['2026-12-30'], canAdd: true,
+              halls: [{
+                id: HALL_ID, day: '2026-12-30', name: '東1', venueName: 'Big Sight', mapId: 'm1', canAdd: true,
+                booths: [{ id: BOOTH_ID_1, code: 'A01', prefix: 'A', number: 1, suffix: '', hasCatalogImages: false }],
+              }],
+            },
+          };
+        } else if (name === 'customer_portal_add_demand') {
+          data = {
+            taskIds: [TASK_ID_1],
+            revision: '2',
+            boothMetadata: { boothNameFilled: true, boothInfoUrlFilled: true, catalogImagesFilled: true, catalogImageCount: 1 },
+          };
+        } else if (name === 'customer_portal_fill_booth_metadata') {
+          data = {
+            boothId: BOOTH_ID_1, joinedBoothId: BOOTH_ID_2, boothNameFilled: true,
+            boothInfoUrlFilled: false, catalogImagesFilled: true, catalogImageCount: 1, revision: '3',
+          };
+        }
+        const reply = { data, error: null };
+        return { abortSignal: () => Promise.resolve(reply) };
+      },
+    };
+
+    const signal = new AbortController().signal;
+    const caps = await fetchTweetAiCapabilities(mockClient, { kind: 'member', teamId: TEAM_ID, eventId: EVENT_ID }, signal);
+    assert.equal(caps.enabled, true);
+    const unavailable = await parseTweetAiAutofill(mockClient, { kind: 'customer_portal', token: VALID_TOKEN }, {
+      modelId: 'gemini',
+      tweetUrl: 'https://x.com/i/web/status/42',
+    }, signal);
+    assert.equal(unavailable.status, 'scrape_unavailable');
+
+    const snap = await loadCustomerPortalSnapshot(mockClient, VALID_TOKEN, signal);
+    assert.deepEqual(snap.portal.fieldPolicy.allowedAiModels, ['agnes', 'kimi']);
+    assert.equal(snap.catalog.halls[0].booths[0].hasCatalogImages, false);
+
+    const uploaded = await uploadCustomerPortalDemandImage(
+      mockClient,
+      VALID_TOKEN,
+      new File([PNG_BYTES], 'menu.png', { type: 'image/png' }),
+      { mode: 'catalog', boothId: BOOTH_ID_1 },
+      signal,
+    );
+    assert.equal(uploaded.path, catalogPath(1));
+    assert.equal(CUSTOMER_PORTAL_MAX_CATALOG_IMAGES, 4);
+
+    const added = await addCustomerPortalDemand(mockClient, VALID_TOKEN, {
+      boothId: BOOTH_ID_1,
+      boothName: 'Demo Circle',
+      boothInfoUrl: 'https://x.com/demo/status/42',
+      catalogImages: [uploaded.path],
+      items: [{ taskId: TASK_ID_1, name: '新刊', quantity: 1 }],
+    }, OP_ID, signal);
+    assert.equal(added.boothMetadata?.catalogImagesFilled, true);
+
+    const filled = await fillCustomerPortalBoothMetadata(mockClient, VALID_TOKEN, {
+      boothId: BOOTH_ID_1,
+      joinedBoothId: BOOTH_ID_2,
+      boothName: 'Demo Circle',
+      catalogImages: [uploaded.path],
+    }, OP_ID, signal);
+    assert.equal(filled.revision, '3');
+    assert.equal(rpcCalls.at(-1).name, 'customer_portal_fill_booth_metadata');
+
+    // Verify error class contract
+    const err = new TweetAiAutofillError('quota_exceeded', 429, 'quota');
+    assert.equal(err.code, 'quota_exceeded');
+    assert.equal(err.status, 429);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  console.log('Verified Part 1: tweet-ai-autofill SDK, FieldPolicy extensions, catalog upload & fill-if-empty contracts.');
+}
+
+async function verifyEdgeFunctionsIfPresent() {
+  const edgeEntryUrl = new URL('../supabase/functions/tweet-ai-autofill/index.ts', import.meta.url);
+  if (!(await fileExists(edgeEntryUrl))) {
+    console.log('Skipped Part 2: supabase/functions/tweet-ai-autofill/index.ts is not yet present in this worktree.');
+    return;
+  }
+
+  const scraperMod = await import(new URL('../supabase/functions/tweet-ai-autofill/scraper.ts', import.meta.url).href);
+  const providersMod = await import(new URL('../supabase/functions/tweet-ai-autofill/providers.ts', import.meta.url).href);
+  const edgeMod = await import(edgeEntryUrl.href);
+  const demandImagesMod = await import(new URL('../supabase/functions/customer-portal-demand-images/index.ts', import.meta.url).href);
+
+  // --- A. scraper.ts checks ---
+  assert.deepEqual(scraperMod.parseStrictTweetUrl('https://x.com/circle_a/status/123456'), {
+    statusId: '123456',
+    canonicalUrl: 'https://x.com/circle_a/status/123456',
+    username: 'circle_a',
+  });
+  assert.equal(scraperMod.parseStrictTweetUrl('https://evil.test/circle_a/status/123456'), null);
+  assert.equal(scraperMod.parseStrictTweetUrl('https://x.com:8443/circle_a/status/123456'), null);
+  assert.equal(scraperMod.parseStrictTweetUrl('https://u:p@x.com/circle_a/status/123456'), null);
+
+  assert.ok(scraperMod.validatePbsImageUrl('https://pbs.twimg.com/media/Abc123.jpg?name=large'));
+  for (const badImg of [
+    'http://pbs.twimg.com/media/Abc123.jpg',
+    'https://evil.test/media/Abc123.jpg',
+    'https://pbs.twimg.com:443/media/Abc123.jpg',
+    'https://u@pbs.twimg.com/media/Abc123.jpg',
+    'https://pbs.twimg.com/media/../secret.jpg',
+    'https://pbs.twimg.com/profile_images/1/a.jpg',
+  ]) {
+    assert.equal(scraperMod.validatePbsImageUrl(badImg), null, `PBS URL must be rejected: ${badImg}`);
+  }
+
+  const variants = scraperMod.buildPbsVariantUrls('https://pbs.twimg.com/media/Abc123.png?format=png&name=small');
+  assert.ok(variants.length >= 3);
+  assert.ok(variants[0].includes('name=orig'));
+  assert.ok(variants[1].includes('name=4096x4096'));
+  assert.ok(variants[2].includes('name=large'));
+
+  assert.equal(scraperMod.sniffStrictCatalogImageMime(JPEG_BYTES), 'image/jpeg');
+  assert.equal(scraperMod.sniffStrictCatalogImageMime(PNG_BYTES), 'image/png');
+  assert.equal(scraperMod.sniffStrictCatalogImageMime(WEBP_BYTES), 'image/webp');
+  assert.equal(scraperMod.sniffStrictCatalogImageMime(GIF_BYTES), null);
+  assert.equal(scraperMod.sniffStrictCatalogImageMime(new TextEncoder().encode('<svg/>')), null);
+
+  // 4-tier scraper fallback & redirect: 'error' enforcement
+  {
+    const seenUrls = [];
+    const tierFetch = async (url, init) => {
+      assert.equal(init?.redirect, 'error', `Expected redirect: error on ${url}`);
+      const target = String(url);
+      seenUrls.push(target);
+      if (target.includes('api.fxtwitter.com')) return new Response('down', { status: 503 });
+      if (target.includes('cdn.syndication.twimg.com')) return new Response('down', { status: 404 });
+      if (target.includes('api.vxtwitter.com')) return new Response('down', { status: 500 });
+      if (target.includes('api.x.com/2/tweets/')) {
+        assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer x-bearer-secret');
+        return Response.json({
+          data: { id: '999001', text: 'Fallback X API v2 text', author_id: 'u1' },
+          includes: {
+            users: [{ id: 'u1', name: 'X Author', username: 'x_author' }],
+            media: [{ media_key: 'm1', type: 'photo', url: 'https://pbs.twimg.com/media/Tier4Photo.png' }],
+          },
+        });
+      }
+      throw new Error(`Unexpected scraper URL: ${target}`);
+    };
+
+    const noTokenResult = await scraperMod.scrapeTweetWithFallback('999001', { fetchImpl: tierFetch });
+    assert.equal(noTokenResult, null);
+    assert.equal(seenUrls.length, 3);
+    assert.ok(!seenUrls.some(u => u.includes('api.x.com')));
+
+    seenUrls.length = 0;
+    const tier4Result = await scraperMod.scrapeTweetWithFallback('999001', { fetchImpl: tierFetch, xBearerToken: 'x-bearer-secret' });
+    assert.equal(tier4Result?.sourceTier, 'x_api_v2');
+    assert.equal(tier4Result?.mediaUrls.length, 1);
+    assert.equal(seenUrls.length, 4);
+  }
+
+  // fetchTweetImagesSafe: oversized orig falls back to 4096x4096, magic-byte checked
+  {
+    const fetched = await scraperMod.fetchTweetImagesSafe(
+      ['https://pbs.twimg.com/media/Oversize.png', 'https://evil.test/media/nope.png'],
+      {
+        maxBytesPerImage: 64,
+        fetchImpl: async (url, init) => {
+          assert.equal(init?.redirect, 'error');
+          const target = String(url);
+          assert.ok(target.startsWith('https://pbs.twimg.com/'));
+          if (target.includes('name=orig')) {
+            return new Response(new Uint8Array(128), { status: 200, headers: { 'content-length': '128' } });
+          }
+          return new Response(PNG_BYTES, { status: 200 });
+        },
+      },
+    );
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].mimeType, 'image/png');
+    const roundTripFile = decodeFetchedTweetImageToFile(fetched[0]);
+    assert.equal(roundTripFile.type, 'image/png');
+  }
+
+  // --- B. providers.ts checks ---
+  assert.deepEqual([...providersMod.TWEET_AI_MODELS], ['agnes', 'gemini', 'openai', 'kimi']);
+  const configured = providersMod.getConfiguredTweetAiProviders({
+    get: name => ({ KIMI_API_KEY: 'k', AGNES_API_KEY: 'a' })[name],
+  });
+  assert.deepEqual(configured.map(p => p.id), ['agnes', 'kimi']);
+
+  const normalizedDraft = providersMod.normalizeParsedDraft({
+    eventDay: '2026-12-30',
+    hallId: HALL_ID,
+    hallName: '東1',
+    boothCode: 'シ01ab',
+    circleName: '  Demo Circle  ',
+    boothNotice: '1会計2点まで',
+    products: [
+      {
+        name: '新刊セット',
+        referenceUnitPriceMinor: 2000,
+        purchaseLimitText: '1人2部まで',
+        selected: true,
+        quantity: 2,
+        cropBox: { imageIndex: 0, ymin: -10, xmin: 100, ymax: 600, xmax: 1050 },
+      },
+      {
+        name: '文字のみアイテム',
+        referenceUnitPriceMinor: 500,
+        purchaseLimitText: null,
+        selected: false,
+        quantity: 1,
+        cropBox: { imageIndex: 0, ymin: 100, xmin: 100, ymax: 102, xmax: 105 }, // degenerate -> null
+      },
+    ],
+  }, { imageCount: 1, hasUserPurchaseNote: true, validHallIds: [HALL_ID], validDays: ['2026-12-30'] });
+  assert.equal(normalizedDraft.circleName, 'Demo Circle');
+  assert.deepEqual(normalizedDraft.products[0].cropBox, { imageIndex: 0, ymin: 0, xmin: 100, ymax: 600, xmax: 1000 });
+  assert.equal(normalizedDraft.products[1].cropBox, null);
+  assert.equal(normalizedDraft.products[1].selected, false);
+
+  // --- C. createTweetAiAutofillHandler E2E checks ---
+  {
+    const rpcLog = [];
+    const scrapeCache = new Map();
+    const parseCache = new Map();
+    let llmShouldFail = false;
+    let lastLlmFetch = null;
+
+    const envMap = {
+      AGNES_API_KEY: 'secret-agnes-key',
+      GEMINI_API_KEY: 'secret-gemini-key',
+      OPENAI_API_KEY: 'secret-openai-key',
+    };
+    const env = { get: key => envMap[key] };
+
+    const service = {
+      rpc(name, args) {
+        rpcLog.push({ name, args });
+        if (name === 'tweet_ai_resolve_context') {
+          return Promise.resolve({
+            data: {
+              actorKind: args.p_actor_kind,
+              teamId: TEAM_ID,
+              eventId: EVENT_ID,
+              eventName: 'Comiket 109',
+              eventStatus: 'prepared',
+              portalLinkId: args.p_actor_kind === 'customer_portal' ? LINK_ID : null,
+              canUseAi: true,
+              denyReason: null,
+              aiEnabled: true,
+              allowedModels: ['agnes', 'gemini', 'kimi'],
+              allowVision: true,
+              allowCatalogImageUpload: true,
+              days: ['2026-12-30'],
+              halls: [{ id: HALL_ID, name: '東1', venueName: 'Big Sight', day: '2026-12-30', numbering: null, prefixes: ['シ'] }],
+              quota: makeQuota(),
+            },
+            error: null,
+          });
+        }
+        if (name === 'tweet_ai_get_scrape_cache') {
+          const hit = scrapeCache.get(args.p_tweet_status_id) ?? null;
+          return Promise.resolve({ data: hit, error: null });
+        }
+        if (name === 'tweet_ai_put_scrape_cache') {
+          scrapeCache.set(args.p_tweet_status_id, {
+            hit: true,
+            sourceTier: args.p_source_tier,
+            payload: args.p_payload,
+            ...args.p_payload,
+          });
+          return Promise.resolve({ data: { cached: true }, error: null });
+        }
+        if (name === 'tweet_ai_get_parse_cache') {
+          if (args.p_has_user_note || args.p_has_custom_images) {
+            return Promise.resolve({ data: null, error: null });
+          }
+          const key = `${args.p_event_id}:${args.p_tweet_status_id}:${args.p_model_id}:${args.p_include_vision}`;
+          return Promise.resolve({ data: parseCache.get(key) ?? null, error: null });
+        }
+        if (name === 'tweet_ai_reserve_quota') {
+          return Promise.resolve({
+            data: {
+              reservationId: RESERVATION_ID,
+              teamId: TEAM_ID,
+              eventId: EVENT_ID,
+              portalLinkId: LINK_ID,
+              usageYm: '2026-12',
+              usedCalls: 11,
+              monthlyLimit: 500,
+              remainingCalls: 489,
+            },
+            error: null,
+          });
+        }
+        if (name === 'tweet_ai_finalize_quota') {
+          if (args.p_tweet_status_id && args.p_parse_payload && !args.p_has_user_note && !args.p_has_custom_images) {
+            const lastReserve = [...rpcLog].reverse().find(c => c.name === 'tweet_ai_reserve_quota');
+            const key = `${EVENT_ID}:${args.p_tweet_status_id}:${lastReserve.args.p_model_id}:${lastReserve.args.p_include_vision}`;
+            parseCache.set(key, { hit: true, payload: args.p_parse_payload, draft: args.p_parse_payload });
+          }
+          return Promise.resolve({ data: { committed: true }, error: null });
+        }
+        if (name === 'tweet_ai_refund_quota') {
+          return Promise.resolve({ data: { refunded: true }, error: null });
+        }
+        if (name === 'tweet_ai_match_booth') {
+          return Promise.resolve({
+            data: {
+              matched: true, boothId: BOOTH_ID_1, joinedBoothId: BOOTH_ID_2, hallId: HALL_ID, hallName: '東1',
+              eventDay: '2026-12-30', boothCode: 'シ01ab', existingBoothName: null, existingBoothInfoUrl: null, hasCatalogImages: false,
+            },
+            error: null,
+          });
+        }
+        throw new Error(`Unexpected RPC in tweet-ai-autofill handler test: ${name}`);
+      },
+    };
+
+    const caller = () => ({
+      auth: {
+        async getUser() {
+          return { data: { user: { id: USER_ID } }, error: null };
+        },
+      },
+    });
+
+    let scrapeShouldFail = false;
+    const llmJsonPayload = JSON.stringify({
+      eventDay: '2026-12-30',
+      hallId: HALL_ID,
+      hallName: '東1',
+      boothCode: 'シ01ab',
+      circleName: 'Demo Circle',
+      boothNotice: '1会計2点まで',
+      products: [
+        { name: '新刊セット', referenceUnitPriceMinor: 2000, purchaseLimitText: '1点まで', selected: true, quantity: 1, cropBox: { imageIndex: 0, ymin: 100, xmin: 100, ymax: 500, xmax: 500 } },
+        { name: 'キーホルダー', referenceUnitPriceMinor: 800, purchaseLimitText: null, selected: true, quantity: 2, cropBox: null },
+      ],
+    });
+
+    const fetchImpl = async (url, init) => {
+      assert.equal(init?.redirect, 'error', `Handler fetch must enforce redirect: error (${url})`);
+      const target = String(url);
+      if (target.includes('api.fxtwitter.com') || target.includes('syndication.twimg.com') || target.includes('api.vxtwitter.com')) {
+        if (scrapeShouldFail) return new Response('fail', { status: 404 });
+        return Response.json({
+          code: 200,
+          tweet: {
+            id: '1888888888888888888',
+            text: 'C109 1日目 東シ01ab お品書き',
+            author: { name: 'Demo Circle', screen_name: 'demo_circle' },
+            media: { photos: [{ url: 'https://pbs.twimg.com/media/Menu1.png' }] },
+          },
+        });
+      }
+      if (target.startsWith('https://pbs.twimg.com/')) {
+        return new Response(PNG_BYTES, { status: 200 });
+      }
+      if (target.includes('generativelanguage.googleapis.com')) {
+        lastLlmFetch = { url: target, headers: new Headers(init?.headers), body: String(init?.body ?? '') };
+        assert.ok(!target.includes('secret-gemini-key'), 'Gemini API key must NOT be in query string');
+        assert.equal(lastLlmFetch.headers.get('x-goog-api-key'), 'secret-gemini-key');
+        if (llmShouldFail) return new Response('internal upstream key secret-gemini-key', { status: 500 });
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: '```json\n' + llmJsonPayload + '\n```' }] } }],
+        });
+      }
+      if (target.includes('api.openai.com')) {
+        lastLlmFetch = { url: target, headers: new Headers(init?.headers), body: String(init?.body ?? '') };
+        if (llmShouldFail) return new Response('bad gateway', { status: 502 });
+        return Response.json({
+          choices: [{ message: { content: llmJsonPayload } }],
+        });
+      }
+      throw new Error(`Unexpected handler fetch URL: ${target}`);
+    };
+
+    const handler = edgeMod.createTweetAiAutofillHandler({ service, caller, env, fetchImpl });
+
+    // 1. Capabilities intersection (allowed ['agnes','gemini','kimi'] ∩ configured ['agnes','gemini','openai'] = ['agnes','gemini'])
+    const capResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({ action: 'capabilities' }),
+    }));
+    assert.equal(capResp.status, 200);
+    const decodedCaps = decodeTweetAiCapabilities(await capResp.json());
+    assert.equal(decodedCaps.enabled, true);
+    assert.deepEqual(decodedCaps.models.map(m => m.id), ['agnes', 'gemini']);
+
+    // 2. First base parse -> cache miss -> reserve -> finalize -> stores Layer 1 & Layer 2 cache
+    rpcLog.length = 0;
+    const parse1Resp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        includeVision: true,
+        tweetUrl: 'https://x.com/demo_circle/status/1888888888888888888',
+      }),
+    }));
+    assert.equal(parse1Resp.status, 200);
+    const parsed1 = decodeTweetAiParseResult(await parse1Resp.json());
+    assert.equal(parsed1.status, 'ok');
+    assert.equal(parsed1.cacheHit, false);
+    assert.ok(rpcLog.some(c => c.name === 'tweet_ai_reserve_quota'));
+    assert.ok(rpcLog.some(c => c.name === 'tweet_ai_finalize_quota' && c.args.p_parse_payload != null));
+
+    // 3. Second identical base parse -> Layer 2 cache HIT -> 0 quota reserved!
+    rpcLog.length = 0;
+    const parse2Resp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        includeVision: true,
+        tweetUrl: 'https://x.com/demo_circle/status/1888888888888888888',
+      }),
+    }));
+    assert.equal(parse2Resp.status, 200);
+    const parsed2 = decodeTweetAiParseResult(await parse2Resp.json());
+    assert.equal(parsed2.status, 'ok');
+    assert.equal(parsed2.cacheHit, true);
+    assert.ok(!rpcLog.some(c => c.name === 'tweet_ai_reserve_quota'), 'Layer 2 cache hit must NOT charge quota');
+
+    // 4. Parse WITH userPurchaseNote -> bypasses Layer 2 cache & NEVER writes shared parse payload!
+    rpcLog.length = 0;
+    const parseNoteResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer member-jwt' },
+      body: JSON.stringify({
+        action: 'parse',
+        teamId: TEAM_ID,
+        eventId: EVENT_ID,
+        modelId: 'gemini',
+        includeVision: true,
+        tweetUrl: 'https://x.com/demo_circle/status/1888888888888888888',
+        userPurchaseNote: '想要 800 日元钥匙圈 2 个',
+      }),
+    }));
+    assert.equal(parseNoteResp.status, 200);
+    const parsedNote = decodeTweetAiParseResult(await parseNoteResp.json());
+    assert.equal(parsedNote.status, 'ok');
+    assert.equal(parsedNote.cacheHit, false);
+    assert.ok(rpcLog.some(c => c.name === 'tweet_ai_reserve_quota'));
+    const finalizeWithNote = rpcLog.find(c => c.name === 'tweet_ai_finalize_quota');
+    assert.ok(finalizeWithNote);
+    assert.equal(finalizeWithNote.args.p_has_user_note, true);
+    assert.equal(finalizeWithNote.args.p_parse_payload, null);
+
+    // 4b. Parse WITH manualImages -> bypasses Layer 2 cache & NEVER writes shared parse payload!
+    rpcLog.length = 0;
+    const parseManualImgResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        includeVision: true,
+        tweetUrl: 'https://x.com/demo_circle/status/1888888888888888888',
+        manualImages: [{ mimeType: 'image/png', dataBase64: PNG_BASE64, name: 'extra.png' }],
+      }),
+    }));
+    assert.equal(parseManualImgResp.status, 200);
+    const parsedManualImg = decodeTweetAiParseResult(await parseManualImgResp.json());
+    assert.equal(parsedManualImg.status, 'ok');
+    assert.equal(parsedManualImg.cacheHit, false);
+    const finalizeWithImg = rpcLog.find(c => c.name === 'tweet_ai_finalize_quota');
+    assert.ok(finalizeWithImg);
+    assert.equal(finalizeWithImg.args.p_has_custom_images, true);
+    assert.equal(finalizeWithImg.args.p_parse_payload, null);
+
+    // 5. LLM failure -> refunds reserved quota & leaks no secrets
+    rpcLog.length = 0;
+    llmShouldFail = true;
+    const failResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        includeVision: false,
+        manualText: 'お品書き テスト',
+      }),
+    }));
+    llmShouldFail = false;
+    assert.equal(failResp.status, 502);
+    const failBody = await failResp.json();
+    assert.equal(failBody.code, 'ai_provider_failed');
+    assert.ok(!JSON.stringify(failBody).includes('secret-gemini-key'));
+    assert.ok(rpcLog.some(c => c.name === 'tweet_ai_refund_quota' && c.args.p_reservation_id === RESERVATION_ID));
+
+    // 6. All scrape tiers unavailable -> returns 200 scrape_unavailable with 0 quota charged
+    rpcLog.length = 0;
+    scrapeShouldFail = true;
+    const unavailableResp = await handler(new Request(`${ORIGIN}/functions/v1/${TWEET_AI_FUNCTION}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-customer-portal-token': VALID_TOKEN },
+      body: JSON.stringify({
+        action: 'parse',
+        modelId: 'gemini',
+        tweetUrl: 'https://x.com/locked/status/1999999999999999999',
+      }),
+    }));
+    scrapeShouldFail = false;
+    assert.equal(unavailableResp.status, 200);
+    const unavailableBody = decodeTweetAiParseResult(await unavailableResp.json());
+    assert.equal(unavailableBody.status, 'scrape_unavailable');
+    assert.ok(!rpcLog.some(c => c.name === 'tweet_ai_reserve_quota'));
+  }
+
+  // --- D. createDemandImagesHandler mode: 'catalog' checks ---
+  {
+    const makeCatalogFixture = (prepareError = null, uploadFails = false) => {
+      const calls = [];
+      const path = catalogPath(1);
+      const client = {
+        rpc(name, args) {
+          calls.push({ name, args });
+          if (name === 'media_lookup_objects' || name === 'media_mark_discarded') {
+            return { data: { objects: [], fallbackPaths: args.p_paths }, error: null };
+          }
+          if (name === 'portal_catalog_image_prepare_upload') {
+            if (prepareError) return { data: null, error: prepareError };
+            return {
+              data: { status: 'ready', uploadId: OP_ID, storagePath: path, bucket: CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET, cleanupPaths: [] },
+              error: null,
+            };
+          }
+          if (name === 'customer_portal_finalize_demand_image_upload') return { data: { storagePath: path }, error: null };
+          if (name === 'customer_portal_abort_demand_image_upload') return { data: { aborted: true }, error: null };
+          return { data: 1, error: null };
+        },
+        storage: {
+          from() {
+            return {
+              async upload(...args) {
+                calls.push({ name: 'upload', args });
+                if (uploadFails) throw new Error('storage error');
+                return { data: {}, error: null };
+              },
+              remove: args => { calls.push({ name: 'remove', args }); return { data: {}, error: null }; },
+              createSignedUrl: () => ({ data: { signedUrl: signedImage(path) }, error: null }),
+            };
+          },
+        },
+      };
+      return { handler: demandImagesMod.createDemandImagesHandler(() => client), calls };
+    };
+
+    const makeCatalogRequest = fields => {
+      const form = new FormData();
+      form.set('file', new File([PNG_BYTES], 'menu.png', { type: 'image/png' }));
+      for (const [k, v] of Object.entries(fields)) form.set(k, v);
+      return new Request(`${ORIGIN}/functions/v1/${CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION}`, {
+        method: 'POST',
+        headers: { 'x-customer-portal-token': VALID_TOKEN },
+        body: form,
+      });
+    };
+
+    // Allowed joined-booth catalog upload
+    const okFix = makeCatalogFixture();
+    const okRes = await okFix.handler(makeCatalogRequest({ mode: 'catalog', boothId: BOOTH_ID_1, joinedBoothId: BOOTH_ID_2 }));
+    assert.equal(okRes.status, 200);
+    assert.equal(okFix.calls[0].name, 'portal_catalog_image_prepare_upload');
+    assert.deepEqual(okFix.calls[0].args, {
+      p_token: VALID_TOKEN,
+      p_mime_type: 'image/png',
+      p_byte_size: PNG_BYTES.byteLength,
+      p_booth_id: BOOTH_ID_1,
+      p_joined_booth_id: BOOTH_ID_2,
+    });
+
+    // Policy disabled -> 403 policy_disabled
+    const disabledFix = makeCatalogFixture({ code: '23514', message: 'Catalog image upload is disabled for this share link.' });
+    const disabledRes = await disabledFix.handler(makeCatalogRequest({ mode: 'catalog', boothId: BOOTH_ID_1 }));
+    assert.equal(disabledRes.status, 403);
+    assert.equal((await disabledRes.json()).code, 'policy_disabled');
+
+    // Invalid catalog form fields -> 400 invalid_request before any RPC
+    const invalidFix = makeCatalogFixture();
+    for (const badFields of [
+      { mode: 'catalog' },
+      { mode: 'catalog', boothId: BOOTH_ID_1, taskId: TASK_ID_1 },
+      { mode: 'catalog', boothId: BOOTH_ID_1, joinedBoothId: BOOTH_ID_1 },
+      { mode: 'catalog', boothId: BOOTH_ID_1, joinedBoothId: 'not-a-uuid' },
+    ]) {
+      const badRes = await invalidFix.handler(makeCatalogRequest(badFields));
+      assert.equal(badRes.status, 400);
+      assert.equal((await badRes.json()).code, 'invalid_request');
+    }
+    assert.equal(invalidFix.calls.length, 0);
+
+    // Catalog already exists -> 409 catalog_already_exists
+    const existsFix = makeCatalogFixture({ code: '23514', message: 'This booth already has catalog images.' });
+    const existsRes = await existsFix.handler(makeCatalogRequest({ mode: 'catalog', boothId: BOOTH_ID_1 }));
+    assert.equal(existsRes.status, 409);
+    assert.equal((await existsRes.json()).code, 'catalog_already_exists');
+
+    // Upload failure triggers abort + remove cleanup
+    const failFix = makeCatalogFixture(null, true);
+    const failRes = await failFix.handler(makeCatalogRequest({ mode: 'catalog', boothId: BOOTH_ID_1 }));
+    assert.equal(failRes.status, 503);
+    assert.ok(failFix.calls.some(c => c.name === 'customer_portal_abort_demand_image_upload'));
+    assert.ok(failFix.calls.some(c => c.name === 'remove'));
+  }
+
+  console.log('Verified Part 2: tweet-ai-autofill Edge Function (scraper, providers, handler) & demand-images catalog upload.');
+}
+
+await verifySdkContracts();
+await verifyEdgeFunctionsIfPresent();
