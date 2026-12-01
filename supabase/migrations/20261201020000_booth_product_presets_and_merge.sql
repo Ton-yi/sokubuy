@@ -5,18 +5,28 @@ begin;
 create function private.normalize_product_name(p_name text) returns text
 language sql immutable security invoker set search_path='' as $$
   select coalesce(
-    nullif(lower(regexp_replace(btrim(normalize(coalesce(p_name, ''), NFKC)), '[[:space:]]+', ' ', 'g')), ''),
+    nullif(lower(btrim(regexp_replace(normalize(coalesce(p_name, ''), NFKC) collate "C",
+      U&'[[:space:]\1680\2028\2029\FEFF]+', ' ', 'g')) collate "und-x-icu"), ''),
     coalesce(p_name, '')
   );
 $$;
 revoke all on function private.normalize_product_name(text) from public, anon, authenticated, service_role;
+
+-- Trim ECMAScript WhiteSpace and LineTerminator without changing interior spelling.
+create function private.trim_product_name(p_name text) returns text
+language sql immutable security invoker set search_path='' as $$
+  select regexp_replace(coalesce(p_name, '') collate "C",
+    U&'^[[:space:]\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]+|[[:space:]\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]+$',
+    '', 'g');
+$$;
+revoke all on function private.trim_product_name(text) from public, anon, authenticated, service_role;
 
 -- Rank variants over exactly the tasks the caller will edit or record.
 create function private.field_booth_product_groups_for_tasks(p_team_id uuid, p_event_id uuid, p_task_ids uuid[])
 returns table(task_id uuid, norm_name text, canonical_name text, consensus_price bigint, canonical_unit text, product_key jsonb, wire_key text)
 language sql stable security invoker set search_path='' as $$
   with tasks as materialized (
-    select bt.id task_id, d.item_name raw_name, coalesce(nullif(btrim(d.item_name), ''), d.item_name) trimmed_name,
+    select bt.id task_id, d.item_name raw_name, coalesce(nullif(private.trim_product_name(d.item_name), ''), d.item_name) trimmed_name,
       private.normalize_product_name(d.item_name) norm_name,
       case when d.has_reference_price then d.reference_unit_price_minor
         when raw.customer_demand_id is null then d.max_unit_price_minor end price,
@@ -67,6 +77,126 @@ language sql stable security invoker set search_path='' as $$
   left join private.field_latest_purchases(t,e) p on p.task_id=s.id
   group by g.product_key, g.wire_key;
 $$;
+
+-- Hold staged writes until their old fingerprints and the replacement functions commit together.
+lock table private.field_booth_product_edits in share row exclusive mode;
+do $$
+declare
+  g record; ed record; merged_fields jsonb; matched_keys jsonb[]; covered jsonb;
+  merged_qty bigint; incompatible boolean;
+begin
+  for g in
+    with scopes as (select distinct team_id,event_id,booth_id,event_day from private.field_booth_product_edits)
+    select s.*,p.* from scopes s
+    cross join lateral private.field_edit_products(s.team_id,s.event_id,s.booth_id,s.event_day) p
+    -- Keep an exact edit. Also reserve a destination key owned by an unrelated
+    -- roster, so migrating this group cannot overwrite another group's history.
+    where not exists (select from private.field_booth_product_edits dest
+      where (dest.team_id,dest.event_id,dest.booth_id,dest.product_key)=(s.team_id,s.event_id,s.booth_id,p.product_key)
+        and dest.event_day is not distinct from s.event_day
+        and (dest.roster=p.roster or dest.roster='{}'::jsonb or not (dest.roster <@ p.roster)))
+  loop
+    merged_fields:=jsonb_build_object('key',g.wire_key);
+    matched_keys:='{}'; covered:='{}'; merged_qty:=0; incompatible:=false;
+    -- Stable key order selects one original revision per field, including an explicitly unknown price.
+    for ed in select e.product_key,e.roster,e.fields from private.field_booth_product_edits e
+      where (e.team_id,e.event_id,e.booth_id)=(g.team_id,g.event_id,g.booth_id)
+        and e.event_day is not distinct from g.event_day and e.roster <> '{}'::jsonb and e.roster <@ g.roster
+        and (e.product_key,e.roster) is distinct from (g.product_key,g.roster)
+      order by e.product_key::text collate "C"
+    loop
+      -- JSONB array containment ignores order and duplicates. Only carry a staged
+      -- observation forward if each [requested, receipt, purchase] tuple still matches.
+      if exists(select from jsonb_each(ed.roster) member where member.value is distinct from g.roster->member.key) then
+        incompatible:=true; exit;
+      end if;
+      matched_keys:=array_append(matched_keys,ed.product_key);
+      if ed.fields ? 'actualUnitPriceMinor' then
+        if merged_fields ? 'actualUnitPriceMinor' and merged_fields->'actualUnitPriceMinor' <> ed.fields->'actualUnitPriceMinor' then
+          incompatible:=true; exit;
+        end if;
+        if not (merged_fields ? 'actualUnitPriceMinor') then
+          merged_fields:=merged_fields||jsonb_build_object('actualUnitPriceMinor',ed.fields->'actualUnitPriceMinor',
+            'priceRevision',ed.fields->'priceRevision');
+        end if;
+      end if;
+      if ed.fields ? 'quantity' then
+        if covered ?| array(select jsonb_object_keys(ed.roster)) then incompatible:=true; exit; end if;
+        covered:=covered||ed.roster;
+        merged_qty:=merged_qty+(ed.fields->>'quantity')::bigint;
+        if not (merged_fields ? 'quantityRevision') then
+          merged_fields:=merged_fields||jsonb_build_object('quantityRevision',ed.fields->'quantityRevision');
+        end if;
+      end if;
+    end loop;
+    if incompatible or cardinality(matched_keys)=0 then continue; end if;
+    if covered <> '{}'::jsonb then
+      select merged_qty+coalesce(sum((g.roster->(tid::text)->>0)::bigint),0) into merged_qty
+        from unnest(g.task_ids) tid where not (covered ? tid::text);
+      if merged_qty not between 0 and g.requested then continue; end if;
+      merged_fields:=merged_fields||jsonb_build_object('quantity',merged_qty);
+    end if;
+    delete from private.field_booth_product_edits e where (e.team_id,e.event_id,e.booth_id)=(g.team_id,g.event_id,g.booth_id)
+      and e.event_day is not distinct from g.event_day and e.product_key=any(matched_keys);
+    insert into private.field_booth_product_edits(team_id,event_id,booth_id,event_day,product_key,roster,fields)
+      values(g.team_id,g.event_id,g.booth_id,g.event_day,g.product_key,g.roster,merged_fields)
+      on conflict(team_id,event_id,booth_id,event_day,product_key) do update set roster=excluded.roster,fields=excluded.fields;
+  end loop;
+end $$;
+
+create or replace function private.save_field_booth_product_edit(p_team_id uuid,p_event_id uuid,p_expected_user_id uuid,p_operation_id uuid,
+  p_anchor_task_id uuid,p_versions jsonb,p_key text,p_field text,p_value bigint,p_expected_revision uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare actor uuid:=private.member_actor(); anchor private.field_task_locations%rowtype; g record; previous jsonb; result jsonb; roster_versions jsonb;
+  field_name text; revision_name text; digest text:=encode(sha256(convert_to(jsonb_build_array('field_product_edit',p_anchor_task_id,p_versions,p_key,p_field,p_value,p_expected_revision)::text,'UTF8')),'hex');
+  replay jsonb; revision bigint;
+begin
+  if actor is distinct from p_expected_user_id then raise exception 'Account changed.' using errcode='42501'; end if;
+  perform private.lock_member_scope(p_team_id,p_event_id,array[actor]);
+  select * into anchor from private.field_task_locations where (team_id,event_id,task_id)=(p_team_id,p_event_id,p_anchor_task_id);
+  if anchor.task_id is null or private.can_operate_event_day(p_team_id,p_event_id,actor,anchor.event_day) is not true then raise exception 'Activity day unavailable.' using errcode='42501'; end if;
+  replay:=private.booth_operation_replay(p_team_id,p_event_id,p_operation_id,actor,'field_product_edit',digest);
+  if replay is not null then
+    select response into strict result from private.field_booth_action_receipts
+      where (team_id,event_id,operation_id,actor_id)=(p_team_id,p_event_id,p_operation_id,actor);
+    return result;
+  end if;
+  if exists(select 1 from public.events where (team_id,id)=(p_team_id,p_event_id) and status in ('closed','archived')) or
+    exists(select 1 from public.settlement_versions where (team_id,event_id)=(p_team_id,p_event_id) and status='finalized') or
+    private.field_settlement_day_frozen(p_team_id,p_event_id,anchor.event_day) then raise exception 'Closed ledger.' using errcode='23514'; end if;
+  select jsonb_object_agg(bt.id::text,bt.version::text) into roster_versions from private.field_task_locations l join public.booth_tasks bt on bt.id=l.task_id
+    where (l.team_id,l.event_id,l.booth_group_id)=(p_team_id,p_event_id,anchor.booth_group_id) and l.event_day is not distinct from anchor.event_day and l.archived_at is null;
+  if roster_versions is distinct from p_versions or anchor.archived_at is not null then raise exception 'Booth changed.' using errcode='40001'; end if;
+  select * into g from private.field_edit_products(p_team_id,p_event_id,anchor.booth_group_id,anchor.event_day) where product_key=p_key::jsonb;
+  if not found then raise exception 'Product changed.' using errcode='40001'; end if;
+  if p_field='price' then
+    if p_value not between 0 and 9007199254740991 then raise exception 'Invalid price.' using errcode='22023'; end if;
+    field_name:='actualUnitPriceMinor'; revision_name:='priceRevision';
+  elsif p_field='quantity' then
+    if p_value is null or p_value not between 0 and 1000000 then raise exception 'Invalid quantity.' using errcode='22023'; end if;
+    field_name:='quantity'; revision_name:='quantityRevision';
+  else raise exception 'Unknown product field.' using errcode='22023'; end if;
+  select ed.fields into previous from private.field_booth_product_edits ed where
+    (ed.team_id,ed.event_id,ed.booth_id,ed.product_key,ed.roster)=(p_team_id,p_event_id,anchor.booth_group_id,g.product_key,g.roster) and ed.event_day is not distinct from anchor.event_day;
+  if previous->>revision_name is distinct from p_expected_revision::text then raise exception 'Product field changed.' using errcode='40001'; end if;
+  result:=coalesce(previous,'{}')||jsonb_build_object('key',g.wire_key,field_name,p_value,revision_name,p_operation_id);
+  -- A fresh, version-checked observation supersedes unresolved edits to this group.
+  delete from private.field_booth_product_edits ed
+    where (ed.team_id,ed.event_id,ed.booth_id)=(p_team_id,p_event_id,anchor.booth_group_id)
+      and ed.event_day is not distinct from anchor.event_day
+      and ed.roster <> '{}'::jsonb and ed.roster <@ g.roster and ed.product_key is distinct from g.product_key;
+  insert into private.field_booth_product_edits values(p_team_id,p_event_id,anchor.booth_group_id,anchor.event_day,g.product_key,g.roster,result)
+    on conflict(team_id,event_id,booth_id,event_day,product_key) do update set roster=excluded.roster,fields=excluded.fields;
+  insert into public.event_changes(team_id,event_id,op_id,command_type,changes) values(p_team_id,p_event_id,p_operation_id,'field_product_edit',
+    jsonb_build_array(jsonb_build_object('entity','booth_task','entityId',g.task_ids[1],'action','upsert','eventDay',anchor.event_day))) returning event_changes.revision into revision;
+  -- The event-level operation log exposes only the acknowledgement. Keep actual
+  -- field values in the private receipt read after the day-level access check.
+  insert into public.operation_receipts(team_id,event_id,op_id,actor_id,command_type,payload_hash,outcome,revision,response)
+    values(p_team_id,p_event_id,p_operation_id,actor,'field_product_edit',digest,'accepted',revision,jsonb_build_object('operationId',p_operation_id));
+  insert into private.field_booth_action_receipts(team_id,event_id,operation_id,actor_id,digest,response)
+    values(p_team_id,p_event_id,p_operation_id,actor,digest,result);
+  return result;
+end $$;
 
 create or replace function private.record_field_booth_purchase_base(p_team_id uuid,p_event_id uuid,p_expected_user_id uuid,p_operation_id uuid,p_anchor_task_id uuid,p_record jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
@@ -253,7 +383,14 @@ language sql stable security invoker set search_path='' as $$
         ((l.receipt_id is not null and l.product?'actualUnitPriceMinor') or (l.receipt_id is null and l.purchase_id is not null))) v
     ) obs
   )
-  select case when exists(select 1 from groups where fields is not null) then
+  -- Older completion commands also build their receipt here, including a mixed booth
+  -- with an exact edit on another product. Ask for review before materializing any line.
+  select case when exists (
+    select from groups g join private.field_booth_product_edits ed on (ed.team_id,ed.event_id,ed.booth_id)=(t,e,b)
+      and ed.event_day is not distinct from day and ed.roster <> '{}'::jsonb and ed.roster <@ g.roster
+      and (ed.product_key,ed.roster) is distinct from (g.product_key,g.roster)
+  ) then jsonb_build_object('needsQuantity',true)
+  when exists(select 1 from groups where fields is not null) then
     jsonb_build_object('needsQuantity', bool_or(needs_quantity),
       'note',coalesce((select string_agg(distinct nullif(note,''),E'\n' order by nullif(note,'')) from lines),''),
       'imagePaths','[]'::jsonb,'amountSource','products','outcome',case when sum(qty)=0 then 'unavailable' when bool_and(qty>=requested) then 'purchased' else 'partial' end,
@@ -287,17 +424,25 @@ begin
   into v_open_recorded_ids,v_unrecorded_ids,v_unrecorded_done_ids
   from roster having count(*)>0;
   if not found then return 0; end if;
-  if p_skip_completed_edits and v_open_recorded_ids is null and v_unrecorded_ids is null then return 0; end if;
 
   if exists(select 1 from private.field_booth_product_edits ed
       where (ed.team_id,ed.event_id,ed.booth_id)=(p_team_id,p_event_id,p_booth_id)
         and ed.event_day is not distinct from p_event_day) then
+    if exists (
+      select from private.field_edit_products(p_team_id,p_event_id,p_booth_id,p_event_day) g
+      join private.field_booth_product_edits ed on (ed.team_id,ed.event_id,ed.booth_id)=(p_team_id,p_event_id,p_booth_id)
+        and ed.event_day is not distinct from p_event_day and ed.roster <> '{}'::jsonb and ed.roster <@ g.roster
+        and (ed.product_key,ed.roster) is distinct from (g.product_key,g.roster)
+    ) then
+      raise exception 'Confirm the purchased quantities for a partially available booth.' using errcode='SR101';
+    end if;
     select array_agg(id) into v_staged_ids
     from private.field_edit_products(p_team_id,p_event_id,p_booth_id,p_event_day) g
     join private.field_booth_product_edits ed on (ed.team_id,ed.event_id,ed.booth_id,ed.product_key,ed.roster)
       =(p_team_id,p_event_id,p_booth_id,g.product_key,g.roster) and ed.event_day is not distinct from p_event_day
     cross join lateral unnest(g.task_ids) ids(id);
   end if;
+  if p_skip_completed_edits and v_open_recorded_ids is null and v_unrecorded_ids is null then return 0; end if;
   if v_staged_ids is null and v_open_recorded_ids is null and v_unrecorded_ids is null then return 0; end if;
   if exists(select 1 from public.events where (team_id,id)=(p_team_id,p_event_id) and status in ('closed','archived'))
     or exists(select 1 from public.settlement_versions where (team_id,event_id)=(p_team_id,p_event_id) and status='finalized')
@@ -384,13 +529,14 @@ begin
 end $$;
 
 -- Project only public preset fields. Counts and task IDs rank the display names internally.
-create function private.event_booth_existing_products(p_team_id uuid, p_event_id uuid, p_include_prices boolean default true)
+create function private.event_booth_existing_products(p_team_id uuid, p_event_id uuid, p_include_prices boolean default true,
+  p_include_max_fallback boolean default true)
 returns table(booth_group_id uuid, items jsonb)
 language sql stable security invoker set search_path='' as $$
   with tasks as materialized (
     select l.booth_group_id, l.task_id, private.normalize_product_name(d.item_name) norm_name,
-      btrim(d.item_name) trimmed_name, case when d.has_reference_price then d.reference_unit_price_minor
-        when r.customer_demand_id is null then d.max_unit_price_minor end price
+      private.trim_product_name(d.item_name) trimmed_name, case when d.has_reference_price then d.reference_unit_price_minor
+        when p_include_max_fallback and r.customer_demand_id is null then d.max_unit_price_minor end price
     from private.field_task_locations l
     join private.task_booth_effective_requests d on (d.team_id,d.event_id,d.id)=(l.team_id,l.event_id,l.source_request_id)
     join public.source_requests r on r.id=d.id
@@ -401,15 +547,17 @@ language sql stable security invoker set search_path='' as $$
     order by booth_group_id, norm_name, count(*) desc, min(task_id::text) collate "C" asc, trimmed_name collate "C" asc
   ), products as (
     select t.booth_group_id, n.canonical_name, count(*) usage_count,
-      case when p_include_prices and count(distinct t.price) filter (where t.price is not null)=1 then min(t.price) end consensus_price
+      case when p_include_prices and count(distinct t.price) filter (where t.price is not null)=1 then min(t.price) end consensus_price,
+      p_include_prices and count(distinct t.price) filter (where t.price is not null)>1 price_conflict
     from tasks t join names n using (booth_group_id, norm_name)
     group by t.booth_group_id, t.norm_name, n.canonical_name
   )
   select p.booth_group_id, jsonb_agg(jsonb_build_object('name',p.canonical_name,'referenceUnitPriceMinor',p.consensus_price)
+    || case when p.price_conflict then '{"priceConflict":true}'::jsonb else '{}'::jsonb end
     order by p.usage_count desc, p.canonical_name collate "C" asc)
   from products p group by p.booth_group_id;
 $$;
-revoke all on function private.event_booth_existing_products(uuid,uuid,boolean) from public, anon, authenticated, service_role;
+revoke all on function private.event_booth_existing_products(uuid,uuid,boolean,boolean) from public, anon, authenticated, service_role;
 
 create or replace function private.task_entry_catalog(p_team_id uuid,p_event_id uuid) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
@@ -445,7 +593,7 @@ begin
     where (l.team_id,l.event_id)=(p_team_id,p_event_id) and l.archived_at is null
     group by l.booth_group_id
   ), booth_products as materialized (
-    select booth_group_id,items from private.event_booth_existing_products(p_team_id,p_event_id,true)
+    select booth_group_id,items from private.event_booth_existing_products(p_team_id,p_event_id,true,true)
   ), halls as (
     select l.event_day,h.id,h.name,v.id venue_id,v.name venue_name,m.id map_id,m.template_snapshot
     from locations l
@@ -525,7 +673,7 @@ language sql stable set search_path='' as $$
   ), occupied as materialized (
     select distinct booth_group_id from private.field_task_locations where (team_id,event_id)=(p_team,p_event) and archived_at is null
   ), booth_products as materialized (
-    select booth_group_id,items from private.event_booth_existing_products(p_team,p_event,p_include_prices)
+    select booth_group_id,items from private.event_booth_existing_products(p_team,p_event,p_include_prices,false)
   ), halls as (
     select h.id,h.name,v.name venue,l.event_day,m.id map_id,
       case when m.id is not null then jsonb_strip_nulls(jsonb_build_object('format',m.template_snapshot#>'{rules,format}',

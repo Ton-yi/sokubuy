@@ -6,12 +6,14 @@ export { normalizeProductName } from '../domain/product-names.ts';
 export type BoothExistingProductSource = {
   name: string;
   referenceUnitPriceMinor: number | null;
+  priceConflict?: boolean;
 };
 
 export type BoothExistingProduct = {
   key: string;
   name: string;
   referenceUnitPriceMinor: number | null;
+  priceConflict?: boolean;
   referencePrices?: readonly number[];
 };
 
@@ -54,7 +56,8 @@ function validPrice(value: number | null | undefined): number | null {
   return value != null && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-function rowReferencePrice(row: BoothProductRowLike): number | null {
+function rowReferencePrice(row: BoothProductRowLike, allowMaxPriceFallback: boolean): number | null {
+  if (!allowMaxPriceFallback) return validPrice(row.referenceUnitPriceMinor);
   const price = suggestedPurchasePrice({
     referenceUnitPriceMinor: row.referenceUnitPriceMinor,
     maxUnitPriceMinor: row.maxUnitPriceMinor ?? null,
@@ -75,10 +78,12 @@ export function mergeBoothExistingProducts({
   catalogProducts = [],
   rows = [],
   hideReferencePrice = false,
+  allowMaxPriceFallback = true,
 }: {
   catalogProducts?: readonly BoothExistingProductSource[];
   rows?: readonly BoothProductRowLike[];
   hideReferencePrice?: boolean;
+  allowMaxPriceFallback?: boolean;
 }): BoothExistingProduct[] {
   type Bucket = {
     key: string;
@@ -87,6 +92,7 @@ export function mergeBoothExistingProducts({
     rowCount: number;
     rowNames: Map<string, { count: number; minId: string }>;
     prices: Set<number>;
+    priceConflict: boolean;
   };
 
   const buckets = new Map<string, Bucket>();
@@ -94,7 +100,7 @@ export function mergeBoothExistingProducts({
   function getBucket(key: string): Bucket {
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { key, catalogOrder: Number.MAX_SAFE_INTEGER, rowCount: 0, rowNames: new Map(), prices: new Set() };
+      bucket = { key, catalogOrder: Number.MAX_SAFE_INTEGER, rowCount: 0, rowNames: new Map(), prices: new Set(), priceConflict: false };
       buckets.set(key, bucket);
     }
     return bucket;
@@ -110,6 +116,7 @@ export function mergeBoothExistingProducts({
       bucket.catalogOrder = index;
     }
     if (!hideReferencePrice) {
+      if (item.priceConflict) bucket.priceConflict = true;
       const price = validPrice(item.referenceUnitPriceMinor);
       if (price !== null) bucket.prices.add(price);
     }
@@ -130,7 +137,7 @@ export function mergeBoothExistingProducts({
       bucket.rowNames.set(trimmed, { count: 1, minId: id });
     }
     if (!hideReferencePrice) {
-      const price = rowReferencePrice(row);
+      const price = rowReferencePrice(row, allowMaxPriceFallback);
       if (price !== null) bucket.prices.add(price);
     }
   });
@@ -146,11 +153,15 @@ export function mergeBoothExistingProducts({
     }
     if (!name) continue;
     const sortedPrices = [...bucket.prices].sort((a, b) => a - b);
-    const referenceUnitPriceMinor = hideReferencePrice ? null : sortedPrices.length === 1 ? sortedPrices[0] : null;
+    const hasConflict = !hideReferencePrice && (bucket.priceConflict || sortedPrices.length > 1);
+    const referenceUnitPriceMinor = hideReferencePrice || hasConflict || sortedPrices.length !== 1
+      ? null
+      : sortedPrices[0];
     resolved.push({
       key: bucket.key,
       name,
       referenceUnitPriceMinor,
+      ...(hasConflict ? { priceConflict: true } : {}),
       ...(!hideReferencePrice && sortedPrices.length > 1 ? { referencePrices: sortedPrices } : {}),
       rowCount: bucket.rowCount,
       catalogOrder: bucket.catalogOrder,

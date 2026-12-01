@@ -1,5 +1,5 @@
 import type { FieldBoothTodo } from './field-booth-todos.ts';
-import type { BoothPurchaseDraft } from './field-booth-purchase.ts';
+import type { BoothPurchaseDraft, BoothPurchasePreparedPayload } from './field-booth-purchase.ts';
 import type { FieldTaskState } from './field-operations.ts';
 import { operationId } from './id.ts';
 
@@ -9,7 +9,7 @@ type BoothAttempt = {
 };
 
 // Purchases already on devices have no kind field.
-export type BoothPurchaseAttempt = BoothAttempt & { kind?: 'purchase'; draft: BoothPurchaseDraft };
+export type BoothPurchaseAttempt = BoothAttempt & { kind?: 'purchase'; draft: BoothPurchaseDraft; preparedPayload?: BoothPurchasePreparedPayload };
 export type BoothCompletionAttempt = BoothAttempt & {
   kind: 'completion';
   target: boolean;     // Immutable RPC input once a worker can have started sending it.

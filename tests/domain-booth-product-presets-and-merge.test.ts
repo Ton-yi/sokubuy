@@ -39,7 +39,7 @@ test('catalog and customer rows share one suggestion, exposing only the permitte
   assert.deepEqual(known, [{ key: 'new', name: 'new', referenceUnitPriceMinor: 500 }]);
   const conflict = [...catalogProducts, { name: 'NEW', referenceUnitPriceMinor: 600 }];
   assert.deepEqual(mergeBoothExistingProducts({ catalogProducts: conflict, rows }),
-    [{ key: 'new', name: 'new', referenceUnitPriceMinor: null, referencePrices: [500, 600] }]);
+    [{ key: 'new', name: 'new', referenceUnitPriceMinor: null, referencePrices: [500, 600], priceConflict: true }]);
   assert.deepEqual(mergeBoothExistingProducts({ catalogProducts: conflict, rows, hideReferencePrice: true }),
     [{ key: 'new', name: 'new', referenceUnitPriceMinor: null }]);
   const suggestions = mergeBoothExistingProducts({ catalogProducts: ['renew', 'new book', 'new', 'book'].map(name =>
@@ -56,6 +56,17 @@ test('preset lookup uses the selected booth or joined booth directory', () => {
   assert.deepEqual(resolveBoothCatalogProducts(catalog, { boothId: 'A', joinedBoothId: 'B' }), joined);
   assert.deepEqual(resolveBoothCatalogProducts(catalog, { eventBoothId: 'AB' }), joined);
   assert.deepEqual(resolveBoothCatalogProducts(catalog, { joinedBoothId: 'missing' }), []);
+});
+
+test('a catalog conflict survives a single priced customer and a legacy budget is optional as a preset source', () => {
+  const catalogProducts = [{ name: '新刊', referenceUnitPriceMinor: null, priceConflict: true }];
+  const [conflict] = mergeBoothExistingProducts({ catalogProducts, rows: [demand('A', 500)] });
+  assert.equal(conflict.referenceUnitPriceMinor, null);
+  assert.equal(conflict.priceConflict, true);
+  const rows = [demand('B', null, { referenceUnitPriceMinor: undefined, maxUnitPriceMinor: 800 })];
+  assert.equal(mergeBoothExistingProducts({ rows })[0].referenceUnitPriceMinor, 800);
+  assert.deepEqual(mergeBoothExistingProducts({ rows, allowMaxPriceFallback: false }),
+    [{ key: '新刊', name: '新刊', referenceUnitPriceMinor: null }]);
 });
 
 test('wire keys preserve a single raw spelling, then rank variants by frequency, unit preference and ASCII task ID', () => {

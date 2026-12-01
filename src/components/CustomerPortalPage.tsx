@@ -1333,6 +1333,7 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
       catalogProducts: selected?.existingProducts ?? [],
       rows: ownRows,
       hideReferencePrice: !showRef,
+      allowMaxPriceFallback: false,
     });
   }, [field.booth, field.joined, field.locationError, selected, existingTasks, showRef]);
   return <form className="customer-portal-detail customer-portal-detail__form" data-ui-scene={portalScene} onSubmit={submit}
@@ -2343,6 +2344,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         catalogProducts: catalogItems,
         rows: ownBoothTasks,
         hideReferencePrice: fieldPolicy.referenceUnitPriceMinor === 'hidden',
+        allowMaxPriceFallback: false,
       });
       detail = <TaskDetail scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts} managed={managedTask} portal={portal}
         canEdit={canEdit} canRemove={canRemove} fieldPolicy={fieldPolicy}

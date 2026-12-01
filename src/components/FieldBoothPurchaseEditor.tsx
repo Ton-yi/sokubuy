@@ -83,8 +83,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
   const baseline = useMemo(() => initialBoothPurchaseInput(rows, products, states, versions), [rows, products, states, versions]);
-  const initial = useMemo(() => restoredDraft ? fromBoothSubmission(restoredDraft, versions, restoredOperationId)
-    : baseline, [restoredDraft, restoredOperationId, versions, baseline]);
+  const initial = useMemo(() => restoredDraft ? fromBoothSubmission(restoredDraft, versions, restoredOperationId, products)
+    : baseline, [restoredDraft, restoredOperationId, versions, products, baseline]);
   const sheetLayers = useContext(FieldSheetLayers);
   const [draft, setDraft] = useState<{ id: string; input: BoothPurchaseInput; legacyRetry?: boolean }>();
   const [ready, setReady] = useState(false);

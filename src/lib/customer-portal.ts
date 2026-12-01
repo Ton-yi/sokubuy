@@ -1357,9 +1357,13 @@ function decodeOptionalExistingProducts(value: unknown, message: string): BoothE
       && !isNonNegativeSafeInt(item.referenceUnitPriceMinor)) {
       throw new Error(message);
     }
+    if (item.priceConflict !== undefined && typeof item.priceConflict !== 'boolean') {
+      throw new Error(message);
+    }
     return {
       name: item.name,
       referenceUnitPriceMinor: item.referenceUnitPriceMinor === undefined ? null : item.referenceUnitPriceMinor,
+      ...(item.priceConflict ? { priceConflict: true } : {}),
     };
   });
 }

@@ -162,6 +162,72 @@ test('reopening mixed receipts counts each unallocated product once and preserve
   assert.equal(value.note, '限购\n旧记录');
 });
 
+function allocatedSplitReceipt(secondPrice: number, withRequested = true) {
+  const rows = [demand('A', { quantityRequested: 2 }), demand('B', { quantityRequested: 2, referenceUnitPriceMinor: null })];
+  const keys = [JSON.stringify(['场刊', 500, '件']), 'old opaque member key'];
+  const prices = [500, secondPrice];
+  const receipt: NonNullable<FieldTaskState['boothPurchase']> = {
+    id: 'historical', outcome: 'purchased', amountSource: 'products', amountMinor: 1500 + 3 * secondPrice,
+    note: '含两件未分配', pendingAllocation: false, products: keys.map((key, i) => ({
+      key, quantity: 3, ...(withRequested && { requestedQuantity: 2 }), actualUnitPriceMinor: prices[i], amountMinor: 3 * prices[i],
+    })),
+  };
+  const states = new Map<string, FieldTaskState>(rows.map((row, i) => [row.taskId, {
+    taskId: row.taskId, version: '2', executionStatus: 'done', resultStatus: 'purchased', provisional: null,
+    boothPurchase: { ...receipt, memberProductKey: keys[i] },
+    purchase: { id: row.taskId, quantity: 2, amountMinor: 2 * prices[i], unitPriceMinor: prices[i],
+      resultStatus: 'purchased', note: '', recordedBy: 'buyer', recordedAt: '2026-12-01' },
+  }]));
+  return { rows, states, receipt };
+}
+
+test('reopening and resaving a split receipt retains all six copies and the full payment after four copies were allocated', () => {
+  for (const price of [500, 600]) {
+    const { rows, states, receipt } = allocatedSplitReceipt(price);
+    const products = fieldBoothProductGroups(rows);
+    const input = initialBoothPurchaseInput(rows, products, states, {});
+    const key = products[0].key;
+    assert.deepEqual(input.counts, { [key]: '6' });
+    assert.deepEqual(input.unitPrices, { [key]: price === 500 ? '500' : '' });
+    assert.equal(input.amountSource, price === 500 ? 'products' : 'manual');
+    assert.equal(input.amount, String(receipt.amountMinor));
+    const saved = boothPurchaseSubmission(input, products);
+    assert.equal(saved.amountMinor, receipt.amountMinor);
+    assert.deepEqual(saved.products, [{ key, quantity: 6, actualUnitPriceMinor: price === 500 ? 500 : null }]);
+  }
+});
+
+test('mixed receipts include surplus only for a fully represented product with requested quantities', () => {
+  for (const withRequested of [true, false]) {
+    const { rows, states, receipt } = allocatedSplitReceipt(600, withRequested);
+    const third = demand('C');
+    const member = states.get('A')!;
+    states.set('C', { ...member, taskId: 'C', boothPurchase: {
+      id: 'later', outcome: 'purchased', note: '再购', amountMinor: 500, pendingAllocation: false,
+      products: [{ key: receipt.products[0].key, quantity: 1, requestedQuantity: 1, amountMinor: 500, actualUnitPriceMinor: 500 }],
+    }, purchase: { ...member.purchase!, id: 'C', quantity: 1, amountMinor: 500 } });
+    const all = [...rows, third];
+    const [product] = fieldBoothProductGroups(all);
+    const input = initialBoothPurchaseInput(all, [product], states, {});
+    assert.equal(input.counts[product.key], withRequested ? '7' : '5');
+    assert.equal(input.amount, withRequested ? '3800' : '2700');
+    assert.equal(input.amountSource, 'manual');
+    assert.equal(input.unitPrices?.[product.key], '');
+  }
+  const { rows, states, receipt } = allocatedSplitReceipt(500);
+  // A newer receipt is also present, but only one of two members of the old line is in this slice.
+  const first = states.get('A')!;
+  states.set('A', { ...first, boothPurchase: { ...first.boothPurchase!, products: [
+    { ...receipt.products[0], requestedQuantity: 4, quantity: 6, amountMinor: 3000 },
+  ] } });
+  const second = states.get('B')!;
+  states.set('B', { ...second, boothPurchase: { ...second.boothPurchase!, id: 'later', products: [receipt.products[1]] } });
+  const products = fieldBoothProductGroups(rows);
+  const input = initialBoothPurchaseInput(rows, products, states, {});
+  assert.equal(input.counts[products[0].key], '5');
+  assert.equal(input.amount, '2500');
+});
+
 
 test('observed prices and quantities recalculate the visible total without distributing a manual total back to goods', () => {
   const rows = [demand('first', { quantityRequested: 3 }), demand('second', { itemName: '吊饰', referenceUnitPriceMinor: null })];

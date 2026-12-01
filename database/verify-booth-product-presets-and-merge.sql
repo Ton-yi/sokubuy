@@ -4,13 +4,15 @@ set local plpgsql.check_asserts = on;
 set local lock_timeout = '5s';
 set local statement_timeout = '90s';
 
-create function pg_temp.seed_product(b uuid, task uuid, customer uuid, name text, price bigint, unit text)
+create function pg_temp.seed_product(b uuid, task uuid, customer uuid, name text, price bigint, unit text, is_reference boolean default false)
 returns void language plpgsql as $$
 declare req uuid;
 begin
   insert into public.source_requests(team_id,event_id,event_booth_id,requested_booth_code,payload_hash,
-    item_name,quantity_requested,max_unit_price_minor,unit_label,customer_id,note)
-  select team_id,event_id,id,normalized_booth_code,repeat('a',64),name,1,price,coalesce(unit,'件'),customer,'private order note'
+    item_name,quantity_requested,max_unit_price_minor,unit_label,customer_id,note,source_system,external_request_id,reference_unit_price_minor)
+  select team_id,event_id,id,normalized_booth_code,repeat('a',64),name,1,case when not is_reference then price end,
+    coalesce(unit,'件'),customer,'private order note',case when is_reference then 'stallrun.field.temporary' else 'legacy-import' end,
+    task::text,case when is_reference then price end
     from public.event_booths where id=b returning id into strict req;
   insert into public.booth_tasks(id,team_id,event_id,event_booth_id,source_request_id)
     select task,team_id,event_id,id,req from public.event_booths where id=b;
@@ -36,7 +38,8 @@ declare
     {"id":"legacy","prefix":"A","number":3,"split":"single","geometry":{"x":0.5,"y":0.1,"width":0.1,"height":0.1}}]}';
   role_name text; fn regprocedure; tok text; readonly_tok text; link_id uuid;
   policy jsonb:=private.customer_portal_default_field_policy(); catalog jsonb; snap jsonb; g record;
-  single_items jsonb:='[{"name":"book","referenceUnitPriceMinor":null},{"name":"\"Pin\"","referenceUnitPriceMinor":0}]';
+  single_items jsonb:='[{"name":"book","referenceUnitPriceMinor":null,"priceConflict":true},{"name":"\"Pin\"","referenceUnitPriceMinor":0}]';
+  portal_items jsonb:=jsonb_set(single_items,'{1,referenceUnitPriceMinor}','null');
   joined_items jsonb:='[{"name":"Art","referenceUnitPriceMinor":850}]';
   hidden_joined jsonb:=jsonb_set(joined_items,'{0,referenceUnitPriceMinor}','null');
   merged_key text:='["book",null,"冊"]'; wire text; lines jsonb; products jsonb; payload jsonb;
@@ -45,8 +48,9 @@ declare
   extra_key text:=jsonb_build_array('Sticker',0,'件')::text; old_tasks uuid[]; sticker uuid:=gen_random_uuid();
 begin
   foreach fn in array array['private.normalize_product_name(text)'::regprocedure,
+    'private.trim_product_name(text)'::regprocedure,
     'private.field_booth_product_groups_for_tasks(uuid,uuid,uuid[])'::regprocedure,
-    'private.event_booth_existing_products(uuid,uuid,boolean)'::regprocedure,
+    'private.event_booth_existing_products(uuid,uuid,boolean,boolean)'::regprocedure,
     'private.customer_portal_catalog_with_prices(uuid,uuid,jsonb,boolean)'::regprocedure,
     'private.customer_portal_catalog(uuid,uuid,jsonb)'::regprocedure] loop
     foreach role_name in array array['anon','authenticated','service_role'] loop
@@ -54,6 +58,8 @@ begin
     end loop;
   end loop;
   assert private.normalize_product_name(E'  ＡＲＴ　\tBook  ')='art book';
+  assert private.normalize_product_name(U&'\FEFF\0009Ｂook\000D\2028')='book';
+  assert private.trim_product_name(U&'\00A0\1680\000Abook\3000Book\2029\FEFF')=U&'book\3000Book';
   assert private.normalize_product_name('   ')='   ' and private.normalize_product_name(null)='';
 
   insert into auth.users(id) values(actor);
@@ -77,13 +83,13 @@ begin
     (team,c1,'fixture','one','Private first customer'),(team,c2,'fixture','two','Private second customer');
   select array_agg(id order by id) into ids from (select gen_random_uuid() id from generate_series(1,4)) s;
   perform pg_temp.seed_product(single_b,ids[1],c1,'Book',null,null);
-  perform pg_temp.seed_product(single_b,ids[2],c2,'ＢＯＯＫ',500,'冊');
-  perform pg_temp.seed_product(single_b,ids[3],c1,'  book  ',700,'件');
+  perform pg_temp.seed_product(single_b,ids[2],c2,'ＢＯＯＫ',500,'冊',true);
+  perform pg_temp.seed_product(single_b,ids[3],c1,U&'\0009book\FEFF',700,'件',true);
   perform pg_temp.seed_product(single_b,ids[4],c2,'book',null,'冊');
   perform pg_temp.seed_product(single_b,pin,c1,'  "Pin"  ',0,null);
   perform pg_temp.seed_product(single_b,archived,c1,'Archived',99,null);
   update public.booth_tasks set archived_at=now() where id=archived;
-  perform pg_temp.seed_product(other_day,gen_random_uuid(),c1,'Book',9000,null);
+  perform pg_temp.seed_product(other_day,gen_random_uuid(),c1,'Book',3000,null);
 
   -- Trimmed-name popularity, deterministic task-ID ties, and preference for a specific unit.
   select * into strict g from private.field_edit_products(team,ev,single_b,day1) where wire_key=merged_key;
@@ -113,18 +119,20 @@ begin
   assert pg_temp.catalog_booth(catalog,half_a)#>'{joinedBooth,existingProducts}'=joined_items;
   assert pg_temp.catalog_booth(catalog,half_b)#>'{joinedBooth,existingProducts}'=joined_items;
   assert pg_temp.catalog_booth(catalog,historic)->'existingProducts'='[]';
-  assert pg_temp.catalog_booth(catalog,other_day)->'existingProducts'='[{"name":"Book","referenceUnitPriceMinor":9000}]';
+  assert pg_temp.catalog_booth(catalog,other_day)->'existingProducts'='[{"name":"Book","referenceUnitPriceMinor":3000}]';
   joined_id:=(pg_temp.catalog_booth(catalog,half_a)#>>'{joinedBooth,id}')::uuid;
   result:=public.create_customer_portal_link(team,ev,gen_random_uuid(),null,'Portal reader','editable');
   tok:=result->>'token'; link_id:=(result#>>'{link,linkId}')::uuid;
   readonly_tok:=public.create_customer_portal_link(team,ev,gen_random_uuid(),null,'Read only','read_only')->>'token';
   reset role;
-  assert pg_temp.catalog_booth(private.customer_portal_catalog(team,ev,'[]'),single_b)->'existingProducts'=single_items;
+  assert pg_temp.catalog_booth(private.customer_portal_catalog(team,ev,'[]'),single_b)->'existingProducts'=portal_items;
+  update private.customer_portal_links set field_policy_override=policy||'{"maxUnitPriceMinor":"hidden"}' where id=link_id;
   perform set_config('request.jwt.claim.sub','',true);
   perform set_config('request.jwt.claims','{"role":"anon"}',true);
   set local role anon;
   snap:=public.customer_portal_snapshot(tok);
-  assert snap->'tasks'='[]' and pg_temp.catalog_booth(snap->'catalog',single_b)->'existingProducts'=single_items;
+  assert snap->'tasks'='[]' and pg_temp.catalog_booth(snap->'catalog',single_b)->'existingProducts'=portal_items;
+  assert pg_temp.catalog_booth(snap->'catalog',other_day)->'existingProducts'='[{"name":"Book","referenceUnitPriceMinor":null}]';
   assert pg_temp.catalog_booth(snap->'catalog',half_a)->'existingProducts'='[]';
   assert pg_temp.catalog_booth(snap->'catalog',half_b)#>'{joinedBooth,existingProducts}'=joined_items;
   assert public.customer_portal_snapshot(readonly_tok)->'catalog'='null';
@@ -132,7 +140,7 @@ begin
   update private.customer_portal_links set field_policy_override=policy||'{"referenceUnitPriceMinor":"hidden"}' where id=link_id;
   set local role anon;
   catalog:=public.customer_portal_snapshot(tok)->'catalog';
-  assert pg_temp.catalog_booth(catalog,single_b)->'existingProducts'=jsonb_set(single_items,'{1,referenceUnitPriceMinor}','null');
+  assert pg_temp.catalog_booth(catalog,single_b)->'existingProducts'=(portal_items #- '{0,priceConflict}');
   assert pg_temp.catalog_booth(catalog,half_b)#>'{joinedBooth,existingProducts}'=hidden_joined;
   reset role;
   update private.customer_portal_links set field_policy_override=policy||'{"allowAdd":false}' where id=link_id;

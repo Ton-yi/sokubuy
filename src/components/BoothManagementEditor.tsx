@@ -299,23 +299,31 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
 
   useEffect(() => { onDirtyChangeRef.current?.(dirty); }, [dirty]);
 
-  const boothExistingProducts = useMemo(() => mergeBoothExistingProducts({
-    catalogProducts,
-    rows: base.tasks.map(task => {
-      const current = values.items[task.row.taskId];
-      const rawPrice = current?.referencePrice.normalize('NFKC').trim() ?? '';
-      const referenceUnitPriceMinor = current
-        ? (rawPrice && /^\d+$/u.test(rawPrice) && Number.isSafeInteger(Number(rawPrice)) ? Number(rawPrice) : null)
-        : task.row.referenceUnitPriceMinor;
-      return {
-        taskId: task.row.taskId,
-        itemName: current?.itemName ?? task.row.itemName,
-        referenceUnitPriceMinor,
-        maxUnitPriceMinor: task.row.maxUnitPriceMinor,
-        customerDemandId: task.row.customerDemandId,
-      };
-    }),
-  }), [catalogProducts, base.tasks, values.items]);
+  const taskProductRows = useMemo(() => base.tasks.map(task => {
+    const current = values.items[task.row.taskId];
+    const rawPrice = current?.referencePrice.normalize('NFKC').trim() ?? '';
+    const referenceUnitPriceMinor = current
+      ? (rawPrice && /^\d+$/u.test(rawPrice) && Number.isSafeInteger(Number(rawPrice)) ? Number(rawPrice) : null)
+      : task.row.referenceUnitPriceMinor;
+    return {
+      taskId: task.row.taskId,
+      itemName: current?.itemName ?? task.row.itemName,
+      referenceUnitPriceMinor,
+      maxUnitPriceMinor: task.row.maxUnitPriceMinor,
+      customerDemandId: task.row.customerDemandId,
+    };
+  }), [base.tasks, values.items]);
+
+  const existingProductsByTaskId = useMemo(() => {
+    const map = new Map<string, BoothExistingProduct[]>();
+    for (const task of base.tasks) {
+      map.set(task.row.taskId, mergeBoothExistingProducts({
+        catalogProducts,
+        rows: taskProductRows.filter(row => row.taskId !== task.row.taskId),
+      }));
+    }
+    return map;
+  }, [catalogProducts, base.tasks, taskProductRows]);
 
   function update(change: (values: Values) => Values) {
     if (!canEdit || busy || stale || conflict) return;
@@ -514,7 +522,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
           return <ItemEditor key={task.row.taskId} scope={scope} task={task} item={item}
             onDelete={() => onDelete([task])} writable={!inputsDisabled} dirty={dirtyItem}
             expanded={expandedTaskIds.has(task.row.taskId)}
-            existingProducts={boothExistingProducts}
+            existingProducts={existingProductsByTaskId.get(task.row.taskId) ?? []}
             onToggle={() => toggleExpanded(task.row.taskId)}
             navigationDisabled={navigationDisabled} onOpenTask={onOpenTask} onChange={next => update(previous => ({
               ...previous, items: { ...previous.items, [task.row.taskId]: { ...previous.items[task.row.taskId], ...next } },

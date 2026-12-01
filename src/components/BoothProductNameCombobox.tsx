@@ -88,9 +88,9 @@ export default function BoothProductNameCombobox({
 
   const choices = useMemo(() => {
     if (!hasProducts) return [];
-    if (browseAll || hasExactMatch) return products.slice(0, MAX_CHOICES);
+    if (browseAll) return products.slice(0, MAX_CHOICES);
     return filterBoothExistingProducts(products, value).slice(0, MAX_CHOICES);
-  }, [products, value, hasProducts, browseAll, hasExactMatch]);
+  }, [products, value, hasProducts, browseAll]);
 
   const expanded = open && showChevron && choices.length > 0;
   const focusedOption = active >= 0 ? choices[active] : undefined;
@@ -141,10 +141,16 @@ export default function BoothProductNameCombobox({
         required={required}
         data-product-name
         onFocus={() => {
-          if (showChevron) setOpen(true);
+          if (showChevron) {
+            setOpen(true);
+            if (hasExactMatch) setBrowseAll(true);
+          }
         }}
         onClick={() => {
-          if (showChevron) setOpen(true);
+          if (showChevron) {
+            if (!open && hasExactMatch) setBrowseAll(true);
+            setOpen(true);
+          }
         }}
         onChange={event => {
           onChange(event.currentTarget.value);
@@ -226,6 +232,12 @@ export default function BoothProductNameCombobox({
                   priceNode = (
                     <span className="booth-product-combo__price ui-mono" data-tone="conflict">
                       {describePriceRange(prices)}
+                    </span>
+                  );
+                } else if (option.priceConflict) {
+                  priceNode = (
+                    <span className="booth-product-combo__price" data-tone="conflict">
+                      多个参考价
                     </span>
                   );
                 } else {
