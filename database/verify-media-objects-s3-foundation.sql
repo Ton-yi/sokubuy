@@ -96,6 +96,23 @@ begin
     perform public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,actor,team,null,'image/png',128);
     begin perform public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,manager,team,null,'image/png',128);
       raise exception 'Overlapping manager reservation accepted'; exception when serialization_failure then null; end;
+    declare stale_id uuid; stale_retry jsonb; stale_cleanup jsonb;
+    begin
+      select id into strict stale_id from private.media_objects where logical_bucket=map_bucket and logical_path=pending_map;
+      update private.media_objects set created_at=clock_timestamp()-interval '15 minutes' where id=stale_id;
+      stale_retry:=public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,actor,team,null,'image/png',128);
+      if stale_retry->>'status'<>'pending' or (stale_retry->>'id')::uuid is distinct from stale_id then
+        raise exception 'Stale same-owner pending reservation lost upload identity'; end if;
+      update private.media_objects set created_at=clock_timestamp()-interval '15 minutes' where id=stale_id;
+      stale_cleanup:=public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,manager,team,null,'image/png',128);
+      if stale_cleanup->>'status'<>'cleanup_required' or (stale_cleanup->>'id')::uuid is distinct from stale_id
+        or (stale_cleanup->>'owner_id')::uuid is distinct from actor then
+        raise exception 'Stale cross-owner pending reservation skipped cleanup'; end if;
+      perform public.media_abort_pending_upload(stale_id,actor,false);
+      perform public.media_abort_pending_upload(stale_id,actor,true);
+      if public.media_register_pending_upload(map_bucket,pending_map,team::text,pending_map,null,manager,team,null,'image/png',128)->>'status'<>'pending' then
+        raise exception 'Manager reservation failed after stale cleanup'; end if;
+    end;
     perform set_config('request.jwt.claim.sub',actor::text,true);
     perform set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated','is_anonymous',false)::text,true);
   end;

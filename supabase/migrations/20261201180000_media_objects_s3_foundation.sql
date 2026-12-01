@@ -231,16 +231,32 @@ begin
     elsif existing.owner_id is distinct from p_owner_id then raise insufficient_privilege; end if;
     return jsonb_build_object('status','already_exists');
   end if;
-  if existing.status='pending' and existing.created_at>cutoff then
-    if p_bucket='stallrun-map-drafts' and existing.owner_id is distinct from p_owner_id then raise serialization_failure; end if;
-    if existing.owner_id is distinct from p_owner_id then raise insufficient_privilege; end if;
-    if (existing.byte_size,existing.mime_type,existing.sha256,existing.storage_bucket,existing.object_key)
-        is distinct from (p_byte_size,p_mime_type,p_sha256,p_storage_bucket,p_object_key) then raise serialization_failure; end if;
-    update private.media_objects set created_at=clock_timestamp() where id=existing.id;
-    return jsonb_build_object('id',existing.id,'status','pending');
+  if existing.status='pending' then
+    if existing.owner_id is not distinct from p_owner_id
+      and (existing.byte_size,existing.mime_type,existing.sha256,existing.storage_bucket,existing.object_key)
+        is not distinct from (p_byte_size,p_mime_type,p_sha256,p_storage_bucket,p_object_key) then
+      if existing.created_at<=cutoff and p_owner_id is not null
+        and (select count(*) from private.media_objects where owner_id=p_owner_id and status='pending' and created_at>cutoff)>=60 then
+        raise exception 'Too many pending uploads' using errcode='54000'; end if;
+      update private.media_objects set created_at=clock_timestamp() where id=existing.id;
+      return jsonb_build_object('id',existing.id,'status','pending');
+    end if;
+    if existing.created_at>cutoff then
+      if p_bucket='stallrun-map-drafts' and existing.owner_id is distinct from p_owner_id then raise serialization_failure; end if;
+      if existing.owner_id is distinct from p_owner_id then raise insufficient_privilege; end if;
+      raise serialization_failure;
+    end if;
+    if existing.owner_id is not null and existing.storage_deleted_at is null then
+      return jsonb_build_object('status','cleanup_required','id',existing.id,'owner_id',existing.owner_id,
+        'storage_bucket',existing.storage_bucket,'object_key',existing.object_key);
+    end if;
   end if;
   if existing.status in ('aborted','discarded') and existing.discarded_at>cutoff
     and (existing.storage_deleted_at is null or existing.status='discarded') then raise serialization_failure; end if;
+  if existing.status='aborted' and existing.storage_deleted_at is null and existing.owner_id is not null then
+    return jsonb_build_object('status','cleanup_required','id',existing.id,'owner_id',existing.owner_id,
+      'storage_bucket',existing.storage_bucket,'object_key',existing.object_key);
+  end if;
   if existing.owner_id is distinct from p_owner_id and existing.created_at>cutoff then raise insufficient_privilege; end if;
   if (select count(*) from private.media_objects where owner_id=p_owner_id and status='pending' and created_at>cutoff)>=60 then
     raise exception 'Too many pending uploads' using errcode='54000'; end if;

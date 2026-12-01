@@ -113,7 +113,8 @@ function request(body: Args, bearer = true) {
 }
 test('gateway authorizes as caller, binds the reservation to the owner and claims pending bytes before DELETE', async t => {
   let status = 'pending', length: number | null = 3, headCode = 200, deleteCode = 204, reservation = uploadId;
-  let storageDeleted = false;
+  let storageDeleted = false, staleCleanup = false;
+  const staleId = randomUUID(), staleOwner = randomUUID();
   const events: string[] = [];
   const row = { id: uploadId, byte_size: 3, mime_type: 'image/png', object_key: key, storage_bucket: config.bucket, owner_id: owner, logical_path: 'path' };
   const caller = {    
@@ -136,7 +137,18 @@ test('gateway authorizes as caller, binds the reservation to the owner and claim
       return { objects: [row], fallbackPaths: ['legacy'] };
     }
     if (name === 'media_mark_discarded') return { objects: [row], fallbackPaths: ['legacy'] };
-    if (name === 'media_register_pending_upload') { assert.equal(args.p_owner_id, owner); return { id: uploadId, status: 'pending' }; }
+    if (name === 'media_register_pending_upload') {
+      assert.equal(args.p_owner_id, owner);
+      if (staleCleanup) {
+        staleCleanup = false;
+        return { status: 'cleanup_required', id: staleId, owner_id: staleOwner, storage_bucket: config.bucket, object_key: row.object_key };
+      }
+      return { id: uploadId, status: 'pending' };
+    }
+    if (name === 'media_abort_pending_upload' && args.p_upload_id === staleId) {
+      assert.equal(args.p_owner_id, staleOwner);
+      return { ...row, id: staleId, owner_id: staleOwner, status: 'aborted' };
+    }
     assert.equal(args.p_owner_id, owner); assert.equal(args.p_upload_id, uploadId);
     if (name === 'media_get_upload') return { ...row, status, storage_deleted_at: storageDeleted ? 'now' : null };
     if (name === 'media_finalize_upload') { assert.equal(args.p_verified_byte_size, 3); status = 'ready'; return { status }; }
@@ -183,6 +195,10 @@ test('gateway authorizes as caller, binds the reservation to the owner and claim
   assert.equal((await (await run(abort)).json()).cleanupPending, false);
   assert.equal(storageDeleted, true);
   assert.equal((await run(abort)).status, 409);
+  staleCleanup = true; reservation = staleId; events.length = 0; deleteCode = 204; headCode = 200;
+  assert.equal((await (await run(prepare)).json()).uploadId, uploadId);
+  assert.ok(events.includes('HEAD') && events.includes('DELETE'));
+  reservation = uploadId;
   assert.equal((await run({ ...abort, uploadId: [uploadId] })).status, 400);
   assert.equal((await run({ action: 'sign_portal_notice_reads', kind: 'portal', token: [token], paths: [] }, false)).status, 403);
   assert.equal((await run({ action: 'sign_reads', padding: 'é'.repeat(32768) })).status, 413);

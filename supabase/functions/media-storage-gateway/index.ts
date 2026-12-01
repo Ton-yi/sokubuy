@@ -86,11 +86,18 @@ export function createMediaGatewayHandler({ config, service, caller }: Gateway) 
         if (authorization.status !== 'authorized' || authorization.ownerId !== owner) throw new MediaError(403, 'Access denied');
         if (config.provider === 'supabase') return reply({ mode: 'supabase_fallback' });
         const key = buildMediaObjectKey(config.prefix, bucket, path);
-        const pending = await mediaRpc(service, 'media_register_pending_upload', {          
-...args, p_owner_id: owner, p_storage_bucket: config.bucket,
-          p_object_key: key, p_region: config.region, ...scopeFor(bucket, path)        
-});
+        const registerArgs = {
+          ...args, p_owner_id: owner, p_storage_bucket: config.bucket,
+          p_object_key: key, p_region: config.region, ...scopeFor(bucket, path)
+        };
+        let pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+        if (pending.status === 'cleanup_required') {
+          const cleaned = await abort(service, config, { p_upload_id: pending.id, p_owner_id: pending.owner_id });
+          if (!cleaned) throw new MediaError(409, 'Previous upload cleanup is still pending');
+          pending = await mediaRpc(service, 'media_register_pending_upload', registerArgs);
+        }
         if (pending.status === 'already_exists') return reply({ mode: 'already_exists' });
+        if (pending.status !== 'pending' || typeof pending.id !== 'string') throw new MediaError(409, 'Upload reservation is unavailable');
         const putUrl = await presignS3PutUrl({ config, key, contentType: body.mimeType, contentLength: body.byteSize, uploadId: pending.id });
         return reply({ mode: 's3', uploadId: pending.id, putUrl, headers: { 'content-type': body.mimeType, 'if-none-match': '*', 'x-amz-meta-upload-id': pending.id } });
       }
