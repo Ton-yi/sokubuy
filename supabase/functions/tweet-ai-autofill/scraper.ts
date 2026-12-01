@@ -567,26 +567,63 @@ async function scrapeViaXApiV2(
   };
 }
 
+function computeAttemptTimeoutMs(
+  perAttemptMs: number,
+  deadlineAt?: number,
+  signal?: AbortSignal,
+): number | null {
+  if (signal?.aborted) return null;
+  if (deadlineAt === undefined) return Math.max(1, perAttemptMs);
+  const remaining = deadlineAt - Date.now();
+  if (remaining <= 0) return null;
+  return Math.max(1, Math.min(perAttemptMs, remaining));
+}
+
+function buildAttemptSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([signal, timeoutSignal]);
+  }
+  return timeoutSignal;
+}
+
 export async function scrapeTweetWithFallback(
   statusId: string,
-  options?: { fetchImpl?: typeof fetch; xBearerToken?: string | null; timeoutMs?: number },
+  options?: {
+    fetchImpl?: typeof fetch;
+    xBearerToken?: string | null;
+    timeoutMs?: number;
+    deadlineAt?: number;
+    signal?: AbortSignal;
+  },
 ): Promise<ScrapedTweet | null> {
   if (typeof statusId !== 'string' || !STATUS_ID_RE.test(statusId)) return null;
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_SCRAPE_TIMEOUT_MS;
+  const deadlineAt = options?.deadlineAt;
+  const signal = options?.signal;
 
-  const fx = await scrapeViaFxTwitter(statusId, fetchImpl, timeoutMs);
+  const t1 = computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal);
+  if (t1 === null) return null;
+  const fx = await scrapeViaFxTwitter(statusId, fetchImpl, t1);
   if (fx) return fx;
 
-  const syndication = await scrapeViaSyndication(statusId, fetchImpl, timeoutMs);
+  const t2 = computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal);
+  if (t2 === null) return null;
+  const syndication = await scrapeViaSyndication(statusId, fetchImpl, t2);
   if (syndication) return syndication;
 
-  const vx = await scrapeViaVxTwitter(statusId, fetchImpl, timeoutMs);
+  const t3 = computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal);
+  if (t3 === null) return null;
+  const vx = await scrapeViaVxTwitter(statusId, fetchImpl, t3);
   if (vx) return vx;
 
   const bearerToken = options?.xBearerToken?.trim() ?? '';
   if (bearerToken) {
-    const xApi = await scrapeViaXApiV2(statusId, bearerToken, fetchImpl, timeoutMs);
+    const t4 = computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal);
+    if (t4 === null) return null;
+    const xApi = await scrapeViaXApiV2(statusId, bearerToken, fetchImpl, t4);
     if (xApi) return xApi;
   }
 
@@ -600,22 +637,29 @@ export async function fetchTweetImagesSafe(
     maxImages?: number;
     maxBytesPerImage?: number;
     timeoutMs?: number;
+    deadlineAt?: number;
+    signal?: AbortSignal;
   },
 ): Promise<FetchedTweetImage[]> {
   const fetchImpl = options?.fetchImpl ?? fetch;
   const maxImages = Math.max(0, Math.min(options?.maxImages ?? DEFAULT_MAX_IMAGES, DEFAULT_MAX_IMAGES));
   const maxBytesPerImage = Math.max(1, options?.maxBytesPerImage ?? DEFAULT_MAX_BYTES_PER_IMAGE);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
+  const deadlineAt = options?.deadlineAt;
+  const signal = options?.signal;
 
   const results: FetchedTweetImage[] = [];
   if (maxImages === 0 || !Array.isArray(mediaUrls)) return results;
 
   for (const rawUrl of mediaUrls) {
     if (results.length >= maxImages) break;
+    if (computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal) === null) break;
     const variants = buildPbsVariantUrls(rawUrl);
     if (variants.length === 0) continue;
 
     for (const candidateUrl of variants) {
+      const attemptTimeoutMs = computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal);
+      if (attemptTimeoutMs === null) return results;
       const valid = validatePbsImageUrl(candidateUrl);
       if (!valid) continue;
 
@@ -624,7 +668,7 @@ export async function fetchTweetImagesSafe(
         response = await fetchImpl(valid.href, {
           method: 'GET',
           redirect: 'error',
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: buildAttemptSignal(attemptTimeoutMs, signal),
         });
       } catch {
         continue;

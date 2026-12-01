@@ -31,7 +31,9 @@ const MAX_MANUAL_IMAGE_BYTES = 15 * 1024 * 1024;
 const CACHE_TTL_SECONDS = 86400;
 const PARSE_END_TO_END_TIMEOUT_MS = 75_000;
 const SCRAPE_TIER_TIMEOUT_MS = 5_000;
-const IMAGE_FETCH_TIMEOUT_MS = 10_000;
+const SCRAPE_STAGE_MAX_MS = 15_000;
+const IMAGE_FETCH_TIMEOUT_MS = 8_000;
+const IMAGE_STAGE_MAX_MS = 15_000;
 const MAX_PROVIDER_TIMEOUT_MS = 45_000;
 const MIN_STAGE_TIMEOUT_MS = 1_000;
 
@@ -788,10 +790,13 @@ export function createTweetAiAutofillHandler({
         }
 
         if (!scraped) {
+          const scrapeBudget = remainingBudgetMs(SCRAPE_STAGE_MAX_MS);
           const fresh = await scrapeTweetWithFallback(parsedTweetUrl.statusId, {
             fetchImpl,
             xBearerToken: budgetStatus.exhausted ? null : (env.get('X_BEARER_TOKEN') ?? null),
-            timeoutMs: remainingBudgetMs(SCRAPE_TIER_TIMEOUT_MS),
+            timeoutMs: Math.min(SCRAPE_TIER_TIMEOUT_MS, scrapeBudget),
+            deadlineAt: Math.min(parseDeadlineAt, Date.now() + scrapeBudget),
+            signal: request.signal,
           });
           if (fresh) {
             scraped = fresh;
@@ -833,10 +838,13 @@ export function createTweetAiAutofillHandler({
       const remainingAutoImageSlots = Math.max(0, MAX_MANUAL_IMAGES - manualImages.length);
       let fetchedImages: FetchedTweetImage[] = [];
       if (effectiveIncludeVision && scraped && scraped.mediaUrls.length > 0 && remainingAutoImageSlots > 0) {
+        const imageStageBudget = remainingBudgetMs(IMAGE_STAGE_MAX_MS);
         const rawFetched = await fetchTweetImagesSafe(scraped.mediaUrls, {
           fetchImpl,
           maxImages: remainingAutoImageSlots,
-          timeoutMs: remainingBudgetMs(IMAGE_FETCH_TIMEOUT_MS),
+          timeoutMs: Math.min(IMAGE_FETCH_TIMEOUT_MS, imageStageBudget),
+          deadlineAt: Math.min(parseDeadlineAt, Date.now() + imageStageBudget),
+          signal: request.signal,
         });
         fetchedImages = manualImages.length === 0
           ? rawFetched

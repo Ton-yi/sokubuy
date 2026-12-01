@@ -1362,4 +1362,31 @@ test('Edge Function tweet-ai-autofill and demand-images catalog verification run
   assert.equal(bypassBody.cacheHit, false, 'Parse cache MUST be bypassed when downloaded image set differs');
   assert.equal(bypassBody.draft.circleName, 'Fresh');
   assert.ok(rpcCalls.includes('tweet_ai_reserve_quota'));
+
+  // 4. Shared deadline stops fetchTweetImagesSafe before retrying subsequent images/variants
+  const scraperMod = await import(new URL('../supabase/functions/tweet-ai-autofill/scraper.ts', import.meta.url).href) as {
+    fetchTweetImagesSafe: (
+      mediaUrls: readonly string[],
+      options?: { fetchImpl?: typeof fetch; timeoutMs?: number; deadlineAt?: number; signal?: AbortSignal },
+    ) => Promise<unknown[]>;
+  };
+  let attempts = 0;
+  const expiredResults = await scraperMod.fetchTweetImagesSafe(
+    [
+      'https://pbs.twimg.com/media/A.png',
+      'https://pbs.twimg.com/media/B.png',
+      'https://pbs.twimg.com/media/C.png',
+      'https://pbs.twimg.com/media/D.png',
+    ],
+    {
+      deadlineAt: Date.now() - 10,
+      timeoutMs: 8000,
+      fetchImpl: async () => {
+        attempts += 1;
+        return new Response(PNG_BYTES, { status: 200 });
+      },
+    },
+  );
+  assert.equal(attempts, 0);
+  assert.deepEqual(expiredResults, []);
 });
