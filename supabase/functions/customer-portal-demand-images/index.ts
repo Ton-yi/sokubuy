@@ -50,6 +50,12 @@ function handleRpcError(error: { code: string; message: string }): never {
     if (error.message === 'Adding new demands is disabled for this share link.') {
       throw new HttpError(403, 'policy_disabled', 'Adding demands is disabled.');
     }
+    if (error.message === 'Catalog image upload is disabled for this share link.') {
+      throw new HttpError(403, 'policy_disabled', 'Catalog image upload is disabled.');
+    }
+    if (error.message === 'This booth already has catalog images.') {
+      throw new HttpError(409, 'catalog_already_exists', 'This booth already has catalog images.');
+    }
     throw new HttpError(403, 'locked', 'This task or activity is locked.');
   }
   if (error.code === '22023' || error.code === '22P02') invalid();
@@ -129,18 +135,29 @@ async function upload(client: SupabaseClient, media: PortalMedia, token: string,
   const mode = form.get('mode');
   const taskId = form.get('taskId');
   const boothId = form.get('boothId');
-  if (!(file instanceof File) || (mode !== 'add' && mode !== 'edit')) invalid();
-  if (mode === 'edit' && (typeof taskId !== 'string' || !uuid.test(taskId) || boothId !== null)) invalid();
-  if (mode === 'add' && (taskId !== null || (boothId !== null && (typeof boothId !== 'string' || !uuid.test(boothId))))) invalid();
+  const joinedBoothId = form.get('joinedBoothId');
+  if (!(file instanceof File) || (mode !== 'add' && mode !== 'edit' && mode !== 'catalog')) invalid();
+  if (mode === 'edit' && (typeof taskId !== 'string' || !uuid.test(taskId) || boothId !== null || joinedBoothId !== null)) invalid();
+  if (mode === 'add' && (taskId !== null || joinedBoothId !== null || (boothId !== null && (typeof boothId !== 'string' || !uuid.test(boothId))))) invalid();
+  if (mode === 'catalog') {
+    if (taskId !== null || typeof boothId !== 'string' || !uuid.test(boothId)) invalid();
+    if (joinedBoothId !== null && (typeof joinedBoothId !== 'string' || !uuid.test(joinedBoothId) || joinedBoothId.toLowerCase() === boothId.toLowerCase())) {
+      invalid();
+    }
+  }
   if (!file.size) invalid();
   if (file.size > maxImageBytes) tooLarge();
   const bytes = new Uint8Array(await file.arrayBuffer());
   const mime = sniffImageMime(bytes);
   validateUploadMetadata(file, mime);
   const prepare = async () => {
-    const { data, error } = await client.rpc('customer_portal_prepare_demand_image_upload', {
-      p_token: token, p_scope_mode: mode, p_task_id: taskId, p_booth_id: boothId, p_byte_size: bytes.byteLength, p_mime_type: mime,
-    });
+    const { data, error } = mode === 'catalog'
+      ? await client.rpc('portal_catalog_image_prepare_upload', {
+        p_token: token, p_mime_type: mime, p_byte_size: bytes.byteLength, p_booth_id: boothId, p_joined_booth_id: joinedBoothId,
+      })
+      : await client.rpc('customer_portal_prepare_demand_image_upload', {
+        p_token: token, p_scope_mode: mode, p_task_id: taskId, p_booth_id: boothId, p_byte_size: bytes.byteLength, p_mime_type: mime,
+      });
     if (error) handleRpcError(error);
     return data;
   };

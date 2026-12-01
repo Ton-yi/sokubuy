@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import {
   buildCustomerPortalUrl,
+  cloneCustomerPortalFieldPolicy,
   createCustomerPortalLink,
   CustomerPortalAccessError,
   CustomerPortalConflictError,
@@ -420,18 +421,7 @@ function resolveExpiry(choice: Expiry, custom: string): string | null {
 }
 
 function cloneFieldPolicy(policy: CustomerPortalFieldPolicy | null | undefined): CustomerPortalFieldPolicy {
-  const source = policy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
-  return {
-    allowAdd: source.allowAdd,
-    allowRemove: source.allowRemove,
-    referenceUnitPriceMinor: source.referenceUnitPriceMinor,
-    maxUnitPriceMinor: source.maxUnitPriceMinor,
-    priority: source.priority,
-    note: source.note,
-    ...(source.allowedPriorities
-      ? { allowedPriorities: normalizeAllowedPriorities(source.allowedPriorities) }
-      : {}),
-  };
+  return cloneCustomerPortalFieldPolicy(policy);
 }
 
 function toNoticeInput(

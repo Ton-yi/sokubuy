@@ -970,6 +970,27 @@ try {
   await verify('verify-customer-portal-intake-until-event-end.sql', decoder.decode(untilEndFixture));
   await verify('verify-customer-portal-public-intake.sql');
 
+  stage = 'tweet ai autofill';
+  const [aiSource, aiMigration, aiFixture] = await Promise.all([
+    'database/tweet-ai-autofill.sql',
+    'supabase/migrations/20261202020000_tweet_ai_autofill.sql',
+    'database/verify-tweet-ai-autofill.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  assert.deepEqual(aiSource, aiMigration, 'Tweet AI migration must match its source byte for byte.');
+  for (const bytes of [aiSource, aiMigration, aiFixture]) {
+    assert.ok(!bytes.includes(13), 'Tweet AI SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Tweet AI SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(aiMigration));
+  await verify('verify-tweet-ai-autofill.sql', decoder.decode(aiFixture));
+  for (const file of ['verify-customer-portal-policies.sql', 'verify-customer-portal-demand-images.sql',
+    'verify-customer-portal-realtime-and-chat.sql', 'verify-customer-portal-stage-8m.sql',
+    'verify-five-tier-priority-and-portal-controls.sql', 'verify-booth-product-presets-and-merge.sql',
+    'verify-customer-portal-public-intake.sql', 'verify-customer-portal-intake-until-event-end.sql',
+    'verify-media-objects-s3-foundation.sql', 'verify-customer-portal.sql']) {
+    await verify(file);
+  }
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
@@ -979,7 +1000,8 @@ try {
     '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
 
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
-  for (const table of ['private.media_objects', 'private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
+  for (const table of ['private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
+    'private.tweet_ai_usage_events', 'private.media_objects', 'private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_intake_links', 'private.customer_portal_intake_visits', 'private.customer_portal_intake_auth_failures',
     'private.event_customer_identities', 'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
     'private.customer_portal_chat_permissions', 'private.customer_portal_chat_uploads', 'storage.objects',

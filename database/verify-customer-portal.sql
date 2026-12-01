@@ -361,7 +361,7 @@ begin
   perform pg_temp.check_portal((snap-array['portal','tasks','catalog'])='{}' and (snap->'portal') ?& array['linkId','eventName','eventStatus',
     'eventClosed','eventFinalized','customerName','accessMode','effectiveCanEdit','expiresAt','tokenHint','revision','days','frozenDays']
     and (snap->'catalog')-array['days','canAdd','halls']='{}' and (snap#>'{catalog,halls,0}')-array['id','day','name','venueName','mapId','numbering','canAdd','booths']='{}'
-    and (snap#>'{catalog,halls,0,booths,0}')-array['id','code','prefix','number','suffix','cellId','hasIndependentTasks','boothName','boothInfoUrl','existingProducts','joinedBooth']='{}',
+    and (snap#>'{catalog,halls,0,booths,0}')-array['id','code','prefix','number','suffix','cellId','hasIndependentTasks','boothName','boothInfoUrl','existingProducts','hasCatalogImages','joinedBooth']='{}',
     'portal and catalog property names');
   item:=snap#>'{tasks,0}';
   perform pg_temp.check_portal(item ?& array['taskId','taskVersion','requestId','eventBoothId','eventMapId','boothIsMapped','eventDay',

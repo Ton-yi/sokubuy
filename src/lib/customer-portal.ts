@@ -14,6 +14,13 @@ import { mapRequestBearer } from './map-request-auth.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryHall, TaskEntryJoinedBooth } from './task-entry.ts';
 import type { ManagedTask, TaskManagementScope } from './task-management.ts';
 import {
+  isTweetAiModelId,
+  normalizeAllowedAiModels,
+  TWEET_AI_MODEL_LABELS,
+  TWEET_AI_MODELS,
+  type TweetAiModelId,
+} from './tweet-ai-autofill.ts';
+import {
   decodeCustomerIdentity,
   decodeIntakeDefaults,
   decodeRecoveryPinStatus,
@@ -92,6 +99,16 @@ export type CustomerPortalFieldPolicy = {
   priority: CustomerPortalFieldMode;
   allowedPriorities?: DemandPriority[];
   note: CustomerPortalFieldMode;
+  aiAutofillEnabled?: boolean;
+  allowedAiModels?: TweetAiModelId[];
+  allowAiVision?: boolean;
+  allowCatalogImageUpload?: boolean;
+};
+export type EffectivePortalAiPolicy = {
+  aiAutofillEnabled: boolean;
+  allowedAiModels: TweetAiModelId[] | null;
+  allowAiVision: boolean;
+  allowCatalogImageUpload: boolean;
 };
 export type CustomerPortalNoticeInput = { enabled: boolean; title: string; body: string; images?: readonly string[] };
 export type CustomerPortalNoticeConfig = CustomerPortalNoticeInput & { version: number; images: string[] };
@@ -161,11 +178,52 @@ export const DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY: CustomerPortalFieldPolicy = O
   allowAdd: true, allowRemove: true, referenceUnitPriceMinor: 'optional', maxUnitPriceMinor: 'optional',
   priority: 'optional', note: 'optional',
 });
+
+export function cloneCustomerPortalFieldPolicy(
+  policy: CustomerPortalFieldPolicy | null | undefined,
+): CustomerPortalFieldPolicy {
+  const source = policy ?? DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY;
+  return {
+    allowAdd: source.allowAdd,
+    allowRemove: source.allowRemove,
+    referenceUnitPriceMinor: source.referenceUnitPriceMinor,
+    maxUnitPriceMinor: source.maxUnitPriceMinor,
+    priority: source.priority,
+    note: source.note,
+    ...(source.allowedPriorities !== undefined
+      ? { allowedPriorities: normalizeAllowedPriorities(source.allowedPriorities) }
+      : {}),
+    ...(source.aiAutofillEnabled !== undefined ? { aiAutofillEnabled: source.aiAutofillEnabled } : {}),
+    ...(source.allowedAiModels !== undefined
+      ? { allowedAiModels: normalizeAllowedAiModels(source.allowedAiModels) }
+      : {}),
+    ...(source.allowAiVision !== undefined ? { allowAiVision: source.allowAiVision } : {}),
+    ...(source.allowCatalogImageUpload !== undefined
+      ? { allowCatalogImageUpload: source.allowCatalogImageUpload }
+      : {}),
+  };
+}
+
+export function resolveEffectivePortalAiPolicy(policy: CustomerPortalFieldPolicy | null | undefined): EffectivePortalAiPolicy {
+  const allowedAiModels = policy?.allowedAiModels === undefined
+    ? null
+    : normalizeAllowedAiModels(policy.allowedAiModels);
+  const aiAutofillEnabled = (policy?.aiAutofillEnabled ?? true)
+    && (allowedAiModels === null || allowedAiModels.length > 0);
+  return {
+    aiAutofillEnabled,
+    allowedAiModels,
+    allowAiVision: policy?.allowAiVision ?? true,
+    allowCatalogImageUpload: policy?.allowCatalogImageUpload ?? true,
+  };
+}
+
 export const CUSTOMER_PORTAL_NOTICE_IMAGE_BUCKET = 'stallrun-portal-notice-images';
 export const CUSTOMER_PORTAL_MAX_NOTICE_IMAGES = 6;
 export const CUSTOMER_PORTAL_NOTICE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const CUSTOMER_PORTAL_DEMAND_IMAGE_BUCKET = 'stallrun-demand-images';
 export const CUSTOMER_PORTAL_MAX_DEMAND_IMAGES = 6;
+export const CUSTOMER_PORTAL_MAX_CATALOG_IMAGES = 4;
 export const CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const CUSTOMER_PORTAL_DEMAND_IMAGE_FUNCTION = 'customer-portal-demand-images';
 export const CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
@@ -176,7 +234,10 @@ export const CUSTOMER_PORTAL_CHAT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const CUSTOMER_PORTAL_CHAT_IMAGE_FUNCTION = 'customer-portal-chat-images';
 export const CUSTOMER_PORTAL_CHAT_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
 
-export type CustomerPortalDemandImageUploadScope = { mode: 'add'; boothId?: string } | { mode: 'edit'; taskId: string };
+export type CustomerPortalDemandImageUploadScope =
+  | { mode: 'add'; boothId?: string }
+  | { mode: 'edit'; taskId: string }
+  | { mode: 'catalog'; boothId: string; joinedBoothId?: string };
 export type CustomerPortalDemandImageUploadResult = {
   path: string; url: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; size: number; expiresAt: string;
 };
@@ -258,7 +319,8 @@ export type CustomerPortalAuditEvent = {
     | 'intake_pin_set'
     | 'intake_pin_cleared'
     | 'intake_pin_recovered'
-    | 'customer_identity_updated';
+    | 'customer_identity_updated'
+    | 'booth_metadata_filled';
   actorKind: 'manager' | 'customer_portal';
   actorName: string;
   details: Record<string, unknown>;
@@ -375,6 +437,7 @@ export type CustomerPortalCatalogJoinedBooth = {
   hasTasks: boolean;
   boothName?: string | null;
   boothInfoUrl?: string | null;
+  hasCatalogImages?: boolean;
   existingProducts?: BoothExistingProductSource[];
 };
 
@@ -388,6 +451,7 @@ export type CustomerPortalCatalogBooth = {
   hasIndependentTasks?: boolean;
   boothName?: string | null;
   boothInfoUrl?: string | null;
+  hasCatalogImages?: boolean;
   existingProducts?: BoothExistingProductSource[];
   joinedBooth?: CustomerPortalCatalogJoinedBooth;
 };
@@ -429,7 +493,28 @@ export type CustomerPortalAddDraft = {
   joinedBoothId?: string;
   priority?: DemandPriority;
   note?: string | null;
+  boothName?: string | null;
+  boothInfoUrl?: string | null;
+  catalogImages?: readonly string[];
   items: readonly CustomerPortalAddItemDraft[];
+};
+
+export type CustomerPortalBoothFillInput = {
+  boothId: string;
+  joinedBoothId?: string;
+  boothName?: string | null;
+  boothInfoUrl?: string | null;
+  catalogImages?: readonly string[];
+};
+
+export type CustomerPortalBoothFillResult = {
+  boothId: string;
+  joinedBoothId: string | null;
+  boothNameFilled: boolean;
+  boothInfoUrlFilled: boolean;
+  catalogImagesFilled: boolean;
+  catalogImageCount: number;
+  revision: string;
 };
 
 export type CustomerPortalEditPatch = {
@@ -507,6 +592,7 @@ export type CustomerPortalSetChatPermissionsInput = {
 export type CustomerPortalAddResult = {
   taskIds: string[];
   revision: string;
+  boothMetadata?: CustomerPortalBoothFillResult;
 };
 
 export type CustomerPortalEditResult = {
@@ -633,6 +719,7 @@ const AUDIT_EVENT_KINDS = new Set<CustomerPortalAuditEvent['eventKind']>([
   'intake_pin_cleared',
   'intake_pin_recovered',
   'customer_identity_updated',
+  'booth_metadata_filled',
 ]);
 const SOURCE_TYPES = new Set<CustomerPortalSourceType>(['manual', 'portal', 'external_hub']);
 const CHAT_PERMISSIONS = new Set<CustomerPortalChatPermission>(['none', 'read', 'write']);
@@ -704,6 +791,7 @@ const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], string> =
   intake_pin_cleared: '客户关闭 6 位找回码',
   intake_pin_recovered: '客户通过找回码恢复链接',
   customer_identity_updated: '更新客户名称或尾码',
+  booth_metadata_filled: '客户补全摊位资料',
 };
 
 const portalCloudConfig = parseCloudConfig({
@@ -858,19 +946,59 @@ function decodePriorityList(value: unknown, message: string): DemandPriority[] {
   return normalizeAllowedPriorities(value);
 }
 
-function decodeFieldPolicy(value: unknown, message: string): CustomerPortalFieldPolicy {
-  const row = asRecord(value, message);
-  const allowed = Object.hasOwn(row, 'allowedPriorities') ? decodePriorityList(row.allowedPriorities, message) : undefined;
-  if (allowed?.length === 0 && row.priority !== 'hidden') throw new Error(message);
-  if (Object.keys(row).length !== (allowed ? 7 : 6) || typeof row.allowAdd !== 'boolean' || typeof row.allowRemove !== 'boolean') {
+const FIELD_POLICY_KEYS = new Set([
+  'allowAdd',
+  'allowRemove',
+  'referenceUnitPriceMinor',
+  'maxUnitPriceMinor',
+  'priority',
+  'allowedPriorities',
+  'note',
+  'aiAutofillEnabled',
+  'allowedAiModels',
+  'allowAiVision',
+  'allowCatalogImageUpload',
+]);
+
+function decodeAiModelList(value: unknown, message: string): TweetAiModelId[] {
+  if (
+    !Array.isArray(value)
+    || value.length > TWEET_AI_MODELS.length
+    || !value.every(isTweetAiModelId)
+    || new Set(value).size !== value.length
+  ) {
     throw new Error(message);
   }
+  return normalizeAllowedAiModels(value);
+}
+
+function decodeFieldPolicy(value: unknown, message: string): CustomerPortalFieldPolicy {
+  const row = asRecord(value, message);
+  if (Object.keys(row).some(key => !FIELD_POLICY_KEYS.has(key))) {
+    throw new Error(message);
+  }
+  const allowed = Object.hasOwn(row, 'allowedPriorities') ? decodePriorityList(row.allowedPriorities, message) : undefined;
+  if (allowed?.length === 0 && row.priority !== 'hidden') throw new Error(message);
+  if (typeof row.allowAdd !== 'boolean' || typeof row.allowRemove !== 'boolean') {
+    throw new Error(message);
+  }
+  const hasAiEnabled = Object.hasOwn(row, 'aiAutofillEnabled');
+  if (hasAiEnabled && typeof row.aiAutofillEnabled !== 'boolean') throw new Error(message);
+  const hasAiVision = Object.hasOwn(row, 'allowAiVision');
+  if (hasAiVision && typeof row.allowAiVision !== 'boolean') throw new Error(message);
+  const hasCatalogUpload = Object.hasOwn(row, 'allowCatalogImageUpload');
+  if (hasCatalogUpload && typeof row.allowCatalogImageUpload !== 'boolean') throw new Error(message);
+  const allowedAiModels = Object.hasOwn(row, 'allowedAiModels') ? decodeAiModelList(row.allowedAiModels, message) : undefined;
   return {
     ...(allowed ? { allowedPriorities: allowed } : {}),
     allowAdd: row.allowAdd, allowRemove: row.allowRemove,
     referenceUnitPriceMinor: fieldMode(row.referenceUnitPriceMinor, message),
     maxUnitPriceMinor: fieldMode(row.maxUnitPriceMinor, message),
     priority: fieldMode(row.priority, message), note: fieldMode(row.note, message),
+    ...(hasAiEnabled ? { aiAutofillEnabled: row.aiAutofillEnabled as boolean } : {}),
+    ...(allowedAiModels !== undefined ? { allowedAiModels } : {}),
+    ...(hasAiVision ? { allowAiVision: row.allowAiVision as boolean } : {}),
+    ...(hasCatalogUpload ? { allowCatalogImageUpload: row.allowCatalogImageUpload as boolean } : {}),
   };
 }
 
@@ -894,6 +1022,12 @@ export function isCustomerPortalDemandImagePath(value: unknown): value is string
 
 function validateDemandImageList(value: unknown, message = '每项需求最多可附 6 张有效且不重复的图片。'): string[] {
   if (!Array.isArray(value) || value.length > CUSTOMER_PORTAL_MAX_DEMAND_IMAGES
+    || !Array.from(value).every(isCustomerPortalDemandImagePath) || new Set(value).size !== value.length) throw new Error(message);
+  return [...value];
+}
+
+function validateCatalogImageList(value: unknown, message = '每个摊位最多可补录 4 张有效且不重复的品书图。'): string[] {
+  if (!Array.isArray(value) || value.length > CUSTOMER_PORTAL_MAX_CATALOG_IMAGES
     || !Array.from(value).every(isCustomerPortalDemandImagePath) || new Set(value).size !== value.length) throw new Error(message);
   return [...value];
 }
@@ -976,6 +1110,7 @@ async function portalImageRequest(client: SupabaseClient, token: string, body: F
       if (code === 'policy_disabled') throw new CustomerPortalPolicyError();
       if (code === 'locked') throw new CustomerPortalLockedError();
       if (response.status === 403 || code === 'access_denied') throw new CustomerPortalAccessError();
+      if (code === 'catalog_already_exists') throw new CustomerPortalConflictError('此摊位已有品书图，不重复追加。');
       if (response.status === 409 || code === 'conflict') throw new CustomerPortalConflictError();
       if (response.status === 413) throw new Error('附图超过 8 MiB，请缩小后重试。');
       if (response.status === 415) throw new Error('请选择内容与格式相符的 JPEG、PNG、WebP 或 GIF 图片。');
@@ -990,9 +1125,18 @@ export async function uploadCustomerPortalDemandImage(client: SupabaseClient, to
   scope: CustomerPortalDemandImageUploadScope, signal: AbortSignal, options?: { hd?: boolean }): Promise<CustomerPortalDemandImageUploadResult> {
   signal.throwIfAborted();
   const normalized = normalizeTokenForRpc(token);
-  if (!scope || !(scope.mode === 'add' && !('taskId' in scope) && (scope.boothId === undefined || isUuid(scope.boothId))
-    || scope.mode === 'edit' && !('boothId' in scope) && isUuid(scope.taskId))) throw new Error('请选择有效的摊位或任务。');
-  const prepared = await prepareUploadImage(file, { profile: 'product', maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES, hd: options?.hd }, signal);
+  const validAdd = scope?.mode === 'add' && !('taskId' in scope) && !('joinedBoothId' in scope)
+    && (scope.boothId === undefined || isUuid(scope.boothId));
+  const validEdit = scope?.mode === 'edit' && !('boothId' in scope) && !('joinedBoothId' in scope)
+    && isUuid(scope.taskId);
+  const validCatalog = scope?.mode === 'catalog' && !('taskId' in scope) && isUuid(scope.boothId)
+    && (scope.joinedBoothId === undefined || (isUuid(scope.joinedBoothId) && scope.joinedBoothId.toLowerCase() !== scope.boothId.toLowerCase()));
+  if (!scope || !(validAdd || validEdit || validCatalog)) throw new Error('请选择有效的摊位或任务。');
+  const prepared = await prepareUploadImage(file, {
+    profile: scope.mode === 'catalog' ? 'catalog-hd' : 'product',
+    maxBytes: CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES,
+    hd: options?.hd,
+  }, signal);
   if (!validDemandMime(prepared.type) || prepared.size < 1 || prepared.size > CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES) {
     throw new Error('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
   }
@@ -1000,7 +1144,10 @@ export async function uploadCustomerPortalDemandImage(client: SupabaseClient, to
   form.set('file', prepared, (prepared.name.replace(/\.[^.]*$/, '') || 'image') + '.' + demandImageExtensions[prepared.type]);
   form.set('mode', scope.mode);
   if (scope.mode === 'edit') form.set('taskId', scope.taskId);
-  else if (scope.boothId) form.set('boothId', scope.boothId);
+  else if (scope.mode === 'catalog') {
+    form.set('boothId', scope.boothId);
+    if (scope.joinedBoothId !== undefined) form.set('joinedBoothId', scope.joinedBoothId);
+  } else if (scope.boothId) form.set('boothId', scope.boothId);
   const row = await portalImageRequest(client, normalized, form, signal, 60_000);
   if (!isCustomerPortalDemandImagePath(row.path) || !isSafePortalSignedImageUrl(client, row.url, row.path)
     || !validDemandMime(row.mimeType) || !isNonNegativeSafeInt(row.size) || row.size < 1 || row.size > CUSTOMER_PORTAL_DEMAND_IMAGE_MAX_BYTES
@@ -1496,18 +1643,25 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   if (row.intakeRecentEvents !== undefined && !Array.isArray(row.intakeRecentEvents)) {
     throw new Error(message);
   }
+  if (row.boothMetadataRecentEvents !== undefined && !Array.isArray(row.boothMetadataRecentEvents)) {
+    throw new Error(message);
+  }
   const baseAuditEvents = decodeAuditEvents(
     Array.isArray(row.extendedRecentEvents) ? row.extendedRecentEvents : row.recentEvents,
   );
   const intakeAuditEvents = Array.isArray(row.intakeRecentEvents)
     ? decodeAuditEvents(row.intakeRecentEvents)
     : [];
-  const recentEvents = intakeAuditEvents.length === 0
+  const boothMetadataAuditEvents = Array.isArray(row.boothMetadataRecentEvents)
+    ? decodeAuditEvents(row.boothMetadataRecentEvents)
+    : [];
+  const recentEvents = intakeAuditEvents.length === 0 && boothMetadataAuditEvents.length === 0
     ? baseAuditEvents
     : (() => {
         const mergedEventsMap = new Map<string, CustomerPortalAuditEvent>();
         for (const event of baseAuditEvents) mergedEventsMap.set(event.id, event);
         for (const event of intakeAuditEvents) mergedEventsMap.set(event.id, event);
+        for (const event of boothMetadataAuditEvents) mergedEventsMap.set(event.id, event);
         return [...mergedEventsMap.values()]
           .sort((a, b) => (Date.parse(b.occurredAt) - Date.parse(a.occurredAt)) || a.id.localeCompare(b.id))
           .slice(0, 50);
@@ -1594,7 +1748,8 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
         || typeof booth.suffix !== 'string'
         || (booth.cellId !== undefined && booth.cellId !== null && typeof booth.cellId !== 'string')
         || (booth.hasIndependentTasks !== undefined && typeof booth.hasIndependentTasks !== 'boolean')
-        || (booth.boothName !== undefined && booth.boothName !== null && typeof booth.boothName !== 'string')) {
+        || (booth.boothName !== undefined && booth.boothName !== null && typeof booth.boothName !== 'string')
+        || (booth.hasCatalogImages !== undefined && typeof booth.hasCatalogImages !== 'boolean')) {
         throw new Error(message);
       }
       const boothInfoUrl = decodeOptionalBoothInfoUrl(booth.boothInfoUrl, message);
@@ -1608,7 +1763,8 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
           || typeof joined.code !== 'string' || !joined.code
           || !boothIds || !boothCodes
           || typeof joined.hasTasks !== 'boolean'
-          || (joined.boothName !== undefined && joined.boothName !== null && typeof joined.boothName !== 'string')) {
+          || (joined.boothName !== undefined && joined.boothName !== null && typeof joined.boothName !== 'string')
+          || (joined.hasCatalogImages !== undefined && typeof joined.hasCatalogImages !== 'boolean')) {
           throw new Error(message);
         }
         const joinedInfoUrl = decodeOptionalBoothInfoUrl(joined.boothInfoUrl, message);
@@ -1621,6 +1777,7 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
           hasTasks: joined.hasTasks,
           ...(joined.boothName !== undefined ? { boothName: joined.boothName as string | null } : {}),
           ...(joinedInfoUrl !== undefined ? { boothInfoUrl: joinedInfoUrl } : {}),
+          ...(joined.hasCatalogImages !== undefined ? { hasCatalogImages: joined.hasCatalogImages } : {}),
           ...(joinedProducts !== undefined ? { existingProducts: joinedProducts } : {}),
         };
       }
@@ -1634,6 +1791,7 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
         ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
         ...(booth.boothName !== undefined ? { boothName: booth.boothName as string | null } : {}),
         ...(boothInfoUrl !== undefined ? { boothInfoUrl } : {}),
+        ...(booth.hasCatalogImages !== undefined ? { hasCatalogImages: booth.hasCatalogImages } : {}),
         ...(existingProducts !== undefined ? { existingProducts } : {}),
         ...(joinedBooth ? { joinedBooth } : {}),
       };
@@ -1917,7 +2075,7 @@ function validateNote(value: unknown): string {
 
 function mapAnonPortalError(
   error: { code?: string; message?: string },
-  context: { operation: 'snapshot' | 'add' | 'edit' | 'remove' | 'chat_list' | 'chat_send'; joinedBooth?: boolean },
+  context: { operation: 'snapshot' | 'add' | 'edit' | 'remove' | 'chat_list' | 'chat_send' | 'fill_booth'; joinedBooth?: boolean },
 ): never {
   const serverMessage = error.message?.trim();
   if (serverMessage === 'This share link is cutoff locked.') {
@@ -1946,7 +2104,7 @@ function mapAnonPortalError(
     throw new CustomerPortalAccessError(INVALID_PORTAL_ACCESS_MESSAGE);
   }
   if (error.code === '40001') {
-    if (context.operation === 'add') {
+    if (context.operation === 'add' || context.operation === 'fill_booth') {
       throw new CustomerPortalConflictError('所选摊位当前不可用或活动地图刚刚更新，请刷新页面后重试。');
     }
     throw new CustomerPortalConflictError();
@@ -1961,6 +2119,12 @@ function mapAnonPortalError(
     if (serverMessage === 'Removing demands is disabled for this share link.') {
       throw new CustomerPortalPolicyError('当前分享链接未开放撤回需求，请刷新页面核对最新权限。');
     }
+    if (serverMessage === 'Catalog image upload is disabled for this share link.') {
+      throw new CustomerPortalPolicyError('当前分享链接未开放补空品书图，请刷新页面核对最新权限。');
+    }
+    if (serverMessage === 'This booth already has catalog images.') {
+      throw new CustomerPortalConflictError('此摊位已有品书图，不重复追加。');
+    }
     for (const key of FIELD_KEYS) {
       if (serverMessage === `Field "${key}" is disabled for this share link.`) {
         throw new CustomerPortalPolicyError(`当前分享链接已关闭「${FIELD_LABELS[key]}」填写，请刷新页面后重试。`);
@@ -1968,6 +2132,9 @@ function mapAnonPortalError(
     }
     if (context.operation === 'chat_send') {
       throw new CustomerPortalLockedError('活动已结束或当前聊天室暂不可发言，请刷新页面核对最新状态。');
+    }
+    if (context.operation === 'fill_booth') {
+      throw new CustomerPortalLockedError('活动或该活动日当前无法补录摊位资料，请刷新页面核对最新状态。');
     }
     if (context.operation === 'add') {
       throw new CustomerPortalLockedError('活动或该活动日当前无法新增需求，请刷新页面核对最新状态。');
@@ -2891,6 +3058,78 @@ export async function loadCustomerPortalSnapshot(
   });
 }
 
+function validateOptionalBoothMetadata(input: {
+  boothName?: string | null;
+  boothInfoUrl?: string | null;
+  catalogImages?: readonly string[];
+}): { boothName?: string; boothInfoUrl?: string; catalogImages?: string[] } {
+  const result: { boothName?: string; boothInfoUrl?: string; catalogImages?: string[] } = {};
+  if (input.boothName !== undefined && input.boothName !== null) {
+    if (typeof input.boothName !== 'string' || TEXT_CONTROLS_RE.test(input.boothName)) {
+      throw new Error('社团名最多 200 个字符，且不要包含控制字符。');
+    }
+    const trimmed = input.boothName.trim();
+    if ([...trimmed].length > 200) {
+      throw new Error('社团名最多 200 个字符，且不要包含控制字符。');
+    }
+    if (trimmed.length > 0) result.boothName = trimmed;
+  }
+  if (input.boothInfoUrl !== undefined && input.boothInfoUrl !== null) {
+    if (typeof input.boothInfoUrl !== 'string') {
+      throw new Error('请填写有效的摊位链接（仅支持 http:// 或 https://）。');
+    }
+    if (input.boothInfoUrl.trim().length > 0) {
+      const normalized = normalizeBoothInfoUrl(input.boothInfoUrl);
+      if (!normalized) {
+        throw new Error('请填写有效的摊位链接（仅支持 http:// 或 https://）。');
+      }
+      result.boothInfoUrl = normalized;
+    }
+  }
+  if (input.catalogImages !== undefined) {
+    const validated = validateCatalogImageList(input.catalogImages);
+    if (validated.length > 0) result.catalogImages = validated;
+  }
+  return result;
+}
+
+function decodeBoothFillResult(
+  value: unknown,
+  expected: { boothId: string; joinedBoothId: string | null; revision?: string; strictEnvelope: boolean },
+  message: string,
+): CustomerPortalBoothFillResult {
+  const row = asRecord(value, message);
+  const rawBoothId = row.boothId === undefined && !expected.strictEnvelope ? expected.boothId : row.boothId;
+  const rawJoinedBoothId = row.joinedBoothId === undefined && !expected.strictEnvelope
+    ? expected.joinedBoothId
+    : row.joinedBoothId;
+  const rawRevision = row.revision === undefined && !expected.strictEnvelope ? expected.revision : row.revision;
+  if (
+    !isUuid(rawBoothId)
+    || rawBoothId.toLowerCase() !== expected.boothId.toLowerCase()
+    || (rawJoinedBoothId !== null && !isUuid(rawJoinedBoothId))
+    || (expected.joinedBoothId === null
+      ? rawJoinedBoothId !== null
+      : rawJoinedBoothId === null || rawJoinedBoothId.toLowerCase() !== expected.joinedBoothId.toLowerCase())
+    || typeof row.boothNameFilled !== 'boolean'
+    || typeof row.boothInfoUrlFilled !== 'boolean'
+    || typeof row.catalogImagesFilled !== 'boolean'
+    || !isNonNegativeSafeInt(row.catalogImageCount) || row.catalogImageCount > CUSTOMER_PORTAL_MAX_CATALOG_IMAGES
+    || typeof rawRevision !== 'string' || !REVISION_RE.test(rawRevision)
+  ) {
+    throw new Error(message);
+  }
+  return {
+    boothId: rawBoothId,
+    joinedBoothId: rawJoinedBoothId,
+    boothNameFilled: row.boothNameFilled,
+    boothInfoUrlFilled: row.boothInfoUrlFilled,
+    catalogImagesFilled: row.catalogImagesFilled,
+    catalogImageCount: row.catalogImageCount,
+    revision: rawRevision,
+  };
+}
+
 export async function addCustomerPortalDemand(
   client: SupabaseClient,
   token: string,
@@ -2902,7 +3141,7 @@ export async function addCustomerPortalDemand(
   const normalizedToken = normalizeTokenForRpc(token);
   if (!isUuid(operationId)) throw new Error('操作编号无效，请重试。');
   if (!isUuid(draft.boothId)) throw new Error('请选择有效的摊位。');
-  if (draft.joinedBoothId !== undefined && (!isUuid(draft.joinedBoothId) || draft.joinedBoothId === draft.boothId)) {
+  if (draft.joinedBoothId !== undefined && (!isUuid(draft.joinedBoothId) || draft.joinedBoothId.toLowerCase() === draft.boothId.toLowerCase())) {
     throw new Error('请选择有效的合摊编号。');
   }
   if (draft.priority !== undefined && !isDemandPriority(draft.priority)) throw new Error('请选择有效的优先级。');
@@ -2915,6 +3154,7 @@ export async function addCustomerPortalDemand(
     const noteText = validateNote(draft.note);
     if (noteText.length > 0) validatedNote = noteText;
   }
+  const boothMetadataInput = validateOptionalBoothMetadata(draft);
 
   const seenTaskIds = new Set<string>();
   const items = draft.items.map((item, index) => {
@@ -2947,6 +3187,7 @@ export async function addCustomerPortalDemand(
     ...(draft.joinedBoothId !== undefined ? { joinedBoothId: draft.joinedBoothId } : {}),
     ...(draft.priority === undefined ? {} : { priority: draft.priority }),
     ...(validatedNote !== undefined ? { note: validatedNote } : {}),
+    ...boothMetadataInput,
     items,
   };
   const joinedBooth = draft.joinedBoothId !== undefined;
@@ -2969,10 +3210,61 @@ export async function addCustomerPortalDemand(
       || typeof row.revision !== 'string' || !REVISION_RE.test(row.revision)) {
       throw new Error(message);
     }
+    const boothMetadata = row.boothMetadata === undefined || row.boothMetadata === null
+      ? undefined
+      : decodeBoothFillResult(
+          row.boothMetadata,
+          { boothId: draft.boothId, joinedBoothId: draft.joinedBoothId ?? null, revision: row.revision, strictEnvelope: false },
+          message,
+        );
     return {
       taskIds: [...row.taskIds],
       revision: row.revision,
+      ...(boothMetadata ? { boothMetadata } : {}),
     };
+  });
+}
+
+export async function fillCustomerPortalBoothMetadata(
+  client: SupabaseClient,
+  token: string,
+  input: CustomerPortalBoothFillInput,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<CustomerPortalBoothFillResult> {
+  signal.throwIfAborted();
+  const normalizedToken = normalizeTokenForRpc(token);
+  if (!isUuid(operationId)) throw new Error('操作编号无效，请重试。');
+  if (!isUuid(input.boothId)) throw new Error('请选择有效的摊位。');
+  if (input.joinedBoothId !== undefined && (!isUuid(input.joinedBoothId) || input.joinedBoothId.toLowerCase() === input.boothId.toLowerCase())) {
+    throw new Error('请选择有效的合摊编号。');
+  }
+  const metadata = validateOptionalBoothMetadata(input);
+  if (metadata.boothName === undefined && metadata.boothInfoUrl === undefined && metadata.catalogImages === undefined) {
+    throw new Error('请至少填写社团名、摊位链接或品书图中的一项。');
+  }
+
+  const command: Record<string, unknown> = {
+    boothId: input.boothId,
+    ...(input.joinedBoothId !== undefined ? { joinedBoothId: input.joinedBoothId } : {}),
+    ...metadata,
+  };
+  const joinedBooth = input.joinedBoothId !== undefined;
+
+  return withFieldRequestDeadline(signal, async deadline => {
+    const { data, error } = await client.rpc('customer_portal_fill_booth_metadata', {
+      p_token: normalizedToken,
+      p_operation_id: operationId,
+      p_command: command,
+    }).abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) mapAnonPortalError(error, { operation: 'fill_booth', joinedBooth });
+
+    return decodeBoothFillResult(
+      data,
+      { boothId: input.boothId, joinedBoothId: input.joinedBoothId ?? null, strictEnvelope: true },
+      '补录摊位资料结果无法确认，请刷新页面核对。',
+    );
   });
 }
 
@@ -3322,6 +3614,11 @@ export function sameCustomerPortalFieldPolicy(a: CustomerPortalFieldPolicy | nul
   if (a == null || b == null) return a == null && b == null;
   if ((a.allowedPriorities === undefined) !== (b.allowedPriorities === undefined)
     || normalizeAllowedPriorities(a.allowedPriorities ?? []).join() !== normalizeAllowedPriorities(b.allowedPriorities ?? []).join()) return false;
+  if ((a.aiAutofillEnabled ?? true) !== (b.aiAutofillEnabled ?? true)
+    || (a.allowAiVision ?? true) !== (b.allowAiVision ?? true)
+    || (a.allowCatalogImageUpload ?? true) !== (b.allowCatalogImageUpload ?? true)
+    || (a.allowedAiModels === undefined) !== (b.allowedAiModels === undefined)
+    || normalizeAllowedAiModels(a.allowedAiModels ?? []).join() !== normalizeAllowedAiModels(b.allowedAiModels ?? []).join()) return false;
   return a.allowAdd === b.allowAdd && a.allowRemove === b.allowRemove && FIELD_KEYS.every(key => a[key] === b[key]);
 }
 
@@ -3335,8 +3632,23 @@ export function sameCustomerPortalNotice(a: CustomerPortalNoticeInput | Customer
 
 export function summarizePortalFieldPolicy(policy: CustomerPortalFieldPolicy, eventPriorityMode: EventPriorityMode = 'three_tier'): string {
   const modes = { required: '必填', optional: '选填', hidden: '隐藏' };
-  return [policy.allowAdd ? '允许新增' : '禁止新增', policy.allowRemove ? '允许撤回' : '禁止撤回',
-    ...FIELD_KEYS.map(key => key === 'priority' ? summarizePortalPriority(eventPriorityMode, policy) : FIELD_LABELS[key] + modes[policy[key]])].join(' · ');
+  const parts = [policy.allowAdd ? '允许新增' : '禁止新增', policy.allowRemove ? '允许撤回' : '禁止撤回',
+    ...FIELD_KEYS.map(key => key === 'priority' ? summarizePortalPriority(eventPriorityMode, policy) : FIELD_LABELS[key] + modes[policy[key]])];
+  const ai = resolveEffectivePortalAiPolicy(policy);
+  if (!ai.aiAutofillEnabled) {
+    parts.push('关闭 AI 填单');
+  } else {
+    if (ai.allowedAiModels !== null && ai.allowedAiModels.length < TWEET_AI_MODELS.length) {
+      parts.push(`AI 模型：${ai.allowedAiModels.map(id => TWEET_AI_MODEL_LABELS[id]).join('／')}`);
+    }
+    if (!ai.allowAiVision) {
+      parts.push('AI 仅文字');
+    }
+  }
+  if (!ai.allowCatalogImageUpload) {
+    parts.push('禁止补空品书图');
+  }
+  return parts.join(' · ');
 }
 
 const chatImagePath = new RegExp(`^portal/(?:${imageUuidSegment}/){3}${imageUuidSegment}-[0-9a-f]{64}\\.(?:jpg|png|webp|gif)$`);
