@@ -3,6 +3,7 @@ import { summarizePortalPriority } from './customer-portal-settings.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { NumberingRule } from '../domain/types.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
+import type { BoothExistingProductSource } from './booth-product-catalog.ts';
 import { prepareUploadImage, prepareUploadImageDetailed } from './upload-image.ts';
 import { operationId } from './id.ts';
 import { parseCloudConfig } from './cloud-config.ts';
@@ -330,6 +331,7 @@ export type CustomerPortalCatalogJoinedBooth = {
   hasTasks: boolean;
   boothName?: string | null;
   boothInfoUrl?: string | null;
+  existingProducts?: BoothExistingProductSource[];
 };
 
 export type CustomerPortalCatalogBooth = {
@@ -342,6 +344,7 @@ export type CustomerPortalCatalogBooth = {
   hasIndependentTasks?: boolean;
   boothName?: string | null;
   boothInfoUrl?: string | null;
+  existingProducts?: BoothExistingProductSource[];
   joinedBooth?: CustomerPortalCatalogJoinedBooth;
 };
 
@@ -1344,6 +1347,23 @@ function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerP
   };
 }
 
+function decodeOptionalExistingProducts(value: unknown, message: string): BoothExistingProductSource[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new Error(message);
+  return value.map(entry => {
+    const item = asRecord(entry, message);
+    if (typeof item.name !== 'string' || !item.name.trim()) throw new Error(message);
+    if (item.referenceUnitPriceMinor !== null && item.referenceUnitPriceMinor !== undefined
+      && !isNonNegativeSafeInt(item.referenceUnitPriceMinor)) {
+      throw new Error(message);
+    }
+    return {
+      name: item.name,
+      referenceUnitPriceMinor: item.referenceUnitPriceMinor === undefined ? null : item.referenceUnitPriceMinor,
+    };
+  });
+}
+
 function decodePortalCatalog(value: unknown, message: string): CustomerPortalCatalog {
   const row = asRecord(value, message);
   if (!Array.isArray(row.days) || !row.days.every(day => day === null || isCalendarDay(day))
@@ -1376,6 +1396,7 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
         throw new Error(message);
       }
       const boothInfoUrl = decodeOptionalBoothInfoUrl(booth.boothInfoUrl, message);
+      const existingProducts = decodeOptionalExistingProducts(booth.existingProducts, message);
       let joinedBooth: CustomerPortalCatalogJoinedBooth | undefined;
       if (booth.joinedBooth !== undefined && booth.joinedBooth !== null) {
         const joined = asRecord(booth.joinedBooth, message);
@@ -1389,6 +1410,7 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
           throw new Error(message);
         }
         const joinedInfoUrl = decodeOptionalBoothInfoUrl(joined.boothInfoUrl, message);
+        const joinedProducts = decodeOptionalExistingProducts(joined.existingProducts, message);
         joinedBooth = {
           id: joined.id,
           code: joined.code,
@@ -1397,6 +1419,7 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
           hasTasks: joined.hasTasks,
           ...(joined.boothName !== undefined ? { boothName: joined.boothName as string | null } : {}),
           ...(joinedInfoUrl !== undefined ? { boothInfoUrl: joinedInfoUrl } : {}),
+          ...(joinedProducts !== undefined ? { existingProducts: joinedProducts } : {}),
         };
       }
       return {
@@ -1409,6 +1432,7 @@ function decodePortalCatalog(value: unknown, message: string): CustomerPortalCat
         ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
         ...(booth.boothName !== undefined ? { boothName: booth.boothName as string | null } : {}),
         ...(boothInfoUrl !== undefined ? { boothInfoUrl } : {}),
+        ...(existingProducts !== undefined ? { existingProducts } : {}),
         ...(joinedBooth ? { joinedBooth } : {}),
       };
     });
@@ -1972,6 +1996,7 @@ export function portalCatalogToTaskEntryCatalog(catalog: CustomerPortalCatalog |
         ...(booth.hasIndependentTasks !== undefined ? { hasIndependentTasks: booth.hasIndependentTasks } : {}),
         ...(booth.boothName !== undefined ? { boothName: booth.boothName } : {}),
         ...(booth.boothInfoUrl !== undefined ? { boothInfoUrl: booth.boothInfoUrl } : {}),
+        ...(booth.existingProducts !== undefined ? { existingProducts: booth.existingProducts.map(item => ({ ...item })) } : {}),
         ...(booth.joinedBooth
           ? {
               joinedBooth: {
@@ -1982,6 +2007,7 @@ export function portalCatalogToTaskEntryCatalog(catalog: CustomerPortalCatalog |
                 hasTasks: booth.joinedBooth.hasTasks,
                 ...(booth.joinedBooth.boothName !== undefined ? { boothName: booth.joinedBooth.boothName } : {}),
                 ...(booth.joinedBooth.boothInfoUrl !== undefined ? { boothInfoUrl: booth.joinedBooth.boothInfoUrl } : {}),
+                ...(booth.joinedBooth.existingProducts !== undefined ? { existingProducts: booth.joinedBooth.existingProducts.map(item => ({ ...item })) } : {}),
               } satisfies TaskEntryJoinedBooth,
             }
           : {}),

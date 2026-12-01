@@ -34,6 +34,10 @@ import {
   type DemandImageDraft, type PortalImagePreviewItem, type SignedDemandImageEntry,
 } from './PortalDemandImages.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import {
+  mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProduct,
+} from '../lib/booth-product-catalog.ts';
+import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import CustomerPortalChatPanel from './CustomerPortalChatPanel.tsx';
 import { TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
@@ -441,9 +445,10 @@ function WithdrawDialog({ scene: portalScene, task, open, onOpenChange, onConfir
    Task editor (editable links, unlocked tasks only)
    -------------------------------------------------------------------------- */
 
-function TaskEditor({ scene: portalScene, task, draft, fieldPolicy, priorityMode, allowedPriorities, sessions, actions, onSaved, onDirtyChange }: {
+function TaskEditor({ scene: portalScene, task, existingProducts, draft, fieldPolicy, priorityMode, allowedPriorities, sessions, actions, onSaved, onDirtyChange }: {
   scene: AppearanceScene;
   task: CustomerPortalTask;
+  existingProducts: readonly BoothExistingProduct[];
   draft: DemandImageDraft;
   fieldPolicy: CustomerPortalFieldPolicy;
   priorityMode: EventPriorityMode;
@@ -712,10 +717,28 @@ function TaskEditor({ scene: portalScene, task, draft, fieldPolicy, priorityMode
     {hasHiddenField && <p className="customer-portal-detail__hint" role="status">
       部分字段由主办团队统一维护，此处仅显示允许编辑的项目。
     </p>}
-    <label className="customer-portal-detail__field">
-      <span>{fieldLabels.itemName}<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
-      <input value={fields.itemName} maxLength={300} required onChange={event => update('itemName', event.currentTarget.value)} />
-    </label>
+    <div className="customer-portal-detail__field">
+      <label htmlFor={`${formId}-item-name`}>{fieldLabels.itemName}<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
+      <BoothProductNameCombobox
+        id={`${formId}-item-name`}
+        value={fields.itemName}
+        products={existingProducts}
+        hideReferencePrice={!showRef}
+        placeholder="输入或选择商品名"
+        maxLength={300}
+        required
+        disabled={busy}
+        onChange={value => update('itemName', value)}
+        onSelectProduct={product => {
+          setFields(previous => ({
+            ...previous,
+            itemName: product.name,
+            ...(showRef && product.referenceUnitPriceMinor != null ? { reference: String(product.referenceUnitPriceMinor) } : {}),
+          }));
+          setError('');
+        }}
+      />
+    </div>
     <PortalPricingBlock refMode={fieldPolicy.referenceUnitPriceMinor} maxMode={fieldPolicy.maxUnitPriceMinor}
       quantityValue={fields.quantity} onQuantityChange={value => update('quantity', value)}
       refValue={fields.reference} onRefChange={value => update('reference', value)}
@@ -762,9 +785,10 @@ function TaskEditor({ scene: portalScene, task, draft, fieldPolicy, priorityMode
    Task detail (view + optional editor)
    -------------------------------------------------------------------------- */
 
-function TaskDetail({ scene: portalScene, task, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
+function TaskDetail({ scene: portalScene, task, existingProducts, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
   scene: AppearanceScene;
   task: CustomerPortalTask;
+  existingProducts: readonly BoothExistingProduct[];
   managed: ManagedTask;
   portal: CustomerPortalInfo;
   canEdit: boolean;
@@ -847,7 +871,7 @@ function TaskDetail({ scene: portalScene, task, managed, portal, canEdit, canRem
         onPreview={index => actions.onOpenPreview(task.itemName, demandPreviewItems(task.demandImages), index)} />
     </section>}
 
-    {editable && <TaskEditor scene={portalScene} key={task.taskId} task={task} draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
+    {editable && <TaskEditor scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts} draft={actions.getEditDraft(task.taskId)} fieldPolicy={fieldPolicy}
       priorityMode={portal.priorityMode} allowedPriorities={portal.allowedPriorities}
       sessions={editSessions} actions={actions} onSaved={onSaved} onDirtyChange={onDirtyChange} />}
     {editable && canRemove && <div className="customer-portal-detail__withdraw">
@@ -1035,13 +1059,14 @@ function BoothDetail({ scene: portalScene, task, boothTasks, portal, canEdit, ca
    Add demand form (editable links only)
    -------------------------------------------------------------------------- */
 
-function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transitioning, catalog, fieldPolicy, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
+function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transitioning, catalog, existingTasks, fieldPolicy, priorityMode, allowedPriorities, frozenDays, days, target, actions, onClose, onAdded, onDirtyChange }: {
   scene: AppearanceScene;
   sessionKey: number;
   draft: DemandImageDraft;
   sessions: MutableRefObject<Map<number, AddSession>>;
   transitioning: boolean;
   catalog: TaskEntryCatalog;
+  existingTasks?: readonly CustomerPortalTask[];
   fieldPolicy: CustomerPortalFieldPolicy;
   priorityMode: EventPriorityMode;
   allowedPriorities: readonly DemandPriority[];
@@ -1293,6 +1318,23 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
 
   const boothName = selected?.boothName;
   const boothInfoUrl = selected?.boothInfoUrl ?? null;
+  const boothExistingProducts = useMemo(() => {
+    if (!field.booth || field.locationError) return [];
+    const ownRows = (existingTasks ?? []).filter(item => {
+      if (field.joined) {
+        if (item.joinedBoothIds) {
+          return item.joinedBoothIds.includes(field.joined.left.id) && item.joinedBoothIds.includes(field.joined.right.id);
+        }
+        return Boolean(selected && item.eventBoothId === selected.id);
+      }
+      return !item.joinedBoothIds && item.eventBoothId === field.booth?.id;
+    });
+    return mergeBoothExistingProducts({
+      catalogProducts: selected?.existingProducts ?? [],
+      rows: ownRows,
+      hideReferencePrice: !showRef,
+    });
+  }, [field.booth, field.joined, field.locationError, selected, existingTasks, showRef]);
   return <form className="customer-portal-detail customer-portal-detail__form" data-ui-scene={portalScene} onSubmit={submit}
     aria-labelledby={`${formId}-title`} noValidate>
     <header className="customer-portal-detail__head">
@@ -1354,11 +1396,24 @@ function AddDemandForm({ scene: portalScene, sessionKey, sessions, draft, transi
                   <X size={13} aria-hidden="true" />移除
                 </Button>}
               </div>
-              <label className="customer-portal-detail__field">
-                <span>商品名称<span className="customer-portal-detail__req" aria-hidden="true">*</span></span>
-                <input value={product.name} maxLength={300} required data-product-name
-                  onChange={event => updateProduct(product.id, { name: event.currentTarget.value })} />
-              </label>
+              <div className="customer-portal-detail__field">
+                <label htmlFor={`${formId}-product-name-${product.id}`}>商品名称<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
+                <BoothProductNameCombobox
+                  id={`${formId}-product-name-${product.id}`}
+                  value={product.name}
+                  products={boothExistingProducts}
+                  hideReferencePrice={!showRef}
+                  placeholder="输入或选择商品名"
+                  maxLength={300}
+                  required
+                  disabled={locked}
+                  onChange={value => updateProduct(product.id, { name: value })}
+                  onSelectProduct={item => updateProduct(product.id, {
+                    name: item.name,
+                    ...(showRef && item.referenceUnitPriceMinor != null ? { price: String(item.referenceUnitPriceMinor) } : {}),
+                  })}
+                />
+              </div>
               <PortalPricingBlock refMode={fieldPolicy.referenceUnitPriceMinor} maxMode={fieldPolicy.maxUnitPriceMinor}
                 quantityValue={product.quantity} onQuantityChange={value => updateProduct(product.id, { quantity: value })}
                 refValue={product.price} onRefChange={value => updateProduct(product.id, { price: value })}
@@ -2275,16 +2330,32 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     const task = taskMap.get(panel.taskId);
     const managedTask = managedMap.get(panel.taskId);
     detailTitle = task ? task.itemName : '需求详情';
-    detail = task && managedTask ? <TaskDetail scene={portalScene} key={task.taskId} task={task} managed={managedTask} portal={portal}
-      canEdit={canEdit} canRemove={canRemove} fieldPolicy={fieldPolicy}
-      editSessions={editSessions} actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
-      onRequestWithdraw={() => setRowWithdrawId(task.taskId)} onDirtyChange={reportDirty} />
-      : <div className="customer-portal-detail" data-ui-scene={portalScene}>
+    if (task && managedTask) {
+      const boothKey = taskBoothGroup(managedTask.row);
+      const ownBoothTasks = managed.filter(item => taskBoothGroup(item.row) === boothKey)
+        .flatMap(item => taskMap.get(item.row.taskId) ?? []);
+      const catalogItems = resolveBoothCatalogProducts(catalog, {
+        eventBoothId: task.eventBoothId,
+        boothId: task.joinedBoothIds?.[0],
+        joinedBoothId: task.joinedBoothIds?.[1],
+      });
+      const existingProducts = mergeBoothExistingProducts({
+        catalogProducts: catalogItems,
+        rows: ownBoothTasks,
+        hideReferencePrice: fieldPolicy.referenceUnitPriceMinor === 'hidden',
+      });
+      detail = <TaskDetail scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts} managed={managedTask} portal={portal}
+        canEdit={canEdit} canRemove={canRemove} fieldPolicy={fieldPolicy}
+        editSessions={editSessions} actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
+        onRequestWithdraw={() => setRowWithdrawId(task.taskId)} onDirtyChange={reportDirty} />;
+    } else {
+      detail = <div className="customer-portal-detail" data-ui-scene={portalScene}>
         <p className="customer-portal-detail__hint" role="status">这项需求已不在清单中，可能已被撤回或调整。</p>
         <div className="customer-portal-detail__actions">
           <Button variant="secondary" size="md" scene={portalScene} onClick={requestClose}>返回清单</Button>
         </div>
       </div>;
+    }
   } else if (panel.kind === 'booth') {
     const task = taskMap.get(panel.taskId);
     if (task) {
@@ -2304,7 +2375,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = '新增需求';
     detail = <AddDemandForm scene={portalScene} key={panel.key} sessionKey={panel.key} sessions={addSessions} draft={getAddDraft(panel.key)}
-      transitioning={addingSessionKey === panel.key} catalog={catalog} fieldPolicy={fieldPolicy}
+      transitioning={addingSessionKey === panel.key} catalog={catalog} existingTasks={snapshot.tasks} fieldPolicy={fieldPolicy}
       priorityMode={priorityMode} allowedPriorities={allowedPriorities}
       frozenDays={portal.frozenDays} days={days}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode }}

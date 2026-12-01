@@ -3,7 +3,7 @@ import { fieldInteger } from './field-money.ts';
 import { fieldBoothProductGroups, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
-import type { BoothProductEdit, BoothPurchaseDraft } from './field-booth-purchase.ts';
+import { matchBoothReceiptProduct, type BoothProductEdit, type BoothPurchaseDraft } from './field-booth-purchase.ts';
 
 export const MAX_FIELD_PRODUCT_QUANTITY = 1_000_000;
 
@@ -35,7 +35,8 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
   states: ReadonlyMap<string, FieldTaskState>, versions: Record<string, string>): BoothPurchaseInput {
   const records = rows.map(row => states.get(row.taskId));
   const receipt = records[0]?.boothPurchase;
-  if (receipt && records.every(state => state?.boothPurchase?.id === receipt.id)) {
+  if (receipt && records.every(state => state?.boothPurchase?.id === receipt.id)
+    && receipt.products.length === products.length && products.every(product => receipt.products.some(line => line.key === product.key))) {
     return fromBoothSubmission({ ...receipt, amountSource: receipt.amountSource ?? undefined, images: [] }, versions);
   }
 
@@ -50,17 +51,19 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
     for (const row of product.rows) {
       const state = states.get(row.taskId);
       const receipt = state?.boothPurchase;
+      const matchedLine = receipt && matchBoothReceiptProduct(receipt, product);
       const unallocated = receipt && (receipt.memberPendingAllocation ?? (receipt.pendingAllocation && !state?.purchase));
       let line: { quantity: number; amountMinor?: number | null } | undefined = state?.purchase ?? undefined;
       if (receipt && unallocated) {
-        // One unresolved product total belongs to the entire receipt, even when every customer row carries it.
-        if (pendingReceipts.has(receipt.id)) continue;
-        pendingReceipts.add(receipt.id);
-        line = receipt.products.find(item => item.key === product.key);
+        if (!matchedLine) continue;
+        // Several members can point at one line; old split receipts can contain several lines per product.
+        const receiptLineKey = JSON.stringify([receipt.id, matchedLine.key]);
+        if (pendingReceipts.has(receiptLineKey)) continue;
+        pendingReceipts.add(receiptLineKey);
+        line = matchedLine;
       }
       if (!line) continue;
-      const receiptPrice = receipt?.products.find(item => item.key === product.key)?.actualUnitPriceMinor;
-      const recordedPrice = receipt ? receiptPrice : state?.purchase?.unitPriceMinor;
+      const recordedPrice = receipt ? matchedLine?.actualUnitPriceMinor : state?.purchase?.unitPriceMinor;
       if (recordedPrice !== undefined) recordedPrices.add(recordedPrice);
       productCount += line.quantity;
       totalAmount = totalAmount === null || line.amountMinor == null ? null : totalAmount + line.amountMinor;
@@ -230,15 +233,21 @@ export function boothProductSummary(rows: readonly CloudDemandTask[], workingRow
   const result = new Map<string, { price: number | null; quantity: number }>();
   const working = new Set(workingRows.map(row => row.taskId));
   const olderRows = rows.filter(row => !working.has(row.taskId));
+  const allProducts = fieldBoothProductGroups(rows);
+  const allByName = new Map(allProducts.map(product => [product.normalizedName, product]));
   for (const part of [olderRows, workingRows]) {
     if (!part.length) continue;
-    const products = fieldBoothProductGroups(part);
+    const products = part.length === rows.length ? allProducts : fieldBoothProductGroups(part);
     const saved = initialBoothPurchaseInput(part, products, states, {});
     const effective = part === workingRows ? withBoothProductEdits(saved, products, edits) : saved;
     for (const product of products) {
       const count = productQuantityInput(effective, product);
-      const prior = result.get(product.key);
-      result.set(product.key, { price: fieldInteger(productUnitPriceInput(effective, product)),
+      const allProduct = allByName.get(product.normalizedName)!;
+      const prior = result.get(allProduct.key);
+      const partPrice = fieldInteger(productUnitPriceInput(effective, product));
+      const editedPrice = part === workingRows ? edits.get(product.key)?.actualUnitPriceMinor : undefined;
+      const price = editedPrice !== undefined ? editedPrice : prior ? partPrice ?? prior.price ?? allProduct.unitPriceMinor : partPrice;
+      result.set(allProduct.key, { price,
         quantity: (prior?.quantity ?? 0) + (fieldInteger(count, MAX_FIELD_PRODUCT_QUANTITY) ?? product.quantity) });
     }
   }

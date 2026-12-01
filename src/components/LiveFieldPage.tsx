@@ -101,7 +101,7 @@ import type { FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useBoothProductEdits } from './useBoothProductEdits.ts';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
 import { boothPurchaseSubmission, initialBoothPurchaseInput, readBoothPurchaseDraft, stepBoothProductQuantity, withBoothProductEdits } from '../lib/field-booth-purchase-draft.ts';
-import type { BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
+import { matchBoothReceiptProduct, type BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { displayBoothCompletions, executeFieldBoothAction, type FieldBoothAction } from '../lib/field-booth-actions.ts';
 import FieldSettlementReview, { BoothInfoLink, ComparisonFilterControls } from './FieldSettlementReview.tsx';
 import ReconciliationShareSheet from './ReconciliationShareSheet.tsx';
@@ -213,7 +213,9 @@ function chatBoothStatus(group: FieldBoothTodo, states: ReadonlyMap<string, Fiel
 
 function comparisonReceiptProductKey(row: CloudDemandTask, state?: FieldTaskState) {
   const receipt = state?.boothPurchase;
-  return receipt ? receipt.memberProductKey ?? fieldBoothProductGroups([row])[0]?.key : undefined;
+  if (!receipt || receipt.memberProductKey) return receipt?.memberProductKey;
+  const [product] = fieldBoothProductGroups([row]);
+  return product && (matchBoothReceiptProduct(receipt, product)?.key ?? product.key);
 }
 
 function comparisonReceiptProduct(row: CloudDemandTask, state?: FieldTaskState) {

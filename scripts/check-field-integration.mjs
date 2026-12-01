@@ -779,6 +779,23 @@ try {
     'verify-customer-portal.sql', 'verify-task-entry.sql', 'verify-booth-info-url.sql',
     'verify-task-booth-edit.sql', 'verify-task-single-edit.sql']) await verify(file);
 
+  stage = 'booth product presets and normalized product merge';
+  const presetsSource = await readFile(new URL('../database/booth-product-presets-and-merge.sql', import.meta.url));
+  const presetsMigration = await readFile(new URL('../supabase/migrations/20261201020000_booth_product_presets_and_merge.sql', import.meta.url));
+  const presetsFixture = await readFile(new URL('../database/verify-booth-product-presets-and-merge.sql', import.meta.url));
+  assert.deepEqual(presetsMigration, presetsSource, 'Booth product presets migration must match its SQL source byte for byte.');
+  for (const bytes of [presetsMigration, presetsFixture]) {
+    assert.ok(!bytes.includes(13), 'Booth product presets SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Booth product presets SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(presetsMigration));
+  await verify('verify-booth-product-presets-and-merge.sql', decoder.decode(presetsFixture));
+  for (const file of ['verify-field-booth-purchase.sql', 'verify-field-booth-purchase-prices.sql', 'verify-field-product-edits.sql',
+    'verify-field-flexible-quantities.sql', 'verify-field-completion-deferral-sync.sql', 'verify-task-entry.sql',
+    'verify-customer-portal.sql', 'verify-customer-portal-policies.sql', 'verify-five-tier-priority-and-portal-controls.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
@@ -787,7 +804,7 @@ try {
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
     'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
-    'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
+    'public.booth_tasks', 'public.source_requests', 'private.demand_customers', 'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.demand_joined_booth_details',
     'private.demand_joined_booth_customer_notes', 'private.demand_joined_order_note_images', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',

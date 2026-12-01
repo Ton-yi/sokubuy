@@ -1,4 +1,5 @@
 import type { NumberingRule } from '../domain/types.ts';
+import type { BoothExistingProductSource } from './booth-product-catalog.ts';
 import type { BoothTaskNote, DemandPriority, FieldDemandImage } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type DemandImageProfile } from './field-task-location.ts';
@@ -17,6 +18,7 @@ export type TaskEntryJoinedBooth = {
   boothURL?: string | null;
   note?: BoothTaskNote;
   catalogImages?: FieldDemandImage[];
+  existingProducts?: BoothExistingProductSource[];
 };
 
 export type TaskEntryBooth = {
@@ -33,6 +35,7 @@ export type TaskEntryBooth = {
   boothURL?: string | null;
   note?: BoothTaskNote;
   catalogImages?: FieldDemandImage[];
+  existingProducts?: BoothExistingProductSource[];
 };
 
 export type TaskEntryHall = {

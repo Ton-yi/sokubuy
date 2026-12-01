@@ -1,7 +1,8 @@
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
-import { fieldBoothProductGroups } from './field-booth-todos.ts';
+import { normalizeProductName } from '../domain/product-names.ts';
+import { fieldBoothProductGroups, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import { FieldWriteRejectedError, withFieldRequestDeadline, type FieldTaskState } from './field-operations.ts';
 import { prepareUploadImage } from './upload-image.ts';
 import { uploadStorageBinary } from './storage-upload.ts';
@@ -61,6 +62,22 @@ export type BoothPurchaseAllocation = {
     requests: { taskId: string; customerName: string; requested: number }[];
   }[];
 };
+
+function receiptProductNormalizedName(key: string) {
+  try {
+    const tuple: unknown = JSON.parse(key);
+    if (Array.isArray(tuple) && typeof tuple[0] === 'string') return normalizeProductName(tuple[0]);
+  } catch {
+    // Opaque historical keys can still match the member key exactly.
+  }
+}
+
+export function matchBoothReceiptProduct(receipt: BoothPurchaseSummary, product: Pick<FieldBoothProductGroup, 'key' | 'normalizedName'>) {
+  const memberKey = receipt.memberProductKey;
+  return (memberKey ? receipt.products.find(line => line.key === memberKey) : undefined)
+    ?? receipt.products.find(line => line.key === product.key)
+    ?? receipt.products.find(line => receiptProductNormalizedName(line.key) === product.normalizedName);
+}
 type Scope = { teamId: string; eventId: string; userId: string };
 const bucket = 'stallrun-booth-notes';
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);

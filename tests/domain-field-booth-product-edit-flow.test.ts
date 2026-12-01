@@ -17,7 +17,7 @@ import { blockedProductEdits, projectedBoothProductEdits, type ProductEditEntry 
 
 const rows: CloudDemandTask[] = ['A', 'B', 'C'].map((customer, index) => ({
   taskId:customer, requestId:customer, eventMapId:'map', eventBoothId:'booth', boothCode:'A-01', eventDay:'2026-11-18',
-  venueName:'会场', hallName:'展厅', customerRef:customer, customerName:customer, itemName:'场刊', quantityRequested:1,
+  venueName:'会场', hallName:'展厅', customerRef:customer, customerName:customer, itemName:index === 2 ? '徽章' : '场刊', quantityRequested:1,
   unitLabel:'件', referenceUnitPriceMinor:index === 2 ? 700 : 500, maxUnitPriceMinor:null, priority:'normal', note:null,
   boothCustomerNote:null, boothURL:null, executionStatus:'assigned', resultStatus:'not_recorded',
 }));

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
+import { mergeBoothExistingProducts, resolveBoothCatalogProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import { loadEventDayRoster } from '../lib/event-day-access.ts';
 import { createFieldRefresh } from '../lib/field-refresh.ts';
 import { ledgerMoney } from '../lib/field-reconciliation.ts';
@@ -443,6 +444,22 @@ function ManagementWorkspace({
 
   const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
   const customerTaskCounts = useMemo(() => countCustomerTaskFrequencies(tasks), [tasks]);
+  const getExtraBoothProducts = useCallback((target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }): readonly BoothExistingProductSource[] => {
+    const matched = tasks.filter(({ row }) => {
+      if (target.joinedBoothId || target.partnerBoothId) {
+        if (target.joinedBoothId && row.eventBoothId === target.joinedBoothId) return true;
+        if (target.partnerBoothId && row.joinedBoothIds) {
+          return row.joinedBoothIds.includes(target.boothId) && row.joinedBoothIds.includes(target.partnerBoothId);
+        }
+        return false;
+      }
+      return !row.joinedBoothIds && row.eventBoothId === target.boothId;
+    }).map(({ row }) => row);
+    return mergeBoothExistingProducts({ rows: matched }).map(({ name, referenceUnitPriceMinor }) => ({
+      name,
+      referenceUnitPriceMinor,
+    }));
+  }, [tasks]);
   const customerOptions = useMemo(() => [...new Set(tasks.map(({ row }) => row.customerName).filter(Boolean))].sort(nameSort.compare), [tasks]);
   const editingBoothTasks = useMemo(() => editingBooth ? tasks.filter(({ row }) => taskBoothGroup(row) === editingBooth) : emptyTasks,
     [editingBooth, tasks]);
@@ -983,6 +1000,7 @@ function ManagementWorkspace({
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
   if (editor === 'add' && catalog) {
     detail = <TaskEntryPanel priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
+      getExtraBoothProducts={getExtraBoothProducts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
@@ -994,8 +1012,13 @@ function ManagementWorkspace({
     const boothWritable = mapped && writable && !lockedDates?.includes(row.eventDay ?? null);
     const location = row && catalog?.halls.find(item => item.mapId === row.eventMapId && item.canAdd !== false);
     const booth = row && location?.booths.find(item => item.id === (row.joinedBoothIds?.[0] ?? row.eventBoothId));
+    const boothCatalogProducts = row ? resolveBoothCatalogProducts(catalog, {
+      eventBoothId: row.eventBoothId,
+      boothId: row.joinedBoothIds?.[0],
+      joinedBoothId: row.joinedBoothIds?.[1],
+    }) : undefined;
     detail = row ? <BoothManagementEditor priorityMode={priorityMode} key={editingBooth} scope={scope} tasks={editingBoothTasks}
-      revision={data.snapshot.revision} writable={boothWritable} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
+      revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
         ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined} />

@@ -93,7 +93,7 @@ test('groups versioned unmapped identities and uses map or complete hall scope f
   ]);
 });
 
-test('consolidates identical products and prices and exposes an explicitly partial subtotal', () => {
+test('consolidates product names across prices and units and excludes conflicts from the priced subtotal', () => {
   const rows = [
     demand('book1', { quantityRequested: 2 }), demand('book2', { quantityRequested: 3 }),
     demand('different-price', { referenceUnitPriceMinor: 600 }), demand('set', { unitLabel: '套' }),
@@ -104,21 +104,21 @@ test('consolidates identical products and prices and exposes an explicitly parti
   ];
   const groups = fieldBoothProductGroups(rows);
   assert.deepEqual(groups.map(group => group.rows.map(row => row.taskId)), [
-    ['book1', 'book2'], ['different-price'], ['set'], ['unknown'], ['no-reference'], ['legacy-price'], ['free'],
+    ['book1', 'book2', 'different-price', 'set', 'unknown'], ['no-reference'], ['legacy-price'], ['free'],
   ]);
-  assert.equal(groups[0].key, JSON.stringify(['场刊', 500, '件']));
+  assert.equal(groups[0].key, JSON.stringify(['场刊', null, '件']));
   assert.equal(new Set(groups.map(group => group.key)).size, groups.length);
   const summary = summarizeFieldBoothTodos(rows);
-  assert.deepEqual(groups.map(({ name, unitPriceMinor, quantity }) => ({ name, unitPriceMinor, quantity })), summary.products);
+  assert.deepEqual(groups.map(({ key, unitLabel, rows, ...product }) => product), summary.products);
   assert.deepEqual(summary, {
     products: [
-      { name: '场刊', unitPriceMinor: 500, quantity: 5 }, { name: '场刊', unitPriceMinor: 600, quantity: 1 },
-      { name: '场刊', unitPriceMinor: 500, quantity: 1 }, { name: '场刊', unitPriceMinor: null, quantity: 1 },
-      { name: '卡片', unitPriceMinor: null, quantity: 1 }, { name: '贴纸', unitPriceMinor: 350, quantity: 1 },
-      { name: '赠品', unitPriceMinor: 0, quantity: 1 },
+      { name: '场刊', normalizedName: '场刊', unitPriceMinor: null, quantity: 8, referencePrices: [500, 600], unpricedRowCount: 1 },
+      { name: '卡片', normalizedName: '卡片', unitPriceMinor: null, quantity: 1, referencePrices: [], unpricedRowCount: 1 },
+      { name: '贴纸', normalizedName: '贴纸', unitPriceMinor: 350, quantity: 1, referencePrices: [350], unpricedRowCount: 0 },
+      { name: '赠品', normalizedName: '赠品', unitPriceMinor: 0, quantity: 1, referencePrices: [0], unpricedRowCount: 0 },
     ],
     quantity: 11,
-    pricedSubtotalMinor: 3950,
+    pricedSubtotalMinor: 350,
     totalMinor: null,
     unpricedCount: 2,
   });
