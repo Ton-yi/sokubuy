@@ -45,6 +45,7 @@ import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocation
 import FilterPopoverSelect, { type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 import ManagedTaskEditor from './ManagedTaskEditor.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
+import type { TweetAiApplyPayload } from './TweetAiAutofillPanel.tsx';
 import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import { cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
@@ -71,7 +72,7 @@ type Props = TaskManagementScope & {
 };
 type DetailTab = 'edit' | 'comments' | 'history';
 type Editor = TaskManagementEditorMode;
-type EntryTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
+type EntryTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string; aiPrefill?: TweetAiApplyPayload };
 type EntryContext = EntryTarget & { key: number };
 type PendingSwitch = { label: string; run: () => void };
 const detailTabLabels: Record<DetailTab, string> = { edit: '编辑', comments: '评论', history: '变更记录' };
@@ -918,12 +919,12 @@ function ManagementWorkspace({
       () => openBoothEditor(task));
   }
 
-  function requestOpenEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string) {
+  function requestOpenEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string, aiPrefill?: TweetAiApplyPayload) {
     showDetail();
-    const target = entryTarget(location, booth, joinedBoothCode);
+    const target: EntryTarget = { ...entryTarget(location, booth, joinedBoothCode), ...(aiPrefill ? { aiPrefill } : {}) };
     // 与表单内即时位置比对：开窗后在表单中改选其他摊位，再点原摊位的「+」不会被误判为同一目标。
     const live = liveEntryTargetRef.current;
-    const same = renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
+    const same = !aiPrefill && renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
       && live.boothId === target.boothId && live.joinedBoothCode === target.joinedBoothCode;
     const label = booth ? `为 ${joinedBoothCode ?? booth.code} 添加客户需求`
       : location ? `在 ${[location.venueName, location.name].filter(Boolean).join(' · ') || '展厅'} 添加任务` : '添加任务';
@@ -1003,6 +1004,7 @@ function ManagementWorkspace({
       getExtraBoothProducts={getExtraBoothProducts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
       initialJoinedBoothCode={entryContext.joinedBoothCode}
+      initialAiPrefill={entryContext.aiPrefill}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
       onTargetChange={handleEntryTargetChange}
       renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
@@ -1021,7 +1023,9 @@ function ManagementWorkspace({
       revision={data.snapshot.revision} writable={boothWritable} catalogProducts={boothCatalogProducts} onSave={saveBooth} onDelete={requestDelete} onClose={requestCloseEditor}
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
-        ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined} />
+        ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined}
+      onAiAddDemands={canAdd && boothWritable && location && booth
+        ? payload => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined, payload) : undefined} />
       : <p className="task-management-empty">此摊位没有可编辑的任务。</p>;
   } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));

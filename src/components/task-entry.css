@@ -1,6 +1,18 @@
 /* ==========================================================================
    TaskEntryPanel & TaskBoothInput — Style A (Crisp Glass) OKLCH Tokens
    ========================================================================== */
+.task-entry-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+  min-height: 100%;
+}
+
+.task-entry-ai-slot {
+  min-width: 0;
+}
+
 .task-entry,
 .task-entry-fields,
 .task-entry-products,
@@ -10,6 +22,10 @@
   display: grid;
   gap: 11px;
   min-width: 0;
+}
+
+.task-entry {
+  flex: 1 1 auto;
 }
 
 .task-entry-fields {

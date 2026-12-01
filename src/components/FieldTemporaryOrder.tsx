@@ -1,22 +1,83 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ImagePlus, X } from 'lucide-react';
+import { ImagePlus, Plus, X } from 'lucide-react';
+import { BoothManagementConflictError, createBoothManagementWriter } from '../lib/booth-management.ts';
 import type { FieldOperation } from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { checkDemandImageInput, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImage, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
-import type { FieldActivity } from './FieldPage.tsx';
 import { fieldInteger } from '../lib/field-money.ts';
+import {
+  buildFieldTempProductsFromAi,
+  computeFieldBoothFillIfEmptyDraft,
+  mergePurchaseLimitsIntoOrderNote,
+  resolveFieldTempBoothStateForAi,
+  resolveFieldTempTargetBooth,
+  type FieldBoothExistingMeta,
+  type FieldTempProductRow,
+  type FieldTempSelectedImage,
+} from '../lib/tweet-ai-entry-adapters.ts';
+import type { FieldActivity } from './FieldPage.tsx';
+import TweetAiAutofillPanel, {
+  type TweetAiApplyPayload,
+  type TweetAiBoothContext,
+} from './TweetAiAutofillPanel.tsx';
 import './field-temporary-order.css';
 
-type SelectedImage = { file: File; id: string; preview: string };
 type AddCommand = Extract<FieldOperation, { type: 'add' }>;
 
-export default function FieldTemporaryOrder({ client, teamId, eventId, userId, activity, boothCode, joinedBooths, busy, onSave }: FieldTaskLocationScope & {
-  activity: FieldActivity; boothCode?: string; busy: boolean;
+type PendingBoothMetaDraft = {
+  boothName: string | null;
+  boothInfoUrl: string | null;
+  catalogImages: FieldTempSelectedImage[];
+};
+
+const MAX_ITEMS = 50;
+const MAX_CATALOG_IMAGES = 4;
+
+function blankProductRow(): FieldTempProductRow {
+  return {
+    id: operationId(),
+    taskId: operationId(),
+    name: '',
+    price: '',
+    quantity: '1',
+    limit: '',
+    images: [],
+    hdImages: false,
+  };
+}
+
+export default function FieldTemporaryOrder({
+  client,
+  teamId,
+  eventId,
+  userId,
+  activity,
+  hallId,
+  boothCode,
+  joinedBooths,
+  busy,
+  canManageEvent = false,
+  boothMetaIndex,
+  onSave,
+  onSaveItem,
+  onBatchFinished,
+  onBusyChange,
+}: FieldTaskLocationScope & {
+  activity: FieldActivity;
+  hallId?: string;
+  boothCode?: string;
+  busy: boolean;
+  canManageEvent?: boolean;
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
+  boothMetaIndex?: ReadonlyMap<string, FieldBoothExistingMeta>;
   onSave: (command: AddCommand) => Promise<boolean>;
+  onSaveItem?: (command: AddCommand, opId: string, signal: AbortSignal) => Promise<{ revision: string }>;
+  onBatchFinished?: (summary: { count: number; metadataWarning?: string }) => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
+  const [aiMatchedJoinedId, setAiMatchedJoinedId] = useState<string | null>(null);
   const booths = useMemo(() => {
     const joinedByHalf = new Map<string, FieldJoinedBooth>();
     for (const joined of joinedBooths.values()) {
@@ -25,125 +86,574 @@ export default function FieldTemporaryOrder({ client, teamId, eventId, userId, a
     return activity.map.units.flatMap(unit => {
       const joined = joinedByHalf.get(unit.id);
       if (!joined) return [{ id: unit.id, code: unit.code }];
-      return joined.code === boothCode && unit.id === joined.halves[0].id ? [{ id: joined.id, code: joined.code }] : [];
+      return (joined.code === boothCode || joined.id === aiMatchedJoinedId) && unit.id === joined.halves[0].id
+        ? [{ id: joined.id, code: joined.code }]
+        : [];
     });
-  }, [activity.map.units, boothCode, joinedBooths]);
+  }, [activity.map.units, boothCode, joinedBooths, aiMatchedJoinedId]);
+
   const [boothId, setBoothId] = useState(booths.find(booth => booth.code === boothCode)?.id ?? '');
   const currentBoothId = booths.some(booth => booth.id === boothId) ? boothId : '';
-  const scope = { client, teamId, eventId, userId };
-  const [taskId] = useState(operationId);
+  const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
+  const boothWriter = useMemo(() => createBoothManagementWriter(scope), [scope]);
+  const [items, setItems] = useState<FieldTempProductRow[]>(() => [blankProductRow()]);
+  const [customer, setCustomer] = useState('');
+  const [note, setNote] = useState('');
+  const [pendingBoothMeta, setPendingBoothMeta] = useState<PendingBoothMetaDraft>({
+    boothName: null,
+    boothInfoUrl: null,
+    catalogImages: [],
+  });
+  const [aiBoothMatchMeta, setAiBoothMatchMeta] = useState<{ boothId: string; meta: FieldBoothExistingMeta } | null>(null);
+  const [aiNotice, setAiNotice] = useState('');
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
-  const [images, setImages] = useState<SelectedImage[]>([]);
-  const [hdImages, setHdImages] = useState(false);
   const [getPrepared] = useState(createDemandImagePreparer);
-  const input = useRef<HTMLInputElement>(null);
+  const fileInputs = useRef(new Map<string, HTMLInputElement>());
   const urls = useRef(new Set<string>());
   const uploaded = useRef(new Set<string>());
+  const savedItemIds = useRef(new Set<string>());
+  const savedTotalCount = useRef(0);
+  const itemOpIds = useRef(new Map<string, string>());
   const request = useRef<AbortController | null>(null);
+  const onBusyChangeRef = useRef(onBusyChange);
+  onBusyChangeRef.current = onBusyChange;
+
+  useEffect(() => {
+    onBusyChangeRef.current?.(uploading);
+  }, [uploading]);
+
   useEffect(() => {
     const previews = urls.current;
-    return () => { request.current?.abort(); for (const url of previews) URL.revokeObjectURL(url); previews.clear(); };
+    return () => {
+      request.current?.abort();
+      onBusyChangeRef.current?.(false);
+      for (const url of previews) URL.revokeObjectURL(url);
+      previews.clear();
+    };
   }, []);
 
-  function choose(files: File[]) {
+  const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    days: activity.eventDay !== undefined ? [activity.eventDay] : undefined,
+    halls: [
+      {
+        id: hallId || activity.map.id,
+        day: activity.eventDay ?? null,
+        name: activity.hallName,
+        venueName: activity.venueName,
+        canAdd: true,
+      },
+    ],
+    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) => resolveFieldTempBoothStateForAi({
+      booths: activity.map.units.map(unit => ({ id: unit.id, code: unit.code })),
+      joinedBooths,
+      boothMetaIndex,
+      query,
+    }),
+  }), [activity.eventDay, activity.hallName, activity.venueName, activity.map.id, activity.map.units, hallId, joinedBooths, boothMetaIndex]);
+
+  function revokePreview(preview: string) {
+    urls.current.delete(preview);
+    URL.revokeObjectURL(preview);
+  }
+
+  function clearPendingBoothMeta() {
+    for (const img of pendingBoothMeta.catalogImages) revokePreview(img.preview);
+    setPendingBoothMeta({ boothName: null, boothInfoUrl: null, catalogImages: [] });
+    setAiBoothMatchMeta(null);
+  }
+
+  function updateItem(id: string, changes: Partial<FieldTempProductRow>) {
+    setItems(current => current.map(item => (item.id === id ? { ...item, ...changes } : item)));
+    setError('');
+  }
+
+  function chooseItemImages(itemId: string, files: File[]) {
     if (!files.length) return;
+    const target = items.find(item => item.id === itemId);
+    if (!target) return;
     try {
-      if (files.length + images.length > 10) throw new Error('一个商品最多添加 10 张图片。');
+      if (files.length + target.images.length > 10) throw new Error('一个商品最多添加 10 张图片。');
       Array.from(files).forEach(checkDemandImageInput);
-      const next = files.map(file => {
+      const next: FieldTempSelectedImage[] = files.map(file => {
         const preview = URL.createObjectURL(file);
         urls.current.add(preview);
         return { file, id: operationId(), preview };
       });
-      setImages(current => [...current, ...next]);
-      setError('');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法添加商品图。'); }
+      updateItem(itemId, { images: [...target.images, ...next] });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '无法添加商品图。');
+    }
   }
-  function remove(image: SelectedImage) {
-    urls.current.delete(image.preview);
-    URL.revokeObjectURL(image.preview);
-    setImages(current => current.filter(item => item.id !== image.id));
+
+  function removeItemImage(itemId: string, image: FieldTempSelectedImage) {
+    revokePreview(image.preview);
+    setItems(current => current.map(item => (
+      item.id === itemId ? { ...item, images: item.images.filter(entry => entry.id !== image.id) } : item
+    )));
+  }
+
+  function removeItem(itemId: string) {
+    const target = items.find(item => item.id === itemId);
+    if (target) {
+      for (const img of target.images) revokePreview(img.preview);
+    }
+    savedItemIds.current.delete(itemId);
+    itemOpIds.current.delete(itemId);
+    setItems(current => (current.length > 1 ? current.filter(item => item.id !== itemId) : current));
+  }
+
+  function existingMetaForBooth(targetId: string): FieldBoothExistingMeta {
+    const fromIndex = boothMetaIndex?.get(targetId);
+    const fromAi = aiBoothMatchMeta?.boothId === targetId ? aiBoothMatchMeta.meta : undefined;
+    return {
+      boothName: fromIndex?.boothName || fromAi?.boothName || null,
+      boothInfoUrl: fromIndex?.boothInfoUrl || fromAi?.boothInfoUrl || null,
+      hasCatalogImages: Boolean(fromIndex?.hasCatalogImages || fromAi?.hasCatalogImages),
+    };
+  }
+
+  function handleAiApply(payload: TweetAiApplyPayload) {
+    setError('');
+    setAiNotice('');
+    const notices: string[] = [];
+
+    const matched = resolveFieldTempTargetBooth({
+      units: activity.map.units.map(unit => ({ id: unit.id, code: unit.code })),
+      joinedBooths,
+      payload,
+    });
+    let targetBoothId = currentBoothId;
+    if (matched) {
+      if (matched.isJoined) setAiMatchedJoinedId(matched.boothId);
+      setBoothId(matched.boothId);
+      targetBoothId = matched.boothId;
+    } else if (payload.boothCode) {
+      notices.push(`AI 识别到摊位「${payload.boothCode}」（不在当前展厅地图「${activity.hallName}」中），请手动确认目标摊位。`);
+    }
+
+    if (payload.products.length > 0) {
+      const { products: nextItems, truncatedCount } = buildFieldTempProductsFromAi(items, payload.products, {
+        allocateId: operationId,
+        createPreviewUrl: file => {
+          const preview = URL.createObjectURL(file);
+          urls.current.add(preview);
+          return preview;
+        },
+        maxProducts: MAX_ITEMS,
+      });
+      if (truncatedCount > 0) {
+        notices.push(`单次最多追加 ${MAX_ITEMS} 项商品，已带入前 ${nextItems.length} 项。`);
+      }
+      setItems(nextItems);
+      setNote(previous => mergePurchaseLimitsIntoOrderNote(previous, payload.products));
+    }
+
+    // Track backend boothMatch state if it corresponds to this booth.
+    const matchInfo = payload.boothMatch?.matched
+      && targetBoothId
+      && (payload.boothMatch.boothId === targetBoothId || payload.boothMatch.joinedBoothId === targetBoothId)
+      ? {
+          boothName: payload.boothMatch.existingBoothName ?? null,
+          boothInfoUrl: payload.boothMatch.existingBoothInfoUrl ?? null,
+          hasCatalogImages: payload.boothMatch.hasCatalogImages,
+        }
+      : null;
+
+    if (targetBoothId && matchInfo) {
+      setAiBoothMatchMeta({ boothId: targetBoothId, meta: matchInfo });
+    } else {
+      setAiBoothMatchMeta(null);
+    }
+
+    for (const img of pendingBoothMeta.catalogImages) revokePreview(img.preview);
+    if (canManageEvent && targetBoothId) {
+      const indexMeta = boothMetaIndex?.get(targetBoothId);
+      const existingName = indexMeta?.boothName || matchInfo?.boothName || null;
+      const existingUrl = indexMeta?.boothInfoUrl || matchInfo?.boothInfoUrl || null;
+      const existingHasCatalog = Boolean(indexMeta?.hasCatalogImages || matchInfo?.hasCatalogImages);
+
+      const stagedCatalog: FieldTempSelectedImage[] = [];
+      if (!existingHasCatalog && payload.uploadCatalogImages && payload.catalogImageFiles.length > 0) {
+        for (const file of payload.catalogImageFiles) {
+          if (stagedCatalog.length >= MAX_CATALOG_IMAGES) break;
+          try {
+            checkDemandImageInput(file);
+            const preview = URL.createObjectURL(file);
+            urls.current.add(preview);
+            stagedCatalog.push({ file, id: operationId(), preview });
+          } catch {
+            // Skip invalid image files safely.
+          }
+        }
+      }
+      setPendingBoothMeta({
+        boothName: !existingName && payload.circleName?.trim() ? payload.circleName.trim() : null,
+        boothInfoUrl: !existingUrl && payload.boothInfoUrl?.trim() ? payload.boothInfoUrl.trim() : null,
+        catalogImages: stagedCatalog,
+      });
+    } else {
+      setPendingBoothMeta({ boothName: null, boothInfoUrl: null, catalogImages: [] });
+    }
+
+    setAiNotice(notices.length ? notices.join(' ') : '已将 AI 识别结果带入临时追加列表，请核对后提交。');
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (request.current || busy) return;
-    const values = new FormData(event.currentTarget);
-    const count = fieldInteger(String(values.get('quantity') ?? ''), 1_000_000);
-    const price = String(values.get('price') ?? '').trim();
-    const limit = String(values.get('limit') ?? '').trim();
-    const reference = price ? fieldInteger(price) : null;
-    const maximum = limit ? fieldInteger(limit) : null;
-    const name = String(values.get('item') ?? '').trim();
-    if (!currentBoothId || !name || !count || (price && reference === null) || (limit && maximum === null)) {
-      setError('请选择摊位、填写商品名，并核对金额和数量。');
+    if (!currentBoothId) {
+      setError('请选择摊位。');
       return;
     }
+
+    const parsedRows: {
+      row: FieldTempProductRow;
+      name: string;
+      count: number;
+      reference: number | null;
+      maximum: number | null;
+    }[] = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const row = items[index]!;
+      const label = items.length > 1 ? `第 ${index + 1} 项商品的` : '';
+      const name = row.name.trim();
+      const count = fieldInteger(row.quantity, 1_000_000);
+      const priceText = row.price.trim();
+      const limitText = row.limit.trim();
+      const reference = priceText ? fieldInteger(priceText) : null;
+      const maximum = limitText ? fieldInteger(limitText) : null;
+      if (!name || !count || (priceText && reference === null) || (limitText && maximum === null)) {
+        setError(`请填写${label}商品名，并核对金额和数量。`);
+        return;
+      }
+      parsedRows.push({ row, name, count, reference, maximum });
+    }
+
     const controller = new AbortController();
     request.current = controller;
     setUploading(true);
     setError('');
+    const physicalBoothId = Array.from(joinedBooths.values()).find(joined => joined.id === currentBoothId)?.halves[0].id ?? currentBoothId;
+    const customerName = customer.trim() || '现场追加';
+    const noteText = note.trim();
+    let latestRevision: string | undefined;
+    let savedInThisRun = 0;
+
     try {
-      const command: AddCommand = { type: 'add', boothId: currentBoothId, itemName: name, quantity: count, unitPriceMinor: maximum,
-        customerName: String(values.get('customer') ?? '').trim() || '现场追加', note: String(values.get('note') ?? '').trim() };
-      if (reference !== null) command.referenceUnitPriceMinor = reference;
-      if (images.length) {
-        const booth = Array.from(joinedBooths.values()).find(joined => joined.id === currentBoothId)?.halves[0].id ?? currentBoothId;
-        const uploads = [];
-        for (const image of images) {
-          const prepared = await getPrepared(image.file, controller.signal, 'default', { hd: hdImages });
-          const filename = demandImagePath(scope, taskId, prepared, image.id).split('/').at(-1);
-          const path = [teamId, eventId, booth, 'field', taskId, filename].join('/');
-          uploads.push({ path, prepared });
+      for (let index = 0; index < parsedRows.length; index += 1) {
+        const { row, name, count, reference, maximum } = parsedRows[index]!;
+        if (savedItemIds.current.has(row.id)) continue;
+
+        const command: AddCommand = {
+          type: 'add',
+          boothId: currentBoothId,
+          itemName: name,
+          quantity: count,
+          unitPriceMinor: maximum,
+          customerName,
+          note: noteText,
+        };
+        if (reference !== null) command.referenceUnitPriceMinor = reference;
+
+        if (row.images.length) {
+          const uploads: { path: string; prepared: File }[] = [];
+          for (const image of row.images) {
+            const prepared = await getPrepared(image.file, controller.signal, 'default', { hd: row.hdImages });
+            const filename = demandImagePath(scope, row.taskId, prepared, image.id).split('/').at(-1);
+            const path = [teamId, eventId, physicalBoothId, 'field', row.taskId, filename].join('/');
+            uploads.push({ path, prepared });
+          }
+          for (const { path, prepared } of uploads) {
+            if (!uploaded.current.has(path)) {
+              await uploadPreparedDemandImage(scope, path, prepared, controller.signal);
+              uploaded.current.add(path);
+            }
+          }
+          command.productImages = uploads.map(upload => upload.path);
+          command.temporaryTaskId = row.taskId;
         }
-        for (const { path, prepared } of uploads) {
-          if (!uploaded.current.has(path)) {
-            await uploadPreparedDemandImage(scope, path, prepared, controller.signal);
-            uploaded.current.add(path);
+
+        controller.signal.throwIfAborted();
+        if (onSaveItem) {
+          let opId = itemOpIds.current.get(row.id);
+          if (!opId) {
+            opId = operationId();
+            itemOpIds.current.set(row.id, opId);
+          }
+          const receipt = await onSaveItem(command, opId, controller.signal);
+          latestRevision = receipt.revision;
+        } else {
+          const ok = await onSave(command);
+          if (!ok) {
+            uploaded.current.clear();
+            throw new Error('追加订单尚未确认，请重试。');
           }
         }
-        command.productImages = uploads.map(upload => upload.path);
-        command.temporaryTaskId = taskId;
+        savedItemIds.current.add(row.id);
+        savedInThisRun += 1;
+        savedTotalCount.current += 1;
       }
+
       controller.signal.throwIfAborted();
-      if (!await onSave(command)) uploaded.current.clear();
+      let metadataWarning: string | undefined;
+      if (canManageEvent && latestRevision) {
+        const metaDraft = computeFieldBoothFillIfEmptyDraft({
+          canManageEvent,
+          boothId: currentBoothId,
+          expectedEventRevision: latestRevision,
+          existing: existingMetaForBooth(currentBoothId),
+          pending: {
+            boothName: pendingBoothMeta.boothName,
+            boothInfoUrl: pendingBoothMeta.boothInfoUrl,
+            catalogImageFiles: pendingBoothMeta.catalogImages.map(image => image.file),
+          },
+        });
+        if (metaDraft) {
+          try {
+            await boothWriter(metaDraft, physicalBoothId, controller.signal);
+          } catch (metaCause) {
+            if (controller.signal.aborted) return;
+            metadataWarning = metaCause instanceof BoothManagementConflictError
+              ? '临时商品已添加到共享待办；摊位资料刚刚有更新，未自动补录社团名／链接／品书图，可在摊位编辑中核对。'
+              : '临时商品已添加到共享待办；摊位补空资料暂未保存，可在摊位编辑中补充。';
+          }
+        }
+      }
+
+      if (onBatchFinished) {
+        onBatchFinished({ count: Math.max(parsedRows.length, savedTotalCount.current), metadataWarning });
+      }
     } catch (cause) {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '追加订单尚未确认，请重试。');
+      if (!controller.signal.aborted) {
+        const detail = cause instanceof Error ? cause.message : '追加订单尚未确认，请重试。';
+        const totalAlreadySaved = savedTotalCount.current;
+        if (totalAlreadySaved > 0 && savedInThisRun >= 0 && parsedRows.length > 1) {
+          // Keep only unsaved rows visible so retry won't confuse or duplicate already-saved tasks.
+          for (const entry of parsedRows) {
+            if (savedItemIds.current.has(entry.row.id)) {
+              for (const img of entry.row.images) revokePreview(img.preview);
+            }
+          }
+          setItems(current => {
+            const remaining = current.filter(item => !savedItemIds.current.has(item.id));
+            return remaining.length ? remaining : current;
+          });
+          setError(`已成功添加 ${totalAlreadySaved} 项到共享待办；剩余商品保存失败：${detail}`);
+        } else {
+          setError(detail);
+        }
+      }
     } finally {
       if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setUploading(false);
     }
   }
-  return <form className="live-field-form field-temporary-order" data-field-sheet-keyboard-first onSubmit={submit}>
-    <fieldset disabled={busy || uploading}>
-      <label>摊位 · {activity.hallName}<select value={currentBoothId} onChange={event => setBoothId(event.target.value)} required>
-        <option value="">选择摊位</option>{booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>)}
-      </select></label>
-      {boothId && !currentBoothId && <p className="field-notice" role="status">选中的摊位已更新，请重新选择。可从地图打开合摊后追加订单。</p>}
-      <div className="field-temporary-product">
-        <label>商品名<input name="item" maxLength={300} required /></label>
-        <button type="button" className="field-icon-button" aria-label="添加商品图" onClick={() => input.current?.click()}><ImagePlus size={21} /></button>
-        <input hidden ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple aria-label="选择商品图"
-          onChange={event => { choose(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
-      </div>
-      {images.length > 0 && <ul className="field-temporary-images" aria-label="已选商品图">{images.map((image, index) =>
-        <li key={image.id}><img src={image.preview} alt={`商品图 ${index + 1}`} /><button type="button" aria-label={`移除商品图 ${index + 1}`}
-          onClick={() => remove(image)}><X size={14} /></button></li>)}</ul>}
-      {images.length > 0 && <ImageHdToggle scene="expressive" pressed={hdImages} disabled={busy || uploading}
-        onPressedChange={hd => {
-          setHdImages(hd);
-          setImages(current => current.map(image => ({ ...image, id: operationId() })));
-        }} />}
-      <div className="field-entry-grid">
-        <label>商品金额（日元／件）<input name="price" inputMode="numeric" placeholder="参考单价" /></label>
-        <label>数量<input name="quantity" inputMode="numeric" defaultValue="1" required /></label>
-      </div>
-      <label>单价上限（日元）<input name="limit" inputMode="numeric" placeholder="可留空" /></label>
-      <label>客户<input name="customer" maxLength={200} placeholder="现场追加" /></label>
-      <label>需求说明<textarea name="note" rows={2} maxLength={2000} /></label>
-      {error && <p className="field-error" role="alert">{error}</p>}
-      <button className="field-primary">{busy ? '正在添加…' : uploading ? '正在保存…' : '添加到共享待办'}</button>
-    </fieldset>
-  </form>;
+
+  const hasPendingBoothMeta = canManageEvent
+    && Boolean(currentBoothId)
+    && Boolean(pendingBoothMeta.boothName || pendingBoothMeta.boothInfoUrl || pendingBoothMeta.catalogImages.length > 0);
+  const submitLabel = busy
+    ? '正在添加…'
+    : uploading
+      ? '正在保存…'
+      : items.length > 1
+        ? `批量添加 ${items.length} 项到共享待办`
+        : '添加到共享待办';
+
+  return <div className="field-temporary-order-shell">
+    <TweetAiAutofillPanel
+      client={client}
+      scope={{ kind: 'member', teamId, eventId }}
+      boothContext={aiBoothContext}
+      allowCatalogImageUpload={Boolean(canManageEvent)}
+      catalogUploadDisabledReason={!canManageEvent
+        ? '补录摊位社团名、链接与品书图需活动管理权限；仍可批量添加临时商品'
+        : undefined}
+      confirmLabel="带入临时追加列表"
+      scene="expressive"
+      compact
+      disabled={busy || uploading}
+      onApply={handleAiApply}
+    />
+    {aiNotice && <p className="field-notice" role="status">{aiNotice}</p>}
+    <form className="live-field-form field-temporary-order" data-field-sheet-keyboard-first onSubmit={submit}>
+      <fieldset disabled={busy || uploading}>
+        <label>摊位 · {activity.hallName}<select value={currentBoothId} onChange={event => {
+          setBoothId(event.target.value);
+          clearPendingBoothMeta();
+          setError('');
+        }} required>
+          <option value="">选择摊位</option>{booths.map(booth => <option key={booth.id} value={booth.id}>{booth.code}</option>)}
+        </select></label>
+        {boothId && !currentBoothId && <p className="field-notice" role="status">选中的摊位已更新，请重新选择。可从地图打开合摊后追加订单。</p>}
+
+        {hasPendingBoothMeta && (
+          <section className="field-temporary-booth-fill" aria-label="待补空摊位资料">
+            <strong>提交时同步补空摊位资料</strong>
+            {pendingBoothMeta.boothName && (
+              <div className="field-temporary-booth-fill__row">
+                <span>社团名：{pendingBoothMeta.boothName}</span>
+                <button type="button" aria-label="取消补录社团名" onClick={() => setPendingBoothMeta(prev => ({ ...prev, boothName: null }))}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {pendingBoothMeta.boothInfoUrl && (
+              <div className="field-temporary-booth-fill__row">
+                <span className="field-temporary-booth-fill__url">链接：{pendingBoothMeta.boothInfoUrl}</span>
+                <button type="button" aria-label="取消补录摊位链接" onClick={() => setPendingBoothMeta(prev => ({ ...prev, boothInfoUrl: null }))}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {pendingBoothMeta.catalogImages.length > 0 && (
+              <ul className="field-temporary-images" aria-label="待补录品书图">
+                {pendingBoothMeta.catalogImages.map((image, idx) => (
+                  <li key={image.id}>
+                    <img src={image.preview} alt={`品书图 ${idx + 1}`} />
+                    <button
+                      type="button"
+                      aria-label={`移除待补录品书图 ${idx + 1}`}
+                      onClick={() => {
+                        revokePreview(image.preview);
+                        setPendingBoothMeta(prev => ({
+                          ...prev,
+                          catalogImages: prev.catalogImages.filter(entry => entry.id !== image.id),
+                        }));
+                      }}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        <div className="field-temporary-items">
+          {items.map((item, index) => (
+            <section key={item.id} className={items.length > 1 ? 'field-temporary-item-card' : 'field-temporary-item-single'} aria-label={`临时商品 ${index + 1}`}>
+              {items.length > 1 && (
+                <div className="field-temporary-item-head">
+                  <strong className="ui-num">商品 {index + 1}</strong>
+                  <button
+                    type="button"
+                    className="field-temporary-item-remove"
+                    aria-label={`移除商品 ${index + 1}`}
+                    onClick={() => removeItem(item.id)}
+                  >
+                    <X size={14} aria-hidden="true" />移除
+                  </button>
+                </div>
+              )}
+              <div className="field-temporary-product">
+                <label>商品名<input
+                  value={item.name}
+                  maxLength={300}
+                  required
+                  onChange={event => updateItem(item.id, { name: event.currentTarget.value })}
+                /></label>
+                <button
+                  type="button"
+                  className="field-icon-button"
+                  aria-label={`添加商品图${items.length > 1 ? ` · 商品 ${index + 1}` : ''}`}
+                  onClick={() => fileInputs.current.get(item.id)?.click()}
+                >
+                  <ImagePlus size={21} />
+                </button>
+                <input
+                  hidden
+                  ref={el => {
+                    if (el) fileInputs.current.set(item.id, el);
+                    else fileInputs.current.delete(item.id);
+                  }}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  multiple
+                  aria-label={`选择商品图${items.length > 1 ? ` · 商品 ${index + 1}` : ''}`}
+                  onChange={event => {
+                    chooseItemImages(item.id, Array.from(event.currentTarget.files ?? []));
+                    event.currentTarget.value = '';
+                  }}
+                />
+              </div>
+              {item.images.length > 0 && (
+                <ul className="field-temporary-images" aria-label={`已选商品图${items.length > 1 ? ` · 商品 ${index + 1}` : ''}`}>
+                  {item.images.map((image, imgIdx) => (
+                    <li key={image.id}>
+                      <img src={image.preview} alt={`商品图 ${imgIdx + 1}`} />
+                      <button
+                        type="button"
+                        aria-label={`移除商品图 ${imgIdx + 1}`}
+                        onClick={() => removeItemImage(item.id, image)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {item.images.length > 0 && (
+                <ImageHdToggle
+                  scene="expressive"
+                  pressed={item.hdImages}
+                  disabled={busy || uploading}
+                  onPressedChange={hd => updateItem(item.id, {
+                    hdImages: hd,
+                    images: item.images.map(image => ({ ...image, id: operationId() })),
+                  })}
+                />
+              )}
+              <div className="field-entry-grid">
+                <label>商品金额（日元／件）<input
+                  value={item.price}
+                  inputMode="numeric"
+                  placeholder="参考单价"
+                  onChange={event => updateItem(item.id, { price: event.currentTarget.value })}
+                /></label>
+                <label>数量<input
+                  value={item.quantity}
+                  inputMode="numeric"
+                  required
+                  onChange={event => updateItem(item.id, { quantity: event.currentTarget.value })}
+                /></label>
+              </div>
+              <label>单价上限（日元）<input
+                value={item.limit}
+                inputMode="numeric"
+                placeholder="可留空"
+                onChange={event => updateItem(item.id, { limit: event.currentTarget.value })}
+              /></label>
+            </section>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          className="secondary field-temporary-add-item"
+          disabled={items.length >= MAX_ITEMS}
+          onClick={() => setItems(current => [...current, blankProductRow()])}
+        >
+          <Plus size={15} aria-hidden="true" />再加一项商品
+        </button>
+
+        <label>客户<input
+          value={customer}
+          maxLength={200}
+          placeholder="现场追加"
+          onChange={event => setCustomer(event.currentTarget.value)}
+        /></label>
+        <label>需求说明<textarea
+          value={note}
+          rows={2}
+          maxLength={2000}
+          onChange={event => setNote(event.currentTarget.value)}
+        /></label>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <button className="field-primary">{submitLabel}</button>
+      </fieldset>
+    </form>
+  </div>;
 }
