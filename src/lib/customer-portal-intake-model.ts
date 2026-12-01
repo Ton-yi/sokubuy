@@ -6,7 +6,11 @@ import {
 
 export type CustomerPortalIntakeVerificationMode = 'none' | 'passcode' | 'qa';
 export type CustomerPortalIntakeStatus = 'active' | 'full' | 'visit_limit_reached' | 'expired' | 'revoked';
-export type CustomerPortalIntakeChildExpiryMode = 'inherit' | 'days' | 'never';
+export type CustomerPortalIntakeChildExpiryMode = 'inherit' | 'until_event_end' | 'days' | 'never';
+
+export function isCustomerPortalIntakeChildExpiryMode(value: unknown): value is CustomerPortalIntakeChildExpiryMode {
+  return value === 'inherit' || value === 'until_event_end' || value === 'days' || value === 'never';
+}
 
 export type CustomerPortalIntakeDefaults = {
   maxClaims: number;
