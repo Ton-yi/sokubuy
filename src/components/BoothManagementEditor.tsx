@@ -9,9 +9,11 @@ import { mergeBoothExistingProducts, type BoothExistingProduct, type BoothExisti
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { classifyTasksForDeletion, customerGroupKey, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
+import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { purchaseFilters, type PurchaseFilter } from '../lib/field-task-search.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { managedTaskStatus, type ManagedTask, type TaskManagementScope } from '../lib/task-management.ts';
+import { computeBoothEditorMetadataUpdate, detectTweetUrlFromInput } from '../lib/tweet-ai-entry-adapters.ts';
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
@@ -19,6 +21,12 @@ import ManagedProductFields, { CustomerOrderNoteField, managedProductChanges, ma
   managementImageValue, ManagementPicturePreviews, sameManagementPictures, useManagementPictures,
   type ManagedProductValues, type ManagementPicture } from './ManagedProductFields.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
+import TweetAiAutofillPanel, {
+  TweetAiHeaderTrigger,
+  TweetUrlQuickTrigger,
+  type TweetAiApplyPayload,
+  type TweetAiBoothContext,
+} from './TweetAiAutofillPanel.tsx';
 import './booth-management-editor.css';
 
 type Props = {
@@ -34,6 +42,7 @@ type Props = {
   onDelete: (tasks: readonly ManagedTask[]) => void;
   onOpenTask: (taskId: string) => void;
   onAddDemand?: () => void;
+  onAiAddDemands?: (payload: TweetAiApplyPayload) => void;
   onDirtyChange?: (dirty: boolean) => void;
 };
 
@@ -246,7 +255,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onDirtyChange }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onDirtyChange }: Props) {
   const circleInputId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
   const [editing, setEditing] = useState<Editing>();
@@ -257,6 +266,16 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
   const [confirmClose, setConfirmClose] = useState(false);
   const [urlPulseKey, setUrlPulseKey] = useState(0);
   const [urlAnnouncement, setUrlAnnouncement] = useState('');
+  const [aiInitialUrl, setAiInitialUrl] = useState<string | null>(null);
+  const [aiAutoOpenKey, setAiAutoOpenKey] = useState(0);
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const [aiHasDraft, setAiHasDraft] = useState(false);
+  const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState('');
+  const [pendingAiDemands, setPendingAiDemands] = useState<{
+    payload: TweetAiApplyPayload;
+    metadataSaved: boolean;
+  } | null>(null);
   const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(() => new Set());
   const request = useRef<AbortController>(undefined);
   const attempted = useRef<BoothManagementDraft>(undefined);
@@ -389,6 +408,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
       setEditing(undefined);
       setSaved(true);
       setConfirmClose(false);
+      setPendingAiDemands(previous => (previous ? { ...previous, metadataSaved: true } : null));
     } catch (cause) {
       if (lifetime.signal.aborted) return;
       if (cause instanceof BoothManagementConflictError) {
@@ -408,7 +428,81 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
   const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
   const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy;
-  return <form className="booth-edit" aria-label="编辑摊位" onSubmit={submit}>
+  const lockedLocationLabel = [first.boothCode || '未匹配摊位', first.venueName, first.hallName].filter(Boolean).join(' · ');
+  const aiBoothContext: TweetAiBoothContext = {
+    lockLocation: true,
+    lockedLocationLabel,
+    lockedHasCatalogImages: values.catalogImages.length > 0,
+  };
+  const detectedQuickTweetUrl = detectTweetUrlFromInput(values.boothInfoUrl)?.canonicalUrl
+    ?? detectTweetUrlFromInput(values.boothName)?.canonicalUrl
+    ?? null;
+  const quickTriggerUrl = detectedQuickTweetUrl && detectedQuickTweetUrl !== dismissedTriggerUrl
+    ? detectedQuickTweetUrl
+    : null;
+
+  function forwardAiDemands(payload: TweetAiApplyPayload, includeBoothMetadata: boolean) {
+    if (!onAiAddDemands) return;
+    onAiAddDemands({
+      ...payload,
+      eventDay: null,
+      hallId: null,
+      hallName: null,
+      boothCode: null,
+      boothMatch: null,
+      ...(includeBoothMetadata
+        ? {}
+        : {
+            circleName: null,
+            boothInfoUrl: null,
+            boothNotice: null,
+            catalogImageFiles: [],
+            uploadCatalogImages: false,
+          }),
+    });
+  }
+
+  function handleAiApply(payload: TweetAiApplyPayload) {
+    setAiNotice('');
+    const result = computeBoothEditorMetadataUpdate({
+      current: {
+        boothName: values.boothName,
+        boothInfoUrl: values.boothInfoUrl,
+        boothNote: values.boothNote,
+        catalogImages: values.catalogImages,
+      },
+      supportsBoothInfoUrl,
+      payload,
+      maxCatalogImages: 10,
+      validateFile: checkDemandImageInput,
+    });
+    if (result.changed) {
+      update(previous => ({
+        ...previous,
+        boothName: result.next.boothName,
+        boothInfoUrl: result.next.boothInfoUrl,
+        boothNote: result.next.boothNote,
+        catalogImages: result.next.catalogImages,
+      }));
+    }
+    if (payload.products.length > 0 && onAiAddDemands) {
+      if (!dirty && !result.changed) {
+        forwardAiDemands(payload, false);
+        return;
+      }
+      setPendingAiDemands({ payload, metadataSaved: false });
+      return;
+    }
+    if (result.changed) {
+      setAiNotice('已将 AI 识别的摊位资料填入草稿，请核对后点击「保存摊位修改」。');
+    } else if (payload.products.length > 0 && !onAiAddDemands) {
+      setAiNotice('已核对摊位资料；当前状态暂不支持从此摊位直接追加新需求。');
+    } else {
+      setAiNotice('当前摊位资料已完整，无需覆盖修改。');
+    }
+  }
+
+  return <div className="booth-edit-shell">
     <header className="booth-edit-header">
       <div>
         <h2>编辑摊位</h2>
@@ -418,12 +512,78 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         </p>
         <p className="booth-edit-hint">{[first.eventDay, first.venueName, first.hallName].filter(Boolean).join(' · ')}</p>
       </div>
-      <button type="button" className="task-entry-icon" disabled={busy} aria-label="关闭摊位编辑" onClick={() => {
-        if (onDirtyChange) onClose();
-        else if (dirty) setConfirmClose(true);
-        else onClose();
-      }}><X size={17} /></button>
+      <div className="booth-edit-header-actions">
+        {canEdit && (
+          <TweetAiHeaderTrigger
+            expanded={aiExpanded}
+            hasDraft={aiHasDraft}
+            disabled={inputsDisabled}
+            scene="crisp"
+            onClick={() => setAiExpanded(prev => !prev)}
+          />
+        )}
+        <button type="button" className="task-entry-icon" disabled={busy} aria-label="关闭摊位编辑" onClick={() => {
+          if (onDirtyChange) onClose();
+          else if (dirty) setConfirmClose(true);
+          else onClose();
+        }}><X size={17} /></button>
+      </div>
     </header>
+    {canEdit && (
+      <TweetAiAutofillPanel
+        client={scope.client}
+        scope={{ kind: 'member', teamId: scope.teamId, eventId: scope.eventId }}
+        initialTweetUrl={aiInitialUrl}
+        autoOpenKey={aiAutoOpenKey}
+        expanded={aiExpanded}
+        onExpandedChange={setAiExpanded}
+        hideCollapsedBar
+        onDraftStateChange={setAiHasDraft}
+        boothContext={aiBoothContext}
+        mode={onAiAddDemands ? 'full' : 'booth_metadata_only'}
+        allowCatalogImageUpload={canEdit}
+        scene="crisp"
+        compact
+        disabled={inputsDisabled}
+        onApply={handleAiApply}
+      />
+    )}
+    {aiNotice && <p className="booth-edit-hint" role="status">{aiNotice}</p>}
+    {pendingAiDemands && onAiAddDemands && (
+      <div className="booth-edit-ai-handoff" role="status">
+        <p>
+          {pendingAiDemands.metadataSaved
+            ? `摊位资料已保存，可将已确认的 ${pendingAiDemands.payload.products.length} 项商品直接带入「添加任务」。`
+            : `已带入摊位资料草稿；另确认了 ${pendingAiDemands.payload.products.length} 项商品，可先保存修改后再带入「添加任务」。`}
+        </p>
+        <div className="booth-edit-ai-handoff-actions">
+          <Button
+            type="button"
+            variant={pendingAiDemands.metadataSaved ? 'primary' : 'secondary'}
+            size="sm"
+            scene="crisp"
+            disabled={navigationDisabled}
+            onClick={() => {
+              const currentPending = pendingAiDemands;
+              if (currentPending.metadataSaved) setPendingAiDemands(null);
+              forwardAiDemands(currentPending.payload, !currentPending.metadataSaved);
+            }}
+          >
+            <Plus size={13} aria-hidden="true" />
+            {pendingAiDemands.metadataSaved ? '带入商品添加需求' : '直接去添加任务'}
+          </Button>
+          <button
+            type="button"
+            className="task-entry-icon"
+            aria-label="收起待带入商品提示"
+            onClick={() => setPendingAiDemands(null)}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    )}
+    <form className="booth-edit" aria-label="编辑摊位" onSubmit={submit}>
     {confirmClose && !onDirtyChange && <div className="task-management-inline-error" role="status">
       <p>摊位修改尚未保存。</p>
       <Button variant="secondary" size="sm" scene="crisp" disabled={busy} onClick={onClose}>放弃修改并关闭</Button>
@@ -443,6 +603,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
             onChange={next => {
               if (!urlEditable) return;
               update(previous => ({ ...previous, boothInfoUrl: next ?? '' }));
+              const tweet = detectTweetUrlFromInput(next);
+              if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
             }}
           />
         </div>
@@ -473,9 +635,24 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
                 ? { boothName: previous.boothName.slice(0, start) + extracted.remainingText + previous.boothName.slice(end) }
                 : {}),
             }));
+            const tweet = detectTweetUrlFromInput(extracted.url);
+            if (tweet && dismissedTriggerUrl === tweet.canonicalUrl) setDismissedTriggerUrl(null);
             triggerUrlFeedback();
           }}
         />
+        {canEdit && quickTriggerUrl && (
+          <TweetUrlQuickTrigger
+            tweetUrl={quickTriggerUrl}
+            disabled={inputsDisabled}
+            scene="crisp"
+            compact
+            onTrigger={(canonicalUrl: string) => {
+              setAiInitialUrl(canonicalUrl);
+              setAiAutoOpenKey(previous => previous + 1);
+            }}
+            onDismiss={() => setDismissedTriggerUrl(quickTriggerUrl)}
+          />
+        )}
       </div>
       <BoothPictures scope={scope} original={taskCatalogImages(first)} value={values.catalogImages} label="品书图"
         countImages={images => images.filter(image => typeof image !== 'string' || (image.startsWith(`${scope.teamId}/${scope.eventId}/`) && image.split('/')[3] === 'note')).length}
@@ -554,5 +731,6 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         {busy ? '正在保存…' : '保存摊位修改'}
       </Button>
     </footer>
-  </form>;
+  </form>
+  </div>;
 }

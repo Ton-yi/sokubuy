@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ExternalLink, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { openBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { compactPortalSummary, groupPortalMobileTasks, type MobileBooth } from '../lib/customer-portal-mobile.ts';
@@ -140,12 +140,17 @@ export function MobilePortalStream({ tasks, halls, dayLabel, frozenDays, onQuick
   </div>;
 }
 
-export function MobilePortalThumbBar({ tabs, count, recorded, onAdd, scene }: {
-  tabs?: ReactNode; count: number; recorded: number; onAdd?: () => void; scene: AppearanceScene;
+export function MobilePortalThumbBar({ tabs, count, recorded, onAdd, onAiAdd, scene }: {
+  tabs?: ReactNode; count: number; recorded: number; onAdd?: () => void; onAiAdd?: () => void; scene: AppearanceScene;
 }) {
-  if (!tabs && !onAdd) return null;
+  if (!tabs && !onAdd && !onAiAdd) return null;
   return <div className="portal-mobile-thumb">
     {tabs || <span className="ui-num">共 {count} 项 · 已记录 {recorded}</span>}
-    {onAdd && <Button scene={scene} variant="primary" onClick={onAdd}><Plus size={17} />新增需求</Button>}
+    {(onAiAdd || onAdd) && <div className="portal-mobile-thumb__actions">
+      {onAiAdd && <Button scene={scene} variant="tonal" className="portal-mobile-thumb__ai" onClick={onAiAdd}>
+        <Sparkles size={15} aria-hidden="true" />AI 填单
+      </Button>}
+      {onAdd && <Button scene={scene} variant="primary" onClick={onAdd}><Plus size={17} />新增需求</Button>}
+    </div>}
   </div>;
 }

@@ -31,6 +31,7 @@ import {
   Save,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Tag,
   Trash2,
   X,
@@ -103,6 +104,17 @@ import {
   validateIntakeDefaultsInput,
   type CustomerPortalIntakeDefaults,
 } from '../lib/customer-portal-intake-model.ts';
+import {
+  derivePortalAiEditorState,
+  selectAllPortalAiModels,
+  setPortalAiAutofillEnabled,
+  setPortalAiVisionAllowed,
+  setPortalCatalogImageUploadAllowed,
+  summarizeBoothMetadataDetails,
+  summarizePortalAiPolicyTags,
+  togglePortalAiModel,
+} from '../lib/portal-ai-policy-editor.ts';
+import { TWEET_AI_MODEL_LABELS, TWEET_AI_MODELS } from '../lib/tweet-ai-autofill.ts';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { operationId } from '../lib/id.ts';
@@ -548,7 +560,7 @@ export function matchesPortalRow(row: PortalListRow, rawQuery: string): boolean 
   return false;
 }
 
-function eventDetailSummary(event: CustomerPortalAuditEvent): string {
+export function eventDetailSummary(event: CustomerPortalAuditEvent): string {
   const parts: string[] = [];
   const { taskIds, taskCount, accessMode } = event.details;
   const count = Array.isArray(taskIds)
@@ -558,6 +570,8 @@ function eventDetailSummary(event: CustomerPortalAuditEvent): string {
       : null;
   if (count !== null && count >= 0) parts.push(`${count} 项`);
   if (accessMode === 'read_only' || accessMode === 'editable') parts.push(accessLabels[accessMode]);
+  const metadataSummary = summarizeBoothMetadataDetails(event.details, event.eventKind);
+  if (metadataSummary) parts.push(metadataSummary);
   return parts.join(' · ');
 }
 
@@ -577,7 +591,7 @@ function displayCustomerName(name: string | null | undefined): string {
   return name?.trim() || '未命名客户';
 }
 
-function LinkOverrideBadges({
+export function LinkOverrideBadges({
   link,
   chatRooms,
   supportsStage8fControls,
@@ -589,6 +603,12 @@ function LinkOverrideBadges({
   eventPriorityMode: EventPriorityMode;
 }) {
   const hasFieldOverride = link.fieldPolicyOverride != null;
+  const fieldOverrideSummary = hasFieldOverride
+    ? summarizePortalFieldPolicy(link.fieldPolicyOverride!, eventPriorityMode)
+    : '';
+  const aiOverrideTags = hasFieldOverride
+    ? summarizePortalAiPolicyTags(link.fieldPolicyOverride!, { onlyRestrictions: true })
+    : [];
   const noticeOverride = link.noticeOverride ?? null;
   const chatPerms = link.chatPermissions ?? [];
   const showCutoff = supportsStage8fControls && Boolean(link.effectiveCutoffLocked);
@@ -653,10 +673,15 @@ function LinkOverrideBadges({
         </span>
       )}
       {hasFieldOverride && (
-        <span className="portal-page__badge" data-tone="override" title={summarizePortalFieldPolicy(link.fieldPolicyOverride!, eventPriorityMode)}>
+        <span className="portal-page__badge" data-tone="override" title={fieldOverrideSummary}>
           自定义字段
         </span>
       )}
+      {aiOverrideTags.map(tag => (
+        <span key={tag} className="portal-page__badge" data-tone="neutral" title={fieldOverrideSummary}>
+          {tag}
+        </span>
+      ))}
       {noticeOverride && (
         <span
           className="portal-page__badge"
@@ -835,16 +860,17 @@ function AccessControl({
   );
 }
 
-function policyForSubmit(
+export function policyForSubmit(
   policy: CustomerPortalFieldPolicy,
   supportsPriorityControls: boolean,
 ): CustomerPortalFieldPolicy {
-  if (supportsPriorityControls) return policy;
-  const { allowedPriorities: _unused, ...legacy } = policy;
+  const cloned = cloneCustomerPortalFieldPolicy(policy);
+  if (supportsPriorityControls) return cloned;
+  const { allowedPriorities: _unused, ...legacy } = cloned;
   return legacy;
 }
 
-function FieldPolicyEditor({
+export function FieldPolicyEditor({
   value,
   onChange,
   accessMode,
@@ -865,6 +891,7 @@ function FieldPolicyEditor({
 }) {
   const readOnly = accessMode === 'read_only';
   const priorityOff = eventPriorityMode === 'off';
+  const aiState = derivePortalAiEditorState(value);
   const tierSet: readonly DemandPriority[] =
     eventPriorityMode === 'five_tier' ? FIVE_TIER_PRIORITIES : THREE_TIER_PRIORITIES;
   const effectiveAllowed = resolveEffectivePortalPriorities(eventPriorityMode, value.allowedPriorities);
@@ -1067,6 +1094,160 @@ function FieldPolicyEditor({
       <small className="portal-page__hint">
         设为「关闭」时客户表单隐藏该字段且服务端拒绝写入；设为「必填」时客户新增或编辑需求必须填写。
       </small>
+
+      <div className="portal-page__ai-section" data-add-disabled={aiState.inactiveBecauseAllowAddOff || undefined}>
+        <div className="portal-page__subblock-head">
+          <div>
+            <strong className="portal-page__ai-section-title">
+              <Sparkles size={14} aria-hidden="true" />
+              <span>AI 识别填单与品书图补录</span>
+            </strong>
+            <p className="portal-page__hint">
+              控制客户是否可通过 X 推文或品书图自动识别填单，以及是否允许为无图摊位补录品书原图。
+            </p>
+          </div>
+          <span
+            className="portal-page__ai-status-pill"
+            data-state={aiState.aiAutofillEnabled ? 'on' : 'off'}
+          >
+            {aiState.aiAutofillEnabled
+              ? (aiState.allModelsSelected ? 'AI 已开启 · 全部模型' : `AI 已开启 · ${aiState.selectedModels.length} 个模型`)
+              : 'AI 已关闭'}
+          </span>
+        </div>
+
+        {aiState.inactiveBecauseAllowAddOff && (
+          <p className="portal-page__readonly-note portal-page__ai-add-note" role="note">
+            当前已关闭「允许客户新增需求」，以下 AI 与品书图规则仅在开放新增后生效，仍可预先配置。
+          </p>
+        )}
+
+        <div className="portal-page__policy-rows">
+          <label
+            className="portal-page__policy-row portal-page__policy-row--switch"
+            htmlFor={`${idPrefix}-ai-autofill-enabled`}
+            data-checked={aiState.aiAutofillEnabled || undefined}
+          >
+            <span className="portal-page__policy-row-text">
+              <strong>允许客户使用 AI 识别填单</strong>
+              <small>
+                开启后客户可粘贴 X 推文链接或品书图自动识别填单（受团队 AI 月度额度与实际配置密钥约束；若关闭「允许客户新增需求」或取消全部模型则自动停用）。
+              </small>
+            </span>
+            <span className="portal-page__toggle">
+              <input
+                id={`${idPrefix}-ai-autofill-enabled`}
+                type="checkbox"
+                disabled={disabled}
+                checked={aiState.aiAutofillEnabled}
+                onChange={event => onChange(setPortalAiAutofillEnabled(value, event.currentTarget.checked))}
+              />
+              <span className="portal-page__toggle-track" aria-hidden="true" />
+            </span>
+          </label>
+
+          <div
+            className="portal-page__policy-row portal-page__policy-row--tiers portal-page__policy-row--ai-models"
+            data-ai-off={!aiState.aiAutofillEnabled || undefined}
+          >
+            <div className="portal-page__priority-tiers-head">
+              <span className="portal-page__priority-tiers-label" id={`${idPrefix}-ai-models-label`}>
+                开放给客户的 AI 模型
+              </span>
+              {!aiState.allModelsSelected && (
+                <div className="portal-page__priority-quick">
+                  <button
+                    type="button"
+                    className="portal-page__priority-quick-pill"
+                    disabled={disabled}
+                    onClick={() => onChange(selectAllPortalAiModels(value))}
+                  >
+                    全选
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div
+              className="portal-page__priority-tiers portal-page__ai-models"
+              role="group"
+              aria-labelledby={`${idPrefix}-ai-models-label`}
+            >
+              {TWEET_AI_MODELS.map(modelId => {
+                const active = aiState.selectedModelSet.has(modelId);
+                return (
+                  <button
+                    key={modelId}
+                    type="button"
+                    className="portal-page__priority-tier portal-page__ai-model-chip"
+                    data-model={modelId}
+                    aria-pressed={active}
+                    disabled={disabled}
+                    onClick={() => onChange(togglePortalAiModel(value, modelId))}
+                  >
+                    {active && <Check size={12} className="portal-page__ai-model-check" aria-hidden="true" />}
+                    <span>{TWEET_AI_MODEL_LABELS[modelId]}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {aiState.noModelsSelected && (
+              <p className="portal-page__ai-empty-warn" role="status">
+                未选择任何模型，等同关闭此链接的 AI 填单
+              </p>
+            )}
+            <small className="portal-page__priority-tiers-hint">
+              实际向客户展示时仅显示团队已授权且已配置密钥的模型；仅 1 个可用时自动锁定免选。
+            </small>
+          </div>
+
+          <label
+            className="portal-page__policy-row portal-page__policy-row--switch portal-page__policy-row--ai-vision"
+            htmlFor={`${idPrefix}-ai-vision`}
+            data-checked={(aiState.aiAutofillEnabled && aiState.allowAiVision) || undefined}
+            data-disabled-soft={aiState.visionControlDisabled || undefined}
+          >
+            <span className="portal-page__policy-row-text">
+              <strong>允许连同品书图视觉识别</strong>
+              <small>关闭后仅解析推文文字，不向 AI 传输品书图片。</small>
+            </span>
+            <span className="portal-page__toggle">
+              <input
+                id={`${idPrefix}-ai-vision`}
+                type="checkbox"
+                disabled={disabled || aiState.visionControlDisabled}
+                checked={aiState.allowAiVision}
+                onChange={event => onChange(setPortalAiVisionAllowed(value, event.currentTarget.checked))}
+              />
+              <span className="portal-page__toggle-track" aria-hidden="true" />
+            </span>
+          </label>
+
+          <label
+            className="portal-page__policy-row portal-page__policy-row--switch portal-page__policy-row--catalog-upload"
+            htmlFor={`${idPrefix}-catalog-upload`}
+            data-checked={aiState.allowCatalogImageUpload || undefined}
+          >
+            <span className="portal-page__policy-row-text">
+              <strong>允许客户补空品书图</strong>
+              <small>
+                开启后，当目标摊位尚无品书图（0 张）时，允许客户补传品书原图；已有品书图时自动跳过，绝不覆盖或重复追加。
+              </small>
+            </span>
+            <span className="portal-page__toggle">
+              <input
+                id={`${idPrefix}-catalog-upload`}
+                type="checkbox"
+                disabled={disabled}
+                checked={aiState.allowCatalogImageUpload}
+                onChange={event => onChange(setPortalCatalogImageUploadAllowed(value, event.currentTarget.checked))}
+              />
+              <span className="portal-page__toggle-track" aria-hidden="true" />
+            </span>
+          </label>
+        </div>
+      </div>
     </div>
   );
 }

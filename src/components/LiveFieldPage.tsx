@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Users, Camera, Clock3, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, Eye, ImageDown, ImageOff, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, PenLine, Plus, RotateCw, Settings, Share2, Trash2 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { buildFieldBoothExistingMetaIndex } from '../lib/tweet-ai-entry-adapters.ts';
 import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonFilterOptions, comparisonFromFieldRow, comparisonScopeLabels,
   isComparisonFiltersClean, matchesComparisonFilters, type ComparisonFilters, type ComparisonKind } from '../lib/comparison-filters.ts';
 import { summaryRowFromFieldComparison, type SummaryImageRow } from '../lib/reconciliation-summary-image.ts';
@@ -92,6 +93,7 @@ import { useFieldMarkCommands } from './useFieldMarkCommands.ts';
 import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, suggestedPurchasePrice,
   type PurchaseEditorRecovery, type PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
+import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
 import FieldProductImageEditor from './FieldProductImageEditor.tsx';
 import FieldBoothAllocationPanel from './FieldBoothAllocationPanel.tsx';
 import FieldBoothPurchaseEditor, { boothRecordingRows, type BoothPurchaseEditorHandle } from './FieldBoothPurchaseEditor.tsx';
@@ -298,6 +300,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const hasStackedOverlay = sheetStack.length > 1;
   const settingsOpen = sheetStack.some(entry => entry.sheet.kind === 'settings');
   const markOpen = sheetStack.some(entry => entry.sheet.kind === 'mark');
+  const addSheetOpen = sheetStack.some(entry => entry.sheet.kind === 'add');
+  const [tempOrderAiExpanded, setTempOrderAiExpanded] = useState(false);
+  const [tempOrderAiHasDraft, setTempOrderAiHasDraft] = useState(false);
+  useEffect(() => {
+    if (!addSheetOpen) {
+      setTempOrderAiExpanded(false);
+      setTempOrderAiHasDraft(false);
+    }
+  }, [addSheetOpen]);
   const visibleSheet = useRef(sheet);
   visibleSheet.current = sheet;
   const navigation = useRef<HTMLElement>(null);
@@ -531,6 +542,11 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
     return { entries: [...byKey.values()], byKey, byGroup };
   }, [chatCatalog, chatCatalogScope, mapsById, activity, joinedBooths, boothsById, displayedStates]);
+  const temporaryBoothMetaIndex = useMemo(
+    () => buildFieldBoothExistingMetaIndex(rows, chatBooths.entries, mapId),
+    [rows, chatBooths.entries, mapId],
+  );
+
   const mapMarks = useFieldBoothMarks(client, { teamId, eventId, userId, mapId }, tab === 'map' && Boolean(activity) && !dayWithoutMap && !accessLost);
   useEffect(() => {
     if (tab === 'map' && fieldMarks.queue.some(mark => mark.mapId === mapId && mark.boothId)) void mapMarks.refresh();
@@ -620,6 +636,31 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     }
   }), [client, teamId, eventId, userId]);
   const { refresh } = reads;
+  const handleTemporaryBusyChange = useCallback((active: boolean) => {
+    batchWriting.current = active;
+    setBatchBusy(active);
+  }, []);
+
+  const saveTemporaryOrderItem = useCallback(async (
+    command: Extract<FieldOperation, { type: 'add' }>,
+    opId: string,
+    signal: AbortSignal,
+  ): Promise<{ revision: string }> => {
+    if (!navigator.onLine) throw new Error('当前处于离线状态，无法添加到共享待办。');
+    const receipt = await withFieldRequestDeadline(signal, deadline =>
+      executeFieldOperation(client, teamId, eventId, opId, command, { expectedUserId: userId, signal: deadline }));
+    return { revision: receipt.revision };
+  }, [client, teamId, eventId, userId]);
+
+  const finishTemporaryOrderBatch = useCallback(({ count, metadataWarning }: { count: number; metadataWarning?: string }) => {
+    if (visibleSheet.current?.kind === 'add') popSheet(visibleSheet.current);
+    setWriteError('');
+    setNotice({
+      body: metadataWarning ?? (count > 1 ? `已批量加入 ${count} 项到共享待办` : '已加入共享待办'),
+    });
+    void refresh();
+  }, [refresh]);
+
   const productEdits = useBoothProductEdits(client, {
     projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
   }, !accessLost, refresh);
@@ -2875,6 +2916,15 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
 
     return <FieldSheet stacked={index > 0}
       navigation={baseMapDetailOpen ? undefined : navigation} detailHeader={header} revealEditor={sheet.kind === 'mark'}
+      headerAction={sheet.kind === 'add' && activity
+        ? <TweetAiHeaderTrigger
+            scene="expressive"
+            expanded={tempOrderAiExpanded}
+            hasDraft={tempOrderAiHasDraft}
+            disabled={busy || batchBusy}
+            onClick={() => setTempOrderAiExpanded(prev => !prev)}
+          />
+        : undefined}
       title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? '任务详情'
       : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
@@ -3069,8 +3119,27 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
         <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />}
       {sheet.kind === 'image' && task && sheet.image === 'product' &&
         <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label="商品图" />}
-      {sheet.kind === 'add' && activity && <FieldTemporaryOrder key={userId} client={client} userId={userId} teamId={teamId} eventId={eventId} activity={activity} joinedBooths={joinedBooths} boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
-        busy={busy} onSave={command => save(command, true)} />}
+      {sheet.kind === 'add' && activity && <FieldTemporaryOrder
+        key={userId}
+        client={client}
+        userId={userId}
+        teamId={teamId}
+        eventId={eventId}
+        activity={activity}
+        hallId={activeMap?.hall?.id}
+        joinedBooths={joinedBooths}
+        boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
+        busy={busy}
+        canManageEvent={Boolean(canManageEvent)}
+        boothMetaIndex={temporaryBoothMetaIndex}
+        aiExpanded={tempOrderAiExpanded}
+        onAiExpandedChange={setTempOrderAiExpanded}
+        onAiDraftStateChange={setTempOrderAiHasDraft}
+        onSave={command => save(command, true)}
+        onSaveItem={saveTemporaryOrderItem}
+        onBatchFinished={finishTemporaryOrderBatch}
+        onBusyChange={handleTemporaryBusyChange}
+      />}
       {sheet.kind === 'settle' && <FieldSettlementReview client={client} userId={userId} teamId={teamId} eventId={eventId}
         revision={progress?.revision} eventDay={sheet.scope === 'day' ? selectedDay : undefined} focusTaskId={sheet.taskId}
         scope={sheet.scope} eventDays={eventDays} onRevision={refresh} onBusyChange={setSettleBusy}
