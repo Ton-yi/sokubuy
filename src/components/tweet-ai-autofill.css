@@ -57,7 +57,7 @@
   border-radius: 999px;
   background: transparent;
   color: var(--ui-accent-soft-fg);
-  opacity: 0.72;
+  opacity: 0.68;
   cursor: pointer;
   transition:
     opacity var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -75,14 +75,14 @@
 }
 
 .tweet-ai-quick-trigger[data-ui-scene='expressive'] .tweet-ai-quick-trigger-btn {
-  min-height: 34px;
-  padding: 4px 12px;
+  min-height: 36px;
+  padding: 4px 14px;
   font-size: 0.8rem;
 }
 
 .tweet-ai-quick-trigger[data-ui-scene='expressive'] .tweet-ai-quick-trigger-dismiss {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
 }
 
 /* --------------------------------------------------------------------------
@@ -92,7 +92,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 6px 8px;
   min-width: 0;
 }
 
@@ -100,23 +100,29 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
-.tweet-ai-chip {
+.tweet-ai-chip,
+.tweet-ai-vision-toggle,
+.tweet-ai-model-locked,
+.tweet-ai-vision-disabled {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  padding: 3px 10px;
+  padding: 2px 10px;
   border-radius: var(--ui-r-pill);
+  font-size: 0.73rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.tweet-ai-chip {
   border: 1px solid var(--ui-border-subtle);
   background-color: var(--ui-surface-lowest);
   color: var(--ui-ink-secondary);
-  font-size: 0.74rem;
-  font-weight: 600;
-  line-height: 1.25;
   cursor: pointer;
   transition:
     background-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -140,7 +146,7 @@
   background-color: var(--ui-accent-soft);
   border-color: var(--ui-accent-soft-border);
   color: var(--ui-accent-soft-fg);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ui-accent) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ui-accent) 22%, transparent);
 }
 
 .tweet-ai-chip-dot {
@@ -156,30 +162,18 @@
 }
 
 .tweet-ai-model-locked {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   min-height: 26px;
   padding: 2px 9px;
-  border-radius: var(--ui-r-pill);
   border: 1px solid var(--ui-border-hairline);
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-secondary);
   font-size: 0.72rem;
-  font-weight: 600;
 }
 
 .tweet-ai-vision-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 2px 9px;
-  border-radius: var(--ui-r-pill);
   border: 1px solid var(--ui-border-hairline);
   background-color: var(--ui-surface-low);
   color: var(--ui-ink-secondary);
-  font-size: 0.73rem;
   font-weight: 500;
   cursor: pointer;
   user-select: none;
@@ -215,24 +209,24 @@
 }
 
 .tweet-ai-vision-disabled {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   min-height: 26px;
-  padding: 2px 8px;
-  border-radius: var(--ui-r-pill);
+  padding: 2px 9px;
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
   font-weight: 500;
 }
 
-.tweet-ai-model-bar[data-ui-scene='expressive'] .tweet-ai-chip {
-  min-height: 34px;
-  padding: 5px 13px;
+.tweet-ai-model-bar[data-ui-scene='expressive'] .tweet-ai-chip,
+.tweet-ai-model-bar[data-ui-scene='expressive'] .tweet-ai-vision-toggle {
+  min-height: 36px;
+  padding: 4px 14px;
   border-color: transparent;
-  background-color: var(--ui-surface-high);
   font-size: 0.78rem;
+}
+
+.tweet-ai-model-bar[data-ui-scene='expressive'] .tweet-ai-chip {
+  background-color: var(--ui-surface-high);
 }
 
 .tweet-ai-model-bar[data-ui-scene='expressive'] .tweet-ai-chip[data-selected] {
@@ -246,9 +240,6 @@
 }
 
 .tweet-ai-model-bar[data-ui-scene='expressive'] .tweet-ai-vision-toggle {
-  min-height: 34px;
-  padding: 4px 12px;
-  border-color: transparent;
   background-color: var(--ui-surface-base);
 }
 
@@ -257,7 +248,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   3. Main AI Autofill Panel Shell
+   3. Main AI Autofill Panel Shell (collapsed bar stays featherlight)
    -------------------------------------------------------------------------- */
 .tweet-ai-panel {
   container-type: inline-size;
@@ -266,11 +257,7 @@
   min-width: 0;
   border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-border-subtle);
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklch, var(--ui-accent-soft) 28%, var(--ui-surface-lowest)) 0%,
-    var(--ui-surface-lowest) 64px
-  );
+  background-color: var(--ui-surface-lowest);
   color: var(--ui-ink);
   box-shadow: var(--ui-card-shadow);
   transition:
@@ -280,6 +267,11 @@
 
 .tweet-ai-panel--expanded {
   border-color: var(--ui-accent-soft-border);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--ui-accent-soft) 24%, var(--ui-surface-lowest)) 0%,
+    var(--ui-surface-lowest) 56px
+  );
 }
 
 .tweet-ai-panel[data-ui-scene='expressive'] {
@@ -289,10 +281,18 @@
   box-shadow: none;
 }
 
+.tweet-ai-panel[data-ui-scene='expressive'].tweet-ai-panel--expanded {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--ui-accent-soft) 22%, var(--ui-surface-low)) 0%,
+    var(--ui-surface-low) 68px
+  );
+}
+
 .tweet-ai-panel-header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -316,7 +316,7 @@
 }
 
 .tweet-ai-panel-toggle:hover:not(:disabled) {
-  background-color: color-mix(in oklch, var(--ui-accent-soft) 36%, transparent);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 32%, transparent);
 }
 
 .tweet-ai-panel-icon {
@@ -372,27 +372,37 @@
 
 .tweet-ai-quota-pill,
 .tweet-ai-ready-pill,
-.tweet-ai-count-pill {
+.tweet-ai-count-pill,
+.tweet-ai-meta-badge,
+.tweet-ai-match-badge {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
   border-radius: var(--ui-r-pill);
   font-size: 0.69rem;
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
 }
 
 .tweet-ai-quota-pill,
 .tweet-ai-count-pill {
-  background-color: var(--ui-surface-base);
   color: var(--ui-ink-muted);
-  border: 1px solid var(--ui-border-hairline);
 }
 
 .tweet-ai-ready-pill {
   background-color: var(--ui-ok-bg);
   color: var(--ui-ok-fg);
-  border: 1px solid var(--ui-ok-border);
+  border-color: var(--ui-ok-border);
+}
+
+.tweet-ai-meta-badge--ok,
+.tweet-ai-match-badge--ok {
+  background-color: var(--ui-ok-bg);
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
 }
 
 .tweet-ai-panel-chevron {
@@ -475,9 +485,9 @@
 }
 
 .tweet-ai-field-head label {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--ui-ink-secondary);
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
 }
 
 .tweet-ai-field-meta {
@@ -552,7 +562,7 @@
   padding-right: 30px;
 }
 
-.tweet-ai-panel :is(input, select, textarea):focus {
+.tweet-ai-panel :is(input, select, textarea):focus-visible {
   outline: none;
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
@@ -573,6 +583,9 @@
   border-radius: 999px;
   color: var(--ui-ink-muted);
   cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-input-clear:hover {
@@ -589,7 +602,6 @@
 }
 
 .tweet-ai-manual-toggle,
-.tweet-ai-quick-upload,
 .tweet-ai-inline-link {
   display: inline-flex;
   align-items: center;
@@ -604,21 +616,28 @@
 }
 
 .tweet-ai-manual-toggle:hover:not(:disabled),
-.tweet-ai-quick-upload:hover:not(:disabled),
 .tweet-ai-inline-link:hover:not(:disabled) {
-  opacity: 0.8;
+  opacity: 0.78;
 }
 
 .tweet-ai-quick-upload {
-  padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
   border-radius: var(--ui-r-xs);
   border: 1px solid var(--ui-border-subtle);
   background-color: var(--ui-surface-lowest);
   color: var(--ui-ink-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-quick-upload:hover:not(:disabled) {
-  opacity: 1;
   background-color: var(--ui-surface-high);
   color: var(--ui-ink);
 }
@@ -628,9 +647,14 @@
   gap: 10px;
   padding: 10px;
   border-radius: var(--ui-r-sm);
-  border: 1px dashed var(--ui-border-strong);
+  border: 1px dashed var(--ui-border-subtle);
   background-color: var(--ui-surface-lowest);
   animation: tweet-ai-fade-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-panel[data-ui-scene='expressive'] .tweet-ai-manual-drawer {
+  border-color: transparent;
+  background-color: var(--ui-surface-low);
 }
 
 .tweet-ai-manual-images-section {
@@ -661,7 +685,7 @@
 
 .tweet-ai-dropzone:hover:not(:disabled) {
   border-color: var(--ui-accent-soft-border);
-  background-color: color-mix(in oklch, var(--ui-accent-soft) 35%, var(--ui-surface-low));
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 32%, var(--ui-surface-low));
   color: var(--ui-accent-soft-fg);
 }
 
@@ -721,7 +745,9 @@
   background-color: oklch(0.14 0.01 var(--ui-hue-neutral) / 0.78);
   color: oklch(0.98 0 0);
   cursor: pointer;
-  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition:
+    transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-image-remove:hover:not(:disabled) {
@@ -735,7 +761,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .tweet-ai-action-buttons {
@@ -761,6 +787,7 @@
 
 .tweet-ai-status-banner svg {
   margin-top: 2px;
+  flex: 0 0 auto;
 }
 
 .tweet-ai-status-banner--info {
@@ -808,7 +835,7 @@
   border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-accent-soft-border);
   background-color: var(--ui-surface-lowest);
-  box-shadow: var(--ui-card-shadow);
+  box-shadow: var(--ui-specular-top);
   min-width: 0;
   animation: tweet-ai-fade-in var(--ui-dur-base) var(--ui-ease-spring);
 }
@@ -817,6 +844,8 @@
   border-color: transparent;
   background-color: var(--ui-surface-lowest);
   box-shadow: none;
+  border-radius: var(--ui-r-lg);
+  padding: 14px;
 }
 
 .tweet-ai-confirm-header {
@@ -848,27 +877,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-}
-
-.tweet-ai-meta-badge,
-.tweet-ai-match-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: var(--ui-r-pill);
-  border: 1px solid var(--ui-border-hairline);
-  background-color: var(--ui-surface-base);
-  color: var(--ui-ink-secondary);
-  font-size: 0.69rem;
-  font-weight: 600;
-  line-height: 1.45;
-}
-
-.tweet-ai-meta-badge--ok,
-.tweet-ai-match-badge--ok {
-  background-color: var(--ui-ok-bg);
-  border-color: var(--ui-ok-border);
-  color: var(--ui-ok-fg);
 }
 
 .tweet-ai-clear-draft-btn {
@@ -903,9 +911,11 @@
 
 .tweet-ai-section-head h4 {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
+  letter-spacing: -0.005em;
   color: var(--ui-ink-secondary);
+  text-transform: none;
 }
 
 .tweet-ai-locked-location {
@@ -996,6 +1006,7 @@
 
 .tweet-ai-catalog-reason svg {
   margin-top: 2px;
+  flex: 0 0 auto;
 }
 
 .tweet-ai-limit-notice {
@@ -1014,10 +1025,11 @@
 .tweet-ai-limit-notice svg {
   margin-top: 2px;
   color: var(--ui-accent);
+  flex: 0 0 auto;
 }
 
 .tweet-ai-products-empty {
-  padding: 12px;
+  padding: 14px 12px;
   border-radius: var(--ui-r-sm);
   border: 1px dashed var(--ui-border-subtle);
   background-color: var(--ui-surface-low);
@@ -1028,7 +1040,7 @@
 
 .tweet-ai-product-list {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1041,9 +1053,9 @@
   align-items: start;
   padding: 9px 10px;
   border-radius: var(--ui-r-sm);
-  border: 1px solid var(--ui-border-hairline);
+  border: 1px solid transparent;
   background-color: var(--ui-surface-low);
-  opacity: 0.68;
+  opacity: 0.58;
   transition:
     opacity var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -1052,7 +1064,7 @@
 
 .tweet-ai-product-card[data-selected] {
   opacity: 1;
-  border-color: var(--ui-border-subtle);
+  border-color: var(--ui-border-hairline);
   background-color: var(--ui-surface-lowest);
 }
 
@@ -1126,6 +1138,10 @@
   border-color: var(--ui-accent);
 }
 
+.tweet-ai-product-thumb:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
 .tweet-ai-product-thumb img {
   display: block;
   width: 100%;
@@ -1146,6 +1162,13 @@
   color: oklch(0.98 0 0);
   font-size: 0.62rem;
   font-weight: 600;
+  opacity: 0;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-product-thumb:hover .tweet-ai-product-thumb-edit,
+.tweet-ai-product-thumb:focus-visible .tweet-ai-product-thumb-edit {
+  opacity: 1;
 }
 
 .tweet-ai-product-thumb-remove {
@@ -1162,6 +1185,7 @@
   background-color: oklch(0.2 0.01 var(--ui-hue-neutral) / 0.88);
   color: oklch(0.98 0 0);
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-product-thumb-remove:hover:not(:disabled) {
@@ -1176,7 +1200,7 @@
 
 .tweet-ai-product-thumb--empty:hover:not(:disabled) {
   color: var(--ui-accent);
-  background-color: color-mix(in oklch, var(--ui-accent-soft) 45%, var(--ui-surface-low));
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 40%, var(--ui-surface-low));
 }
 
 .tweet-ai-product-thumb--none,
@@ -1187,7 +1211,7 @@
 
 .tweet-ai-product-fields {
   display: grid;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -1212,6 +1236,9 @@
   border-radius: var(--ui-r-xs);
   color: var(--ui-ink-muted);
   cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-row-delete:hover:not(:disabled) {
@@ -1258,8 +1285,16 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--ui-border-hairline);
+}
+
+.tweet-ai-confirm-footer-summary {
+  margin-right: auto;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Container-responsive narrowing for side drawers & mobile sheets */
@@ -1292,7 +1327,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   7. Canvas Crop Fine-Tuner Modal (`TweetAiCropModal`)
+   7. Canvas Crop Fine-Tuner Modal (`TweetAiCropModal`) — darkroom feel
    -------------------------------------------------------------------------- */
 .tweet-ai-crop-dialog {
   max-width: min(760px, calc(100vw - 24px));
@@ -1313,7 +1348,8 @@
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding-bottom: 2px;
+  padding: 2px 2px 4px;
+  scrollbar-width: thin;
 }
 
 .tweet-ai-crop-thumb {
@@ -1332,7 +1368,13 @@
   cursor: pointer;
   transition:
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-crop-thumb:hover:not([data-active]) {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink);
 }
 
 .tweet-ai-crop-thumb img {
@@ -1341,6 +1383,10 @@
   height: 34px;
   object-fit: cover;
   border-radius: calc(var(--ui-r-sm) - 3px);
+}
+
+.tweet-ai-crop-thumb-label {
+  white-space: nowrap;
 }
 
 .tweet-ai-crop-thumb[data-active] {
@@ -1354,13 +1400,17 @@
   height: 7px;
   border-radius: 999px;
   background-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px var(--ui-surface-lowest);
+}
+
+.tweet-ai-crop-thumb[data-active] .tweet-ai-crop-thumb-dot {
+  box-shadow: 0 0 0 2px var(--ui-accent-soft);
 }
 
 .tweet-ai-crop-status-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 6px 10px;
   font-size: 0.74rem;
 }
@@ -1368,11 +1418,12 @@
 .tweet-ai-crop-ratio {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: var(--ui-r-pill);
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-secondary);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .tweet-ai-crop-tip {
@@ -1389,6 +1440,7 @@
   text-underline-offset: 2px;
 }
 
+/* Darkroom stage: deep charcoal with subtle checker to give floating-image depth */
 .tweet-ai-crop-stage-wrap {
   display: flex;
   align-items: center;
@@ -1396,7 +1448,15 @@
   padding: 16px;
   border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-border-subtle);
-  background-color: oklch(0.14 0.01 var(--ui-hue-neutral));
+  background-color: oklch(0.14 0.008 var(--ui-hue-neutral));
+  background-image:
+    linear-gradient(45deg, oklch(0.18 0.008 var(--ui-hue-neutral)) 25%, transparent 25%),
+    linear-gradient(-45deg, oklch(0.18 0.008 var(--ui-hue-neutral)) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, oklch(0.18 0.008 var(--ui-hue-neutral)) 75%),
+    linear-gradient(-45deg, transparent 75%, oklch(0.18 0.008 var(--ui-hue-neutral)) 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04);
   overflow: hidden;
 }
 
@@ -1414,6 +1474,7 @@
   line-height: 0;
   cursor: crosshair;
   max-width: 100%;
+  box-shadow: 0 6px 24px oklch(0 0 0 / 0.35);
 }
 
 .tweet-ai-crop-image {
@@ -1435,7 +1496,12 @@
 
 .tweet-ai-crop-scrim-cutout {
   position: absolute;
-  box-shadow: 0 0 0 9999px oklch(0.08 0.01 var(--ui-hue-neutral) / 0.56);
+  box-shadow: 0 0 0 9999px oklch(0.08 0.008 var(--ui-hue-neutral) / 0.62);
+  transition: box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-crop-stage[data-interacting] .tweet-ai-crop-scrim-cutout {
+  box-shadow: 0 0 0 9999px oklch(0.06 0.008 var(--ui-hue-neutral) / 0.72);
 }
 
 .tweet-ai-crop-overlay {
@@ -1444,53 +1510,90 @@
   pointer-events: none;
 }
 
+/* Double-line crop box: crisp white + accent inner glow for depth over any image */
 .tweet-ai-crop-box {
   position: absolute;
   pointer-events: auto;
   cursor: move;
-  border: 2px solid oklch(0.99 0 0);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ui-accent) 70%, oklch(0.99 0 0));
+  border: 1.5px solid oklch(0.99 0 0);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, var(--ui-accent) 60%, oklch(0.99 0 0)),
+    0 0 0 1px oklch(0 0 0 / 0.5);
   outline: none;
 }
 
 .tweet-ai-crop-box:focus-visible {
   box-shadow:
     0 0 0 2px var(--ui-accent),
-    inset 0 0 0 1px oklch(0.99 0 0);
+    inset 0 0 0 1px oklch(0.99 0 0),
+    0 0 0 1px oklch(0 0 0 / 0.5);
+}
+
+/* L-shape corner accents on the crop frame for a view-finder aesthetic */
+.tweet-ai-crop-box::before,
+.tweet-ai-crop-box::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid oklch(0.99 0 0);
+}
+
+.tweet-ai-crop-box::before {
+  top: -2px;
+  left: -2px;
+  border-right: none;
+  border-bottom: none;
+}
+
+.tweet-ai-crop-box::after {
+  bottom: -2px;
+  right: -2px;
+  border-left: none;
+  border-top: none;
 }
 
 .tweet-ai-crop-grid {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.45;
+  opacity: 0.25;
   background-image:
-    linear-gradient(to right, transparent 33.1%, oklch(1 0 0 / 0.5) 33.1%, oklch(1 0 0 / 0.5) 33.6%, transparent 33.6%, transparent 66.4%, oklch(1 0 0 / 0.5) 66.4%, oklch(1 0 0 / 0.5) 66.9%, transparent 66.9%),
-    linear-gradient(to bottom, transparent 33.1%, oklch(1 0 0 / 0.5) 33.1%, oklch(1 0 0 / 0.5) 33.6%, transparent 33.6%, transparent 66.4%, oklch(1 0 0 / 0.5) 66.4%, oklch(1 0 0 / 0.5) 66.9%, transparent 66.9%);
+    linear-gradient(to right, transparent calc(33.33% - 0.5px), oklch(1 0 0 / 0.55) calc(33.33% - 0.5px), oklch(1 0 0 / 0.55) calc(33.33% + 0.5px), transparent calc(33.33% + 0.5px), transparent calc(66.66% - 0.5px), oklch(1 0 0 / 0.55) calc(66.66% - 0.5px), oklch(1 0 0 / 0.55) calc(66.66% + 0.5px), transparent calc(66.66% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(33.33% - 0.5px), oklch(1 0 0 / 0.55) calc(33.33% - 0.5px), oklch(1 0 0 / 0.55) calc(33.33% + 0.5px), transparent calc(33.33% + 0.5px), transparent calc(66.66% - 0.5px), oklch(1 0 0 / 0.55) calc(66.66% - 0.5px), oklch(1 0 0 / 0.55) calc(66.66% + 0.5px), transparent calc(66.66% + 0.5px));
   transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-crop-stage[data-interacting] .tweet-ai-crop-grid {
-  opacity: 0.85;
+  opacity: 0.75;
 }
 
 /* Tactile handles with generous invisible hit area for mobile fingers */
 .tweet-ai-crop-handle {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   padding: 0;
-  border-radius: 4px;
-  border: 2px solid oklch(0.99 0 0);
+  border-radius: 3px;
+  border: 1.5px solid oklch(0.99 0 0);
   background-color: var(--ui-accent);
-  box-shadow: 0 1px 4px oklch(0.05 0 0 / 0.45);
+  box-shadow: 0 1px 4px oklch(0 0 0 / 0.5);
   transform: translate(-50%, -50%);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
+.tweet-ai-crop-handle:hover,
+.tweet-ai-crop-handle:focus-visible {
+  transform: translate(-50%, -50%) scale(1.15);
+  outline: none;
+}
+
+/* Extend hit zone well beyond visible handle without affecting layout */
 .tweet-ai-crop-handle::after {
   content: '';
   position: absolute;
-  inset: -11px;
+  inset: -14px;
 }
 
 .tweet-ai-crop-handle--nw { left: 0%; top: 0%; cursor: nwse-resize; }
@@ -1500,15 +1603,15 @@
 
 .tweet-ai-crop-handle--n,
 .tweet-ai-crop-handle--s {
-  width: 24px;
-  height: 10px;
+  width: 26px;
+  height: 8px;
   border-radius: 999px;
 }
 
 .tweet-ai-crop-handle--e,
 .tweet-ai-crop-handle--w {
-  width: 10px;
-  height: 24px;
+  width: 8px;
+  height: 26px;
   border-radius: 999px;
 }
 
@@ -1516,6 +1619,20 @@
 .tweet-ai-crop-handle--s { left: 50%; top: 100%; cursor: ns-resize; }
 .tweet-ai-crop-handle--e { left: 100%; top: 50%; cursor: ew-resize; }
 .tweet-ai-crop-handle--w { left: 0%; top: 50%; cursor: ew-resize; }
+
+@media (pointer: coarse) {
+  .tweet-ai-crop-handle::after {
+    inset: -18px;
+  }
+
+  .tweet-ai-crop-handle--nw,
+  .tweet-ai-crop-handle--ne,
+  .tweet-ai-crop-handle--sw,
+  .tweet-ai-crop-handle--se {
+    width: 14px;
+    height: 14px;
+  }
+}
 
 .tweet-ai-crop-empty {
   padding: 24px 12px;
@@ -1557,6 +1674,11 @@
   .tweet-ai-crop-footer-left {
     width: 100%;
     justify-content: flex-start;
+    order: -1;
+  }
+
+  .tweet-ai-crop-stage-wrap {
+    padding: 10px;
   }
 }
 

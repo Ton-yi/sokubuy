@@ -2010,6 +2010,14 @@ export function TweetAiAutofillPanel({
                   )}
 
                   <div className="tweet-ai-confirm-footer">
+                    {mode !== 'booth_metadata_only' && (
+                      <span className="tweet-ai-confirm-footer-summary ui-num" aria-live="polite">
+                        已选 {selectedProductRows.length}/{draftProducts.length} 项
+                        {catalogCheckboxState.checked && activeCatalogImages.length > 0
+                          ? ` · 含品书原图 ${activeCatalogImages.length} 张`
+                          : ''}
+                      </span>
+                    )}
                     <Button
                       variant="secondary"
                       size="sm"
