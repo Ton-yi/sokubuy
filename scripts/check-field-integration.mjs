@@ -1,5 +1,8 @@
 /** Run the combined field schema and hosted-compatible rollback fixture locally. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { normalizeProductName } from '../src/domain/product-names.ts';
+import { fieldBoothProductGroups } from '../src/lib/field-booth-todos.ts';
 import { loadFieldTestBaseline } from './field-test-database.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
@@ -15,6 +18,138 @@ async function verify(file, sql) {
   const verification = results.find(result => result.rows?.[0]?.verification)?.rows[0].verification;
   assert.ok(verification, 'Integration fixture must report success.');
   console.log(verification);
+}
+
+async function verifyProductEditUpgrade(migration) {
+  await db.exec('begin');
+  try {
+    // Build real split-product edits with the previous RPCs, in separate booths for each recovery path.
+    await db.exec(`create temp table upgrade_scope as select gen_random_uuid() team,gen_random_uuid() event,
+      gen_random_uuid() actor,date '2099-11-11' as day;
+      do $$ declare s upgrade_scope; venue uuid:=gen_random_uuid(); hall uuid:=gen_random_uuid(); template uuid:=gen_random_uuid();
+        cells jsonb;
+      begin
+        select * into strict s from upgrade_scope;
+        insert into auth.users(id) values(s.actor);
+        insert into public.teams(id,name,created_by) values(s.team,'Edit upgrade',s.actor);
+        insert into public.team_members(team_id,user_id,role,display_name) values(s.team,s.actor,'owner','Buyer');
+        insert into public.events(id,team_id,name) values(s.event,s.team,'Edit upgrade');
+        insert into public.venues(id,team_id,name) values(venue,s.team,'Venue');
+        insert into public.halls(id,team_id,venue_id,name) values(hall,s.team,venue,'Hall');
+        perform set_config('request.jwt.claim.sub',s.actor::text,true);
+        perform set_config('request.jwt.claims',jsonb_build_object('sub',s.actor,'role','authenticated','is_anonymous',false)::text,true);
+        perform public.set_event_days(s.team,s.event,array[s.day],0);
+        select jsonb_agg(jsonb_build_object('id',n::text,'number',n,'prefix','A','split','single',
+          'geometry',jsonb_build_object('x',(n-1)*0.19,'y',0.1,'width',0.1,'height',0.1)))
+          into cells from generate_series(1,5) n;
+        perform public.save_map_draft(s.team,null,template,0,jsonb_build_object('format','stallrun.map-template.v1','name','Edit upgrade',
+          'numbering','{"format":"compact","numberWidth":2}'::jsonb,'cells',cells),
+          jsonb_build_object('hallId',hall,'hallName','Hall','venueId',venue,'venueName','Venue'),null,gen_random_uuid());
+        perform public.apply_activity_map_for_day(s.team,s.event,hall,template,1,0,gen_random_uuid(),s.day);
+      end $$;
+      create function pg_temp.upgrade_versions(b uuid) returns jsonb language sql stable as $$
+        select jsonb_object_agg(id::text,version::text) from public.booth_tasks where event_booth_id=b
+      $$;`);
+    const { rows: booths } = await db.query('select id from public.event_booths where event_id=(select event from upgrade_scope) order by cell_key');
+    const names = ['book', '\tbook', '\n book\u3000', '\u00a0book\ufeff', '  Book  ', '\u1680Ｂook\u2028'];
+    const scenarios = [];
+    for (const { id: booth } of booths) {
+      const rows = names.map(itemName => ({ taskId: randomUUID(), itemName, quantityRequested: 2, unitLabel: '件', maxUnitPriceMinor: 500 }));
+      await db.query(`with requests as (
+        insert into public.source_requests(team_id,event_id,event_booth_id,requested_booth_code,payload_hash,item_name,quantity_requested,
+          max_unit_price_minor,source_system,external_request_id)
+        select b.team_id,b.event_id,b.id,b.normalized_booth_code,repeat('a',64),r."itemName",r."quantityRequested",r."maxUnitPriceMinor",
+          'upgrade',r."taskId" from public.event_booths b cross join jsonb_to_recordset($2) r("taskId" text,"itemName" text,
+          "quantityRequested" int,"maxUnitPriceMinor" bigint) where b.id=$1
+        returning team_id,event_id,event_booth_id,id,external_request_id
+      ) insert into public.booth_tasks(team_id,event_id,event_booth_id,id,source_request_id)
+        select team_id,event_id,event_booth_id,external_request_id::uuid,id from requests`, [booth, JSON.stringify(rows)]);
+      scenarios.push({ booth, rows });
+    }
+    const [carry, edit, purchase, overlap, excess] = scenarios;
+    async function save({ booth, rows }, index, field, value, key = JSON.stringify([rows[index].itemName, 500, '件'])) {
+      const op = randomUUID();
+      await db.query(`select public.save_field_booth_product_edit(team,event,actor,$1,$2,pg_temp.upgrade_versions($3),$4,$5,$6,null)
+        from upgrade_scope`, [op, rows[index].taskId, booth, key, field, value]);
+      return op;
+    }
+    const priceRevision = await save(carry, 0, 'price', 600);
+    await save(carry, 1, 'quantity', 0);
+    await save(carry, 2, 'quantity', 1);
+    const { rows: [firstQuantityEdit] } = await db.query(
+      "select fields->>'quantityRevision' revision from private.field_booth_product_edits where booth_id=$1 and fields?'quantity' order by product_key::text collate \"C\" limit 1",
+      [carry.booth]);
+    for (const scenario of [edit, purchase]) {
+      await save(scenario, 0, 'price', 600);
+      await save(scenario, 1, 'price', 700);
+    }
+    await save(excess, 0, 'quantity', 3); // Plus untouched siblings, this exceeds the original demand.
+    await save(overlap, 0, 'quantity', 1);
+    await save(overlap, 1, 'quantity', 2);
+    // Two historical rosters can overlap after a regrouping. Preserve both for review.
+    await db.query(`update private.field_booth_product_edits a set roster=a.roster||b.roster
+      from private.field_booth_product_edits b where a.booth_id=$1 and b.booth_id=a.booth_id
+        and a.roster ? $2 and b.roster ? $3`, [overlap.booth, overlap.rows[0].taskId, overlap.rows[1].taskId]);
+
+    assert.match(migration, /\nbegin;\n[\s\S]*\ncommit;\s*$/);
+    await db.exec(migration.replace('\nbegin;\n', '\n').replace(/\ncommit;\s*$/, ''));
+
+    const spellings = [...names, '\r\fBook\v', '\u2029A\u205fB\ufeff', '\t', ' \u00a0 ', 'A\u0085B', 'İ ΟΣ', ''];
+    const comparison = await db.query(`select s,private.normalize_product_name(s) normalized,private.trim_product_name(s) trimmed
+      from unnest($1::text[]) s`, [spellings]);
+    for (const { s, normalized, trimmed } of comparison.rows) {
+      assert.equal(normalized, normalizeProductName(s), JSON.stringify(s));
+      assert.equal(trimmed, s.trim(), JSON.stringify(s));
+    }
+    const [product] = fieldBoothProductGroups(carry.rows);
+    const groups = await db.query(`select task_id,norm_name,wire_key from upgrade_scope
+      cross join lateral private.field_booth_product_groups_for_tasks(team,event,$1)`, [carry.rows.map(r => r.taskId)]);
+    assert.equal(groups.rows.length, product.rows.length);
+    for (const row of groups.rows) {
+      assert.equal(row.norm_name, product.normalizedName);
+      assert.equal(row.wire_key, product.key);
+    }
+    const expectedQty = 1 + 2 * (names.length - 2);
+    const expected = { key: product.key, actualUnitPriceMinor: 600, priceRevision, quantity: expectedQty, quantityRevision: firstQuantityEdit.revision };
+    const { rows: snapshot } = await db.query(`select task->'boothProductEdit' edit from upgrade_scope,
+      jsonb_array_elements(private.field_edits_snapshot(team,event)->'tasks') task where task->>'taskId'=any($1)`,
+      [carry.rows.map(r => r.taskId)]);
+    assert.equal(snapshot.length, carry.rows.length);
+    for (const row of snapshot) assert.deepEqual(row.edit, expected);
+
+    const complete = booth => db.query(`select public.execute_field_booth_action(team,event,actor,gen_random_uuid(),$1,day,
+      pg_temp.upgrade_versions($1),'{"type":"complete_purchase","completed":true}') from upgrade_scope`, [booth]);
+    await complete(carry.booth);
+    const { rows: receipts } = await db.query('select products,amount_minor from private.field_booth_purchase_receipts where booth_group_id=$1', [carry.booth]);
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].products.length, 1);
+    assert.equal(receipts[0].products[0].quantity, expectedQty);
+    assert.equal(receipts[0].products[0].actualUnitPriceMinor, 600);
+    assert.equal(Number(receipts[0].amount_minor), 600 * expectedQty);
+
+    for (const scenario of [edit, purchase, overlap, excess]) {
+      await db.exec('savepoint review');
+      await assert.rejects(complete(scenario.booth), { code: 'SR101', message: 'Confirm the purchased quantities for a partially available booth.' });
+      await db.exec('rollback to savepoint review; release savepoint review');
+      const edits = await db.query('select fields from private.field_booth_product_edits where booth_id=$1', [scenario.booth]);
+      assert.equal(edits.rows.length, scenario === excess ? 1 : 2);
+    }
+    await save(edit, 0, 'price', 800, product.key);
+    await complete(edit.booth);
+    const quantity = names.length * 2;
+    await db.query(`select public.record_field_booth_purchase(team,event,actor,gen_random_uuid(),$1,$2) from upgrade_scope`,
+      [purchase.rows[0].taskId, { lines: purchase.rows.map(r => ({ taskId: r.taskId, version: '1', key: product.key })),
+        products: [{ key: product.key, quantity, actualUnitPriceMinor: 800 }], outcome: 'purchased', amountSource: 'products',
+        amountMinor: quantity * 800, imagePaths: [], note: '' }]);
+    const resolved = [edit.booth, purchase.booth];
+    assert.equal((await db.query('select fields from private.field_booth_product_edits where booth_id=any($1)', [resolved])).rows.length, 0);
+    const reviewed = await db.query('select products from private.field_booth_purchase_receipts where booth_group_id=any($1)', [resolved]);
+    assert.equal(reviewed.rows.length, 2);
+    for (const { products } of reviewed.rows) assert.equal(products[0].actualUnitPriceMinor, 800);
+  } finally {
+    await db.exec('rollback');
+  }
+  console.log('Verified staged edit migration, conflict recovery and SQL/JS product name and wire-key parity.');
 }
 
 try {
@@ -779,6 +914,25 @@ try {
     'verify-customer-portal.sql', 'verify-task-entry.sql', 'verify-booth-info-url.sql',
     'verify-task-booth-edit.sql', 'verify-task-single-edit.sql']) await verify(file);
 
+  stage = 'booth product presets and normalized product merge';
+  const presetsSource = await readFile(new URL('../database/booth-product-presets-and-merge.sql', import.meta.url));
+  const presetsMigration = await readFile(new URL('../supabase/migrations/20261201020000_booth_product_presets_and_merge.sql', import.meta.url));
+  const presetsFixture = await readFile(new URL('../database/verify-booth-product-presets-and-merge.sql', import.meta.url));
+  assert.deepEqual(presetsMigration, presetsSource, 'Booth product presets migration must match its SQL source byte for byte.');
+  for (const bytes of [presetsMigration, presetsFixture]) {
+    assert.ok(!bytes.includes(13), 'Booth product presets SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Booth product presets SQL must omit the BOM.');
+  }
+  const productMigration = decoder.decode(presetsMigration);
+  await verifyProductEditUpgrade(productMigration);
+  await db.exec(productMigration);
+  await verify('verify-booth-product-presets-and-merge.sql', decoder.decode(presetsFixture));
+  for (const file of ['verify-field-booth-purchase.sql', 'verify-field-booth-purchase-prices.sql', 'verify-field-product-edits.sql',
+    'verify-field-flexible-quantities.sql', 'verify-field-completion-deferral-sync.sql', 'verify-task-entry.sql',
+    'verify-customer-portal.sql', 'verify-customer-portal-policies.sql', 'verify-five-tier-priority-and-portal-controls.sql']) {
+    await verify(file);
+  }
+
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
   for (const table of ['private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',
@@ -787,7 +941,7 @@ try {
     'private.field_route_command_receipts', 'private.field_route_migration_items', 'private.team_member_command_receipts',
     'private.field_booth_unallocated_items', 'private.field_booth_unallocated_reviews',
     'private.field_booth_product_edits', 'private.personal_field_mark_commands', 'private.shared_field_mark_commands', 'auth.users', 'public.events', 'public.event_days', 'public.purchase_records',
-    'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
+    'public.booth_tasks', 'public.source_requests', 'private.demand_customers', 'public.settlement_versions', 'private.field_settlement_versions', 'private.field_settlement_proposals',
     'private.activity_initial_members', 'private.activity_initial_hall_plans', 'private.activity_map_venues', 'private.hall_map_background_removals',
     'private.activity_creation_passphrases', 'private.task_joined_booths', 'private.demand_joined_booth_details',
     'private.demand_joined_booth_customer_notes', 'private.demand_joined_order_note_images', 'private.activity_booth_circles', 'private.task_booth_request_edits', 'private.activity_booth_catalog_exclusions',

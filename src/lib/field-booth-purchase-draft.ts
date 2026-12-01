@@ -1,9 +1,9 @@
 import Dexie, { type Table } from 'dexie';
 import { fieldInteger } from './field-money.ts';
-import { fieldBoothProductGroups, type FieldBoothProductGroup } from './field-booth-todos.ts';
+import { fieldBoothProductGroups, suggestedPurchasePrice, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
-import type { BoothProductEdit, BoothPurchaseDraft } from './field-booth-purchase.ts';
+import { matchBoothReceiptProduct, matchBoothReceiptProducts, type BoothProductEdit, type BoothPurchaseDraft, type BoothPurchaseSummary } from './field-booth-purchase.ts';
 
 export const MAX_FIELD_PRODUCT_QUANTITY = 1_000_000;
 
@@ -22,7 +22,31 @@ export type BoothPurchaseInput = {
   versions: Record<string, string>;
 };
 
-export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<string, string>, restoredOperationId?: string): BoothPurchaseInput {
+type DraftLine = BoothPurchaseDraft['products'][number];
+type ProductMatch = { product: FieldBoothProductGroup; lines: readonly DraftLine[] };
+
+function mergeSubmissionLines(draft: BoothPurchaseDraft, matches: ProductMatch[]): BoothPurchaseDraft {
+  if (matches.length === draft.products.length && matches.every(({ product, lines }) => lines.length === 1 && lines[0].key === product.key)) return draft;
+  let amountSource = draft.amountSource;
+  const revisions: NonNullable<BoothPurchaseDraft['productEditRevisions']> = {};
+  const products: DraftLine[] = [];
+  for (const { product, lines } of matches) {
+    if (!lines.length) continue;
+    const prices = new Set(lines.map(line => line.actualUnitPriceMinor).filter(price => price !== undefined));
+    const [price] = prices;
+    if (prices.size > 1 && draft.amountMinor !== null) amountSource = 'manual';
+    const quantity = lines.reduce((total, line) => total + line.quantity, 0);
+    products.push({ key: product.key, quantity, ...(prices.size > 0 && { actualUnitPriceMinor: prices.size === 1 ? price : null }) });
+    // A revision for one historical line cannot describe the entire merged quantity or price.
+    const revision = draft.productEditRevisions?.[product.key];
+    if (revision && lines.length === 1 && lines[0].key === product.key) revisions[product.key] = revision;
+  }
+  return { ...draft, products, amountSource, productEditRevisions: Object.keys(revisions).length ? revisions : undefined };
+}
+
+export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<string, string>, restoredOperationId?: string,
+  products?: readonly FieldBoothProductGroup[]): BoothPurchaseInput {
+  if (products) draft = mergeSubmissionLines(draft, products.map(product => ({ product, lines: matchBoothReceiptProducts(draft, product) })));
   const unitPrices = Object.fromEntries(draft.products.filter(product => product.actualUnitPriceMinor !== undefined)
     .map(product => [product.key, product.actualUnitPriceMinor == null ? '' : String(product.actualUnitPriceMinor)]));
   return { outcome: draft.outcome, amount: draft.amountMinor == null ? '' : String(draft.amountMinor), note: draft.note,
@@ -31,12 +55,141 @@ export function fromBoothSubmission(draft: BoothPurchaseDraft, versions: Record<
     ...(draft.hdImages && { hdImages: true }), images: draft.images, versions, restoredOperationId };
 }
 
+function legacyKeyReferencePrice(key: string): string | undefined {
+  try {
+    const tuple: unknown = JSON.parse(key);
+    if (Array.isArray(tuple) && tuple.length >= 2) {
+      if (typeof tuple[1] === 'number' && Number.isSafeInteger(tuple[1]) && tuple[1] >= 0) return String(tuple[1]);
+      if (tuple[1] === null) return '';
+    }
+  } catch {
+    // Ignore non-tuple keys.
+  }
+}
+
+/** Migrate persisted pre-merge draft counts/prices onto the current merged product keys. */
+export function migrateBoothPurchaseInput(input: BoothPurchaseInput, products: readonly FieldBoothProductGroup[]): BoothPurchaseInput {
+  const unitPriceEntries = input.unitPrices ?? {};
+  const revisionEntries = input.productEditRevisions ?? {};
+  const allKeys = [...new Set([...Object.keys(input.counts), ...Object.keys(unitPriceEntries), ...Object.keys(revisionEntries)])];
+  if (!allKeys.length) return input;
+  const currentKeys = new Set(products.map(product => product.key));
+  if (allKeys.every(key => currentKeys.has(key))) return input;
+
+  const keyEntries = allKeys.map(key => ({ key }));
+  const counts: Record<string, string> = {};
+  const unitPrices: Record<string, string> = {};
+  const revisions: NonNullable<BoothPurchaseInput['productEditRevisions']> = {};
+  let priceConflicted = false;
+
+  for (const product of products) {
+    const matched = matchBoothReceiptProducts({ products: keyEntries }, product).map(entry => entry.key);
+    if (!matched.length) continue;
+
+    const legacyRequested = new Map<string, number>();
+    for (const row of product.rows) {
+      const legacyKey = JSON.stringify([row.itemName, suggestedPurchasePrice(row), row.unitLabel ?? '件']);
+      legacyRequested.set(legacyKey, (legacyRequested.get(legacyKey) ?? 0) + row.quantityRequested);
+    }
+
+    if (matched.length === 1 && legacyRequested.size <= 1) {
+      const [oldKey] = matched;
+      if (oldKey in input.counts) counts[product.key] = input.counts[oldKey];
+      if (oldKey in unitPriceEntries) unitPrices[product.key] = unitPriceEntries[oldKey];
+      if (oldKey === product.key && revisionEntries[oldKey]) revisions[product.key] = revisionEntries[oldKey];
+      continue;
+    }
+
+    const matchedCountKeys = matched.filter(key => key in input.counts);
+    if (matchedCountKeys.length) {
+      const nonBlank = matchedCountKeys.filter(key => input.counts[key].trim() !== '');
+      if (!nonBlank.length) {
+        counts[product.key] = '';
+      } else {
+        let total = 0;
+        let valid = true;
+        for (const key of nonBlank) {
+          const parsed = fieldInteger(input.counts[key].trim(), MAX_FIELD_PRODUCT_QUANTITY);
+          if (parsed === null) { valid = false; break; }
+          total += parsed;
+        }
+        if (valid && input.outcome === 'purchased') {
+          for (const [legacyKey, req] of legacyRequested) {
+            if (!nonBlank.includes(legacyKey)) total += req;
+          }
+        }
+        counts[product.key] = valid ? String(Math.min(total, MAX_FIELD_PRODUCT_QUANTITY)) : '';
+      }
+    }
+
+    const matchedPriceKeys = matched.filter(key => key in unitPriceEntries);
+    if (matchedPriceKeys.length) {
+      const priceKeys = [...new Set([...matched, ...legacyRequested.keys()])];
+      const effectivePrices = new Set<string>();
+      for (const key of priceKeys) {
+        if (key in unitPriceEntries) effectivePrices.add(unitPriceEntries[key].trim());
+        else effectivePrices.add(legacyKeyReferencePrice(key) ?? '');
+      }
+      if (effectivePrices.size === 1) {
+        const [only] = effectivePrices;
+        unitPrices[product.key] = only;
+      } else {
+        unitPrices[product.key] = '';
+        priceConflicted = true;
+      }
+    }
+  }
+
+  let outcome = input.outcome;
+  if (outcome === 'partial' && products.length > 0) {
+    const allReached = products.every(product => {
+      const raw = counts[product.key]?.trim() ?? '';
+      const parsed = raw ? fieldInteger(raw, MAX_FIELD_PRODUCT_QUANTITY) : null;
+      return parsed !== null && parsed >= product.quantity;
+    });
+    if (allReached) outcome = 'purchased';
+  }
+
+  const amountSource = priceConflicted && input.amount.trim() ? 'manual' : input.amountSource;
+  return {
+    ...input,
+    outcome,
+    amountSource,
+    counts,
+    unitPrices,
+    productEditRevisions: Object.keys(revisions).length ? revisions : undefined,
+  };
+}
+
+function receiptMemberKeys(rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>) {
+  const keys = new Set<string>();
+  for (const row of rows) {
+    const key = states.get(row.taskId)?.boothPurchase?.memberProductKey;
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+function requestedQuantityCovered(lines: BoothPurchaseSummary['products'], rows: readonly CloudDemandTask[]) {
+  let requested = 0;
+  for (const line of lines) {
+    if (line.requestedQuantity === undefined) return false;
+    requested += line.requestedQuantity;
+  }
+  return requested === rows.reduce((sum, row) => sum + row.quantityRequested, 0);
+}
+
 export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], products: readonly FieldBoothProductGroup[],
   states: ReadonlyMap<string, FieldTaskState>, versions: Record<string, string>): BoothPurchaseInput {
   const records = rows.map(row => states.get(row.taskId));
   const receipt = records[0]?.boothPurchase;
   if (receipt && records.every(state => state?.boothPurchase?.id === receipt.id)) {
-    return fromBoothSubmission({ ...receipt, amountSource: receipt.amountSource ?? undefined, images: [] }, versions);
+    const matches = products.map(product => ({ product, lines: matchBoothReceiptProducts(receipt, product, receiptMemberKeys(product.rows, states)) }));
+    const matched = matches.flatMap(match => match.lines);
+    if (matched.length === receipt.products.length && new Set(matched).size === matched.length && matches.every(match => match.lines.length > 0)) {
+      const draft = { ...receipt, amountSource: receipt.amountSource ?? undefined, images: [] };
+      return fromBoothSubmission(mergeSubmissionLines(draft, matches), versions);
+    }
   }
 
   const counts: Record<string, string> = {};
@@ -46,25 +199,40 @@ export function initialBoothPurchaseInput(rows: readonly CloudDemandTask[], prod
     const recordedPrices = new Set<number | null>();
     let productCount = 0;
     let recorded = false;
-    const pendingReceipts = new Set<string>();
-    for (const row of product.rows) {
-      const state = states.get(row.taskId);
-      const receipt = state?.boothPurchase;
-      const unallocated = receipt && (receipt.memberPendingAllocation ?? (receipt.pendingAllocation && !state?.purchase));
-      let line: { quantity: number; amountMinor?: number | null } | undefined = state?.purchase ?? undefined;
-      if (receipt && unallocated) {
-        // One unresolved product total belongs to the entire receipt, even when every customer row carries it.
-        if (pendingReceipts.has(receipt.id)) continue;
-        pendingReceipts.add(receipt.id);
-        line = receipt.products.find(item => item.key === product.key);
-      }
-      if (!line) continue;
-      const receiptPrice = receipt?.products.find(item => item.key === product.key)?.actualUnitPriceMinor;
-      const recordedPrice = receipt ? receiptPrice : state?.purchase?.unitPriceMinor;
-      if (recordedPrice !== undefined) recordedPrices.add(recordedPrice);
+    function addLine(line: { quantity: number; amountMinor?: number | null }, price?: number | null) {
+      if (price !== undefined) recordedPrices.add(price);
       productCount += line.quantity;
       totalAmount = totalAmount === null || line.amountMinor == null ? null : totalAmount + line.amountMinor;
       recorded = true;
+    }
+    const slices = new Map<string, { receipt: BoothPurchaseSummary; rows: CloudDemandTask[] }>();
+    for (const row of product.rows) {
+      const state = states.get(row.taskId);
+      const receipt = state?.boothPurchase;
+      if (receipt) {
+        const slice = slices.get(receipt.id);
+        if (slice) slice.rows.push(row);
+        else slices.set(receipt.id, { receipt, rows: [row] });
+      } else if (state?.purchase) addLine(state.purchase, state.purchase.unitPriceMinor);
+    }
+    for (const { receipt, rows } of slices.values()) {
+      const lines = matchBoothReceiptProducts(receipt, product, receiptMemberKeys(rows, states));
+      if (lines.length && requestedQuantityCovered(lines, rows)) {
+        for (const line of lines) addLine(line, line.actualUnitPriceMinor);
+        continue;
+      }
+      const pendingKeys = new Set<string>();
+      for (const row of rows) {
+        const state = states.get(row.taskId)!;
+        const member = state.boothPurchase!;
+        const line = matchBoothReceiptProduct(member, product);
+        if (member.memberPendingAllocation ?? (member.pendingAllocation && !state.purchase)) {
+          if (line && !pendingKeys.has(line.key)) {
+            pendingKeys.add(line.key);
+            addLine(line, line.actualUnitPriceMinor);
+          }
+        } else if (state.purchase) addLine(state.purchase, line?.actualUnitPriceMinor);
+      }
     }
     if (recordedPrices.size) {
       const [price] = recordedPrices;
@@ -230,15 +398,21 @@ export function boothProductSummary(rows: readonly CloudDemandTask[], workingRow
   const result = new Map<string, { price: number | null; quantity: number }>();
   const working = new Set(workingRows.map(row => row.taskId));
   const olderRows = rows.filter(row => !working.has(row.taskId));
+  const allProducts = fieldBoothProductGroups(rows);
+  const allByName = new Map(allProducts.map(product => [product.normalizedName, product]));
   for (const part of [olderRows, workingRows]) {
     if (!part.length) continue;
-    const products = fieldBoothProductGroups(part);
+    const products = part.length === rows.length ? allProducts : fieldBoothProductGroups(part);
     const saved = initialBoothPurchaseInput(part, products, states, {});
     const effective = part === workingRows ? withBoothProductEdits(saved, products, edits) : saved;
     for (const product of products) {
       const count = productQuantityInput(effective, product);
-      const prior = result.get(product.key);
-      result.set(product.key, { price: fieldInteger(productUnitPriceInput(effective, product)),
+      const allProduct = allByName.get(product.normalizedName)!;
+      const prior = result.get(allProduct.key);
+      const partPrice = fieldInteger(productUnitPriceInput(effective, product));
+      const editedPrice = part === workingRows ? edits.get(product.key)?.actualUnitPriceMinor : undefined;
+      const price = editedPrice !== undefined ? editedPrice : prior ? partPrice ?? prior.price ?? allProduct.unitPriceMinor : partPrice;
+      result.set(allProduct.key, { price,
         quantity: (prior?.quantity ?? 0) + (fieldInteger(count, MAX_FIELD_PRODUCT_QUANTITY) ?? product.quantity) });
     }
   }

@@ -5,6 +5,7 @@ import {
   extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl,
 } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
+import { mergeBoothExistingProducts, type BoothExistingProduct, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { DemandPriority, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { classifyTasksForDeletion, customerGroupKey, customerOrderPictures, groupBoothTasksByCustomer } from '../lib/task-management-stage-8l.ts';
 import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
@@ -26,6 +27,8 @@ type Props = {
   tasks: readonly ManagedTask[];
   revision: string;
   writable: boolean;
+  /** 本摊位目录侧已登记的现有商品（通常来自活动摊位目录），与当前编辑中的任务条目合并作为商品名下拉候选。 */
+  catalogProducts?: readonly BoothExistingProductSource[];
   onSave: (draft: BoothManagementDraft, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
   onDelete: (tasks: readonly ManagedTask[]) => void;
@@ -198,13 +201,14 @@ function BoothPictures({ scope, original, value, label, disabled, countImages, o
   </div>;
 }
 
-function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
+function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProducts, onToggle, onChange, onOpenTask, onDelete, navigationDisabled }: {
   scope: TaskManagementScope;
   task: ManagedTask;
   item: ItemValues;
   writable: boolean;
   dirty: boolean;
   expanded: boolean;
+  existingProducts: readonly BoothExistingProduct[];
   onToggle: () => void;
   onChange: (values: Partial<ItemValues>) => void;
   onOpenTask: (taskId: string) => void;
@@ -235,14 +239,14 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, onToggle, on
     </div>
     {expanded && <div className="booth-edit-item-body" id={bodyId}>
       {locked && <p className="booth-edit-hint">{state.settlementFrozen || state.settlementLocationLocked ? '结算保护中' : '已有购买结果'}，需求资料已锁定。</p>}
-      <ManagedProductFields scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} onChange={onChange} />
+      <ManagedProductFields scope={scope} row={row} value={item} disabled={noteDisabled} lockDemand={locked} existingProducts={existingProducts} onChange={onChange} />
       {classifyTasksForDeletion([task]).canDeleteAll && <Button variant="danger" size="sm" disabled={navigationDisabled} onClick={onDelete}>删除此需求…</Button>}
       {row.boothCustomerNote && <p className="booth-edit-hint">{row.boothCustomerNote}</p>}
     </div>}
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, onSave, onClose, onDelete, onOpenTask, onAddDemand, onDirtyChange }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onDirtyChange }: Props) {
   const circleInputId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
   const [editing, setEditing] = useState<Editing>();
@@ -294,6 +298,32 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
   const dirty = !!draft || !!invalid;
 
   useEffect(() => { onDirtyChangeRef.current?.(dirty); }, [dirty]);
+
+  const taskProductRows = useMemo(() => base.tasks.map(task => {
+    const current = values.items[task.row.taskId];
+    const rawPrice = current?.referencePrice.normalize('NFKC').trim() ?? '';
+    const referenceUnitPriceMinor = current
+      ? (rawPrice && /^\d+$/u.test(rawPrice) && Number.isSafeInteger(Number(rawPrice)) ? Number(rawPrice) : null)
+      : task.row.referenceUnitPriceMinor;
+    return {
+      taskId: task.row.taskId,
+      itemName: current?.itemName ?? task.row.itemName,
+      referenceUnitPriceMinor,
+      maxUnitPriceMinor: task.row.maxUnitPriceMinor,
+      customerDemandId: task.row.customerDemandId,
+    };
+  }), [base.tasks, values.items]);
+
+  const existingProductsByTaskId = useMemo(() => {
+    const map = new Map<string, BoothExistingProduct[]>();
+    for (const task of base.tasks) {
+      map.set(task.row.taskId, mergeBoothExistingProducts({
+        catalogProducts,
+        rows: taskProductRows.filter(row => row.taskId !== task.row.taskId),
+      }));
+    }
+    return map;
+  }, [catalogProducts, base.tasks, taskProductRows]);
 
   function update(change: (values: Values) => Values) {
     if (!canEdit || busy || stale || conflict) return;
@@ -492,6 +522,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
           return <ItemEditor key={task.row.taskId} scope={scope} task={task} item={item}
             onDelete={() => onDelete([task])} writable={!inputsDisabled} dirty={dirtyItem}
             expanded={expandedTaskIds.has(task.row.taskId)}
+            existingProducts={existingProductsByTaskId.get(task.row.taskId) ?? []}
             onToggle={() => toggleExpanded(task.row.taskId)}
             navigationDisabled={navigationDisabled} onOpenTask={onOpenTask} onChange={next => update(previous => ({
               ...previous, items: { ...previous.items, [task.row.taskId]: { ...previous.items[task.row.taskId], ...next } },

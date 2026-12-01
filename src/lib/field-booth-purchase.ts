@@ -1,7 +1,8 @@
 import { signFieldMediaPaths } from './field-media-cache.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask } from './cloud-demand.ts';
-import { fieldBoothProductGroups } from './field-booth-todos.ts';
+import { normalizeProductName } from '../domain/product-names.ts';
+import { fieldBoothProductGroups, type FieldBoothProductGroup } from './field-booth-todos.ts';
 import { FieldWriteRejectedError, withFieldRequestDeadline, type FieldTaskState } from './field-operations.ts';
 import { prepareUploadImage } from './upload-image.ts';
 import { uploadStorageBinary } from './storage-upload.ts';
@@ -42,6 +43,14 @@ export type BoothPurchaseSummary = {
   unallocatedAmountMinor?: number | null;
   unpricedProductCount?: number;
 };
+export type BoothPurchasePreparedPayload = {
+  anchorTaskId: string;
+  record: Pick<BoothPurchaseDraft, 'outcome' | 'note' | 'amountMinor' | 'amountSource' | 'productEditRevisions'> & {
+    products: { key: string; quantity: number; actualUnitPriceMinor?: number | null; amountMinor: number | null }[];
+    lines: { taskId: string; version: string; key: string }[];
+    imagePaths: string[];
+  };
+};
 export type BoothPurchaseAllocation = {
   id: string;
   revision: string;
@@ -61,6 +70,28 @@ export type BoothPurchaseAllocation = {
     requests: { taskId: string; customerName: string; requested: number }[];
   }[];
 };
+
+function receiptProductNormalizedName(key: string) {
+  try {
+    const tuple: unknown = JSON.parse(key);
+    if (Array.isArray(tuple) && typeof tuple[0] === 'string') return normalizeProductName(tuple[0]);
+  } catch {
+    // Opaque historical keys can still match the member key exactly.
+  }
+}
+
+export function matchBoothReceiptProduct(receipt: BoothPurchaseSummary, product: Pick<FieldBoothProductGroup, 'key' | 'normalizedName'>) {
+  const memberKey = receipt.memberProductKey;
+  return (memberKey ? receipt.products.find(line => line.key === memberKey) : undefined)
+    ?? receipt.products.find(line => line.key === product.key)
+    ?? receipt.products.find(line => receiptProductNormalizedName(line.key) === product.normalizedName);
+}
+
+export function matchBoothReceiptProducts<T extends { key: string }>(receipt: { products: readonly T[] },
+  product: Pick<FieldBoothProductGroup, 'key' | 'normalizedName'>, memberKeys?: ReadonlySet<string>): T[] {
+  return receipt.products.filter(line => line.key === product.key || memberKeys?.has(line.key)
+    || receiptProductNormalizedName(line.key) === product.normalizedName);
+}
 type Scope = { teamId: string; eventId: string; userId: string };
 const bucket = 'stallrun-booth-notes';
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
@@ -148,13 +179,17 @@ export function validateBoothPurchasePhoto(file: File) {
   }
 }
 
-export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, operationId: string,
-  rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>, draft: BoothPurchaseDraft, signal: AbortSignal) {
+export function prepareBoothPurchasePayload(scope: Scope, rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>,
+  draft: BoothPurchaseDraft): BoothPurchasePreparedPayload {
   const working = boothRecordingRows(rows, states).slice().sort((a, b) => a.taskId.localeCompare(b.taskId));
   const anchor = working[0];
   if (!anchor || !validMoney(draft.amountMinor)) throw new FieldWriteRejectedError('请核对摊位和实际使用金额。');
   const entries = new Map(draft.products.map(item => [item.key, item]));
   const grouping = fieldBoothProductGroups(working);
+  // Older whole-booth purchases can omit product overrides entirely.
+  if (draft.products.length && (draft.products.length !== grouping.length || grouping.some(group => !entries.has(group.key)))) {
+    throw new FieldWriteRejectedError('摊位商品分组已更新，请重新核对这条待同步的购买记录后再保存。');
+  }
   const products = grouping.map(group => {
     const entryQty = entries.get(group.key)?.quantity;
     const quantity = draft.outcome === 'unavailable' ? 0
@@ -178,8 +213,25 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
     if (!version) throw new FieldWriteRejectedError('请刷新摊位后再保存。');
     return { taskId: row.taskId, version, key: group.key };
   }));
+  return { anchorTaskId: anchor.taskId, record: {
+    outcome: draft.outcome,
+    ...(draft.productEditRevisions && { productEditRevisions: structuredClone(draft.productEditRevisions) }),
+    amountMinor: priced ? priced.amountMinor : draft.amountMinor ?? knownTotal,
+    ...(priced && { amountSource: draft.amountSource }),
+    note: draft.note,
+    products: priced?.products ?? products.map((row, index) => ({ key: row.key, quantity: row.quantity, amountMinor: amounts[index] })),
+    lines,
+    imagePaths: draft.images.map(({ id }) => [scope.teamId, scope.eventId, anchor.taskId, scope.userId + '-' + id].join('/')),
+  } };
+}
+
+export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, operationId: string,
+  rows: readonly CloudDemandTask[], states: ReadonlyMap<string, FieldTaskState>, draft: BoothPurchaseDraft, signal: AbortSignal,
+  preparedPayload?: BoothPurchasePreparedPayload) {
+  const { anchorTaskId, record } = preparedPayload ?? prepareBoothPurchasePayload(scope, rows, states, draft);
+  if (draft.images.length !== record.imagePaths.length) throw new FieldWriteRejectedError('待同步的购买照片与已保存的记录不一致，请重新核对。');
   const uploads: { path: string; prepared: File }[] = [];
-  for (const { id, file } of draft.images) {
+  for (const [index, { file }] of draft.images.entries()) {
     let prepared: File;
     try {
       prepared = await prepareUploadImage(file, { profile: 'ephemeral', maxBytes: 10 * 1024 * 1024, allowHeic: true, hd: draft.hdImages }, signal);
@@ -189,8 +241,7 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
       if (cause instanceof FieldWriteRejectedError) throw cause;
       throw new FieldWriteRejectedError(cause instanceof Error ? cause.message : '无法处理这张购买备注图片。', { cause });
     }
-    const path = [scope.teamId, scope.eventId, anchor.taskId, scope.userId + '-' + id].join('/');
-    uploads.push({ path, prepared });
+    uploads.push({ path: record.imagePaths[index], prepared });
   }
   for (const { path, prepared } of uploads) {
     const bearer = await withFieldRequestDeadline(signal, active => mapRequestBearer(client, scope.userId, active));
@@ -207,17 +258,8 @@ export async function saveBoothPurchase(client: SupabaseClient, scope: Scope, op
   }
   const data = await withFieldRequestDeadline(signal, deadline => request(client, scope, 'record_field_booth_purchase', {
     p_operation_id: operationId,
-    p_anchor_task_id: anchor.taskId,
-    p_record: {
-      outcome: draft.outcome,
-      ...(draft.productEditRevisions ? { productEditRevisions: draft.productEditRevisions } : {}),
-      amountMinor: priced ? priced.amountMinor : draft.amountMinor ?? knownTotal,
-      ...(priced ? { amountSource: draft.amountSource } : {}),
-      note: draft.note,
-      products: priced?.products ?? products.map((row, index) => ({ key: row.key, quantity: row.quantity, amountMinor: amounts[index] })),
-      lines,
-      imagePaths: uploads.map(upload => upload.path),
-    },
+    p_anchor_task_id: anchorTaskId,
+    p_record: record,
   }, deadline), 30_000);
   if (typeof data?.revision !== 'string' || !Array.isArray(data.purchaseIds)) throw new Error('未取得购买回执，请重试。');
   return data as { revision: string; purchaseIds: string[] };

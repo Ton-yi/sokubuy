@@ -4,6 +4,7 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
+import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
 import type { FieldDemandImage } from '../lib/cloud-demand.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { TaskEntryCatalog, TaskEntryDraft } from '../lib/task-entry.ts';
@@ -12,6 +13,7 @@ import { taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { isTaskEntryDraftDirty } from '../lib/task-management-ux.ts';
 import { Button } from '../ui/index.ts';
 import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
+import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import { TaskBoothInput, TaskEntryCombobox, useTaskBoothInput } from './TaskBoothInput.tsx';
 import TaskPriorityPicker from './TaskPriorityPicker.tsx';
 import './task-entry.css';
@@ -32,6 +34,8 @@ type Props = {
   onDirtyChange?: (dirty: boolean) => void;
   /** 表单内当前选定的位置（活动日、展厅、摊位、合摊号）变化时回报，供外层判断快捷新增是否为同一目标。 */
   onTargetChange?: (target: TaskEntryTarget) => void;
+  /** 供外层注入当前摊位的实时内存任务商品，用于刚保存但目录尚未重载时立即出现在下拉候选中。 */
+  getExtraBoothProducts?: (target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }) => readonly BoothExistingProductSource[];
 };
 
 export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
@@ -90,7 +94,7 @@ function DraftImages({ images, onRemove, children }: { images: DraftImage[]; chi
 }
 
 export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, lockedDays,
-  renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange }: Props) {
+  renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
     ?? (initialBoothId ? catalog.halls.find(hall => hall.booths.some(booth => booth.id === initialBoothId)) : undefined);
@@ -113,6 +117,16 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const boothUploadCount = boothNote?.images?.length ?? 0;
   const boothNoteKey = joinedMatch ? `${joinedMatch.left.id}/${joinedMatch.right.id}` : booth?.id;
   const existingBoothInfoUrl = resolveBoothInfoUrl(selectedBooth);
+  const boothExistingProducts = useMemo(() => {
+    if (!booth || boothLocationError) return [];
+    const catalogItems = selectedBooth?.existingProducts ?? [];
+    const extraItems = getExtraBoothProducts?.({
+      boothId: booth.id,
+      joinedBoothId: joinedMatch?.left.joinedBooth?.id,
+      partnerBoothId: joinedMatch?.right.id,
+    }) ?? [];
+    return mergeBoothExistingProducts({ catalogProducts: [...catalogItems, ...extraItems] });
+  }, [booth, boothLocationError, selectedBooth?.existingProducts, getExtraBoothProducts, joinedMatch?.left.joinedBooth?.id, joinedMatch?.right.id]);
   const [orderNote, setOrderNote] = useState('');
   const [orderNoteImagesHd, setOrderNoteImagesHd] = useState(false);
   const [orderPictures, setOrderPictures] = useState<DraftImage[]>([]);
@@ -464,8 +478,17 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
               </button>}
             </div>
             <div className="task-entry-name" {...imageInputEvents(addProductImages)}>
-              <input id={nameId} data-product-name value={product.name} placeholder="输入商品名" maxLength={300}
-                onChange={event => updateProduct(product.id, { name: event.currentTarget.value })} />
+              <BoothProductNameCombobox
+                id={nameId}
+                value={product.name}
+                products={boothExistingProducts}
+                placeholder="输入商品名"
+                maxLength={300}
+                disabled={busy || !catalog.canAdd}
+                onChange={name => updateProduct(product.id, { name })}
+                onSelectProduct={item => updateProduct(product.id, { name: item.name,
+                  ...(item.referenceUnitPriceMinor != null ? { price: String(item.referenceUnitPriceMinor) } : {}) })}
+              />
               <button type="button" className="task-entry-quick" onClick={() => updateProduct(product.id, { name: '新作' })}>新作</button>
             </div>
             <DraftImages images={product.productImages}

@@ -1,5 +1,6 @@
 import { Minus, Plus } from 'lucide-react';
 import { fieldMoney, fieldInteger } from '../lib/field-money.ts';
+import { formatReferencePriceRange } from '../lib/booth-product-catalog.ts';
 import { MAX_FIELD_PRODUCT_QUANTITY, productLineTotal, productQuantityInput, productUnitPriceInput, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
@@ -25,14 +26,17 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
       <tbody>{products.map(product => {
         const unitPrice = productUnitPriceInput(input, product);
         const reference = product.unitPriceMinor;
+        const range = product.referencePrices.length > 1 ? formatReferencePriceRange(product.referencePrices) : undefined;
         const qtyValue = fieldInteger(productQuantityInput(input, product), MAX_FIELD_PRODUCT_QUANTITY);
         return <tr key={product.key} data-product-key={product.key}>
           <td>{scope ? <FieldProductName product={product} scope={scope} /> : product.name}</td>
           <td><input data-product-field="price" inputMode="numeric" type="text" aria-label={product.name + '实际单价'} value={focused?.key === product.key && focused.field === 'price' ? focused.text : unitPrice}
-            title={'参考单价 ' + fieldMoney(reference)} data-reference={unitPrice === String(reference) || undefined}
+            title={'参考单价 ' + (range ?? fieldMoney(reference))} data-reference={unitPrice === String(reference) || undefined}
             autoComplete="off" placeholder="待补价" disabled={disabled}
             onFocus={event => onFocus(product.key, 'price', event.currentTarget.value)} onBlur={onBlur}
-            onChange={event => onChange(product.key, 'price', event.target.value)} /></td>
+            onChange={event => onChange(product.key, 'price', event.target.value)} />
+            {range ? <small className="booth-purchase-price-hint">参考 {range}</small>
+              : reference !== null && product.unpricedRowCount > 0 && <small className="booth-purchase-price-hint">含 {product.unpricedRowCount} 项未填价</small>}</td>
           <td><div className="booth-purchase-qty-stepper">
             {onStepQuantity && <button type="button" data-no-swipe
               onMouseDown={event => event.preventDefault()}

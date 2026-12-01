@@ -311,7 +311,7 @@ begin
     perform pg_temp.portal_error(old_token,action,'{}','42501','This share link is read-only.');
   end loop;
   perform pg_temp.manager_error('select public.list_customer_portal_links($1,$2)','42501',team,event1,null);
-  perform public.customer_portal_add_demand(b_token,add_op,pg_temp.add_command(booth,foreign_task,'Bob private item'));
+  perform public.customer_portal_add_demand(b_token,add_op,pg_temp.add_command(booth,foreign_task,'Screen print'));
   perform public.customer_portal_add_demand(other_token,add_op,pg_temp.add_command(booth_other,other_task,'Other event item'));
   set local role authenticated;
   perform pg_temp.portal_actor(owner_id);
@@ -360,7 +360,7 @@ begin
   perform pg_temp.check_portal((snap-array['portal','tasks','catalog'])='{}' and (snap->'portal') ?& array['linkId','eventName','eventStatus',
     'eventClosed','eventFinalized','customerName','accessMode','effectiveCanEdit','expiresAt','tokenHint','revision','days','frozenDays']
     and (snap->'catalog')-array['days','canAdd','halls']='{}' and (snap#>'{catalog,halls,0}')-array['id','day','name','venueName','mapId','numbering','canAdd','booths']='{}'
-    and (snap#>'{catalog,halls,0,booths,0}')-array['id','code','prefix','number','suffix','cellId','hasIndependentTasks','boothName','boothInfoUrl','joinedBooth']='{}',
+    and (snap#>'{catalog,halls,0,booths,0}')-array['id','code','prefix','number','suffix','cellId','hasIndependentTasks','boothName','boothInfoUrl','existingProducts','joinedBooth']='{}',
     'portal and catalog property names');
   item:=snap#>'{tasks,0}';
   perform pg_temp.check_portal(item ?& array['taskId','taskVersion','requestId','eventBoothId','eventMapId','boothIsMapped','eventDay',

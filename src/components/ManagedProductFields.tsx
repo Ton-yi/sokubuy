@@ -2,11 +2,13 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ImagePlus, Plus, Trash2 } from 'lucide-react';
 import type { BoothManagementItem } from '../lib/booth-management.ts';
+import type { BoothExistingProduct } from '../lib/booth-product-catalog.ts';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
 import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
+import BoothProductNameCombobox from './BoothProductNameCombobox.tsx';
 import { fieldInteger } from './FieldPurchaseEditor.tsx';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import './managed-product-fields.css';
@@ -209,7 +211,7 @@ export function CustomerOrderNoteField({ scope, original, note, noteImages, note
   </div>;
 }
 
-export default function ManagedProductFields({ scope, row, value, disabled, lockDemand, onAddProduct, autoFocus, onChange }: {
+export default function ManagedProductFields({ scope, row, value, disabled, lockDemand, onAddProduct, autoFocus, existingProducts, onChange }: {
   scope: TaskManagementScope;
   row: CloudDemandTask;
   value: ManagedProductValues;
@@ -217,6 +219,7 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
   lockDemand: boolean;
   autoFocus?: boolean;
   onAddProduct?: () => void;
+  existingProducts?: readonly BoothExistingProduct[];
   onChange: (values: Partial<ManagedProductValues>) => void;
 }) {
   const nameId = useId();
@@ -242,8 +245,20 @@ export default function ManagedProductFields({ scope, row, value, disabled, lock
       {!disabled && <button type="button" className="task-entry-icon" aria-label="上传商品图" title="上传商品图，也可在商品名称中粘贴或拖入图片"
         onClick={() => fileInput.current?.click()}><ImagePlus size={15} aria-hidden="true" /></button>}
     </div>
-    <input id={nameId} autoFocus={autoFocus} data-product-name value={value.itemName} placeholder="输入商品名" maxLength={300} disabled={disabled} readOnly={lockDemand}
-      {...imageInputEvents(pictures.add, disabled)} onChange={event => onChange({ itemName: event.target.value })} />
+    <BoothProductNameCombobox
+      id={nameId}
+      autoFocus={autoFocus}
+      value={value.itemName}
+      products={existingProducts ?? []}
+      placeholder="输入商品名"
+      maxLength={300}
+      disabled={disabled}
+      readOnly={lockDemand}
+      {...imageInputEvents(pictures.add, disabled)}
+      onChange={itemName => onChange({ itemName })}
+      onSelectProduct={product => onChange({ itemName: product.name,
+        ...(product.referenceUnitPriceMinor != null ? { referencePrice: String(product.referenceUnitPriceMinor) } : {}) })}
+    />
     <input ref={fileInput} type="file" accept={managementImageTypes} hidden multiple disabled={disabled} onChange={event => {
       pictures.add(Array.from(event.currentTarget.files ?? []));
       event.currentTarget.value = '';

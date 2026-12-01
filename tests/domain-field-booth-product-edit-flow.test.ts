@@ -7,17 +7,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createBoothProductEditSession } from '../src/components/useBoothProductEdits.ts';
 import { useBoothProductInputs } from '../src/components/useBoothProductInputs.ts';
 import { type CloudDemandTask } from '../src/lib/cloud-demand.ts';
-import { type FieldTaskState } from '../src/lib/field-operations.ts';
+import { FieldWriteRejectedError, type FieldTaskState } from '../src/lib/field-operations.ts';
 import { fieldBoothProductGroups, groupFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
 import { boothAmountInput, boothProductSummary, boothPurchaseSubmission, boothWorkingProductBounds, editBoothProduct,
-  fromBoothSubmission, initialBoothPurchaseInput, MAX_FIELD_PRODUCT_QUANTITY, productLineTotal, productQuantityInput,
+  fromBoothSubmission, initialBoothPurchaseInput, MAX_FIELD_PRODUCT_QUANTITY, migrateBoothPurchaseInput, productLineTotal, productQuantityInput,
   stepBoothProductQuantity, withBoothProductEdits } from '../src/lib/field-booth-purchase-draft.ts';
-import { allocateBoothPurchase, saveBoothPurchase, type BoothProductEdit } from '../src/lib/field-booth-purchase.ts';
+import { allocateBoothPurchase, prepareBoothPurchasePayload, saveBoothPurchase, type BoothProductEdit, type BoothPurchaseDraft } from '../src/lib/field-booth-purchase.ts';
 import { blockedProductEdits, projectedBoothProductEdits, type ProductEditEntry } from '../src/lib/field-booth-product-outbox.ts';
 
 const rows: CloudDemandTask[] = ['A', 'B', 'C'].map((customer, index) => ({
   taskId:customer, requestId:customer, eventMapId:'map', eventBoothId:'booth', boothCode:'A-01', eventDay:'2026-11-18',
-  venueName:'会场', hallName:'展厅', customerRef:customer, customerName:customer, itemName:'场刊', quantityRequested:1,
+  venueName:'会场', hallName:'展厅', customerRef:customer, customerName:customer, itemName:index === 2 ? '徽章' : '场刊', quantityRequested:1,
   unitLabel:'件', referenceUnitPriceMinor:index === 2 ? 700 : 500, maxUnitPriceMinor:null, priority:'normal', note:null,
   boothCustomerNote:null, boothURL:null, executionStatus:'assigned', resultStatus:'not_recorded',
 }));
@@ -160,6 +160,76 @@ test('the cloud writer sends excess quantities and keeps the original allocation
   assert.equal(Object.hasOwn(args[1], 'p_unallocated'), false);
   await allocateBoothPurchase(client, scope, 'allocate', allocation, counts, signal, { book: 2 });
   assert.deepEqual(args[3], { ...args[1], p_unallocated: { book: 2 } });
+});
+
+test('a persisted purchase retries the exact RPC and attachment paths after the anchor, grouping and draft change', async () => {
+  const scope = { teamId: 'team', eventId: 'event', userId: crypto.randomUUID() };
+  const file = new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0,73,68,65,84)], 'note.png', { type: 'image/png' });
+  const revision = { [book]: { quantityRevision: 'q1' } };
+  const draft: BoothPurchaseDraft = { outcome: 'partial', amountMinor: 1200, amountSource: 'manual', note: 'original',
+    products: products.map(product => ({ key: product.key, quantity: 1, actualUnitPriceMinor: product.unitPriceMinor })),
+    images: [{ id: 'photo', file }], productEditRevisions: revision };
+  const payload = prepareBoothPurchasePayload(scope, rows, states, draft);
+  const persisted = structuredClone(payload);
+  const expectedPath = 'team/event/A/' + scope.userId + '-photo';
+  assert.deepEqual(payload.record.imagePaths, [expectedPath]);
+  assert.equal(payload.anchorTaskId, 'A');
+  const uploads: string[] = [], requests: string[] = [];
+  const client = {
+    auth: { getSession: async () => ({ data: { session: { user: { id: scope.userId }, access_token: 'fixture' } } }) },
+    storage: { url: 'https://example.test/storage/v1', fetch: async (url: string) => {
+      uploads.push(url);
+      return new Response(null, { status: uploads.length === 1 ? 200 : 409 });
+    } },
+    rpc(name: string, args: unknown) {
+      assert.equal(name, 'record_field_booth_purchase');
+      requests.push(JSON.stringify(args));
+      return { setHeader: () => ({ abortSignal: async () => {
+        if (requests.length === 1) throw new Error('lost acknowledgement');
+        return { data: { revision: '2', purchaseIds: [] } };
+      } }) };
+    },
+  } as unknown as SupabaseClient;
+  const signal = new AbortController().signal;
+  await assert.rejects(saveBoothPurchase(client, scope, 'original-op', rows, states, draft, signal, payload), /lost acknowledgement/);
+  revision[book].quantityRevision = 'q2';
+  assert.deepEqual(payload, persisted);
+  const changedRows = [{ ...rows[1], taskVersion: '7', itemName: 'renamed' }];
+  const changedDraft = { ...draft, note: 'changed', products: [], images: [{ id: 'changed', file }] };
+  await saveBoothPurchase(client, scope, 'original-op', changedRows, new Map(), changedDraft, signal, persisted);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1], requests[0]);
+  const replay = JSON.parse(requests[1]);
+  assert.equal(replay.p_anchor_task_id, persisted.anchorTaskId);
+  assert.deepEqual(replay.p_record, persisted.record);
+  assert.deepEqual(uploads, Array(2).fill('https://example.test/storage/v1/object/stallrun-booth-notes/' + expectedPath));
+});
+
+test('unprepared split or duplicate keys are rejected before sending and the old split draft reopens for review', async () => {
+  const scope = { teamId: 'team', eventId: 'event', userId: crypto.randomUUID() };
+  const working = [rows[0], { ...rows[1], referenceUnitPriceMinor: null }];
+  const merged = fieldBoothProductGroups(working);
+  const [product] = merged;
+  const legacy: BoothPurchaseDraft = { outcome: 'purchased', amountMinor: 3300, amountSource: 'products', note: 'old', images: [],
+    products: [{ key: product.key, quantity: 3, actualUnitPriceMinor: 500 },
+      { key: '["场刊",null,"件"]', quantity: 3, actualUnitPriceMinor: 600 }],
+    productEditRevisions: { [product.key]: { quantityRevision: 'only-half' } },
+  };
+  const isGroupRejection = (error: unknown) => error instanceof FieldWriteRejectedError && error.message.includes('商品分组已更新');
+  for (const overrides of [legacy.products, [legacy.products[1]], [legacy.products[0], legacy.products[0]]]) {
+    const draft = { ...legacy, products: overrides };
+    assert.throws(() => prepareBoothPurchasePayload(scope, working, states, draft), isGroupRejection);
+    await assert.rejects(saveBoothPurchase({} as SupabaseClient, scope, 'old-op', working, states, draft, new AbortController().signal), isGroupRejection);
+  }
+  const restored = fromBoothSubmission(legacy, versions, 'old-op', merged);
+  assert.equal(restored.restoredOperationId, 'old-op');
+  assert.equal(restored.amount, '3300');
+  assert.equal(restored.amountSource, 'manual');
+  assert.deepEqual(restored.counts, { [product.key]: '6' });
+  assert.deepEqual(restored.unitPrices, { [product.key]: '' });
+  assert.equal(restored.productEditRevisions, undefined);
+  assert.deepEqual(boothPurchaseSubmission(restored, merged).products, [{ key: product.key, quantity: 6, actualUnitPriceMinor: null }]);
+  assert.equal(boothPurchaseSubmission(restored, merged).amountMinor, 3300);
 });
 
 test('in-flight retries preserve field ordering and obsolete revisions never overwrite a newer shared value or receipt', () => {
@@ -420,4 +490,56 @@ test('with IndexedDB denied the online session can discard a memory-only rejecti
   await session.flush(group);
   assert.deepEqual(calls.map(call => [call.id, call.parent]), [[rejected, null], [fresh, null]]);
   assert.equal(session.status(group), undefined);
+});
+
+test('persisted local purchase drafts migrate legacy split keys by summing counts and handling price conflicts', () => {
+  const splitRows: CloudDemandTask[] = [
+    { ...rows[0], taskId: 'A', itemName: 'Book', quantityRequested: 2, referenceUnitPriceMinor: 500 },
+    { ...rows[1], taskId: 'B', itemName: 'Book', quantityRequested: 2, referenceUnitPriceMinor: null },
+  ];
+  const merged = fieldBoothProductGroups(splitRows);
+  assert.equal(merged.length, 1);
+  const mergedKey = merged[0].key;
+  const legacyUnpricedKey = JSON.stringify(['Book', null, '件']);
+
+  const partialDraft = migrateBoothPurchaseInput({
+    outcome: 'partial',
+    amount: '1100',
+    amountSource: 'products',
+    note: '现场拆单草稿',
+    counts: { [mergedKey]: '1', [legacyUnpricedKey]: '1' },
+    unitPrices: { [mergedKey]: '500', [legacyUnpricedKey]: '600' },
+    productEditRevisions: { [mergedKey]: { quantityRevision: 'rev-1' } },
+    images: [],
+    versions: { A: '1', B: '1' },
+  }, merged);
+  assert.equal(partialDraft.counts[mergedKey], '2');
+  assert.equal(partialDraft.unitPrices?.[mergedKey], '');
+  assert.equal(partialDraft.amountSource, 'manual');
+  assert.equal(partialDraft.amount, '1100');
+  assert.equal(partialDraft.productEditRevisions, undefined);
+  const submittedPartial = boothPurchaseSubmission(partialDraft, merged);
+  assert.deepEqual(submittedPartial.products, [{ key: mergedKey, quantity: 2, actualUnitPriceMinor: null }]);
+  assert.equal(submittedPartial.amountMinor, 1100);
+
+  const unanimousDraft = migrateBoothPurchaseInput({
+    outcome: 'partial',
+    amount: '2200',
+    amountSource: 'products',
+    note: '',
+    counts: { [mergedKey]: '2', [legacyUnpricedKey]: '2' },
+    unitPrices: { [mergedKey]: '550', [legacyUnpricedKey]: '550' },
+    images: [],
+    versions: { A: '1', B: '1' },
+  }, merged);
+  assert.equal(unanimousDraft.outcome, 'purchased');
+  assert.equal(unanimousDraft.counts[mergedKey], '4');
+  assert.equal(unanimousDraft.unitPrices?.[mergedKey], '550');
+  assert.equal(unanimousDraft.amountSource, 'products');
+  const submittedFull = boothPurchaseSubmission(unanimousDraft, merged);
+  assert.deepEqual(submittedFull.products, [{ key: mergedKey, quantity: 4, actualUnitPriceMinor: 550 }]);
+  assert.equal(submittedFull.amountMinor, 2200);
+
+  // Already migrated draft returns untouched reference.
+  assert.equal(migrateBoothPurchaseInput(unanimousDraft, merged), unanimousDraft);
 });

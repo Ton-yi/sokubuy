@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { clearBoothPurchaseDraft } from '../lib/field-booth-purchase-draft.ts';
-import { saveBoothPurchase, type BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
+import { prepareBoothPurchasePayload, saveBoothPurchase, type BoothPurchaseDraft } from '../lib/field-booth-purchase.ts';
 import { FieldWriteRejectedError, withFieldRequestDeadline, type FieldTaskState } from '../lib/field-operations.ts';
 import { executeFieldBoothAction } from '../lib/field-booth-actions.ts';
 import { operationId } from '../lib/id.ts';
@@ -165,7 +165,7 @@ export function useBoothPurchaseQueue(client: SupabaseClient, scope: Scope, acti
                 if (signal.aborted) break;
                 if (result?.kind === 'completion' && !result.rejected) dirty = true;
               } else {
-                await saveBoothPurchase(client, { teamId, eventId, userId }, attempt.id, attempt.rows, attempt.states, attempt.draft, signal);
+                await saveBoothPurchase(client, { teamId, eventId, userId }, attempt.id, attempt.rows, attempt.states, attempt.draft, signal, attempt.preparedPayload);
                 if (signal.aborted) break;
                 await clearBoothPurchaseDraft(JSON.stringify([projectRef, teamId, eventId, userId, attempt.groupId]), attempt.id).catch(() => undefined);
                 await update(attempt.key, entry => entry?.id === attempt.id ? undefined : entry);
@@ -230,13 +230,14 @@ export function useBoothPurchaseQueue(client: SupabaseClient, scope: Scope, acti
       if (!state || !versions[row.taskId] || state.version !== versions[row.taskId]) throw new FieldWriteRejectedError('摊位有更新，请核对最新记录后重试。');
       snapshot.set(row.taskId, state);
     }
-    const attempt: BoothPurchaseAttempt = { key: JSON.stringify([key,group.id]), scope: key, id, groupId: group.id, rows: group.rows, states: snapshot, draft };
+    const preparedPayload = prepareBoothPurchasePayload({ teamId, eventId, userId }, group.rows, snapshot, draft);
+    const attempt: BoothPurchaseAttempt = { key: JSON.stringify([key,group.id]), scope: key, id, groupId: group.id, rows: group.rows, states: snapshot, draft, preparedPayload };
     try { await update(attempt.key, previous => enqueueBoothPurchase(previous, attempt, replacing), true); }
     catch (cause) {
       if (cause instanceof BoothOutboxConflict) throw cause;
       if (!navigator.onLine) throw new Error('设备无法保存离线记录，请恢复网络后重试。');
       if (!(cause instanceof EmptySlotWriteFailed)) throw new Error('暂时无法读取本机购买队列，请稍后重试。', { cause });
-      await saveBoothPurchase(client, { teamId, eventId, userId }, id, group.rows, snapshot, draft, session.lifetime);
+      await saveBoothPurchase(client, { teamId, eventId, userId }, id, group.rows, snapshot, draft, session.lifetime, preparedPayload);
       handlers.current.onChange();
       return;
     }

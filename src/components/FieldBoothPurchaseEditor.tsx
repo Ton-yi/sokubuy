@@ -5,7 +5,7 @@ import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { boothRecordingRows, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
-import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, initialBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, initialBoothPurchaseInput, migrateBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
@@ -81,10 +81,12 @@ export default function FieldBoothPurchaseEditor(props: Props) {
 function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, confirmTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, getProductEdits = () => emptyEdits, hasPendingEdit = () => false, productEditsReady = true, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
   const rows = useMemo(() => boothRecordingRows(group.rows, states), [group.rows, states]);
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
+  const productsRef = useRef(products);
+  productsRef.current = products;
   const versions = useMemo(() => Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? ''])), [group.rows, states]);
   const baseline = useMemo(() => initialBoothPurchaseInput(rows, products, states, versions), [rows, products, states, versions]);
-  const initial = useMemo(() => restoredDraft ? fromBoothSubmission(restoredDraft, versions, restoredOperationId)
-    : baseline, [restoredDraft, restoredOperationId, versions, baseline]);
+  const initial = useMemo(() => restoredDraft ? fromBoothSubmission(restoredDraft, versions, restoredOperationId, products)
+    : baseline, [restoredDraft, restoredOperationId, versions, products, baseline]);
   const sheetLayers = useContext(FieldSheetLayers);
   const [draft, setDraft] = useState<{ id: string; input: BoothPurchaseInput; legacyRetry?: boolean }>();
   const [ready, setReady] = useState(false);
@@ -136,9 +138,10 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       if (!alive) return;
       storedId.current = saved?.id;
       if (saved && (!restoring || (restoredOperationId && saved.input.restoredOperationId === restoredOperationId))) {
-        current.current = saved;
-        setDraft(saved);
-        if (saved.input.pendingOutcome && !requestedOutcome) setPendingOutcome(saved.input.pendingOutcome);
+        const migrated = { ...saved, input: migrateBoothPurchaseInput(saved.input, productsRef.current) };
+        current.current = migrated;
+        setDraft(migrated);
+        if (migrated.input.pendingOutcome && !requestedOutcome) setPendingOutcome(migrated.input.pendingOutcome);
       }
     }).catch(() => {
       if (alive) setStorageError('此设备暂时无法读取购买草稿。');

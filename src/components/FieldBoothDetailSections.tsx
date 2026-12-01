@@ -18,6 +18,7 @@ import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { fieldMoney } from './FieldPurchaseEditor.tsx';
+import { formatReferencePriceRange } from '../lib/booth-product-catalog.ts';
 import './field-booth-detail-sections.css';
 
 type Props = { scope: FieldTaskLocationScope; rows: readonly CloudDemandTask[] };
@@ -130,6 +131,8 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
   const products = useMemo(() => fieldBoothProductGroups(rows), [rows]);
   const mixedPriority = priorityMode !== 'off' && rows.some(row => row.priority !== rows[0]?.priority);
   const workingRows = useMemo(() => states ? boothRecordingRows(rows, states) : [], [rows, states]);
+  const workingByNorm = useMemo(() => new Map(fieldBoothProductGroups(workingRows)
+    .map(product => [product.normalizedName, product])), [workingRows]);
   const summary = useMemo(() => states ? boothProductSummary(rows, workingRows, states, edits ?? new Map()) : undefined, [rows, workingRows, states, edits]);
   const bounds = useMemo(() => onStepQuantity && states ? boothWorkingProductBounds(workingRows, states, edits ?? new Map()) : undefined, [onStepQuantity, workingRows, states, edits]);
   const anyPrice = products.some(p => summary && summary.get(p.key)?.price !== p.unitPriceMinor);
@@ -144,33 +147,37 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
         const value = summary?.get(product.key);
         const price = value ? value.price : product.unitPriceMinor;
         const quantity = value?.quantity ?? product.quantity;
-        const workingQty = bounds?.get(product.key)?.quantity;
-        const workingMax = bounds?.get(product.key)?.max;
+        const editKey = workingByNorm.get(product.normalizedName)?.key ?? product.key;
+        const workingQty = bounds?.get(editKey)?.quantity;
+        const workingMax = bounds?.get(editKey)?.max;
         const priceLabel = fieldMoney(price);
-        const previousPrice = price !== product.unitPriceMinor ? <small className="booth-product-original">原 {fieldMoney(product.unitPriceMinor)}</small> : null;
+        let priceHint: string | undefined;
+        if (product.referencePrices.length > 1) priceHint = '参考 ' + formatReferencePriceRange(product.referencePrices);
+        else if (price !== product.unitPriceMinor) priceHint = '原 ' + fieldMoney(product.unitPriceMinor);
+        else if (price !== null && product.unpricedRowCount) priceHint = `含 ${product.unpricedRowCount} 项未填价`;
         const requested = quantity !== product.quantity ? <small className="booth-product-original">需 {product.quantity}</small> : null;
-        const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(product.key)));
-        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={product.key}>
+        const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(editKey)));
+        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={editKey}>
           <td><FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} />}</td>
-          <td className="booth-product-price">{editable && price != null ? <button type="button" className="booth-product-value"
-            onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'price', event.currentTarget); }}
-            aria-label={'编辑' + product.name + '的实际单价'} aria-description={previousPrice
-              ? '现场单价 ' + priceLabel + '，参考单价 ' + fieldMoney(product.unitPriceMinor) : priceLabel}>{priceLabel}</button> : priceLabel}{previousPrice}</td>
+          <td className="booth-product-price">{editable ? <button type="button" className="booth-product-value"
+            onClick={event => { event.stopPropagation(); onEdit?.(editKey, 'price', event.currentTarget); }}
+            aria-label={'编辑' + product.name + '的实际单价'} aria-description={priceHint ? priceLabel + '，' + priceHint : priceLabel}>{priceLabel}</button> : priceLabel}
+            {priceHint && <small className="booth-product-original">{priceHint}</small>}</td>
           <td className="booth-product-times" aria-hidden="true">×</td>
           <td className="booth-product-quantity"><span className="booth-product-stepper">{editable ? <>
             {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
               disabled={workingQty <= 0}
               aria-label={'减少' + product.name + '的实购数量'}
-              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, -1); }}>
+              onClick={event => { event.stopPropagation(); onStepQuantity(editKey, -1); }}>
               <Minus size={13} /></button>}
             <button type="button" className="booth-product-value"
-              onClick={event => { event.stopPropagation(); onEdit?.(product.key, 'quantity', event.currentTarget); }}
+              onClick={event => { event.stopPropagation(); onEdit?.(editKey, 'quantity', event.currentTarget); }}
               aria-label={'编辑' + product.name + '的实购数量'} aria-description={requested
                 ? '实购 ' + quantity + '，需要 ' + product.quantity : String(quantity)}>{quantity}</button>
             {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
               disabled={workingQty >= workingMax}
               aria-label={'增加' + product.name + '的实购数量'}
-              onClick={event => { event.stopPropagation(); onStepQuantity(product.key, 1); }}>
+              onClick={event => { event.stopPropagation(); onStepQuantity(editKey, 1); }}>
               <Plus size={13} /></button>}
           </> : quantity}</span>{requested}</td>
         </tr>;

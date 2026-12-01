@@ -1,6 +1,7 @@
 import { selectablePrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementItem } from '../lib/booth-management.ts';
+import { mergeBoothExistingProducts, resolveBoothCatalogProducts } from '../lib/booth-product-catalog.ts';
 import { inlineAddSubmitButtonLabel, taskEntryAmount } from '../lib/task-management-stage-8l.ts';
 import { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import { withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -102,6 +103,19 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
   const changed = hasEdits || appended.length > 0;
   const canAppend = !!catalog?.canAdd && !!booth.booth && hall?.canAdd !== false && !targetLocked && !booth.error
     && (row.boothIsMapped !== false || locationChanged);
+  const boothExistingProducts = useMemo(() => {
+    const targetCatalogItems = booth.booth && !booth.locationError
+      ? (booth.selected?.existingProducts ?? resolveBoothCatalogProducts(catalog, {
+        boothId: booth.booth.id,
+        joinedBoothId: booth.joined?.left.joinedBooth?.id ?? booth.joined?.right.id,
+      }))
+      : resolveBoothCatalogProducts(catalog, { eventBoothId: row.eventBoothId });
+    const siblingRows = locationChanged ? [] : boothTasks.map(item => item.row);
+    return mergeBoothExistingProducts({
+      catalogProducts: targetCatalogItems,
+      rows: siblingRows,
+    });
+  }, [booth.booth, booth.locationError, booth.selected, booth.joined, catalog, row.eventBoothId, locationChanged, boothTasks]);
   function addProduct() {
     clearAttempt();
     const id = nextProduct.current++;
@@ -317,12 +331,14 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', scope, 
       }} />
     {!!row.importedOrderNote?.images.length && <FieldDemandGallery {...scope} images={row.importedOrderNote.images} label="导入的订单备注图" />}
     <ManagedProductFields onAddProduct={!appended.length && canAppend ? addProduct : undefined} scope={scope} row={row} value={values} disabled={inputsDisabled} lockDemand={managedProductLocked(task)}
+      existingProducts={boothExistingProducts}
       onChange={change => { clearAttempt(); setValues(previous => ({ ...previous, ...change })); }} />
     {appended.map((product, index) => <fieldset key={product.id} className="booth-edit-item">
       <legend>追加商品 {index + 1}</legend>
       <button type="button" className="task-entry-icon" disabled={inputsDisabled} aria-label={`移除追加商品 ${index + 1}`}
         onClick={() => { clearAttempt(); setAppended(items => items.filter(item => item.id !== product.id)); }}>×</button>
       <ManagedProductFields scope={scope} row={row} value={product} autoFocus disabled={inputsDisabled} lockDemand={false}
+        existingProducts={boothExistingProducts}
         onAddProduct={canAppend && index === appended.length - 1 && appended.length < 50 ? addProduct : undefined}
         onChange={change => { clearAttempt(); setAppended(items => items.map(item => item.id === product.id ? { ...item, ...change } : item)); }} />
     </fieldset>)}
