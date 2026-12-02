@@ -425,6 +425,49 @@
   margin-left: auto;
 }
 
+/* Compact single-row actions (team template library cards in activity view). */
+.map-management-template-actions.is-single-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 0 11px 10px;
+}
+
+.map-management-template-actions.is-single-row .map-management-template-preview-icon {
+  width: 28px;
+  height: 28px;
+  color: var(--mm-accent);
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+}
+
+.map-management-template-actions.is-single-row .map-management-template-preview-icon:hover:not(:disabled) {
+  background-color: var(--mm-soft);
+}
+
+.map-management-template-actions.is-single-row .map-management-link {
+  white-space: nowrap;
+  gap: 4px;
+  padding: 4px 2px;
+  flex-shrink: 0;
+}
+
+.map-management-template-actions.is-single-row .map-management-button {
+  margin-left: auto;
+  min-height: 30px;
+  padding: 5px 9px;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@container map-management-templates (max-width: 300px) {
+  .map-management-template-actions.is-single-row {
+    flex-wrap: wrap;
+  }
+}
+
 .map-management-geometry {
   position: relative;
   display: flex;

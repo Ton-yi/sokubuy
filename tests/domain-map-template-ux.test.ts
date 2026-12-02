@@ -73,8 +73,8 @@ test('semantic labels separate the team library, independent activity template, 
   assert.equal(liveMapLabel(eventDayLabel(2, '2026-11-14'), 4), '第2天现场生效中（修订 4）');
   assert.equal(liveMapLabel('第1天', 1, '東１'), '第1天现场生效中：「東１」（修订 1）');
   assert.equal(activityDraftLabel('第1天', 3), '第1天活动独立模板（修订 3）');
-  assert.equal(activityCopyApplyLabel(false), '复制并套用');
-  assert.equal(activityCopyApplyLabel(true), '复制并替换活动地图');
+  assert.equal(activityCopyApplyLabel(false), '套用活动地图');
+  assert.equal(activityCopyApplyLabel(true), '套用活动地图');
   assert.equal(confirmCopyApplyLabel(false), '确认复制并套用');
   assert.equal(confirmCopyApplyLabel(true), '确认复制并替换活动地图');
   assert.equal(eventDayLabel(undefined, null), '日期待定');
@@ -268,7 +268,7 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
     assert.match(managementSource, /onPreview=\{openPreview\}/);
     assert.match(managementSource, /const openApply = \(\) => \{ if \(applicable && selectedHall\) previewActivityTemplate\(template, selectedHall\); \};/);
 
-    // 7b. Team library tab in activity view shows 复制并套用 / 复制并替换活动地图 + delete for team managers, hides delete for non-editors.
+    // 7b. Team library tab in activity view shows 套用活动地图 on a single-row compact action bar + delete for team managers, hides delete for non-editors.
     const teamLibraryAllMarkup = renderToStaticMarkup(createElement(MapManagement, {
       ...baseManagementProps,
       activity: {
@@ -280,7 +280,9 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
       onDeleteTemplate: async () => {},
     }));
     assert.match(teamLibraryAllMarkup, /团队模板库（修订 3）/);
-    assert.match(teamLibraryAllMarkup, /复制并套用/);
+    assert.match(teamLibraryAllMarkup, /map-management-template-actions is-single-row/);
+    assert.match(teamLibraryAllMarkup, /map-management-template-preview-icon/);
+    assert.match(teamLibraryAllMarkup, /套用活动地图/);
     assert.match(teamLibraryAllMarkup, /aria-label="从团队删除地图模板 模板 6"[^>]*>.*删除<\/button>/);
 
     const readOnlyMarkup = renderToStaticMarkup(createElement(MapManagement, {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, Check, CheckCircle2, FilePlus2, Image as ImageIcon,
+  AlertTriangle, ArrowLeft, Check, CheckCircle2, CornerDownLeft, FilePlus2, Image as ImageIcon,
   Layers3, Map as MapIcon, Plus, RefreshCw, Search, Upload, X,
 } from 'lucide-react';
 import type { CloudMapDraft, MapBackgroundSourceRef } from '../lib/cloud-map-drafts.ts';
@@ -105,7 +105,6 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
   const [selectedTargetId, setSelectedTargetId] = useState<string | undefined>(undefined);
   const [createName, setCreateName] = useState<string>(() => defaultSaveToLibraryName(sourceName, 'create_new'));
   const [overwriteName, setOverwriteName] = useState<string>('');
-  const [useSourceName, setUseSourceName] = useState<boolean>(false);
   const [overwriteConfirmed, setOverwriteConfirmed] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [progress, setProgress] = useState<'bridging_image' | 'saving' | undefined>(undefined);
@@ -116,6 +115,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
   const panelRef = useRef<HTMLElement | null>(null);
   const workspaceDialogRef = useRef<HTMLDialogElement | null>(null);
   const subDialogRef = useRef<HTMLDialogElement | null>(null);
+  const overwriteNameInputRef = useRef<HTMLInputElement | null>(null);
   const idempotencyRef = useRef<Map<string, { operationId: string; targetTemplateId?: string }>>(new Map());
 
   const selectedTarget = useMemo(
@@ -136,8 +136,8 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
   const selectedTargetName = selectedTarget?.file.name;
   useEffect(() => {
     if (!selectedTargetName) return;
-    setOverwriteName(defaultSaveToLibraryName(sourceName, 'overwrite_existing', selectedTargetName, useSourceName));
-  }, [selectedTargetId, selectedTargetName, sourceName, useSourceName]);
+    setOverwriteName(defaultSaveToLibraryName(sourceName, 'overwrite_existing', selectedTargetName, true));
+  }, [selectedTargetId, selectedTargetName, sourceName, subPanel]);
 
   useEffect(() => {
     if (variant === 'inline') {
@@ -209,7 +209,6 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
   function handleCardClick(templateId: string) {
     if (submitting || disabled) return;
     setSelectedTargetId(templateId);
-    setUseSourceName(false);
     setError(undefined);
     setConflict(false);
     setProgress(undefined);
@@ -672,9 +671,39 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
               <MapGeometryPreview file={selectedTarget.file} />
             </div>
             <div className="save-library-target-details">
-              <strong className="save-library-target-name" title={selectedTarget.file.name}>
-                {selectedTarget.file.name}
-              </strong>
+              {(() => {
+                const alreadyFilled = overwriteName.trim() === selectedTarget.file.name.trim();
+                return (
+                  <button
+                    type="button"
+                    className={`save-library-target-name-btn${alreadyFilled ? ' is-filled' : ''}`}
+                    onClick={() => {
+                      setOverwriteName(selectedTarget.file.name);
+                      overwriteNameInputRef.current?.focus();
+                    }}
+                    disabled={submitting || disabled}
+                    title="点击将原模板名填入下方输入框"
+                    aria-label={`点击将原模板名「${selectedTarget.file.name}」填入下方保存后的模板名称`}
+                  >
+                    <span className="save-library-target-name" title={selectedTarget.file.name}>
+                      {selectedTarget.file.name}
+                    </span>
+                    <span className="save-library-target-name-cue" aria-hidden="true">
+                      {alreadyFilled ? (
+                        <>
+                          <Check size={12} aria-hidden="true" />
+                          <span>已填入</span>
+                        </>
+                      ) : (
+                        <>
+                          <CornerDownLeft size={12} aria-hidden="true" />
+                          <span>点击填入</span>
+                        </>
+                      )}
+                    </span>
+                  </button>
+                );
+              })()}
               <span className="save-library-rev-arrow">
                 修订 {selectedTarget.revision} <span aria-hidden="true">→</span> 修订 {selectedTarget.revision + 1}
               </span>
@@ -688,19 +717,10 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
             </div>
           </div>
 
-          <label className="save-library-checkbox">
-            <input
-              type="checkbox"
-              checked={useSourceName}
-              disabled={submitting || disabled}
-              onChange={event => setUseSourceName(event.target.checked)}
-            />
-            <span>使用活动地图名称「{sourceName}」替换原模板名</span>
-          </label>
-
           <label className="save-library-field">
             <span className="save-library-field-label">保存后的模板名称</span>
             <input
+              ref={overwriteNameInputRef}
               type="text"
               required
               maxLength={200}

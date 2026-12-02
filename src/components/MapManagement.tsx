@@ -170,7 +170,7 @@ type RevisionUpdate = {
 };
 type TemplateCardExtra = { label: string; icon?: ReactNode; onClick: () => void; variant?: 'link' | 'button' };
 
-function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras }: {
+function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras, singleRowActions }: {
   template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; editLabel?: string;
   deleteAction?: DeleteAction;
   apply?: { label: string; onClick: () => void };
@@ -179,7 +179,9 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
   usesStale?: boolean;
   update?: RevisionUpdate;
   extras?: readonly TemplateCardExtra[];
+  singleRowActions?: boolean;
 }) {
+  const compact = Boolean(singleRowActions && apply);
   return <article className={`map-management-template${update ? ' has-update' : ''}${update?.activitySync ? ' has-activity-sync' : ''}`}>
     {update && <div className={`map-management-template-update${update.activitySync ? ' is-activity-sync' : ''}`} role="status">
       <RefreshCw size={14} aria-hidden="true" />
@@ -194,9 +196,16 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
         {uses && <small className={`map-management-template-live${usesStale ? ' is-stale' : ''}`}>{uses}</small>}
       </span>
     </button>
-    <div className="map-management-template-actions">
-      <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>
-      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}><Pencil size={14} />{editLabel ?? '编辑模板'}<ArrowRight size={13} /></button>}
+    <div className={`map-management-template-actions${compact ? ' is-single-row' : ''}`}>
+      {compact
+        ? <button type="button" className="map-management-icon map-management-template-preview-icon" disabled={blocked}
+            onClick={onPreview} aria-label={`预览 ${template.file.name}`} title="预览">
+            <Eye size={14} aria-hidden="true" />
+          </button>
+        : <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>}
+      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}>
+        <Pencil size={13} aria-hidden="true" />{editLabel ?? '编辑模板'}{compact ? null : <ArrowRight size={13} />}
+      </button>}
       {extras?.map(extra => extra.variant === 'button' ? <button key={extra.label} type="button" className="map-management-button" disabled={blocked} onClick={extra.onClick}>
         {extra.icon}{extra.label}</button>
         : <button key={extra.label} type="button" className="map-management-link" disabled={blocked} onClick={extra.onClick}>
@@ -608,7 +617,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       const apply = canApplyDraftToDay && selectedHall
         ? { label: '套用到活动', onClick: () => previewActivityTemplate(template, selectedHall) }
         : canCopyApplyHistorical && selectedHall
-          ? { label: selectedConfiguration?.published ? '复制并替换活动地图' : `复制并套用到${currentDayLabel}`,
+          ? { label: selectedConfiguration?.published ? '套用活动地图' : `复制并套用到${currentDayLabel}`,
             onClick: () => previewActivityTemplate(template, selectedHall) }
           : undefined;
       const update: RevisionUpdate | undefined = hasUnsyncedActivityEdits && typeof liveRev === 'number' ? {
@@ -637,7 +646,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && Boolean(teamTemplate)}
       onPreview={openPreview} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
       deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)}
-      apply={applicable ? { label: activityCopyApplyLabel(Boolean(selectedConfiguration?.published)), onClick: openApply } : undefined} />;
+      apply={applicable ? { label: activityCopyApplyLabel(Boolean(selectedConfiguration?.published)), onClick: openApply } : undefined}
+      singleRowActions={applicable} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {

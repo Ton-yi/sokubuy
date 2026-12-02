@@ -523,6 +523,9 @@ test('TeamLibrarySaveModePanel and EventMaps SSR render wide save mode, backgrou
 
     const panelSource = readFileSync(new URL('../src/components/TeamLibrarySaveModePanel.tsx', import.meta.url), 'utf8');
     assert.match(panelSource, /\[selectedTargetId,\s*selectedTarget\?\.revision,\s*subPanel\]/);
+    assert.match(panelSource, /defaultSaveToLibraryName\(sourceName,\s*'overwrite_existing',\s*selectedTargetName,\s*true\)/);
+    assert.doesNotMatch(panelSource, /useSourceName/);
+    assert.match(panelSource, /save-library-target-name-btn/);
     assert.match(panelSource, /event\.stopPropagation\(\)/);
     assert.match(panelSource, /document\.querySelector\('dialog\[open\]'\)/);
     assert.match(panelSource, /TeamLibraryOverwriteConflictError/);
@@ -531,6 +534,8 @@ test('TeamLibrarySaveModePanel and EventMaps SSR render wide save mode, backgrou
 
     const panelCss = readFileSync(new URL('../src/components/team-library-save-mode.css', import.meta.url), 'utf8');
     assert.match(panelCss, /\.save-library-panel,\s*\.save-library-workspace-dialog,\s*\.save-library-subdialog\s*\{[\s\S]*?--sl-accent:/);
+    assert.match(panelCss, /\.save-library-confirm\s*\{[\s\S]*?flex-direction:\s*row;/);
+    assert.match(panelCss, /\.save-library-confirm input\[type="checkbox"\]\s*\{[\s\S]*?padding:\s*0;/);
 
     const shellSource = readFileSync(new URL('../src/components/MapWorkspaceShell.tsx', import.meta.url), 'utf8');
     assert.match(shellSource, /function handleClose\(\)\s*\{\s*window\.clearTimeout\(saveTimer\.current\)/);
