@@ -3,6 +3,7 @@ import {
   type DemandPriority, type EventPriorityMode,
 } from '../domain/priority.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle, Check, ChevronRight, ClipboardList, ExternalLink, ImagePlus, Info, KeyRound, Lock, MessageSquare, Pencil, Plus, ReceiptText, RotateCw, Search,
   ShieldAlert, SlidersHorizontal, Trash2, Undo2, X,
@@ -70,7 +71,7 @@ import TweetAiAutofillPanel, {
 import type { AppearanceScene } from '../lib/appearance.ts';
 import { activePortalSecondaryFilters, blankProduct, initialPortalPriority, isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, nextPortalAddDraft, resolvePortalScene } from '../lib/customer-portal-mobile.ts';
 import { MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar } from './CustomerPortalMobileShell.tsx';
-import { MobileBottomSheet } from './MobileBottomSheet.tsx';
+import { MobileBottomSheet, useMobileSheetHost } from './MobileBottomSheet.tsx';
 import { PortalIdentityPinDialog, PortalIntakeWelcomeBanner } from './PortalIdentityPinSheet.tsx';
 import './customer-portal.css';
 import './customer-portal-mobile.css';
@@ -840,8 +841,9 @@ function TaskEditor({ scene: portalScene, task, existingProducts, draft, fieldPo
    Task detail (view + optional editor)
    -------------------------------------------------------------------------- */
 
-function TaskDetail({ scene: portalScene, task, existingProducts, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
+function TaskDetail({ scene: portalScene, compact, task, existingProducts, managed, portal, canEdit, canRemove, fieldPolicy, editSessions, actions, onClose, onOpenBooth, onSaved, onRequestWithdraw, onDirtyChange }: {
   scene: AppearanceScene;
+  compact: boolean;
   task: CustomerPortalTask;
   existingProducts: readonly BoothExistingProduct[];
   managed: ManagedTask;
@@ -877,9 +879,9 @@ function TaskDetail({ scene: portalScene, task, existingProducts, managed, porta
         <span className="customer-portal__status" data-status={status}>{statusLabels[status]}</span>
         {portal.priorityMode !== 'off' && task.priority !== 'normal' && <span className="customer-portal__priority" data-priority={task.priority}>{priorityLabels[task.priority]}</span>}
       </div>
-      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭需求详情" onClick={onClose}>
+      {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭需求详情" onClick={onClose}>
         <X size={15} aria-hidden="true" />
-      </Button>
+      </Button>}
     </header>
     <h2 className="customer-portal-detail__title">{task.itemName}</h2>
     {task.boothInfoUrl ? <BoothInfoLink url={task.boothInfoUrl} label={task.boothName || '摊位资讯链接'} />
@@ -1055,8 +1057,9 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
   </section>;
 }
 
-function BoothDetail({ scene: portalScene, task, boothTasks, portal, canEdit, canAdd, actions, onClose, onOpenTask, onAdd, onBoothPriorityUpdated }: {
+function BoothDetail({ scene: portalScene, compact, task, boothTasks, portal, canEdit, canAdd, actions, onClose, onOpenTask, onAdd, onBoothPriorityUpdated }: {
   scene: AppearanceScene;
+  compact: boolean;
   task: CustomerPortalTask;
   boothTasks: readonly CustomerPortalTask[];
   portal: CustomerPortalInfo;
@@ -1073,15 +1076,15 @@ function BoothDetail({ scene: portalScene, task, boothTasks, portal, canEdit, ca
   const priorityFieldVisible = portal.supportsBoothPriority && portal.priorityMode !== 'off'
     && portal.fieldPolicy.priority !== 'hidden' && portal.allowedPriorities.length > 0;
   return <div className="customer-portal-detail" data-ui-scene={portalScene}>
-    <header className="customer-portal-detail__head">
+    {(!compact || task.joinedBoothCodes?.length) ? <header className="customer-portal-detail__head">
       <div className="customer-portal-detail__badges">
-        <span className="customer-portal-detail__booth-code ui-mono">{task.boothCode || '未匹配摊位'}</span>
+        {!compact && <span className="customer-portal-detail__booth-code ui-mono">{task.boothCode || '未匹配摊位'}</span>}
         {task.joinedBoothCodes && <span className="customer-portal-detail__tag" title={task.joinedBoothCodes.join(' ＋ ')}>合摊</span>}
       </div>
-      <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭摊位详情" onClick={onClose}>
+      {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭摊位详情" onClick={onClose}>
         <X size={15} aria-hidden="true" />
-      </Button>
-    </header>
+      </Button>}
+    </header> : null}
     <h2 className="customer-portal-detail__title">{task.boothName || '未登记社团名'}</h2>
     <BoothInfoLink url={task.boothInfoUrl} label="打开摊位资讯链接" />
     <p className="customer-portal-detail__location">{[task.venueName, task.hallName].filter(Boolean).join(' · ')}</p>
@@ -1140,6 +1143,8 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
 }) {
   const formId = useId();
   const savedSession = sessions.current.get(sessionKey);
+  const shell = useRef<HTMLDivElement>(null);
+  const mobileSheet = useMobileSheetHost(shell);
   const boothInput = useRef<HTMLDivElement>(null);
   const catalogFileInput = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState(savedSession?.feedback ?? '');
@@ -1712,24 +1717,21 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
     });
   }, [field.booth, field.joined, field.locationError, selected, existingTasks, showRef]);
   const catalogInputEvents = imageInputEvents(addPendingCatalogFiles, formLocked || !fillState.canFillCatalogImages);
-  return <div className="customer-portal-detail customer-portal-detail--add" data-ui-scene={portalScene}>
-    <header className="customer-portal-detail__head">
+  const aiTrigger = aiScope && usableHalls.length > 0 && (
+    <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={formLocked}
+      scene={portalScene} onClick={() => setAiExpanded(prev => !prev)} />
+  );
+  return <div className="customer-portal-detail customer-portal-detail--add" data-ui-scene={portalScene} ref={shell}>
+    {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
+    {!compact && <header className="customer-portal-detail__head">
       <h2 id={`${formId}-title`} className="customer-portal-detail__title">新增需求</h2>
       <div className="customer-portal-detail__head-actions">
-        {aiScope && usableHalls.length > 0 && (
-          <TweetAiHeaderTrigger
-            expanded={aiExpanded}
-            hasDraft={aiHasDraft}
-            disabled={formLocked}
-            scene={portalScene}
-            onClick={() => setAiExpanded(prev => !prev)}
-          />
-        )}
+        {aiTrigger}
         <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label="关闭新增需求" disabled={formLocked} onClick={onClose}>
           <X size={15} aria-hidden="true" />
         </Button>
       </div>
-    </header>
+    </header>}
     {feedback && <p className="customer-portal-detail__hint" role="status">{feedback}</p>}
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">目前没有可新增需求的展厅或活动日。</p> : <>
       {aiScope && (
@@ -1755,7 +1757,8 @@ function AddDemandForm({ scene: portalScene, compact, client, token, sessionKey,
           onApply={handleAiApply}
         />
       )}
-      <form className="customer-portal-detail__form" onSubmit={submit} aria-labelledby={`${formId}-title`} noValidate>
+      <form className="customer-portal-detail__form" onSubmit={submit} aria-label={compact ? '新增需求' : undefined}
+        aria-labelledby={compact ? undefined : `${formId}-title`} noValidate>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>摊位</legend>
         <div className="customer-portal-detail__grid" data-columns="2">
@@ -2894,7 +2897,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   if (panel.kind === 'task') {
     const task = taskMap.get(panel.taskId);
     const managedTask = managedMap.get(panel.taskId);
-    detailTitle = task ? task.itemName : '需求详情';
     if (task && managedTask) {
       const boothKey = taskBoothGroup(managedTask.row);
       const ownBoothTasks = managed.filter(item => taskBoothGroup(item.row) === boothKey)
@@ -2910,7 +2912,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         hideReferencePrice: fieldPolicy.referenceUnitPriceMinor === 'hidden',
         allowMaxPriceFallback: false,
       });
-      detail = <TaskDetail scene={portalScene} key={task.taskId} task={task} existingProducts={existingProducts} managed={managedTask} portal={portal}
+      detail = <TaskDetail scene={portalScene} compact={compact} key={task.taskId} task={task} existingProducts={existingProducts} managed={managedTask} portal={portal}
         canEdit={canEdit} canRemove={canRemove} fieldPolicy={fieldPolicy}
         editSessions={editSessions} actions={actions} onClose={requestClose} onOpenBooth={() => requestOpenBooth(managedTask)} onSaved={handleSaved}
         onRequestWithdraw={() => setRowWithdrawId(task.taskId)} onDirtyChange={reportDirty} />;
@@ -2933,7 +2935,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         && item.booths.some(booth => booth.id === (task.joinedBoothIds?.[0] ?? task.eventBoothId)));
       const booth = location?.booths.find(item => item.id === (task.joinedBoothIds?.[0] ?? task.eventBoothId));
       detailTitle = `摊位 ${task.boothCode || '未匹配摊位'}`;
-      detail = <BoothDetail scene={portalScene} key={boothKey} task={task} boothTasks={boothTasks} portal={portal}
+      detail = <BoothDetail scene={portalScene} compact={compact} key={boothKey} task={task} boothTasks={boothTasks} portal={portal}
         canEdit={canEdit} canAdd={canAdd && Boolean(location && booth)} actions={actions}
         onClose={requestClose} onOpenTask={requestOpenTask} onBoothPriorityUpdated={handleBoothPriorityUpdated}
         onAdd={location && booth ? () => requestQuickAdd(location, booth, task.joinedBoothIds ? task.boothCode : undefined) : undefined} />;
@@ -3302,7 +3304,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         requestClose();
         return false;
       }}
-      onClose={requestClose} hideTitle>
+      onClose={requestClose}>
       {guard}
       {detail}
     </MobileBottomSheet>}
