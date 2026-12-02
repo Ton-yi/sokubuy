@@ -973,7 +973,9 @@ export function createTweetAiAutofillHandler({
           timeoutMs: providerTimeoutMs,
           signal: request.signal,
         });
-      } catch {
+      } catch (providerErr) {
+        const safeDetail = providerErr instanceof Error ? providerErr.message.slice(0, 300) : 'unknown_error';
+        console.error('[tweet-ai-autofill] provider call failed', { modelId, safeDetail });
         await bestEffortRefundQuota(service, reservationId);
         if (request.signal?.aborted) {
           throw new HttpError(499, 'request_aborted', 'Request was cancelled.');

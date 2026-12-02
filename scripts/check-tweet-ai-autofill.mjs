@@ -477,16 +477,26 @@ async function verifyEdgeFunctions() {
       get: name => ({
         TOKENROUTER_API_KEY: 'tr-secret-key',
         GEMINI_API_KEY: 'direct-gemini-key',
-        GEMINI_MODEL: 'gemini-2.5-flash',
+        GEMINI_MODEL: 'gemini-3.5-flash',
         OPENAI_API_KEY: 'direct-openai-key',
         OPENAI_PROVIDER_ORDER: 'tokenrouter,direct',
       })[name],
     };
     const gemDual = providersMod.resolveTweetAiProviderRoutes('gemini', dualEnv);
     assert.deepEqual(gemDual.map(r => r.channel), ['direct', 'tokenrouter']);
-    assert.equal(gemDual[0].model, 'gemini-2.5-flash');
+    assert.equal(gemDual[0].model, 'gemini-3.5-flash');
     assert.equal(gemDual[0].authMode, 'x-goog-api-key');
     assert.equal(gemDual[1].model, 'google/gemini-3.5-flash');
+
+    // Verify current default direct models for agnes and gemini
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('agnes', { get: name => ({ AGNES_API_KEY: 'a-key' })[name] })[0].model,
+      'agnes-2.5-flash',
+    );
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('gemini', { get: name => ({ GEMINI_API_KEY: 'g-key' })[name] })[0].model,
+      'gemini-3.5-flash',
+    );
 
     const openaiDual = providersMod.resolveTweetAiProviderRoutes('openai', dualEnv);
     assert.deepEqual(openaiDual.map(r => r.channel), ['tokenrouter', 'direct']);
@@ -646,10 +656,30 @@ async function verifyEdgeFunctions() {
     });
     assert.equal(fallbackDraft.circleName, 'TokenRouter Circle');
     assert.equal(trCalls.length, 2);
-    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'));
+    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent'));
     assert.equal(trCalls[0].headers.get('x-goog-api-key'), 'direct-gemini-key');
     assert.equal(trCalls[0].headers.has('authorization'), false, 'Direct Google Gemini must not send Authorization Bearer');
     assert.equal(trCalls[1].url, 'https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent');
+
+    // Sanitized upstream diagnostics: keeps safe status/code tags while stripping free-text secret reflections
+    await assert.rejects(
+      providersMod.callTweetAiProvider({
+        modelId: 'kimi',
+        env: trOnlyEnv,
+        manualText: 'お品書き 新刊 1000円',
+        fetchImpl: async () => new Response(JSON.stringify({
+          error: {
+            type: 'api_error',
+            code: 'IP_NOT_ALLOWED',
+            message: 'secret reflection tr-secret-key should never appear',
+          },
+        }), { status: 403, headers: { 'Content-Type': 'application/json' } }),
+      }),
+      err => err instanceof Error
+        && err.message.includes('HTTP 403 (api_error/IP_NOT_ALLOWED)')
+        && !err.message.includes('tr-secret-key')
+        && !err.message.includes('secret reflection'),
+    );
 
     // TokenRouter OpenAI GPT-5.4-mini call
     trCalls.length = 0;

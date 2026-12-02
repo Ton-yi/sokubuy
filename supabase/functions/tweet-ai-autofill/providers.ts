@@ -119,7 +119,7 @@ export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAi
     baseUrlEnv: 'AGNES_BASE_URL',
     defaultBaseUrl: 'https://apihub.agnes-ai.com/v1',
     modelEnv: 'AGNES_MODEL',
-    defaultModel: 'agnes-ai',
+    defaultModel: 'agnes-2.5-flash',
     format: 'openai_compat',
     supportsVision: true,
     channelOrderEnv: 'AGNES_PROVIDER_ORDER',
@@ -132,7 +132,7 @@ export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAi
     baseUrlEnv: 'GEMINI_BASE_URL',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     modelEnv: 'GEMINI_MODEL',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.5-flash',
     format: 'gemini_rest',
     supportsVision: true,
     channelOrderEnv: 'GEMINI_PROVIDER_ORDER',
@@ -689,6 +689,35 @@ function extractGeminiContentText(payload: unknown): string {
 }
 
 const MIN_ROUTE_ATTEMPT_TIMEOUT_MS = 1_000;
+const SAFE_ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+async function readSafeUpstreamErrorTag(response: Response): Promise<string | null> {
+  try {
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    if (!contentType.includes('json')) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const text = (await response.text()).slice(0, 4096);
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed)) return null;
+    const err = isRecord(parsed.error) ? parsed.error : parsed;
+    const tags: string[] = [];
+    for (const raw of [err.status, err.type, err.code]) {
+      if (typeof raw === 'string' && SAFE_ERROR_CODE_RE.test(raw.trim())) {
+        const tag = raw.trim();
+        if (!tags.includes(tag)) tags.push(tag);
+      } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+        const tag = String(raw);
+        if (!tags.includes(tag)) tags.push(tag);
+      }
+    }
+    return tags.length > 0 ? tags.join('/') : null;
+  } catch {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+}
 
 function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
   if (specId === 'kimi') return false;
@@ -758,8 +787,8 @@ async function invokeTweetAiRoute(
     });
 
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}.`);
+      const tag = await readSafeUpstreamErrorTag(response);
+      throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}${tag ? ` (${tag})` : ''}.`);
     }
 
     const payload = await readProviderJson(response);
@@ -801,8 +830,8 @@ async function invokeTweetAiRoute(
   });
 
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}.`);
+    const tag = await readSafeUpstreamErrorTag(response);
+    throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}${tag ? ` (${tag})` : ''}.`);
   }
 
   const payload = await readProviderJson(response);
@@ -834,12 +863,14 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
   const deadlineAt = Date.now() + timeoutMs;
 
   let lastError: unknown = null;
+  const routeErrors: string[] = [];
   for (let i = 0; i < routes.length; i += 1) {
     if (options.signal?.aborted) {
       throw new Error('AI provider request was cancelled.');
     }
     const remainingMs = deadlineAt - Date.now();
     if (remainingMs < MIN_ROUTE_ATTEMPT_TIMEOUT_MS) {
+      if (routeErrors.length > 0) throw new Error(routeErrors.join(' | '));
       if (lastError) throw lastError;
       throw new Error(`AI provider ${spec.id} timed out.`);
     }
@@ -873,8 +904,10 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
       });
     } catch (error) {
       lastError = error;
+      const summary = error instanceof Error ? `${route.channel}: ${error.name}: ${error.message}` : `${route.channel}: unknown`;
+      routeErrors.push(summary);
       if (options.signal?.aborted || i === routes.length - 1) {
-        throw error;
+        throw routeErrors.length > 1 ? new Error(routeErrors.join(' | ')) : error;
       }
     }
   }
