@@ -1,0 +1,406 @@
+/* ==========================================================================
+   TaskAiQuickBar — Style A (Crisp Glass) OKLCH Tokens
+   ========================================================================== */
+.task-ai-quick-bar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-ai-quick-bar-reopen {
+  flex: 0 0 auto;
+}
+
+/* ---------- 3-in-1 Capsule ---------- */
+.task-ai-quick-bar-capsule {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  height: 34px;
+  width: clamp(236px, 28vw, 356px);
+  max-width: 100%;
+  padding: 0 6px 0 5px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-subtle);
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-bar-capsule:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.task-ai-quick-bar-capsule[data-drag-over='true'] {
+  border-color: var(--ui-accent);
+  border-style: dashed;
+  background-color: var(--ui-accent-soft);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.task-ai-quick-bar-capsule[data-parsing='true'] {
+  background-color: var(--ui-surface-low);
+}
+
+/* ---------- Link slot (BoothInfoUrlPopover) ---------- */
+.task-ai-quick-bar-url {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.task-ai-quick-bar-url .booth-url-toast {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 0;
+  z-index: 25;
+  pointer-events: none;
+}
+
+/* ---------- Middle input ---------- */
+.task-ai-quick-bar-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  background-color: transparent;
+  border: 0;
+  outline: none;
+  color: var(--ui-ink);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.task-ai-quick-bar-input::placeholder {
+  color: var(--ui-ink-subtle);
+}
+
+.task-ai-quick-bar-input:disabled {
+  color: var(--ui-ink-muted);
+  cursor: not-allowed;
+}
+
+/* ---------- Right slot: image add / thumb ---------- */
+.task-ai-quick-bar-image-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-ink-muted);
+  background-color: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-bar-image-btn:hover:not(:disabled),
+.task-ai-quick-bar-image-btn:focus-visible {
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-high);
+}
+
+.task-ai-quick-bar-image-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.task-ai-quick-bar-image-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.task-ai-quick-bar-thumb {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-bar-thumb:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.task-ai-quick-bar-thumb:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.task-ai-quick-bar-thumb-img {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ui-r-xs);
+  object-fit: cover;
+  display: block;
+}
+
+.task-ai-quick-bar-thumb-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--ui-accent);
+  box-shadow: 0 0 0 1.5px var(--ui-card-bg);
+}
+
+/* ---------- Image preview popover ---------- */
+.task-ai-quick-image-popover {
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 24px));
+}
+
+.task-ai-quick-image-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.task-ai-quick-image-close {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-ink-muted);
+  background-color: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-image-close:hover {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.task-ai-quick-image-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+}
+
+.task-ai-quick-image-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: var(--ui-r-xs);
+}
+
+.task-ai-quick-image-filename {
+  margin: 8px 0 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--ui-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ai-quick-image-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.task-ai-quick-image-remove {
+  color: var(--ui-danger-fg);
+}
+
+.task-ai-quick-image-remove:hover {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+/* ---------- AI 添加 action button ---------- */
+.task-ai-quick-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--ui-r-sm);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ui-accent-soft-fg);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 68%, var(--ui-spark-bg) 32%);
+  border: 1px solid var(--ui-accent-soft-border);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-bar-btn:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--ui-accent-soft-hover) 60%, var(--ui-spark-bg) 40%);
+  color: var(--ui-accent-soft-fg);
+  border-color: color-mix(in oklch, var(--ui-accent) 36%, var(--ui-accent-soft-border));
+}
+
+.task-ai-quick-bar-btn:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.task-ai-quick-bar-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.task-ai-quick-bar-btn[data-mode='parse'] {
+  background-color: var(--ui-accent);
+  background-image: linear-gradient(
+    135deg,
+    var(--ui-accent),
+    color-mix(in oklch, var(--ui-accent) 62%, var(--ui-info-fg) 38%)
+  );
+  color: var(--ui-accent-fg);
+  border-color: transparent;
+  box-shadow: var(--ui-specular-top), 0 1px 4px var(--ui-accent-ring);
+}
+
+.task-ai-quick-bar-btn[data-mode='parse']:hover:not(:disabled) {
+  background-color: var(--ui-accent-hover);
+  background-image: linear-gradient(
+    135deg,
+    var(--ui-accent-hover),
+    color-mix(in oklch, var(--ui-accent-hover) 58%, var(--ui-info-fg) 42%)
+  );
+  color: var(--ui-accent-fg);
+  border-color: transparent;
+}
+
+.task-ai-quick-bar-btn[data-active='true'] {
+  background-color: var(--ui-spark-bg);
+  color: var(--ui-spark-fg);
+  border-color: color-mix(in oklch, var(--ui-accent) 32%, var(--ui-accent-soft-border));
+}
+
+.task-ai-quick-bar-btn[data-mode='cancel'] {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  border-color: var(--ui-border-subtle);
+}
+
+.task-ai-quick-bar-btn[data-mode='cancel']:hover {
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  border-color: var(--ui-danger-border);
+}
+
+.task-ai-quick-bar-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes task-ai-quick-bar-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.task-ai-quick-bar-btn-spin {
+  animation: task-ai-quick-bar-spin 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-ai-quick-bar-btn-spin {
+    animation-duration: 2400ms;
+  }
+}
+
+/* ---------- Dismissible error toast ---------- */
+.task-ai-quick-bar-error {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 7px 8px 7px 10px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-danger-bg);
+  border: 1px solid var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  box-shadow: var(--ui-popup-shadow);
+}
+
+.task-ai-quick-bar-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.task-ai-quick-bar-error-dismiss {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-danger-fg);
+  background-color: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-bar-error-dismiss:hover {
+  background-color: color-mix(in oklch, var(--ui-danger-fg) 12%, transparent);
+}
+
+.task-ai-quick-bar-error-dismiss:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}

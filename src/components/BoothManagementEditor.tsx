@@ -45,6 +45,7 @@ type Props = {
   onOpenTask: (taskId: string) => void;
   onAddDemand?: () => void;
   onAiAddDemands?: (payload: TweetAiApplyPayload) => void;
+  onAiApplied?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 };
 
@@ -257,7 +258,7 @@ function ItemEditor({ scope, task, item, writable, dirty, expanded, existingProd
   </fieldset>;
 }
 
-export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onDirtyChange }: Props) {
+export default function BoothManagementEditor({ priorityMode = 'three_tier', scope, tasks, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange }: Props) {
   const circleInputId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
   const [editing, setEditing] = useState<Editing>();
@@ -491,10 +492,12 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     }
     if (payload.products.length > 0 && onAiAddDemands) {
       if (!dirty && !result.changed) {
+        onAiApplied?.();
         forwardAiDemands(payload, false);
         return;
       }
       setPendingAiDemands({ payload, metadataSaved: false });
+      onAiApplied?.();
       return;
     }
     if (result.changed) {
@@ -504,6 +507,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     } else {
       setAiNotice('当前摊位资料已完整，无需覆盖修改。');
     }
+    onAiApplied?.();
   }
 
   const aiTrigger = canEdit && (
@@ -543,6 +547,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         boothContext={aiBoothContext}
         mode={onAiAddDemands ? 'full' : 'booth_metadata_only'}
         allowCatalogImageUpload={canEdit}
+        confirmInModal={!mobileSheet.inSheet}
         scene={mobileSheet.scene}
         compact
         disabled={inputsDisabled}

@@ -15,7 +15,7 @@ export function resolveTaskManagementViewport(width: number) {
 
 export type ReviewFilter = 'all' | 'pending' | 'confirmed';
 
-export const cleanEditors = { booth: false, item: false, assignment: false, entry: false, comment: false, batch: false };
+export const cleanEditors = { booth: false, item: false, assignment: false, entry: false, comment: false, batch: false, ai: false };
 export type DirtyFlags = typeof cleanEditors;
 
 export function editorDirty(editor: TaskManagementEditorMode, flags: DirtyFlags) {
@@ -24,6 +24,7 @@ export function editorDirty(editor: TaskManagementEditorMode, flags: DirtyFlags)
     case 'booth': return flags.booth;
     case 'add': return flags.entry;
     case 'batch': return flags.batch;
+    case 'ai': return flags.ai;
   }
 }
 
@@ -41,7 +42,7 @@ export function countSecondaryFilters(filters: {
 
 export function mobileSheetTitle(editor: TaskManagementEditorMode, boothCode?: string) {
   if (editor === 'booth') return ['摊位编辑', boothCode].filter(Boolean).join(' ');
-  return { task: '任务详情', add: '添加任务', batch: '批量改日' }[editor];
+  return { task: '任务详情', add: '添加任务', batch: '批量改日', ai: 'AI 追加功能' }[editor];
 }
 
 export function planEditorTransition(dirty: boolean, intent: 'same' | 'switch' | 'close') {

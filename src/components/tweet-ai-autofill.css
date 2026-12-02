@@ -1987,3 +1987,267 @@
     transform: rotate(360deg);
   }
 }
+
+/* --------------------------------------------------------------------------
+   8. Modal Confirmation Mode — desktop AI panel integration
+   -------------------------------------------------------------------------- */
+
+/* Frameless mode: let the panel body blend into a dedicated AI side panel */
+.tweet-ai-panel.tweet-ai-panel--frameless {
+  border: none;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.tweet-ai-panel.tweet-ai-panel--frameless .tweet-ai-panel-body {
+  padding: 0;
+  gap: 12px;
+}
+
+/* Reopen banner — crisp tonal glass strip right below the input card */
+.tweet-ai-draft-reopen-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-ink-secondary);
+  animation: tweet-ai-fade-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-draft-reopen-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-accent);
+}
+
+.tweet-ai-draft-reopen-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ui-ink);
+}
+
+.tweet-ai-draft-reopen-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.tweet-ai-draft-reopen-clear {
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+}
+
+.tweet-ai-draft-reopen-clear:hover:not(:disabled) {
+  color: var(--ui-danger-fg);
+}
+
+/* Confirmation dialog shell — fixed header, scrollable body, fixed footer */
+.tweet-ai-confirm-dialog[data-ui-root] {
+  max-width: min(780px, calc(100vw - 32px));
+  max-height: min(88dvh, 860px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.tweet-ai-confirm-dialog-header {
+  flex: 0 0 auto;
+  padding: 18px 56px 14px 22px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  display: grid;
+  gap: 6px;
+  background-color: var(--ui-surface-lowest);
+}
+
+.tweet-ai-confirm-dialog-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.tweet-ai-confirm-dialog-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.95rem;
+  color: var(--ui-ink);
+}
+
+.tweet-ai-confirm-dialog-title > svg {
+  color: var(--ui-accent);
+}
+
+.tweet-ai-confirm-dialog-desc {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.tweet-ai-confirm-dialog-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.tweet-ai-confirm-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: 0;
+  padding: 16px 22px;
+  display: grid;
+  gap: 14px;
+  background-color: var(--ui-surface-lowest);
+}
+
+/* Crisp form-control rules scoped to the confirm modal — mirror .tweet-ai-panel */
+.tweet-ai-confirm-dialog input[type='text'],
+.tweet-ai-confirm-dialog input[type='number'],
+.tweet-ai-confirm-dialog select,
+.tweet-ai-confirm-dialog textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-confirm-dialog input[type='text'],
+.tweet-ai-confirm-dialog input[type='number'],
+.tweet-ai-confirm-dialog select {
+  height: 35px;
+  padding: 0 10px;
+}
+
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] input[type='text'],
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] input[type='number'],
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] select {
+  height: 40px;
+  padding: 0 12px;
+  font-size: 0.84rem;
+}
+
+.tweet-ai-confirm-dialog :is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.tweet-ai-confirm-dialog :is(input, select, textarea)::placeholder {
+  color: var(--ui-ink-subtle);
+}
+
+.tweet-ai-confirm-dialog .tweet-ai-mini-field input {
+  height: 31px;
+  padding: 0 8px;
+  font-size: 0.77rem;
+}
+
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] .tweet-ai-mini-field input {
+  height: 36px;
+  font-size: 0.82rem;
+}
+
+.tweet-ai-confirm-dialog-footer {
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding: 12px 22px;
+  border-top: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tweet-ai-confirm-dialog-footer-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.tweet-ai-confirm-dialog .tweet-ai-confirm-footer-summary {
+  margin-right: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tweet-ai-confirm-discard-btn {
+  color: var(--ui-ink-muted);
+}
+
+.tweet-ai-confirm-discard-btn:hover:not(:disabled) {
+  color: var(--ui-danger-fg);
+  background-color: color-mix(in oklch, var(--ui-danger-fg) 8%, transparent);
+}
+
+/* Nested crop dialog stacking: dim + shrink the confirm shell when crop opens */
+.tweet-ai-confirm-dialog[data-nested-dialog-open] {
+  transform: scale(0.985);
+  filter: brightness(0.92);
+  transition:
+    transform var(--ui-dur-base) var(--ui-ease-spring),
+    filter var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+/* Raise base-ui Viewport wrapping nested crop popup above the confirm modal */
+*:has(> .tweet-ai-crop-dialog) {
+  z-index: 121;
+}
+
+*:has(> .tweet-ai-crop-dialog[data-nested]) {
+  background-color: var(--ui-scrim);
+  backdrop-filter: blur(2px);
+}
+
+*:has(+ *:has(> .tweet-ai-crop-dialog)) {
+  z-index: 120;
+}
+
+@media (max-width: 520px) {
+  .tweet-ai-confirm-dialog-header {
+    padding: 16px 48px 12px 16px;
+  }
+
+  .tweet-ai-confirm-dialog-body {
+    padding: 14px 16px;
+  }
+
+  .tweet-ai-confirm-dialog-footer {
+    padding: 12px 16px;
+  }
+
+  .tweet-ai-confirm-dialog-footer-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+}

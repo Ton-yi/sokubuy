@@ -56,6 +56,8 @@ type Props = {
   onTargetChange?: (target: TaskEntryTarget) => void;
   /** 供外层注入当前摊位的实时内存任务商品，用于刚保存但目录尚未重载时立即出现在下拉候选中。 */
   getExtraBoothProducts?: (target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }) => readonly BoothExistingProductSource[];
+  /** 当桌面版通过内嵌 AI 确认弹窗填入表单后回调，供外层清空顶部快捷栏。 */
+  onAiApplied?: () => void;
 };
 
 export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
@@ -114,7 +116,7 @@ function DraftImages({ images, onRemove, children }: { images: DraftImage[]; chi
 }
 
 export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, scope, customerTaskCounts, initialDay, initialHallId, initialBoothId, initialJoinedBoothCode, initialAiPrefill, lockedDays,
-  renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts }: Props) {
+  renderCatalogImages, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied }: Props) {
   const firstHall = catalog.halls.find(hall => hall.id === initialHallId && (initialDay === undefined || hall.day === initialDay)
     && (!initialBoothId || hall.booths.some(booth => booth.id === initialBoothId)))
     ?? (initialBoothId ? catalog.halls.find(hall => hall.booths.some(booth => booth.id === initialBoothId)) : undefined);
@@ -630,10 +632,15 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         onDraftStateChange={setAiHasDraft}
         boothContext={aiBoothContext}
         allowCatalogImageUpload={catalog.canAdd}
+        confirmInModal={!mobileSheet.inSheet}
+        confirmLabel={!mobileSheet.inSheet ? '确认并填入表单' : undefined}
         scene={mobileSheet.scene}
         compact
         disabled={busy || !catalog.canAdd}
-        onApply={applyAiPayload}
+        onApply={payload => {
+          applyAiPayload(payload);
+          onAiApplied?.();
+        }}
       />
     )}
     {aiNotice && <p className="task-entry-hint" role="status">{aiNotice}</p>}

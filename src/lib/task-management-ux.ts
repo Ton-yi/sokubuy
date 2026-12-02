@@ -2,7 +2,7 @@
  * Stage 8K 任务管理页交互辅助（纯函数，不依赖 React／DOM 全局对象，可在 Node 单元测试中直接执行）。
  */
 
-export type TaskManagementEditorMode = 'task' | 'batch' | 'add' | 'booth';
+export type TaskManagementEditorMode = 'task' | 'batch' | 'add' | 'booth' | 'ai';
 
 const interactiveRowSelector = 'button, a, input, select, textarea, label, [data-stop-row]';
 

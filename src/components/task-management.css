@@ -70,7 +70,9 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-management-nav-row,
@@ -80,6 +82,8 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* 4-Card KPI Summary Strip */
@@ -946,19 +950,41 @@
   gap: 12px;
 }
 
-.task-management-batch-panel {
+.task-management-batch-panel,
+.task-management-ai-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.task-management-batch-header {
+.task-management-batch-header,
+.task-management-ai-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--ui-border-hairline);
+}
+
+.task-management-ai-header-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.task-management-ai-header-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: var(--ui-r-sm);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 68%, var(--ui-spark-bg) 32%);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
 }
 
 .task-management-booth-note {

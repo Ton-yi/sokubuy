@@ -1,0 +1,727 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
+import { AlertTriangle, ImagePlus, Loader2, Sparkles, X } from 'lucide-react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import BoothInfoUrlPopover from './BoothInfoUrlPopover.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from '../ui/Popover.tsx';
+import {
+  DEFAULT_SCRAPE_FALLBACK_MESSAGE,
+  applyQuickBarTextPaste,
+  buildQuickBarParseRequest,
+  hasQuickBarContent,
+  isQuickBarScrapeFallbackError,
+  pickSingleQuickBarImageFile,
+  resolveQuickBarActionMode,
+} from '../lib/task-ai-quick-bar.ts';
+import {
+  fetchTweetAiCapabilities,
+  parseTweetAiAutofill,
+  type TweetAiAuthScope,
+  type TweetAiCapabilities,
+  type TweetAiParseInput,
+  type TweetAiParseResult,
+} from '../lib/tweet-ai-autofill.ts';
+import { detectTweetUrlInText, fileToManualTweetImageInput } from '../lib/tweet-ai-cropper.ts';
+import './task-ai-quick-bar.css';
+
+export type TaskAiQuickBarProps = {
+  client: SupabaseClient | null;
+  scope: TweetAiAuthScope | null;
+  disabled?: boolean;
+  aiPanelOpen: boolean;
+  hasPreservedDraft: boolean;
+  clearSignal: number;
+  capabilitiesOverride?: TweetAiCapabilities | null;
+  parseOverride?: (input: TweetAiParseInput, signal: AbortSignal) => Promise<TweetAiParseResult>;
+  onToggleAiPanel: () => void;
+  onParseSuccess: (payload: {
+    result: Extract<TweetAiParseResult, { status: 'ok' }>;
+    manualFiles: File[];
+    fallbackBoothInfoUrl: string | null;
+    hasPersonalPurchaseNote: boolean;
+    capabilities: TweetAiCapabilities;
+  }) => void;
+  onScrapeFallback: (payload: {
+    tweetUrl: string;
+    userPurchaseNote: string;
+    manualImageFile: File | null;
+    scrapeMessage: string;
+  }) => void;
+  onReopenDraft: () => void;
+};
+
+type AttachedImage = {
+  file: File;
+  previewUrl: string;
+};
+
+function scopeToKey(scope: TweetAiAuthScope | null): string {
+  if (!scope) return '';
+  return scope.kind === 'member'
+    ? `member:${scope.teamId}:${scope.eventId}:${scope.accessToken ?? ''}`
+    : `portal:${scope.token}`;
+}
+
+function createObjectUrlSafe(file: File): string {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+  return URL.createObjectURL(file);
+}
+
+function revokeObjectUrlSafe(url: string | null | undefined): void {
+  if (!url) return;
+  if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function TaskAiQuickBar({
+  client,
+  scope,
+  disabled = false,
+  aiPanelOpen,
+  hasPreservedDraft,
+  clearSignal,
+  capabilitiesOverride,
+  parseOverride,
+  onToggleAiPanel,
+  onParseSuccess,
+  onScrapeFallback,
+  onReopenDraft,
+}: TaskAiQuickBarProps) {
+  const [link, setLink] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState('');
+  const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
+  const [parsing, setParsing] = useState(false);
+  const [error, setError] = useState('');
+  const [urlPulseKey, setUrlPulseKey] = useState(0);
+  const [urlAnnouncement, setUrlAnnouncement] = useState('');
+  const [imagePopoverOpen, setImagePopoverOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const promptInputRef = useRef<HTMLInputElement | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const attachedImageRef = useRef<AttachedImage | null>(null);
+  const announcementTimerRef = useRef<number | null>(null);
+  const dragDepthRef = useRef(0);
+  const lastClearSignalRef = useRef(clearSignal);
+  const capabilitiesCacheRef = useRef<{ scopeKey: string; data: TweetAiCapabilities } | null>(null);
+
+  attachedImageRef.current = attachedImage;
+
+  const replaceAttachedImage = useCallback((file: File | null) => {
+    setAttachedImage(prev => {
+      if (prev) revokeObjectUrlSafe(prev.previewUrl);
+      if (!file) return null;
+      return { file, previewUrl: createObjectUrlSafe(file) };
+    });
+  }, []);
+
+  const clearAttachedImage = useCallback(() => {
+    setAttachedImage(prev => {
+      if (prev) revokeObjectUrlSafe(prev.previewUrl);
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (clearSignal === lastClearSignalRef.current) return;
+    lastClearSignalRef.current = clearSignal;
+    if (clearSignal <= 0) return;
+    setLink(null);
+    setPrompt('');
+    clearAttachedImage();
+    setImagePopoverOpen(false);
+    setError('');
+  }, [clearSignal, clearAttachedImage]);
+
+  useEffect(() => {
+    return () => {
+      if (activeAbortRef.current) {
+        activeAbortRef.current.abort();
+        activeAbortRef.current = null;
+      }
+      if (announcementTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(announcementTimerRef.current);
+        announcementTimerRef.current = null;
+      }
+      const current = attachedImageRef.current;
+      if (current) {
+        revokeObjectUrlSafe(current.previewUrl);
+      }
+    };
+  }, []);
+
+  const scheduleAnnouncementClear = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (announcementTimerRef.current !== null) {
+      window.clearTimeout(announcementTimerRef.current);
+    }
+    announcementTimerRef.current = window.setTimeout(() => {
+      setUrlAnnouncement('');
+      announcementTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  const bumpUrlAnnouncement = useCallback(() => {
+    setUrlPulseKey(prev => prev + 1);
+    setUrlAnnouncement('已收纳链接');
+    scheduleAnnouncementClear();
+  }, [scheduleAnnouncementClear]);
+
+  const handleLinkChange = useCallback((next: string | null) => {
+    setLink(next);
+    setError('');
+  }, []);
+
+  const resolveCapabilities = useCallback(
+    async (signal: AbortSignal): Promise<TweetAiCapabilities> => {
+      if (capabilitiesOverride) return capabilitiesOverride;
+      const scopeKey = scopeToKey(scope);
+      const cached = capabilitiesCacheRef.current;
+      if (cached && cached.scopeKey === scopeKey && scopeKey !== '') {
+        return cached.data;
+      }
+      if (!client || !scope) {
+        throw new Error('当前暂不可使用 AI 解析填单功能。');
+      }
+      const data = await fetchTweetAiCapabilities(client, scope, signal);
+      capabilitiesCacheRef.current = { scopeKey, data };
+      return data;
+    },
+    [capabilitiesOverride, client, scope],
+  );
+
+  const triggerQuickParse = useCallback(async () => {
+    if (parsing || disabled) return;
+    if (!hasQuickBarContent({ link, prompt, hasImage: Boolean(attachedImage) })) return;
+
+    setError('');
+    setParsing(true);
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+
+    try {
+      let caps: TweetAiCapabilities;
+      try {
+        caps = await resolveCapabilities(controller.signal);
+      } catch (capErr) {
+        if (controller.signal.aborted) return;
+        const message = capErr instanceof Error && capErr.message
+          ? capErr.message
+          : '当前暂不可使用 AI 解析填单功能。';
+        setError(message);
+        return;
+      }
+
+      let encodedImage = null;
+      const activeModel = caps.models[0];
+      if (
+        attachedImage
+        && caps.enabled
+        && caps.allowVision
+        && activeModel
+        && activeModel.supportsVision
+      ) {
+        try {
+          encodedImage = await fileToManualTweetImageInput(attachedImage.file, controller.signal);
+        } catch (encodeErr) {
+          if (controller.signal.aborted) return;
+          const message = encodeErr instanceof Error && encodeErr.message
+            ? encodeErr.message
+            : '无法处理所选图片，请重新选择或粘贴品书图。';
+          setError(message);
+          return;
+        }
+      }
+
+      const built = buildQuickBarParseRequest({
+        link,
+        prompt,
+        encodedImage,
+        hasRawImage: Boolean(attachedImage),
+        capabilities: caps,
+      });
+
+      if (!built.ok) {
+        setError(built.error);
+        return;
+      }
+
+      let result: TweetAiParseResult;
+      try {
+        result = parseOverride
+          ? await parseOverride(built.input, controller.signal)
+          : await parseTweetAiAutofill(client!, scope!, built.input, controller.signal);
+      } catch (parseErr) {
+        if (controller.signal.aborted) return;
+        if (isQuickBarScrapeFallbackError(parseErr)) {
+          const detected = detectTweetUrlInText(link);
+          if (detected) {
+            onScrapeFallback({
+              tweetUrl: detected.canonicalUrl,
+              userPurchaseNote: prompt.trim(),
+              manualImageFile: attachedImage?.file ?? null,
+              scrapeMessage: DEFAULT_SCRAPE_FALLBACK_MESSAGE,
+            });
+            return;
+          }
+        }
+        const message = parseErr instanceof Error && parseErr.message
+          ? parseErr.message
+          : '识别失败，请稍后重试。';
+        setError(message);
+        return;
+      }
+
+      if (controller.signal.aborted) return;
+
+      if (result.status === 'scrape_unavailable') {
+        onScrapeFallback({
+          tweetUrl: result.tweetUrl || (link ?? ''),
+          userPurchaseNote: prompt.trim(),
+          manualImageFile: attachedImage?.file ?? null,
+          scrapeMessage: DEFAULT_SCRAPE_FALLBACK_MESSAGE,
+        });
+        return;
+      }
+
+      if (result.status === 'ok') {
+        onParseSuccess({
+          result,
+          manualFiles: built.sentImage && attachedImage ? [attachedImage.file] : [],
+          fallbackBoothInfoUrl: built.fallbackBoothInfoUrl,
+          hasPersonalPurchaseNote: built.hasPersonalPurchaseNote,
+          capabilities: caps,
+        });
+      }
+    } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+        setParsing(false);
+      }
+    }
+  }, [
+    parsing,
+    disabled,
+    link,
+    prompt,
+    attachedImage,
+    resolveCapabilities,
+    parseOverride,
+    client,
+    scope,
+    onScrapeFallback,
+    onParseSuccess,
+  ]);
+
+  const cancelParse = useCallback(() => {
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+    setParsing(false);
+  }, []);
+
+  const handlePromptPaste = useCallback(
+    (event: ClipboardEvent<HTMLInputElement>) => {
+      if (disabled || parsing) return;
+      const data = event.clipboardData;
+      if (!data) return;
+
+      let imageFile = pickSingleQuickBarImageFile(data.files);
+      if (!imageFile && data.items) {
+        const fromItems: File[] = [];
+        for (let i = 0; i < data.items.length; i += 1) {
+          const item = data.items[i];
+          if (item && item.kind === 'file') {
+            const file = item.getAsFile();
+            if (file) fromItems.push(file);
+          }
+        }
+        imageFile = pickSingleQuickBarImageFile(fromItems);
+      }
+
+      if (imageFile) {
+        event.preventDefault();
+        replaceAttachedImage(imageFile);
+        setError('');
+        return;
+      }
+
+      const pastedText = data.getData('text') ?? '';
+      if (!pastedText) return;
+
+      const target = event.currentTarget;
+      const selectionStart = target.selectionStart ?? prompt.length;
+      const selectionEnd = target.selectionEnd ?? prompt.length;
+      const outcome = applyQuickBarTextPaste({
+        currentPrompt: prompt,
+        selectionStart,
+        selectionEnd,
+        pastedText,
+      });
+
+      if (outcome.didExtractUrl && outcome.extractedUrl) {
+        event.preventDefault();
+        setLink(outcome.extractedUrl);
+        setPrompt(outcome.nextPrompt);
+        setError('');
+        bumpUrlAnnouncement();
+      }
+    },
+    [disabled, parsing, prompt, replaceAttachedImage, bumpUrlAnnouncement],
+  );
+
+  const handlePromptKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== 'Enter') return;
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      const ready = hasQuickBarContent({ link, prompt, hasImage: Boolean(attachedImage) });
+      if (ready && !parsing && !disabled) {
+        event.preventDefault();
+        void triggerQuickParse();
+      }
+    },
+    [link, prompt, attachedImage, parsing, disabled, triggerQuickParse],
+  );
+
+  const handleFileInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.currentTarget.files;
+      const picked = pickSingleQuickBarImageFile(files);
+      if (picked) {
+        replaceAttachedImage(picked);
+        setError('');
+      }
+      event.currentTarget.value = '';
+    },
+    [replaceAttachedImage],
+  );
+
+  const openFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleCapsuleDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (disabled || parsing) return;
+    if (!event.dataTransfer || !Array.from(event.dataTransfer.types ?? []).includes('Files')) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragOver(true);
+  }, [disabled, parsing]);
+
+  const handleCapsuleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (disabled || parsing) return;
+    if (!event.dataTransfer) return;
+    if (!Array.from(event.dataTransfer.types ?? []).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }, [disabled, parsing]);
+
+  const handleCapsuleDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragOver(false);
+  }, []);
+
+  const handleCapsuleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setDragOver(false);
+      if (disabled || parsing) return;
+      if (!event.dataTransfer) return;
+      const picked = pickSingleQuickBarImageFile(event.dataTransfer.files);
+      if (picked) {
+        replaceAttachedImage(picked);
+        setError('');
+      }
+    },
+    [disabled, parsing, replaceAttachedImage],
+  );
+
+  const handleCapsulePaste = useCallback(
+    (event: ClipboardEvent<HTMLDivElement>) => {
+      if (disabled || parsing) return;
+      if (event.target instanceof HTMLInputElement) return;
+      const data = event.clipboardData;
+      if (!data) return;
+      let imageFile = pickSingleQuickBarImageFile(data.files);
+      if (!imageFile && data.items) {
+        const fromItems: File[] = [];
+        for (let i = 0; i < data.items.length; i += 1) {
+          const item = data.items[i];
+          if (item && item.kind === 'file') {
+            const file = item.getAsFile();
+            if (file) fromItems.push(file);
+          }
+        }
+        imageFile = pickSingleQuickBarImageFile(fromItems);
+      }
+      if (imageFile) {
+        event.preventDefault();
+        replaceAttachedImage(imageFile);
+        setError('');
+      }
+    },
+    [disabled, parsing, replaceAttachedImage],
+  );
+
+  const actionMode = resolveQuickBarActionMode({
+    link,
+    prompt,
+    hasImage: Boolean(attachedImage),
+    parsing,
+  });
+
+  const actionLabel = actionMode === 'cancel'
+    ? '取消识别'
+    : actionMode === 'parse'
+      ? 'AI 添加'
+      : 'AI 添加';
+
+  const actionTitle = actionMode === 'cancel'
+    ? '点击取消当前识别'
+    : actionMode === 'parse'
+      ? '使用 AI 识别已输入内容并添加任务'
+      : aiPanelOpen
+        ? '关闭 AI 面板'
+        : '打开 AI 面板';
+
+  const handleActionClick = useCallback(() => {
+    if (actionMode === 'cancel') {
+      cancelParse();
+      return;
+    }
+    if (actionMode === 'parse') {
+      void triggerQuickParse();
+      return;
+    }
+    onToggleAiPanel();
+  }, [actionMode, cancelParse, triggerQuickParse, onToggleAiPanel]);
+
+  const showReopenButton = hasPreservedDraft && !parsing;
+  const dismissError = useCallback(() => setError(''), []);
+  const promptDisabled = disabled || parsing;
+
+  return (
+    <div
+      className="task-ai-quick-bar"
+      data-ui-root=""
+      data-ui-scene="crisp"
+    >
+      {showReopenButton && (
+        <Button
+          type="button"
+          variant="tonal"
+          size="sm"
+          scene="crisp"
+          className="task-ai-quick-bar-reopen"
+          onClick={onReopenDraft}
+          title="重新打开上次的 AI 识别草稿"
+        >
+          <Sparkles size={13} aria-hidden="true" />
+          查看识别草稿
+        </Button>
+      )}
+
+      <div
+        className="task-ai-quick-bar-capsule"
+        data-drag-over={dragOver ? 'true' : undefined}
+        data-parsing={parsing ? 'true' : undefined}
+        onDragEnter={handleCapsuleDragEnter}
+        onDragOver={handleCapsuleDragOver}
+        onDragLeave={handleCapsuleDragLeave}
+        onDrop={handleCapsuleDrop}
+        onPaste={handleCapsulePaste}
+      >
+        <BoothInfoUrlPopover
+          value={link}
+          onChange={handleLinkChange}
+          disabled={promptDisabled}
+          pulseKey={urlPulseKey}
+          announcement={urlAnnouncement}
+          align="start"
+          side="bottom"
+          title="推文或资讯链接"
+          placeholder="https://x.com/… 或任意网页链接"
+          ariaLabel="绑定推文或资讯链接"
+          boundAriaLabelPrefix="已绑定链接"
+          toastText="已收纳链接"
+          inputSrLabel="推文或资讯链接 URL"
+          className="task-ai-quick-bar-url"
+        />
+
+        <input
+          ref={promptInputRef}
+          type="text"
+          className="task-ai-quick-bar-input"
+          maxLength={2000}
+          placeholder="粘贴推文链接、提示词或图片…"
+          aria-label="AI 快捷输入：粘贴链接、提示词或图片"
+          value={prompt}
+          disabled={promptDisabled}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={event => {
+            setPrompt(event.currentTarget.value);
+            if (error) setError('');
+          }}
+          onPaste={handlePromptPaste}
+          onKeyDown={handlePromptKeyDown}
+        />
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+          hidden
+          onChange={handleFileInputChange}
+        />
+
+        {attachedImage ? (
+          <Popover open={imagePopoverOpen} onOpenChange={setImagePopoverOpen}>
+            <PopoverTrigger
+              disabled={promptDisabled}
+              render={
+                <button
+                  type="button"
+                  className="task-ai-quick-bar-thumb"
+                  data-has-image="true"
+                  aria-label="查看或替换已附图片"
+                  title="查看或替换已附图片"
+                  disabled={promptDisabled}
+                >
+                  <img
+                    src={attachedImage.previewUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="task-ai-quick-bar-thumb-img"
+                  />
+                  <span className="task-ai-quick-bar-thumb-dot" aria-hidden="true" />
+                </button>
+              }
+            />
+            <PopoverContent
+              scene="crisp"
+              side="bottom"
+              align="end"
+              className="task-ai-quick-image-popover"
+            >
+              <header className="task-ai-quick-image-head">
+                <PopoverTitle>已附品书图</PopoverTitle>
+                <PopoverClose
+                  render={
+                    <button
+                      type="button"
+                      className="task-ai-quick-image-close"
+                      aria-label="关闭预览"
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  }
+                />
+              </header>
+              <div className="task-ai-quick-image-preview">
+                <img
+                  src={attachedImage.previewUrl}
+                  alt="已附品书图预览"
+                  className="task-ai-quick-image-preview-img"
+                />
+              </div>
+              <p className="task-ai-quick-image-filename" title={attachedImage.file.name}>
+                {attachedImage.file.name || '未命名图片'}
+              </p>
+              <footer className="task-ai-quick-image-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  scene="crisp"
+                  onClick={() => {
+                    openFilePicker();
+                  }}
+                >
+                  替换图片
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  scene="crisp"
+                  className="task-ai-quick-image-remove"
+                  onClick={() => {
+                    clearAttachedImage();
+                    setImagePopoverOpen(false);
+                  }}
+                >
+                  移除图片
+                </Button>
+              </footer>
+            </PopoverContent>
+          </Popover>
+        ) : (
+          <button
+            type="button"
+            className="task-ai-quick-bar-image-btn"
+            aria-label="上传品书图片"
+            title="上传、粘贴或拖入品书图（最多 1 张）"
+            disabled={promptDisabled}
+            onClick={openFilePicker}
+          >
+            <ImagePlus size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      <button
+        type="button"
+        className="task-ai-quick-bar-btn"
+        data-mode={actionMode}
+        data-active={actionMode === 'toggle_panel' && aiPanelOpen ? 'true' : undefined}
+        aria-pressed={actionMode === 'toggle_panel' ? aiPanelOpen : undefined}
+        aria-busy={parsing || undefined}
+        disabled={disabled && actionMode !== 'cancel'}
+        title={actionTitle}
+        onClick={handleActionClick}
+      >
+        {actionMode === 'cancel' ? (
+          <Loader2 size={14} aria-hidden="true" className="task-ai-quick-bar-btn-spin" />
+        ) : (
+          <Sparkles size={14} aria-hidden="true" />
+        )}
+        <span>{actionLabel}</span>
+      </button>
+
+      {error && (
+        <div className="task-ai-quick-bar-error" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span className="task-ai-quick-bar-error-text">{error}</span>
+          <button
+            type="button"
+            className="task-ai-quick-bar-error-dismiss"
+            aria-label="关闭错误提示"
+            onClick={dismissError}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default TaskAiQuickBar;
