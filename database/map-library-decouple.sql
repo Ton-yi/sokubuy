@@ -3,7 +3,8 @@ begin;
 
 alter table private.event_map_halls
   add column if not exists published_draft_revision integer
-    check (published_draft_revision is null or published_draft_revision > 0);
+    check (published_draft_revision is null or published_draft_revision > 0),
+  add column if not exists published_version_id uuid;
 
 -- Compare the receipt text to a stored integer so malformed or oversized values cannot be cast.
 create function private.activity_map_receipt_revision(p_team_id uuid,p_event_id uuid,p_map_id uuid,p_draft_id uuid)
@@ -13,7 +14,7 @@ returns integer language sql stable strict security invoker set search_path='' a
   join private.map_draft_versions v on (v.team_id,v.draft_id)=(cr.team_id,p_draft_id)
     and v.revision::text=cr.payload->>'sourceRevision'
   where (cr.team_id,cr.event_id)=(p_team_id,p_event_id)
-    and cr.command_type in ('apply_activity_map_for_day','apply_activity_map_copy_for_day')
+    and cr.command_type in ('apply_activity_map','apply_activity_map_for_day','apply_activity_map_copy_for_day')
     and cr.result->>'published_map_id'=p_map_id::text and cr.payload->>'sourceId'=p_draft_id::text
     and (cr.payload->>'sourceRevision') ~ '^[1-9][0-9]*$'
   order by cr.created_at desc,cr.operation_id limit 1;
@@ -21,7 +22,7 @@ $$;
 revoke all on function private.activity_map_receipt_revision(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 
 with live as (
-  select c.team_id,c.event_id,c.hall_id,c.event_day,
+  select c.team_id,c.event_id,c.hall_id,c.event_day,m.template_version_id,
     case when r.source_template_id=c.draft_id then r.source_template_revision
       when r.map_id is null then private.activity_map_receipt_revision(c.team_id,c.event_id,m.id,c.draft_id) end as revision
   from private.event_map_halls c
@@ -32,7 +33,7 @@ with live as (
     =(m.team_id,m.event_id,m.id,m.template_version_id)
   where c.draft_id is not null and c.published_draft_revision is null
 )
-update private.event_map_halls c set published_draft_revision=live.revision from live
+update private.event_map_halls c set published_draft_revision=live.revision,published_version_id=live.template_version_id from live
 where (c.team_id,c.event_id,c.hall_id)=(live.team_id,live.event_id,live.hall_id)
   and c.event_day is not distinct from live.event_day and live.revision is not null;
 
@@ -381,6 +382,7 @@ create function private.apply_activity_map_for_day_impl(p_team_id uuid,p_event_i
 language plpgsql volatile security invoker set search_path='' as $$
 declare
   v_command constant text:=case when p_detach_team_template then 'apply_activity_map_copy_for_day' else 'apply_activity_map_for_day' end;
+  v_existing_command text;
   v_payload jsonb:=jsonb_build_object('eventId',p_event_id,'hallId',p_hall_id,'sourceId',p_source_id,
     'sourceRevision',p_source_revision,'expectedConfigurationRevision',p_expected_configuration_revision,'eventDay',p_event_day);
   v_actor uuid;
@@ -414,10 +416,12 @@ begin
     raise exception 'Choose a saved map revision and the current activity hall configuration.' using errcode='22023';
   end if;
   v_actor:=private.lock_map_asset_scope(p_team_id,p_event_id,'write');
-  -- A tab can retry an operation that committed before the command names were split.
-  if not p_detach_team_template and exists(select 1 from private.map_asset_command_receipts cr
-    where (cr.team_id,cr.operation_id,cr.command_type)=(p_team_id,p_operation_id,'apply_activity_map')) then
-    return private.map_asset_replay(p_team_id,p_operation_id,v_actor,'apply_activity_map',v_payload);
+  -- A copy request can retry an apply committed through the fallback RPC.
+  select cr.command_type into v_existing_command from private.map_asset_command_receipts cr
+    where (cr.team_id,cr.operation_id)=(p_team_id,p_operation_id)
+      and cr.command_type in ('apply_activity_map','apply_activity_map_for_day');
+  if found then
+    return private.map_asset_replay(p_team_id,p_operation_id,v_actor,v_existing_command,v_payload);
   end if;
   v_result:=private.map_asset_replay(p_team_id,p_operation_id,v_actor,v_command,v_payload);
   if v_result is not null then return v_result; end if;
@@ -496,7 +500,14 @@ begin
       values(p_team_id,p_event_id,p_source_id,p_source_revision,v_now)
       on conflict (team_id,event_id,template_id,template_revision) do update set removed_at=null where pin.removed_at is not null;
   end if;
+  v_content_hash:=encode(sha256(convert_to(private.event_map_snapshot_json(1,v_cells,v_units,v_rules,v_background,v_groups,v_zoom_rule,v_label_style)::text,'UTF8')),'hex');
+  insert into public.map_templates(team_id,hall_id,name,event_id) values(p_team_id,p_hall_id,v_name,p_event_id)
+    returning id into v_template_id;
+  insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,groups,zoom_rule,label_style,content_hash,published_at)
+    values(p_team_id,v_template_id,1,'published',v_cells,v_units,v_rules,v_background,v_groups,v_zoom_rule,v_label_style,v_content_hash,v_now)
+    returning id into v_version_id;
   update private.event_map_halls c set draft_id=v_effective_id,published_draft_revision=v_effective_revision,
+    published_version_id=case when v_effective_id is not null then v_version_id end,
     applied_template_id=case when v_effective_id is null then p_source_id end,
     applied_template_revision=case when v_effective_id is null then p_source_revision end,
     applied_template_at=case when v_effective_id is null then v_now end,
@@ -504,12 +515,6 @@ begin
     where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,p_hall_id) and c.event_day is not distinct from v_day
     returning * into strict v_configuration;
 
-  v_content_hash:=encode(sha256(convert_to(private.event_map_snapshot_json(1,v_cells,v_units,v_rules,v_background,v_groups,v_zoom_rule,v_label_style)::text,'UTF8')),'hex');
-  insert into public.map_templates(team_id,hall_id,name,event_id) values(p_team_id,p_hall_id,v_name,p_event_id)
-    returning id into v_template_id;
-  insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,groups,zoom_rule,label_style,content_hash,published_at)
-    values(p_team_id,v_template_id,1,'published',v_cells,v_units,v_rules,v_background,v_groups,v_zoom_rule,v_label_style,v_content_hash,v_now)
-    returning id into v_version_id;
   insert into public.event_maps(team_id,event_id,hall_id,event_day,template_version_id,name)
     values(p_team_id,p_event_id,p_hall_id,v_day,v_version_id,v_name) returning id into v_map_id;
   insert into public.event_booths(team_id,event_id,event_map_id,cell_key,unit_suffix,normalized_booth_code,geometry)
@@ -687,18 +692,17 @@ begin
         where (team_id,id)=(p_team_id,p_template_id);
     end if;
   end if;
-  update private.event_map_halls c set draft_id=v_effective_id,published_draft_revision=v_effective_revision,
-    applied_template_id=null,applied_template_revision=null,applied_template_at=null,
-    revision=c.revision+1,updated_at=v_now,updated_by=v_actor
-    where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,v_map.hall_id)
-      and c.event_day is not distinct from v_map.event_day;
-
   select * into strict v_version from public.template_versions v where (v.team_id,v.id)=(p_team_id,v_map.template_version_id);
   v_content_hash := encode(sha256(convert_to(private.event_map_snapshot_json(1,v_cells,v_units,v_rules,v_background,v_groups,v_zoom_rule,v_label_style)::text,'UTF8')),'hex');
   insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,groups,zoom_rule,label_style,content_hash,published_at)
     values (p_team_id,v_version.template_id,
       (select max(v.version)+1 from public.template_versions v where (v.team_id,v.template_id)=(p_team_id,v_version.template_id)),
       'published',v_cells,v_units,v_rules,v_background,v_groups,v_zoom_rule,v_label_style,v_content_hash,now()) returning id into v_version_id;
+  update private.event_map_halls c set draft_id=v_effective_id,published_draft_revision=v_effective_revision,
+    published_version_id=v_version_id,applied_template_id=null,applied_template_revision=null,applied_template_at=null,
+    revision=c.revision+1,updated_at=v_now,updated_by=v_actor
+    where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,v_map.hall_id)
+      and c.event_day is not distinct from v_map.event_day;
   insert into private.event_map_replacements(team_id,event_id,map_id,previous_version_id,replacement_version_id,
       source_template_id,source_template_revision,previous_map,previous_booths,replaced_by)
     select p_team_id,p_event_id,v_map.id,v_map.template_version_id,v_version_id,v_effective_id,v_effective_revision,
@@ -799,7 +803,8 @@ begin
   end if;
   select * into v_draft from private.map_drafts d
     where (d.team_id,d.event_id,d.id)=(p_team_id,p_event_id,v_configuration.draft_id) and d.archived_at is null for update;
-  if found and (v_map.id is null or (v_replacement.map_id is null and v_configuration.applied_template_id is null)
+  if found and (v_map.id is null or v_configuration.published_version_id=v_map.template_version_id
+    or (v_replacement.map_id is null and v_configuration.applied_template_id is null)
     or v_replacement.source_template_id=v_draft.id) then
     if v_replacement.source_template_id=v_draft.id then
       v_proven_rev:=v_replacement.source_template_revision;
@@ -810,10 +815,11 @@ begin
       update private.map_drafts set source_template_id=null,source_template_revision=null,source_applied_at=null
         where (team_id,id)=(p_team_id,v_draft.id);
     end if;
-    if v_draft.source_template_id is not null or (v_configuration.published_draft_revision is null and v_proven_rev is not null) then
+    if v_draft.source_template_id is not null or (v_configuration.published_draft_revision is null and v_proven_rev is not null)
+      or (v_map.id is not null and v_configuration.published_version_id is distinct from v_map.template_version_id) then
       if v_configuration.revision>=2147483647 then raise exception 'The hall revision limit was reached.' using errcode='40001'; end if;
       update private.event_map_halls c set revision=c.revision+1,updated_at=v_now,updated_by=v_actor,
-        published_draft_revision=coalesce(c.published_draft_revision,v_proven_rev)
+        published_draft_revision=coalesce(v_proven_rev,c.published_draft_revision),published_version_id=v_map.template_version_id
         where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,p_hall_id) and c.event_day is not distinct from v_day
         returning * into strict v_configuration;
     end if;
@@ -856,7 +862,7 @@ begin
     elsif v_configuration.revision>=2147483647 then
       raise exception 'The hall revision limit was reached.' using errcode='40001';
     end if;
-    update private.event_map_halls c set draft_id=v_copy.draft_id,published_draft_revision=1,
+    update private.event_map_halls c set draft_id=v_copy.draft_id,published_draft_revision=1,published_version_id=v_map.template_version_id,
       applied_template_id=null,applied_template_revision=null,applied_template_at=null,
       revision=c.revision+1,updated_at=v_now,updated_by=v_actor
       where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,p_hall_id) and c.event_day is not distinct from v_day

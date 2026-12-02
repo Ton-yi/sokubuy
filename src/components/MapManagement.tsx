@@ -8,7 +8,7 @@ import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-se
 import { activityCopyApplyLabel, activityDraftLabel, activityIndependentTemplateLabel, activityUnsyncedEditLabel,
   appliedUseOnDay, confirmApplyLabel, confirmCopyApplyLabel, eventDayLabel, liveMapLabel, replacementCheckKey,
   replacementConfirmState, teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
-import type { EventMapRow, HallRow, MapReplacementPreview } from '../lib/event-maps.ts';
+import { MapReplacementSourceMissingError, type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { operationId } from '../lib/id.ts';
 import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
@@ -87,6 +87,7 @@ export type MapManagementProps = {
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) => Promise<void>;
   onUnapplyTemplate?: (hall: HallRow) => Promise<void>;
   onPreviewReplacement?: (template: CloudMapDraft, map: EventMapRow) => Promise<MapReplacementPreview>;
+  onPinLegacyReplacement?: (template: CloudMapDraft) => Promise<void>;
   onViewActivityMap?: (map: EventMapRow) => void | Promise<void>;
   onEditActivityMap?: (target: {
     hall: HallRow;
@@ -244,7 +245,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   activityMapDrafts = [], publishedActivityRevisions, activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onUnapplyTemplate,
-  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary,
+  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary,
   onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const [tab, setTab] = useState(initialTab);
   const [venueId, setVenueId] = useState('');
@@ -256,6 +257,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const [hallName, setHallName] = useState('');
   const [replacementResult, setReplacementResult] = useState<{ key: string; preview: MapReplacementPreview }>();
   const [replacementChecking, setReplacementChecking] = useState<string>();
+  const [replacementNeedsPinKey, setReplacementNeedsPinKey] = useState<string>();
   const replacementRequest = useRef(0);
   const autoCheckedReplacement = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
@@ -355,6 +357,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     autoCheckedReplacement.current = undefined;
     setReplacementResult(undefined);
     setReplacementChecking(undefined);
+    setReplacementNeedsPinKey(undefined);
   }
   function openModal(next: ModalState) {
     if (blocked) return;
@@ -366,7 +369,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   }
   function closeModal() { if (!blocked) { resetReplacementCheck(); setModal(returnPicker); setActionError(''); } }
 
-  /** Runs the booth-match preview for the open apply modal. Results for a closed or switched modal are discarded. */
+  /** Runs the booth-match preview for the open apply modal. Strictly read-only; results for a closed or switched modal are discarded. */
   function checkReplacement() {
     if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPreviewReplacement || blocked || actionInFlight.current) return;
     const key = replacementKey, template = modal.template, map = applyMap;
@@ -374,8 +377,36 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const current = () => mounted.current && replacementRequest.current === request;
     setReplacementResult(undefined);
     setReplacementChecking(key);
+    setReplacementNeedsPinKey(undefined);
     void act(async () => {
       try {
+        const preview = await onPreviewReplacement(template, map);
+        if (current()) setReplacementResult({ key, preview });
+      } catch (failure) {
+        if (current()) {
+          if (failure instanceof MapReplacementSourceMissingError && !template.eventId && onPinLegacyReplacement) {
+            setReplacementNeedsPinKey(key);
+            throw new Error('当前数据库尚未完成解耦升级，核对摊位前需先将此模板加入本活动。');
+          }
+          throw failure;
+        }
+      } finally {
+        if (current()) setReplacementChecking(undefined);
+      }
+    });
+  }
+
+  function pinLegacyAndCheckReplacement() {
+    if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPinLegacyReplacement || !onPreviewReplacement || blocked || actionInFlight.current) return;
+    const key = replacementKey, template = modal.template, map = applyMap;
+    const request = ++replacementRequest.current;
+    const current = () => mounted.current && replacementRequest.current === request;
+    setReplacementResult(undefined);
+    setReplacementChecking(key);
+    setReplacementNeedsPinKey(undefined);
+    void act(async () => {
+      try {
+        await onPinLegacyReplacement(template);
         const preview = await onPreviewReplacement(template, map);
         if (current()) setReplacementResult({ key, preview });
       } catch (failure) {
@@ -493,9 +524,10 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
 
     // Activity view — split by tab.
     if (appliedTab) {
+      const displayedUse = context?.displayedUse ?? dayUse ?? uses[uses.length - 1];
       const draftEventDay = isActivityDraft && selectedConfiguration?.draft?.id === template.id
         ? day
-        : (dayUse?.eventDay ?? uses[0]?.eventDay ?? day);
+        : (displayedUse?.eventDay ?? day);
       const onCurrentDay = draftEventDay === day;
       const draftDayNumber = activity?.days?.find(entry => entry.date === draftEventDay)?.number
         ?? (onCurrentDay ? activity?.dayNumber : undefined);
@@ -504,11 +536,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         ? undefined
         : isActivityDraft
           ? (onCurrentDay && selectedConfiguration?.draft?.id === template.id ? selectedConfiguration.published : undefined)
-          : dayUse?.published
-            ? selectedConfiguration?.published
-            : uses.some(use => use.published && use.eventDay === draftEventDay)
-              ? activity?.publishedMaps?.find(map => map.hall?.id === selectedHall.id && (map.event_day ?? null) === draftEventDay)
-              : undefined;
+          : displayedUse?.published
+            ? (onCurrentDay
+              ? selectedConfiguration?.published
+              : activity?.publishedMaps?.find(map => map.hall?.id === selectedHall.id && (map.event_day ?? null) === draftEventDay))
+            : undefined;
       const liveRev = selectedHall ? publishedRevisionFor(selectedHall.id, draftEventDay, template.id) : undefined;
       const hasUnsyncedActivityEdits = Boolean(
         isActivityDraft && selectedHall && onCurrentDay && selectedConfiguration?.published &&
@@ -522,9 +554,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         const number = activity?.days?.find(entry => entry.date === use.eventDay)?.number ?? (use.eventDay === day ? activity?.dayNumber : undefined);
         const useDayLabel = eventDayLabel(number, use.eventDay);
         const useLiveRev = publishedRevisionFor(use.template.hallId ?? '', use.eventDay, use.template.id);
-        return use.published
-          ? liveMapLabel(useDayLabel, useLiveRev ?? use.template.revision)
-          : activityDraftLabel(useDayLabel, use.template.revision);
+        if (!use.published) return activityDraftLabel(useDayLabel, use.template.revision);
+        if (typeof useLiveRev === 'number') return liveMapLabel(useDayLabel, useLiveRev);
+        return use.template.eventId ? `${useDayLabel}线上生效中` : liveMapLabel(useDayLabel, use.template.revision);
       });
       const canOpenLocalDraft = isActivityDraft && onOpenActivityDraft;
       const canEditActivityMap = Boolean(
@@ -690,10 +722,18 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     if (live) {
       const sameTemplate = live.template.id === template.id;
       const liveHallId = modal.kind === 'apply' ? modal.hall.id : (live.template.hallId ?? selectedHall?.id ?? '');
-      const liveRev = publishedRevisionFor(liveHallId, live.eventDay, live.template.id) ?? live.template.revision;
-      labels.push({ text: liveMapLabel(modal.kind === 'apply' ? eventDayLabel(modal.dayNumber, modal.day) : currentDayLabel,
-        liveRev, sameTemplate ? undefined : live.template.file.name),
-      tone: sameTemplate && liveRev === template.revision ? 'live' : 'stale' });
+      const provenLiveRev = publishedRevisionFor(liveHallId, live.eventDay, live.template.id);
+      const liveDayLabel = modal.kind === 'apply' ? eventDayLabel(modal.dayNumber, modal.day) : currentDayLabel;
+      if (live.template.eventId && typeof provenLiveRev !== 'number') {
+        labels.push({
+          text: sameTemplate ? `${liveDayLabel}线上生效中` : `${liveDayLabel}线上 · ${live.template.file.name}`,
+          tone: 'stale',
+        });
+      } else {
+        const liveRev = provenLiveRev ?? live.template.revision;
+        labels.push({ text: liveMapLabel(liveDayLabel, liveRev, sameTemplate ? undefined : live.template.file.name),
+          tone: sameTemplate && liveRev === template.revision ? 'live' : 'stale' });
+      }
     }
     return labels;
   }
@@ -1012,7 +1052,9 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <Pencil size={15} />编辑模板
             </button>}
           {modal.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty && <>
-            {replacing && onPreviewReplacement && !checkingReplacement && <button type="button" className="map-management-button"
+            {replacing && replacementNeedsPinKey === replacementKey && onPinLegacyReplacement && !checkingReplacement && <button type="button" className="map-management-button"
+              disabled={activityMutationDisabled} onClick={pinLegacyAndCheckReplacement}>加入本活动并核对</button>}
+            {replacing && replacementNeedsPinKey !== replacementKey && onPreviewReplacement && !checkingReplacement && <button type="button" className="map-management-button"
               disabled={activityMutationDisabled} onClick={checkReplacement}>{replacementPreview ? '重新核对' : '核对摊位匹配'}</button>}
             {onApplyTemplate && <button type="button"
               className={`map-management-button is-primary${replacing && replacementGate.allowed ? ' is-ready' : ''}`}

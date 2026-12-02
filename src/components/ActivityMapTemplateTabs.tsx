@@ -12,7 +12,7 @@ const tabs = [
 ] as const satisfies readonly { id: ActivityTemplateTab; label: string }[];
 type Tab = ActivityTemplateTab;
 
-export type ActivityTemplateRenderContext = { tab: Tab };
+export type ActivityTemplateRenderContext = { tab: Tab; displayedUse?: AppliedActivityMapTemplate };
 
 type Props = {
   hallId: string;
@@ -79,7 +79,10 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
       </p>}
       {showLegacyFallback ? legacyLiveFallback
         : shown.length ? <div className="map-management-template-grid">
-          {shown.map(({ template, uses }) => renderTemplate(template, uses, { tab: activeTab }))}
+          {shown.map(({ template, uses }) => renderTemplate(template, uses, {
+            tab: activeTab,
+            displayedUse: activeTab === 'applied' ? (uses.find(use => use.eventDay === currentDay) ?? uses[uses.length - 1]) : undefined,
+          }))}
         </div> : !loading && <div className="map-management-empty">
           <MapIcon size={28} aria-hidden="true" />
           <strong>{activeTab === 'applied' ? '本活动还没有此展厅的独立地图模板' : '团队模板库中此展厅还没有地图模板'}</strong>

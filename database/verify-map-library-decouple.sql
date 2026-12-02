@@ -95,6 +95,13 @@ declare
   v_map uuid;
   v_version uuid;
   v_west_map uuid;
+  v_legacy_apply_op uuid:=gen_random_uuid();
+  v_expected_revision integer;
+  v_receipt_draft uuid:=gen_random_uuid();
+  v_receipt_map uuid;
+  v_legacy_result jsonb;
+  v_recovered_draft uuid;
+  v_draft_count integer;
   v_draft_before jsonb;
   v_history_before jsonb;
   v_activity uuid;
@@ -306,7 +313,7 @@ begin
   reset role;
   update private.map_drafts set source_template_id=v_team_source,source_template_revision=1,source_applied_at=now()
     where (team_id,id)=(v_team,v_legacy_draft);
-  update private.event_map_halls set published_draft_revision=null where draft_id=v_legacy_draft;
+  update private.event_map_halls set published_draft_revision=null,published_version_id=null where draft_id=v_legacy_draft;
   -- Neither an out-of-range number nor a well-formed but missing revision proves a publication.
   insert into private.map_asset_command_receipts(team_id,operation_id,actor_id,command_type,event_id,payload,result)
     select v_team,gen_random_uuid(),v_owner,'apply_activity_map_for_day',v_legacy_event,
@@ -465,7 +472,7 @@ begin
       where draft_revision=3 and published_draft_revision=2),'legacy upload priority and publication of older revision');
 
   reset role;
-  update private.event_map_halls set draft_id=null,published_draft_revision=null,
+  update private.event_map_halls set draft_id=null,published_draft_revision=null,published_version_id=null,
     applied_template_id=v_template,applied_template_revision=1,applied_template_at=now()
     where (team_id,event_id,hall_id)=(v_team,v_event,v_hall) and event_day=v_day;
   set local role authenticated;
@@ -509,10 +516,13 @@ begin
       null,'create_new',null,0,'Unexpected background',gen_random_uuid(),v_hash,v_path,v_version);
     raise exception 'Attached an image to a publication without a background.';
   exception when invalid_parameter_value then null; end;
-  v_result:=public.apply_activity_map_for_day(v_team,v_event,v_hall,v_team_source,1,0,gen_random_uuid(),v_day+1);
+  v_apply_op:=gen_random_uuid();
+  v_result:=public.apply_activity_map_for_day(v_team,v_event,v_hall,v_team_source,1,0,v_apply_op,v_day+1);
   perform pg_temp.map_check(v_result @> jsonb_build_object('draft',null,'draft_id',null,'published_draft_revision',null,
     'source_template_id',v_team_source,'source_template_revision',1) and v_result->>'source_applied_at' is not null,
     'legacy apply returns the selected team template and a null draft');
+  perform pg_temp.map_check(public.apply_activity_map_copy_for_day(v_team,v_event,v_hall,v_team_source,1,0,v_apply_op,v_day+1)=v_result,
+    'copy retry replays an apply_activity_map_for_day fallback without detaching the team template');
   begin
     perform public.preview_event_map_replacement(v_team,v_event,(v_result->>'published_map_id')::uuid,v_activity,2);
     raise exception 'Preview accepted a draft from another day of the same activity.';
@@ -521,14 +531,55 @@ begin
   perform public.save_map_draft(v_team,v_event,v_stray_draft,1,v_edit-'background',
     v_location||jsonb_build_object('hallId',v_other_hall,'hallName','West'),null,gen_random_uuid());
   reset role;
-  update private.event_map_halls set published_draft_revision=null where draft_id=v_stray_draft;
+  perform pg_temp.map_check(exists(select 1 from private.event_map_halls where draft_id=v_stray_draft and published_version_id=v_version),
+    'direct apply stored the live version');
+  update private.event_map_halls set published_draft_revision=null,published_version_id=null where draft_id=v_stray_draft;
   set local role authenticated;
+  -- This separate publication has only a pre-migration receipt, with the original payload and response shape.
+  perform public.save_map_draft(v_team,v_legacy_event,v_receipt_draft,0,v_file-'background',
+    v_location||jsonb_build_object('hallId',v_other_hall,'hallName','West'),null,gen_random_uuid());
+  reset role;
+  insert into public.event_members(team_id,event_id,user_id,role) values(v_team,v_legacy_event,v_lead,'lead');
+  select revision into strict v_expected_revision from private.event_map_halls where draft_id=v_receipt_draft;
+  v_receipt_map:=pg_temp.legacy_publication(v_team,v_legacy_event,v_other_hall,v_file-'background','{}');
+  update private.event_map_halls set revision=revision+1 where draft_id=v_receipt_draft;
+  select (private.event_map_configuration_row(c)-'published_draft_revision')||
+    jsonb_build_object('draft_id',null,'draft_revision',null,'draft_name',null,'draft',null,'booth_count',2,'map_revision','1')
+    into strict v_legacy_result from private.event_map_halls c where c.draft_id=v_receipt_draft;
+  insert into private.map_asset_command_receipts(team_id,operation_id,actor_id,command_type,event_id,payload,result)
+    values(v_team,v_legacy_apply_op,v_owner,'apply_activity_map',v_legacy_event,
+      jsonb_build_object('eventId',v_legacy_event,'hallId',v_other_hall,'sourceId',v_receipt_draft,'sourceRevision',1,
+        'expectedConfigurationRevision',v_expected_revision,'eventDay',null),v_legacy_result);
+  set local role authenticated;
+  perform public.save_map_draft(v_team,v_legacy_event,v_receipt_draft,1,v_edit-'background',
+    v_location||jsonb_build_object('hallId',v_other_hall,'hallName','West'),null,gen_random_uuid());
+  perform pg_temp.map_check(public.apply_activity_map_copy_for_day(v_team,v_legacy_event,v_other_hall,v_receipt_draft,1,
+    v_expected_revision,v_legacy_apply_op,null)=v_legacy_result,'copy retry returned the exact pre-migration response');
+  begin
+    perform public.apply_activity_map_copy_for_day(v_team,v_legacy_event,v_other_hall,v_receipt_draft,2,v_expected_revision,v_legacy_apply_op,null);
+    raise exception 'Replayed a historical receipt with a different payload.';
+  exception when invalid_parameter_value then null; end;
+  perform pg_temp.map_actor(v_lead);
+  begin
+    perform public.apply_activity_map_copy_for_day(v_team,v_legacy_event,v_other_hall,v_receipt_draft,1,v_expected_revision,v_legacy_apply_op,null);
+    raise exception 'Replayed another actor''s historical receipt.';
+  exception when invalid_parameter_value then null; end;
+  perform pg_temp.map_actor(v_owner);
+  perform pg_temp.map_check((select count(*)=1 and bool_and(m.id=v_receipt_map and tv.version=1)
+    from public.event_maps m join public.template_versions tv on tv.id=m.template_version_id
+    where (m.team_id,m.event_id,m.hall_id)=(v_team,v_legacy_event,v_other_hall) and m.event_day is null),
+    'cross-rollout retry preserved the single original publication');
+  v_result:=public.ensure_activity_map_template(v_team,v_legacy_event,v_other_hall,null,gen_random_uuid());
+  perform pg_temp.map_check(v_result @> jsonb_build_object('draft_id',v_receipt_draft,'draft_revision',2,'published_draft_revision',1),
+    'historical apply_activity_map receipt proves revision 1 after an edit to revision 2');
   v_result:=public.ensure_activity_map_template(v_team,v_event,v_other_hall,v_day,gen_random_uuid());
   perform pg_temp.map_check(v_result @> jsonb_build_object('draft_id',v_stray_draft,'draft_revision',2,'published_draft_revision',1),
     'the original apply receipt proves revision 1 after an unpublished edit');
 
   -- Legacy replace changed the live version and recorded team template B, leaving the hall pointing to A.
   reset role;
+  perform pg_temp.map_check(exists(select 1 from private.event_map_halls where draft_id=v_stray_draft
+    and published_version_id=v_version and published_draft_revision=1),'ensure persisted the proven publication');
   select to_jsonb(d) into strict v_draft_before from private.map_drafts d where d.id=v_stray_draft;
   select jsonb_agg(to_jsonb(v) order by v.revision) into v_history_before from private.map_draft_versions v
     where v.draft_id=v_stray_draft;
@@ -548,13 +599,31 @@ begin
     and v_result @> jsonb_build_object('published_map_id',v_west_map,'draft_revision',1,'published_draft_revision',1,
       'source_template_id',null,'draft',jsonb_build_object('event_id',v_event,'file',v_file-'background')),
     'materialized the live team replacement as a new independent activity draft');
+  v_recovered_draft:=(v_result->>'draft_id')::uuid;
   reset role;
   perform pg_temp.map_check(exists(select 1 from private.event_map_halls where hall_id=v_other_hall and event_id=v_event
-    and event_day=v_day and draft_id=(v_result->>'draft_id')::uuid and published_draft_revision=1
+    and event_day=v_day and draft_id=v_recovered_draft and published_draft_revision=1 and published_version_id=v_version
     and applied_template_id is null and applied_template_revision is null and applied_template_at is null)
     and v_draft_before=(select to_jsonb(d) from private.map_drafts d where d.id=v_stray_draft)
     and v_history_before=(select jsonb_agg(to_jsonb(v) order by v.revision) from private.map_draft_versions v
       where v.draft_id=v_stray_draft),'repointed the hall and preserved every version of the displaced draft');
+  select count(*) into v_draft_count from private.map_drafts where team_id=v_team and event_id=v_event;
+  set local role authenticated;
+  perform public.save_map_draft(v_team,v_event,v_recovered_draft,1,v_edit-'background',
+    v_location||jsonb_build_object('hallId',v_other_hall,'hallName','West'),null,gen_random_uuid());
+  v_result:=public.ensure_activity_map_template(v_team,v_event,v_other_hall,v_day,gen_random_uuid());
+  perform pg_temp.map_check(v_result @> jsonb_build_object('draft_id',v_recovered_draft,'draft_revision',2,'published_draft_revision',1)
+    and v_result#>'{draft,file}'=(v_edit-'background'),'fresh ensure retained the unpublished edit on the recovered draft');
+  reset role;
+  perform pg_temp.map_check((select count(*)=v_draft_count from private.map_drafts where team_id=v_team and event_id=v_event),
+    'fresh ensure created no additional activity draft');
+  set local role authenticated;
+  perform public.replace_event_map(v_team,v_event,v_west_map,v_version,v_wrong_target,1,gen_random_uuid());
+  reset role;
+  perform pg_temp.map_check(exists(select 1 from private.event_map_halls c join public.event_maps m
+    on (c.team_id,c.event_id,c.hall_id,c.event_day)=(m.team_id,m.event_id,m.hall_id,m.event_day)
+    where m.id=v_west_map and m.template_version_id<>v_version and c.published_version_id=m.template_version_id
+      and c.draft_id=v_recovered_draft and c.published_draft_revision=3),'subsequent replacement advanced the hall to the new live version');
 end;
 $$;
 

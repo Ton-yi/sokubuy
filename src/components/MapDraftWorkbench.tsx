@@ -157,7 +157,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [editorSaveToLibrarySource, setEditorSaveToLibrarySource] = useState<SaveActivityMapToLibrarySource | null>(null);
   const [editorResetKey, setEditorResetKey] = useState(0);
   const [applyDay, setApplyDay] = useState<{ date: string | null; number: number }>();
-  const [applyCheck, setApplyCheck] = useState<{ key: string; status: 'checking' | 'error' } | { key: string; status: 'ready'; preview: MapReplacementPreview }>();
+  const [applyCheck, setApplyCheck] = useState<{ key: string; status: 'checking' | 'error' | 'needs-legacy-pin' } | { key: string; status: 'ready'; preview: MapReplacementPreview }>();
   const activeApplyCheck = useRef<string | undefined>(undefined);
   const [returnToActivity, setReturnToActivity] = useState(true);
   const [createLocation, setCreateLocation] = useState<TemplateLocation | null>(null);
@@ -948,15 +948,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
   function previewActivityMapReplacement(template: CloudMapDraft, map: EventMapRow) {
     const target = mapReplacementTarget(template, map);
-    return managementMutation(async signal => {
-      try {
-        return await previewEventMapReplacement(client, target, signal);
-      } catch (cause) {
-        if (!(cause instanceof MapReplacementSourceMissingError) || template.eventId || !activityCloudScope) throw cause;
-        await addEventMapTemplate(client, activityCloudScope, template, signal);
-        return previewEventMapReplacement(client, target, signal);
-      }
-    });
+    return managementMutation(signal => previewEventMapReplacement(client, target, signal));
+  }
+  async function pinTemplateForLegacyReplacement(template: CloudMapDraft) {
+    if (!activityCloudScope || !canApplyActivity || dirty || template.eventId) {
+      throw new Error('请确认活动地图管理权限与团队模板。');
+    }
+    await managementMutation(signal => addEventMapTemplate(client, activityCloudScope, template, signal));
   }
   async function replaceAppliedMap(template: CloudMapDraft, map: EventMapRow, preview: MapReplacementPreview) {
     const target = mapReplacementTarget(template, map);
@@ -1112,9 +1110,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         : { label: `${activityDayLabel}尚未套用到现场`, tone: 'none' as const }
       : hallHasAppliedMap
         ? currentLiveUse
-          ? { label: liveMapLabel(activityDayLabel, currentConfiguration?.publishedDraftRevision ?? currentLiveUse.template.revision,
-            currentLiveUse.template.id === edit.id ? undefined : currentLiveUse.template.file.name),
-          tone: 'stale' as const }
+          ? currentLiveUse.template.eventId && typeof currentConfiguration?.publishedDraftRevision !== 'number'
+            ? { label: `${activityDayLabel}线上 · ${currentLiveUse.template.file.name}`, tone: 'stale' as const }
+            : { label: liveMapLabel(activityDayLabel, currentConfiguration?.publishedDraftRevision ?? currentLiveUse.template.revision,
+              currentLiveUse.template.id === edit.id ? undefined : currentLiveUse.template.file.name),
+            tone: 'stale' as const }
           : { label: `${activityDayLabel}现场已有地图`, tone: 'stale' as const }
         : { label: `${activityDayLabel}尚未套用此展厅地图`, tone: 'none' as const }
     : undefined;
@@ -1145,9 +1145,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         const preview = await previewActivityMapReplacement(template, map);
         setApplyCheck(current => current?.key === key ? { key, status: 'ready', preview } : current);
       } catch (cause) {
-        setApplyCheck(current => current?.key === key ? { key, status: 'error' } : current);
+        const needsLegacyPin = cause instanceof MapReplacementSourceMissingError && !template.eventId;
+        setApplyCheck(current => current?.key === key ? { key, status: needsLegacyPin ? 'needs-legacy-pin' : 'error' } : current);
         if (activeApplyCheck.current === key && !(cause instanceof DOMException && cause.name === 'AbortError')) {
-          setError(cause instanceof Error ? cause.message : '摊位匹配暂时无法核对，请重试。');
+          setError(needsLegacyPin
+            ? '当前数据库尚未完成解耦升级，核对摊位前需先将此模板加入本活动。'
+            : cause instanceof Error ? cause.message : '摊位匹配暂时无法核对，请重试。');
         }
       }
     })();
@@ -1163,6 +1166,19 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     activeApplyCheck.current = undefined;
     setError('');
     setApplyCheck(undefined);
+  }
+
+  async function pinLegacyAndRetryApplyCheck() {
+    if (!replacementTarget || busy) return;
+    setError('');
+    try {
+      await pinTemplateForLegacyReplacement(replacementTarget.template);
+      retryApplyCheck();
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+        setError(cause instanceof Error ? cause.message : '加入活动模板失败，请重试。');
+      }
+    }
   }
 
   /** Top-bar entry: saves first when needed, then opens the apply/update dialog against the freshly saved revision. */
@@ -1360,6 +1376,36 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     onWorkspaceChange(false);
   }
 
+  async function reloadConflictedDraft(targetMode: Target, draftId: string) {
+    const targetScope = cloudScopes[targetMode];
+    if (!targetScope) {
+      retryCloudRead();
+      return;
+    }
+    try {
+      await managementMutation(async signal => {
+        const refreshedRows = await loadCloudMapDrafts(client, targetScope, signal);
+        let refreshedConfigurations: EventMapHallConfiguration[] | undefined;
+        let refreshedApplied: AppliedActivityMapTemplate[] | undefined;
+        if (targetMode === 'activity' && activityCloudScope) {
+          [refreshedConfigurations, refreshedApplied] = await Promise.all([
+            loadEventMapConfiguration(client, activityCloudScope, signal),
+            loadAppliedActivityMapTemplates(client, activityCloudScope, signal),
+          ]);
+        }
+        setDrafts(current => current ? { ...current, [targetMode]: refreshedRows } : current);
+        if (refreshedConfigurations) setConfigurations(refreshedConfigurations);
+        if (refreshedApplied) setAppliedActivityTemplates(refreshedApplied);
+        const latest = refreshedRows.find(row => row.id === draftId) ?? saved;
+        setMode(targetMode);
+        openDraft(latest);
+        if (!latest) setLocation(location);
+      });
+    } catch {
+      /* managementMutation already surfaces the error while keeping the workspace on the current mode. */
+    }
+  }
+
   function discardChangesToSaved(closeAfter: boolean) {
     versionRequest.current?.abort();
     const wasConflict = autosaveBlocked.current;
@@ -1373,6 +1419,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       if (closeAfter) {
         setMainMenuOpen(false);
         onWorkspaceChange(false);
+        retryCloudRead();
+        return;
+      }
+      if (edit) {
+        void reloadConflictedDraft(mode, edit.id);
+        return;
       }
       retryCloudRead();
       return;
@@ -1573,6 +1625,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             完成后返回活动地图
           </label>
           <div className="map-workspace-apply-actions">
+            {replacementTarget && !applyChecking && applyCheckCurrent?.status === 'needs-legacy-pin' &&
+              <button type="button" className="secondary" disabled={busy} onClick={() => void pinLegacyAndRetryApplyCheck()}>加入本活动并核对</button>}
             {replacementTarget && !applyChecking && (applyPreview || applyCheckCurrent?.status === 'error') &&
               <button type="button" className="secondary" disabled={busy} onClick={retryApplyCheck}>重新核对</button>}
             <button type="button" className="primary" disabled={!canApplyCurrent || applyDay.date !== activityDay || !applyGate.allowed}
@@ -1704,6 +1758,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onApplyTemplate={canApplyActivity ? applyTemplate : undefined}
         onUnapplyTemplate={capabilities?.canEditActivity ? unapplyTemplate : undefined}
         onPreviewReplacement={canApplyActivity ? previewActivityMapReplacement : undefined}
+        onPinLegacyReplacement={canApplyActivity ? pinTemplateForLegacyReplacement : undefined}
         onViewActivityMap={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onEditActivityMap={capabilities?.canEditActivity ? editActivityMap : undefined}
         onSaveActivityMapToLibrary={capabilities?.canEditTemplates && capabilities?.canEditActivity ? handleSaveActivityMapToLibrary : undefined}

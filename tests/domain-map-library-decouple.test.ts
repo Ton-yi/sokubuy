@@ -464,10 +464,19 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
     assert.match(workbenchSource, /onSaveActivityMapToLibrary=\{capabilities\?\.canEditTemplates && capabilities\?\.canEditActivity \? handleSaveActivityMapToLibrary : undefined\}/);
     assert.match(workbenchSource, /reuseDraftBackground:\s*true/);
     assert.match(workbenchSource, /MapReplacementSourceMissingError/);
+    assert.match(workbenchSource, /onPinLegacyReplacement=\{canApplyActivity \? pinTemplateForLegacyReplacement : undefined\}/);
     assert.match(workbenchSource, /publishedMaps:\s*activityMaps/);
-    assert.match(workbenchSource, /if \(wasConflict\)/);
+    assert.match(workbenchSource, /reloadConflictedDraft\(mode,\s*edit\.id\)/);
     assert.match(workbenchSource, /onRefreshTemplates=\{refreshTeamTemplates\}/);
     assert.match(workbenchSource, /onClose=\{requestWorkspaceExit\}/);
+
+    const tabsSource = readFileSync(new URL('../src/components/ActivityMapTemplateTabs.tsx', import.meta.url), 'utf8');
+    assert.match(tabsSource, /displayedUse\?:\s*AppliedActivityMapTemplate/);
+
+    const managementSource = readFileSync(new URL('../src/components/MapManagement.tsx', import.meta.url), 'utf8');
+    assert.match(managementSource, /context\?\.displayedUse/);
+    assert.match(managementSource, /use\.template\.eventId \? `\$\{useDayLabel\}线上生效中`/);
+    assert.match(managementSource, /onPinLegacyReplacement/);
 
     const dialogSource = readFileSync(new URL('../src/components/SaveActivityMapToLibraryDialog.tsx', import.meta.url), 'utf8');
     assert.match(dialogSource, /\[selectedTargetId,\s*selectedTarget\?\.revision,\s*mode\]/);
