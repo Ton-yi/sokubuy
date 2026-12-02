@@ -12,8 +12,10 @@ import {
 import { Crop, Trash2 } from 'lucide-react';
 import {
   avatarCropBoxStyle,
+  avatarCropCornerPoint,
   clampAvatarCropState,
   createAvatarCropFromDrag,
+  createCenteredAvatarCrop,
   isValidAvatarCropState,
   moveAvatarCrop,
   renderCroppedAvatarFile,
@@ -248,7 +250,12 @@ export function AvatarCropPanel({
     }
 
     if (gesture.kind === 'resize' && gesture.corner && gesture.moveBase) {
-      const next = resizeAvatarCropFromCorner(imageSize, gesture.moveBase, gesture.corner, currentImage);
+      const origCorner = avatarCropCornerPoint(gesture.moveBase, gesture.corner);
+      const displacedCorner: AvatarCropPoint = {
+        x: origCorner.x + (currentImage.x - gesture.startImage.x),
+        y: origCorner.y + (currentImage.y - gesture.startImage.y),
+      };
+      const next = resizeAvatarCropFromCorner(imageSize, gesture.moveBase, gesture.corner, displacedCorner);
       setSelection(next);
       event.preventDefault();
     }
@@ -268,6 +275,15 @@ export function AvatarCropPanel({
     const scaleStep = Math.max(1, Math.round(shortEdge * (event.shiftKey ? 0.08 : 0.03)));
     let handled = true;
     switch (event.key) {
+      case 'Enter':
+      case ' ':
+        if (!current) {
+          setSelection(createCenteredAvatarCrop(imageSize));
+          setError('');
+        } else {
+          handled = false;
+        }
+        break;
       case 'ArrowLeft':
         if (current) setSelection(moveAvatarCrop(imageSize, current, { x: -step, y: 0 }));
         break;
@@ -368,7 +384,7 @@ export function AvatarCropPanel({
           onKeyDown={handleKeyDown}
           tabIndex={0}
           role="group"
-          aria-label="头像裁切舞台"
+          aria-label="头像裁切舞台，拖动或按 Enter 创建 1:1 选区"
         >
           <img
             ref={imageRef}

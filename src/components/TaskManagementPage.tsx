@@ -349,6 +349,7 @@ function ManagementWorkspace({
   const [quickConfirmOpen, setQuickConfirmOpen] = useState(false);
   const [quickCapabilities, setQuickCapabilities] = useState<TweetAiCapabilities | null>(null);
   const [aiHandoffSeed, setAiHandoffSeed] = useState<QuickBarScrapeHandoffSeed | null>(null);
+  const [aiPanelKey, setAiPanelKey] = useState(0);
   const nextQuickSeedIdRef = useRef(1);
   const nextHandoffSeedIdRef = useRef(1);
   const clearQuickBarAndDraft = useCallback(() => {
@@ -876,13 +877,23 @@ function ManagementWorkspace({
   </div>;
 
   const renderedEditor: Editor = editor === 'add' && catalog ? 'add'
-    : editor === 'ai' && !isMobile && canAdd && catalog ? 'ai'
+    : editor === 'ai' && catalog ? 'ai'
       : editor === 'booth' && data ? 'booth'
         : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
+  const renderedEditorRef = useRef<Editor>(renderedEditor);
+  renderedEditorRef.current = renderedEditor;
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);
   const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
+
+  useEffect(() => {
+    if (!denied && (authorized || loading)) return;
+    setQuickConfirmOpen(false);
+    setQuickConfirmSeed(null);
+    setQuickCapabilities(null);
+    setAiHandoffSeed(null);
+  }, [denied, authorized, loading]);
 
   // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
   const currentTaskId = current?.row.taskId;
@@ -917,7 +928,7 @@ function ManagementWorkspace({
   /** 所有右侧编辑切换的统一入口：同一目标直接忽略；当前编辑有未保存修改时先在右侧顶部确认。 */
   function guardSwitch(label: string, isSameTarget: boolean, target: (() => void) | 'close') {
     const intent = target === 'close' ? 'close' : isSameTarget ? 'same' : 'switch';
-    const transition = planEditorTransition(editorDirty(renderedEditor, dirtyRef.current), intent);
+    const transition = planEditorTransition(editorDirty(renderedEditorRef.current, dirtyRef.current), intent);
     if (transition.intent === 'same') {
       setPendingSwitch(undefined);
       return;
@@ -980,7 +991,7 @@ function ManagementWorkspace({
   }
 
   function requestToggleAiPanel() {
-    if (renderedEditor === 'ai') {
+    if (renderedEditorRef.current === 'ai') {
       guardSwitch('任务详情', false, () => {
         setEditor('task');
         setAiHandoffSeed(null);
@@ -990,6 +1001,7 @@ function ManagementWorkspace({
     showDetail();
     guardSwitch('AI 追加功能', false, () => {
       setAiHandoffSeed(null);
+      setAiPanelKey(value => value + 1);
       setEditor('ai');
       setNotice('');
       void catalogReader.refresh();
@@ -1027,6 +1039,7 @@ function ManagementWorkspace({
     showDetail();
     guardSwitch('AI 追加功能', false, () => {
       setAiHandoffSeed(seed);
+      setAiPanelKey(value => value + 1);
       setEditor('ai');
       setNotice('');
       void catalogReader.refresh();
@@ -1034,7 +1047,7 @@ function ManagementWorkspace({
   }
 
   function handleQuickConfirmApply(payload: TweetAiApplyPayload): boolean {
-    const isDirty = editorDirty(renderedEditor, dirtyRef.current);
+    const isDirty = editorDirty(renderedEditorRef.current, dirtyRef.current);
     const plan = resolveQuickConfirmCommitPlan({ activeEditorDirty: isDirty });
     const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
     if (plan.shouldGuard) {
@@ -1136,7 +1149,7 @@ function ManagementWorkspace({
       renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
   } else if (renderedEditor === 'ai' && catalog) {
     detail = <div className="task-management-ai-panel">
-      <header className="task-management-ai-header">
+      {!isMobile && <header className="task-management-ai-header">
         <div className="task-management-ai-header-lead">
           <span className="task-management-ai-header-icon" aria-hidden="true">
             <Sparkles size={15} />
@@ -1149,8 +1162,9 @@ function ManagementWorkspace({
         <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭 AI 追加功能" title="关闭" onClick={requestCloseEditor}>
           <X size={15} aria-hidden="true" />
         </Button>
-      </header>
+      </header>}
       <TweetAiAutofillPanel
+        key={aiPanelKey}
         client={client}
         scope={desktopAiScope}
         boothContext={desktopAiBoothContext}
@@ -1578,7 +1592,7 @@ function ManagementWorkspace({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    {!isMobile && (
+    {authorized && !isMobile && (
       <TweetAiConfirmModal
         open={quickConfirmOpen && quickConfirmSeed !== null}
         onOpenChange={setQuickConfirmOpen}

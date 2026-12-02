@@ -67,17 +67,27 @@
 }
 
 /* ---------- Middle input ---------- */
-.task-ai-quick-bar-input {
+.task-ai-quick-bar-capsule .task-ai-quick-bar-input {
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
   padding: 0 4px;
   background-color: transparent;
   border: 0;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   color: var(--ui-ink);
   font-size: 0.78rem;
   line-height: 1.4;
+}
+
+.task-ai-quick-bar-capsule .task-ai-quick-bar-input:focus,
+.task-ai-quick-bar-capsule .task-ai-quick-bar-input:focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background-color: transparent;
 }
 
 .task-ai-quick-bar-input::placeholder {

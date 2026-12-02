@@ -459,3 +459,37 @@ test('SSR rendering covers BoothInfoUrlPopover, TaskAiQuickBar, TweetAiAutofillP
     await server.close();
   }
 });
+
+test('buildQuickBarParseRequest promotes typed or autofilled tweet URL in prompt when no link is bound', () => {
+  const caps = sampleCapabilities();
+
+  const pureTyped = buildQuickBarParseRequest({
+    link: null,
+    prompt: 'https://x.com/hoshikuzu/status/1234567890123456789',
+    encodedImage: null,
+    hasRawImage: false,
+    capabilities: caps,
+  });
+  assert.equal(pureTyped.ok, true);
+  if (pureTyped.ok) {
+    assert.equal(pureTyped.input.tweetUrl, 'https://x.com/hoshikuzu/status/1234567890123456789');
+    assert.equal(pureTyped.input.manualText, undefined);
+    assert.equal(pureTyped.input.userPurchaseNote, undefined);
+    assert.equal(pureTyped.hasPersonalPurchaseNote, false);
+  }
+
+  const mixedTyped = buildQuickBarParseRequest({
+    link: '',
+    prompt: 'https://x.com/hoshikuzu/status/1234567890123456789 新刊1份 钥匙扣2个',
+    encodedImage: null,
+    hasRawImage: false,
+    capabilities: caps,
+  });
+  assert.equal(mixedTyped.ok, true);
+  if (mixedTyped.ok) {
+    assert.equal(mixedTyped.input.tweetUrl, 'https://x.com/hoshikuzu/status/1234567890123456789');
+    assert.equal(mixedTyped.input.userPurchaseNote, '新刊1份 钥匙扣2个');
+    assert.equal(mixedTyped.input.manualText, undefined);
+    assert.equal(mixedTyped.hasPersonalPurchaseNote, true);
+  }
+});

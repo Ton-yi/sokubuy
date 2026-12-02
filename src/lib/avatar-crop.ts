@@ -127,6 +127,38 @@ export function createAvatarCropFromDrag(
   return { x, y, size };
 }
 
+export function createCenteredAvatarCrop(
+  image: AvatarImageSize,
+  ratio = 0.75,
+): AvatarCropState {
+  assertValidAvatarImageSize(image);
+  const shortEdge = Math.min(image.width, image.height);
+  const minSize = minAvatarCropSize(image);
+  const safeRatio = Number.isFinite(ratio) ? clamp(ratio, 0.05, 1) : 0.75;
+  const size = clamp(Math.round(shortEdge * safeRatio), minSize, shortEdge);
+  return {
+    x: normalizeZero((image.width - size) / 2),
+    y: normalizeZero((image.height - size) / 2),
+    size,
+  };
+}
+
+export function avatarCropCornerPoint(
+  state: AvatarCropState,
+  corner: AvatarCropCorner,
+): AvatarCropPoint {
+  switch (corner) {
+    case 'nw':
+      return { x: state.x, y: state.y };
+    case 'ne':
+      return { x: state.x + state.size, y: state.y };
+    case 'sw':
+      return { x: state.x, y: state.y + state.size };
+    case 'se':
+      return { x: state.x + state.size, y: state.y + state.size };
+  }
+}
+
 export function moveAvatarCrop(
   image: AvatarImageSize,
   state: AvatarCropState,

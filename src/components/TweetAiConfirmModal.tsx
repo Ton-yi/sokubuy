@@ -280,31 +280,24 @@ export function TweetAiConfirmModal({
       eventDay = days[0];
     }
 
+    const scopedHalls = eventDay !== null ? halls.filter(h => h.day === eventDay) : halls;
+
     let hallId = aiHallId ?? match?.hallId ?? '';
-    if (hallId && halls.length > 0 && !halls.some(h => h.id === hallId)) {
+    if (hallId && halls.length > 0 && !scopedHalls.some(h => h.id === hallId)) {
       hallId = '';
     }
-    if (!hallId && aiHallName && halls.length > 0) {
+    if (!hallId && aiHallName && scopedHalls.length > 0) {
       const targetName = aiHallName.trim().toLowerCase();
-      const matchedHall = halls.find(h =>
-        (eventDay === null || h.day === eventDay)
-        && h.name.trim().toLowerCase() === targetName,
-      ) ?? halls.find(h => h.name.trim().toLowerCase() === targetName);
+      const matchedHall = scopedHalls.find(h => h.name.trim().toLowerCase() === targetName);
       if (matchedHall) {
         hallId = matchedHall.id;
         if (!eventDay && matchedHall.day) eventDay = matchedHall.day;
       }
     }
-    if (!hallId && halls.length > 0) {
-      const dayHalls = eventDay !== null ? halls.filter(h => h.day === eventDay) : halls;
-      if (dayHalls.length === 1) {
-        hallId = dayHalls[0].id;
-      }
+    if (!hallId && scopedHalls.length === 1) {
+      hallId = scopedHalls[0].id;
     }
-    const matchedHallObj = (eventDay !== null
-      ? halls.find(h => h.id === hallId && h.day === eventDay)
-      : undefined)
-      ?? halls.find(h => h.id === hallId);
+    const matchedHallObj = scopedHalls.find(h => h.id === hallId);
     if (matchedHallObj && !eventDay && matchedHallObj.day) {
       eventDay = matchedHallObj.day;
     }
@@ -312,7 +305,7 @@ export function TweetAiConfirmModal({
     return {
       eventDay,
       hallId,
-      hallName: matchedHallObj?.name ?? aiHallName ?? match?.hallName ?? null,
+      hallName: matchedHallObj?.name ?? (scopedHalls.length > 0 ? (aiHallName ?? match?.hallName ?? null) : null),
     };
   }, []);
 
@@ -476,13 +469,13 @@ export function TweetAiConfirmModal({
     const all = boothContext?.halls ?? [];
     if (all.length === 0) return [];
     if (draftEventDay === null) return all;
-    const filtered = all.filter(h => h.day === draftEventDay);
-    return filtered.length > 0 ? filtered : all;
+    return all.filter(h => h.day === draftEventDay);
   }, [boothContext?.halls, draftEventDay]);
 
   const handleDraftDayChange = (nextDayValue: string) => {
     const nextDay = nextDayValue === '__none__' ? null : nextDayValue;
     setDraftEventDay(nextDay);
+    setApplyError(null);
     const allHalls = boothContext?.halls ?? [];
     if (allHalls.length === 0) return;
     const dayHalls = nextDay !== null ? allHalls.filter(h => h.day === nextDay) : allHalls;
@@ -503,9 +496,8 @@ export function TweetAiConfirmModal({
 
   const handleDraftHallChange = (nextHallId: string) => {
     setDraftHallId(nextHallId);
-    const found = availableHalls.find(h => h.id === nextHallId)
-      ?? boothContext?.halls?.find(h => h.id === nextHallId && (draftEventDay === null || h.day === draftEventDay))
-      ?? boothContext?.halls?.find(h => h.id === nextHallId);
+    setApplyError(null);
+    const found = availableHalls.find(h => h.id === nextHallId);
     setDraftHallName(found?.name ?? null);
     if (draftEventDay === null && found?.day) {
       setDraftEventDay(found.day);
@@ -524,15 +516,14 @@ export function TweetAiConfirmModal({
     }
 
     const trimmedCode = draftBoothCode.trim() || null;
-    const resolvedHall = availableHalls.find(h => h.id === draftHallId)
-      ?? boothContext?.halls?.find(h => h.id === draftHallId && (draftEventDay === null || h.day === draftEventDay))
-      ?? boothContext?.halls?.find(h => h.id === draftHallId);
-    const resolvedHallName = resolvedHall?.name ?? draftHallName ?? null;
+    const resolvedHall = availableHalls.find(h => h.id === draftHallId);
+    const effectiveHallId = resolvedHall ? resolvedHall.id : (boothContext?.halls?.length ? null : (draftHallId || null));
+    const resolvedHallName = resolvedHall?.name ?? (effectiveHallId ? draftHallName : null);
 
     if (boothContext?.resolveBoothState) {
       const live = boothContext.resolveBoothState({
         eventDay: draftEventDay,
-        hallId: draftHallId || null,
+        hallId: effectiveHallId,
         boothCode: trimmedCode,
       });
       if (live) {
@@ -540,7 +531,7 @@ export function TweetAiConfirmModal({
           matched: live.matched,
           boothId: live.boothId ?? null,
           joinedBoothId: live.joinedBoothId ?? null,
-          hallId: draftHallId || null,
+          hallId: effectiveHallId,
           hallName: resolvedHallName,
           eventDay: draftEventDay,
           boothCode: trimmedCode,
@@ -779,15 +770,20 @@ export function TweetAiConfirmModal({
       return;
     }
 
-    const resolvedHall = availableHalls.find(h => h.id === draftHallId)
-      ?? boothContext?.halls?.find(h => h.id === draftHallId && (draftEventDay === null || h.day === draftEventDay))
-      ?? boothContext?.halls?.find(h => h.id === draftHallId);
+    const resolvedHall = availableHalls.find(h => h.id === draftHallId);
+    if (!boothContext?.lockLocation && draftHallId && (boothContext?.halls?.length ?? 0) > 0 && !resolvedHall) {
+      setApplyError('所选展厅不属于当前举办日，请重新选择展厅或切换日期。');
+      return;
+    }
+
+    const effectiveHallId = resolvedHall ? resolvedHall.id : (boothContext?.halls?.length ? null : (draftHallId || null));
+    const effectiveHallName = resolvedHall?.name ?? (effectiveHallId ? draftHallName : null);
 
     const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
     const payload: TweetAiApplyPayload = {
       eventDay: draftEventDay,
-      hallId: draftHallId || null,
-      hallName: resolvedHall?.name ?? draftHallName ?? null,
+      hallId: effectiveHallId,
+      hallName: effectiveHallName,
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,
@@ -914,15 +910,15 @@ export function TweetAiConfirmModal({
                   </label>
                 )}
 
-                {availableHalls.length > 0 && (
+                {(boothContext?.halls?.length ?? 0) > 0 && (
                   <label className="tweet-ai-confirm-field">
                     <span>展厅</span>
                     <select
-                      value={draftHallId}
-                      disabled={disabled || applying}
+                      value={availableHalls.some(h => h.id === draftHallId) ? draftHallId : ''}
+                      disabled={disabled || applying || availableHalls.length === 0}
                       onChange={event => handleDraftHallChange(event.currentTarget.value)}
                     >
-                      <option value="">选择展厅</option>
+                      <option value="">{availableHalls.length > 0 ? '选择展厅' : '当日暂无展厅'}</option>
                       {availableHalls.map(hall => (
                         <option key={`${hall.day ?? '__none__'}:${hall.id}`} value={hall.id}>
                           {hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name}

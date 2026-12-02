@@ -605,32 +605,6 @@ export function TweetAiAutofillPanel({
     }
   }, [hasDraft, onDraftStateChange]);
 
-  // handoffSeed: adopt scrape-fallback context handed off from the quick-add bar.
-  useEffect(() => {
-    if (!handoffSeed) return;
-    if (handoffSeed.id === lastHandoffSeedIdRef.current) return;
-    lastHandoffSeedIdRef.current = handoffSeed.id;
-    setExpandedState(true);
-    setTweetUrlInput(handoffSeed.tweetUrl);
-    setUserPurchaseNote(handoffSeed.userPurchaseNote);
-    setPreservedTweetUrl(handoffSeed.tweetUrl || null);
-    setScrapeFallbackActive(true);
-    setScrapeFallbackMessage(handoffSeed.scrapeMessage);
-    setManualSectionOpen(true);
-    setManualText('');
-    setParseError(null);
-    setManualImages(prev => {
-      for (const item of prev) revokeTrackedUrl(item.previewUrl);
-      if (!handoffSeed.manualImageFile) return [];
-      const file = handoffSeed.manualImageFile;
-      return [{
-        id: nextImageIdRef.current++,
-        file,
-        previewUrl: trackObjectUrl(file),
-      }];
-    });
-  }, [handoffSeed, setExpandedState, revokeTrackedUrl, trackObjectUrl]);
-
   // onDirtyChange: notify parent whenever panel dirty state flips.
   const isPanelDirty = Boolean(
     tweetUrlInput.trim()
@@ -740,6 +714,38 @@ export function TweetAiAutofillPanel({
     setApplyError(null);
     setCatalogUploadPref(null);
   }, [revokeTrackedUrl]);
+
+  // handoffSeed: adopt scrape-fallback context handed off from the quick-add bar.
+  useEffect(() => {
+    if (!handoffSeed) return;
+    if (handoffSeed.id === lastHandoffSeedIdRef.current) return;
+    lastHandoffSeedIdRef.current = handoffSeed.id;
+    activeParseAbortRef.current?.abort();
+    activeParseAbortRef.current = null;
+    setParsing(false);
+    clearDraftResources();
+    setConfirmModalOpen(false);
+    setConfirmModalSeed(null);
+    setExpandedState(true);
+    setTweetUrlInput(handoffSeed.tweetUrl);
+    setUserPurchaseNote(handoffSeed.userPurchaseNote);
+    setPreservedTweetUrl(handoffSeed.tweetUrl || null);
+    setScrapeFallbackActive(true);
+    setScrapeFallbackMessage(handoffSeed.scrapeMessage);
+    setManualSectionOpen(true);
+    setManualText('');
+    setParseError(null);
+    setManualImages(prev => {
+      for (const item of prev) revokeTrackedUrl(item.previewUrl);
+      if (!handoffSeed.manualImageFile) return [];
+      const file = handoffSeed.manualImageFile;
+      return [{
+        id: nextImageIdRef.current++,
+        file,
+        previewUrl: trackObjectUrl(file),
+      }];
+    });
+  }, [handoffSeed, setExpandedState, clearDraftResources, revokeTrackedUrl, trackObjectUrl]);
 
   const addManualImageFiles = useCallback((files: File[]) => {
     const valid = files.filter(file => file.size > 0 && (!file.type || file.type.startsWith('image/')));
@@ -1494,7 +1500,41 @@ export function TweetAiAutofillPanel({
     return null;
   }
 
-  if (hideCollapsedBar && !expanded && !hideHeader) {
+  const confirmModalElement = confirmInModal ? (
+    <TweetAiConfirmModal
+      open={confirmModalOpen && confirmModalSeed !== null}
+      onOpenChange={next => setConfirmModalOpen(next)}
+      seed={confirmModalSeed}
+      boothContext={boothContext}
+      mode={mode}
+      allowCatalogImageUpload={effectiveAllowCatalogUpload}
+      catalogUploadDisabledReason={catalogUploadDisabledReason}
+      fillIfEmptyHint={fillIfEmptyHint}
+      hideReferencePrice={hideReferencePrice}
+      hideBoothNotice={hideBoothNotice}
+      confirmLabel={confirmLabel}
+      scene={scene}
+      disabled={disabled}
+      onDiscard={() => {
+        setConfirmModalOpen(false);
+        setConfirmModalSeed(null);
+      }}
+      onConfirm={async payload => {
+        const outcome = await onApply(payload);
+        if (outcome === false) {
+          setConfirmModalOpen(false);
+          return false;
+        }
+        setConfirmModalOpen(false);
+        setConfirmModalSeed(null);
+        setExpandedState(false);
+        return true;
+      }}
+    />
+  ) : null;
+
+  const panelHidden = hideCollapsedBar && !expanded && !hideHeader;
+  if (panelHidden && !confirmInModal) {
     return null;
   }
 
@@ -1512,7 +1552,7 @@ export function TweetAiAutofillPanel({
 
   const bodyVisible = expanded || hideHeader;
 
-  return (
+  const panelSection = panelHidden ? null : (
     <section
       ref={panelRef}
       className={`tweet-ai-panel${bodyVisible ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}${hideHeader ? ' tweet-ai-panel--frameless' : ''}`}
@@ -2417,40 +2457,18 @@ export function TweetAiAutofillPanel({
         onConfirm={handleCropModalConfirm}
         onClose={() => setCropModalProductId(null)}
       />
-
-      {confirmInModal && (
-        <TweetAiConfirmModal
-          open={confirmModalOpen && confirmModalSeed !== null}
-          onOpenChange={next => setConfirmModalOpen(next)}
-          seed={confirmModalSeed}
-          boothContext={boothContext}
-          mode={mode}
-          allowCatalogImageUpload={effectiveAllowCatalogUpload}
-          catalogUploadDisabledReason={catalogUploadDisabledReason}
-          fillIfEmptyHint={fillIfEmptyHint}
-          hideReferencePrice={hideReferencePrice}
-          hideBoothNotice={hideBoothNotice}
-          confirmLabel={confirmLabel}
-          scene={scene}
-          disabled={disabled}
-          onDiscard={() => {
-            setConfirmModalOpen(false);
-            setConfirmModalSeed(null);
-          }}
-          onConfirm={async payload => {
-            const outcome = await onApply(payload);
-            if (outcome === false) {
-              setConfirmModalOpen(false);
-              return false;
-            }
-            setConfirmModalOpen(false);
-            setConfirmModalSeed(null);
-            setExpandedState(false);
-            return true;
-          }}
-        />
-      )}
     </section>
+  );
+
+  if (!confirmInModal) {
+    return panelSection;
+  }
+
+  return (
+    <>
+      {panelSection}
+      {confirmModalElement}
+    </>
   );
 }
 

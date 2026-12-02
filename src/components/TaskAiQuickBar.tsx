@@ -118,6 +118,11 @@ export function TaskAiQuickBar({
   const dragDepthRef = useRef(0);
   const lastClearSignalRef = useRef(clearSignal);
   const capabilitiesCacheRef = useRef<{ scopeKey: string; data: TweetAiCapabilities } | null>(null);
+  const parseGenRef = useRef(0);
+  const onScrapeFallbackRef = useRef(onScrapeFallback);
+  onScrapeFallbackRef.current = onScrapeFallback;
+  const onParseSuccessRef = useRef(onParseSuccess);
+  onParseSuccessRef.current = onParseSuccess;
 
   attachedImageRef.current = attachedImage;
 
@@ -140,6 +145,12 @@ export function TaskAiQuickBar({
     if (clearSignal === lastClearSignalRef.current) return;
     lastClearSignalRef.current = clearSignal;
     if (clearSignal <= 0) return;
+    parseGenRef.current += 1;
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+    setParsing(false);
     setLink(null);
     setPrompt('');
     clearAttachedImage();
@@ -208,17 +219,24 @@ export function TaskAiQuickBar({
     if (parsing || disabled) return;
     if (!hasQuickBarContent({ link, prompt, hasImage: Boolean(attachedImage) })) return;
 
+    const myGen = ++parseGenRef.current;
+    const snapshotLink = link;
+    const snapshotPrompt = prompt;
+    const snapshotImage = attachedImage;
+
     setError('');
     setParsing(true);
     const controller = new AbortController();
     activeAbortRef.current = controller;
+
+    const isStale = () => controller.signal.aborted || parseGenRef.current !== myGen;
 
     try {
       let caps: TweetAiCapabilities;
       try {
         caps = await resolveCapabilities(controller.signal);
       } catch (capErr) {
-        if (controller.signal.aborted) return;
+        if (isStale()) return;
         const message = capErr instanceof Error && capErr.message
           ? capErr.message
           : '当前暂不可使用 AI 解析填单功能。';
@@ -226,19 +244,21 @@ export function TaskAiQuickBar({
         return;
       }
 
+      if (isStale()) return;
+
       let encodedImage = null;
       const activeModel = caps.models[0];
       if (
-        attachedImage
+        snapshotImage
         && caps.enabled
         && caps.allowVision
         && activeModel
         && activeModel.supportsVision
       ) {
         try {
-          encodedImage = await fileToManualTweetImageInput(attachedImage.file, controller.signal);
+          encodedImage = await fileToManualTweetImageInput(snapshotImage.file, controller.signal);
         } catch (encodeErr) {
-          if (controller.signal.aborted) return;
+          if (isStale()) return;
           const message = encodeErr instanceof Error && encodeErr.message
             ? encodeErr.message
             : '无法处理所选图片，请重新选择或粘贴品书图。';
@@ -247,11 +267,13 @@ export function TaskAiQuickBar({
         }
       }
 
+      if (isStale()) return;
+
       const built = buildQuickBarParseRequest({
-        link,
-        prompt,
+        link: snapshotLink,
+        prompt: snapshotPrompt,
         encodedImage,
-        hasRawImage: Boolean(attachedImage),
+        hasRawImage: Boolean(snapshotImage),
         capabilities: caps,
       });
 
@@ -266,14 +288,14 @@ export function TaskAiQuickBar({
           ? await parseOverride(built.input, controller.signal)
           : await parseTweetAiAutofill(client!, scope!, built.input, controller.signal);
       } catch (parseErr) {
-        if (controller.signal.aborted) return;
+        if (isStale()) return;
         if (isQuickBarScrapeFallbackError(parseErr)) {
-          const detected = detectTweetUrlInText(link);
+          const detected = detectTweetUrlInText(snapshotLink) ?? detectTweetUrlInText(snapshotPrompt);
           if (detected) {
-            onScrapeFallback({
+            onScrapeFallbackRef.current({
               tweetUrl: detected.canonicalUrl,
-              userPurchaseNote: prompt.trim(),
-              manualImageFile: attachedImage?.file ?? null,
+              userPurchaseNote: built.input.userPurchaseNote ?? '',
+              manualImageFile: snapshotImage?.file ?? null,
               scrapeMessage: DEFAULT_SCRAPE_FALLBACK_MESSAGE,
             });
             return;
@@ -286,22 +308,22 @@ export function TaskAiQuickBar({
         return;
       }
 
-      if (controller.signal.aborted) return;
+      if (isStale()) return;
 
       if (result.status === 'scrape_unavailable') {
-        onScrapeFallback({
-          tweetUrl: result.tweetUrl || (link ?? ''),
-          userPurchaseNote: prompt.trim(),
-          manualImageFile: attachedImage?.file ?? null,
+        onScrapeFallbackRef.current({
+          tweetUrl: result.tweetUrl || built.input.tweetUrl || (snapshotLink ?? ''),
+          userPurchaseNote: built.input.userPurchaseNote ?? '',
+          manualImageFile: snapshotImage?.file ?? null,
           scrapeMessage: DEFAULT_SCRAPE_FALLBACK_MESSAGE,
         });
         return;
       }
 
       if (result.status === 'ok') {
-        onParseSuccess({
+        onParseSuccessRef.current({
           result,
-          manualFiles: built.sentImage && attachedImage ? [attachedImage.file] : [],
+          manualFiles: built.sentImage && snapshotImage ? [snapshotImage.file] : [],
           fallbackBoothInfoUrl: built.fallbackBoothInfoUrl,
           hasPersonalPurchaseNote: built.hasPersonalPurchaseNote,
           capabilities: caps,
@@ -323,11 +345,10 @@ export function TaskAiQuickBar({
     parseOverride,
     client,
     scope,
-    onScrapeFallback,
-    onParseSuccess,
   ]);
 
   const cancelParse = useCallback(() => {
+    parseGenRef.current += 1;
     if (activeAbortRef.current) {
       activeAbortRef.current.abort();
       activeAbortRef.current = null;

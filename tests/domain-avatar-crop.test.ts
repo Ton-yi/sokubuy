@@ -10,10 +10,12 @@ import {
   AVATAR_CROP_MIN_RATIO,
   assertValidAvatarImageSize,
   avatarCropBoxStyle,
+  avatarCropCornerPoint,
   clampAvatarCropState,
   computeAvatarExportSize,
   computeAvatarSourceCropRect,
   createAvatarCropFromDrag,
+  createCenteredAvatarCrop,
   isAnimatedImageHeader,
   isValidAvatarCropState,
   minAvatarCropSize,
@@ -389,4 +391,22 @@ test('PersonalProfile and ImageUpload render cleanly under SSR with customized p
   assert.ok(uploadMarkup.includes('image-upload custom-avatar-upload'));
   assert.ok(uploadMarkup.includes('拖拽头像图片到此处，或点击上传'));
   assert.ok(uploadMarkup.includes('点击此处，粘贴头像截图'));
+});
+
+test('createCenteredAvatarCrop and avatarCropCornerPoint support keyboard start and relative corner resize', () => {
+  const landscape = { width: 1200, height: 600 };
+  const centered = createCenteredAvatarCrop(landscape);
+  assert.equal(centered.size, 450);
+  assert.equal(centered.x, 375);
+  assert.equal(centered.y, 75);
+  assert.equal(isValidAvatarCropState(landscape, centered), true);
+
+  assert.deepEqual(avatarCropCornerPoint(centered, 'nw'), { x: 375, y: 75 });
+  assert.deepEqual(avatarCropCornerPoint(centered, 'ne'), { x: 825, y: 75 });
+  assert.deepEqual(avatarCropCornerPoint(centered, 'sw'), { x: 375, y: 525 });
+  assert.deepEqual(avatarCropCornerPoint(centered, 'se'), { x: 825, y: 525 });
+
+  // Relative displacement by (0, 0) from handle edge keeps selection identical without jumping
+  const origSe = avatarCropCornerPoint(centered, 'se');
+  assert.deepEqual(resizeAvatarCropFromCorner(landscape, centered, 'se', origSe), centered);
 });

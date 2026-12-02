@@ -146,8 +146,20 @@ export function buildQuickBarParseRequest(options: {
 
   const trimmedLink = (options.link ?? '').trim();
   const trimmedPrompt = options.prompt.trim();
-  const detectedTweet = detectTweetUrlInText(trimmedLink);
-  const normalizedLink = trimmedLink ? normalizeBoothInfoUrl(trimmedLink) : null;
+  let effectivePrompt = trimmedPrompt;
+  let detectedTweet = detectTweetUrlInText(trimmedLink);
+  let normalizedLink = trimmedLink ? normalizeBoothInfoUrl(trimmedLink) : null;
+
+  if (!trimmedLink && trimmedPrompt) {
+    const extracted = extractBoothInfoUrlFromPaste(trimmedPrompt);
+    const extractedTweet = extracted ? detectTweetUrlInText(extracted.url) : null;
+    if (extracted && extractedTweet) {
+      detectedTweet = extractedTweet;
+      normalizedLink = extractedTweet.canonicalUrl;
+      effectivePrompt = extracted.remainingText.trim();
+    }
+  }
+
   const effectiveVision = Boolean(capabilities.allowVision && activeModel.supportsVision);
 
   if (detectedTweet) {
@@ -158,11 +170,11 @@ export function buildQuickBarParseRequest(options: {
         modelId: activeModel.id,
         includeVision: effectiveVision,
         tweetUrl: detectedTweet.canonicalUrl,
-        ...(trimmedPrompt ? { userPurchaseNote: trimmedPrompt } : {}),
+        ...(effectivePrompt ? { userPurchaseNote: effectivePrompt } : {}),
         ...(manualImages ? { manualImages } : {}),
       },
       fallbackBoothInfoUrl: detectedTweet.canonicalUrl,
-      hasPersonalPurchaseNote: Boolean(trimmedPrompt),
+      hasPersonalPurchaseNote: Boolean(effectivePrompt),
       sentImage: Boolean(manualImages?.length),
     };
   }
