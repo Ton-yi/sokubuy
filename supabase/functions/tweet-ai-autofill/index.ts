@@ -971,9 +971,13 @@ export function createTweetAiAutofillHandler({
           includeVision: effectiveIncludeVision,
           fetchImpl,
           timeoutMs: providerTimeoutMs,
+          signal: request.signal,
         });
       } catch {
         await bestEffortRefundQuota(service, reservationId);
+        if (request.signal?.aborted) {
+          throw new HttpError(499, 'request_aborted', 'Request was cancelled.');
+        }
         throw new HttpError(502, 'ai_provider_failed', MSG_PROVIDER_FAILED);
       }
 
