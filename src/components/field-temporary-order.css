@@ -1,9 +1,29 @@
-.field-temporary-order-shell { display: grid; gap: 12px; min-width: 0; }
-.field-temporary-order > fieldset { display: grid; gap: 12px; min-width: 0; border: 0; padding: 0; margin: 0; }
-.field-temporary-items { display: grid; gap: 10px; min-width: 0; }
-.field-temporary-item-single { display: grid; gap: 12px; min-width: 0; }
+.field-sheet:has(.field-temporary-order-shell) { overflow-anchor: none; }
+.field-temporary-order-shell,
+.field-temporary-order,
+.field-temporary-order > fieldset,
+.field-temporary-items,
+.field-temporary-item-single,
+.field-temporary-item-card,
+.field-temporary-booth-fill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.field-temporary-order-shell > .tweet-ai-panel {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+.field-temporary-order-shell, .field-temporary-item-single { gap: 12px; }
+.field-temporary-order > fieldset { gap: 12px; border: 0; padding: 0; margin: 0; }
+.field-temporary-items { gap: 10px; }
 .field-temporary-item-card {
-  display: grid; gap: 10px; min-width: 0;
+  gap: 10px;
   padding: 10px 12px; border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-border-subtle); background: var(--ui-surface-low);
 }
@@ -21,7 +41,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
 .field-temporary-booth-fill {
-  display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--ui-r-md);
+  gap: 8px; padding: 10px 12px; border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-accent-soft-border); background: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg); font-size: 0.78rem;
 }

@@ -403,6 +403,7 @@ export function TweetAiAutofillPanel({
   const noteInputId = `${panelId}-purchase-note`;
   const manualTextId = `${panelId}-manual-text`;
 
+  const panelRef = useRef<HTMLElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const manualFileInputRef = useRef<HTMLInputElement | null>(null);
   const scopeRef = useRef<TweetAiAuthScope | null>(scope);
@@ -465,6 +466,29 @@ export function TweetAiAutofillPanel({
   const expanded = isExpandedControlled ? Boolean(expandedProp) : internalExpanded;
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
+  const prevExpandedForScrollRef = useRef(expanded);
+
+  useEffect(() => {
+    const wasExpanded = prevExpandedForScrollRef.current;
+    prevExpandedForScrollRef.current = expanded;
+    if (!expanded || wasExpanded) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+    const rafId = window.requestAnimationFrame(() => {
+      const target = panelRef.current;
+      if (!target || typeof target.scrollIntoView !== 'function') return;
+      const scrollHost = target.closest<HTMLElement>('.mobile-sheet-scroll, .field-sheet');
+      if (scrollHost) {
+        const hostRect = scrollHost.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        if (targetRect.top < hostRect.top + 4 || targetRect.top > hostRect.bottom - 48) {
+          target.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'smooth' });
+        }
+        return;
+      }
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [expanded]);
   const setExpandedState = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
       const resolved = typeof next === 'function'
@@ -487,7 +511,6 @@ export function TweetAiAutofillPanel({
   const [latestQuota, setLatestQuota] = useState<TweetAiQuotaSummary | null>(null);
 
   const [selectedModelId, setSelectedModelId] = useState<TweetAiModelId | null>(null);
-  const [includeVision, setIncludeVision] = useState(true);
 
   const [tweetUrlInput, setTweetUrlInput] = useState(() => (initialTweetUrl ?? '').trim());
   const [userPurchaseNote, setUserPurchaseNote] = useState('');
@@ -495,6 +518,8 @@ export function TweetAiAutofillPanel({
   const [manualText, setManualText] = useState('');
   const [manualImages, setManualImages] = useState<LocalManualImage[]>([]);
   const [manualImageWarning, setManualImageWarning] = useState<string | null>(null);
+  const [manualDragOver, setManualDragOver] = useState(false);
+  const manualDragDepthRef = useRef(0);
 
   const [scrapeFallbackActive, setScrapeFallbackActive] = useState(false);
   const [preservedTweetUrl, setPreservedTweetUrl] = useState<string | null>(null);
@@ -585,7 +610,6 @@ export function TweetAiAutofillPanel({
         if (!active) return;
         setFetchedCapabilities({ scopeKey, data });
         setLatestQuota(data.quota);
-        setIncludeVision(prev => (data.allowVision ? prev : false));
       })
       .catch(error => {
         if (!active || isAbortError(error)) return;
@@ -621,10 +645,14 @@ export function TweetAiAutofillPanel({
       return;
     }
     setSelectedModelId(prev => (prev && models.some(m => m.id === prev) ? prev : models[0].id));
-    if (!effectiveCapabilities.allowVision) {
-      setIncludeVision(false);
-    }
   }, [effectiveCapabilities]);
+
+  useEffect(() => {
+    if (disabled || parsing || !manualSectionOpen) {
+      manualDragDepthRef.current = 0;
+      setManualDragOver(false);
+    }
+  }, [disabled, parsing, manualSectionOpen]);
 
   const activeQuota = latestQuota ?? effectiveCapabilities?.quota ?? null;
   const detectedTweetUrl = useMemo(() => detectTweetUrlInText(tweetUrlInput), [tweetUrlInput]);
@@ -794,7 +822,7 @@ export function TweetAiAutofillPanel({
 
     const trimmedManualText = manualText.trim();
     const trimmedPurchaseNote = mode === 'full' ? userPurchaseNote.trim() : '';
-    const effectiveVision = Boolean(includeVision && effectiveCapabilities.allowVision && activeModel.supportsVision);
+    const effectiveVision = Boolean(effectiveCapabilities.allowVision && activeModel.supportsVision);
     const useFallbackManualOnly = Boolean(
       scrapeFallbackActive
       && preservedTweetUrl
@@ -812,7 +840,11 @@ export function TweetAiAutofillPanel({
       return;
     }
     if (!requestTweetUrl && !trimmedManualText && manualImages.length > 0 && !effectiveVision) {
-      setParseError('当前仅上传了图片，请勾选「连同品书图识别」或同时粘贴推文文字。');
+      setParseError(
+        !effectiveCapabilities.allowVision
+          ? '当前权限仅支持文字识别，请输入推文链接或粘贴推文文字。'
+          : '当前所选模型仅支持文字识别，请切换支持识图的模型或粘贴推文文字。',
+      );
       return;
     }
 
@@ -1397,6 +1429,7 @@ export function TweetAiAutofillPanel({
 
   return (
     <section
+      ref={panelRef}
       className={`tweet-ai-panel${expanded ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}`}
       aria-label="AI 推文与品书识别填单"
       data-ui-root=""
@@ -1633,72 +1666,102 @@ export function TweetAiAutofillPanel({
                 {manualSectionOpen && (
                   <div
                     className="tweet-ai-manual-drawer"
-                    onDragOver={pasteHandlers.onDragOver}
-                    onDrop={pasteHandlers.onDrop}
+                    onDragEnter={event => {
+                      if (disabled || parsing) return;
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      event.preventDefault();
+                      manualDragDepthRef.current += 1;
+                      setManualDragOver(true);
+                    }}
+                    onDragOver={event => {
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = disabled || parsing ? 'none' : 'copy';
+                    }}
+                    onDragLeave={event => {
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      manualDragDepthRef.current = Math.max(0, manualDragDepthRef.current - 1);
+                      if (manualDragDepthRef.current === 0) {
+                        setManualDragOver(false);
+                      }
+                    }}
+                    onDrop={event => {
+                      manualDragDepthRef.current = 0;
+                      setManualDragOver(false);
+                      const files = Array.from(event.dataTransfer.files);
+                      if (!files.length) return;
+                      event.preventDefault();
+                      if (!disabled && !parsing) addManualImageFiles(files);
+                    }}
                   >
                     <div className="tweet-ai-field">
                       <label htmlFor={manualTextId}>粘贴推文文字（锁推／无链接时可用）</label>
-                      <textarea
-                        id={manualTextId}
-                        rows={compact ? 2 : 3}
-                        value={manualText}
-                        maxLength={8000}
-                        disabled={disabled || parsing}
-                        placeholder="粘贴推文正文、日/展厅/摊位号与商品价格列表…"
-                        onChange={event => {
-                          setManualText(event.currentTarget.value);
-                          setParseError(null);
+                      <div
+                        className="tweet-ai-manual-text-input"
+                        data-drag-over={manualDragOver ? '' : undefined}
+                        onPaste={event => {
+                          if (disabled || parsing) return;
+                          const images = Array.from(event.clipboardData.files).filter(f => f.type.startsWith('image/'));
+                          if (!images.length) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          addManualImageFiles(images);
                         }}
-                      />
-                    </div>
-
-                    <div className="tweet-ai-manual-images-section">
-                      <div className="tweet-ai-field-head">
-                        <span>品书截图（{manualImages.length}/{MAX_MANUAL_IMAGES}，支持 Ctrl+V 粘贴或拖拽）</span>
+                      >
+                        <textarea
+                          id={manualTextId}
+                          rows={compact ? 2 : 3}
+                          value={manualText}
+                          maxLength={8000}
+                          disabled={disabled || parsing}
+                          placeholder={`粘贴推文正文、日/展厅/摊位号与商品价格列表，或直接粘贴／拖入品书图（最多 ${MAX_MANUAL_IMAGES} 张）`}
+                          onChange={event => {
+                            setManualText(event.currentTarget.value);
+                            setParseError(null);
+                          }}
+                        />
                         <button
                           type="button"
-                          className="tweet-ai-inline-link"
+                          className="tweet-ai-manual-upload-btn"
                           disabled={disabled || parsing || manualImages.length >= MAX_MANUAL_IMAGES}
+                          title={`上传品书图片（${manualImages.length}/${MAX_MANUAL_IMAGES}）`}
+                          aria-label={`上传品书图片（${manualImages.length}/${MAX_MANUAL_IMAGES}）`}
                           onClick={() => manualFileInputRef.current?.click()}
                         >
-                          + 添加图片
+                          <ImagePlus size={15} aria-hidden="true" />
+                          {manualImages.length > 0 && (
+                            <span className="tweet-ai-manual-upload-count ui-num" aria-hidden="true">{manualImages.length}</span>
+                          )}
                         </button>
                       </div>
-
-                      {manualImages.length > 0 ? (
-                        <ul className="tweet-ai-image-strip">
-                          {manualImages.map((item, idx) => (
-                            <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || `品书图 ${idx + 1}`}>
-                              <img src={item.previewUrl} alt={item.file.name || `上传图 ${idx + 1}`} />
-                              <span className="tweet-ai-image-badge">图 {idx + 1}</span>
-                              <button
-                                type="button"
-                                className="tweet-ai-image-remove"
-                                aria-label={`移除上传图 ${idx + 1}`}
-                                disabled={disabled || parsing}
-                                onClick={() => removeManualImage(item.id)}
-                              >
-                                <X size={12} aria-hidden="true" />
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <button
-                          type="button"
-                          className="tweet-ai-dropzone"
-                          disabled={disabled || parsing}
-                          onClick={() => manualFileInputRef.current?.click()}
-                        >
-                          <ImagePlus size={16} aria-hidden="true" />
-                          <span>点击选择品书图，或直接在此按 Ctrl+V 粘贴截图</span>
-                        </button>
-                      )}
-
-                      {manualImageWarning && (
-                        <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
-                      )}
                     </div>
+
+                    {(manualImages.length > 0 || manualImageWarning) && (
+                      <div className="tweet-ai-manual-image-strip">
+                        {manualImages.length > 0 && (
+                          <ul className="tweet-ai-image-strip">
+                            {manualImages.map((item, idx) => (
+                              <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || `品书图 ${idx + 1}`}>
+                                <img src={item.previewUrl} alt={item.file.name || `上传图 ${idx + 1}`} />
+                                <span className="tweet-ai-image-badge">图 {idx + 1}</span>
+                                <button
+                                  type="button"
+                                  className="tweet-ai-image-remove"
+                                  aria-label={`移除上传图 ${idx + 1}`}
+                                  disabled={disabled || parsing}
+                                  onClick={() => removeManualImage(item.id)}
+                                >
+                                  <X size={12} aria-hidden="true" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {manualImageWarning && (
+                          <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1708,9 +1771,7 @@ export function TweetAiAutofillPanel({
                       models={effectiveCapabilities.models}
                       selectedModelId={selectedModelId}
                       onSelectModel={setSelectedModelId}
-                      includeVision={includeVision}
                       allowVision={effectiveCapabilities.allowVision}
-                      onIncludeVisionChange={setIncludeVision}
                       disabled={disabled || parsing}
                       scene={scene}
                       compact={compact}

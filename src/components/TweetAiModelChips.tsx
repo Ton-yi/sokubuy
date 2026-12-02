@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactElement } from 'react';
-import { Eye, EyeOff, Sparkles } from 'lucide-react';
+import { EyeOff, Sparkles } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import type { TweetAiModelId, TweetAiModelOption } from '../lib/tweet-ai-autofill.ts';
 import './tweet-ai-autofill.css';
@@ -8,9 +8,7 @@ export type TweetAiModelChipsProps = {
   models: readonly TweetAiModelOption[];
   selectedModelId: TweetAiModelId | null;
   onSelectModel: (modelId: TweetAiModelId) => void;
-  includeVision?: boolean;
   allowVision?: boolean;
-  onIncludeVisionChange?: (include: boolean) => void;
   disabled?: boolean;
   scene?: AppearanceScene;
   compact?: boolean;
@@ -20,9 +18,7 @@ export function TweetAiModelChips({
   models,
   selectedModelId,
   onSelectModel,
-  includeVision = true,
   allowVision = true,
-  onIncludeVisionChange,
   disabled = false,
   scene,
   compact = false,
@@ -33,7 +29,6 @@ export function TweetAiModelChips({
 
   const activeModel = models.find(model => model.id === selectedModelId) ?? models[0];
   const visionSupported = allowVision && activeModel.supportsVision;
-  const showVisionControl = onIncludeVisionChange !== undefined || !visionSupported;
 
   const handleChipKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled || models.length <= 1) return;
@@ -60,12 +55,14 @@ export function TweetAiModelChips({
       data-ui-root=""
       data-ui-scene={scene}
       data-compact={compact ? '' : undefined}
+      data-no-swipe=""
     >
       {models.length > 1 ? (
         <div
           className="tweet-ai-model-chips"
           role="group"
           aria-label="选择 AI 解析模型"
+          data-no-swipe=""
         >
           {models.map((model, index) => {
             const selected = model.id === activeModel.id;
@@ -97,31 +94,14 @@ export function TweetAiModelChips({
         </span>
       )}
 
-      {showVisionControl && (
-        visionSupported && onIncludeVisionChange ? (
-          <label
-            className="tweet-ai-vision-toggle"
-            data-checked={includeVision ? '' : undefined}
-            data-disabled={disabled ? '' : undefined}
-          >
-            <input
-              type="checkbox"
-              checked={includeVision}
-              disabled={disabled}
-              onChange={event => onIncludeVisionChange(event.currentTarget.checked)}
-            />
-            <Eye size={13} aria-hidden="true" />
-            <span>连同品书图识别</span>
-          </label>
-        ) : !visionSupported ? (
-          <span
-            className="tweet-ai-vision-disabled"
-            title={allowVision === false ? '当前规则未开放图片视觉识别' : '当前所选模型仅支持文字识别'}
-          >
-            <EyeOff size={13} aria-hidden="true" />
-            <span>仅文字识别</span>
-          </span>
-        ) : null
+      {!visionSupported && (
+        <span
+          className="tweet-ai-vision-disabled"
+          title={allowVision === false ? '当前规则未开放图片视觉识别' : '当前所选模型仅支持文字识别'}
+        >
+          <EyeOff size={13} aria-hidden="true" />
+          <span>仅文字识别</span>
+        </span>
       )}
     </div>
   );
