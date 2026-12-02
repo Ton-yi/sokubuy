@@ -477,16 +477,26 @@ async function verifyEdgeFunctions() {
       get: name => ({
         TOKENROUTER_API_KEY: 'tr-secret-key',
         GEMINI_API_KEY: 'direct-gemini-key',
-        GEMINI_MODEL: 'gemini-2.5-flash',
+        GEMINI_MODEL: 'gemini-3.5-flash',
         OPENAI_API_KEY: 'direct-openai-key',
         OPENAI_PROVIDER_ORDER: 'tokenrouter,direct',
       })[name],
     };
     const gemDual = providersMod.resolveTweetAiProviderRoutes('gemini', dualEnv);
     assert.deepEqual(gemDual.map(r => r.channel), ['direct', 'tokenrouter']);
-    assert.equal(gemDual[0].model, 'gemini-2.5-flash');
+    assert.equal(gemDual[0].model, 'gemini-3.5-flash');
     assert.equal(gemDual[0].authMode, 'x-goog-api-key');
     assert.equal(gemDual[1].model, 'google/gemini-3.5-flash');
+
+    // Verify current default direct models for agnes and gemini
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('agnes', { get: name => ({ AGNES_API_KEY: 'a-key' })[name] })[0].model,
+      'agnes-2.5-flash',
+    );
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('gemini', { get: name => ({ GEMINI_API_KEY: 'g-key' })[name] })[0].model,
+      'gemini-3.5-flash',
+    );
 
     const openaiDual = providersMod.resolveTweetAiProviderRoutes('openai', dualEnv);
     assert.deepEqual(openaiDual.map(r => r.channel), ['tokenrouter', 'direct']);
@@ -646,10 +656,100 @@ async function verifyEdgeFunctions() {
     });
     assert.equal(fallbackDraft.circleName, 'TokenRouter Circle');
     assert.equal(trCalls.length, 2);
-    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'));
+    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent'));
     assert.equal(trCalls[0].headers.get('x-goog-api-key'), 'direct-gemini-key');
     assert.equal(trCalls[0].headers.has('authorization'), false, 'Direct Google Gemini must not send Authorization Bearer');
     assert.equal(trCalls[1].url, 'https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent');
+
+    // Sanitized upstream diagnostics: allowlists known error codes, strips secret-shaped codes & raw messages, and bounds error body reads
+    await assert.rejects(
+      providersMod.callTweetAiProvider({
+        modelId: 'kimi',
+        env: trOnlyEnv,
+        manualText: 'お品書き 新刊 1000円',
+        fetchImpl: async () => new Response(JSON.stringify({
+          error: {
+            type: 'api_error',
+            code: 'IP_NOT_ALLOWED',
+            message: 'secret reflection tr-secret-key should never appear',
+          },
+        }), { status: 403, headers: { 'Content-Type': 'application/json' } }),
+      }),
+      err => err instanceof providersMod.TweetAiProviderError
+        && err.diagnostics.length === 1
+        && err.diagnostics[0].channel === 'tokenrouter'
+        && err.diagnostics[0].stage === 'http'
+        && err.diagnostics[0].httpStatus === 403
+        && err.diagnostics[0].errorCode === 'api_error/ip_not_allowed'
+        && !JSON.stringify(err.diagnostics).includes('tr-secret-key')
+        && !JSON.stringify(err.diagnostics).includes('secret reflection'),
+    );
+
+    // Secret-shaped unknown error.code must be dropped by allowlist
+    await assert.rejects(
+      providersMod.callTweetAiProvider({
+        modelId: 'kimi',
+        env: trOnlyEnv,
+        manualText: 'お品書き 新刊 1000円',
+        fetchImpl: async () => new Response(JSON.stringify({
+          error: {
+            code: 'sk-example-secret-key',
+          },
+        }), { status: 403, headers: { 'Content-Type': 'application/json' } }),
+      }),
+      err => err instanceof providersMod.TweetAiProviderError
+        && err.diagnostics[0].httpStatus === 403
+        && err.diagnostics[0].errorCode === undefined
+        && !JSON.stringify(err.diagnostics).includes('sk-example-secret-key'),
+    );
+
+    // Oversized error body must cancel stream after 4 KiB bound rather than buffering unbounded bytes
+    {
+      let canceled = false;
+      let chunksPulled = 0;
+      const hugeErrorStream = new ReadableStream({
+        pull(controller) {
+          chunksPulled += 1;
+          controller.enqueue(new Uint8Array(2048).fill(0x20));
+        },
+        cancel() {
+          canceled = true;
+        },
+      });
+      await assert.rejects(
+        providersMod.callTweetAiProvider({
+          modelId: 'kimi',
+          env: trOnlyEnv,
+          manualText: 'お品書き 新刊 1000円',
+          fetchImpl: async () => new Response(hugeErrorStream, {
+            status: 502,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        }),
+        err => err instanceof providersMod.TweetAiProviderError
+          && err.diagnostics[0].httpStatus === 502
+          && err.diagnostics[0].errorCode === undefined,
+      );
+      assert.equal(canceled, true, 'Oversized error stream must be canceled');
+      assert.ok(chunksPulled <= 4, `Oversized error stream must stop early, got ${chunksPulled} chunks`);
+    }
+
+    // Malformed upstream JSON must not leak response body excerpts
+    await assert.rejects(
+      providersMod.callTweetAiProvider({
+        modelId: 'kimi',
+        env: trOnlyEnv,
+        manualText: 'お品書き 新刊 1000円',
+        fetchImpl: async () => new Response('SECRET_HTML_EXCERPT_DO_NOT_LOG', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      }),
+      err => err instanceof providersMod.TweetAiProviderError
+        && err.diagnostics[0].stage === 'invalid_json'
+        && !err.message.includes('SECRET_HTML_EXCERPT_DO_NOT_LOG')
+        && !JSON.stringify(err.diagnostics).includes('SECRET_HTML_EXCERPT_DO_NOT_LOG'),
+    );
 
     // TokenRouter OpenAI GPT-5.4-mini call
     trCalls.length = 0;
