@@ -169,3 +169,235 @@ body:has(> .map-editor-page-root) .ws-shell { visibility: hidden; pointer-events
 }
 .map-workspace-apply-actions button { min-height: 44px; }
 @media (max-width: 520px) { .map-editor-sync-notices { top: 124px; } }
+
+.map-exit-dialog {
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--ui-popup-border-color);
+  border-radius: var(--ui-r-xl);
+  color: var(--ui-ink);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-popup-shadow);
+}
+.map-exit-dialog::backdrop {
+  background: var(--ui-scrim);
+  backdrop-filter: blur(3px);
+}
+.map-exit-dialog-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.map-exit-dialog-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+}
+.map-exit-dialog-icon[data-tone="danger"] {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+  background-color: var(--ui-danger-bg);
+}
+.map-exit-dialog-icon[data-tone="warn"] {
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+}
+.map-exit-dialog-head-text { min-width: 0; display: grid; gap: 4px; }
+.map-exit-dialog h2 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 680;
+  overflow-wrap: anywhere;
+}
+.map-exit-dialog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+}
+.map-exit-dialog-template {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+.map-exit-dialog-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+}
+.map-exit-dialog-chip[data-tone="danger"] {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+  background-color: var(--ui-danger-bg);
+}
+.map-exit-dialog-chip[data-tone="warn"] {
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+}
+.map-exit-dialog-close {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink-muted);
+  background: transparent;
+  transition: background-color var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease);
+}
+.map-exit-dialog-close:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-base);
+}
+.map-exit-dialog-close:disabled { opacity: 0.5; cursor: not-allowed; }
+.map-exit-dialog-desc {
+  margin: 0 0 12px;
+  padding: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.map-exit-dialog-issues {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+.map-exit-dialog-issues[data-severity="error"] {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+.map-exit-dialog-issues[data-severity="warn"] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+.map-exit-dialog-issues-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.map-exit-dialog-issues-count {
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.map-exit-dialog-issues ul {
+  display: grid;
+  gap: 4px;
+  max-height: min(32dvh, 220px);
+  margin: 0;
+  padding: 0 2px 0 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: disc;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.map-exit-dialog-issues li { overflow-wrap: anywhere; }
+.map-exit-dialog-issues li::marker { color: currentColor; }
+.map-exit-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.map-exit-dialog-actions > button {
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: var(--ui-r-sm);
+  font-size: 13px;
+  font-weight: 650;
+  transition: background-color var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease), color var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease);
+}
+.map-exit-dialog-cancel {
+  border: 1px solid var(--ui-border-strong);
+  color: var(--ui-ink);
+  background-color: var(--ui-surface-lowest);
+}
+.map-exit-dialog-cancel:hover:not(:disabled) { background-color: var(--ui-surface-base); }
+.map-exit-dialog-cancel:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.map-exit-dialog-confirm {
+  border: 1px solid transparent;
+  color: var(--ui-danger-fg);
+  background-color: var(--ui-danger-bg);
+  border-color: var(--ui-danger-border);
+}
+.map-exit-dialog-confirm[data-tone="danger"] {
+  color: var(--ui-accent-fg);
+  background-color: var(--ui-danger-fg);
+  border-color: var(--ui-danger-fg);
+}
+.map-exit-dialog-confirm[data-tone="warn"] {
+  color: var(--ui-warn-fg);
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+}
+.map-exit-dialog-confirm[data-tone="danger"]:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--ui-danger-fg) 88%, black 12%);
+  border-color: color-mix(in oklch, var(--ui-danger-fg) 88%, black 12%);
+}
+.map-exit-dialog-confirm[data-tone="warn"]:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--ui-warn-bg) 78%, var(--ui-warn-fg) 22%);
+}
+.map-exit-dialog-confirm:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+.map-exit-dialog-actions > button:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale, 0.98));
+}
+.map-exit-dialog-actions > button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+@media (max-width: 520px) {
+  .map-exit-dialog {
+    width: min(460px, calc(100vw - 24px));
+    padding: 16px;
+  }
+  .map-exit-dialog h2 { font-size: 16px; }
+  .map-exit-dialog-actions { flex-direction: column-reverse; align-items: stretch; }
+  .map-exit-dialog-actions > button { width: 100%; }
+}

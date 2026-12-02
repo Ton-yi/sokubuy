@@ -22,6 +22,11 @@ import {
   defaultMapEditorZoomRule, mapEditorDefaultZoom, mapEditorMaxZoom, mapEditorMinZoom,
   type MapEditorSize, type MapEditorZoomRule,
 } from '../lib/map-editor-zoom.ts';
+import {
+  clearWorkspaceCursorIfMatches, evaluateMapEditorExit, pruneUnsavedDraftFromCollections,
+  type MapExitConfirmDecision,
+} from '../lib/map-editor-exit.ts';
+import MapExitConfirmDialog from './MapExitConfirmDialog.tsx';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import type { SplitNumbering } from '../domain/types.ts';
@@ -146,7 +151,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     try { return window.localStorage.getItem(autosaveKey) !== 'off'; }
     catch { return true; }
   });
-  const [dialog, setDialog] = useState<CreateMode | 'apply' | 'versions' | 'location' | null>(null);
+  const [dialog, setDialog] = useState<CreateMode | 'apply' | 'versions' | 'location' | 'exit' | null>(null);
+  const [exitConfirm, setExitConfirm] = useState<MapExitConfirmDecision | null>(null);
+  const [editorResetKey, setEditorResetKey] = useState(0);
   const [applyDay, setApplyDay] = useState<{ date: string | null; number: number }>();
   const [applyCheck, setApplyCheck] = useState<{ key: string; status: 'checking' | 'error' } | { key: string; status: 'ready'; preview: MapReplacementPreview }>();
   const activeApplyCheck = useRef<string | undefined>(undefined);
@@ -336,7 +343,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     return () => request.abort();
   }, [client, activityCloudScope, capabilities?.canEditActivity, loadAttempt]);
 
-  useEffect(() => { setMode('template'); setEdit(null); setDialog(null); resetHistory(); }, [activityScope]);
+  useEffect(() => { setMode('template'); setEdit(null); setDialog(null); setExitConfirm(null); setEditingCell(false); resetHistory(); }, [activityScope]);
 
   const imageHash = edit?.imageHash;
   useEffect(() => {
@@ -450,6 +457,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   function openDraft(draft: Draft | undefined) {
     versionRequest.current?.abort();
     resetHistory();
+    setExitConfirm(null);
     setDialog(null);
     setEdit(editSaved(draft));
     setLocation(draft?.location ?? null);
@@ -1141,11 +1149,107 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   function retryCloudRead() {
     resetHistory();
+    setExitConfirm(null);
     setEdit(null);
     setLoadWarning('');
     setError('');
     setNotice('');
     setLoadAttempt(attempt => attempt + 1);
+  }
+
+  function closeExitDialog() {
+    setExitConfirm(null);
+    setDialog(current => current === 'exit' ? null : current);
+  }
+
+  function requestWorkspaceExit() {
+    const decision = evaluateMapEditorExit({
+      edit,
+      busy,
+      syncing,
+      editingCell,
+      fileValidationError,
+    });
+    if (decision.action === 'blocked-busy') return;
+    if (decision.action === 'close-immediately') {
+      closeExitDialog();
+      setMainMenuOpen(false);
+      onWorkspaceChange(false);
+      return;
+    }
+    setExitConfirm(decision);
+    setDialog('exit');
+  }
+
+  function discardAndClearUnsavedDraft(exitingEdit: Edit) {
+    versionRequest.current?.abort();
+    autosaveBlocked.current = false;
+    failedLiveFile.current = undefined;
+    creationFromManager.current = false;
+    resetHistory();
+    setEditingCell(false);
+    setEditorResetKey(key => key + 1);
+    setExitConfirm(null);
+    setDialog(null);
+    setMainMenuOpen(false);
+    setTool('select');
+    setError('');
+    setNotice('');
+    setEdit(null);
+    setDrafts(current => pruneUnsavedDraftFromCollections(current, exitingEdit.id));
+    clearWorkspaceCursorIfMatches(typeof window === 'undefined' ? undefined : window.sessionStorage, cursorKey, exitingEdit.id);
+    void removeLocalMapDraft(currentScope, exitingEdit.id).catch(() => {
+      /* Best-effort cleanup if any local IndexedDB copy existed for this unsaved draft. */
+    });
+    onWorkspaceChange(false);
+  }
+
+  function discardChangesToSaved(closeAfter: boolean) {
+    versionRequest.current?.abort();
+    autosaveBlocked.current = false;
+    failedLiveFile.current = undefined;
+    setEditingCell(false);
+    setEditorResetKey(key => key + 1);
+    setExitConfirm(null);
+    const previousLocation = location;
+    openDraft(saved);
+    if (!saved) setLocation(previousLocation);
+    if (closeAfter) {
+      setMainMenuOpen(false);
+      onWorkspaceChange(false);
+    }
+  }
+
+  function confirmWorkspaceExit() {
+    if (busy || syncing) return;
+    const decision = exitConfirm ?? evaluateMapEditorExit({
+      edit,
+      busy,
+      syncing,
+      editingCell,
+      fileValidationError,
+    });
+    if (decision.action === 'blocked-busy') return;
+    if (decision.action === 'close-immediately' || !edit) {
+      closeExitDialog();
+      setMainMenuOpen(false);
+      onWorkspaceChange(false);
+      return;
+    }
+    if (decision.cleanupMode === 'delete-unsaved-draft') {
+      discardAndClearUnsavedDraft(edit);
+      return;
+    }
+    discardChangesToSaved(true);
+  }
+
+  function handleDiscardFromMenu() {
+    if (!edit || busy || syncing) return;
+    if (edit.revision <= 0) {
+      requestWorkspaceExit();
+      return;
+    }
+    discardChangesToSaved(false);
   }
 
   const background = edit?.file.background;
@@ -1200,7 +1304,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       }}
       onOpenPreferences={edit ? openTemplatePreferences : undefined}
       onUploadBackground={() => newTemplateDialog('image')} onCreateBlank={() => newTemplateDialog('blank')}
-      onClose={() => { if (!locked) onWorkspaceChange(false); }} onSave={() => void persist()}
+      onClose={requestWorkspaceExit} onSave={() => void persist()}
       autoSave={mode === 'template' && edit ? autoSave : undefined} onToggleAutoSave={mode === 'template' && edit ? toggleAutoSave : undefined}
       applyAction={eventId && canApplyActivity ? {
         label: activityApplyActionLabel(replacingLiveMap, applyNeedsSave), enabled: canStartApply,
@@ -1210,12 +1314,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       onDuplicate={mode === 'template' && edit && !imageUnavailable ? duplicate : undefined} onReplaceBackground={edit && !editingCell ? () => imageInput.current?.click() : undefined}
       onImport={chooseImport} onExport={edit ? withImage => void exportFile(withImage) : undefined} hasBackgroundImage={Boolean(edit?.image)}
       onShowVersions={saved ? () => void showVersions() : undefined}
-      onDiscard={dirty && !editingCell ? () => {
-        if (autosaveBlocked.current) { retryCloudRead(); return; }
-        const previousLocation = location;
-        openDraft(saved);
-        if (!saved) setLocation(previousLocation);
-      } : undefined}
+      onDiscard={edit && (dirty || editingCell || edit.revision <= 0 || Boolean(fileValidationError)) ? handleDiscardFromMenu : undefined}
+      discardLabel={edit && edit.revision <= 0 ? '清除未保存草稿' : '放弃未保存修改'}
       canSave={Boolean((mode === 'activity' ? capabilities?.canEditActivity : capabilities?.canEditTemplates) && drafts && edit && !fileValidationError && !busy && !syncing && !editingCell && (dirty || edit.localOnly))}
       navigationLocked={locked} busy={busy || syncing}
       savedLabel={edit ? (saveInFlight.current ? '保存中…' : dirty ? '未保存' : edit.localOnly ? '待同步' : `已保存 · 版本 ${edit.revision}`) : undefined}
@@ -1295,8 +1395,15 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             </button>
           </div>
         </WorkspaceDialog>}
+        {dialog === 'exit' && exitConfirm && <MapExitConfirmDialog
+          templateName={edit?.file.name}
+          decision={exitConfirm}
+          busy={busy || syncing}
+          onCancel={closeExitDialog}
+          onConfirm={confirmWorkspaceExit}
+        />}
       </>}>
-      {edit ? <MapTemplateEditor key={edit.id} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} maxZoom={maxZoom} onZoomChange={changeZoom} fitKey={fitKey} historyRevision={historyRevision} viewportSize={viewportSize}
+      {edit ? <MapTemplateEditor key={`${edit.id}:${editorResetKey}`} value={edit.file} disabled={busy || (mode === 'activity' ? !capabilities?.canEditActivity : !capabilities?.canEditTemplates)} workspace tool={tool} onToolChange={editorToolChange} drawPreset={drawPreset} drawRequest={drawRequest} matrixRequest={matrixRequest} registerActionGuard={registerActionGuard} zoom={zoom} maxZoom={maxZoom} onZoomChange={changeZoom} fitKey={fitKey} historyRevision={historyRevision} viewportSize={viewportSize}
         background={background && { width: background.width, height: background.height, opacity: background.opacity, url: previewUrl }}
         backgroundControls={<div className="map-workspace-background-controls">
           <button type="button" className="secondary" disabled={busy || syncing || editingCell} onClick={() => {

@@ -42,6 +42,8 @@ type Props = {
   canSave?: boolean;
   navigationLocked?: boolean;
   busy?: boolean;
+  closeLabel?: string;
+  discardLabel?: string;
   hasBackgroundImage?: boolean;
   savedLabel?: string;
   notice?: string;
@@ -139,6 +141,7 @@ export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
   onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, liveStatus, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
+  closeLabel = '返回地图管理', discardLabel = '放弃未保存修改',
   hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
   membersScopeLabel = '此浏览器', zoom, onViewportResize, tools, overlays, mainMenuOpen, onMainMenuOpenChange,
 }: Props) {
@@ -149,7 +152,7 @@ export default function MapWorkspaceShell({
   const mainMenuButton = useRef<HTMLButtonElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const focusPopup = useRef(false);
-  const [popup, setPopupState] = useState<Popup | null>(null);
+  const [popup, setPopupState] = useState<Popup | null>(() => (mainMenuOpen ? 'main' : null));
   const [showNotice, setShowNotice] = useState(false);
   const [rename, setRename] = useState<string | null>(null);
   const [dock, setDock] = useState(preferredDock);
@@ -167,6 +170,13 @@ export default function MapWorkspaceShell({
   const activeMembers = members.filter(member => member.status === 'editing');
   const previousMembers = members.filter(member => member.status === 'previous');
   const locked = navigationLocked || busy;
+  const closeDisabled = busy;
+
+  function handleClose() {
+    setPopup(null);
+    setRename(null);
+    onClose();
+  }
 
   function setPopup(next: Popup | null) {
     setPopupState(next);
@@ -340,6 +350,10 @@ export default function MapWorkspaceShell({
 
     <header className="map-ws-top">
       <div className="map-ws-surface map-ws-file" data-map-ws-popup>
+        <button type="button" className="map-ws-icon map-ws-exit" disabled={closeDisabled}
+          aria-label={closeLabel} title={closeLabel} onClick={handleClose}>
+          <ArrowLeft size={16} aria-hidden="true" /><span className="map-ws-exit-label">返回</span>
+        </button>
         <button ref={mainMenuButton} type="button" className="map-ws-icon map-ws-app-menu" aria-label="主菜单" title="主菜单" {...popupAttrs('main')}
           onClick={event => togglePopup('main', event)}><img src="/icon.svg" alt="" /><ChevronDown size={13} /></button>
         <button type="button" className="map-ws-file-title" title={title} {...popupAttrs('current')}
@@ -352,7 +366,7 @@ export default function MapWorkspaceShell({
         {popup === 'main' && <div id={`${popupId}-main`} className="map-ws-popover map-ws-file-popover">
           <div className="map-ws-pop-title">地图工作台</div>
           <div className="map-ws-menu-group">
-            <button type="button" disabled={locked} onClick={() => runPopupAction(onClose)}><ArrowLeft size={16} /> 返回地图管理</button>
+            <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(onClose)}><ArrowLeft size={16} /> {closeLabel}</button>
             {onImport && <>
               <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> 导入模板和底图</button>
               <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(false))}><FolderOpen size={16} /> 导入模板（不含底图）</button>
@@ -365,12 +379,12 @@ export default function MapWorkspaceShell({
             {zoom && <button type="button" disabled={!zoom.onRuleChange} {...popupAttrs('mainZoom')}
               onClick={event => togglePopup('mainZoom', event, mainMenuButton.current ?? event.currentTarget)}><ZoomIn size={16} /> {zoomRuleLabel}</button>}
             {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
-            {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> 放弃未保存修改</button>}
+            {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> {discardLabel}</button>}
             {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
               <Save size={16} /> 自动保存 <small>{autoSave ? '已开启' : '已关闭'}</small>
             </button>}
           </div>
-          {navigationLocked && !busy && <p className="map-ws-empty">请先保存或取消当前更改，再返回地图管理。</p>}
+          {navigationLocked && !busy && <p className="map-ws-empty">当前有未保存更改，切换模板或导入前请先处理；直接点击「{closeLabel}」可确认放弃更改并退出。</p>}
           <div className="map-ws-pop-title map-ws-section-title">工具栏位置</div>
           <DockChoices value={dock} onChange={side => runPopupAction(() => chooseDock(side))} />
           {onOpenPreferences && <div className="map-ws-menu-group"><button type="button" onClick={() => runPopupAction(onOpenPreferences)}>偏好设置</button></div>}
