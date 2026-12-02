@@ -192,7 +192,7 @@
   color: var(--ui-ink-secondary);
 }
 
-.personal-profile-form input {
+.personal-profile-form > label input {
   height: 38px;
   padding: 0 11px;
   border-radius: var(--ui-r-sm);
@@ -205,22 +205,45 @@
     box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.personal-profile-form input:focus {
+.personal-profile-form > label input:focus {
   outline: none;
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
-.personal-profile-photo-row {
+.personal-profile-avatar-field {
+  display: grid;
+  gap: 8px;
+}
+
+.personal-profile-field-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.personal-profile-avatar-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--ui-ink-muted);
+}
+
+.personal-profile-crop-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
 }
 
-.personal-profile-photo-row > span {
-  font-size: 0.74rem;
-  color: var(--ui-ink-muted);
+.personal-profile-crop-row > span {
+  flex: 1;
+  min-width: 140px;
+  font-size: 0.76rem;
+  color: var(--ui-ink-secondary);
 }
 
 .personal-profile-actions {
@@ -287,7 +310,7 @@
     margin-left: auto;
   }
 
-  .personal-profile-form input {
+  .personal-profile-form > label input {
     font-size: 16px;
   }
 }

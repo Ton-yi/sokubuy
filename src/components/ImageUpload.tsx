@@ -1,4 +1,4 @@
-import { useRef, useState, type ClipboardEvent } from 'react';
+import { useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { Upload } from 'lucide-react';
 import { acceptsUploadImageType } from '../lib/upload-image.ts';
 import './image-upload.css';
@@ -7,10 +7,23 @@ type Props = {
   onFile: (file: File) => void | Promise<void>;
   accept?: string;
   disabled?: boolean;
+  chooserRef?: RefObject<HTMLInputElement | null>;
+  dropLabel?: string;
+  pastePlaceholder?: string;
+  className?: string;
 };
 
-export default function ImageUpload({ onFile, accept = 'image/*', disabled = false }: Props) {
-  const chooser = useRef<HTMLInputElement>(null);
+export default function ImageUpload({
+  onFile,
+  accept = 'image/*',
+  disabled = false,
+  chooserRef,
+  dropLabel = '将图片拖到这里，或点击上传',
+  pastePlaceholder = '点击此处，粘贴剪贴板图片',
+  className,
+}: Props) {
+  const fallbackChooser = useRef<HTMLInputElement | null>(null);
+  const chooser = chooserRef ?? fallbackChooser;
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -47,7 +60,7 @@ export default function ImageUpload({ onFile, accept = 'image/*', disabled = fal
     void pick(files);
   }
 
-  return <div className="image-upload" aria-busy={pending} onDragOver={event => {
+  return <div className={className ? `image-upload ${className}` : 'image-upload'} aria-busy={pending} onDragOver={event => {
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = blocked ? 'none' : 'copy';
@@ -63,7 +76,7 @@ export default function ImageUpload({ onFile, accept = 'image/*', disabled = fal
     <button type="button" className="image-upload-drop" data-dragging={dragging && !blocked || undefined} disabled={blocked}
       onClick={() => chooser.current?.click()}>
       <Upload size={22} aria-hidden="true" />
-      <span>{pending ? '正在读取图片…' : '将图片拖到这里，或点击上传'}</span>
+      <span>{pending ? '正在读取图片…' : dropLabel}</span>
     </button>
     <input type="file" accept={accept} ref={chooser} hidden disabled={blocked} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? []);
@@ -72,7 +85,7 @@ export default function ImageUpload({ onFile, accept = 'image/*', disabled = fal
     }} />
     <div className="image-upload-paste">
       <input type="text" value="" onChange={() => {}} onPaste={paste} disabled={blocked} autoComplete="off" inputMode="none"
-        aria-label="粘贴剪贴板图片" placeholder="点击此处，粘贴剪贴板图片" />
+        aria-label="粘贴剪贴板图片" placeholder={pastePlaceholder} />
       <span aria-hidden="true">⌘ / Ctrl + V</span>
     </div>
     {error && <p className="image-upload-error" role="alert">{error}</p>}

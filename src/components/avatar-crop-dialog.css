@@ -1,0 +1,276 @@
+/* ==========================================================================
+   AvatarCropDialog — 1:1 Avatar Crop Confirmer (OKLCH Tokens)
+   ========================================================================== */
+.avatar-crop-dialog {
+  max-width: min(360px, 100%);
+}
+
+.avatar-crop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--ui-ink);
+  min-width: 0;
+}
+
+.avatar-crop-panel-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 32px;
+}
+
+.avatar-crop-panel-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+
+.avatar-crop-panel-description {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--ui-ink-muted);
+}
+
+.avatar-crop-stage {
+  position: relative;
+  width: min(100%, 320px);
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  background-image:
+    linear-gradient(45deg, var(--ui-surface-high) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--ui-surface-high) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--ui-surface-high) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--ui-surface-high) 75%);
+  background-size: 14px 14px;
+  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+  border: 1px solid var(--ui-border-subtle);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  outline: none;
+  isolation: isolate;
+}
+
+.avatar-crop-stage:focus-visible {
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  border-color: var(--ui-accent);
+}
+
+.avatar-crop-stage[data-interacting] {
+  cursor: grabbing;
+}
+
+.avatar-crop-stage-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.avatar-crop-image {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  max-width: none;
+  max-height: none;
+  will-change: transform;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.avatar-crop-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.avatar-crop-overlay-circle {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 9999px var(--ui-scrim),
+    inset 0 0 0 1px oklch(1 0 0 / 0.65);
+  mix-blend-mode: normal;
+}
+
+.avatar-crop-overlay-frame {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-r-md);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, var(--ui-accent-ring) 70%, transparent),
+    0 0 0 1px color-mix(in oklch, var(--ui-accent-ring) 40%, transparent);
+}
+
+.avatar-crop-overlay-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.avatar-crop-overlay-grid[data-visible] {
+  opacity: 1;
+}
+
+.avatar-crop-overlay-grid > span {
+  position: absolute;
+  background-color: color-mix(in oklch, var(--ui-accent) 50%, transparent);
+}
+
+.avatar-crop-overlay-grid > span:nth-child(1),
+.avatar-crop-overlay-grid > span:nth-child(2) {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.avatar-crop-overlay-grid > span:nth-child(1) { top: 33.333%; }
+.avatar-crop-overlay-grid > span:nth-child(2) { top: 66.666%; }
+
+.avatar-crop-overlay-grid > span:nth-child(3),
+.avatar-crop-overlay-grid > span:nth-child(4) {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.avatar-crop-overlay-grid > span:nth-child(3) { left: 33.333%; }
+.avatar-crop-overlay-grid > span:nth-child(4) { left: 66.666%; }
+
+.avatar-crop-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.avatar-crop-range {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ui-accent);
+  cursor: pointer;
+}
+
+.avatar-crop-range:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.avatar-crop-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--ui-accent-soft);
+}
+
+.avatar-crop-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--ui-accent-soft);
+}
+
+.avatar-crop-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--ui-accent);
+  border: 2px solid var(--ui-surface-lowest);
+  box-shadow: 0 1px 4px var(--ui-shadow-color);
+  cursor: pointer;
+}
+
+.avatar-crop-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--ui-accent);
+  border: 2px solid var(--ui-surface-lowest);
+  box-shadow: 0 1px 4px var(--ui-shadow-color);
+  cursor: pointer;
+}
+
+.avatar-crop-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.avatar-crop-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.avatar-crop-zoom-value {
+  min-width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+  color: var(--ui-ink-secondary);
+}
+
+.avatar-crop-reset {
+  gap: 4px;
+}
+
+.avatar-crop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.avatar-crop-error {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 420px) {
+  .avatar-crop-stage {
+    width: min(100%, 296px);
+  }
+
+  .avatar-crop-controls {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+
+  .avatar-crop-zoom-value {
+    grid-column: 1 / 2;
+    grid-row: 2;
+    justify-self: start;
+    text-align: left;
+    padding-left: 4px;
+  }
+
+  .avatar-crop-reset {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    justify-self: end;
+  }
+}
