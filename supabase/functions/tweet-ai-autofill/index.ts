@@ -15,6 +15,7 @@ import {
   getConfiguredTweetAiProviders,
   isTweetAiModelId,
   normalizeParsedDraft,
+  TweetAiProviderError,
   type TweetAiHallContext,
   type TweetAiModelId,
   type TweetAiParsedDraft,
@@ -974,8 +975,10 @@ export function createTweetAiAutofillHandler({
           signal: request.signal,
         });
       } catch (providerErr) {
-        const safeDetail = providerErr instanceof Error ? providerErr.message.slice(0, 300) : 'unknown_error';
-        console.error('[tweet-ai-autofill] provider call failed', { modelId, safeDetail });
+        const diagnostics = providerErr instanceof TweetAiProviderError
+          ? providerErr.diagnostics
+          : [{ stage: 'unknown' }];
+        console.error('[tweet-ai-autofill] provider call failed', { modelId, diagnostics });
         await bestEffortRefundQuota(service, reservationId);
         if (request.signal?.aborted) {
           throw new HttpError(499, 'request_aborted', 'Request was cancelled.');

@@ -661,7 +661,7 @@ async function verifyEdgeFunctions() {
     assert.equal(trCalls[0].headers.has('authorization'), false, 'Direct Google Gemini must not send Authorization Bearer');
     assert.equal(trCalls[1].url, 'https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent');
 
-    // Sanitized upstream diagnostics: keeps safe status/code tags while stripping free-text secret reflections
+    // Sanitized upstream diagnostics: allowlists known error codes, strips secret-shaped codes & raw messages, and bounds error body reads
     await assert.rejects(
       providersMod.callTweetAiProvider({
         modelId: 'kimi',
@@ -675,10 +675,80 @@ async function verifyEdgeFunctions() {
           },
         }), { status: 403, headers: { 'Content-Type': 'application/json' } }),
       }),
-      err => err instanceof Error
-        && err.message.includes('HTTP 403 (api_error/IP_NOT_ALLOWED)')
-        && !err.message.includes('tr-secret-key')
-        && !err.message.includes('secret reflection'),
+      err => err instanceof providersMod.TweetAiProviderError
+        && err.diagnostics.length === 1
+        && err.diagnostics[0].channel === 'tokenrouter'
+        && err.diagnostics[0].stage === 'http'
+        && err.diagnostics[0].httpStatus === 403
+        && err.diagnostics[0].errorCode === 'api_error/ip_not_allowed'
+        && !JSON.stringify(err.diagnostics).includes('tr-secret-key')
+        && !JSON.stringify(err.diagnostics).includes('secret reflection'),
+    );
+
+    // Secret-shaped unknown error.code must be dropped by allowlist
+    await assert.rejects(
+      providersMod.callTweetAiProvider({
+        modelId: 'kimi',
+        env: trOnlyEnv,
+        manualText: 'お品書き 新刊 1000円',
+        fetchImpl: async () => new Response(JSON.stringify({
+          error: {
+            code: 'sk-example-secret-key',
+          },
+        }), { status: 403, headers: { 'Content-Type': 'application/json' } }),
+      }),
+      err => err instanceof providersMod.TweetAiProviderError
+        && err.diagnostics[0].httpStatus === 403
+        && err.diagnostics[0].errorCode === undefined
+        && !JSON.stringify(err.diagnostics).includes('sk-example-secret-key'),
+    );
+
+    // Oversized error body must cancel stream after 4 KiB bound rather than buffering unbounded bytes
+    {
+      let canceled = false;
+      let chunksPulled = 0;
+      const hugeErrorStream = new ReadableStream({
+        pull(controller) {
+          chunksPulled += 1;
+          controller.enqueue(new Uint8Array(2048).fill(0x20));
+        },
+        cancel() {
+          canceled = true;
+        },
+      });
+      await assert.rejects(
+        providersMod.callTweetAiProvider({
+          modelId: 'kimi',
+          env: trOnlyEnv,
+          manualText: 'お品書き 新刊 1000円',
+          fetchImpl: async () => new Response(hugeErrorStream, {
+            status: 502,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        }),
+        err => err instanceof providersMod.TweetAiProviderError
+          && err.diagnostics[0].httpStatus === 502
+          && err.diagnostics[0].errorCode === undefined,
+      );
+      assert.equal(canceled, true, 'Oversized error stream must be canceled');
+      assert.ok(chunksPulled <= 4, `Oversized error stream must stop early, got ${chunksPulled} chunks`);
+    }
+
+    // Malformed upstream JSON must not leak response body excerpts
+    await assert.rejects(
+      providersMod.callTweetAiProvider({
+        modelId: 'kimi',
+        env: trOnlyEnv,
+        manualText: 'お品書き 新刊 1000円',
+        fetchImpl: async () => new Response('SECRET_HTML_EXCERPT_DO_NOT_LOG', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      }),
+      err => err instanceof providersMod.TweetAiProviderError
+        && err.diagnostics[0].stage === 'invalid_json'
+        && !err.message.includes('SECRET_HTML_EXCERPT_DO_NOT_LOG')
+        && !JSON.stringify(err.diagnostics).includes('SECRET_HTML_EXCERPT_DO_NOT_LOG'),
     );
 
     // TokenRouter OpenAI GPT-5.4-mini call

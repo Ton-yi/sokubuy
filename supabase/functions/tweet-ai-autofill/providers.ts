@@ -68,6 +68,32 @@ export type TweetAiProviderSpec = {
   tokenRouter: TweetAiTokenRouterSpec | null;
 };
 
+export type TweetAiRouteFailureStage =
+  | 'http'
+  | 'timeout'
+  | 'aborted'
+  | 'network'
+  | 'invalid_json'
+  | 'malformed_draft'
+  | 'unknown';
+
+export type TweetAiRouteDiagnostic = {
+  channel: TweetAiUpstreamChannel;
+  stage: TweetAiRouteFailureStage;
+  httpStatus?: number;
+  errorCode?: string;
+};
+
+export class TweetAiProviderError extends Error {
+  readonly diagnostics: readonly TweetAiRouteDiagnostic[];
+
+  constructor(message: string, diagnostics: readonly TweetAiRouteDiagnostic[]) {
+    super(message);
+    this.name = 'TweetAiProviderError';
+    this.diagnostics = Object.freeze(diagnostics.map((d) => Object.freeze({ ...d })));
+  }
+}
+
 export type ResolvedTweetAiProviderRoute = {
   channel: TweetAiUpstreamChannel;
   format: 'openai_compat' | 'gemini_rest';
@@ -618,7 +644,11 @@ async function readProviderJson(response: Response): Promise<unknown> {
   if (!reader) {
     const text = await response.text();
     if (text.length > MAX_PROVIDER_RESPONSE_BYTES) throw new Error('AI provider response exceeded size limit.');
-    return JSON.parse(text);
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error('AI provider returned invalid JSON.');
+    }
   }
   let size = 0;
   const chunks: Uint8Array[] = [];
@@ -643,7 +673,11 @@ async function readProviderJson(response: Response): Promise<unknown> {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+  } catch {
+    throw new Error('AI provider returned invalid JSON.');
+  }
 }
 
 function extractOpenAiContentText(payload: unknown): string {
@@ -689,34 +723,134 @@ function extractGeminiContentText(payload: unknown): string {
 }
 
 const MIN_ROUTE_ATTEMPT_TIMEOUT_MS = 1_000;
-const SAFE_ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const MAX_ERROR_DIAGNOSTIC_BYTES = 4096;
 
-async function readSafeUpstreamErrorTag(response: Response): Promise<string | null> {
+const KNOWN_UPSTREAM_ERROR_CODES: ReadonlySet<string> = new Set([
+  'invalid_api_key',
+  'ip_not_allowed',
+  'model_not_found',
+  'not_found',
+  'insufficient_quota',
+  'quota_exceeded',
+  'rate_limit_exceeded',
+  'rate_limit_error',
+  'permission_denied',
+  'permission_error',
+  'unauthenticated',
+  'authentication_error',
+  'resource_exhausted',
+  'invalid_argument',
+  'invalid_request_error',
+  'bad_request',
+  'unauthorized',
+  'forbidden',
+  'internal',
+  'internal_error',
+  'server_error',
+  'unavailable',
+  'service_unavailable',
+  'overloaded',
+  'overloaded_error',
+  'timeout',
+  'deadline_exceeded',
+  'api_error',
+  'agnesai_error',
+  'content_filter',
+  'context_length_exceeded',
+]);
+
+async function readBoundedErrorBytes(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const rawLength = response.headers.get('content-length');
+  if (rawLength !== null) {
+    const parsedLength = Number(rawLength);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return null;
+  }
+  let size = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function readAllowlistedUpstreamErrorCode(response: Response): Promise<string | undefined> {
   try {
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (!contentType.includes('json')) {
       await response.body?.cancel().catch(() => {});
-      return null;
+      return undefined;
     }
-    const text = (await response.text()).slice(0, 4096);
-    const parsed: unknown = JSON.parse(text);
-    if (!isRecord(parsed)) return null;
+    const bytes = await readBoundedErrorBytes(response, MAX_ERROR_DIAGNOSTIC_BYTES);
+    if (!bytes || bytes.byteLength === 0) return undefined;
+    const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+    if (!isRecord(parsed)) return undefined;
     const err = isRecord(parsed.error) ? parsed.error : parsed;
-    const tags: string[] = [];
+    const matched: string[] = [];
     for (const raw of [err.status, err.type, err.code]) {
-      if (typeof raw === 'string' && SAFE_ERROR_CODE_RE.test(raw.trim())) {
-        const tag = raw.trim();
-        if (!tags.includes(tag)) tags.push(tag);
-      } else if (typeof raw === 'number' && Number.isFinite(raw)) {
-        const tag = String(raw);
-        if (!tags.includes(tag)) tags.push(tag);
+      if (typeof raw !== 'string') continue;
+      const normalized = raw.trim().toLowerCase();
+      if (KNOWN_UPSTREAM_ERROR_CODES.has(normalized) && !matched.includes(normalized)) {
+        matched.push(normalized);
       }
     }
-    return tags.length > 0 ? tags.join('/') : null;
+    return matched.length > 0 ? matched.join('/') : undefined;
   } catch {
     await response.body?.cancel().catch(() => {});
-    return null;
+    return undefined;
   }
+}
+
+function classifyRouteError(
+  channel: TweetAiUpstreamChannel,
+  error: unknown,
+  parentSignal?: AbortSignal,
+): TweetAiRouteDiagnostic {
+  if (error instanceof TweetAiProviderError && error.diagnostics.length > 0) {
+    return error.diagnostics[0];
+  }
+  if (parentSignal?.aborted) {
+    return { channel, stage: 'aborted' };
+  }
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+      return { channel, stage: 'timeout' };
+    }
+    if (error.message.includes('invalid JSON')) {
+      return { channel, stage: 'invalid_json' };
+    }
+    if (error.message.includes('malformed draft')) {
+      return { channel, stage: 'malformed_draft' };
+    }
+    if (error.name === 'TypeError') {
+      return { channel, stage: 'network' };
+    }
+  }
+  return { channel, stage: 'unknown' };
 }
 
 function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
@@ -787,8 +921,17 @@ async function invokeTweetAiRoute(
     });
 
     if (!response.ok) {
-      const tag = await readSafeUpstreamErrorTag(response);
-      throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}${tag ? ` (${tag})` : ''}.`);
+      const errorCode = await readAllowlistedUpstreamErrorCode(response);
+      const diagnostic: TweetAiRouteDiagnostic = {
+        channel: route.channel,
+        stage: 'http',
+        httpStatus: response.status,
+        ...(errorCode ? { errorCode } : {}),
+      };
+      throw new TweetAiProviderError(
+        `AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}${errorCode ? ` (${errorCode})` : ''}.`,
+        [diagnostic],
+      );
     }
 
     const payload = await readProviderJson(response);
@@ -830,8 +973,17 @@ async function invokeTweetAiRoute(
   });
 
   if (!response.ok) {
-    const tag = await readSafeUpstreamErrorTag(response);
-    throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}${tag ? ` (${tag})` : ''}.`);
+    const errorCode = await readAllowlistedUpstreamErrorCode(response);
+    const diagnostic: TweetAiRouteDiagnostic = {
+      channel: route.channel,
+      stage: 'http',
+      httpStatus: response.status,
+      ...(errorCode ? { errorCode } : {}),
+    };
+    throw new TweetAiProviderError(
+      `AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}${errorCode ? ` (${errorCode})` : ''}.`,
+      [diagnostic],
+    );
   }
 
   const payload = await readProviderJson(response);
@@ -862,17 +1014,17 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
   const validDays = options.days ? [...options.days] : undefined;
   const deadlineAt = Date.now() + timeoutMs;
 
-  let lastError: unknown = null;
-  const routeErrors: string[] = [];
+  const diagnostics: TweetAiRouteDiagnostic[] = [];
   for (let i = 0; i < routes.length; i += 1) {
+    const route = routes[i];
     if (options.signal?.aborted) {
-      throw new Error('AI provider request was cancelled.');
+      diagnostics.push({ channel: route.channel, stage: 'aborted' });
+      throw new TweetAiProviderError('AI provider request was cancelled.', diagnostics);
     }
     const remainingMs = deadlineAt - Date.now();
     if (remainingMs < MIN_ROUTE_ATTEMPT_TIMEOUT_MS) {
-      if (routeErrors.length > 0) throw new Error(routeErrors.join(' | '));
-      if (lastError) throw lastError;
-      throw new Error(`AI provider ${spec.id} timed out.`);
+      diagnostics.push({ channel: route.channel, stage: 'timeout' });
+      throw new TweetAiProviderError(`AI provider ${spec.id} timed out.`, diagnostics);
     }
 
     const remainingRoutes = routes.length - i;
@@ -880,7 +1032,6 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
       ? Math.max(MIN_ROUTE_ATTEMPT_TIMEOUT_MS, Math.floor(remainingMs / remainingRoutes))
       : remainingMs;
 
-    const route = routes[i];
     try {
       const rawContentText = await invokeTweetAiRoute(spec, route, {
         systemPrompt,
@@ -893,7 +1044,10 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
 
       const parsedJson = extractJsonFromLlmText(rawContentText);
       if (!isRecord(parsedJson) || !Array.isArray(parsedJson.products)) {
-        throw new Error(`AI provider ${spec.id} (${route.channel}) returned a malformed draft payload.`);
+        throw new TweetAiProviderError(
+          `AI provider ${spec.id} (${route.channel}) returned a malformed draft payload.`,
+          [{ channel: route.channel, stage: 'malformed_draft' }],
+        );
       }
 
       return normalizeParsedDraft(parsedJson, {
@@ -903,14 +1057,20 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
         validDays,
       });
     } catch (error) {
-      lastError = error;
-      const summary = error instanceof Error ? `${route.channel}: ${error.name}: ${error.message}` : `${route.channel}: unknown`;
-      routeErrors.push(summary);
+      const diag = classifyRouteError(route.channel, error, options.signal);
+      diagnostics.push(diag);
       if (options.signal?.aborted || i === routes.length - 1) {
-        throw routeErrors.length > 1 ? new Error(routeErrors.join(' | ')) : error;
+        const safeMessage = error instanceof TweetAiProviderError
+          ? error.message
+          : diag.stage === 'invalid_json'
+            ? `AI provider ${spec.id} (${route.channel}) returned invalid JSON.`
+            : diag.stage === 'malformed_draft'
+              ? `AI provider ${spec.id} (${route.channel}) returned a malformed draft payload.`
+              : `AI provider ${spec.id} failed.`;
+        throw new TweetAiProviderError(safeMessage, diagnostics);
       }
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error(`AI provider ${spec.id} failed.`);
+  throw new TweetAiProviderError(`AI provider ${spec.id} failed.`, diagnostics);
 }
