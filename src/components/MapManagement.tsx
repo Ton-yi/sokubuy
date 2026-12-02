@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, Layers3, Map as MapIcon, MessageCircle, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, Layers3, Map as MapIcon, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { boothHitPolygon, generateBoothUnits } from '../domain/booths.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
-import { activityDraftLabel, appliedUseOnDay, confirmApplyLabel, eventDayLabel, liveMapLabel, newerTeamTemplate, replacementCheckKey,
+import { activityCopyApplyLabel, activityDraftLabel, activityIndependentTemplateLabel, activityUnsyncedEditLabel,
+  appliedUseOnDay, confirmApplyLabel, confirmCopyApplyLabel, eventDayLabel, liveMapLabel, replacementCheckKey,
   replacementConfirmState, teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
-import type { EventMapRow, HallRow, MapReplacementPreview } from '../lib/event-maps.ts';
+import { MapReplacementSourceMissingError, type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { operationId } from '../lib/id.ts';
 import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
+import type { SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import ActivityMapTemplateTabs, { type ActivityTemplateRenderContext } from './ActivityMapTemplateTabs.tsx';
 import MapBoothLabels from './MapBoothLabels.tsx';
+import SaveActivityMapToLibraryDialog, { type SaveActivityMapToLibraryRequest } from './SaveActivityMapToLibraryDialog.tsx';
 import { useMapSvgSize } from './useMapSvgSize.ts';
 import './map-management.css';
 
@@ -24,6 +27,7 @@ export type MapManagementActivityHall = {
   venue: VenueLabel;
   draft?: CloudMapDraft;
   published?: EventMapRow;
+  publishedDraftRevision?: number;
 };
 
 export type MapManagementActivity = {
@@ -37,6 +41,7 @@ export type MapManagementActivity = {
   venues: readonly VenueLabel[];
   attachedHalls: readonly HallRow[];
   halls: readonly MapManagementActivityHall[];
+  publishedMaps?: readonly EventMapRow[];
 };
 
 type VenueChatEditor = {
@@ -51,6 +56,8 @@ export type MapManagementProps = {
   halls: readonly HallRow[];
   templates: readonly CloudMapDraft[];
   appliedActivityTemplates?: readonly AppliedActivityMapTemplate[];
+  activityMapDrafts?: readonly CloudMapDraft[];
+  publishedActivityRevisions?: Readonly<Record<string, number>>;
   activity?: MapManagementActivity;
   renderBackgroundLibrary?: (hall: HallRow, disabled: boolean, inActivity: boolean, onBusyChange: (busy: boolean) => void) => ReactNode;
   venueChatEditor?: VenueChatEditor;
@@ -80,7 +87,18 @@ export type MapManagementProps = {
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) => Promise<void>;
   onUnapplyTemplate?: (hall: HallRow) => Promise<void>;
   onPreviewReplacement?: (template: CloudMapDraft, map: EventMapRow) => Promise<MapReplacementPreview>;
+  onPinLegacyReplacement?: (template: CloudMapDraft) => Promise<void>;
   onViewActivityMap?: (map: EventMapRow) => void | Promise<void>;
+  onEditActivityMap?: (target: {
+    hall: HallRow;
+    eventDay: string | null;
+    draft?: CloudMapDraft;
+    published?: EventMapRow;
+  }) => void | Promise<void>;
+  onSaveActivityMapToLibrary?: (
+    request: SaveActivityMapToLibraryRequest,
+    onProgress: (stage: 'bridging_image' | 'saving') => void,
+  ) => Promise<CloudMapDraft>;
   onBusyChange?: (busy: boolean) => void;
   onDialogOpenChange?: (open: boolean) => void;
 };
@@ -175,23 +193,30 @@ function CatalogueOption({ name, detail, icon, action, disabled, onSelect, delet
   </div>;
 }
 
-type RevisionUpdate = { from: number; to: number; dayLabel: string; onSync?: () => void };
+type RevisionUpdate = {
+  heading: string;
+  detail: string;
+  activitySync?: boolean;
+  primary?: { label: string; icon?: ReactNode; onClick: () => void };
+};
+type TemplateCardExtra = { label: string; icon?: ReactNode; onClick: () => void; variant?: 'link' | 'button' };
 
-function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, deleteAction, apply, summary, uses, usesStale, update }: {
-  template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; deleteAction?: DeleteAction;
+function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras }: {
+  template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; editLabel?: string;
+  deleteAction?: DeleteAction;
   apply?: { label: string; onClick: () => void };
   summary?: string;
   uses?: string;
   usesStale?: boolean;
   update?: RevisionUpdate;
+  extras?: readonly TemplateCardExtra[];
 }) {
-  return <article className={`map-management-template${update ? ' has-update' : ''}`}>
-    {update && <div className="map-management-template-update" role="status">
+  return <article className={`map-management-template${update ? ' has-update' : ''}${update?.activitySync ? ' has-activity-sync' : ''}`}>
+    {update && <div className={`map-management-template-update${update.activitySync ? ' is-activity-sync' : ''}`} role="status">
       <RefreshCw size={14} aria-hidden="true" />
-      <span><strong>模板已有新修订（修订 {update.from} → {update.to}）</strong>
-        <small>{update.dayLabel}现场仍使用修订 {update.from}。保存团队模板不会自动改动现场地图。</small></span>
-      {update.onSync && <button type="button" className="map-management-button is-primary" disabled={blocked} onClick={update.onSync}>
-        <RefreshCw size={14} aria-hidden="true" />同步更新到本活动</button>}
+      <span><strong>{update.heading}</strong><small>{update.detail}</small></span>
+      {update.primary && <button type="button" className="map-management-button is-primary" disabled={blocked} onClick={update.primary.onClick}>
+        {update.primary.icon}{update.primary.label}</button>}
     </div>}
     <button type="button" className="map-management-template-preview" disabled={blocked} onClick={onPreview} aria-label={`预览 ${template.file.name}`}>
       <MapGeometryPreview file={template.file} />
@@ -202,7 +227,11 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, deleteAct
     </button>
     <div className="map-management-template-actions">
       <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>
-      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}><Pencil size={14} />编辑模板<ArrowRight size={13} /></button>}
+      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}><Pencil size={14} />{editLabel ?? '编辑模板'}<ArrowRight size={13} /></button>}
+      {extras?.map(extra => extra.variant === 'button' ? <button key={extra.label} type="button" className="map-management-button" disabled={blocked} onClick={extra.onClick}>
+        {extra.icon}{extra.label}</button>
+        : <button key={extra.label} type="button" className="map-management-link" disabled={blocked} onClick={extra.onClick}>
+          {extra.icon}{extra.label}</button>)}
       {deleteAction && <button type="button" className="map-management-link map-management-danger" disabled={blocked}
         aria-label={deleteAction.label} title={deleteAction.label} onClick={deleteAction.onClick}>
         <Trash2 size={14} aria-hidden="true" />{deleteAction.shortLabel ?? '删除'}
@@ -212,19 +241,23 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, deleteAct
   </article>;
 }
 
-export default function MapManagement({ teamName, venues, halls, templates, appliedActivityTemplates = [], activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
+export default function MapManagement({ teamName, venues, halls, templates, appliedActivityTemplates = [],
+  activityMapDrafts = [], publishedActivityRevisions, activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onUnapplyTemplate,
-  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onViewActivityMap, onBusyChange, onDialogOpenChange }: MapManagementProps) {
+  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary,
+  onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const [tab, setTab] = useState(initialTab);
   const [venueId, setVenueId] = useState('');
   const [hallId, setHallId] = useState('');
   const [unassigned, setUnassigned] = useState(false);
   const [modal, setModal] = useState<ModalState>();
+  const [saveToLibrarySource, setSaveToLibrarySource] = useState<SaveActivityMapToLibrarySource>();
   const [venueInput, setVenueInput] = useState(blankVenue);
   const [hallName, setHallName] = useState('');
   const [replacementResult, setReplacementResult] = useState<{ key: string; preview: MapReplacementPreview }>();
   const [replacementChecking, setReplacementChecking] = useState<string>();
+  const [replacementNeedsPinKey, setReplacementNeedsPinKey] = useState<string>();
   const replacementRequest = useRef(0);
   const autoCheckedReplacement = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
@@ -256,9 +289,22 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const liveTemplateUses = appliedActivityTemplates.filter(use => use.published);
   const liveTemplateIds = new Set(liveTemplateUses.map(use => use.template.id));
   const pendingTemplateIds = new Set(appliedActivityTemplates.filter(use => !use.published).map(use => use.template.id));
-  function isAppliedAt(template: CloudMapDraft, hall: HallRow, day: string | null) {
-    return liveTemplateUses.some(use => use.eventDay === day && use.template.hallId === hall.id && templateKey(use.template) === templateKey(template));
-  }
+  const activityTabUses = useMemo(() => {
+    const result: AppliedActivityMapTemplate[] = appliedActivityTemplates.filter(use => use.published || Boolean(use.template.eventId));
+    const seenIds = new Set(result.map(use => use.template.id));
+    const currentDay = activity?.day ?? null;
+    if (selectedHall && selectedConfiguration?.draft?.eventId && !seenIds.has(selectedConfiguration.draft.id)) {
+      seenIds.add(selectedConfiguration.draft.id);
+      result.push({ eventDay: currentDay, template: selectedConfiguration.draft, published: Boolean(selectedConfiguration.published) });
+    }
+    for (const draft of activityMapDrafts) {
+      if (draft.eventId && draft.hallId && !seenIds.has(draft.id)) {
+        seenIds.add(draft.id);
+        result.push({ eventDay: currentDay, template: draft, published: false });
+      }
+    }
+    return result;
+  }, [appliedActivityTemplates, activity?.day, selectedHall, selectedConfiguration, activityMapDrafts]);
   const displayedTemplates = showUnassigned ? unassignedTemplates : templates.filter(template => selectedHall && template.hallId === selectedHall.id);
   const hallChoices = modal?.kind === 'pick-hall' ? halls.filter(hall => hall.venue_id === modal.venue.id) : [];
   const templateChoices = modal?.kind === 'pick-template' ? activityMapTemplateChoices(templates, halls, modal.hall.id).matching : [];
@@ -266,7 +312,12 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const applyHall = modal?.kind === 'apply' ? modal.hall : undefined;
   const applyConfiguration = hallConfigurations.get(applyHall?.id ?? '');
   const applyMap = applyConfiguration?.published;
-  const isApplied = modal?.kind === 'apply' && isAppliedAt(modal.template, modal.hall, modal.day);
+  const isActivityTemplateApply = modal?.kind === 'apply' && Boolean(modal.template.eventId);
+  // Only an independent activity template is considered "already synced" when its draft revision matches the live `event_maps` revision.
+  // Team templates are always copied into an independent activity template, so they are never counted as already applied here.
+  const isApplied = modal?.kind === 'apply' && isActivityTemplateApply && Boolean(applyMap) &&
+    applyConfiguration?.draft?.id === modal.template.id &&
+    applyConfiguration?.publishedDraftRevision === modal.template.revision;
   const applyEmpty = modal?.kind === 'apply' && !modal.template.file.cells.length;
   const applyDateChanged = modal?.kind === 'apply' && ((activity?.day ?? null) !== modal.day || activity?.dayNumber !== modal.dayNumber);
   const applyLiveUse = modal?.kind === 'apply'
@@ -287,7 +338,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     ? venueChatEditor.render(chatVenue.id, blocked, setAuxiliaryBusy) : null;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => { onDialogOpenChange?.(!!modal); return () => onDialogOpenChange?.(false); }, [!!modal, onDialogOpenChange]);
+  useEffect(() => { onDialogOpenChange?.(Boolean(modal || saveToLibrarySource)); return () => onDialogOpenChange?.(false); },
+    [Boolean(modal || saveToLibrarySource), onDialogOpenChange]);
 
   async function act(action: () => void | Promise<unknown>, after?: () => void) {
     if (blocked || actionInFlight.current) return;
@@ -305,6 +357,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     autoCheckedReplacement.current = undefined;
     setReplacementResult(undefined);
     setReplacementChecking(undefined);
+    setReplacementNeedsPinKey(undefined);
   }
   function openModal(next: ModalState) {
     if (blocked) return;
@@ -316,7 +369,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   }
   function closeModal() { if (!blocked) { resetReplacementCheck(); setModal(returnPicker); setActionError(''); } }
 
-  /** Runs the booth-match preview for the open apply modal. Results for a closed or switched modal are discarded. */
+  /** Runs the booth-match preview for the open apply modal. Strictly read-only; results for a closed or switched modal are discarded. */
   function checkReplacement() {
     if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPreviewReplacement || blocked || actionInFlight.current) return;
     const key = replacementKey, template = modal.template, map = applyMap;
@@ -324,8 +377,36 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const current = () => mounted.current && replacementRequest.current === request;
     setReplacementResult(undefined);
     setReplacementChecking(key);
+    setReplacementNeedsPinKey(undefined);
     void act(async () => {
       try {
+        const preview = await onPreviewReplacement(template, map);
+        if (current()) setReplacementResult({ key, preview });
+      } catch (failure) {
+        if (current()) {
+          if (failure instanceof MapReplacementSourceMissingError && !template.eventId && onPinLegacyReplacement) {
+            setReplacementNeedsPinKey(key);
+            throw new Error('当前数据库尚未完成解耦升级，核对摊位前需先将此模板加入本活动。');
+          }
+          throw failure;
+        }
+      } finally {
+        if (current()) setReplacementChecking(undefined);
+      }
+    });
+  }
+
+  function pinLegacyAndCheckReplacement() {
+    if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPinLegacyReplacement || !onPreviewReplacement || blocked || actionInFlight.current) return;
+    const key = replacementKey, template = modal.template, map = applyMap;
+    const request = ++replacementRequest.current;
+    const current = () => mounted.current && replacementRequest.current === request;
+    setReplacementResult(undefined);
+    setReplacementChecking(key);
+    setReplacementNeedsPinKey(undefined);
+    void act(async () => {
+      try {
+        await onPinLegacyReplacement(template);
         const preview = await onPreviewReplacement(template, map);
         if (current()) setReplacementResult({ key, preview });
       } catch (failure) {
@@ -390,56 +471,172 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     openModal({ kind: 'apply', template, hall, day: activity.day ?? null, dayNumber: activity.dayNumber });
   }
 
+  /** Live `event_maps` revision for a hall/day. Falls back to the currently-selected hall config when not indexed. */
+  function publishedRevisionFor(hallId: string, eventDay: string | null, draftId: string): number | undefined {
+    const indexed = publishedActivityRevisions?.[`${hallId}:${eventDay ?? ''}`];
+    if (typeof indexed === 'number') return indexed;
+    if (selectedHall?.id === hallId && (activity?.day ?? null) === eventDay && selectedConfiguration?.draft?.id === draftId) {
+      return selectedConfiguration.publishedDraftRevision;
+    }
+    return undefined;
+  }
+
+  function openSaveToLibraryForActivityDraft(draft: CloudMapDraft, eventDay = activity?.day ?? null, dayLabel = currentDayLabel) {
+    if (!selectedHall || !onSaveActivityMapToLibrary) return;
+    setSaveToLibrarySource({
+      kind: 'activity_draft', draft, hall: selectedHall, venueName: selectedVenue?.name,
+      eventDay, dayLabel,
+    });
+  }
+
+  function openSaveToLibraryForPublishedMap(map: EventMapRow, template: CloudMapDraft, dayLabel = currentDayLabel) {
+    if (!selectedHall || !onSaveActivityMapToLibrary) return;
+    setSaveToLibrarySource({
+      kind: 'event_map', map, hall: selectedHall, venueName: selectedVenue?.name,
+      boothCount: draftCount(template.file),
+      hasBackgroundImage: Boolean(template.imageHash || template.imagePath),
+      backgroundBucket: template.imagePath ? 'stallrun-map-drafts' : undefined,
+      backgroundPath: template.imagePath,
+      dayLabel,
+    });
+  }
+
   function renderTemplate(template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[] = [], context?: ActivityTemplateRenderContext) {
-    // In the activity view, cards may show an applied snapshot; editing always targets the team library's latest template.
-    const teamTemplate = activityView ? templates.find(row => row.id === template.id) : template;
-    const syncedTeamTemplate = teamTemplate && !('localOnly' in teamTemplate && teamTemplate.localOnly) ? teamTemplate : undefined;
-    const sameHallTeamTemplate = teamTemplate && teamTemplate.hallId === template.hallId ? teamTemplate : undefined;
-    const syncedHallTeamTemplate = syncedTeamTemplate && selectedHall && syncedTeamTemplate.hallId === selectedHall.id ? syncedTeamTemplate : undefined;
-    const deleteTarget = activityView ? sameHallTeamTemplate : template;
-    const editable = Boolean(teamTemplate);
-    const deletable = Boolean(canEdit && deleteTarget && onDeleteTemplate && deleteTarget.revision > 0);
     const day = activity?.day ?? null;
     const appliedTab = activityView && context?.tab === 'applied';
+    const isActivityDraft = Boolean(template.eventId);
+    const teamTemplate = !activityView ? template : templates.find(row => row.id === template.id);
+    const deletable = Boolean(canEdit && onDeleteTemplate && template.revision > 0 && !template.eventId);
     const dayUse = appliedUseOnDay(uses, day);
-    const newer = appliedTab && dayUse ? newerTeamTemplate(dayUse.template, templates) : undefined;
-    const applied = activityView && selectedHall && isAppliedAt(template, selectedHall, day);
-    const applicable = activityView && Boolean(selectedHall) && canChooseActivityTemplate &&
-      template.hallId === selectedHall.id && availableTeamTemplateIds.has(template.id) && Boolean(syncedHallTeamTemplate) && !applied && !newer;
-    const usageDays = uses.map(use => {
-      const number = activity?.days?.find(entry => entry.date === use.eventDay)?.number ?? (use.eventDay === day ? activity?.dayNumber : undefined);
-      return liveMapLabel(eventDayLabel(number, use.eventDay), use.template.revision);
-    });
     // Card thumbnail and 预览 stay strictly read-only so previewing never triggers addEventMapTemplate / replacement checks.
-    const openPreview = () => openModal({ kind: 'preview', template, editable });
-    const openApply = () => { if (applicable && selectedHall) previewActivityTemplate(template, selectedHall); };
-    let deleteAction: DeleteAction | undefined;
-    if (activityView && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
-      deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, shortLabel: '移除草稿', onClick: () => openModal({ kind: 'remove-activity-template', template }) };
-    } else if (deletable && deleteTarget) {
-      deleteAction = { label: `从团队删除地图模板 ${deleteTarget.file.name}`, shortLabel: '删除', onClick: () => openModal({ kind: 'delete-template', template: deleteTarget }) };
+    const openPreview = () => openModal({
+      kind: 'preview', template, activityDraft: isActivityDraft && activityView, editable: !appliedTab && !isActivityDraft,
+    });
+
+    if (!activityView) {
+      const deleteAction: DeleteAction | undefined = deletable
+        ? { label: `从团队删除地图模板 ${template.file.name}`, shortLabel: '删除', onClick: () => openModal({ kind: 'delete-template', template }) }
+        : undefined;
+      return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit}
+        onPreview={openPreview} onEdit={() => void act(() => onEditTemplate(template))}
+        deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)} />;
     }
-    const canSync = Boolean(newer && selectedHall && newer.hallId === selectedHall.id && canChooseActivityTemplate && availableTeamTemplateIds.has(newer.id));
-    const update: RevisionUpdate | undefined = newer && dayUse ? {
-      from: dayUse.template.revision, to: newer.revision, dayLabel: currentDayLabel,
-      onSync: canSync ? () => previewActivityTemplate(newer, selectedHall!) : undefined,
-    } : undefined;
-    const summary = activityView
-      ? appliedTab
-        ? sameHallTeamTemplate && sameHallTeamTemplate.revision !== template.revision
-          ? `已套用修订 ${template.revision} · ${teamTemplateLabel(sameHallTeamTemplate.revision)}`
-          : sameHallTeamTemplate ? teamTemplateLabel(sameHallTeamTemplate.revision) : `已套用修订 ${template.revision}`
-        : teamTemplateLabel(template.revision)
+
+    // Activity view — split by tab.
+    if (appliedTab) {
+      const displayedUse = context?.displayedUse ?? dayUse ?? uses[uses.length - 1];
+      const draftEventDay = isActivityDraft && selectedConfiguration?.draft?.id === template.id
+        ? day
+        : (displayedUse?.eventDay ?? day);
+      const onCurrentDay = draftEventDay === day;
+      const draftDayNumber = activity?.days?.find(entry => entry.date === draftEventDay)?.number
+        ?? (onCurrentDay ? activity?.dayNumber : undefined);
+      const draftDayLabel = eventDayLabel(draftDayNumber, draftEventDay);
+      const cardPublishedMap = !selectedHall
+        ? undefined
+        : isActivityDraft
+          ? (onCurrentDay && selectedConfiguration?.draft?.id === template.id ? selectedConfiguration.published : undefined)
+          : displayedUse?.published
+            ? (onCurrentDay
+              ? selectedConfiguration?.published
+              : activity?.publishedMaps?.find(map => map.hall?.id === selectedHall.id && (map.event_day ?? null) === draftEventDay))
+            : undefined;
+      const liveRev = selectedHall ? publishedRevisionFor(selectedHall.id, draftEventDay, template.id) : undefined;
+      const hasUnsyncedActivityEdits = Boolean(
+        isActivityDraft && selectedHall && onCurrentDay && selectedConfiguration?.published &&
+        selectedConfiguration.draft?.id === template.id &&
+        typeof liveRev === 'number' && template.revision > liveRev,
+      );
+      const summary = isActivityDraft
+        ? activityIndependentTemplateLabel(template.revision)
+        : `已套用历史快照（修订 ${template.revision}）`;
+      const usageDays = uses.map(use => {
+        const number = activity?.days?.find(entry => entry.date === use.eventDay)?.number ?? (use.eventDay === day ? activity?.dayNumber : undefined);
+        const useDayLabel = eventDayLabel(number, use.eventDay);
+        const useLiveRev = publishedRevisionFor(use.template.hallId ?? '', use.eventDay, use.template.id);
+        if (!use.published) return activityDraftLabel(useDayLabel, use.template.revision);
+        if (typeof useLiveRev === 'number') return liveMapLabel(useDayLabel, useLiveRev);
+        return use.template.eventId ? `${useDayLabel}线上生效中` : liveMapLabel(useDayLabel, use.template.revision);
+      });
+      const canOpenLocalDraft = isActivityDraft && onOpenActivityDraft;
+      const canEditActivityMap = Boolean(
+        canEditActivity && selectedHall && onCurrentDay && (
+          (isActivityDraft && (onEditActivityMap || canOpenLocalDraft)) ||
+          (!isActivityDraft && cardPublishedMap && onEditActivityMap)
+        ),
+      );
+      const canSaveToLibrary = Boolean(
+        canEdit && canEditActivity && onSaveActivityMapToLibrary && selectedHall &&
+        (isActivityDraft || cardPublishedMap),
+      );
+      const extras: TemplateCardExtra[] = [];
+      if (canEditActivityMap && selectedHall) {
+        extras.push({
+          label: '编辑活动地图', icon: <Pencil size={14} aria-hidden="true" />,
+          onClick: () => {
+            if (onEditActivityMap) {
+              void act(() => onEditActivityMap({
+                hall: selectedHall, eventDay: draftEventDay,
+                draft: isActivityDraft ? template : undefined,
+                published: cardPublishedMap,
+              }));
+            } else if (isActivityDraft && onOpenActivityDraft) {
+              void act(() => onOpenActivityDraft(template));
+            }
+          },
+        });
+      }
+      if (canSaveToLibrary) {
+        extras.push({
+          label: '回存至模板库', icon: <Upload size={14} aria-hidden="true" />,
+          onClick: () => {
+            if (isActivityDraft) openSaveToLibraryForActivityDraft(template, draftEventDay, draftDayLabel);
+            else if (cardPublishedMap) openSaveToLibraryForPublishedMap(cardPublishedMap, template, draftDayLabel);
+          },
+        });
+      }
+      let deleteAction: DeleteAction | undefined;
+      if (!isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
+        deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, shortLabel: '移除草稿',
+          onClick: () => openModal({ kind: 'remove-activity-template', template }) };
+      }
+      const canApplyDraftToDay = Boolean(isActivityDraft && selectedHall && selectedConfiguration?.draft?.id === template.id &&
+        !selectedConfiguration.published && canChooseActivityTemplate);
+      const canCopyApplyHistorical = Boolean(!isActivityDraft && selectedHall && !dayUse && canChooseActivityTemplate &&
+        availableTeamTemplateIds.has(template.id));
+      const apply = canApplyDraftToDay && selectedHall
+        ? { label: '套用到活动', onClick: () => previewActivityTemplate(template, selectedHall) }
+        : canCopyApplyHistorical && selectedHall
+          ? { label: selectedConfiguration?.published ? '复制并替换活动地图' : `复制并套用到${currentDayLabel}`,
+            onClick: () => previewActivityTemplate(template, selectedHall) }
+          : undefined;
+      const update: RevisionUpdate | undefined = hasUnsyncedActivityEdits && typeof liveRev === 'number' ? {
+        heading: activityUnsyncedEditLabel(liveRev, template.revision),
+        detail: `本活动独立模板已保存新修改，尚未推送到${currentDayLabel}现场地图。`,
+        activitySync: true,
+        primary: canChooseActivityTemplate && selectedHall
+          ? { label: '更新现场地图', icon: <RefreshCw size={14} aria-hidden="true" />,
+            onClick: () => previewActivityTemplate(template, selectedHall) }
+          : undefined,
+      } : undefined;
+      return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={false}
+        onPreview={openPreview} deleteAction={deleteAction} summary={summary}
+        uses={usageDays.length ? usageDays.join('、') : undefined} usesStale={hasUnsyncedActivityEdits}
+        update={update} extras={extras} apply={apply} />;
+    }
+
+    // Activity view, 'all' tab — team library templates.
+    const applicable = Boolean(selectedHall && canChooseActivityTemplate && template.hallId === selectedHall.id &&
+      availableTeamTemplateIds.has(template.id));
+    const deleteAction: DeleteAction | undefined = deletable
+      ? { label: `从团队删除地图模板 ${template.file.name}`, shortLabel: '删除',
+        onClick: () => openModal({ kind: 'delete-template', template }) }
       : undefined;
-    const usesStale = Boolean(dayUse && syncedHallTeamTemplate && syncedHallTeamTemplate.revision > dayUse.template.revision);
-    return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && editable}
+    const openApply = () => { if (applicable && selectedHall) previewActivityTemplate(template, selectedHall); };
+    return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && Boolean(teamTemplate)}
       onPreview={openPreview} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
-      deleteAction={deleteAction}
-      summary={summary}
-      uses={usageDays.length ? usageDays.join('、') : undefined}
-      usesStale={usesStale}
-      update={update}
-      apply={applicable ? { label: selectedConfiguration?.published ? '更新活动地图' : '套用到活动', onClick: openApply } : undefined} />;
+      deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)}
+      apply={applicable ? { label: activityCopyApplyLabel(Boolean(selectedConfiguration?.published)), onClick: openApply } : undefined} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {
@@ -499,23 +696,49 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     if (modal?.kind !== 'preview' && modal?.kind !== 'apply') return [];
     const template = modal.template;
     if (!activityView || !activity) return [{ text: `修订 ${template.revision}` }];
-    if (modal.kind === 'preview' && modal.activityDraft) return [{ text: activityDraftLabel(currentDayLabel, template.revision), tone: 'draft' }];
     const labels: { text: string; tone?: 'team' | 'live' | 'stale' | 'draft' }[] = [];
-    const team = templates.find(row => row.id === template.id && row.hallId === template.hallId);
-    if (team) labels.push({ text: teamTemplateLabel(team.revision), tone: 'team' });
-    if (!team || team.revision !== template.revision) labels.push({ text: `预览修订 ${template.revision}` });
+    const isActivityDraft = modal.kind === 'preview' ? Boolean(modal.activityDraft) : Boolean(template.eventId);
+    if (isActivityDraft) {
+      labels.push({ text: activityIndependentTemplateLabel(template.revision), tone: 'draft' });
+    } else if (modal.kind === 'preview' && modal.editable === false) {
+      labels.push({ text: `已套用历史快照（修订 ${template.revision}）`, tone: 'team' });
+    } else {
+      labels.push({ text: teamTemplateLabel(template.revision), tone: 'team' });
+    }
+    if (modal.kind === 'preview' && isActivityDraft) {
+      const liveRev = selectedHall && selectedConfiguration?.published && selectedConfiguration.draft?.id === template.id
+        ? selectedConfiguration.publishedDraftRevision : undefined;
+      if (typeof liveRev === 'number') {
+        labels.push({ text: liveMapLabel(currentDayLabel, liveRev),
+          tone: liveRev === template.revision ? 'live' : 'stale' });
+      }
+      return labels;
+    }
+    if (modal.kind === 'preview' && !isActivityDraft && modal.editable !== false) {
+      return labels;
+    }
     const live = modal.kind === 'apply' ? applyLiveUse
       : liveTemplateUses.find(use => use.eventDay === (activity.day ?? null) && use.template.id === template.id && use.template.hallId === template.hallId);
     if (live) {
       const sameTemplate = live.template.id === template.id;
-      labels.push({ text: liveMapLabel(modal.kind === 'apply' ? eventDayLabel(modal.dayNumber, modal.day) : currentDayLabel, live.template.revision,
-        sameTemplate ? undefined : live.template.file.name),
-      tone: sameTemplate && live.template.revision === (team?.revision ?? template.revision) ? 'live' : 'stale' });
+      const liveHallId = modal.kind === 'apply' ? modal.hall.id : (live.template.hallId ?? selectedHall?.id ?? '');
+      const provenLiveRev = publishedRevisionFor(liveHallId, live.eventDay, live.template.id);
+      const liveDayLabel = modal.kind === 'apply' ? eventDayLabel(modal.dayNumber, modal.day) : currentDayLabel;
+      if (live.template.eventId && typeof provenLiveRev !== 'number') {
+        labels.push({
+          text: sameTemplate ? `${liveDayLabel}线上生效中` : `${liveDayLabel}线上 · ${live.template.file.name}`,
+          tone: 'stale',
+        });
+      } else {
+        const liveRev = provenLiveRev ?? live.template.revision;
+        labels.push({ text: liveMapLabel(liveDayLabel, liveRev, sameTemplate ? undefined : live.template.file.name),
+          tone: sameTemplate && liveRev === template.revision ? 'live' : 'stale' });
+      }
     }
     return labels;
   }
   const previewLabels = previewLabelsForModal();
-  const previewDeleteTarget = modal?.kind === 'preview' && !modal.activityDraft && canEdit && onDeleteTemplate
+  const previewDeleteTarget = modal?.kind === 'preview' && !modal.activityDraft && modal.editable !== false && canEdit && onDeleteTemplate
     ? (activityView
       ? templates.find(row => row.id === modal.template.id && row.hallId === modal.template.hallId && row.revision > 0)
       : modal.template.revision > 0 ? modal.template : undefined)
@@ -601,6 +824,23 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           {activityView && selectedConfiguration && <div className="map-management-hall-actions">
             {selectedConfiguration.published && onViewActivityMap && <button className="map-management-link" type="button" disabled={blocked}
               onClick={() => void act(() => onViewActivityMap(selectedConfiguration.published!))}><Eye size={14} />查看活动地图</button>}
+            {selectedConfiguration.published && canEditActivity && onEditActivityMap && selectedHall &&
+              <button className="map-management-link" type="button" disabled={activityMutationDisabled}
+                onClick={() => void act(() => onEditActivityMap({
+                  hall: selectedHall, eventDay: activity?.day ?? null,
+                  draft: selectedConfiguration.draft, published: selectedConfiguration.published,
+                }))}><Pencil size={14} />编辑活动地图</button>}
+            {selectedConfiguration.published && canEdit && canEditActivity && onSaveActivityMapToLibrary && selectedHall &&
+              <button className="map-management-link" type="button" disabled={activityMutationDisabled}
+                onClick={() => {
+                  if (selectedConfiguration.draft) openSaveToLibraryForActivityDraft(selectedConfiguration.draft);
+                  else if (selectedConfiguration.published) {
+                    setSaveToLibrarySource({
+                      kind: 'event_map', map: selectedConfiguration.published, hall: selectedHall, venueName: selectedVenue?.name,
+                      dayLabel: currentDayLabel,
+                    });
+                  }
+                }}><Upload size={14} />回存至模板库</button>}
             {selectedConfiguration.draft && !selectedConfiguration.published && <>
               <button className="map-management-link" type="button" disabled={blocked}
                 onClick={() => openModal({ kind: 'preview', template: selectedConfiguration.draft!, activityDraft: true })}><Eye size={14} />预览活动草稿</button>
@@ -632,9 +872,42 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           </div>
         </div>
         {!showUnassigned && selectedHall && renderBackgroundLibrary?.(selectedHall, blocked, activityView, setAuxiliaryBusy)}
-        {activityView && selectedHall ? <ActivityMapTemplateTabs key={selectedHall.id} hallId={selectedHall.id}
-          currentDay={activity?.day ?? null} templates={templates} appliedTemplates={liveTemplateUses}
-          loading={loading} disabled={blocked} renderTemplate={renderTemplate} />
+        {activityView && selectedHall ? (() => {
+          const hallActivityUses = activityTabUses.filter(use => use.template.hallId === selectedHall.id);
+          const needsLegacyFallback = Boolean(selectedConfiguration?.published && hallActivityUses.length === 0);
+          const legacyFallback = needsLegacyFallback && selectedConfiguration?.published ? (() => {
+            const published = selectedConfiguration.published!;
+            return <article className="map-management-legacy-live-card" aria-label={`${published.name}（历史活动地图）`}>
+              <div className="map-management-legacy-live-head">
+                <strong>{published.name}</strong>
+                <div className="map-management-legacy-live-badges">
+                  <span className="map-management-revision-label is-team">历史活动地图</span>
+                  <span className="map-management-revision-label is-live">{currentDayLabel}现场生效中</span>
+                </div>
+              </div>
+              <p className="map-management-legacy-live-note">
+                这是早期发布的活动地图。点击「编辑活动地图」将自动转为本活动独立模板，不改动团队模板库。
+              </p>
+              <div className="map-management-legacy-live-actions">
+                {onViewActivityMap && <button type="button" className="map-management-link" disabled={blocked}
+                  onClick={() => void act(() => onViewActivityMap(published))}><Eye size={14} aria-hidden="true" />查看活动地图</button>}
+                {canEditActivity && onEditActivityMap && <button type="button" className="map-management-link" disabled={activityMutationDisabled}
+                  onClick={() => void act(() => onEditActivityMap({
+                    hall: selectedHall, eventDay: activity?.day ?? null,
+                    draft: selectedConfiguration?.draft, published,
+                  }))}><Pencil size={14} aria-hidden="true" />编辑活动地图</button>}
+                {canEdit && canEditActivity && onSaveActivityMapToLibrary && <button type="button" className="map-management-link"
+                  disabled={activityMutationDisabled} onClick={() => setSaveToLibrarySource({
+                    kind: 'event_map', map: published, hall: selectedHall, venueName: selectedVenue?.name, dayLabel: currentDayLabel,
+                  })}><Upload size={14} aria-hidden="true" />回存至模板库</button>}
+              </div>
+            </article>;
+          })() : undefined;
+          return <ActivityMapTemplateTabs key={selectedHall.id} hallId={selectedHall.id}
+            currentDay={activity?.day ?? null} templates={templates} appliedTemplates={activityTabUses}
+            loading={loading} disabled={blocked} legacyLiveFallback={legacyFallback}
+            legacyFallbackCount={needsLegacyFallback ? 1 : 0} renderTemplate={renderTemplate} />;
+        })()
           : displayedTemplates.length ? <div className="map-management-template-grid">{displayedTemplates.map(template => renderTemplate(template))}</div>
           : !loading && <div className="map-management-empty">
             <MapIcon size={28} /><strong>{showUnassigned ? '没有未分配的模板' : selectedHall ? '这个展厅还没有地图模板' : '请先选择展厅'}</strong>
@@ -691,10 +964,10 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       </div>}
       {modal.kind === 'pick-template' && <div className="map-management-picker">
         {templateChoices.length ? <div className="map-management-picker-options">{templateChoices.map(template => {
-          const applied = isAppliedAt(template, modal.hall, activity?.day ?? null);
-          const applicable = canChooseActivityTemplate && availableTeamTemplateIds.has(template.id) && !applied;
+          const applicable = canChooseActivityTemplate && availableTeamTemplateIds.has(template.id);
+          const copyLabel = selectedConfiguration?.published ? '点击复制并替换' : '点击复制并套用';
           return <CatalogueOption key={templateKey(template)} name={template.file.name}
-            detail={applied ? `${teamTemplateLabel(template.revision)} · ${liveMapLabel(currentDayLabel, template.revision)}` : teamTemplateLabel(template.revision)}
+            detail={applicable ? `${teamTemplateLabel(template.revision)} · ${copyLabel}` : teamTemplateLabel(template.revision)}
             icon={<MapIcon size={16} />} action={applicable ? <ArrowRight size={15} /> : <Eye size={15} />} disabled={blocked}
             onSelect={() => applicable ? previewActivityTemplate(template, modal.hall) : openModal({ kind: 'preview', template })}
             deleteDisabled={mutationDisabled} deleteAction={canEdit && onDeleteTemplate ? { label: `从团队删除地图模板 ${template.file.name}`,
@@ -726,11 +999,14 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         </div>
         {modal.kind === 'apply' && canEditActivity && <p className="map-management-picker-note">
           {applyDateChanged ? '操作日期已变更。请关闭预览后重新选择模板。' : isApplied ? '当天已套用此修订，可查看活动地图。' : applyEmpty
-            ? '请先在模板中添加摊位，再套用到活动。' : applyMap
-              ? `将以${teamTemplateLabel(modal.template.revision)}替换第${modal.dayNumber}天现场生效中的地图。打开时已自动核对现有任务的摊位匹配，没有冲突即可直接确认。`
-              : applyConfiguration?.draft
-                ? '套用后活动成员可直接使用这张地图。要保留活动草稿的修改，请打开该草稿后套用。'
-                : '套用后，活动成员可在当天的现场使用此展厅地图。'}
+            ? '请先在模板中添加摊位，再套用到活动。'
+            : isActivityTemplateApply
+              ? applyMap
+                ? `将以${activityIndependentTemplateLabel(modal.template.revision)}更新第${modal.dayNumber}天现场生效中的地图。打开时已自动核对现有任务的摊位匹配，没有冲突即可直接确认。`
+                : '套用后，活动成员可在当天的现场使用此活动独立地图。'
+              : applyMap
+                ? `将从${teamTemplateLabel(modal.template.revision)}复制为本活动独立模板，并替换第${modal.dayNumber}天现场生效中的地图；后续修改本活动地图不会影响团队模板库。打开时已自动核对现有任务的摊位匹配，没有冲突即可直接确认。`
+                : '套用后将从团队模板库复制为本活动独立模板，成员可在当天现场使用，后续修改与团队模板库互不影响。'}
         </p>}
         {checkingReplacement && <p className="map-management-replacement-status is-checking" role="status">
           <RefreshCw size={13} aria-hidden="true" />正在自动核对现有任务摊位匹配…
@@ -749,15 +1025,36 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             aria-label={`从团队删除地图模板 ${previewDeleteTarget.file.name}`}
             onClick={() => openModal({ kind: 'delete-template', template: previewDeleteTarget })}><Trash2 size={15} />删除模板</button>}
           <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>关闭预览</button>
-          {((modal.kind === 'preview' && (modal.activityDraft ? canEditActivity && onOpenActivityDraft : canEdit && modal.editable !== false)) ||
-            (modal.kind === 'apply' && applyEmpty && canEdit)) &&
+          {modal.kind === 'preview' && modal.activityDraft && canEdit && canEditActivity && onSaveActivityMapToLibrary && selectedHall &&
+            <button className="map-management-button" type="button" disabled={blocked}
+              onClick={() => {
+                const draft = modal.template;
+                setModal(undefined);
+                openSaveToLibraryForActivityDraft(draft);
+              }}><Upload size={15} />回存至模板库</button>}
+          {((modal.kind === 'preview' && modal.activityDraft) ||
+            (modal.kind === 'apply' && applyEmpty && isActivityTemplateApply)) &&
+            canEditActivity && (onEditActivityMap || onOpenActivityDraft) &&
             <button className="map-management-button is-primary" type="button" disabled={blocked}
-              onClick={() => void act(() => modal.kind === 'preview' && modal.activityDraft ? onOpenActivityDraft?.(modal.template)
-                : onEditTemplate(templates.find(row => row.id === modal.template.id) ?? modal.template), () => setModal(undefined))}>
-              <Pencil size={15} />编辑{modal.kind === 'preview' && modal.activityDraft ? '活动草稿' : '模板'}
+              onClick={() => void act(() => {
+                if (onEditActivityMap && selectedHall) return onEditActivityMap({
+                  hall: selectedHall, eventDay: activity?.day ?? null,
+                  draft: modal.template, published: selectedConfiguration?.published,
+                });
+                return onOpenActivityDraft?.(modal.template);
+              }, () => setModal(undefined))}>
+              <Pencil size={15} />编辑活动地图
+            </button>}
+          {((modal.kind === 'preview' && !modal.activityDraft && canEdit && modal.editable !== false) ||
+            (modal.kind === 'apply' && applyEmpty && canEdit && !isActivityTemplateApply)) &&
+            <button className="map-management-button is-primary" type="button" disabled={blocked}
+              onClick={() => void act(() => onEditTemplate(templates.find(row => row.id === modal.template.id) ?? modal.template), () => setModal(undefined))}>
+              <Pencil size={15} />编辑模板
             </button>}
           {modal.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty && <>
-            {replacing && onPreviewReplacement && !checkingReplacement && <button type="button" className="map-management-button"
+            {replacing && replacementNeedsPinKey === replacementKey && onPinLegacyReplacement && !checkingReplacement && <button type="button" className="map-management-button"
+              disabled={activityMutationDisabled} onClick={pinLegacyAndCheckReplacement}>加入本活动并核对</button>}
+            {replacing && replacementNeedsPinKey !== replacementKey && onPreviewReplacement && !checkingReplacement && <button type="button" className="map-management-button"
               disabled={activityMutationDisabled} onClick={checkReplacement}>{replacementPreview ? '重新核对' : '核对摊位匹配'}</button>}
             {onApplyTemplate && <button type="button"
               className={`map-management-button is-primary${replacing && replacementGate.allowed ? ' is-ready' : ''}`}
@@ -767,12 +1064,24 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                 void act(() => onApplyTemplate(modal.template, modal.hall, replacing && applyMap && replacementPreview
                   ? { map: applyMap, preview: replacementPreview } : undefined), () => { resetReplacementCheck(); setModal(undefined); });
               }}>
-              {pending && !checkingReplacement ? replacing ? '正在更新…' : '正在套用…' : confirmApplyLabel(replacing)}
+              {pending && !checkingReplacement
+                ? isActivityTemplateApply
+                  ? (replacing ? '正在更新…' : '正在套用…')
+                  : (replacing ? '正在替换…' : '正在复制套用…')
+                : (isActivityTemplateApply ? confirmApplyLabel(replacing) : confirmCopyApplyLabel(replacing))}
             </button>}
           </>}
         </div>
       </>}
     </Dialog>}
+    {saveToLibrarySource && onSaveActivityMapToLibrary && <SaveActivityMapToLibraryDialog
+      source={saveToLibrarySource}
+      teamTemplates={templates}
+      disabled={blocked}
+      onSubmit={onSaveActivityMapToLibrary}
+      onRefreshTemplates={onRetry}
+      onClose={() => setSaveToLibrarySource(undefined)}
+    />}
     {pending && <span className="map-management-processing" role="status">正在处理…</span>}
   </section>;
 }

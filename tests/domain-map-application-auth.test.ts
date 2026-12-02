@@ -50,7 +50,7 @@ function fixture() {
 }
 
 const expectedCommand = {
-  path: '/rest/v1/rpc/apply_activity_map_for_day',
+  path: '/rest/v1/rpc/apply_activity_map_copy_for_day',
   bearer: 'Bearer original-owner-token',
   body: { p_team_id: teamId, p_event_id: eventId, p_hall_id: hallId, p_source_id: templateId, p_source_revision: 2,
     p_expected_configuration_revision: 1, p_operation_id: operationId, p_event_day: eventDay },

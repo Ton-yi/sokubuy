@@ -56,6 +56,12 @@ function imagePath(scope: CloudMapScope, hash: string) {
   return `${scope.teamId.toLowerCase()}/${scope.teamId.toLowerCase()}/${scope.eventId?.toLowerCase() ?? 'template'}/${hash}`;
 }
 
+export function isTeamTemplateImagePath(teamId: string, hash: string, path?: string): boolean {
+  if (!path || !uuid.test(teamId) || !sha256Hex.test(hash)) return false;
+  const [owner, team, context, content, ...rest] = path.split('/');
+  return uuid.test(owner ?? '') && team === teamId.toLowerCase() && context === 'template' && content === hash && rest.length === 0;
+}
+
 function checkedImagePath(scope: CloudMapScope, hash: string, path: string): string {
   const [owner, team, context, content, ...rest] = path.split('/');
   if (!uuid.test(owner ?? '') || team !== scope.teamId.toLowerCase() || !sha256Hex.test(hash) || content !== hash || rest.length ||
@@ -241,6 +247,87 @@ async function uploadDraftImage(client: SupabaseClient, scope: CloudMapScope, in
   await mapRequestBearer(client, scope.userId, signal);
   rememberUpload(client, path);
   return { hash, path };
+}
+
+/** Uploads a validated raster blob into the team (`template`) or activity (`eventId`) namespace of `stallrun-map-drafts`. */
+export async function uploadMapDraftImageToScope(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  blob: Blob,
+  signal?: AbortSignal,
+): Promise<{ imageHash: string; imagePath: string }> {
+  const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  if (!imageTypes.has(blob.type) || blob.size < 1 || blob.size > MAP_IMAGE_MAX_BYTES) {
+    throw new Error('底图必须是 20 MiB 以内的 PNG、JPEG 或 WebP 图片。');
+  }
+  const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
+  const hash = await blobDigest(blob);
+  await mapRequestBearer(client, selectedScope.userId, signal);
+  const path = imagePath(selectedScope, hash);
+  if (!uploadedPaths.get(client)?.has(path)) {
+    await uploadManagedMedia(client, imageBucket, path, blob, signal, { cacheControl: '0', headers: { Authorization: bearer } });
+    await mapRequestBearer(client, selectedScope.userId, signal);
+    rememberUpload(client, path);
+  }
+  return { imageHash: hash, imagePath: path };
+}
+
+export type MapBackgroundSourceRef = {
+  bucket?: string;
+  path?: string;
+  imageHash?: string;
+  blob?: Blob;
+};
+
+/**
+ * Ensures a map background exists inside the target `stallrun-map-drafts` scope.
+ * Reuses an already team-scoped path without re-uploading when saving to the team library.
+ */
+export async function ensureMapBackgroundInDraftScope(
+  client: SupabaseClient,
+  scope: CloudMapScope,
+  source: MapBackgroundSourceRef,
+  signal?: AbortSignal,
+): Promise<{ imageHash: string; imagePath: string } | undefined> {
+  const selectedScope = { ...scope };
+  validateCloudMapScope(selectedScope);
+  const sourceBucket = source.bucket ?? imageBucket;
+  const sourcePath = source.path;
+  const expectedHash = source.imageHash;
+  if (!source.blob && !sourcePath) {
+    if (expectedHash) {
+      const candidatePath = imagePath(selectedScope, expectedHash);
+      return { imageHash: expectedHash, imagePath: candidatePath };
+    }
+    return undefined;
+  }
+  if (!selectedScope.eventId && sourceBucket === imageBucket && expectedHash && isTeamTemplateImagePath(selectedScope.teamId, expectedHash, sourcePath)) {
+    return { imageHash: expectedHash, imagePath: sourcePath! };
+  }
+  if (selectedScope.eventId && sourceBucket === imageBucket && expectedHash && sourcePath) {
+    try {
+      const valid = checkedImagePath(selectedScope, expectedHash, sourcePath);
+      return { imageHash: expectedHash, imagePath: valid };
+    } catch { /* Fall through to download and copy into target scope. */ }
+  }
+  let blob = source.blob;
+  if (!blob) {
+    if (!sourcePath) return undefined;
+    const bearer = await mapRequestBearer(client, selectedScope.userId, signal);
+    blob = await downloadManagedMediaBlob(client, sourceBucket, sourcePath, signal, bearer).catch(cause => {
+      signal?.throwIfAborted();
+      throw new Error('活动底图暂时无法读取，请重试。', { cause });
+    });
+    await mapRequestBearer(client, selectedScope.userId, signal);
+  }
+  if (blob.size < 1 || blob.size > MAP_IMAGE_MAX_BYTES) {
+    throw new Error('底图大小超出 20 MiB 限制或文件为空。');
+  }
+  if (expectedHash && await blobDigest(blob) !== expectedHash) {
+    throw new Error('活动底图内容校验失败，请重新打开地图核对底图。');
+  }
+  return uploadMapDraftImageToScope(client, selectedScope, blob, signal);
 }
 
 export async function loadCloudMapDraftImage(client: SupabaseClient, scope: CloudMapScope, draft: Pick<CloudMapDraft, 'file' | 'imageHash' | 'image' | 'imagePath'>, signal?: AbortSignal): Promise<TemplateImage | undefined> {

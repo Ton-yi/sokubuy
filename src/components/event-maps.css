@@ -43,6 +43,30 @@
   font-size: 14px;
   overflow-wrap: anywhere;
   color: var(--ui-ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.event-map-name {
+  overflow-wrap: anywhere;
+}
+
+.event-map-independent-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  min-height: 20px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill, 999px);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .event-map-preview {

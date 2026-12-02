@@ -20,12 +20,13 @@ export type EventMapConfigurationRow = {
   event_day?: string | null;
   configuration_revision: number; draft_id: string | null; draft_revision: number | null; draft_name: string | null;
   source_template_id: string | null; source_template_revision: number | null; source_template_name: string | null; source_applied_at: string | null;
-  published_map_id: string | null; updated_at: string; updated_by: string | null; draft: unknown;
+  published_map_id: string | null; published_draft_revision?: number | null; updated_at: string; updated_by: string | null; draft: unknown;
 };
 export type EventMapHallConfiguration = {
   teamId: string; eventId: string; venue: Pick<Venue, 'id' | 'name'>; hall: HallRow;
   eventDay: string | null;
   configurationRevision: number; draft?: CloudMapDraft; publishedMapId?: string;
+  publishedDraftRevision?: number;
   source?: CloudMapTemplateSource & { templateName: string }; updatedAt: string; updatedBy?: string;
 };
 export type SaveMapHallInput = { id: string; venueId: string; name: string; expectedRevision: number; operationId: string };
@@ -342,6 +343,7 @@ export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapSc
   if (row.team_id !== selected.teamId.toLowerCase() || row.event_id !== selected.eventId.toLowerCase() ||
     !isId(row.venue_id) || !isId(row.hall_id) || !isName(row.venue_name) || !isName(row.hall_name, 120) || !positive(row.configuration_revision) ||
     row.event_day != null && !isEventDay(row.event_day) ||
+    row.published_draft_revision != null && !positive(row.published_draft_revision) ||
     !isDate(row.updated_at) || row.updated_by !== null && !isId(row.updated_by) || row.published_map_id !== null && !isId(row.published_map_id)) throw new Error('云端活动地图配置范围或版本无效。');
   const draft = row.draft === null ? undefined : decodeCloudMapDraftRow(row.draft, selected);
   if (draft ? draft.id !== row.draft_id || draft.revision !== row.draft_revision || draft.file.name !== row.draft_name || draft.location?.hallId !== row.hall_id ||
@@ -354,7 +356,9 @@ export function decodeEventMapConfigurationRow(value: unknown, scope: CloudMapSc
   if (draft && (source?.templateId !== draft.source?.templateId || source?.templateRevision !== draft.source?.templateRevision || source?.appliedAt !== draft.source?.appliedAt)) throw new Error('云端活动地图与来源模板版本不一致。');
   return { teamId: row.team_id, eventId: row.event_id, venue: { id: row.venue_id, name: row.venue_name },
     hall: { id: row.hall_id, name: row.hall_name, venue_id: row.venue_id }, configurationRevision: row.configuration_revision,
-    eventDay: row.event_day ?? null, draft, publishedMapId: row.published_map_id ?? undefined, source, updatedAt: row.updated_at, updatedBy: row.updated_by ?? undefined };
+    eventDay: row.event_day ?? null, draft, publishedMapId: row.published_map_id ?? undefined,
+    publishedDraftRevision: row.published_draft_revision ?? undefined,
+    source, updatedAt: row.updated_at, updatedBy: row.updated_by ?? undefined };
 }
 
 export async function loadEventMapConfiguration(client: SupabaseClient, scope: CloudMapScope, signal?: AbortSignal): Promise<EventMapHallConfiguration[]> {
@@ -382,18 +386,24 @@ export async function attachEventMapHall(client: SupabaseClient, scope: CloudMap
   return row;
 }
 
+class MissingApplyCopyRpcError extends Error {}
+
 async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
   snapshot: { hallId: string; eventDay?: string | null; sourceId: string; sourceRevision: number; expectedConfigurationRevision: number; operationId: string },
-  signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  signal?: AbortSignal,
+  rpcName: 'apply_activity_map_for_day' | 'apply_activity_map_copy_for_day' = 'apply_activity_map_for_day'): Promise<EventMapHallConfiguration> {
   const selected = eventScope({ ...scope });
   requireIds(snapshot.hallId, snapshot.sourceId, snapshot.operationId);
   validateRevision(snapshot.sourceRevision);
   validateRevision(snapshot.expectedConfigurationRevision, true);
   if (snapshot.eventDay != null && !isEventDay(snapshot.eventDay)) throw new Error('请选择有效的活动日期。');
-  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_activity_map_for_day', { p_team_id: selected.teamId,
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, rpcName, { p_team_id: selected.teamId,
     p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_source_id: snapshot.sourceId, p_source_revision: snapshot.sourceRevision,
     p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal, error => {
     if (!error) return;
+    if (rpcName === 'apply_activity_map_copy_for_day' && (error.code === 'PGRST202' || error.code === '42883')) {
+      throw new MissingApplyCopyRpcError();
+    }
     if (error.code === '42501') throw new Error('当前账号或活动状态无法套用地图。');
     if (error.code === '40001') throw new Error('地图或展厅配置已更新，请重新读取后套用。');
     if (error.code === '23505') throw new Error('这个展厅当天已有活动地图，请先核对替换匹配。');
@@ -409,9 +419,24 @@ async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
 
 export async function applyMapTemplateRevision(client: SupabaseClient, scope: CloudMapScope, input: ApplyMapTemplateInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
   const snapshot = { ...input };
-  const row = await applyActivityMap(client, scope, { ...snapshot, sourceId: snapshot.templateId, sourceRevision: snapshot.templateRevision }, signal);
-  if (row.draft || row.source?.templateId !== snapshot.templateId || row.source.templateRevision !== snapshot.templateRevision) {
-    throw new Error('套用模板的来源版本无法核对，请重新读取。');
+  const payload = { ...snapshot, sourceId: snapshot.templateId, sourceRevision: snapshot.templateRevision };
+  let row: EventMapHallConfiguration;
+  try {
+    row = await applyActivityMap(client, scope, payload, signal, 'apply_activity_map_copy_for_day');
+  } catch (error) {
+    if (!(error instanceof MissingApplyCopyRpcError)) throw error;
+    row = await applyActivityMap(client, scope, payload, signal, 'apply_activity_map_for_day');
+  }
+  const detachedCopy = Boolean(
+    row.draft && row.draft.id !== snapshot.templateId.toLowerCase() && row.draft.revision === 1 &&
+    row.draft.eventId === scope.eventId?.toLowerCase() && !row.draft.source && !row.source &&
+    (row.publishedDraftRevision === undefined || row.publishedDraftRevision === 1),
+  );
+  const legacySnapshot = Boolean(
+    !row.draft && row.source?.templateId === snapshot.templateId.toLowerCase() && row.source.templateRevision === snapshot.templateRevision,
+  );
+  if (!detachedCopy && !legacySnapshot) {
+    throw new Error('套用模板的来源或活动独立副本无法核对，请重新读取。');
   }
   return row;
 }
@@ -419,7 +444,8 @@ export async function applyMapTemplateRevision(client: SupabaseClient, scope: Cl
 export async function applySavedActivityMap(client: SupabaseClient, scope: CloudMapScope, input: ApplySavedActivityMapInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
   const snapshot = { ...input };
   const row = await applyActivityMap(client, scope, { ...snapshot, sourceId: snapshot.draftId, sourceRevision: snapshot.draftRevision }, signal);
-  if (row.draft && (row.draft.id !== snapshot.draftId || row.draft.revision !== snapshot.draftRevision)) {
+  if (row.draft && (row.draft.id !== snapshot.draftId.toLowerCase() || row.draft.revision !== snapshot.draftRevision ||
+    (row.publishedDraftRevision !== undefined && row.publishedDraftRevision !== snapshot.draftRevision))) {
     throw new Error('套用的活动草稿版本无法核对，请重新读取。');
   }
   return row;
