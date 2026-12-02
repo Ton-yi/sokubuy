@@ -22,7 +22,7 @@
   to { opacity: 1; }
 }
 
-.mobile-sheet-backdrop {
+.field-backdrop.mobile-sheet-backdrop {
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -107,7 +107,7 @@
 
 .mobile-sheet-grip:active { cursor: grabbing; }
 
-.mobile-sheet-handle {
+.mobile-sheet-grip > .mobile-sheet-handle {
   width: 36px;
   height: 4px;
   margin: 8px auto 2px;
@@ -116,9 +116,10 @@
   transition: width 150ms var(--ui-ease-spring, ease-out), background-color 150ms ease;
 }
 
-.mobile-sheet-header {
+.field-sheet.mobile-sheet .mobile-sheet-grip > .mobile-sheet-header {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   padding: 2px 10px 10px;
   border-bottom: 1px solid var(--ui-border-hairline);
@@ -144,43 +145,52 @@
 .mobile-sheet-close:active { background: var(--ui-surface-high); }
 .mobile-sheet-close:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 
-.mobile-sheet-title {
+.field-sheet.mobile-sheet .mobile-sheet-grip > .mobile-sheet-header .mobile-sheet-title {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
   font-size: 1rem;
+  letter-spacing: normal;
   font-weight: 700;
   text-align: center;
   color: var(--ui-ink);
 }
 
-.mobile-sheet-header-spacer { flex: none; width: 40px; height: 40px; }
-
-.mobile-sheet-title.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+.mobile-sheet .mobile-sheet-header-action {
+  min-width: 40px;
+  min-height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
 .mobile-sheet-scroll {
   flex: 1 1 auto;
+  width: 100%;
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding: 12px 14px calc(16px + env(safe-area-inset-bottom));
 }
 
 .mobile-sheet-scroll::-webkit-scrollbar { width: 0; }
+
+/* A sticky footer includes its own safe-area padding. Scroller padding here
+   would inset its sticky edge as well, leaving a strip below the buttons. */
+.mobile-sheet-scroll:has(.task-entry-actions, .booth-edit-actions, .customer-portal-detail__actions) {
+  padding-bottom: 0;
+}
+
+.mobile-sheet-scroll > .field-sheet-content:has(.task-entry-actions, .booth-edit-actions, .customer-portal-detail__form ~ *) {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
 
 .mobile-sheet-scroll > .field-sheet-content {
   display: block;
@@ -197,10 +207,39 @@
   box-sizing: border-box;
 }
 
-.mobile-sheet :is(input, select, textarea) { font-size: 16px; }
+/* Individual desktop forms set smaller fonts with type/attribute selectors. */
+.mobile-sheet-scroll :is(input, select, textarea) { font-size: 16px !important; }
 
-/* Nested detail views already render their own close button for desktop — hide it inside the sheet. */
-.mobile-sheet .customer-portal-detail__close { display: none; }
+.mobile-sheet .tweet-ai-panel {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.mobile-sheet :is(.task-entry-shell, .booth-edit-shell) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  width: 100%;
+}
+
+.mobile-sheet :is(.task-entry, .booth-edit) {
+  flex: none;
+  min-height: 0;
+  width: 100%;
+}
+
+.field-sheet.mobile-sheet :is(.task-entry, .booth-edit) > :is(.task-entry-actions, .booth-edit-actions) {
+  margin: 0 -14px calc(-16px - env(safe-area-inset-bottom));
+  max-width: none;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 0;
+}
+
+.field-sheet.mobile-sheet .task-management-item-editor:not(:last-child) > .booth-edit-actions {
+  margin-bottom: 0;
+}
 
 /* Keep sticky action rows inside the scroll container, not on the sheet itself. */
 .mobile-sheet .customer-portal-detail__actions {
@@ -222,7 +261,7 @@
 .mobile-sheet .customer-portal-detail__form { padding-top: 0; border-top: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mobile-sheet-backdrop,
+  .field-backdrop.mobile-sheet-backdrop,
   .field-sheet.mobile-sheet { animation: none; }
   .field-sheet.mobile-sheet[data-sheet-motion] { transition: none; }
   .mobile-sheet .field-sheet-content[data-sheet-overscroll] { transform: none !important; }

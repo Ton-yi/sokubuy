@@ -1,5 +1,7 @@
 import { type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useMobileSheetHost } from './MobileBottomSheet.tsx';
 import { ArrowUpRight, ChevronRight, ImagePlus, Lock, Plus, X } from 'lucide-react';
 import {
   extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl,
@@ -278,6 +280,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
   } | null>(null);
   const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(() => new Set());
   const request = useRef<AbortController>(undefined);
+  const shell = useRef<HTMLDivElement>(null);
+  const mobileSheet = useMobileSheetHost(shell);
   const attempted = useRef<BoothManagementDraft>(undefined);
   const urlToastTimer = useRef<number>(undefined);
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -502,32 +506,29 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
     }
   }
 
-  return <div className="booth-edit-shell">
+  const aiTrigger = canEdit && (
+    <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={inputsDisabled}
+      scene={mobileSheet.scene} onClick={() => setAiExpanded(prev => !prev)} />
+  );
+  return <div className="booth-edit-shell" ref={shell}>
+    {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
     <header className="booth-edit-header">
       <div>
-        <h2>编辑摊位</h2>
+        {!mobileSheet.inSheet && <h2>编辑摊位</h2>}
         <p className="booth-edit-location-title"><strong>{first.boothCode || '未匹配摊位'}</strong>
           {values.boothName && <span className="task-management-circle-name">{values.boothName}</span>}
           {first.joinedBoothIds && <span className="task-entry-joined-tag">合摊</span>}
         </p>
         <p className="booth-edit-hint">{[first.eventDay, first.venueName, first.hallName].filter(Boolean).join(' · ')}</p>
       </div>
-      <div className="booth-edit-header-actions">
-        {canEdit && (
-          <TweetAiHeaderTrigger
-            expanded={aiExpanded}
-            hasDraft={aiHasDraft}
-            disabled={inputsDisabled}
-            scene="crisp"
-            onClick={() => setAiExpanded(prev => !prev)}
-          />
-        )}
+      {!mobileSheet.inSheet && <div className="booth-edit-header-actions">
+        {aiTrigger}
         <button type="button" className="task-entry-icon" disabled={busy} aria-label="关闭摊位编辑" onClick={() => {
           if (onDirtyChange) onClose();
           else if (dirty) setConfirmClose(true);
           else onClose();
         }}><X size={17} /></button>
-      </div>
+      </div>}
     </header>
     {canEdit && (
       <TweetAiAutofillPanel
@@ -542,7 +543,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
         boothContext={aiBoothContext}
         mode={onAiAddDemands ? 'full' : 'booth_metadata_only'}
         allowCatalogImageUpload={canEdit}
-        scene="crisp"
+        scene={mobileSheet.scene}
         compact
         disabled={inputsDisabled}
         onApply={handleAiApply}
@@ -644,7 +645,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', sco
           <TweetUrlQuickTrigger
             tweetUrl={quickTriggerUrl}
             disabled={inputsDisabled}
-            scene="crisp"
+            scene={mobileSheet.scene}
             compact
             onTrigger={(canonicalUrl: string) => {
               setAiInitialUrl(canonicalUrl);

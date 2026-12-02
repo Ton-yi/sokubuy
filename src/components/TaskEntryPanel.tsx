@@ -3,6 +3,8 @@ import { allowedPrioritiesForEventMode, type EventPriorityMode } from '../domain
 import { checkDemandImageInput } from '../lib/field-task-location.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useMobileSheetHost } from './MobileBottomSheet.tsx';
 import { ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
@@ -176,6 +178,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const [pendingAiCircleName, setPendingAiCircleName] = useState<{ key: string; value: string } | null>(null);
   const initialAiAppliedRef = useRef(false);
   const form = useRef<HTMLFormElement>(null);
+  const mobileSheet = useMobileSheetHost(form);
   const request = useRef<AbortController>(undefined);
   const urlToastTimer = useRef<number>(undefined);
   const nextId = useRef(1);
@@ -558,11 +561,16 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
   const singleDay = catalog.days.length === 1 ? catalog.days[0] : undefined;
   const singleDayLocked = singleDay !== undefined && (lockedDays?.includes(singleDay) ?? false);
 
+  const aiTrigger = aiScope && catalog.canAdd && (
+    <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={busy || !catalog.canAdd}
+      scene={mobileSheet.scene} onClick={() => setAiExpanded(prev => !prev)} />
+  );
   return <div className="task-entry-shell">
-    <header className="task-entry-heading">
+    {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
+    {(!mobileSheet.inSheet || catalog.days.length > 0) && <header className="task-entry-heading">
       <div className="task-entry-heading-lead">
-        <div className="task-entry-heading-title-row">
-          <h2>添加任务</h2>
+        {(!mobileSheet.inSheet || catalog.days.length === 1) && <div className="task-entry-heading-title-row">
+          {!mobileSheet.inSheet && <h2>添加任务</h2>}
           {catalog.days.length === 0 && <span className="task-entry-day-single">暂无举办日</span>}
           {catalog.days.length === 1 && (
             <span
@@ -575,7 +583,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
               {singleDayLocked && <span className="task-entry-day-chip-lock" aria-label="已结算">· 已结算</span>}
             </span>
           )}
-        </div>
+        </div>}
         {catalog.days.length > 1 && (
           <div className="task-entry-day-chips" role="radiogroup" aria-label="举办日">
             {catalog.days.map((date, index) => {
@@ -603,21 +611,13 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           </div>
         )}
       </div>
-      <div className="task-entry-heading-actions">
-        {aiScope && catalog.canAdd && (
-          <TweetAiHeaderTrigger
-            expanded={aiExpanded}
-            hasDraft={aiHasDraft}
-            disabled={busy || !catalog.canAdd}
-            scene="crisp"
-            onClick={() => setAiExpanded(prev => !prev)}
-          />
-        )}
+      {!mobileSheet.inSheet && <div className="task-entry-heading-actions">
+        {aiTrigger}
         <button type="button" className="task-entry-icon" aria-label="关闭添加任务" title="关闭" disabled={busy} onClick={onClose}>
           <X size={17} aria-hidden="true" />
         </button>
-      </div>
-    </header>
+      </div>}
+    </header>}
     {aiScope && catalog.canAdd && (
       <TweetAiAutofillPanel
         client={scope?.client ?? null}
@@ -630,7 +630,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
         onDraftStateChange={setAiHasDraft}
         boothContext={aiBoothContext}
         allowCatalogImageUpload={catalog.canAdd}
-        scene="crisp"
+        scene={mobileSheet.scene}
         compact
         disabled={busy || !catalog.canAdd}
         onApply={applyAiPayload}
@@ -704,7 +704,7 @@ export default function TaskEntryPanel({ priorityMode = 'three_tier', catalog, s
           <TweetUrlQuickTrigger
             tweetUrl={quickTriggerUrl}
             disabled={busy || !catalog.canAdd || locked}
-            scene="crisp"
+            scene={mobileSheet.scene}
             compact
             onTrigger={(canonicalUrl: string) => {
               setAiInitialUrl(canonicalUrl);

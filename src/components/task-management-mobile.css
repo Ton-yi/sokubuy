@@ -200,8 +200,9 @@
   .tm-thumb-bar > :first-child { margin-right: auto; }
   .tm-thumb-bar button { min-height: 42px; border-radius: var(--ui-r-pill); }
 
-  .tm-sheet-detail {
+  .task-management.tm-sheet-detail {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     width: 100%;
     min-width: 0;
@@ -214,6 +215,12 @@
     box-sizing: border-box;
   }
   .tm-sheet-detail :is(.booth-edit-actions, .task-entry-actions, .live-field-detail-actions) { flex-wrap: wrap; }
+  .mobile-sheet .task-management-batch-header h2,
+  .mobile-sheet .task-management-batch-header > button { display: none; }
+  .mobile-sheet .task-entry-heading,
+  .mobile-sheet .booth-edit-header { padding-bottom: 6px; }
+  .mobile-sheet .task-entry-day-chips,
+  .mobile-sheet .booth-edit-location-title { margin-top: 0; }
   .tm-filter-fields, .tm-filter-fields label, .tm-filter-fields .task-management-filter-field { display: grid; gap: 6px; min-width: 0; }
   .tm-filter-fields { gap: 12px; }
   .tm-filter-fields label { color: var(--ui-ink-secondary); font-size: .8rem; }
