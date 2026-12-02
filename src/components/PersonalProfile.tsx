@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { Camera, Check, ChevronDown, Copy, KeyRound, Pencil, UserRound, X } from 'lucide-react';
+import { Camera, Check, ChevronDown, Copy, Crop, KeyRound, Pencil, UserRound, X } from 'lucide-react';
 import { accountAvatarPath, prepareAccountAvatar, accountDisplayName, checkAccountAvatar, loadAccountAvatar,
   saveAccountProfile, uploadAccountAvatar } from '../lib/account-profile.ts';
-import { validateUploadImageInput } from '../lib/upload-image.ts';
+import { decodeAvatarSourceImage, type AvatarCropState, type DecodedAvatarSource } from '../lib/avatar-crop.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
 import { Button } from '../ui/index.ts';
+import AvatarCropDialog from './AvatarCropDialog.tsx';
+import ImageUpload from './ImageUpload.tsx';
 import './personal-profile.css';
 
 export type PersonalProfileProps = {
@@ -36,11 +38,51 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
   const [notice, setNotice] = useState('');
   const [copyNotice, setCopyNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [decodingAvatar, setDecodingAvatar] = useState(false);
   const active = useRef<AbortController | undefined>(undefined);
   const attempt = useRef<{ source: File; prepared: File; path: string; uploaded: boolean } | undefined>(undefined);
-  const pickFile = useRef<HTMLInputElement>(null);
+  const pickFile = useRef<HTMLInputElement | null>(null);
+  const decodeActive = useRef<AbortController | undefined>(undefined);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const callbacks = useRef({ onBusyChange, onEditChange });
   callbacks.current = { onBusyChange, onEditChange };
+  const [pendingCropSource, setPendingCropSource] = useState<DecodedAvatarSource | undefined>(undefined);
+  const pendingCropSourceRef = useRef<DecodedAvatarSource | undefined>(undefined);
+  pendingCropSourceRef.current = pendingCropSource;
+  const [stagedCropSource, setStagedCropSource] = useState<DecodedAvatarSource | undefined>(undefined);
+  const stagedCropSourceRef = useRef<DecodedAvatarSource | undefined>(undefined);
+  stagedCropSourceRef.current = stagedCropSource;
+  const [stagedCropState, setStagedCropState] = useState<AvatarCropState | undefined>(undefined);
+  const [cropOpen, setCropOpen] = useState(false);
+
+  function revokeCropSources(sources: Array<DecodedAvatarSource | undefined>, keep?: DecodedAvatarSource) {
+    const revoked = new Set<string>();
+    for (const item of sources) {
+      if (!item || item === keep || revoked.has(item.url)) continue;
+      revoked.add(item.url);
+      URL.revokeObjectURL(item.url);
+    }
+  }
+
+  function clearAllCropSources() {
+    revokeCropSources([pendingCropSourceRef.current, stagedCropSourceRef.current]);
+    pendingCropSourceRef.current = undefined;
+    stagedCropSourceRef.current = undefined;
+    setPendingCropSource(undefined);
+    setStagedCropSource(undefined);
+    setStagedCropState(undefined);
+    setCropOpen(false);
+  }
+
+  function closePendingCrop() {
+    const pending = pendingCropSourceRef.current;
+    const staged = stagedCropSourceRef.current;
+    revokeCropSources([pending], staged);
+    pendingCropSourceRef.current = undefined;
+    setPendingCropSource(undefined);
+    setCropOpen(false);
+  }
 
   useEffect(() => {
     if (!editing) setDraftName(name);
@@ -68,15 +110,30 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
 
   useEffect(() => {
     const { data } = client.auth.onAuthStateChange((_event, session) => {
-      if (session?.user.id !== user.id) active.current?.abort();
+      if (session?.user.id !== user.id) {
+        active.current?.abort();
+        decodeActive.current?.abort();
+        setDecodingAvatar(false);
+        setCropOpen(false);
+      }
     });
     return () => {
       data.subscription.unsubscribe();
       active.current?.abort();
+      decodeActive.current?.abort();
       callbacks.current.onBusyChange?.(false);
       callbacks.current.onEditChange?.(false);
     };
   }, [client, user.id]);
+
+  useEffect(() => {
+    return () => {
+      decodeActive.current?.abort();
+      revokeCropSources([pendingCropSourceRef.current, stagedCropSourceRef.current]);
+      pendingCropSourceRef.current = undefined;
+      stagedCropSourceRef.current = undefined;
+    };
+  }, [user.id]);
 
   function changeEditing(value: boolean) {
     setEditing(value);
@@ -86,6 +143,74 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
   function cancel() {
     if (active.current) return;
     changeEditing(false); setFile(undefined); setError(''); setAvatarError(''); setDraftName(name); attempt.current = undefined;
+    decodeActive.current?.abort();
+    setDecodingAvatar(false);
+    clearAllCropSources();
+  }
+
+  function clearCrop() {
+    setFile(undefined);
+    attempt.current = undefined;
+    clearAllCropSources();
+    setError('');
+  }
+
+  async function handleChosenFile(chosen: File) {
+    if (active.current || !editingRef.current) return;
+    decodeActive.current?.abort();
+    const controller = new AbortController();
+    decodeActive.current = controller;
+    setDecodingAvatar(true);
+    try {
+      const decoded = await decodeAvatarSourceImage(chosen, controller.signal);
+      if (controller.signal.aborted || !editingRef.current) {
+        URL.revokeObjectURL(decoded.url);
+        return;
+      }
+      revokeCropSources([pendingCropSourceRef.current], stagedCropSourceRef.current);
+      pendingCropSourceRef.current = decoded;
+      setPendingCropSource(decoded);
+      setCropOpen(true);
+      setError('');
+      setAvatarError('');
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      throw cause instanceof Error ? cause : new Error('无法读取这张图片，请重试。');
+    } finally {
+      if (decodeActive.current === controller) {
+        decodeActive.current = undefined;
+        setDecodingAvatar(false);
+      }
+    }
+  }
+
+  function handleCropConfirm(cropped: File, cropState: AvatarCropState) {
+    const confirmedSource = pendingCropSourceRef.current;
+    const previousStaged = stagedCropSourceRef.current;
+    if (confirmedSource && previousStaged && previousStaged !== confirmedSource) {
+      URL.revokeObjectURL(previousStaged.url);
+    }
+    if (confirmedSource) {
+      stagedCropSourceRef.current = confirmedSource;
+      setStagedCropSource(confirmedSource);
+    }
+    pendingCropSourceRef.current = undefined;
+    setPendingCropSource(undefined);
+    setStagedCropState(cropState);
+    setFile(cropped);
+    attempt.current = undefined;
+    setCropOpen(false);
+    setError('');
+    setAvatarError('');
+  }
+
+  function reopenCrop() {
+    const staged = stagedCropSourceRef.current;
+    if (!staged) return;
+    revokeCropSources([pendingCropSourceRef.current], staged);
+    pendingCropSourceRef.current = staged;
+    setPendingCropSource(staged);
+    setCropOpen(true);
   }
 
   async function copyAccountId() {
@@ -99,7 +224,7 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (active.current || cloudConfig.status !== 'configured') return;
+    if (active.current || decodeActive.current || cropOpen || cloudConfig.status !== 'configured') return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true); setError(''); setNotice(''); callbacks.current.onBusyChange?.(true);
@@ -122,6 +247,7 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
       if (controller.signal.aborted) return;
       onUpdated(saved);
       changeEditing(false); setFile(undefined); attempt.current = undefined;
+      clearAllCropSources();
       setNotice('个人资料已保存。');
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法保存，请重试。');
@@ -139,7 +265,7 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
       <div className="personal-profile-avatar">
         {displayedAvatar ? <img src={displayedAvatar} alt="我的头像" onError={() => { setAvatarError('图片暂时无法显示，请选择其他图片。'); }} />
           : name ? <span aria-hidden="true">{[...name][0]}</span> : <UserRound size={28} aria-hidden="true" />}
-        {editing && <button type="button" className="personal-profile-avatar-edit" aria-label="更换头像" disabled={busy}
+        {editing && <button type="button" className="personal-profile-avatar-edit" aria-label="更换头像" disabled={busy || decodingAvatar}
           onClick={() => pickFile.current?.click()}><Camera size={15} aria-hidden="true" /></button>}
       </div>
       <div className="personal-profile-heading">
@@ -169,21 +295,22 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
     {editing && <form className="personal-profile-form" onSubmit={event => void save(event)}>
       <label>显示名称<input autoComplete="nickname" value={draftName} required maxLength={160} disabled={busy}
         onChange={event => setDraftName(event.currentTarget.value)} placeholder="填写你的名称" /></label>
-      <div className="personal-profile-photo-row">
-        <Button variant="tonal" size="sm" scene="crisp" disabled={busy} onClick={() => pickFile.current?.click()}>
-          <Camera size={14} aria-hidden="true" />{file ? '重新选择头像' : '选择头像'}
-        </Button>
-        <span>{file ? '新头像将在保存后生效' : '上传时自动压缩至最长边 320 像素'}</span>
+      <div className="personal-profile-avatar-field">
+        <span className="personal-profile-field-label">头像</span>
+        <ImageUpload onFile={handleChosenFile} accept="image/*,.heic,.heif" disabled={busy}
+          chooserRef={pickFile} />
+        {file ? <div className="personal-profile-crop-row">
+          <span>已裁切 1:1 头像，保存后自动压缩至最长边 320 像素</span>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={busy || decodingAvatar || !stagedCropSource} onClick={reopenCrop}>
+            <Crop size={14} aria-hidden="true" />重新调整裁切
+          </Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={busy || decodingAvatar} onClick={clearCrop}>
+            <X size={14} aria-hidden="true" />取消更改头像
+          </Button>
+        </div> : <p className="personal-profile-avatar-hint">选择图片后需经过 1:1 裁切确认，保存时自动压缩至最长边 320 像素。</p>}
       </div>
-      <input ref={pickFile} type="file" accept="image/*,.heic,.heif" hidden disabled={busy} onChange={event => {
-        const chosen = event.currentTarget.files?.[0];
-        event.currentTarget.value = '';
-        if (!chosen) return;
-        try { validateUploadImageInput(chosen); setFile(chosen); setError(''); setAvatarError(''); attempt.current = undefined; }
-        catch (cause) { setError(cause instanceof Error ? cause.message : '无法选择这张图片。'); }
-      }} />
       <div className="personal-profile-actions">
-        <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy} disabled={busy || !draftName.trim()}>
+        <Button type="submit" variant="primary" size="sm" scene="crisp" loading={busy} disabled={busy || decodingAvatar || cropOpen || !draftName.trim()}>
           {!busy && <Check size={14} aria-hidden="true" />}{busy ? '正在保存…' : '保存资料'}
         </Button>
         <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={cancel}>
@@ -191,6 +318,15 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
         </Button>
       </div>
     </form>}
+    <AvatarCropDialog
+      open={cropOpen}
+      source={pendingCropSource}
+      initialState={pendingCropSource && pendingCropSource === stagedCropSource ? stagedCropState : undefined}
+      onOpenChange={next => {
+        if (!next) closePendingCrop();
+      }}
+      onConfirm={handleCropConfirm}
+    />
     {error && <p className="personal-profile-error" role="alert">{error}</p>}
     {avatarError && <div className="personal-profile-image-error" role="status">
       <span>{avatarError}</span>
