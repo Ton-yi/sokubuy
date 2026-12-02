@@ -403,6 +403,7 @@ export function TweetAiAutofillPanel({
   const noteInputId = `${panelId}-purchase-note`;
   const manualTextId = `${panelId}-manual-text`;
 
+  const panelRef = useRef<HTMLElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const manualFileInputRef = useRef<HTMLInputElement | null>(null);
   const scopeRef = useRef<TweetAiAuthScope | null>(scope);
@@ -465,6 +466,29 @@ export function TweetAiAutofillPanel({
   const expanded = isExpandedControlled ? Boolean(expandedProp) : internalExpanded;
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
+  const prevExpandedForScrollRef = useRef(expanded);
+
+  useEffect(() => {
+    const wasExpanded = prevExpandedForScrollRef.current;
+    prevExpandedForScrollRef.current = expanded;
+    if (!expanded || wasExpanded) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+    const rafId = window.requestAnimationFrame(() => {
+      const target = panelRef.current;
+      if (!target || typeof target.scrollIntoView !== 'function') return;
+      const scrollHost = target.closest<HTMLElement>('.mobile-sheet-scroll, .field-sheet');
+      if (scrollHost) {
+        const hostRect = scrollHost.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        if (targetRect.top < hostRect.top + 4 || targetRect.top > hostRect.bottom - 48) {
+          target.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'smooth' });
+        }
+        return;
+      }
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [expanded]);
   const setExpandedState = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
       const resolved = typeof next === 'function'
@@ -1405,6 +1429,7 @@ export function TweetAiAutofillPanel({
 
   return (
     <section
+      ref={panelRef}
       className={`tweet-ai-panel${expanded ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}`}
       aria-label="AI 推文与品书识别填单"
       data-ui-root=""
@@ -1639,39 +1664,41 @@ export function TweetAiAutofillPanel({
                 )}
 
                 {manualSectionOpen && (
-                  <div className="tweet-ai-manual-drawer">
+                  <div
+                    className="tweet-ai-manual-drawer"
+                    onDragEnter={event => {
+                      if (disabled || parsing) return;
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      event.preventDefault();
+                      manualDragDepthRef.current += 1;
+                      setManualDragOver(true);
+                    }}
+                    onDragOver={event => {
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = disabled || parsing ? 'none' : 'copy';
+                    }}
+                    onDragLeave={event => {
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      manualDragDepthRef.current = Math.max(0, manualDragDepthRef.current - 1);
+                      if (manualDragDepthRef.current === 0) {
+                        setManualDragOver(false);
+                      }
+                    }}
+                    onDrop={event => {
+                      manualDragDepthRef.current = 0;
+                      setManualDragOver(false);
+                      const files = Array.from(event.dataTransfer.files);
+                      if (!files.length) return;
+                      event.preventDefault();
+                      if (!disabled && !parsing) addManualImageFiles(files);
+                    }}
+                  >
                     <div className="tweet-ai-field">
                       <label htmlFor={manualTextId}>粘贴推文文字（锁推／无链接时可用）</label>
                       <div
                         className="tweet-ai-manual-text-input"
                         data-drag-over={manualDragOver ? '' : undefined}
-                        onDragEnter={event => {
-                          if (disabled || parsing) return;
-                          if (!event.dataTransfer.types.includes('Files')) return;
-                          event.preventDefault();
-                          manualDragDepthRef.current += 1;
-                          setManualDragOver(true);
-                        }}
-                        onDragOver={event => {
-                          if (!event.dataTransfer.types.includes('Files')) return;
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = disabled || parsing ? 'none' : 'copy';
-                        }}
-                        onDragLeave={event => {
-                          if (!event.dataTransfer.types.includes('Files')) return;
-                          manualDragDepthRef.current = Math.max(0, manualDragDepthRef.current - 1);
-                          if (manualDragDepthRef.current === 0) {
-                            setManualDragOver(false);
-                          }
-                        }}
-                        onDrop={event => {
-                          manualDragDepthRef.current = 0;
-                          setManualDragOver(false);
-                          const files = Array.from(event.dataTransfer.files);
-                          if (!files.length) return;
-                          event.preventDefault();
-                          if (!disabled && !parsing) addManualImageFiles(files);
-                        }}
                         onPaste={event => {
                           if (disabled || parsing) return;
                           const images = Array.from(event.clipboardData.files).filter(f => f.type.startsWith('image/'));
