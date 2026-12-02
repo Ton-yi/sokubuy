@@ -28,7 +28,7 @@ import {
   type MapExitConfirmDecision,
 } from '../lib/map-editor-exit.ts';
 import MapExitConfirmDialog from './MapExitConfirmDialog.tsx';
-import SaveActivityMapToLibraryDialog, { type SaveActivityMapToLibraryRequest } from './SaveActivityMapToLibraryDialog.tsx';
+import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
 import MapTemplateEditor, { mapEditorToolShortcuts, type MapEditorChange, type MapEditorTool } from './MapTemplateEditor.tsx';
 import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import type { SplitNumbering } from '../domain/types.ts';
@@ -1635,7 +1635,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
             </button>
           </div>
         </WorkspaceDialog>}
-        {dialog === 'save-to-library' && editorSaveToLibrarySource && <SaveActivityMapToLibraryDialog
+        {dialog === 'save-to-library' && editorSaveToLibrarySource && <TeamLibrarySaveModePanel
+          key={`${editorSaveToLibrarySource.kind}:${editorSaveToLibrarySource.kind === 'activity_draft' ? editorSaveToLibrarySource.draft.id : editorSaveToLibrarySource.map.id}:${editorSaveToLibrarySource.hall.id}`}
+          variant="modal"
           source={editorSaveToLibrarySource}
           teamTemplates={drafts?.template ?? []}
           disabled={busy || syncing}

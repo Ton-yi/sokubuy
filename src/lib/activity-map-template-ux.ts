@@ -57,8 +57,8 @@ export const liveMapLabel = (dayLabel: string, revision: number, otherTemplateNa
 export const activityDraftLabel = (dayLabel: string, revision: number) => `${dayLabel}活动独立模板（修订 ${revision}）`;
 
 /** Action button text on team template cards inside an activity (Copy & Detach semantics). */
-export function activityCopyApplyLabel(replacing: boolean) {
-  return replacing ? '复制并替换活动地图' : '复制并套用';
+export function activityCopyApplyLabel(_replacing: boolean) {
+  return '套用活动地图';
 }
 
 /** Confirmation CTA when copying a team template into an activity. */

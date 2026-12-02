@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Building2, CalendarDays, ChevronRight, Eye, FilePlus2, FolderOpen, ImagePlus, Layers3, Map as MapIcon, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
-import { boothHitPolygon, generateBoothUnits } from '../domain/booths.ts';
 import type { MapTemplateFile } from '../domain/map-template-file.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices } from '../lib/map-management.ts';
@@ -9,16 +8,15 @@ import { activityCopyApplyLabel, activityDraftLabel, activityIndependentTemplate
   appliedUseOnDay, confirmApplyLabel, confirmCopyApplyLabel, eventDayLabel, liveMapLabel, replacementCheckKey,
   replacementConfirmState, teamTemplateLabel } from '../lib/activity-map-template-ux.ts';
 import { MapReplacementSourceMissingError, type EventMapRow, type HallRow, type MapReplacementPreview } from '../lib/event-maps.ts';
-import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { operationId } from '../lib/id.ts';
-import { mapEditorFraming, mapFitScale } from '../lib/map-editor-zoom.ts';
 import type { SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import ActivityMapTemplateTabs, { type ActivityTemplateRenderContext } from './ActivityMapTemplateTabs.tsx';
-import MapBoothLabels from './MapBoothLabels.tsx';
-import SaveActivityMapToLibraryDialog, { type SaveActivityMapToLibraryRequest } from './SaveActivityMapToLibraryDialog.tsx';
-import { useMapSvgSize } from './useMapSvgSize.ts';
+import { MapGeometryPreview } from './MapGeometryPreview.tsx';
+import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
 import './map-management.css';
+
+export { MapGeometryPreview };
 
 type VenueLabel = Pick<Venue, 'id' | 'name'>;
 
@@ -127,35 +125,6 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const templateKey = (template: CloudMapDraft) => `${template.id}:${template.revision}`;
 const hallStatus = (row?: MapManagementActivityHall) => row?.published ? '已套用' : row?.draft ? '待套用草稿' : undefined;
 
-/** Renders the saved geometry, including actual a/b split directions. No preview data is synthesized. */
-export function MapGeometryPreview({ file, large = false }: { file: MapTemplateFile; large?: boolean }) {
-  const shapes = useMemo(() => file.cells.flatMap((cell, index) => {
-    try { return generateBoothUnits([cell], file.numbering).map(unit => ({ unit, key: `${index}:${unit.id}` })); }
-    catch { return [{ unit: { id: cell.id, cellId: cell.id, prefix: cell.prefix, number: cell.number, suffix: '', code: '', hitArea: cell.geometry }, key: `${index}:raw` }]; }
-  }), [file]);
-  const [svgRef, svgSize] = useMapSvgSize(large);
-  const canvas = useMemo(() => fieldMapCanvasSize(file.background), [file.background]);
-  const { width, height } = canvas;
-  const units = useMemo(() => shapes.map(({ unit }) => unit).filter(unit => unit.code), [shapes]);
-  const cellLabelStyles = useMemo(() => Object.fromEntries(file.cells.flatMap(cell =>
-    cell.labelStyle ? [[cell.id, cell.labelStyle] as const] : [])), [file.cells]);
-
-  return <div className={`map-management-geometry${large ? ' is-large' : ''}`}>
-    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" aria-label={`${file.name}，${draftCount(file)} 个摊位`} role="img">
-      <rect className="map-management-canvas" width={width} height={height} />
-      {shapes.map(({ unit, key }) => {
-        const area = unit.hitArea;
-        const polygon = boothHitPolygon(area);
-        return polygon ? <polygon key={key} className="map-management-booth" points={polygon.map(point => `${point.x * width},${point.y * height}`).join(' ')} />
-          : <rect key={key} className="map-management-booth" x={area.x * width} y={area.y * height} width={area.width * width} height={area.height * height} />;
-      })}
-      {large && <MapBoothLabels units={units} canvas={canvas} numbering={file.numbering} labelStyle={file.labelStyle}
-        cellLabelStyles={cellLabelStyles} zoom={mapEditorFraming} pixelsPerUnit={mapFitScale(svgSize, canvas)} />}
-    </svg>
-    {!file.cells.length && <span>空白地图 · 尚未添加摊位</span>}
-  </div>;
-}
-
 function Dialog({ title, subtitle, blocked, onClose, children }: {
   title: string; subtitle?: string; blocked: boolean; onClose: () => void; children: ReactNode;
 }) {
@@ -201,7 +170,7 @@ type RevisionUpdate = {
 };
 type TemplateCardExtra = { label: string; icon?: ReactNode; onClick: () => void; variant?: 'link' | 'button' };
 
-function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras }: {
+function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, apply, summary, uses, usesStale, update, extras, singleRowActions }: {
   template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; editLabel?: string;
   deleteAction?: DeleteAction;
   apply?: { label: string; onClick: () => void };
@@ -210,7 +179,9 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
   usesStale?: boolean;
   update?: RevisionUpdate;
   extras?: readonly TemplateCardExtra[];
+  singleRowActions?: boolean;
 }) {
+  const compact = Boolean(singleRowActions && apply);
   return <article className={`map-management-template${update ? ' has-update' : ''}${update?.activitySync ? ' has-activity-sync' : ''}`}>
     {update && <div className={`map-management-template-update${update.activitySync ? ' is-activity-sync' : ''}`} role="status">
       <RefreshCw size={14} aria-hidden="true" />
@@ -225,9 +196,16 @@ function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel
         {uses && <small className={`map-management-template-live${usesStale ? ' is-stale' : ''}`}>{uses}</small>}
       </span>
     </button>
-    <div className="map-management-template-actions">
-      <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>
-      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}><Pencil size={14} />{editLabel ?? '编辑模板'}<ArrowRight size={13} /></button>}
+    <div className={`map-management-template-actions${compact ? ' is-single-row' : ''}`}>
+      {compact
+        ? <button type="button" className="map-management-icon map-management-template-preview-icon" disabled={blocked}
+            onClick={onPreview} aria-label={`预览 ${template.file.name}`} title="预览">
+            <Eye size={14} aria-hidden="true" />
+          </button>
+        : <button type="button" className="map-management-link" disabled={blocked} onClick={onPreview}><Eye size={14} />预览</button>}
+      {onEdit && canEdit && <button type="button" className="map-management-link" disabled={blocked} onClick={onEdit}>
+        <Pencil size={13} aria-hidden="true" />{editLabel ?? '编辑模板'}{compact ? null : <ArrowRight size={13} />}
+      </button>}
       {extras?.map(extra => extra.variant === 'button' ? <button key={extra.label} type="button" className="map-management-button" disabled={blocked} onClick={extra.onClick}>
         {extra.icon}{extra.label}</button>
         : <button key={extra.label} type="button" className="map-management-link" disabled={blocked} onClick={extra.onClick}>
@@ -252,7 +230,12 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const [hallId, setHallId] = useState('');
   const [unassigned, setUnassigned] = useState(false);
   const [modal, setModal] = useState<ModalState>();
-  const [saveToLibrarySource, setSaveToLibrarySource] = useState<SaveActivityMapToLibrarySource>();
+  const [saveToLibrarySession, setSaveToLibrarySession] = useState<{
+    source: SaveActivityMapToLibrarySource;
+    activityId?: string;
+    eventDay: string | null;
+    dayNumber?: number;
+  }>();
   const [venueInput, setVenueInput] = useState(blankVenue);
   const [hallName, setHallName] = useState('');
   const [replacementResult, setReplacementResult] = useState<{ key: string; preview: MapReplacementPreview }>();
@@ -262,12 +245,14 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const autoCheckedReplacement = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [auxiliaryPending, setAuxiliaryPending] = useState(false);
+  const [saveModeSubmitting, setSaveModeSubmitting] = useState(false);
   const [actionError, setActionError] = useState('');
   const actionInFlight = useRef(false);
   const mounted = useRef(true);
   const venueAttempt = useRef<VenueInput | undefined>(undefined);
   const headingId = useId();
-  const blocked = busy || loading || pending || auxiliaryPending;
+  const baseBlocked = busy || loading || pending || auxiliaryPending;
+  const blocked = baseBlocked || saveModeSubmitting;
   const activeTab = !activity ? 'venues' : activityOnly ? 'activity' : tab;
   const activityView = activeTab === 'activity';
   const showUnassigned = !activityView && unassigned;
@@ -334,12 +319,37 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     setAuxiliaryPending(saving);
     onBusyChange?.(saving);
   }, [onBusyChange]);
+  const handleSaveModeSubmittingChange = useCallback((saving: boolean) => {
+    setSaveModeSubmitting(saving);
+    onBusyChange?.(saving);
+  }, [onBusyChange]);
+  const openSaveToLibrary = useCallback((source: SaveActivityMapToLibrarySource) => {
+    setSaveToLibrarySession({
+      source,
+      activityId: activity?.id,
+      eventDay: activity?.day ?? null,
+      dayNumber: activity?.dayNumber,
+    });
+  }, [activity?.id, activity?.day, activity?.dayNumber]);
+  const activeSaveToLibrarySource = saveToLibrarySession && activityView && selectedHall &&
+    saveToLibrarySession.source.hall.id === selectedHall.id &&
+    saveToLibrarySession.activityId === activity?.id &&
+    saveToLibrarySession.eventDay === (activity?.day ?? null) &&
+    saveToLibrarySession.dayNumber === activity?.dayNumber &&
+    onSaveActivityMapToLibrary
+    ? saveToLibrarySession.source
+    : undefined;
   const roomEditor = canEditActivity && chatVenue && venueChatEditor?.venueIds.has(chatVenue.id)
     ? venueChatEditor.render(chatVenue.id, blocked, setAuxiliaryBusy) : null;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => { onDialogOpenChange?.(Boolean(modal || saveToLibrarySource)); return () => onDialogOpenChange?.(false); },
-    [Boolean(modal || saveToLibrarySource), onDialogOpenChange]);
+  useEffect(() => {
+    if (saveToLibrarySession && !activeSaveToLibrarySource) {
+      setSaveToLibrarySession(undefined);
+    }
+  }, [saveToLibrarySession, activeSaveToLibrarySource]);
+  useEffect(() => { onDialogOpenChange?.(Boolean(modal || activeSaveToLibrarySource)); return () => onDialogOpenChange?.(false); },
+    [Boolean(modal || activeSaveToLibrarySource), onDialogOpenChange]);
 
   async function act(action: () => void | Promise<unknown>, after?: () => void) {
     if (blocked || actionInFlight.current) return;
@@ -422,8 +432,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     autoCheckedReplacement.current = replacementKey;
     checkReplacement();
   }, [replacementKey, blocked]);
-  function chooseVenue(id: string) { setVenueId(id); setHallId(''); setUnassigned(false); }
-  function chooseHall(id: string) { setHallId(id); setUnassigned(false); }
+  function chooseVenue(id: string) { setVenueId(id); setHallId(''); setUnassigned(false); setSaveToLibrarySession(undefined); }
+  function chooseHall(id: string) { setHallId(id); setUnassigned(false); setSaveToLibrarySession(undefined); }
 
   function submitVenue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -483,7 +493,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
 
   function openSaveToLibraryForActivityDraft(draft: CloudMapDraft, eventDay = activity?.day ?? null, dayLabel = currentDayLabel) {
     if (!selectedHall || !onSaveActivityMapToLibrary) return;
-    setSaveToLibrarySource({
+    openSaveToLibrary({
       kind: 'activity_draft', draft, hall: selectedHall, venueName: selectedVenue?.name,
       eventDay, dayLabel,
     });
@@ -491,7 +501,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
 
   function openSaveToLibraryForPublishedMap(map: EventMapRow, template: CloudMapDraft, dayLabel = currentDayLabel) {
     if (!selectedHall || !onSaveActivityMapToLibrary) return;
-    setSaveToLibrarySource({
+    openSaveToLibrary({
       kind: 'event_map', map, hall: selectedHall, venueName: selectedVenue?.name,
       boothCount: draftCount(template.file),
       hasBackgroundImage: Boolean(template.imageHash || template.imagePath),
@@ -607,7 +617,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       const apply = canApplyDraftToDay && selectedHall
         ? { label: '套用到活动', onClick: () => previewActivityTemplate(template, selectedHall) }
         : canCopyApplyHistorical && selectedHall
-          ? { label: selectedConfiguration?.published ? '复制并替换活动地图' : `复制并套用到${currentDayLabel}`,
+          ? { label: selectedConfiguration?.published ? '套用活动地图' : `复制并套用到${currentDayLabel}`,
             onClick: () => previewActivityTemplate(template, selectedHall) }
           : undefined;
       const update: RevisionUpdate | undefined = hasUnsyncedActivityEdits && typeof liveRev === 'number' ? {
@@ -636,7 +646,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && Boolean(teamTemplate)}
       onPreview={openPreview} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
       deleteAction={deleteAction} summary={teamTemplateLabel(template.revision)}
-      apply={applicable ? { label: activityCopyApplyLabel(Boolean(selectedConfiguration?.published)), onClick: openApply } : undefined} />;
+      apply={applicable ? { label: activityCopyApplyLabel(Boolean(selectedConfiguration?.published)), onClick: openApply } : undefined}
+      singleRowActions={applicable} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {
@@ -752,13 +763,13 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       {activityView && activity && (activity.days?.length ? <label className="map-management-day-select">
         <span><CalendarDays size={15} aria-hidden="true" />地图日期</span>
         <select value={activity.day ?? activity.days[0].date} disabled={blocked || activity.dayChangeDisabled || !activity.onDayChange}
-          onChange={event => activity.onDayChange?.(event.currentTarget.value)}>
+          onChange={event => { setSaveToLibrarySession(undefined); activity.onDayChange?.(event.currentTarget.value); }}>
           {activity.days.map(({ date, number }) => <option key={date} value={date}>第{number}天 · {date}</option>)}
         </select>
       </label> : <span className="map-management-muted">第{activity.dayNumber}天{activity.day ? ` · ${activity.day}` : ' · 日期待定'}</span>)}
       {!activityOnly && activity && <nav className="map-management-tabs" aria-label="地图管理页面">
-        <button type="button" aria-current={activeTab === 'venues' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('venues'); setActionError(''); }}><Building2 size={16} />会场管理</button>
-        <button type="button" aria-current={activeTab === 'activity' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('activity'); setActionError(''); }}><MapIcon size={16} />活动地图</button>
+        <button type="button" aria-current={activeTab === 'venues' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('venues'); setActionError(''); setSaveToLibrarySession(undefined); }}><Building2 size={16} />会场管理</button>
+        <button type="button" aria-current={activeTab === 'activity' ? 'page' : undefined} disabled={blocked} onClick={() => { setTab('activity'); setActionError(''); setSaveToLibrarySession(undefined); }}><MapIcon size={16} />活动地图</button>
       </nav>}
     </header>
     {error && <div className="map-management-feedback"><p className="map-management-error" role="alert">{error}</p>{onRetry && <button className="map-management-link" type="button" disabled={blocked} onClick={() => void act(onRetry)}><RefreshCw size={14} />重新读取</button>}</div>}
@@ -835,7 +846,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                 onClick={() => {
                   if (selectedConfiguration.draft) openSaveToLibraryForActivityDraft(selectedConfiguration.draft);
                   else if (selectedConfiguration.published) {
-                    setSaveToLibrarySource({
+                    openSaveToLibrary({
                       kind: 'event_map', map: selectedConfiguration.published, hall: selectedHall, venueName: selectedVenue?.name,
                       dayLabel: currentDayLabel,
                     });
@@ -853,6 +864,18 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         </>}
       </aside>
       <main className="map-management-main">
+        {activeSaveToLibrarySource && <TeamLibrarySaveModePanel
+          key={`${activeSaveToLibrarySource.kind}:${activeSaveToLibrarySource.kind === 'activity_draft' ? activeSaveToLibrarySource.draft.id : activeSaveToLibrarySource.map.id}:${activeSaveToLibrarySource.hall.id}`}
+          variant="inline"
+          source={activeSaveToLibrarySource}
+          teamTemplates={templates}
+          disabled={baseBlocked}
+          onSubmit={onSaveActivityMapToLibrary!}
+          onRefreshTemplates={onRetry}
+          onSubmittingChange={handleSaveModeSubmittingChange}
+          onClose={() => setSaveToLibrarySession(undefined)}
+        />}
+        <div hidden={Boolean(activeSaveToLibrarySource)}>
         <div className="map-management-main-heading">
           <div>
             <p className="map-management-breadcrumb">{showUnassigned ? '团队模板库' : [selectedVenue?.name, selectedHall?.name].filter(Boolean).join(' / ') || '团队模板库'}</p>
@@ -897,7 +920,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                     draft: selectedConfiguration?.draft, published,
                   }))}><Pencil size={14} aria-hidden="true" />编辑活动地图</button>}
                 {canEdit && canEditActivity && onSaveActivityMapToLibrary && <button type="button" className="map-management-link"
-                  disabled={activityMutationDisabled} onClick={() => setSaveToLibrarySource({
+                  disabled={activityMutationDisabled} onClick={() => openSaveToLibrary({
                     kind: 'event_map', map: published, hall: selectedHall, venueName: selectedVenue?.name, dayLabel: currentDayLabel,
                   })}><Upload size={14} aria-hidden="true" />回存至模板库</button>}
               </div>
@@ -913,6 +936,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             <MapIcon size={28} /><strong>{showUnassigned ? '没有未分配的模板' : selectedHall ? '这个展厅还没有地图模板' : '请先选择展厅'}</strong>
             {selectedHall && canEdit && !showUnassigned && <p>可新建空白地图模板或上传底图。</p>}
           </div>}
+        </div>
       </main>
     </div>
     {modal && <Dialog title={confirmation?.title ?? (modal.kind === 'venue-chat' ? '场馆聊天室'
@@ -1074,14 +1098,6 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         </div>
       </>}
     </Dialog>}
-    {saveToLibrarySource && onSaveActivityMapToLibrary && <SaveActivityMapToLibraryDialog
-      source={saveToLibrarySource}
-      teamTemplates={templates}
-      disabled={blocked}
-      onSubmit={onSaveActivityMapToLibrary}
-      onRefreshTemplates={onRetry}
-      onClose={() => setSaveToLibrarySource(undefined)}
-    />}
     {pending && <span className="map-management-processing" role="status">正在处理…</span>}
   </section>;
 }

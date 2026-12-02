@@ -356,14 +356,14 @@ test('saveActivityMapToTeamLibrary supports create_new, overwrite_existing, imag
   );
 });
 
-test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, background pill, and overwrite guard states', async () => {
+test('TeamLibrarySaveModePanel and EventMaps SSR render wide save mode, background pill, and overwrite guard states', async () => {
   const server = await createServer({
     appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {
-    const { default: SaveActivityMapToLibraryDialog } = await server.ssrLoadModule('/src/components/SaveActivityMapToLibraryDialog.tsx') as typeof import('../src/components/SaveActivityMapToLibraryDialog.tsx');
+    const { default: TeamLibrarySaveModePanel } = await server.ssrLoadModule('/src/components/TeamLibrarySaveModePanel.tsx') as typeof import('../src/components/TeamLibrarySaveModePanel.tsx');
     const { default: EventMaps } = await server.ssrLoadModule('/src/components/EventMaps.tsx') as typeof import('../src/components/EventMaps.tsx');
 
     const activityDraftWithBg = makeDraft({
@@ -376,8 +376,9 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
     const sameHallTeamTemplate = makeDraft({ id: teamTemplateId, revision: 4, hallId: hall });
     const hallObj = { id: hall, venue_id: venue, name: '東１２３' };
 
-    // 1. Dialog with background image and existing same-hall team templates.
-    const withCandidates = renderToStaticMarkup(createElement(SaveActivityMapToLibraryDialog, {
+    // 1. Inline save mode with background image and existing same-hall team templates.
+    const withCandidates = renderToStaticMarkup(createElement(TeamLibrarySaveModePanel, {
+      variant: 'inline',
       source: {
         kind: 'activity_draft',
         draft: activityDraftWithBg,
@@ -390,16 +391,27 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
       onSubmit: async () => sameHallTeamTemplate,
       onClose() {},
     }));
-    assert.match(withCandidates, /回存至团队模板库/);
+    assert.match(withCandidates, /class="save-library-panel is-inline"[^>]*data-map-workspace-shortcuts-paused=""/);
+    assert.match(withCandidates, /团队模板库/);
+    assert.match(withCandidates, /保存模式/);
+    assert.match(withCandidates, /退出保存模式/);
+    assert.match(withCandidates, /aria-label="新建模板（另存为新模板）"/);
+    assert.match(withCandidates, /正在回存/);
     assert.match(withCandidates, /活动独立模板 · 修订 3/);
     assert.match(withCandidates, /含底图 · 底图将同步归档至该展厅底图库/);
-    assert.match(withCandidates, /另存为新的地图模板/);
-    assert.match(withCandidates, /覆盖更新既有模板/);
-    assert.match(withCandidates, /另存为团队模板/);
+    assert.match(withCandidates, /点选下方既有模板卡片可覆盖更新/);
+    assert.match(withCandidates, /<ul class="save-library-grid">/);
+    assert.match(withCandidates, /<li class="save-library-grid-item"><button type="button" class="save-library-card"/);
+    assert.doesNotMatch(withCandidates, /<button[^>]*role="listitem"/);
+    assert.match(withCandidates, /class="map-management-geometry"/);
+    assert.match(withCandidates, /修订 4/);
+    assert.match(withCandidates, /选择以覆盖更新/);
     assert.doesNotMatch(withCandidates, /该展厅在团队模板库中暂无既有模板/);
+    assert.doesNotMatch(withCandidates, /搜索本展厅团队模板/);
 
-    // 2. Dialog with empty hall candidates disables overwrite radio and renders guidance copy.
-    const withoutCandidates = renderToStaticMarkup(createElement(SaveActivityMapToLibraryDialog, {
+    // 2. Wide modal save mode (used inside MapDraftWorkbench editor) with empty hall candidates.
+    const withoutCandidates = renderToStaticMarkup(createElement(TeamLibrarySaveModePanel, {
+      variant: 'modal',
       source: {
         kind: 'event_map',
         map: {
@@ -419,11 +431,36 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
       onSubmit: async () => sameHallTeamTemplate,
       onClose() {},
     }));
+    assert.match(withoutCandidates, /<dialog class="save-library-workspace-dialog"/);
+    assert.match(withoutCandidates, /class="save-library-panel is-modal"/);
     assert.match(withoutCandidates, /现场生效地图/);
     assert.match(withoutCandidates, /空白底图/);
     assert.match(withoutCandidates, /18 个摊位/);
-    assert.match(withoutCandidates, /该展厅在团队模板库中暂无既有模板，请使用「另存为新的地图模板」。/);
-    assert.match(withoutCandidates, /<input[^>]*disabled=""[^>]*value="overwrite_existing"/);
+    assert.match(withoutCandidates, /该展厅在团队模板库中暂无既有模板/);
+    assert.match(withoutCandidates, /新建模板（另存为新模板）/);
+
+    // 2b. Search bar appears when 6 or more same-hall templates exist.
+    const sixTemplates = Array.from({ length: 6 }, (_, index) => makeDraft({
+      id: `10000000-0000-4000-8000-00000000010${index}`,
+      revision: index + 1,
+      hallId: hall,
+      file: { ...sampleFile, name: `东123 模板 ${index + 1}` },
+    }));
+    const withSearch = renderToStaticMarkup(createElement(TeamLibrarySaveModePanel, {
+      variant: 'inline',
+      source: {
+        kind: 'activity_draft',
+        draft: activityDraftWithBg,
+        hall: hallObj,
+        venueName: '東京ビッグサイト',
+        eventDay,
+        dayLabel: '第1天',
+      },
+      teamTemplates: sixTemplates,
+      onSubmit: async () => sameHallTeamTemplate,
+      onClose() {},
+    }));
+    assert.match(withSearch, /搜索本展厅团队模板/);
 
     // 3. EventMaps component mounts cleanly in SSR and uses decoupled empty/loading structure.
     const { client } = makeRpcFixture(() => ({ data: [], error: null }));
@@ -462,6 +499,8 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
     const workbenchSource = readFileSync(new URL('../src/components/MapDraftWorkbench.tsx', import.meta.url), 'utf8');
     assert.match(workbenchSource, /onEditActivityMap=\{capabilities\?\.canEditActivity \? editActivityMap : undefined\}/);
     assert.match(workbenchSource, /onSaveActivityMapToLibrary=\{capabilities\?\.canEditTemplates && capabilities\?\.canEditActivity \? handleSaveActivityMapToLibrary : undefined\}/);
+    assert.match(workbenchSource, /<TeamLibrarySaveModePanel[\s\S]*?variant="modal"/);
+    assert.doesNotMatch(workbenchSource, /SaveActivityMapToLibraryDialog/);
     assert.match(workbenchSource, /reuseDraftBackground:\s*true/);
     assert.match(workbenchSource, /MapReplacementSourceMissingError/);
     assert.match(workbenchSource, /onPinLegacyReplacement=\{canApplyActivity \? pinTemplateForLegacyReplacement : undefined\}/);
@@ -477,9 +516,26 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
     assert.match(managementSource, /context\?\.displayedUse/);
     assert.match(managementSource, /use\.template\.eventId \? `\$\{useDayLabel\}线上生效中`/);
     assert.match(managementSource, /onPinLegacyReplacement/);
+    assert.match(managementSource, /<TeamLibrarySaveModePanel[\s\S]*?variant="inline"/);
+    assert.match(managementSource, /saveToLibrarySession\.eventDay === \(activity\?\.day \?\? null\)/);
+    assert.match(managementSource, /<div hidden=\{Boolean\(activeSaveToLibrarySource\)\}>/);
+    assert.doesNotMatch(managementSource, /SaveActivityMapToLibraryDialog/);
 
-    const dialogSource = readFileSync(new URL('../src/components/SaveActivityMapToLibraryDialog.tsx', import.meta.url), 'utf8');
-    assert.match(dialogSource, /\[selectedTargetId,\s*selectedTarget\?\.revision,\s*mode\]/);
+    const panelSource = readFileSync(new URL('../src/components/TeamLibrarySaveModePanel.tsx', import.meta.url), 'utf8');
+    assert.match(panelSource, /\[selectedTargetId,\s*selectedTarget\?\.revision,\s*subPanel\]/);
+    assert.match(panelSource, /defaultSaveToLibraryName\(sourceName,\s*'overwrite_existing',\s*selectedTargetName,\s*true\)/);
+    assert.doesNotMatch(panelSource, /useSourceName/);
+    assert.match(panelSource, /save-library-target-name-btn/);
+    assert.match(panelSource, /event\.stopPropagation\(\)/);
+    assert.match(panelSource, /document\.querySelector\('dialog\[open\]'\)/);
+    assert.match(panelSource, /TeamLibraryOverwriteConflictError/);
+    assert.match(panelSource, /validateSaveToTeamLibraryRequest/);
+    assert.match(panelSource, /bridging_image/);
+
+    const panelCss = readFileSync(new URL('../src/components/team-library-save-mode.css', import.meta.url), 'utf8');
+    assert.match(panelCss, /\.save-library-panel,\s*\.save-library-workspace-dialog,\s*\.save-library-subdialog\s*\{[\s\S]*?--sl-accent:/);
+    assert.match(panelCss, /\.save-library-confirm\s*\{[\s\S]*?flex-direction:\s*row;/);
+    assert.match(panelCss, /\.save-library-confirm input\[type="checkbox"\]\s*\{[\s\S]*?padding:\s*0;/);
 
     const shellSource = readFileSync(new URL('../src/components/MapWorkspaceShell.tsx', import.meta.url), 'utf8');
     assert.match(shellSource, /function handleClose\(\)\s*\{\s*window\.clearTimeout\(saveTimer\.current\)/);
