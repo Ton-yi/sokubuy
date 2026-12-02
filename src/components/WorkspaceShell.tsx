@@ -111,6 +111,7 @@ export type WorkspaceShellProps = {
     name: string;
     subtitle: string;
     initial: string;
+    avatarUrl?: string | null;
     onClick?: () => void;
   };
   versionLabel?: string;
@@ -168,10 +169,17 @@ export default function WorkspaceShell({
 }: WorkspaceShellProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const isNarrow = useNarrowViewport();
   const isDrawerViewport = useNarrowViewport('(max-width: 1060px)');
   const drawerInert = isDrawerViewport && !mobileNavOpen;
   const shellRef = useRef<HTMLDivElement>(null);
+  const userAvatarUrl = typeof user?.avatarUrl === 'string' && user.avatarUrl.trim() ? user.avatarUrl.trim() : null;
+  const showUserAvatar = Boolean(userAvatarUrl && failedAvatarUrl !== userAvatarUrl);
+
+  useEffect(() => {
+    setFailedAvatarUrl(null);
+  }, [userAvatarUrl]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -552,7 +560,16 @@ export default function WorkspaceShell({
               }}
             >
               <span className="ws-avatar" aria-hidden="true">
-                {user.initial}
+                {showUserAvatar && userAvatarUrl ? (
+                  <img
+                    className="ws-avatar-img"
+                    src={userAvatarUrl}
+                    alt=""
+                    onError={() => setFailedAvatarUrl(userAvatarUrl)}
+                  />
+                ) : (
+                  user.initial
+                )}
               </span>
               <span className="ws-user-meta">
                 <strong>{user.name}</strong>

@@ -553,3 +553,84 @@ test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes fie
     await server.close();
   }
 });
+
+test('WorkspaceShell renders circular user avatar image when avatarUrl is provided and falls back to initial when absent', async () => {
+  const shellCss = readFileSync(new URL('../src/components/workspace-shell.css', import.meta.url), 'utf8');
+  const shellTsx = readFileSync(new URL('../src/components/WorkspaceShell.tsx', import.meta.url), 'utf8');
+  const envTsx = readFileSync(new URL('../src/components/EnvironmentPage.tsx', import.meta.url), 'utf8');
+  const profileTsx = readFileSync(new URL('../src/components/PersonalProfile.tsx', import.meta.url), 'utf8');
+
+  assert.match(shellCss, /\.ws-avatar\s*\{[\s\S]*?overflow:\s*hidden/);
+  assert.match(shellCss, /\.ws-avatar-img\s*\{[\s\S]*?object-fit:\s*cover/);
+  assert.match(shellTsx, /onError=\{\(\)\s*=>\s*setFailedAvatarUrl\(userAvatarUrl\)\}/);
+  assert.match(envTsx, /loadAccountAvatar/);
+  assert.match(envTsx, /URL\.revokeObjectURL/);
+  assert.match(envTsx, /avatarUrl:\s*userAvatarUrl/);
+  assert.match(envTsx, /onAvatarUpdated=/);
+  assert.match(profileTsx, /onAvatarUpdated\?:/);
+
+  const server = await createServer({
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  try {
+    const shellMod = (await server.ssrLoadModule(
+      '/src/components/WorkspaceShell.tsx',
+    )) as typeof import('../src/components/WorkspaceShell.tsx');
+
+    const baseProps = {
+      onBrandClick() {},
+      navSectionLabel: '个人区',
+      navItems: [],
+      breadcrumbs: [{ label: 'ソクバイ' }],
+      children: createElement('div', null, 'body'),
+    };
+
+    const withAvatarHtml = renderToStaticMarkup(
+      createElement(shellMod.default, {
+        ...baseProps,
+        user: {
+          name: 'Alice',
+          subtitle: '个人账号',
+          initial: 'A',
+          avatarUrl: 'blob:https://s.bbeday.cc/avatar-123',
+        },
+      }),
+    );
+    assert.match(
+      withAvatarHtml,
+      /<span class="ws-avatar" aria-hidden="true"><img class="ws-avatar-img" src="blob:https:\/\/s\.bbeday\.cc\/avatar-123" alt=""\/><\/span>/,
+    );
+
+    const withoutAvatarHtml = renderToStaticMarkup(
+      createElement(shellMod.default, {
+        ...baseProps,
+        user: {
+          name: 'Alice',
+          subtitle: '个人账号',
+          initial: 'A',
+          avatarUrl: null,
+        },
+      }),
+    );
+    assert.match(withoutAvatarHtml, /<span class="ws-avatar" aria-hidden="true">A<\/span>/);
+    assert.doesNotMatch(withoutAvatarHtml, /ws-avatar-img/);
+
+    const blankAvatarHtml = renderToStaticMarkup(
+      createElement(shellMod.default, {
+        ...baseProps,
+        user: {
+          name: 'Bob',
+          subtitle: '个人账号',
+          initial: 'B',
+          avatarUrl: '   ',
+        },
+      }),
+    );
+    assert.match(blankAvatarHtml, /<span class="ws-avatar" aria-hidden="true">B<\/span>/);
+    assert.doesNotMatch(blankAvatarHtml, /ws-avatar-img/);
+  } finally {
+    await server.close();
+  }
+});
