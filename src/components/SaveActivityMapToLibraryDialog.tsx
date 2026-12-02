@@ -13,6 +13,7 @@ export type SaveActivityMapToLibraryRequest = {
   sourceKind: ActivityMapSaveSourceKind;
   sourceId: string;
   sourceRevision?: number;
+  expectedSourceVersionId?: string;
   mode: SaveToTeamLibraryMode;
   targetTemplateId?: string;
   expectedTargetRevision: number;
@@ -108,7 +109,7 @@ export default function SaveActivityMapToLibraryDialog({
     }
   }, [sameHallTemplates, selectedTargetId]);
 
-  useEffect(() => { setOverwriteConfirmed(false); }, [selectedTargetId, mode]);
+  useEffect(() => { setOverwriteConfirmed(false); }, [selectedTargetId, selectedTarget?.revision, mode]);
 
   useEffect(() => {
     setOverwriteName(defaultSaveToLibraryName(sourceName, 'overwrite_existing', selectedTarget?.file.name, useSourceName));
@@ -143,7 +144,10 @@ export default function SaveActivityMapToLibraryDialog({
     const trimmedName = activeName.trim();
     const expectedTargetRevision = mode === 'create_new' ? 0 : selectedTarget!.revision;
     const targetId = mode === 'overwrite_existing' ? selectedTarget!.id : undefined;
-    const key = `${mode}:${targetId ?? ''}:${expectedTargetRevision}:${trimmedName}`;
+    const sourceVersionKey = source.kind === 'activity_draft'
+      ? String(source.draft.revision)
+      : (source.map.template_version_id ?? '');
+    const key = `${source.kind}:${sourceVersionKey}:${mode}:${targetId ?? ''}:${expectedTargetRevision}:${trimmedName}`;
     let entry = idempotencyRef.current.get(key);
     if (!entry) {
       entry = { operationId: operationId(), targetTemplateId: mode === 'create_new' ? operationId() : undefined };
@@ -153,6 +157,7 @@ export default function SaveActivityMapToLibraryDialog({
       sourceKind: source.kind,
       sourceId: source.kind === 'activity_draft' ? source.draft.id : source.map.id,
       sourceRevision: source.kind === 'activity_draft' ? source.draft.revision : undefined,
+      expectedSourceVersionId: source.kind === 'event_map' ? source.map.template_version_id : undefined,
       mode,
       targetTemplateId: mode === 'create_new' ? entry.targetTemplateId : targetId,
       expectedTargetRevision,

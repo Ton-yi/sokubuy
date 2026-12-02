@@ -172,7 +172,11 @@ function collectFileValidationIssues(file: MapTemplateFile | null | undefined, f
     const invalidCellStyleCells: string[] = [];
     const invalidGeometryCells: string[] = [];
     const validRects: { readonly index: number; readonly label: string; readonly rect: Rect }[] = [];
-    const overlappingPairs: string[] = [];
+    const MAX_OVERLAP_SAMPLES = 3;
+    const MAX_OVERLAP_COUNT = 100;
+    const overlapSamples: string[] = [];
+    let overlapCount = 0;
+    let overlapCountCapped = false;
     const seenCodes = new Set<string>();
     const duplicateCodes: string[] = [];
     const duplicateCodeSet = new Set<string>();
@@ -237,12 +241,21 @@ function collectFileValidationIssues(file: MapTemplateFile | null | undefined, f
       if (!isValidRect(rawCell.geometry)) {
         invalidGeometryCells.push(label);
       } else {
-        for (const previous of validRects) {
-          if (rectsOverlap(rawCell.geometry, previous.rect)) {
-            overlappingPairs.push(`${previous.label} 与 ${label}`);
+        if (!overlapCountCapped) {
+          for (const previous of validRects) {
+            if (rectsOverlap(rawCell.geometry, previous.rect)) {
+              overlapCount += 1;
+              if (overlapSamples.length < MAX_OVERLAP_SAMPLES) {
+                overlapSamples.push(`${previous.label} 与 ${label}`);
+              }
+              if (overlapCount > MAX_OVERLAP_COUNT) {
+                overlapCountCapped = true;
+                break;
+              }
+            }
           }
+          validRects.push({ index, label, rect: rawCell.geometry });
         }
-        validRects.push({ index, label, rect: rawCell.geometry });
       }
 
       if (numberingValid && prefixValid && numberValid && splitValid) {
@@ -270,8 +283,13 @@ function collectFileValidationIssues(file: MapTemplateFile | null | undefined, f
     if (duplicateCodes.length > 0) {
       push(`存在重复摊位号：${summarizeExamples(duplicateCodes, 5, '个')}。`);
     }
-    if (overlappingPairs.length > 0) {
-      push(`存在重叠的摊位格子：${summarizeExamples(overlappingPairs, 3, '处')}。`);
+    if (overlapCount > 0) {
+      const overlapSummary = overlapCountCapped
+        ? `${overlapSamples.join('、')} 等超过 ${MAX_OVERLAP_COUNT} 处`
+        : overlapCount <= MAX_OVERLAP_SAMPLES
+          ? overlapSamples.join('、')
+          : `${overlapSamples.join('、')} 等 ${overlapCount} 处`;
+      push(`存在重叠的摊位格子：${overlapSummary}。`);
     }
     if (emptyPrefixCells.length > 0) {
       push(`摊位前缀不能为空（${summarizeExamples(emptyPrefixCells, 3, '个格子')}）。`);

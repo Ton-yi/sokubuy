@@ -17,23 +17,32 @@ $$;
 grant execute on function pg_temp.map_check(boolean,text),pg_temp.map_actor(uuid) to authenticated;
 
 -- Seed the original published representation without invoking the new copy code.
+create function pg_temp.published_version(t uuid,template uuid,revision integer,f jsonb,bg jsonb) returns uuid language plpgsql as $$
+declare
+  version_id uuid;
+  units jsonb:=private.derive_event_map_units(f->'cells',f->'numbering');
+  snapshot jsonb:=private.event_map_snapshot_json(1,f->'cells',units,f->'numbering',bg,f->'groups',f->'zoomRule',f->'labelStyle');
+begin
+  insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,
+      groups,zoom_rule,label_style,content_hash,published_at)
+    values(t,template,revision,'published',f->'cells',units,f->'numbering',bg,f->'groups',f->'zoomRule',f->'labelStyle',
+      encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'),now()) returning id into version_id;
+  return version_id;
+end;
+$$;
 create function pg_temp.legacy_publication(t uuid,e uuid,h uuid,f jsonb,bg jsonb) returns uuid language plpgsql as $$
 declare
   template_id uuid;
   version_id uuid;
   map_id uuid;
-  units jsonb:=private.derive_event_map_units(f->'cells',f->'numbering');
-  snapshot jsonb:=private.event_map_snapshot_json(1,f->'cells',units,f->'numbering',bg,f->'groups',f->'zoomRule',f->'labelStyle');
 begin
   insert into public.map_templates(team_id,event_id,hall_id,name) values(t,e,h,f->>'name') returning id into template_id;
-  insert into public.template_versions(team_id,template_id,version,status,cells,units,rules,background,
-      groups,zoom_rule,label_style,content_hash,published_at)
-    values(t,template_id,1,'published',f->'cells',units,f->'numbering',bg,f->'groups',f->'zoomRule',f->'labelStyle',
-      encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'),now()) returning id into version_id;
+  version_id:=pg_temp.published_version(t,template_id,1,f,bg);
   insert into public.event_maps(team_id,event_id,hall_id,event_day,template_version_id,name)
     values(t,e,h,null,version_id,f->>'name') returning id into map_id;
   insert into public.event_booths(team_id,event_id,event_map_id,cell_key,unit_suffix,normalized_booth_code,geometry)
-    select t,e,map_id,u->>'cellId',u->>'suffix',u->>'code',u->'hitArea' from jsonb_array_elements(units) u;
+    select t,e,map_id,u->>'cellId',u->>'suffix',u->>'code',u->'hitArea' from public.template_versions tv,
+      jsonb_array_elements(tv.units) u where tv.id=version_id;
   return map_id;
 end;
 $$;
@@ -85,6 +94,9 @@ declare
   v_save_op uuid:=gen_random_uuid();
   v_map uuid;
   v_version uuid;
+  v_west_map uuid;
+  v_draft_before jsonb;
+  v_history_before jsonb;
   v_activity uuid;
   v_legacy_map uuid;
   v_early_map uuid;
@@ -106,13 +118,18 @@ begin
   foreach v_proc in array array[
     'public.ensure_activity_map_template(uuid,uuid,uuid,date,uuid,text,text)'::regprocedure,
     'private.ensure_activity_map_template(uuid,uuid,uuid,date,uuid,text,text)'::regprocedure,
-    'public.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text)'::regprocedure,
-    'private.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text)'::regprocedure
+    'public.apply_activity_map_copy_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date)'::regprocedure,
+    'private.apply_activity_map_copy_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date)'::regprocedure,
+    'public.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text,uuid)'::regprocedure,
+    'private.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text,uuid)'::regprocedure
   ] loop
     perform pg_temp.map_check(has_function_privilege('authenticated',v_proc,'EXECUTE')
-      and not has_function_privilege('anon',v_proc,'EXECUTE'),'RPC grants for '||v_proc);
+      and not has_function_privilege('anon',v_proc,'EXECUTE') and not has_function_privilege('public',v_proc,'EXECUTE')
+      and not has_function_privilege('service_role',v_proc,'EXECUTE'),'RPC grants for '||v_proc);
   end loop;
   foreach v_proc in array array[
+    'private.activity_map_receipt_revision(uuid,uuid,uuid,uuid)'::regprocedure,
+    'private.apply_activity_map_for_day_impl(uuid,uuid,uuid,uuid,integer,integer,uuid,date,boolean)'::regprocedure,
     'private.reconstruct_map_template_file(text,public.template_versions)'::regprocedure,
     'private.map_library_image_available(text,text,uuid)'::regprocedure,
     'private.map_library_hall_location(uuid,uuid,boolean)'::regprocedure,
@@ -123,7 +140,8 @@ begin
     'private.current_activity_map_sources(uuid,uuid)'::regprocedure
   ] loop
     perform pg_temp.map_check(not has_function_privilege('authenticated',v_proc,'EXECUTE')
-      and not has_function_privilege('anon',v_proc,'EXECUTE'),'internal helper grants for '||v_proc);
+      and not has_function_privilege('anon',v_proc,'EXECUTE') and not has_function_privilege('public',v_proc,'EXECUTE')
+      and not has_function_privilege('service_role',v_proc,'EXECUTE'),'internal helper grants for '||v_proc);
   end loop;
 
   insert into auth.users(id) values(v_owner),(v_lead),(v_viewer),(v_member),(v_outsider);
@@ -165,15 +183,19 @@ begin
   perform public.save_map_hall(v_team,v_venue,v_hall,1,'East renamed',gen_random_uuid());
   v_location:=jsonb_set(v_location,'{hallName}','"East renamed"');
   perform pg_temp.map_actor(v_lead);
-  v_first:=public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,1,0,v_apply_op,v_day);
+  v_first:=public.apply_activity_map_copy_for_day(v_team,v_event,v_hall,v_template,1,0,v_apply_op,v_day);
   v_activity:=(v_first->>'draft_id')::uuid;
   v_map:=(v_first->>'published_map_id')::uuid;
   perform pg_temp.map_check(v_activity<>v_template and v_first @> '{"draft_revision":1,"published_draft_revision":1,
     "source_template_id":null,"source_template_revision":null,"source_template_name":null,"source_applied_at":null,"booth_count":2}'
     and v_first->'draft' @> jsonb_build_object('id',v_activity,'event_id',v_event,'source_template_id',null,
       'file',v_file,'location',v_location,'image_path',v_path),'detached apply and decoder contract');
-  perform pg_temp.map_check(public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,1,0,v_apply_op,v_day)=v_first,
+  perform pg_temp.map_check(public.apply_activity_map_copy_for_day(v_team,v_event,v_hall,v_template,1,0,v_apply_op,v_day)=v_first,
     'exact apply replay');
+  begin
+    perform public.apply_activity_map_for_day(v_team,v_event,v_hall,v_template,1,0,v_apply_op,v_day);
+    raise exception 'Legacy apply replayed a copy response.';
+  exception when invalid_parameter_value then null; end;
   select template_version_id,template_snapshot into strict v_version,v_snapshot from public.event_maps where id=v_map;
   select jsonb_object_agg(normalized_booth_code,id) into v_booths from public.event_booths where event_map_id=v_map;
   v_booth:=(v_booths->>'A-01')::uuid;
@@ -279,18 +301,27 @@ begin
     and applied_template_id is null and applied_template_revision is null and applied_template_at is null),'removed legacy association');
 
   -- Legacy drafts with an explicit source must agree with their nested draft, even when published.
+  set local role authenticated;
+  perform public.save_map_draft(v_team,v_legacy_event,v_legacy_draft,1,v_edit,v_location,v_hash,gen_random_uuid(),v_path);
+  reset role;
   update private.map_drafts set source_template_id=v_team_source,source_template_revision=1,source_applied_at=now()
     where (team_id,id)=(v_team,v_legacy_draft);
   update private.event_map_halls set published_draft_revision=null where draft_id=v_legacy_draft;
+  -- Neither an out-of-range number nor a well-formed but missing revision proves a publication.
+  insert into private.map_asset_command_receipts(team_id,operation_id,actor_id,command_type,event_id,payload,result)
+    select v_team,gen_random_uuid(),v_owner,'apply_activity_map_for_day',v_legacy_event,
+      jsonb_build_object('sourceId',v_legacy_draft,'sourceRevision',bad_revision),
+      jsonb_build_object('published_map_id',v_legacy_map)
+    from unnest(array['999999999999999999999','3','01']) as bad_revision;
   set local role authenticated;
   select to_jsonb(c) into strict v_row from public.list_event_map_configuration_for_days(v_team,v_legacy_event) c;
   perform pg_temp.map_check(v_row @> jsonb_build_object('source_template_id',v_team_source,'source_template_revision',1,
     'source_template_name',v_other_file->>'name') and v_row->'source_applied_at'=v_row#>'{draft,source_applied_at}'
     and v_row->'source_template_id'=v_row#>'{draft,source_template_id}','legacy draft decoder contract');
   v_other_state:=public.ensure_activity_map_template(v_team,v_legacy_event,v_hall,null,gen_random_uuid());
-  perform pg_temp.map_check(v_other_state @> jsonb_build_object('draft_id',v_legacy_draft,'published_draft_revision',1,
+  perform pg_temp.map_check(v_other_state @> jsonb_build_object('draft_id',v_legacy_draft,'draft_revision',2,'published_draft_revision',null,
     'source_template_id',null,'source_template_revision',null,'source_template_name',null,'source_applied_at',null),
-    'on-demand detach of existing derived draft');
+    'detaching keeps the unpublished edit and leaves the unknown publication revision null');
 
   begin
     perform public.ensure_activity_map_template(v_team,v_early_event,v_hall,null,v_ensure_op);
@@ -390,12 +421,32 @@ begin
     and exists(select 1 from public.list_event_map_configuration_for_days(v_team,v_event)
       where draft_id=v_activity and published_draft_revision=3 and draft->'file'=v_other_file),'library overwrite isolated from other activities');
 
+  begin
+    perform public.save_activity_map_to_team_library(v_team,v_event,'event_map',v_map,null,'create_new',
+      null,0,'Missing source version',gen_random_uuid());
+    raise exception 'Saved an unpinned published map.';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.save_activity_map_to_team_library(v_team,v_event,'activity_draft',v_activity,3,'create_new',
+      null,0,'Unexpected source version',gen_random_uuid(),null,null,v_version);
+    raise exception 'Accepted a publication version for a draft.';
+  exception when invalid_parameter_value then null; end;
+  -- v_version is the real version observed before the last replacement of v_map.
+  begin
+    perform public.save_activity_map_to_team_library(v_team,v_event,'event_map',v_map,null,'create_new',
+      null,0,'From publication',gen_random_uuid(),null,null,v_version);
+    raise exception 'Saved a stale published version.';
+  exception when serialization_failure then
+    perform pg_temp.map_check(sqlerrm='The published activity map changed before saving.','stale published version conflict');
+  end;
+  select template_version_id into strict v_version from public.event_maps where id=v_map;
   v_result:=public.save_activity_map_to_team_library(v_team,v_event,'event_map',v_map,null,'create_new',
-    null,0,'From publication',gen_random_uuid());
+    null,0,'From publication',gen_random_uuid(),null,null,v_version);
   perform pg_temp.map_check(v_result @> jsonb_build_object('event_id',null,'revision',1,'image_path',v_path)
     and v_result->'file'=jsonb_set(v_other_file,'{name}','"From publication"'),'reverse save from published version and shared draft image');
   v_result:=public.save_activity_map_to_team_library(v_team,v_early_event,'event_map',v_early_map,null,'create_new',
-    null,0,'Early publication',gen_random_uuid(),v_bridge_hash,v_team_path);
+    null,0,'Early publication',gen_random_uuid(),v_bridge_hash,v_team_path,
+    (select template_version_id from public.event_maps where id=v_early_map));
   perform pg_temp.map_check(v_result->'file'=jsonb_set(v_file,'{name}','"Early publication"') and v_result->>'image_path'=v_team_path,
     'reverse save from an external legacy event image');
   reset role;
@@ -439,7 +490,7 @@ begin
 
   -- Publish an editable, legacy-derived activity draft directly in its own hall.
   v_stray_draft:=gen_random_uuid();
-  perform public.save_map_draft(v_team,v_event,v_stray_draft,0,v_file-'background',
+  perform public.save_map_draft(v_team,v_event,v_stray_draft,0,jsonb_set(v_file-'background','{name}','"West activity"'),
     v_location||jsonb_build_object('hallId',v_other_hall,'hallName','West'),null,gen_random_uuid());
   reset role;
   update private.map_drafts set source_template_id=v_wrong_target,source_template_revision=1,source_applied_at=now()
@@ -451,19 +502,61 @@ begin
   perform pg_temp.map_check(v_result @> jsonb_build_object('draft_id',v_stray_draft,'draft_revision',1,
     'published_draft_revision',1,'source_template_id',null,'source_template_revision',null,'source_applied_at',null)
     and v_result#>'{draft,source_template_id}'='null'::jsonb,'direct publication detached the existing draft');
+  v_west_map:=(v_result->>'published_map_id')::uuid;
+  select template_version_id into strict v_version from public.event_maps where id=v_west_map;
   begin
-    perform public.save_activity_map_to_team_library(v_team,v_event,'event_map',(v_result->>'published_map_id')::uuid,
-      null,'create_new',null,0,'Unexpected background',gen_random_uuid(),v_hash,v_path);
+    perform public.save_activity_map_to_team_library(v_team,v_event,'event_map',v_west_map,
+      null,'create_new',null,0,'Unexpected background',gen_random_uuid(),v_hash,v_path,v_version);
     raise exception 'Attached an image to a publication without a background.';
   exception when invalid_parameter_value then null; end;
   v_result:=public.apply_activity_map_for_day(v_team,v_event,v_hall,v_team_source,1,0,gen_random_uuid(),v_day+1);
+  perform pg_temp.map_check(v_result @> jsonb_build_object('draft',null,'draft_id',null,'published_draft_revision',null,
+    'source_template_id',v_team_source,'source_template_revision',1) and v_result->>'source_applied_at' is not null,
+    'legacy apply returns the selected team template and a null draft');
   begin
     perform public.preview_event_map_replacement(v_team,v_event,(v_result->>'published_map_id')::uuid,v_activity,2);
     raise exception 'Preview accepted a draft from another day of the same activity.';
   exception when foreign_key_violation then null; end;
+
+  perform public.save_map_draft(v_team,v_event,v_stray_draft,1,v_edit-'background',
+    v_location||jsonb_build_object('hallId',v_other_hall,'hallName','West'),null,gen_random_uuid());
   reset role;
+  update private.event_map_halls set published_draft_revision=null where draft_id=v_stray_draft;
+  set local role authenticated;
+  v_result:=public.ensure_activity_map_template(v_team,v_event,v_other_hall,v_day,gen_random_uuid());
+  perform pg_temp.map_check(v_result @> jsonb_build_object('draft_id',v_stray_draft,'draft_revision',2,'published_draft_revision',1),
+    'the original apply receipt proves revision 1 after an unpublished edit');
+
+  -- Legacy replace changed the live version and recorded team template B, leaving the hall pointing to A.
+  reset role;
+  select to_jsonb(d) into strict v_draft_before from private.map_drafts d where d.id=v_stray_draft;
+  select jsonb_agg(to_jsonb(v) order by v.revision) into v_history_before from private.map_draft_versions v
+    where v.draft_id=v_stray_draft;
+  select pg_temp.published_version(v_team,tv.template_id,2,v_file-'background','{}') into strict v_version
+    from public.template_versions tv where tv.id=v_version;
+  insert into private.event_map_replacements(team_id,event_id,map_id,previous_version_id,replacement_version_id,
+    source_template_id,source_template_revision,previous_map,previous_booths,replaced_by)
+    select v_team,v_event,m.id,m.template_version_id,v_version,v_wrong_target,1,to_jsonb(m),
+      (select jsonb_agg(to_jsonb(b) order by b.id) from public.event_booths b where b.event_map_id=m.id),v_owner
+    from public.event_maps m where m.id=v_west_map;
+  perform set_config('stallrun.map_replacement',v_version::text,true);
+  update public.event_maps set template_version_id=v_version,name=v_file->>'name' where id=v_west_map;
+  perform set_config('stallrun.map_replacement','',true);
+  set local role authenticated;
+  v_result:=public.ensure_activity_map_template(v_team,v_event,v_other_hall,v_day,gen_random_uuid());
+  perform pg_temp.map_check((v_result->>'draft_id')::uuid not in (v_stray_draft,v_wrong_target)
+    and v_result @> jsonb_build_object('published_map_id',v_west_map,'draft_revision',1,'published_draft_revision',1,
+      'source_template_id',null,'draft',jsonb_build_object('event_id',v_event,'file',v_file-'background')),
+    'materialized the live team replacement as a new independent activity draft');
+  reset role;
+  perform pg_temp.map_check(exists(select 1 from private.event_map_halls where hall_id=v_other_hall and event_id=v_event
+    and event_day=v_day and draft_id=(v_result->>'draft_id')::uuid and published_draft_revision=1
+    and applied_template_id is null and applied_template_revision is null and applied_template_at is null)
+    and v_draft_before=(select to_jsonb(d) from private.map_drafts d where d.id=v_stray_draft)
+    and v_history_before=(select jsonb_agg(to_jsonb(v) order by v.revision) from private.map_draft_versions v
+      where v.draft_id=v_stray_draft),'repointed the hall and preserved every version of the displaced draft');
 end;
 $$;
 
+select 'Map library decouple: legacy and copy apply, live replacement recovery, publication evidence, version-pinned reverse save, S3 20MiB/128MP media and RPC grants passed.' as verification;
 rollback;
-select 'Map library decouple: copy-and-detach, legacy on-demand detach, activity replacement, S3 20MiB/128MP media, reverse save to team library and permission boundaries passed.' as verification;

@@ -25,7 +25,7 @@ test('map metadata is scoped to the chosen activity and omits template contents'
     assert.equal(url.pathname, '/rest/v1/event_maps');
     assert.equal(url.searchParams.get('team_id'), 'eq.team');
     assert.equal(url.searchParams.get('event_id'), 'eq.event');
-    assert.equal(url.searchParams.get('select'), 'id,name,event_day,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)');
+    assert.equal(url.searchParams.get('select'), 'id,name,event_day,template_version_id,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)');
     assert.equal(init?.method, 'GET');
     return reply([], 0);
   });

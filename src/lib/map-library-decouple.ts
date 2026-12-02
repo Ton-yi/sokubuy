@@ -43,6 +43,7 @@ export type SaveActivityMapToTeamLibraryInput = {
   sourceKind: ActivityMapSaveSourceKind;
   sourceId: string;
   sourceRevision?: number;
+  expectedSourceVersionId?: string;
   mode: SaveToTeamLibraryMode;
   targetTemplateId?: string;
   expectedTargetRevision: number;
@@ -65,6 +66,13 @@ export class TeamLibraryOverwriteConflictError extends Error {
   constructor() {
     super('目标团队模板已在其他页面更新或删除，请刷新模板列表后重新核对再覆盖。');
     this.name = 'TeamLibraryOverwriteConflictError';
+  }
+}
+
+export class ActivityMapSourceChangedError extends Error {
+  constructor() {
+    super('线上活动地图已在其他页面更新，请关闭弹窗并重新读取活动地图后再回存。');
+    this.name = 'ActivityMapSourceChangedError';
   }
 }
 
@@ -222,6 +230,7 @@ export async function ensureActivityMapTemplate(
   await mapRequestBearer(client, selected.userId, signal);
 
   if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') throw new Error('云端地图库迁移尚未同步，请等待数据库升级完成后重试。');
     if (error.code === '42501') throw new Error('当前账号或活动状态无法编辑这份活动地图。');
     if (error.code === '40001') throw new Error('活动日期或地图配置已更新，请重新读取后重试。');
     if (error.code === '23503') throw new Error('此展厅的活动地图或底图暂不可用，请重新读取。');
@@ -264,8 +273,15 @@ export async function saveActivityMapToTeamLibrary(
     !isValidTemplateName(snapshot.targetName)) {
     throw new Error('请核对回存的来源地图、模式与模板名称。');
   }
-  if (snapshot.sourceKind === 'activity_draft' && (!Number.isSafeInteger(snapshot.sourceRevision) || (snapshot.sourceRevision ?? 0) < 1)) {
-    throw new Error('来源活动地图修订号无效，请重新读取。');
+  if (snapshot.sourceKind === 'activity_draft') {
+    if (!Number.isSafeInteger(snapshot.sourceRevision) || (snapshot.sourceRevision ?? 0) < 1) {
+      throw new Error('来源活动地图修订号无效，请重新读取。');
+    }
+    if (snapshot.expectedSourceVersionId !== undefined) {
+      throw new Error('活动草稿回存不应附带线上版本编号。');
+    }
+  } else if (!isId(snapshot.expectedSourceVersionId)) {
+    throw new Error('来源活动地图版本无效，请刷新活动地图后重试。');
   }
   if (snapshot.mode === 'create_new') {
     if (snapshot.expectedTargetRevision !== 0 || (snapshot.targetTemplateId !== undefined && !isId(snapshot.targetTemplateId))) {
@@ -298,13 +314,20 @@ export async function saveActivityMapToTeamLibrary(
     p_operation_id: snapshot.operationId,
     p_team_image_hash: teamImage?.imageHash ?? null,
     p_team_image_path: teamImage?.imagePath ?? null,
+    p_expected_source_version_id: snapshot.sourceKind === 'event_map' ? snapshot.expectedSourceVersionId! : null,
   }).setHeader('Authorization', bearer);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   await mapRequestBearer(client, selected.userId, signal);
 
   if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') throw new Error('云端地图库迁移尚未同步，请等待数据库升级完成后重试。');
     if (error.code === '42501') throw new Error('当前账号无权将活动地图回存至团队模板库（需要活动管理与团队模板编辑权限）。');
-    if (error.code === '40001') throw new TeamLibraryOverwriteConflictError();
+    if (error.code === '40001') {
+      if (snapshot.sourceKind === 'event_map' && (snapshot.mode === 'create_new' || /published activity map/i.test(error.message ?? ''))) {
+        throw new ActivityMapSourceChangedError();
+      }
+      throw new TeamLibraryOverwriteConflictError();
+    }
     if (error.code === '23503') throw new Error('来源活动地图、展厅或底图暂不可用，请刷新后重试。');
     if (error.code === '22023') throw new Error('回存参数不符合要求，请检查模板名称与目标展厅。');
     throw new Error('回存至团队模板库的结果尚未确认，可安全重试本次操作。');

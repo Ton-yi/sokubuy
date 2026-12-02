@@ -386,18 +386,24 @@ export async function attachEventMapHall(client: SupabaseClient, scope: CloudMap
   return row;
 }
 
+class MissingApplyCopyRpcError extends Error {}
+
 async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
   snapshot: { hallId: string; eventDay?: string | null; sourceId: string; sourceRevision: number; expectedConfigurationRevision: number; operationId: string },
-  signal?: AbortSignal): Promise<EventMapHallConfiguration> {
+  signal?: AbortSignal,
+  rpcName: 'apply_activity_map_for_day' | 'apply_activity_map_copy_for_day' = 'apply_activity_map_for_day'): Promise<EventMapHallConfiguration> {
   const selected = eventScope({ ...scope });
   requireIds(snapshot.hallId, snapshot.sourceId, snapshot.operationId);
   validateRevision(snapshot.sourceRevision);
   validateRevision(snapshot.expectedConfigurationRevision, true);
   if (snapshot.eventDay != null && !isEventDay(snapshot.eventDay)) throw new Error('请选择有效的活动日期。');
-  const row = decodeEventMapConfigurationRow(await rpc(client, selected, 'apply_activity_map_for_day', { p_team_id: selected.teamId,
+  const row = decodeEventMapConfigurationRow(await rpc(client, selected, rpcName, { p_team_id: selected.teamId,
     p_event_id: selected.eventId, p_hall_id: snapshot.hallId, p_source_id: snapshot.sourceId, p_source_revision: snapshot.sourceRevision,
     p_expected_configuration_revision: snapshot.expectedConfigurationRevision, p_operation_id: snapshot.operationId, p_event_day: snapshot.eventDay ?? null }, signal, error => {
     if (!error) return;
+    if (rpcName === 'apply_activity_map_copy_for_day' && (error.code === 'PGRST202' || error.code === '42883')) {
+      throw new MissingApplyCopyRpcError();
+    }
     if (error.code === '42501') throw new Error('当前账号或活动状态无法套用地图。');
     if (error.code === '40001') throw new Error('地图或展厅配置已更新，请重新读取后套用。');
     if (error.code === '23505') throw new Error('这个展厅当天已有活动地图，请先核对替换匹配。');
@@ -413,7 +419,14 @@ async function applyActivityMap(client: SupabaseClient, scope: CloudMapScope,
 
 export async function applyMapTemplateRevision(client: SupabaseClient, scope: CloudMapScope, input: ApplyMapTemplateInput, signal?: AbortSignal): Promise<EventMapHallConfiguration> {
   const snapshot = { ...input };
-  const row = await applyActivityMap(client, scope, { ...snapshot, sourceId: snapshot.templateId, sourceRevision: snapshot.templateRevision }, signal);
+  const payload = { ...snapshot, sourceId: snapshot.templateId, sourceRevision: snapshot.templateRevision };
+  let row: EventMapHallConfiguration;
+  try {
+    row = await applyActivityMap(client, scope, payload, signal, 'apply_activity_map_copy_for_day');
+  } catch (error) {
+    if (!(error instanceof MissingApplyCopyRpcError)) throw error;
+    row = await applyActivityMap(client, scope, payload, signal, 'apply_activity_map_for_day');
+  }
   const detachedCopy = Boolean(
     row.draft && row.draft.id !== snapshot.templateId.toLowerCase() && row.draft.revision === 1 &&
     row.draft.eventId === scope.eventId?.toLowerCase() && !row.draft.source && !row.source &&

@@ -174,6 +174,8 @@ export default function MapWorkspaceShell({
   const closeDisabled = busy;
 
   function handleClose() {
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
     setPopup(null);
     setRename(null);
     onClose();
@@ -367,7 +369,7 @@ export default function MapWorkspaceShell({
         {popup === 'main' && <div id={`${popupId}-main`} className="map-ws-popover map-ws-file-popover">
           <div className="map-ws-pop-title">地图工作台</div>
           <div className="map-ws-menu-group">
-            <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(onClose)}><ArrowLeft size={16} /> {closeLabel}</button>
+            <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(handleClose)}><ArrowLeft size={16} /> {closeLabel}</button>
             {onImport && <>
               <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> 导入模板和底图</button>
               <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(false))}><FolderOpen size={16} /> 导入模板（不含底图）</button>

@@ -169,6 +169,19 @@ test('collectMapValidationIssues gathers multiple schema problems, increment-mod
 
   const explicitFallback = collectMapValidationIssues(null, false, '自定义校验错误');
   assert.deepEqual(explicitFallback, ['自定义校验错误']);
+
+  // Large overlapping maps stay bounded in both memory and time (no O(N^2) string allocation).
+  const manyOverlapping = validFile({
+    cells: Array.from({ length: 250 }, (_, idx) => ({
+      id: `ov-${idx}`,
+      prefix: 'A',
+      number: idx + 1,
+      split: 'single' as const,
+      geometry: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+    })),
+  });
+  const manyIssues = collectMapValidationIssues(manyOverlapping, false);
+  assert.ok(manyIssues.some(item => item.includes('存在重叠的摊位格子') && item.includes('等超过 100 处')));
 });
 
 test('cleanup helpers prune only revision === 0 matching drafts and clear matching sessionStorage cursors safely', () => {

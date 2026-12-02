@@ -41,6 +41,7 @@ export type MapManagementActivity = {
   venues: readonly VenueLabel[];
   attachedHalls: readonly HallRow[];
   halls: readonly MapManagementActivityHall[];
+  publishedMaps?: readonly EventMapRow[];
 };
 
 type VenueChatEditor = {
@@ -457,7 +458,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     });
   }
 
-  function openSaveToLibraryForPublishedMap(map: EventMapRow, template: CloudMapDraft) {
+  function openSaveToLibraryForPublishedMap(map: EventMapRow, template: CloudMapDraft, dayLabel = currentDayLabel) {
     if (!selectedHall || !onSaveActivityMapToLibrary) return;
     setSaveToLibrarySource({
       kind: 'event_map', map, hall: selectedHall, venueName: selectedVenue?.name,
@@ -465,7 +466,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       hasBackgroundImage: Boolean(template.imageHash || template.imagePath),
       backgroundBucket: template.imagePath ? 'stallrun-map-drafts' : undefined,
       backgroundPath: template.imagePath,
-      dayLabel: currentDayLabel,
+      dayLabel,
     });
   }
 
@@ -492,15 +493,25 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
 
     // Activity view — split by tab.
     if (appliedTab) {
-      const draftEventDay = selectedConfiguration?.draft?.id === template.id
+      const draftEventDay = isActivityDraft && selectedConfiguration?.draft?.id === template.id
         ? day
         : (dayUse?.eventDay ?? uses[0]?.eventDay ?? day);
+      const onCurrentDay = draftEventDay === day;
       const draftDayNumber = activity?.days?.find(entry => entry.date === draftEventDay)?.number
-        ?? (draftEventDay === day ? activity?.dayNumber : undefined);
+        ?? (onCurrentDay ? activity?.dayNumber : undefined);
       const draftDayLabel = eventDayLabel(draftDayNumber, draftEventDay);
-      const liveRev = selectedHall ? publishedRevisionFor(selectedHall.id, day, template.id) : undefined;
+      const cardPublishedMap = !selectedHall
+        ? undefined
+        : isActivityDraft
+          ? (onCurrentDay && selectedConfiguration?.draft?.id === template.id ? selectedConfiguration.published : undefined)
+          : dayUse?.published
+            ? selectedConfiguration?.published
+            : uses.some(use => use.published && use.eventDay === draftEventDay)
+              ? activity?.publishedMaps?.find(map => map.hall?.id === selectedHall.id && (map.event_day ?? null) === draftEventDay)
+              : undefined;
+      const liveRev = selectedHall ? publishedRevisionFor(selectedHall.id, draftEventDay, template.id) : undefined;
       const hasUnsyncedActivityEdits = Boolean(
-        isActivityDraft && selectedHall && selectedConfiguration?.published &&
+        isActivityDraft && selectedHall && onCurrentDay && selectedConfiguration?.published &&
         selectedConfiguration.draft?.id === template.id &&
         typeof liveRev === 'number' && template.revision > liveRev,
       );
@@ -517,14 +528,14 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       });
       const canOpenLocalDraft = isActivityDraft && onOpenActivityDraft;
       const canEditActivityMap = Boolean(
-        canEditActivity && selectedHall && (
+        canEditActivity && selectedHall && onCurrentDay && (
           (isActivityDraft && (onEditActivityMap || canOpenLocalDraft)) ||
-          (!isActivityDraft && selectedConfiguration?.published && onEditActivityMap)
+          (!isActivityDraft && cardPublishedMap && onEditActivityMap)
         ),
       );
       const canSaveToLibrary = Boolean(
         canEdit && canEditActivity && onSaveActivityMapToLibrary && selectedHall &&
-        (isActivityDraft || selectedConfiguration?.published),
+        (isActivityDraft || cardPublishedMap),
       );
       const extras: TemplateCardExtra[] = [];
       if (canEditActivityMap && selectedHall) {
@@ -534,8 +545,8 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             if (onEditActivityMap) {
               void act(() => onEditActivityMap({
                 hall: selectedHall, eventDay: draftEventDay,
-                draft: isActivityDraft ? template : selectedConfiguration?.draft,
-                published: draftEventDay === day ? selectedConfiguration?.published : undefined,
+                draft: isActivityDraft ? template : undefined,
+                published: cardPublishedMap,
               }));
             } else if (isActivityDraft && onOpenActivityDraft) {
               void act(() => onOpenActivityDraft(template));
@@ -548,12 +559,12 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           label: '回存至模板库', icon: <Upload size={14} aria-hidden="true" />,
           onClick: () => {
             if (isActivityDraft) openSaveToLibraryForActivityDraft(template, draftEventDay, draftDayLabel);
-            else if (selectedConfiguration?.published) openSaveToLibraryForPublishedMap(selectedConfiguration.published, template);
+            else if (cardPublishedMap) openSaveToLibraryForPublishedMap(cardPublishedMap, template, draftDayLabel);
           },
         });
       }
       let deleteAction: DeleteAction | undefined;
-      if (canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
+      if (!isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
         deleteAction = { label: `从本活动移除地图草稿 ${template.file.name}`, shortLabel: '移除草稿',
           onClick: () => openModal({ kind: 'remove-activity-template', template }) };
       }
@@ -678,9 +689,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
       : liveTemplateUses.find(use => use.eventDay === (activity.day ?? null) && use.template.id === template.id && use.template.hallId === template.hallId);
     if (live) {
       const sameTemplate = live.template.id === template.id;
+      const liveHallId = modal.kind === 'apply' ? modal.hall.id : (live.template.hallId ?? selectedHall?.id ?? '');
+      const liveRev = publishedRevisionFor(liveHallId, live.eventDay, live.template.id) ?? live.template.revision;
       labels.push({ text: liveMapLabel(modal.kind === 'apply' ? eventDayLabel(modal.dayNumber, modal.day) : currentDayLabel,
-        live.template.revision, sameTemplate ? undefined : live.template.file.name),
-      tone: sameTemplate && live.template.revision === template.revision ? 'live' : 'stale' });
+        liveRev, sameTemplate ? undefined : live.template.file.name),
+      tone: sameTemplate && liveRev === template.revision ? 'live' : 'stale' });
     }
     return labels;
   }

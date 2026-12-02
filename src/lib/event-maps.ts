@@ -14,6 +14,7 @@ export type EventMapRow = {
   id: string;
   name: string;
   event_day?: string | null;
+  template_version_id?: string;
   hall: { id: string; name: string; venue: { id: string; name: string } | null } | null;
   template: { version: number } | null;
 };
@@ -34,6 +35,7 @@ export type PublishedMap = {
 export type EventMapBackgroundRef = {
   bucket: string;
   path?: string;
+  templateVersionId?: string;
   name?: string;
   width?: number;
   height?: number;
@@ -86,6 +88,13 @@ const tokyoDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year
 export class FieldMapUnavailableError extends Error {
   constructor() { super('此地图不可用，请回到活动工作区核对访问权限。'); }
 }
+export class MapReplacementSourceMissingError extends Error {
+  readonly code = '23503';
+  constructor(message = '地图模板或底图暂不可用，请重新预览。') {
+    super(message);
+    this.name = 'MapReplacementSourceMissingError';
+  }
+}
 
 export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.format(new Date())) {
   const days = [...new Set(maps.flatMap(map => map.event_day ? [map.event_day] : []))].sort();
@@ -97,7 +106,7 @@ export function defaultEventMap(maps: readonly EventMapRow[], today = tokyoDay.f
 export function loadEventMaps(client: SupabaseClient, teamId: string, eventId: string, signal: AbortSignal): Promise<EventMapRow[]> {
   return readCloudRows(async (from, to) => {
     const result = await client.from('event_maps')
-      .select('id,name,event_day,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
+      .select('id,name,event_day,template_version_id,hall:halls(id,name,venue:venues(id,name)),template:template_versions(version)', { count: 'exact' })
       .eq('team_id', teamId).eq('event_id', eventId)
       .order('name').order('id').range(from, to).abortSignal(signal)
       .overrideTypes<EventMapRow[], { merge: false }>();
@@ -137,6 +146,7 @@ export async function previewEventMapReplacement(client: SupabaseClient, input: 
   await mapRequestBearer(client, input.expectedUserId, signal);
   if (error?.code === '42501') throw new Error('当前账号无权更换这场活动的地图。');
   if (error?.code === '22023') throw new Error('模板内容不符合套用要求，请检查摊位和编号。');
+  if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
   if (error || !data || !uuid.test(data.template_version_id ?? '') || !Array.isArray(data.blocked) ||
     !data.blocked.every((code: unknown) => typeof code === 'string') ||
     !Number.isSafeInteger(data.matched_count) || !Number.isSafeInteger(data.booth_count)) {
@@ -159,7 +169,7 @@ export async function replaceEventMap(client: SupabaseClient, input: MapReplacem
   await mapRequestBearer(client, input.expectedUserId, signal);
   if (error?.code === '42501') throw new Error('当前账号或活动状态无法更换地图。');
   if (error?.code === '40001' || error?.code === '23514') throw new Error('地图或摊位匹配已变化，请重新核对匹配。');
-  if (error?.code === '23503') throw new Error('地图模板或底图暂不可用，请重新预览。');
+  if (error?.code === '23503') throw new MapReplacementSourceMissingError('地图模板或底图暂不可用，请重新预览。');
   if (error || !isPublishedMap(data)) throw new Error('更换结果暂未确认。请重试同一份地图。');
   return data;
 }
@@ -171,10 +181,10 @@ export async function loadEventMapBackgroundReference(
   signal?: AbortSignal,
 ): Promise<EventMapBackgroundRef | null> {
   const request = client.from('event_maps')
-    .select('background:template_snapshot->background')
+    .select('template_version_id,background:template_snapshot->background')
     .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId);
   const { data, error } = await (signal ? request.abortSignal(signal) : request).maybeSingle()
-    .overrideTypes<{ background: Background | Record<string, never> }, { merge: false }>();
+    .overrideTypes<{ template_version_id?: string; background: Background | Record<string, never> }, { merge: false }>();
   if (error?.code === '42501') throw new FieldMapUnavailableError();
   if (error) throw new Error('活动地图底图信息暂时无法读取，请重试。');
   const bg = data?.background;
@@ -183,6 +193,7 @@ export async function loadEventMapBackgroundReference(
   return {
     bucket,
     path: bg.path,
+    templateVersionId: typeof data?.template_version_id === 'string' ? data.template_version_id : undefined,
     name: typeof bg.name === 'string' ? bg.name : undefined,
     width: typeof bg.width === 'number' ? bg.width : undefined,
     height: typeof bg.height === 'number' ? bg.height : undefined,

@@ -8,6 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MAP_TEMPLATE_FILE_FORMAT } from '../src/domain/map-template-file.ts';
 import { isTeamTemplateImagePath, type CloudMapDraft, type CloudMapScope } from '../src/lib/cloud-map-drafts.ts';
 import {
+  ActivityMapSourceChangedError,
   defaultSaveToLibraryName,
   ensureActivityMapTemplate,
   isIndependentActivityTemplate,
@@ -310,12 +311,14 @@ test('saveActivityMapToTeamLibrary supports create_new, overwrite_existing, imag
   assert.equal(calls[1].args.p_mode, 'overwrite_existing');
   assert.equal(calls[1].args.p_expected_target_revision, 4);
 
-  // 3. Optimistic lock conflict surfaces TeamLibraryOverwriteConflictError.
+  // 3. Optimistic lock conflict surfaces TeamLibraryOverwriteConflictError; pinned event_map version drift surfaces ActivityMapSourceChangedError.
+  const sourceVersionId = '10000000-0000-4000-8000-000000000099';
   const conflict = makeRpcFixture(() => ({ data: null, error: { code: '40001' } }));
   await assert.rejects(
     saveActivityMapToTeamLibrary(conflict.client, activityScope, {
       sourceKind: 'event_map',
       sourceId: eventMapId,
+      expectedSourceVersionId: sourceVersionId,
       mode: 'overwrite_existing',
       targetTemplateId: teamTemplateId,
       expectedTargetRevision: 4,
@@ -323,6 +326,33 @@ test('saveActivityMapToTeamLibrary supports create_new, overwrite_existing, imag
       operationId: operation,
     }),
     TeamLibraryOverwriteConflictError,
+  );
+  assert.equal(conflict.calls[0].args.p_expected_source_version_id, sourceVersionId);
+
+  await assert.rejects(
+    saveActivityMapToTeamLibrary(conflict.client, activityScope, {
+      sourceKind: 'event_map',
+      sourceId: eventMapId,
+      expectedSourceVersionId: sourceVersionId,
+      mode: 'create_new',
+      expectedTargetRevision: 0,
+      targetName: '东123 新版模板',
+      operationId: operation,
+    }),
+    ActivityMapSourceChangedError,
+  );
+
+  // Missing expectedSourceVersionId for event_map is rejected client-side before RPC.
+  await assert.rejects(
+    saveActivityMapToTeamLibrary(conflict.client, activityScope, {
+      sourceKind: 'event_map',
+      sourceId: eventMapId,
+      mode: 'create_new',
+      expectedTargetRevision: 0,
+      targetName: '东123 缺版本',
+      operationId: operation,
+    }),
+    /来源活动地图版本无效/,
   );
 });
 
@@ -433,8 +463,18 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
     assert.match(workbenchSource, /onEditActivityMap=\{capabilities\?\.canEditActivity \? editActivityMap : undefined\}/);
     assert.match(workbenchSource, /onSaveActivityMapToLibrary=\{capabilities\?\.canEditTemplates && capabilities\?\.canEditActivity \? handleSaveActivityMapToLibrary : undefined\}/);
     assert.match(workbenchSource, /reuseDraftBackground:\s*true/);
+    assert.match(workbenchSource, /MapReplacementSourceMissingError/);
+    assert.match(workbenchSource, /publishedMaps:\s*activityMaps/);
+    assert.match(workbenchSource, /if \(wasConflict\)/);
     assert.match(workbenchSource, /onRefreshTemplates=\{refreshTeamTemplates\}/);
     assert.match(workbenchSource, /onClose=\{requestWorkspaceExit\}/);
+
+    const dialogSource = readFileSync(new URL('../src/components/SaveActivityMapToLibraryDialog.tsx', import.meta.url), 'utf8');
+    assert.match(dialogSource, /\[selectedTargetId,\s*selectedTarget\?\.revision,\s*mode\]/);
+
+    const shellSource = readFileSync(new URL('../src/components/MapWorkspaceShell.tsx', import.meta.url), 'utf8');
+    assert.match(shellSource, /function handleClose\(\)\s*\{\s*window\.clearTimeout\(saveTimer\.current\)/);
+    assert.match(shellSource, /runPopupAction\(handleClose\)/);
   } finally {
     await server.close();
   }

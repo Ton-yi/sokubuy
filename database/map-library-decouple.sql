@@ -5,11 +5,25 @@ alter table private.event_map_halls
   add column if not exists published_draft_revision integer
     check (published_draft_revision is null or published_draft_revision > 0);
 
--- A replacement from some other template cannot establish which local revision was live.
+-- Compare the receipt text to a stored integer so malformed or oversized values cannot be cast.
+create function private.activity_map_receipt_revision(p_team_id uuid,p_event_id uuid,p_map_id uuid,p_draft_id uuid)
+returns integer language sql stable strict security invoker set search_path='' as $$
+  select v.revision
+  from private.map_asset_command_receipts cr
+  join private.map_draft_versions v on (v.team_id,v.draft_id)=(cr.team_id,p_draft_id)
+    and v.revision::text=cr.payload->>'sourceRevision'
+  where (cr.team_id,cr.event_id)=(p_team_id,p_event_id)
+    and cr.command_type in ('apply_activity_map_for_day','apply_activity_map_copy_for_day')
+    and cr.result->>'published_map_id'=p_map_id::text and cr.payload->>'sourceId'=p_draft_id::text
+    and (cr.payload->>'sourceRevision') ~ '^[1-9][0-9]*$'
+  order by cr.created_at desc,cr.operation_id limit 1;
+$$;
+revoke all on function private.activity_map_receipt_revision(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+
 with live as (
   select c.team_id,c.event_id,c.hall_id,c.event_day,
     case when r.source_template_id=c.draft_id then r.source_template_revision
-      when r.map_id is null and d.archived_at is null and d.revision>0 then d.revision end as revision
+      when r.map_id is null then private.activity_map_receipt_revision(c.team_id,c.event_id,m.id,c.draft_id) end as revision
   from private.event_map_halls c
   join private.map_drafts d on (d.team_id,d.event_id,d.id)=(c.team_id,c.event_id,c.draft_id)
   join public.event_maps m on (m.team_id,m.event_id,m.hall_id)=(c.team_id,c.event_id,c.hall_id)
@@ -361,11 +375,12 @@ begin
 end;
 $$;
 
-create or replace function private.apply_activity_map_for_day(p_team_id uuid,p_event_id uuid,p_hall_id uuid,p_source_id uuid,
-  p_source_revision integer,p_expected_configuration_revision integer,p_operation_id uuid,p_event_day date) returns jsonb
-language plpgsql volatile security definer set search_path='' as $$
+create function private.apply_activity_map_for_day_impl(p_team_id uuid,p_event_id uuid,p_hall_id uuid,p_source_id uuid,
+  p_source_revision integer,p_expected_configuration_revision integer,p_operation_id uuid,p_event_day date,
+  p_detach_team_template boolean) returns jsonb
+language plpgsql volatile security invoker set search_path='' as $$
 declare
-  v_command constant text:='apply_activity_map';
+  v_command constant text:=case when p_detach_team_template then 'apply_activity_map_copy_for_day' else 'apply_activity_map_for_day' end;
   v_payload jsonb:=jsonb_build_object('eventId',p_event_id,'hallId',p_hall_id,'sourceId',p_source_id,
     'sourceRevision',p_source_revision,'expectedConfigurationRevision',p_expected_configuration_revision,'eventDay',p_event_day);
   v_actor uuid;
@@ -399,6 +414,11 @@ begin
     raise exception 'Choose a saved map revision and the current activity hall configuration.' using errcode='22023';
   end if;
   v_actor:=private.lock_map_asset_scope(p_team_id,p_event_id,'write');
+  -- A tab can retry an operation that committed before the command names were split.
+  if not p_detach_team_template and exists(select 1 from private.map_asset_command_receipts cr
+    where (cr.team_id,cr.operation_id,cr.command_type)=(p_team_id,p_operation_id,'apply_activity_map')) then
+    return private.map_asset_replay(p_team_id,p_operation_id,v_actor,'apply_activity_map',v_payload);
+  end if;
   v_result:=private.map_asset_replay(p_team_id,p_operation_id,v_actor,v_command,v_payload);
   if v_result is not null then return v_result; end if;
   if not exists(select 1 from public.events e where (e.team_id,e.id)=(p_team_id,p_event_id)
@@ -458,21 +478,28 @@ begin
     insert into private.event_map_halls(team_id,event_id,hall_id,event_day,updated_by)
       values(p_team_id,p_event_id,p_hall_id,v_day,v_actor);
   end if;
-  if v_source_draft.event_id is null then
+  if v_source_draft.event_id is null and p_detach_team_template then
     v_copy:=private.copy_activity_map_version(p_team_id,p_event_id,p_hall_id,v_day,null,v_source.file,v_location,
       v_source.image_hash,v_source.image_path,p_operation_id,v_actor,v_now);
     v_effective_id:=v_copy.draft_id;
     v_effective_revision:=v_copy.revision;
-  else
+  elsif v_source_draft.event_id is not null then
     v_effective_id:=p_source_id;
     v_effective_revision:=p_source_revision;
     if v_source_draft.source_template_id is not null then
       update private.map_drafts set source_template_id=null,source_template_revision=null,source_applied_at=null
         where (team_id,id)=(p_team_id,p_source_id);
     end if;
+  else
+    perform private.validate_map_draft_file(v_source.file,v_source.location);
+    insert into private.activity_map_templates as pin(team_id,event_id,template_id,template_revision,added_at)
+      values(p_team_id,p_event_id,p_source_id,p_source_revision,v_now)
+      on conflict (team_id,event_id,template_id,template_revision) do update set removed_at=null where pin.removed_at is not null;
   end if;
   update private.event_map_halls c set draft_id=v_effective_id,published_draft_revision=v_effective_revision,
-    applied_template_id=null,applied_template_revision=null,applied_template_at=null,
+    applied_template_id=case when v_effective_id is null then p_source_id end,
+    applied_template_revision=case when v_effective_id is null then p_source_revision end,
+    applied_template_at=case when v_effective_id is null then v_now end,
     revision=c.revision+1,updated_at=v_now,updated_by=v_actor
     where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,p_hall_id) and c.event_day is not distinct from v_day
     returning * into strict v_configuration;
@@ -502,6 +529,34 @@ begin
   return v_result;
 end;
 $$;
+
+revoke all on function private.apply_activity_map_for_day_impl(uuid,uuid,uuid,uuid,integer,integer,uuid,date,boolean)
+  from public,anon,authenticated,service_role;
+
+create or replace function private.apply_activity_map_for_day(p_team_id uuid,p_event_id uuid,p_hall_id uuid,p_source_id uuid,
+  p_source_revision integer,p_expected_configuration_revision integer,p_operation_id uuid,p_event_day date) returns jsonb
+language sql volatile security definer set search_path='' as $$
+  select private.apply_activity_map_for_day_impl(p_team_id,p_event_id,p_hall_id,p_source_id,p_source_revision,
+    p_expected_configuration_revision,p_operation_id,p_event_day,false);
+$$;
+
+create function private.apply_activity_map_copy_for_day(p_team_id uuid,p_event_id uuid,p_hall_id uuid,p_source_id uuid,
+  p_source_revision integer,p_expected_configuration_revision integer,p_operation_id uuid,p_event_day date) returns jsonb
+language sql volatile security definer set search_path='' as $$
+  select private.apply_activity_map_for_day_impl(p_team_id,p_event_id,p_hall_id,p_source_id,p_source_revision,
+    p_expected_configuration_revision,p_operation_id,p_event_day,true);
+$$;
+
+create function public.apply_activity_map_copy_for_day(p_team_id uuid,p_event_id uuid,p_hall_id uuid,p_source_id uuid,
+  p_source_revision integer,p_expected_configuration_revision integer,p_operation_id uuid,p_event_day date) returns jsonb
+language sql volatile security invoker set search_path='' as $$
+  select private.apply_activity_map_copy_for_day(p_team_id,p_event_id,p_hall_id,p_source_id,p_source_revision,
+    p_expected_configuration_revision,p_operation_id,p_event_day);
+$$;
+revoke all on function private.apply_activity_map_copy_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date),
+  public.apply_activity_map_copy_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date) from public,anon,authenticated,service_role;
+grant execute on function private.apply_activity_map_copy_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date),
+  public.apply_activity_map_copy_for_day(uuid,uuid,uuid,uuid,integer,integer,uuid,date) to authenticated;
 
 create or replace function private.guard_active_replacement_template() returns trigger
 language plpgsql security invoker set search_path='' as $$
@@ -712,6 +767,8 @@ declare
   v_configuration private.event_map_halls%rowtype;
   v_draft private.map_drafts%rowtype;
   v_map public.event_maps%rowtype;
+  v_replacement private.event_map_replacements%rowtype;
+  v_proven_rev integer;
   v_version public.template_versions%rowtype;
   v_source private.map_draft_versions%rowtype;
   v_copy private.map_draft_versions%rowtype;
@@ -736,15 +793,27 @@ begin
     where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,p_hall_id) and c.event_day is not distinct from v_day for update;
   select * into v_map from public.event_maps m
     where (m.team_id,m.event_id,m.hall_id)=(p_team_id,p_event_id,p_hall_id) and m.event_day is not distinct from v_day for share;
+  if v_map.id is not null then
+    select * into v_replacement from private.event_map_replacements r
+      where (r.team_id,r.event_id,r.map_id,r.replacement_version_id)=(p_team_id,p_event_id,v_map.id,v_map.template_version_id);
+  end if;
   select * into v_draft from private.map_drafts d
     where (d.team_id,d.event_id,d.id)=(p_team_id,p_event_id,v_configuration.draft_id) and d.archived_at is null for update;
-  if found then
+  if found and (v_map.id is null or (v_replacement.map_id is null and v_configuration.applied_template_id is null)
+    or v_replacement.source_template_id=v_draft.id) then
+    if v_replacement.source_template_id=v_draft.id then
+      v_proven_rev:=v_replacement.source_template_revision;
+    elsif v_map.id is not null and v_replacement.map_id is null and v_configuration.published_draft_revision is null then
+      v_proven_rev:=private.activity_map_receipt_revision(p_team_id,p_event_id,v_map.id,v_draft.id);
+    end if;
     if v_draft.source_template_id is not null then
       update private.map_drafts set source_template_id=null,source_template_revision=null,source_applied_at=null
         where (team_id,id)=(p_team_id,v_draft.id);
+    end if;
+    if v_draft.source_template_id is not null or (v_configuration.published_draft_revision is null and v_proven_rev is not null) then
       if v_configuration.revision>=2147483647 then raise exception 'The hall revision limit was reached.' using errcode='40001'; end if;
       update private.event_map_halls c set revision=c.revision+1,updated_at=v_now,updated_by=v_actor,
-        published_draft_revision=coalesce(c.published_draft_revision,case when v_map.id is not null then v_draft.revision end)
+        published_draft_revision=coalesce(c.published_draft_revision,v_proven_rev)
         where (c.team_id,c.event_id,c.hall_id)=(p_team_id,p_event_id,p_hall_id) and c.event_day is not distinct from v_day
         returning * into strict v_configuration;
     end if;
@@ -755,13 +824,9 @@ begin
     end if;
     v_location:=private.map_library_hall_location(p_team_id,p_hall_id,false);
     select * into strict v_version from public.template_versions tv where (tv.team_id,tv.id)=(p_team_id,v_map.template_version_id);
-    select v.* into v_source from private.event_map_replacements r join private.map_draft_versions v
-      on (v.team_id,v.draft_id,v.revision)=(r.team_id,r.source_template_id,r.source_template_revision)
-      where (r.team_id,r.event_id,r.map_id,r.replacement_version_id)=(p_team_id,p_event_id,v_map.id,v_map.template_version_id);
-    if not found then
-      select v.* into v_source from private.map_draft_versions v where (v.team_id,v.draft_id,v.revision)=
-        (p_team_id,v_configuration.applied_template_id,v_configuration.applied_template_revision);
-    end if;
+    select v.* into v_source from private.map_draft_versions v where (v.team_id,v.draft_id,v.revision)=
+      (p_team_id,coalesce(v_replacement.source_template_id,v_configuration.applied_template_id),
+       coalesce(v_replacement.source_template_revision,v_configuration.applied_template_revision));
     v_file:=coalesce(v_source.file,private.reconstruct_map_template_file(v_map.name,v_version));
     if v_source.image_hash is not null and private.map_asset_image_matches(v_source.image_path,p_team_id,p_event_id,v_source.image_hash)
       and private.map_library_image_available('stallrun-map-drafts',v_source.image_path) then
@@ -822,14 +887,15 @@ grant execute on function private.ensure_activity_map_template(uuid,uuid,uuid,da
 create function private.save_activity_map_to_team_library(
   p_team_id uuid,p_event_id uuid,p_source_kind text,p_source_id uuid,p_source_revision integer,
   p_mode text,p_target_template_id uuid,p_expected_target_revision integer,p_target_name text,p_operation_id uuid,
-  p_team_image_hash text default null,p_team_image_path text default null
+  p_team_image_hash text default null,p_team_image_path text default null,p_expected_source_version_id uuid default null
 ) returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare
   v_actor uuid;
   v_command constant text:='save_activity_map_to_team_library';
   v_payload jsonb:=jsonb_build_object('eventId',p_event_id,'kind',p_source_kind,'sourceId',p_source_id,
     'sourceRevision',p_source_revision,'mode',p_mode,'targetId',p_target_template_id,
-    'expectedRevision',p_expected_target_revision,'name',p_target_name,'imageHash',p_team_image_hash,'imagePath',p_team_image_path);
+    'expectedRevision',p_expected_target_revision,'name',p_target_name,'imageHash',p_team_image_hash,'imagePath',p_team_image_path,
+    'expectedSourceVersionId',p_expected_source_version_id);
   v_target_name text:=regexp_replace(coalesce(p_target_name,''),'^[[:space:]]+|[[:space:]]+$','','g');
   v_target private.map_drafts%rowtype;
   v_version private.map_draft_versions%rowtype;
@@ -839,6 +905,7 @@ declare
   v_background jsonb;
   v_source_image_hash text;
   v_source_image_path text;
+  v_source_version_id uuid;
   v_external_image boolean:=false;
   v_team_hash text;
   v_team_path text;
@@ -859,6 +926,7 @@ begin
     or p_mode is null or p_mode not in ('create_new','overwrite_existing')
     or length(v_target_name) not between 1 and 200 or v_target_name collate "C" ~ '[[:cntrl:]]'
     or (p_source_kind='activity_draft' and coalesce(p_source_revision,0)<1)
+    or (p_source_kind='event_map')<>(p_expected_source_version_id is not null)
     or (p_mode='create_new' and p_expected_target_revision is distinct from 0)
     or (p_mode='overwrite_existing' and (p_target_template_id is null or coalesce(p_expected_target_revision,0)<1))
     or (p_team_image_hash is null)<>(p_team_image_path is null) or p_team_image_hash !~ '^[0-9a-f]{64}$' then
@@ -871,9 +939,13 @@ begin
       where (d.team_id,d.event_id,d.id)=(p_team_id,p_event_id,p_source_id) and d.archived_at is null
         and v.revision=p_source_revision and v.hall_id is not null for share of d;
   else
-    select private.reconstruct_map_template_file(m.name,tv),m.hall_id,tv.background into v_file,v_hall_id,v_background
+    select private.reconstruct_map_template_file(m.name,tv),m.hall_id,tv.background,m.template_version_id
+      into v_file,v_hall_id,v_background,v_source_version_id
       from public.event_maps m join public.template_versions tv on (tv.team_id,tv.id)=(m.team_id,m.template_version_id)
       where (m.team_id,m.event_id,m.id)=(p_team_id,p_event_id,p_source_id) for share of m;
+    if found and v_source_version_id is distinct from p_expected_source_version_id then
+      raise exception 'The published activity map changed before saving.' using errcode='40001';
+    end if;
     if v_background ? 'path' then
       if v_background->>'bucket'='stallrun-map-drafts' then
         v_source_image_path:=v_background->>'path';
@@ -949,16 +1021,17 @@ $$;
 create function public.save_activity_map_to_team_library(
   p_team_id uuid,p_event_id uuid,p_source_kind text,p_source_id uuid,p_source_revision integer,
   p_mode text,p_target_template_id uuid,p_expected_target_revision integer,p_target_name text,p_operation_id uuid,
-  p_team_image_hash text default null,p_team_image_path text default null
+  p_team_image_hash text default null,p_team_image_path text default null,p_expected_source_version_id uuid default null
 ) returns jsonb language sql volatile security invoker set search_path='' as $$
   select private.save_activity_map_to_team_library(p_team_id,p_event_id,p_source_kind,p_source_id,p_source_revision,
-    p_mode,p_target_template_id,p_expected_target_revision,p_target_name,p_operation_id,p_team_image_hash,p_team_image_path);
+    p_mode,p_target_template_id,p_expected_target_revision,p_target_name,p_operation_id,p_team_image_hash,p_team_image_path,
+    p_expected_source_version_id);
 $$;
 
-revoke all on function private.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text),
-  public.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text) from public,anon,authenticated,service_role;
-grant execute on function private.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text),
-  public.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text) to authenticated;
+revoke all on function private.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text,uuid),
+  public.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text,uuid) from public,anon,authenticated,service_role;
+grant execute on function private.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text,uuid),
+  public.save_activity_map_to_team_library(uuid,uuid,text,uuid,integer,text,uuid,integer,text,uuid,text,text,uuid) to authenticated;
 
 notify pgrst,'reload schema';
 commit;

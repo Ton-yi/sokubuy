@@ -94,7 +94,7 @@ function fixture(reply?: (name: string, args: Params) => Response | undefined) {
           const response = reply?.(name, call.args) ?? { data: name === 'venues' ? [venueRow] : name === 'list_map_halls' ? [hallRow] :
             name === 'list_event_map_configuration_for_days' ? [configuration()] : name === 'get_map_asset_capabilities' ? capabilities :
             name === 'attach_event_map_hall_for_day' ? configuration(false, args.p_event_day) :
-            name === 'apply_activity_map_for_day' ? liveConfiguration(args.p_event_day, true,
+            name === 'apply_activity_map_copy_for_day' || name === 'apply_activity_map_for_day' ? liveConfiguration(args.p_event_day, true,
               Math.max(1, Number(args.p_expected_configuration_revision)) + 1) :
             name === 'save_map_venue' ? { ...venueRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name } :
             { ...hallRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name }, error: null };
@@ -373,10 +373,21 @@ test('applying to a new activity hall makes one call and expects the attached co
     templateRevision: 5, expectedConfigurationRevision: 0, operationId: operation };
   assert.equal((await applyMapTemplateRevision(client, activityScope, input)).configurationRevision, 2);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].name, 'apply_activity_map_for_day');
+  assert.equal(calls[0].name, 'apply_activity_map_copy_for_day');
   assert.equal(calls[0].args.p_expected_configuration_revision, 0);
   const wrongRevision = fixture(() => ({ data: liveConfiguration(laterDay, true, 1), error: null }));
   await assert.rejects(applyMapTemplateRevision(wrongRevision.client, activityScope, input), /版本无法核对/);
+
+  // Pre-migration fallback: when apply_activity_map_copy_for_day is absent (PGRST202), fall back to legacy apply_activity_map_for_day.
+  const preMigration = fixture(name => name === 'apply_activity_map_copy_for_day'
+    ? { data: null, error: { code: 'PGRST202' } }
+    : name === 'apply_activity_map_for_day'
+      ? { data: liveConfiguration(laterDay, false, 2), error: null }
+      : undefined);
+  const legacyResult = await applyMapTemplateRevision(preMigration.client, activityScope, input);
+  assert.equal(legacyResult.draft, undefined);
+  assert.equal(legacyResult.source?.templateId, template);
+  assert.deepEqual(preMigration.calls.map(c => c.name), ['apply_activity_map_copy_for_day', 'apply_activity_map_for_day']);
 });
 
 test('an existing activity draft is applied through the same command and keeps its independent live draft reference', async () => {
