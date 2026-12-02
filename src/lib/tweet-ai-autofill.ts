@@ -9,7 +9,7 @@ export type TweetAiModelId = (typeof TWEET_AI_MODELS)[number];
 export const TWEET_AI_MODEL_LABELS: Readonly<Record<TweetAiModelId, string>> = Object.freeze({
   agnes: 'Agnes AI',
   gemini: 'Gemini Flash',
-  openai: 'GPT-4.1 mini',
+  openai: 'GPT mini',
   kimi: 'Kimi Vision',
 });
 

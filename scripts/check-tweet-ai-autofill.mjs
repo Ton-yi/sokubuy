@@ -405,10 +405,266 @@ async function verifyEdgeFunctions() {
 
   // --- B. providers.ts checks ---
   assert.deepEqual([...providersMod.TWEET_AI_MODELS], ['agnes', 'gemini', 'openai', 'kimi']);
+  assert.deepEqual([...providersMod.TWEET_AI_UPSTREAM_CHANNELS], ['direct', 'tokenrouter']);
   const configured = providersMod.getConfiguredTweetAiProviders({
     get: name => ({ KIMI_API_KEY: 'k', AGNES_API_KEY: 'a' })[name],
   });
   assert.deepEqual(configured.map(p => p.id), ['agnes', 'kimi']);
+
+  // TokenRouter single-key multi-model support (agnes stays independent via AGNES_API_KEY)
+  {
+    const trOnlyEnv = { get: name => ({ TOKENROUTER_API_KEY: 'tr-secret-key' })[name] };
+    assert.deepEqual(
+      providersMod.getConfiguredTweetAiProviders(trOnlyEnv).map(p => p.id),
+      ['gemini', 'openai', 'kimi'],
+    );
+    const trPlusAgnesEnv = {
+      get: name => ({ TOKENROUTER_API_KEY: 'tr-secret-key', AGNES_API_KEY: 'agnes-key' })[name],
+    };
+    assert.deepEqual(
+      providersMod.getConfiguredTweetAiProviders(trPlusAgnesEnv).map(p => p.id),
+      ['agnes', 'gemini', 'openai', 'kimi'],
+    );
+
+    // Default routes for TokenRouter-only env
+    const [gemTr] = providersMod.resolveTweetAiProviderRoutes('gemini', trOnlyEnv);
+    assert.equal(gemTr.channel, 'tokenrouter');
+    assert.equal(gemTr.format, 'gemini_rest');
+    assert.equal(gemTr.baseUrl, 'https://api.tokenrouter.com/v1beta');
+    assert.equal(gemTr.model, 'google/gemini-3.5-flash');
+    assert.equal(gemTr.authMode, 'gemini_and_bearer');
+
+    const [openaiTr] = providersMod.resolveTweetAiProviderRoutes('openai', trOnlyEnv);
+    assert.equal(openaiTr.channel, 'tokenrouter');
+    assert.equal(openaiTr.format, 'openai_compat');
+    assert.equal(openaiTr.baseUrl, 'https://api.tokenrouter.com/v1');
+    assert.equal(openaiTr.model, 'openai/gpt-5.4-mini');
+    assert.equal(openaiTr.authMode, 'bearer');
+
+    const [kimiTr] = providersMod.resolveTweetAiProviderRoutes('kimi', trOnlyEnv);
+    assert.equal(kimiTr.channel, 'tokenrouter');
+    assert.equal(kimiTr.baseUrl, 'https://api.tokenrouter.com/v1');
+    assert.equal(kimiTr.model, 'moonshotai/kimi-k2.5');
+
+    // TOKENROUTER_BASE_URL normalizes with or without /v1 or /v1beta suffix
+    const trWithV1Env = {
+      get: name => ({
+        TOKENROUTER_API_KEY: 'tr-secret-key',
+        TOKENROUTER_BASE_URL: 'https://gateway.example.test/v1/',
+        TOKENROUTER_GEMINI_MODEL: 'google/gemini-3.5-flash-lite',
+        TOKENROUTER_OPENAI_MODEL: 'openai/gpt-5-mini',
+      })[name],
+    };
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('gemini', trWithV1Env)[0].baseUrl,
+      'https://gateway.example.test/v1beta',
+    );
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('gemini', trWithV1Env)[0].model,
+      'google/gemini-3.5-flash-lite',
+    );
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('openai', trWithV1Env)[0].baseUrl,
+      'https://gateway.example.test/v1',
+    );
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('openai', trWithV1Env)[0].model,
+      'openai/gpt-5-mini',
+    );
+
+    // Direct API key keeps highest priority by default and both channels coexist without leaking model names across channels
+    const dualEnv = {
+      get: name => ({
+        TOKENROUTER_API_KEY: 'tr-secret-key',
+        GEMINI_API_KEY: 'direct-gemini-key',
+        GEMINI_MODEL: 'gemini-2.5-flash',
+        OPENAI_API_KEY: 'direct-openai-key',
+        OPENAI_PROVIDER_ORDER: 'tokenrouter,direct',
+      })[name],
+    };
+    const gemDual = providersMod.resolveTweetAiProviderRoutes('gemini', dualEnv);
+    assert.deepEqual(gemDual.map(r => r.channel), ['direct', 'tokenrouter']);
+    assert.equal(gemDual[0].model, 'gemini-2.5-flash');
+    assert.equal(gemDual[0].authMode, 'x-goog-api-key');
+    assert.equal(gemDual[1].model, 'google/gemini-3.5-flash');
+
+    const openaiDual = providersMod.resolveTweetAiProviderRoutes('openai', dualEnv);
+    assert.deepEqual(openaiDual.map(r => r.channel), ['tokenrouter', 'direct']);
+    assert.equal(openaiDual[0].model, 'openai/gpt-5.4-mini');
+    assert.equal(openaiDual[1].model, 'gpt-4.1-mini');
+
+    // Explicit channelOrder override (future admin UI per-model ordering)
+    const gemReversed = providersMod.resolveTweetAiProviderRoutes('gemini', dualEnv, {
+      channelOrder: ['tokenrouter', 'direct'],
+    });
+    assert.deepEqual(gemReversed.map(r => r.channel), ['tokenrouter', 'direct']);
+
+    // Stale direct *_BASE_URL must NEVER receive TokenRouter credentials; only TokenRouter-specific base URLs apply
+    const legacyOverrideEnv = {
+      get: name => ({
+        TOKENROUTER_API_KEY: 'tr-secret-key',
+        GEMINI_MODEL: 'google/gemini-3.5-flash-lite',
+        KIMI_BASE_URL: 'https://stale-direct.example.test/v1',
+        TOKENROUTER_KIMI_BASE_URL: 'https://custom-tr.example.test/v1',
+      })[name],
+    };
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('gemini', legacyOverrideEnv)[0].model,
+      'google/gemini-3.5-flash-lite',
+    );
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('kimi', legacyOverrideEnv)[0].baseUrl,
+      'https://custom-tr.example.test/v1',
+    );
+    const staleDirectOnlyEnv = {
+      get: name => ({
+        TOKENROUTER_API_KEY: 'tr-secret-key',
+        OPENAI_BASE_URL: 'https://stale-direct-openai.example.test/v1',
+      })[name],
+    };
+    assert.equal(
+      providersMod.resolveTweetAiProviderRoutes('openai', staleDirectOnlyEnv)[0].baseUrl,
+      'https://api.tokenrouter.com/v1',
+      'TokenRouter channel must stay bound to TokenRouter endpoint even if stale direct *_BASE_URL remains',
+    );
+
+    // Malformed backup URL must not disable a healthy alternative route
+    const brokenBackupEnv = {
+      get: name => ({
+        OPENAI_API_KEY: 'direct-openai-key',
+        TOKENROUTER_API_KEY: 'tr-secret-key',
+        TOKENROUTER_OPENAI_BASE_URL: 'not-a-valid-url',
+      })[name],
+    };
+    const healthyOnlyRoutes = providersMod.resolveTweetAiProviderRoutes('openai', brokenBackupEnv);
+    assert.deepEqual(healthyOnlyRoutes.map(r => r.channel), ['direct']);
+    assert.ok(providersMod.getConfiguredTweetAiProviders(brokenBackupEnv).some(p => p.id === 'openai'));
+
+    // Stalled primary route must split timeout budget so backup channel can still complete
+    {
+      const stallAttempts = [];
+      const keepAlive = setTimeout(() => {}, 5000);
+      let stallDraft;
+      try {
+        stallDraft = await providersMod.callTweetAiProvider({
+          modelId: 'gemini',
+          env: dualEnv,
+          days: ['2026-12-30'],
+          halls: [{ id: HALL_ID, name: '東1' }],
+          manualText: 'お品書き 新刊 1000円',
+          timeoutMs: 2400,
+          fetchImpl: async (url, init) => {
+            const target = String(url);
+            stallAttempts.push(target);
+            if (target.includes('generativelanguage.googleapis.com')) {
+              return await new Promise((_, reject) => {
+                if (init?.signal?.aborted) {
+                  reject(new Error('primary timed out'));
+                  return;
+                }
+                init?.signal?.addEventListener('abort', () => reject(new Error('primary timed out')), { once: true });
+              });
+            }
+            return Response.json({
+              candidates: [{
+                content: {
+                  parts: [{
+                    text: JSON.stringify({
+                      eventDay: '2026-12-30',
+                      hallId: HALL_ID,
+                      hallName: '東1',
+                      boothCode: 'シ01ab',
+                      circleName: 'Backup After Timeout',
+                      boothNotice: null,
+                      products: [{ name: '新刊', referenceUnitPriceMinor: 1000, purchaseLimitText: null, selected: true, quantity: 1, cropBox: null }],
+                    }),
+                  }],
+                },
+              }],
+            });
+          },
+        });
+      } finally {
+        clearTimeout(keepAlive);
+      }
+      assert.equal(stallDraft.circleName, 'Backup After Timeout');
+      assert.equal(stallAttempts.length, 2);
+      assert.ok(stallAttempts[1].startsWith('https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent'));
+    }
+
+    // Gemini slash-separated model path segment encoding & path traversal defense
+    assert.equal(providersMod.encodeGeminiModelPath('gemini-2.5-flash'), 'gemini-2.5-flash');
+    assert.equal(providersMod.encodeGeminiModelPath('google/gemini-3.5-flash'), 'google/gemini-3.5-flash');
+    assert.equal(providersMod.encodeGeminiModelPath('google/gemini 3.5'), 'google/gemini%203.5');
+    for (const badModel of ['', '  ', '/google/gemini', 'google//gemini', '../secret', 'google/../secret']) {
+      assert.throws(() => providersMod.encodeGeminiModelPath(badModel));
+    }
+
+    // Live provider call via TokenRouter: Gemini segment encoding + auth headers, GPT-5 omits temperature, and ordered fallback
+    const trCalls = [];
+    const okDraftJson = JSON.stringify({
+      eventDay: '2026-12-30',
+      hallId: HALL_ID,
+      hallName: '東1',
+      boothCode: 'シ01ab',
+      circleName: 'TokenRouter Circle',
+      boothNotice: null,
+      products: [{ name: '新刊', referenceUnitPriceMinor: 1000, purchaseLimitText: null, selected: true, quantity: 1, cropBox: null }],
+    });
+    const trFetch = async (url, init) => {
+      const target = String(url);
+      const headers = new Headers(init?.headers);
+      const body = String(init?.body ?? '');
+      trCalls.push({ url: target, headers, body });
+      if (target.includes('generativelanguage.googleapis.com')) {
+        return new Response('direct down', { status: 503 });
+      }
+      if (target.includes('api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent')) {
+        assert.equal(headers.get('x-goog-api-key'), 'tr-secret-key');
+        assert.equal(headers.get('authorization'), 'Bearer tr-secret-key');
+        assert.ok(!target.includes('tr-secret-key'));
+        return Response.json({ candidates: [{ content: { parts: [{ text: okDraftJson }] } }] });
+      }
+      if (target.includes('api.tokenrouter.com/v1/chat/completions')) {
+        assert.equal(headers.get('authorization'), 'Bearer tr-secret-key');
+        const parsedBody = JSON.parse(body);
+        assert.equal(parsedBody.model, 'openai/gpt-5.4-mini');
+        assert.equal('temperature' in parsedBody, false, 'GPT-5 family should omit temperature');
+        return Response.json({ choices: [{ message: { content: okDraftJson } }] });
+      }
+      throw new Error(`Unexpected TokenRouter test URL: ${target}`);
+    };
+
+    // Dual-channel ordered fallback: direct fails 503 -> falls back to tokenrouter seamlessly
+    const fallbackDraft = await providersMod.callTweetAiProvider({
+      modelId: 'gemini',
+      env: dualEnv,
+      days: ['2026-12-30'],
+      halls: [{ id: HALL_ID, name: '東1' }],
+      manualText: 'お品書き 新刊 1000円',
+      fetchImpl: trFetch,
+    });
+    assert.equal(fallbackDraft.circleName, 'TokenRouter Circle');
+    assert.equal(trCalls.length, 2);
+    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'));
+    assert.equal(trCalls[0].headers.get('x-goog-api-key'), 'direct-gemini-key');
+    assert.equal(trCalls[0].headers.has('authorization'), false, 'Direct Google Gemini must not send Authorization Bearer');
+    assert.equal(trCalls[1].url, 'https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent');
+
+    // TokenRouter OpenAI GPT-5.4-mini call
+    trCalls.length = 0;
+    const gptDraft = await providersMod.callTweetAiProvider({
+      modelId: 'openai',
+      env: trOnlyEnv,
+      days: ['2026-12-30'],
+      halls: [{ id: HALL_ID, name: '東1' }],
+      manualText: 'お品書き 新刊 1000円',
+      fetchImpl: trFetch,
+    });
+    assert.equal(gptDraft.products[0].name, '新刊');
+    assert.equal(trCalls.length, 1);
+    assert.equal(trCalls[0].url, 'https://api.tokenrouter.com/v1/chat/completions');
+  }
 
   const normalizedDraft = providersMod.normalizeParsedDraft({
     eventDay: '2026-12-30',

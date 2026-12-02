@@ -276,7 +276,7 @@ test('model registry constants, type guards, and canonical normalization work cl
   assert.deepEqual(TWEET_AI_MODEL_LABELS, {
     agnes: 'Agnes AI',
     gemini: 'Gemini Flash',
-    openai: 'GPT-4.1 mini',
+    openai: 'GPT mini',
     kimi: 'Kimi Vision',
   });
 

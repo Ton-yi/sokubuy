@@ -2,6 +2,20 @@ export const TWEET_AI_MODELS = ['agnes', 'gemini', 'openai', 'kimi'] as const;
 
 export type TweetAiModelId = (typeof TWEET_AI_MODELS)[number];
 
+export const TWEET_AI_UPSTREAM_CHANNELS = ['direct', 'tokenrouter'] as const;
+
+export type TweetAiUpstreamChannel = (typeof TWEET_AI_UPSTREAM_CHANNELS)[number];
+
+export const DEFAULT_TWEET_AI_CHANNEL_ORDER: readonly TweetAiUpstreamChannel[] = Object.freeze([
+  'direct',
+  'tokenrouter',
+]);
+
+export const TOKENROUTER_API_KEY_ENV = 'TOKENROUTER_API_KEY';
+export const TOKENROUTER_BASE_URL_ENV = 'TOKENROUTER_BASE_URL';
+export const DEFAULT_TOKENROUTER_BASE_URL = 'https://api.tokenrouter.com';
+export const TWEET_AI_PROVIDER_ORDER_ENV = 'TWEET_AI_PROVIDER_ORDER';
+
 export type TweetAiCropBox = {
   imageIndex: number;
   ymin: number;
@@ -33,6 +47,13 @@ export type TweetAiProviderEnv = {
   get(name: string): string | undefined;
 };
 
+export type TweetAiTokenRouterSpec = {
+  modelEnv: string;
+  baseUrlEnv: string;
+  defaultModel: string;
+  format: 'openai_compat' | 'gemini_rest';
+};
+
 export type TweetAiProviderSpec = {
   id: TweetAiModelId;
   label: string;
@@ -43,6 +64,17 @@ export type TweetAiProviderSpec = {
   defaultModel: string;
   format: 'openai_compat' | 'gemini_rest';
   supportsVision: boolean;
+  channelOrderEnv: string;
+  tokenRouter: TweetAiTokenRouterSpec | null;
+};
+
+export type ResolvedTweetAiProviderRoute = {
+  channel: TweetAiUpstreamChannel;
+  format: 'openai_compat' | 'gemini_rest';
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  authMode: 'bearer' | 'x-goog-api-key' | 'gemini_and_bearer';
 };
 
 export type TweetAiHallContext = {
@@ -73,8 +105,10 @@ export type CallTweetAiProviderOptions = {
   userPurchaseNote?: string | null;
   images?: readonly TweetAiPromptImage[];
   includeVision?: boolean;
+  channelOrder?: readonly TweetAiUpstreamChannel[];
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
 };
 
 export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAiProviderSpec>> = Object.freeze({
@@ -88,6 +122,8 @@ export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAi
     defaultModel: 'agnes-ai',
     format: 'openai_compat',
     supportsVision: true,
+    channelOrderEnv: 'AGNES_PROVIDER_ORDER',
+    tokenRouter: null,
   },
   gemini: {
     id: 'gemini',
@@ -99,10 +135,17 @@ export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAi
     defaultModel: 'gemini-2.5-flash',
     format: 'gemini_rest',
     supportsVision: true,
+    channelOrderEnv: 'GEMINI_PROVIDER_ORDER',
+    tokenRouter: {
+      modelEnv: 'TOKENROUTER_GEMINI_MODEL',
+      baseUrlEnv: 'TOKENROUTER_GEMINI_BASE_URL',
+      defaultModel: 'google/gemini-3.5-flash',
+      format: 'gemini_rest',
+    },
   },
   openai: {
     id: 'openai',
-    label: 'GPT-4.1 mini',
+    label: 'GPT mini',
     apiKeyEnv: 'OPENAI_API_KEY',
     baseUrlEnv: 'OPENAI_BASE_URL',
     defaultBaseUrl: 'https://api.openai.com/v1',
@@ -110,6 +153,13 @@ export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAi
     defaultModel: 'gpt-4.1-mini',
     format: 'openai_compat',
     supportsVision: true,
+    channelOrderEnv: 'OPENAI_PROVIDER_ORDER',
+    tokenRouter: {
+      modelEnv: 'TOKENROUTER_OPENAI_MODEL',
+      baseUrlEnv: 'TOKENROUTER_OPENAI_BASE_URL',
+      defaultModel: 'openai/gpt-5.4-mini',
+      format: 'openai_compat',
+    },
   },
   kimi: {
     id: 'kimi',
@@ -121,6 +171,13 @@ export const TWEET_AI_PROVIDER_REGISTRY: Readonly<Record<TweetAiModelId, TweetAi
     defaultModel: 'kimi-k2.5',
     format: 'openai_compat',
     supportsVision: true,
+    channelOrderEnv: 'KIMI_PROVIDER_ORDER',
+    tokenRouter: {
+      modelEnv: 'TOKENROUTER_KIMI_MODEL',
+      baseUrlEnv: 'TOKENROUTER_KIMI_BASE_URL',
+      defaultModel: 'moonshotai/kimi-k2.5',
+      format: 'openai_compat',
+    },
   },
 });
 
@@ -138,14 +195,143 @@ export function isTweetAiModelId(value: unknown): value is TweetAiModelId {
   return typeof value === 'string' && (TWEET_AI_MODELS as readonly string[]).includes(value);
 }
 
+export function isTweetAiUpstreamChannel(value: unknown): value is TweetAiUpstreamChannel {
+  return typeof value === 'string' && (TWEET_AI_UPSTREAM_CHANNELS as readonly string[]).includes(value);
+}
+
+export function parseTweetAiChannelOrder(
+  raw: string | readonly TweetAiUpstreamChannel[] | null | undefined,
+): TweetAiUpstreamChannel[] | null {
+  if (!raw) return null;
+  const items = typeof raw === 'string'
+    ? raw.split(/[\s,;]+/)
+    : Array.from(raw);
+  const resolved: TweetAiUpstreamChannel[] = [];
+  for (const item of items) {
+    const normalized = typeof item === 'string' ? item.trim().toLowerCase() : '';
+    if (isTweetAiUpstreamChannel(normalized) && !resolved.includes(normalized)) {
+      resolved.push(normalized);
+    }
+  }
+  return resolved.length > 0 ? resolved : null;
+}
+
+export function resolveTweetAiChannelOrder(
+  modelId: TweetAiModelId,
+  env: TweetAiProviderEnv,
+  overrideOrder?: readonly TweetAiUpstreamChannel[],
+): TweetAiUpstreamChannel[] {
+  const spec = TWEET_AI_PROVIDER_REGISTRY[modelId];
+  return (
+    parseTweetAiChannelOrder(overrideOrder)
+    ?? (spec ? parseTweetAiChannelOrder(env.get(spec.channelOrderEnv)) : null)
+    ?? parseTweetAiChannelOrder(env.get(TWEET_AI_PROVIDER_ORDER_ENV))
+    ?? [...DEFAULT_TWEET_AI_CHANNEL_ORDER]
+  );
+}
+
+export function encodeGeminiModelPath(model: string): string {
+  const trimmed = model.trim();
+  if (!trimmed) {
+    throw new Error('Invalid Gemini model identifier.');
+  }
+  const rawSegments = trimmed.split('/');
+  if (rawSegments.some((segment) => segment.trim().length === 0)) {
+    throw new Error('Invalid Gemini model identifier.');
+  }
+  const encoded: string[] = [];
+  for (const rawSegment of rawSegments) {
+    const segment = rawSegment.trim();
+    if (segment === '.' || segment === '..') {
+      throw new Error('Invalid Gemini model identifier.');
+    }
+    encoded.push(encodeURIComponent(segment));
+  }
+  return encoded.join('/');
+}
+
+function normalizeTokenRouterBaseUrl(
+  rawBaseUrl: string,
+  format: 'openai_compat' | 'gemini_rest',
+): string {
+  const validated = validateProviderBaseUrl(rawBaseUrl);
+  const root = validated.replace(/\/(?:v1beta|v1)$/i, '');
+  return format === 'gemini_rest' ? `${root}/v1beta` : `${root}/v1`;
+}
+
+export function resolveTweetAiProviderRoutes(
+  modelId: TweetAiModelId,
+  env: TweetAiProviderEnv,
+  options: { channelOrder?: readonly TweetAiUpstreamChannel[] } = {},
+): ResolvedTweetAiProviderRoute[] {
+  const spec = TWEET_AI_PROVIDER_REGISTRY[modelId];
+  if (!spec) return [];
+
+  const order = resolveTweetAiChannelOrder(modelId, env, options.channelOrder);
+  const directApiKey = env.get(spec.apiKeyEnv)?.trim() ?? '';
+  const tokenRouterApiKey = env.get(TOKENROUTER_API_KEY_ENV)?.trim() ?? '';
+  const routes: ResolvedTweetAiProviderRoute[] = [];
+
+  for (const channel of order) {
+    if (channel === 'direct') {
+      if (!directApiKey) continue;
+      try {
+        const baseUrl = validateProviderBaseUrl(env.get(spec.baseUrlEnv)?.trim() || spec.defaultBaseUrl);
+        const model = env.get(spec.modelEnv)?.trim() || spec.defaultModel;
+        routes.push({
+          channel: 'direct',
+          format: spec.format,
+          baseUrl,
+          model,
+          apiKey: directApiKey,
+          authMode: spec.format === 'gemini_rest' ? 'x-goog-api-key' : 'bearer',
+        });
+      } catch {
+        // Isolate malformed direct route config so healthy backup channels remain usable.
+      }
+    } else if (channel === 'tokenrouter') {
+      if (!spec.tokenRouter || !tokenRouterApiKey) continue;
+      try {
+        const rawBaseUrl = env.get(spec.tokenRouter.baseUrlEnv)?.trim()
+          || env.get(TOKENROUTER_BASE_URL_ENV)?.trim()
+          || DEFAULT_TOKENROUTER_BASE_URL;
+        const baseUrl = normalizeTokenRouterBaseUrl(rawBaseUrl, spec.tokenRouter.format);
+        const model = env.get(spec.tokenRouter.modelEnv)?.trim()
+          || (!directApiKey ? env.get(spec.modelEnv)?.trim() : '')
+          || spec.tokenRouter.defaultModel;
+        routes.push({
+          channel: 'tokenrouter',
+          format: spec.tokenRouter.format,
+          baseUrl,
+          model,
+          apiKey: tokenRouterApiKey,
+          authMode: spec.tokenRouter.format === 'gemini_rest' ? 'gemini_and_bearer' : 'bearer',
+        });
+      } catch {
+        // Isolate malformed TokenRouter route config so healthy direct channels remain usable.
+      }
+    }
+  }
+
+  return routes;
+}
+
 export function getConfiguredTweetAiProviders(
   env: TweetAiProviderEnv,
+  options: { channelOrderByModel?: Partial<Record<TweetAiModelId, readonly TweetAiUpstreamChannel[]>> } = {},
 ): Array<{ id: TweetAiModelId; label: string; supportsVision: boolean }> {
   const configured: Array<{ id: TweetAiModelId; label: string; supportsVision: boolean }> = [];
   for (const id of TWEET_AI_MODELS) {
     const spec = TWEET_AI_PROVIDER_REGISTRY[id];
-    const key = env.get(spec.apiKeyEnv)?.trim() ?? '';
-    if (key.length > 0) {
+    let hasRoute = false;
+    try {
+      hasRoute = resolveTweetAiProviderRoutes(id, env, {
+        channelOrder: options.channelOrderByModel?.[id],
+      }).length > 0;
+    } catch {
+      hasRoute = false;
+    }
+    if (hasRoute) {
       configured.push({
         id: spec.id,
         label: spec.label,
@@ -421,6 +607,9 @@ function validateProviderBaseUrl(rawBaseUrl: string): string {
   if (parsed.username !== '' || parsed.password !== '') {
     throw new Error('AI provider base URL must not contain credentials.');
   }
+  if (parsed.search !== '' || parsed.hash !== '') {
+    throw new Error('AI provider base URL must not contain query or fragment.');
+  }
   return parsed.href.replace(/\/+$/, '');
 }
 
@@ -499,31 +688,42 @@ function extractGeminiContentText(payload: unknown): string {
   return texts.join('\n');
 }
 
-export async function callTweetAiProvider(options: CallTweetAiProviderOptions): Promise<TweetAiParsedDraft> {
-  const spec = TWEET_AI_PROVIDER_REGISTRY[options.modelId];
-  if (!spec) {
-    throw new Error('Unsupported AI model.');
+const MIN_ROUTE_ATTEMPT_TIMEOUT_MS = 1_000;
+
+function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
+  if (specId === 'kimi') return false;
+  const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
+  if (/^(?:gpt-5(?:$|[.-])|o[134](?:$|[.-]))/.test(leafModel)) {
+    return false;
   }
+  return true;
+}
 
-  const apiKey = options.env.get(spec.apiKeyEnv)?.trim() ?? '';
-  if (!apiKey) {
-    throw new Error('AI provider is not configured.');
+function buildAttemptSignal(timeoutMs: number, parentSignal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!parentSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([timeoutSignal, parentSignal]);
   }
+  return timeoutSignal;
+}
 
-  const baseUrl = validateProviderBaseUrl(options.env.get(spec.baseUrlEnv)?.trim() || spec.defaultBaseUrl);
-  const model = options.env.get(spec.modelEnv)?.trim() || spec.defaultModel;
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
-  const includeVision = options.includeVision ?? true;
-  const activeImages = includeVision && Array.isArray(options.images) ? options.images.slice(0, 4) : [];
+async function invokeTweetAiRoute(
+  spec: TweetAiProviderSpec,
+  route: ResolvedTweetAiProviderRoute,
+  params: {
+    systemPrompt: string;
+    userPrompt: string;
+    activeImages: readonly TweetAiPromptImage[];
+    fetchImpl: typeof fetch;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  },
+): Promise<string> {
+  const { systemPrompt, userPrompt, activeImages, fetchImpl, timeoutMs, signal } = params;
 
-  const systemPrompt = buildTweetAiSystemPrompt();
-  const userPrompt = buildTweetAiUserPrompt(options, activeImages.length);
-
-  let rawContentText: string;
-
-  if (spec.format === 'gemini_rest') {
-    const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+  if (route.format === 'gemini_rest') {
+    const endpoint = `${route.baseUrl}/models/${encodeGeminiModelPath(route.model)}:generateContent`;
     const parts: Array<Record<string, unknown>> = [{ text: userPrompt }];
     for (const img of activeImages) {
       parts.push({
@@ -534,13 +734,18 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
       });
     }
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': route.apiKey,
+    };
+    if (route.authMode === 'gemini_and_bearer') {
+      headers.Authorization = `Bearer ${route.apiKey}`;
+    }
+
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
+      headers,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts }],
@@ -549,71 +754,130 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
           responseMimeType: 'application/json',
         },
       }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: buildAttemptSignal(timeoutMs, signal),
     });
 
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      throw new Error(`AI provider ${spec.id} failed with HTTP ${response.status}.`);
+      throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}.`);
     }
 
     const payload = await readProviderJson(response);
-    rawContentText = extractGeminiContentText(payload);
-  } else {
-    const endpoint = `${baseUrl}/chat/completions`;
-    const userContent = activeImages.length > 0
-      ? [
-        { type: 'text', text: userPrompt },
-        ...activeImages.map((img) => ({
-          type: 'image_url',
-          image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` },
-        })),
-      ]
-      : userPrompt;
-
-    const requestBody: Record<string, unknown> = {
-      model,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userContent },
-      ],
-    };
-    if (spec.id !== 'kimi') {
-      requestBody.temperature = 0.1;
-    }
-
-    const response = await fetchImpl(endpoint, {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error(`AI provider ${spec.id} failed with HTTP ${response.status}.`);
-    }
-
-    const payload = await readProviderJson(response);
-    rawContentText = extractOpenAiContentText(payload);
+    return extractGeminiContentText(payload);
   }
 
-  const parsedJson = extractJsonFromLlmText(rawContentText);
-  if (!isRecord(parsedJson) || !Array.isArray(parsedJson.products)) {
-    throw new Error(`AI provider ${spec.id} returned a malformed draft payload.`);
+  const endpoint = `${route.baseUrl}/chat/completions`;
+  const userContent = activeImages.length > 0
+    ? [
+      { type: 'text', text: userPrompt },
+      ...activeImages.map((img) => ({
+        type: 'image_url',
+        image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` },
+      })),
+    ]
+    : userPrompt;
+
+  const requestBody: Record<string, unknown> = {
+    model: route.model,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userContent },
+    ],
+  };
+  if (shouldSendTemperature(spec.id, route.model)) {
+    requestBody.temperature = 0.1;
   }
+
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${route.apiKey}`,
+    },
+    body: JSON.stringify(requestBody),
+    signal: buildAttemptSignal(timeoutMs, signal),
+  });
+
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`AI provider ${spec.id} (${route.channel}) failed with HTTP ${response.status}.`);
+  }
+
+  const payload = await readProviderJson(response);
+  return extractOpenAiContentText(payload);
+}
+
+export async function callTweetAiProvider(options: CallTweetAiProviderOptions): Promise<TweetAiParsedDraft> {
+  const spec = TWEET_AI_PROVIDER_REGISTRY[options.modelId];
+  if (!spec) {
+    throw new Error('Unsupported AI model.');
+  }
+
+  const routes = resolveTweetAiProviderRoutes(options.modelId, options.env, {
+    channelOrder: options.channelOrder,
+  });
+  if (routes.length === 0) {
+    throw new Error('AI provider is not configured.');
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  const includeVision = options.includeVision ?? true;
+  const activeImages = includeVision && Array.isArray(options.images) ? options.images.slice(0, 4) : [];
+
+  const systemPrompt = buildTweetAiSystemPrompt();
+  const userPrompt = buildTweetAiUserPrompt(options, activeImages.length);
   const validHallIds = options.halls ? options.halls.map((h) => h.id) : undefined;
   const validDays = options.days ? [...options.days] : undefined;
+  const deadlineAt = Date.now() + timeoutMs;
 
-  return normalizeParsedDraft(parsedJson, {
-    imageCount: activeImages.length,
-    hasUserPurchaseNote: Boolean(options.userPurchaseNote?.trim()),
-    validHallIds,
-    validDays,
-  });
+  let lastError: unknown = null;
+  for (let i = 0; i < routes.length; i += 1) {
+    if (options.signal?.aborted) {
+      throw new Error('AI provider request was cancelled.');
+    }
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs < MIN_ROUTE_ATTEMPT_TIMEOUT_MS) {
+      if (lastError) throw lastError;
+      throw new Error(`AI provider ${spec.id} timed out.`);
+    }
+
+    const remainingRoutes = routes.length - i;
+    const attemptTimeoutMs = remainingRoutes > 1
+      ? Math.max(MIN_ROUTE_ATTEMPT_TIMEOUT_MS, Math.floor(remainingMs / remainingRoutes))
+      : remainingMs;
+
+    const route = routes[i];
+    try {
+      const rawContentText = await invokeTweetAiRoute(spec, route, {
+        systemPrompt,
+        userPrompt,
+        activeImages,
+        fetchImpl,
+        timeoutMs: attemptTimeoutMs,
+        signal: options.signal,
+      });
+
+      const parsedJson = extractJsonFromLlmText(rawContentText);
+      if (!isRecord(parsedJson) || !Array.isArray(parsedJson.products)) {
+        throw new Error(`AI provider ${spec.id} (${route.channel}) returned a malformed draft payload.`);
+      }
+
+      return normalizeParsedDraft(parsedJson, {
+        imageCount: activeImages.length,
+        hasUserPurchaseNote: Boolean(options.userPurchaseNote?.trim()),
+        validHallIds,
+        validDays,
+      });
+    } catch (error) {
+      lastError = error;
+      if (options.signal?.aborted || i === routes.length - 1) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(`AI provider ${spec.id} failed.`);
 }
