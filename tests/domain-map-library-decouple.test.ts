@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -408,6 +409,32 @@ test('SaveActivityMapToLibraryDialog and EventMaps SSR render decoupled labels, 
     }));
     assert.match(eventMapsMarkup, /第1天地图/);
     assert.match(eventMapsMarkup, /刷新地图/);
+
+    // 4. MapWorkspaceShell renders the editor reverse-save button when saveToLibraryAction is passed, and MapDraftWorkbench wires both modules cleanly.
+    const { default: MapWorkspaceShell } = await server.ssrLoadModule('/src/components/MapWorkspaceShell.tsx') as typeof import('../src/components/MapWorkspaceShell.tsx');
+    const editorShellMarkup = renderToStaticMarkup(createElement(MapWorkspaceShell, {
+      title: '东123 活动独立版',
+      subtitle: '第1天活动独立模板（修订 2） · 東京ビッグサイト · 東１２３',
+      templates: [],
+      onSwitchTemplate() {},
+      onRenameTemplate() {},
+      onUploadBackground() {},
+      onCreateBlank() {},
+      onClose() {},
+      onSave() {},
+      saveToLibraryAction: { label: '回存至模板库', enabled: true, onClick() {} },
+      applyAction: { label: '更新本活动地图', enabled: true, onClick() {} },
+      children: createElement('div', null, 'canvas'),
+    }));
+    assert.match(editorShellMarkup, /class="map-ws-library-save"[^>]*>.*回存至模板库/);
+    assert.match(editorShellMarkup, /class="[^"]*\bmap-ws-exit\b"/);
+
+    const workbenchSource = readFileSync(new URL('../src/components/MapDraftWorkbench.tsx', import.meta.url), 'utf8');
+    assert.match(workbenchSource, /onEditActivityMap=\{capabilities\?\.canEditActivity \? editActivityMap : undefined\}/);
+    assert.match(workbenchSource, /onSaveActivityMapToLibrary=\{capabilities\?\.canEditTemplates && capabilities\?\.canEditActivity \? handleSaveActivityMapToLibrary : undefined\}/);
+    assert.match(workbenchSource, /reuseDraftBackground:\s*true/);
+    assert.match(workbenchSource, /onRefreshTemplates=\{refreshTeamTemplates\}/);
+    assert.match(workbenchSource, /onClose=\{requestWorkspaceExit\}/);
   } finally {
     await server.close();
   }

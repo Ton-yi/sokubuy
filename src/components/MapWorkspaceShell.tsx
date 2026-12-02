@@ -2,7 +2,7 @@ import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
-  History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, UsersRound, X, ZoomIn,
+  History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, Upload, UsersRound, X, ZoomIn,
 } from 'lucide-react';
 import { mapZoomPercentMax, mapZoomPercentMin } from '../domain/map-zoom-rule.ts';
 import { validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
@@ -33,6 +33,7 @@ type Props = {
   onImport?: (withImage: boolean) => void;
   onExport?: (withImage: boolean) => void;
   applyAction?: { label: string; enabled: boolean; hint?: string; onClick: () => void };
+  saveToLibraryAction?: { label: string; enabled: boolean; hint?: string; onClick: () => void };
   /** Live event-day map status, kept visually separate from the team template revision in `subtitle`. */
   liveStatus?: { label: string; tone: 'current' | 'stale' | 'none'; hint?: string };
   onDiscard?: () => void;
@@ -139,7 +140,7 @@ function ZoomRuleChoices({ value, onChange }: { value: MapEditorZoomRule; onChan
 
 export default function MapWorkspaceShell({
   children, title, subtitle, templates, currentTemplateId, onSwitchTemplate, onRenameTemplate, onUploadBackground,
-  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, liveStatus, onDiscard, onShowVersions,
+  onCreateBlank, onClose, onSave, autoSave, onToggleAutoSave, onDuplicate, onReplaceBackground, onImport, onExport, applyAction, saveToLibraryAction, liveStatus, onDiscard, onShowVersions,
   onOpenPreferences, canRename = true, canSave = true, navigationLocked = false, busy = false,
   closeLabel = '返回地图管理', discardLabel = '放弃未保存修改',
   hasBackgroundImage = false, savedLabel, notice, noticeId, error, members = [],
@@ -379,6 +380,8 @@ export default function MapWorkspaceShell({
             {zoom && <button type="button" disabled={!zoom.onRuleChange} {...popupAttrs('mainZoom')}
               onClick={event => togglePopup('mainZoom', event, mainMenuButton.current ?? event.currentTarget)}><ZoomIn size={16} /> {zoomRuleLabel}</button>}
             {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> 模板版本</button>}
+            {saveToLibraryAction && <button type="button" disabled={busy || !saveToLibraryAction.enabled} title={saveToLibraryAction.hint ?? saveToLibraryAction.label}
+              onClick={() => runPopupAction(saveToLibraryAction.onClick)}><Upload size={16} /> {saveToLibraryAction.label}</button>}
             {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> {discardLabel}</button>}
             {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
               <Save size={16} /> 自动保存 <small>{autoSave ? '已开启' : '已关闭'}</small>
@@ -443,6 +446,10 @@ export default function MapWorkspaceShell({
             onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label="保存草稿" title={saveTitle}>
             <Save size={15} /><span>保存</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
           </button>
+          {saveToLibraryAction && <button type="button" className="map-ws-library-save" disabled={busy || !saveToLibraryAction.enabled}
+            onClick={saveToLibraryAction.onClick} title={saveToLibraryAction.hint ?? saveToLibraryAction.label}>
+            <Upload size={15} aria-hidden="true" /><span>{saveToLibraryAction.label}</span>
+          </button>}
           {applyAction && <button type="button" className="map-ws-apply" disabled={busy || !applyAction.enabled}
             onClick={applyAction.onClick} title={applyAction.hint ?? applyAction.label}><MapPin size={15} /><span>{applyAction.label}</span></button>}
         </div>
