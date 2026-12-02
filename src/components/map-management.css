@@ -775,6 +775,85 @@
   color: var(--ui-warn-fg);
 }
 
+/* Activity-local unsynced edit banner — crisp warm callout distinct from team-template sync. */
+.map-management-template.has-activity-sync {
+  border-color: var(--ui-warn-border);
+  box-shadow: 0 0 0 1px var(--ui-warn-border);
+}
+
+.map-management-template-update.is-activity-sync {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 13px;
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  border-bottom: 1px solid var(--ui-warn-border);
+}
+
+.map-management-template-update.is-activity-sync > .map-management-button {
+  grid-column: auto;
+  justify-self: end;
+  min-height: 30px;
+  padding: 6px 10px;
+}
+
+@container map-management-templates (max-width: 380px) {
+  .map-management-template-update.is-activity-sync {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .map-management-template-update.is-activity-sync > .map-management-button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+/* Legacy pre-decouple live map fallback card — matches .map-management-template Crisp Glass look. */
+.map-management-legacy-live-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--mm-line);
+  border-radius: var(--ui-r-md);
+  background-color: var(--mm-panel);
+  color: var(--mm-ink);
+  overflow-wrap: anywhere;
+}
+
+.map-management-legacy-live-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.map-management-legacy-live-head strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.map-management-legacy-live-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-management-legacy-live-note {
+  margin: 0;
+  color: var(--mm-muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.map-management-legacy-live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
 .map-management-revision-label {
   padding: 1px 7px;
   border: 1px solid var(--mm-line);

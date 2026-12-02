@@ -22,7 +22,23 @@ export type EventBoothRow = { id: string; code: string; geometry: BoothHitArea &
 export type HallRow = { id: string; name: string; venue_id: string };
 export type EventMapLocation = { teamId: string; eventId: string; mapId: string; taskId?: string; taskReferenceKind?: 'booth'; view?: 'deferred' | 'chat'; chatRoomId?: string };
 type Background = MapTemplateBackground & { path?: string; bucket?: string };
-export type PublishedMap = { id: string; hall_id: string; booth_count: number; revision: string };
+export type PublishedMap = {
+  id: string;
+  hall_id: string;
+  event_day?: string | null;
+  booth_count: number;
+  revision: string;
+  draft_id?: string;
+  draft_revision?: number;
+};
+export type EventMapBackgroundRef = {
+  bucket: string;
+  path?: string;
+  name?: string;
+  width?: number;
+  height?: number;
+  opacity?: number;
+};
 export type MapReplacementPreview = {
   template_version_id: string;
   blocked: string[];
@@ -130,10 +146,10 @@ export async function previewEventMapReplacement(client: SupabaseClient, input: 
 }
 
 export async function replaceEventMap(client: SupabaseClient, input: MapReplacementTarget & {
-  operationId: string; expectedVersionId: string; image?: TemplateImage;
+  operationId: string; expectedVersionId: string; image?: TemplateImage; reuseDraftBackground?: boolean;
 }, signal: AbortSignal): Promise<PublishedMap> {
   const bearer = await mapRequestBearer(client, input.expectedUserId, signal);
-  if (input.image) {
+  if (input.image && !input.reuseDraftBackground) {
     await uploadManagedMedia(client, imageBucket, `${input.teamId}/${input.eventId}/${input.operationId}`, input.image.blob, signal, { headers: { Authorization: bearer } });
     await mapRequestBearer(client, input.expectedUserId, signal);
   }
@@ -146,6 +162,32 @@ export async function replaceEventMap(client: SupabaseClient, input: MapReplacem
   if (error?.code === '23503') throw new Error('地图模板或底图暂不可用，请重新预览。');
   if (error || !isPublishedMap(data)) throw new Error('更换结果暂未确认。请重试同一份地图。');
   return data;
+}
+
+/** Reads the background object reference from a published event map snapshot without downloading the image bytes. */
+export async function loadEventMapBackgroundReference(
+  client: SupabaseClient,
+  { teamId, eventId, mapId }: EventMapLocation,
+  signal?: AbortSignal,
+): Promise<EventMapBackgroundRef | null> {
+  const request = client.from('event_maps')
+    .select('background:template_snapshot->background')
+    .eq('team_id', teamId).eq('event_id', eventId).eq('id', mapId);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request).maybeSingle()
+    .overrideTypes<{ background: Background | Record<string, never> }, { merge: false }>();
+  if (error?.code === '42501') throw new FieldMapUnavailableError();
+  if (error) throw new Error('活动地图底图信息暂时无法读取，请重试。');
+  const bg = data?.background;
+  if (!bg || typeof bg !== 'object' || !('path' in bg) || typeof bg.path !== 'string' || !bg.path) return null;
+  const bucket = typeof bg.bucket === 'string' && bg.bucket ? bg.bucket : imageBucket;
+  return {
+    bucket,
+    path: bg.path,
+    name: typeof bg.name === 'string' ? bg.name : undefined,
+    width: typeof bg.width === 'number' ? bg.width : undefined,
+    height: typeof bg.height === 'number' ? bg.height : undefined,
+    opacity: typeof bg.opacity === 'number' ? bg.opacity : undefined,
+  };
 }
 
 type MapDetailRow = {

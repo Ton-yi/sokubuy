@@ -48,10 +48,23 @@ export function eventDayLabel(dayNumber: number | undefined, eventDay: string | 
   return dayNumber ? `第${dayNumber}天` : eventDay ?? '日期待定';
 }
 
-export const teamTemplateLabel = (revision: number) => `团队共享模板（修订 ${revision}）`;
+export const teamTemplateLabel = (revision: number) => `团队模板库（修订 ${revision}）`;
+export const activityIndependentTemplateLabel = (revision: number) => `活动独立模板（修订 ${revision}）`;
+export const activityUnsyncedEditLabel = (publishedRevision: number, draftRevision: number) =>
+  `活动模板有未同步修改（现场修订 ${publishedRevision} → 修订 ${draftRevision}）`;
 export const liveMapLabel = (dayLabel: string, revision: number, otherTemplateName?: string) =>
   otherTemplateName ? `${dayLabel}现场生效中：「${otherTemplateName}」（修订 ${revision}）` : `${dayLabel}现场生效中（修订 ${revision}）`;
-export const activityDraftLabel = (dayLabel: string, revision: number) => `${dayLabel}活动草稿（修订 ${revision}）`;
+export const activityDraftLabel = (dayLabel: string, revision: number) => `${dayLabel}活动独立模板（修订 ${revision}）`;
+
+/** Action button text on team template cards inside an activity (Copy & Detach semantics). */
+export function activityCopyApplyLabel(replacing: boolean) {
+  return replacing ? '复制并替换活动地图' : '复制并套用';
+}
+
+/** Confirmation CTA when copying a team template into an activity. */
+export function confirmCopyApplyLabel(replacing: boolean) {
+  return replacing ? '确认复制并替换活动地图' : '确认复制并套用';
+}
 
 /** Editor top-bar action: save first when needed, then apply (no live map) or update (live map exists). */
 export function activityApplyActionLabel(hasLiveMap: boolean, needsSave: boolean) {
@@ -96,15 +109,14 @@ export type EditorApplyStartInput = {
 
 /**
  * Whether the map editor's top-bar apply/update CTA is enabled.
- * Intentionally allows `dirty` edits (auto-saves first) and allows replacing an
- * existing live map in template mode without hard-locking on revision provenance
- * (an activity draft may have diverged from its recorded source template revision).
+ * Allows dirty edits (auto-saves first) and allows both team-library copies and
+ * decoupled independent activity templates to update a live map on the matching hall.
  */
 export function canStartEditorActivityApply(input: EditorApplyStartInput): boolean {
   return Boolean(
     input.eventId && input.canApplyActivity && input.hasEdit && input.hasCurrentHall && input.hasDrafts &&
     input.cellCount > 0 && !input.fileValidationError && !input.busy && !input.syncing && !input.editingCell &&
     !input.entryDisabled && !input.activityLoading && (!input.applyNeedsSave || input.canSaveForApply) &&
-    (input.mode === 'template' || (!input.hallHasAppliedMap && input.activityDraftMatchesHall)),
+    (input.mode === 'template' || input.activityDraftMatchesHall),
   );
 }

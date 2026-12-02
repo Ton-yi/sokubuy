@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Map as MapIcon } from 'lucide-react';
+import { Info, Map as MapIcon } from 'lucide-react';
 import { groupAppliedActivityMapTemplates, type AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
 import { preferredActivityTemplateTab, resolveActivityTemplateTab, type ActivityTemplateTab, type ManualActivityTemplateTab } from '../lib/activity-map-template-ux.ts';
 import type { CloudMapDraft } from '../lib/cloud-map-drafts.ts';
@@ -7,8 +7,8 @@ import { activityMapTemplateChoices } from '../lib/map-management.ts';
 import './activity-map-template-tabs.css';
 
 const tabs = [
-  { id: 'applied', label: '本活动已套用' },
-  { id: 'all', label: '全部模板' },
+  { id: 'applied', label: '本活动地图模板' },
+  { id: 'all', label: '团队模板库' },
 ] as const satisfies readonly { id: ActivityTemplateTab; label: string }[];
 type Tab = ActivityTemplateTab;
 
@@ -21,24 +21,29 @@ type Props = {
   appliedTemplates: readonly AppliedActivityMapTemplate[];
   loading?: boolean;
   disabled?: boolean;
+  legacyLiveFallback?: ReactNode;
+  legacyFallbackCount?: number;
   renderTemplate: (template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[], context: ActivityTemplateRenderContext) => ReactNode;
 };
 
-export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, renderTemplate }: Props) {
+export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, legacyLiveFallback, legacyFallbackCount, renderTemplate }: Props) {
   const [manual, setManual] = useState<ManualActivityTemplateTab>();
   const id = useId();
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement>>>({});
   const applied = groupAppliedActivityMapTemplates(appliedTemplates, hallId, currentDay);
   const allTemplates = activityMapTemplateChoices(templates, [{ id: hallId }], hallId).matching;
-  const preferred = preferredActivityTemplateTab(applied.length, allTemplates.length, loading);
+  const legacyFallback = legacyFallbackCount ?? 0;
+  const appliedCount = applied.length + legacyFallback;
+  const preferred = preferredActivityTemplateTab(appliedCount, allTemplates.length, loading);
   const [settled, setSettled] = useState<{ hallId: string; tab: Tab }>({ hallId, tab: preferred ?? 'applied' });
   // Remember the last smart default reached outside a loading state for this hall, so reloads keep the current tab.
   if (preferred && (settled.hallId !== hallId || settled.tab !== preferred)) setSettled({ hallId, tab: preferred });
   const settledTab = settled.hallId === hallId ? settled.tab : 'applied';
   const activeTab = resolveActivityTemplateTab(manual, hallId, preferred, settledTab);
-  const counts: Record<Tab, number> = { applied: applied.length, all: allTemplates.length };
+  const counts: Record<Tab, number> = { applied: appliedCount, all: allTemplates.length };
   const shown = activeTab === 'applied' ? applied
-    : allTemplates.map(template => ({ template, uses: applied.find(entry => entry.template.id === template.id)?.uses ?? [] }));
+    : allTemplates.map(template => ({ template, uses: [] as readonly AppliedActivityMapTemplate[] }));
+  const showLegacyFallback = activeTab === 'applied' && applied.length === 0 && legacyLiveFallback !== undefined;
 
   function choose(next: Tab) { setManual({ tab: next, hallId }); }
 
@@ -68,14 +73,19 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
       </button>)}
     </div>
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${activeTab}`} aria-busy={loading}>
-      {shown.length ? <div className="map-management-template-grid">
-        {shown.map(({ template, uses }) => renderTemplate(template, uses, { tab: activeTab }))}
-      </div> : !loading && <div className="map-management-empty">
-        <MapIcon size={28} aria-hidden="true" />
-        <strong>{activeTab === 'applied' ? '本活动还未套用此展厅的模板' : '这个展厅还没有地图模板'}</strong>
-        {activeTab === 'applied' && counts.all > 0 && <button type="button" className="map-management-link" disabled={disabled}
-          onClick={() => choose('all')}>查看全部模板（{counts.all}）</button>}
-      </div>}
+      {activeTab === 'all' && !loading && allTemplates.length > 0 && <p className="activity-map-template-hint">
+        <Info size={14} aria-hidden="true" />
+        <span>从团队模板库套用后将复制为本活动独立模板，后续修改互不影响。</span>
+      </p>}
+      {showLegacyFallback ? legacyLiveFallback
+        : shown.length ? <div className="map-management-template-grid">
+          {shown.map(({ template, uses }) => renderTemplate(template, uses, { tab: activeTab }))}
+        </div> : !loading && <div className="map-management-empty">
+          <MapIcon size={28} aria-hidden="true" />
+          <strong>{activeTab === 'applied' ? '本活动还没有此展厅的独立地图模板' : '团队模板库中此展厅还没有地图模板'}</strong>
+          {activeTab === 'applied' && counts.all > 0 && <button type="button" className="map-management-link" disabled={disabled}
+            onClick={() => choose('all')}>从团队模板库复制套用（{counts.all}）</button>}
+        </div>}
     </div>
   </>;
 }

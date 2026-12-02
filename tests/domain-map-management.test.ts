@@ -45,9 +45,30 @@ function configuration(applied = false, day: unknown = null) {
       source_template_id: template, source_template_revision: 5, source_applied_at: now } : null };
 }
 
-function liveConfiguration(day: unknown = null, retainedDraft = false, revision = 2) {
+function detachedDraftRow(revision = 1) {
+  return {
+    id: draft, team_id: team, event_id: event, revision, file: { format: MAP_TEMPLATE_FILE_FORMAT,
+      name: '活动独立模板', numbering: { format: 'hyphenated', numberWidth: 2 }, cells: [] },
+    location: { venueId: venue, venueName: venueRow.name, hallId: hall, hallName: hallRow.name },
+    venue_id: venue, hall_id: hall, image_hash: null, image_path: null, created_by: user, saved_by: user, created_at: now, saved_at: now,
+    source_template_id: null, source_template_revision: null, source_applied_at: null,
+  };
+}
+
+function liveConfiguration(day: unknown = null, detached = true, revision = 2, publishedDraftRevision: number | null = 1) {
+  if (detached) {
+    return {
+      team_id: team, event_id: event, venue_id: venue, venue_name: venueRow.name, hall_id: hall, hall_name: hallRow.name,
+      event_day: day, configuration_revision: revision,
+      draft_id: draft, draft_revision: publishedDraftRevision ?? 1, draft_name: '活动独立模板',
+      source_template_id: null, source_template_revision: null, source_template_name: null, source_applied_at: null,
+      published_map_id: eventMap, published_draft_revision: publishedDraftRevision, updated_at: now, updated_by: user,
+      draft: detachedDraftRow(publishedDraftRevision ?? 1),
+      booth_count: 4, map_revision: '12',
+    };
+  }
   const source = configuration(true, day);
-  return { ...configuration(retainedDraft, day), published_map_id: eventMap, configuration_revision: revision,
+  return { ...configuration(false, day), published_map_id: eventMap, published_draft_revision: null, configuration_revision: revision,
     source_template_id: source.source_template_id, source_template_revision: source.source_template_revision,
     source_template_name: source.source_template_name, source_applied_at: source.source_applied_at,
     booth_count: 4, map_revision: '12' };
@@ -73,7 +94,7 @@ function fixture(reply?: (name: string, args: Params) => Response | undefined) {
           const response = reply?.(name, call.args) ?? { data: name === 'venues' ? [venueRow] : name === 'list_map_halls' ? [hallRow] :
             name === 'list_event_map_configuration_for_days' ? [configuration()] : name === 'get_map_asset_capabilities' ? capabilities :
             name === 'attach_event_map_hall_for_day' ? configuration(false, args.p_event_day) :
-            name === 'apply_activity_map_for_day' ? liveConfiguration(args.p_event_day, false,
+            name === 'apply_activity_map_for_day' ? liveConfiguration(args.p_event_day, true,
               Math.max(1, Number(args.p_expected_configuration_revision)) + 1) :
             name === 'save_map_venue' ? { ...venueRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name } :
             { ...hallRow, revision: Number(args.p_expected_revision) + 1, name: args.p_name }, error: null };
@@ -142,6 +163,30 @@ test('applied template tabs group exact used revisions by template and prefer th
   assert.equal(groupAppliedActivityMapTemplates(cancelled, hall, firstDay)[0].template.revision, 6);
   const duplicateRows = fixture(() => ({ data: [rows[0], rows[0]], error: null }));
   await assert.rejects(loadAppliedActivityMapTemplates(duplicateRows.client, activityScope), /已套用模板暂时无法读取/);
+});
+
+test('applied activity map templates accept both independent activity drafts and legacy team snapshots', async () => {
+  const activityRow = { event_day: firstDay, hall_id: hall, template: detachedDraftRow(2), published: true };
+  const legacyTeamRow = {
+    event_day: laterDay, hall_id: hall, published: true,
+    template: {
+      id: template, team_id: team, event_id: null, revision: 5, file: sharedTemplate.file,
+      location: { venueId: venue, venueName: venueRow.name, hallId: hall, hallName: hallRow.name },
+      venue_id: venue, hall_id: hall, image_hash: null, image_path: null, created_by: other, saved_by: user, created_at: now, saved_at: now,
+      source_template_id: null, source_template_revision: null, source_applied_at: null,
+    },
+  };
+  const { client } = fixture(() => ({ data: [activityRow, legacyTeamRow], error: null }));
+  const uses = await loadAppliedActivityMapTemplates(client, activityScope);
+  assert.equal(uses.length, 2);
+  assert.equal(uses[0].template.id, draft);
+  assert.equal(uses[0].template.eventId, event);
+  assert.equal(uses[0].template.revision, 2);
+  assert.equal(uses[1].template.id, template);
+  assert.equal(uses[1].template.eventId, null);
+
+  const foreignEvent = fixture(() => ({ data: [{ ...activityRow, template: { ...detachedDraftRow(1), event_id: other } }], error: null }));
+  await assert.rejects(loadAppliedActivityMapTemplates(foreignEvent.client, activityScope), /已套用模板暂时无法读取/);
 });
 
 test('activity template removal verifies the exact cleared date and hall revisions', async () => {
@@ -300,7 +345,7 @@ test('configuration decoding rejects wrong scopes, inconsistent draft references
   }
 });
 
-test('applying a saved template activates its exact revision and returns a live map without another draft', async () => {
+test('applying a saved template copies and detaches an independent activity draft alongside the live map', async () => {
   const { client, calls } = fixture();
   const attached = await attachEventMapHall(client, activityScope, { hallId: hall, eventDay: laterDay, operationId: operation });
   assert.equal(attached.configurationRevision, 1);
@@ -308,9 +353,13 @@ test('applying a saved template activates its exact revision and returns a live 
   assert.equal(attached.draft, undefined);
   const applied = await applyMapTemplateRevision(client, activityScope, { hallId: hall, templateId: template, eventDay: laterDay,
     templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation });
-  assert.equal(applied.draft, undefined);
+  assert.equal(applied.draft?.id, draft);
+  assert.equal(applied.draft?.eventId, event);
+  assert.equal(applied.draft?.revision, 1);
+  assert.equal(applied.draft?.source, undefined);
+  assert.equal(applied.source, undefined);
   assert.equal(applied.publishedMapId, eventMap);
-  assert.equal(applied.source?.templateRevision, 5);
+  assert.equal(applied.publishedDraftRevision, 1);
   assert.equal(applied.configurationRevision, 2);
   assert.equal(applied.eventDay, laterDay);
   assert.deepEqual(calls[0].args, { p_team_id: team, p_event_id: event, p_hall_id: hall, p_operation_id: operation, p_event_day: laterDay });
@@ -326,18 +375,20 @@ test('applying to a new activity hall makes one call and expects the attached co
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, 'apply_activity_map_for_day');
   assert.equal(calls[0].args.p_expected_configuration_revision, 0);
-  const wrongRevision = fixture(() => ({ data: liveConfiguration(laterDay, false, 1), error: null }));
+  const wrongRevision = fixture(() => ({ data: liveConfiguration(laterDay, true, 1), error: null }));
   await assert.rejects(applyMapTemplateRevision(wrongRevision.client, activityScope, input), /版本无法核对/);
 });
 
-test('an existing activity draft is applied through the same command and returns its live map', async () => {
+test('an existing activity draft is applied through the same command and keeps its independent live draft reference', async () => {
   const { client, calls } = fixture();
   const result = await applySavedActivityMap(client, activityScope, { hallId: hall, draftId: draft, draftRevision: 1,
     expectedConfigurationRevision: 2, operationId: operation, eventDay: laterDay });
   assert.equal(result.publishedMapId, eventMap);
   assert.equal(result.configurationRevision, 3);
-  assert.equal(result.draft, undefined);
-  assert.equal(result.source?.templateId, template);
+  assert.equal(result.draft?.id, draft);
+  assert.equal(result.draft?.revision, 1);
+  assert.equal(result.publishedDraftRevision, 1);
+  assert.equal(result.source, undefined);
   assert.deepEqual(calls.map(({ name, args }) => ({ name, args })), [{
     name: 'apply_activity_map_for_day',
     args: { p_team_id: team, p_event_id: event, p_hall_id: hall, p_source_id: draft, p_source_revision: 1,
@@ -357,11 +408,22 @@ test('cancelling a template binds its draft, exact activity day, and configurati
   await assert.rejects(cancelMapTemplateApplication(mismatched.client, activityScope, input), /配置无法核对/);
 });
 
-test('applying a template rejects a missing live map, intermediate drafts, stale revisions and mismatched source or day', async () => {
+test('applying a template rejects missing live maps, coupled drafts, stale revisions, and mismatched source or day', async () => {
   const input = { hallId: hall, templateId: template, templateRevision: 5, expectedConfigurationRevision: 1, operationId: operation, eventDay: laterDay };
-  const live = liveConfiguration(laterDay);
-  for (const invalid of [{ ...live, published_map_id: null }, liveConfiguration(laterDay, true), { ...live, configuration_revision: 4 },
-    { ...live, source_template_id: other }, { ...live, source_template_revision: 6 }, liveConfiguration(firstDay)]) {
+  const liveDetached = liveConfiguration(laterDay, true);
+  const liveLegacy = liveConfiguration(laterDay, false);
+  const coupledDraft = { ...configuration(true, laterDay), published_map_id: eventMap, configuration_revision: 2 };
+  const sameIdAsTeam = { ...liveDetached, draft_id: template, draft: { ...detachedDraftRow(1), id: template } };
+  for (const invalid of [
+    { ...liveDetached, published_map_id: null },
+    coupledDraft,
+    sameIdAsTeam,
+    { ...liveDetached, published_draft_revision: 2 },
+    { ...liveDetached, configuration_revision: 4 },
+    { ...liveLegacy, source_template_id: other },
+    { ...liveLegacy, source_template_revision: 6 },
+    liveConfiguration(firstDay, true),
+  ]) {
     const { client } = fixture(() => ({ data: invalid, error: null }));
     await assert.rejects(applyMapTemplateRevision(client, activityScope, input));
   }

@@ -100,8 +100,11 @@ export default function EventMaps({ client, teamId, eventId, appliedMapId, appli
     {maps.status === 'ready' && (selected ? <>
       <EventMapSelector maps={visibleMaps} selectedMapId={selected.id} showDate={day === undefined} onChange={setSelectedId} />
       <dl className="event-map-meta">
-        <div><dt>地图</dt><dd>{selected.name}</dd></div>
-        <div><dt>套用版本</dt><dd>{selected.template ? `v${selected.template.version}` : '暂不可读'}</dd></div>
+        <div><dt>活动地图</dt><dd>
+          <span className="event-map-name">{selected.name}</span>
+          <span className="event-map-independent-badge">活动独立地图</span>
+        </dd></div>
+        <div><dt>现场快照</dt><dd>{selected.template ? `第 ${selected.template.version} 版` : '暂不可读'}</dd></div>
       </dl>
       <div className="map-draft-actions">
         <button type="button" className="primary" disabled={disabled} onClick={() => onEventField({ teamId, eventId, mapId: selected.id })}>
@@ -111,7 +114,7 @@ export default function EventMaps({ client, teamId, eventId, appliedMapId, appli
       {disabled && <p className="event-map-note" role="status">当前地图编辑或云端操作尚未完成，完成后即可进入现场。</p>}
       <BoothPreview key={selected.id} client={client} teamId={teamId} eventId={eventId} mapId={selected.id} mapName={selected.name} />
     </> : <div className="environment-empty event-maps-empty" role="status">
-      <MapPin size={22} /><h3>{dayNumber ? '当天还未套用地图' : '当前还未套用地图'}</h3><p>{canManage ? '在地图工作区为对应的日期和展厅套用一份模板，即可进入活动现场。' : '可以联系活动管理者核对地图套用状态。'}</p>
+      <MapPin size={22} /><h3>{dayNumber ? '当天还未套用地图' : '当前还未套用地图'}</h3><p>{canManage ? '在地图工作区从团队模板库复制套用对应日期和展厅的模板，即可进入活动现场。' : '可以联系活动管理者核对地图套用状态。'}</p>
     </div>)}
   </section>;
 }

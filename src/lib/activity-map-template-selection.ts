@@ -67,11 +67,21 @@ export async function loadAppliedActivityMapTemplates(client: SupabaseClient, sc
   }, errorMessage);
 
   const seen = new Set<string>();
+  const expectedEventId = selected.eventId.toLowerCase();
   return rows.map(row => {
     if (!row || !isEventDay(row.event_day) ||
       typeof row.hall_id !== 'string' || typeof row.published !== 'boolean') throw new Error(errorMessage);
     const key = `${row.event_day ?? ''}:${row.hall_id}`;
-    const template = decodeCloudMapDraftRow(row.template, { ...selected, eventId: null });
+    const rawTemplate = row.template && typeof row.template === 'object' ? row.template as { event_id?: unknown } : null;
+    let templateScope: CloudMapScope;
+    if (rawTemplate?.event_id === expectedEventId) {
+      templateScope = selected;
+    } else if (rawTemplate?.event_id === null) {
+      templateScope = { ...selected, eventId: null };
+    } else {
+      throw new Error(errorMessage);
+    }
+    const template = decodeCloudMapDraftRow(row.template, templateScope);
     if (seen.has(key) || template.hallId !== row.hall_id) throw new Error(errorMessage);
     seen.add(key);
     return { eventDay: row.event_day, template, published: row.published };
