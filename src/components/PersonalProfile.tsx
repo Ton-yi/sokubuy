@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
   Camera,
@@ -9,6 +9,7 @@ import {
   ImagePlus,
   KeyRound,
   Pencil,
+  Plus,
   RotateCcw,
   Trash2,
   UserRound,
@@ -47,7 +48,7 @@ import { operationId } from '../lib/id.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
-import { validateUploadImageInput } from '../lib/upload-image.ts';
+import { acceptsUploadImageType, validateUploadImageInput } from '../lib/upload-image.ts';
 import { Button } from '../ui/index.ts';
 import AvatarCropDialog from './AvatarCropDialog.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -87,6 +88,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   const bioDirtyRef = useRef(false);
   const [bioDragging, setBioDragging] = useState(false);
   const bioDragDepth = useRef(0);
+  const [avatarDragging, setAvatarDragging] = useState(false);
+  const avatarDragDepth = useRef(0);
+  const [avatarCircleDragging, setAvatarCircleDragging] = useState(false);
+  const avatarCircleDragDepth = useRef(0);
 
   const [savedProfile, setSavedProfile] = useState<AccountProfileDetails | null>(null);
   const [savedBioUrls, setSavedBioUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -294,6 +299,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
     changeEditing(false);
     setFile(undefined);
     setRemoveAvatar(false);
+    setAvatarDragging(false);
+    avatarDragDepth.current = 0;
+    setAvatarCircleDragging(false);
+    avatarCircleDragDepth.current = 0;
     bioDirtyRef.current = false;
     setError('');
     setAvatarError('');
@@ -352,6 +361,35 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   async function handleChosenFile(chosen: File) {
     setRemoveAvatar(false);
     await openCropForFile(chosen, 'new');
+  }
+
+  function handleAvatarDropOrPasteFiles(files: File[]) {
+    if (busy || decodingAvatar) return;
+    if (files.length > 1) {
+      setError('请一次添加一张头像图片。');
+      return;
+    }
+    const [chosen] = files;
+    if (!chosen || !acceptsUploadImageType(chosen.type)) {
+      setError('请选择、拖入或粘贴图片。');
+      return;
+    }
+    void handleChosenFile(chosen);
+  }
+
+  function handleAvatarPaste(event: ClipboardEvent<HTMLElement>) {
+    event.preventDefault();
+    if (busy || decodingAvatar) return;
+    const clipboard = event.clipboardData;
+    const files = Array.from(clipboard.files).filter(candidate => acceptsUploadImageType(candidate.type));
+    if (!files.length) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind !== 'file' || !acceptsUploadImageType(item.type)) continue;
+        const pasted = item.getAsFile();
+        if (pasted) files.push(pasted);
+      }
+    }
+    handleAvatarDropOrPasteFiles(files);
   }
 
   async function handleClickExistingAvatar() {
@@ -477,7 +515,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         setCropOpen(true);
       } catch {
         if (!controller.signal.aborted) {
-          setError('当前外部头像受跨域限制无法直接裁切，请点击右下角相机图标选择本地图片。');
+          setError('当前外部头像受跨域限制无法直接裁切，请点击「选择新图片」或拖入、粘贴本地图片。');
         }
       } finally {
         if (decodeActive.current === controller) {
@@ -786,15 +824,41 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
 
   return <section className="personal-profile" aria-label="个人档案" aria-busy={busy || decodingAvatar}>
     <div className="personal-profile-identity">
-      <div className="personal-profile-avatar" data-interactive={editing || undefined}>
+      <div
+        className="personal-profile-avatar"
+        data-interactive={editing || undefined}
+        data-dragging={editing && avatarCircleDragging || undefined}
+      >
         {editing ? (
           <button
             type="button"
             className="personal-profile-avatar-trigger"
+            data-dragging={avatarCircleDragging || undefined}
             disabled={busy || decodingAvatar}
-            aria-label={hasExistingOrStagedAvatar ? '点击重新裁切现有头像' : '点击选择头像图片'}
-            title={hasExistingOrStagedAvatar ? '点击重新裁切头像' : '选择头像图片'}
+            aria-label={hasExistingOrStagedAvatar ? '点击重新裁切现有头像，或拖入图片更换头像' : '点击选择或拖入头像图片'}
+            title={hasExistingOrStagedAvatar ? '点击重新裁切头像，或拖入新图片上传' : '选择或拖入头像图片'}
             onClick={() => void handleClickExistingAvatar()}
+            onDragEnter={event => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              avatarCircleDragDepth.current += 1;
+              if (!busy && !decodingAvatar) setAvatarCircleDragging(true);
+            }}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = busy || decodingAvatar ? 'none' : 'copy';
+            }}
+            onDragLeave={() => {
+              avatarCircleDragDepth.current = Math.max(0, avatarCircleDragDepth.current - 1);
+              if (avatarCircleDragDepth.current === 0) setAvatarCircleDragging(false);
+            }}
+            onDrop={event => {
+              avatarCircleDragDepth.current = 0;
+              setAvatarCircleDragging(false);
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              handleAvatarDropOrPasteFiles(Array.from(event.dataTransfer.files));
+            }}
           >
             {displayedAvatar ? (
               <img
@@ -809,7 +873,13 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
               <UserRound size={28} aria-hidden="true" />
             )}
             <span className="personal-profile-avatar-scrim" aria-hidden="true">
-              {hasExistingOrStagedAvatar ? <Crop size={16} /> : <Camera size={16} />}
+              {avatarCircleDragging ? (
+                <Plus size={26} strokeWidth={2.4} />
+              ) : hasExistingOrStagedAvatar ? (
+                <Crop size={16} />
+              ) : (
+                <Camera size={16} />
+              )}
             </span>
           </button>
         ) : displayedAvatar ? (
@@ -823,18 +893,6 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           <span aria-hidden="true">{[...name][0]}</span>
         ) : (
           <UserRound size={28} aria-hidden="true" />
-        )}
-        {editing && (
-          <button
-            type="button"
-            className="personal-profile-avatar-edit"
-            aria-label="更换头像图片"
-            title="选择新图片"
-            disabled={busy || decodingAvatar}
-            onClick={() => pickFile.current?.click()}
-          >
-            <Camera size={14} aria-hidden="true" />
-          </button>
         )}
       </div>
       <div className="personal-profile-heading">
@@ -917,7 +975,42 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           }}
         />
 
-        <div className="personal-profile-avatar-controls">
+        <div
+          className="personal-profile-avatar-controls"
+          data-dragging={avatarDragging || undefined}
+          onPaste={handleAvatarPaste}
+          onDragEnter={event => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            avatarDragDepth.current += 1;
+            if (!busy && !decodingAvatar) setAvatarDragging(true);
+          }}
+          onDragOver={event => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = busy || decodingAvatar ? 'none' : 'copy';
+          }}
+          onDragLeave={() => {
+            avatarDragDepth.current = Math.max(0, avatarDragDepth.current - 1);
+            if (avatarDragDepth.current === 0) setAvatarDragging(false);
+          }}
+          onDrop={event => {
+            avatarDragDepth.current = 0;
+            setAvatarDragging(false);
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            handleAvatarDropOrPasteFiles(Array.from(event.dataTransfer.files));
+          }}
+        >
+          <input
+            type="text"
+            value=""
+            onChange={() => {}}
+            disabled={busy || decodingAvatar}
+            autoComplete="off"
+            inputMode="none"
+            className="personal-profile-avatar-paste-input"
+            aria-label="头像上传区：支持拖拽或粘贴剪贴板图片"
+          />
           <div className="personal-profile-avatar-controls-head">
             <span className="personal-profile-field-label">头像</span>
             <div className="personal-profile-avatar-toolbar">
@@ -990,8 +1083,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           ) : (
             <p className="personal-profile-avatar-hint">
               {hasExistingOrStagedAvatar
-                ? '点击上方头像本身即可直接重新裁切 1:1 选框，或选择新图片上传。'
-                : '选择图片后经 1:1 裁切确认，保存时自动压缩至最长边 320 像素。'}
+                ? '点击上方头像可直接重新裁切 1:1 选框；可点击此处粘贴（Ctrl/⌘+V）或拖入新图片上传。'
+                : '可点击此处粘贴（Ctrl/⌘+V）、拖入或选择图片，经 1:1 裁切后自动压缩至 320 像素。'}
             </p>
           )}
         </div>
