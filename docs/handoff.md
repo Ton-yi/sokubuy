@@ -1,6 +1,6 @@
 # 开发接续
 
-更新于 2026-11-29（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2026-12-03（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
@@ -8,13 +8,21 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 由独立 Cloudflare 正式 Worker `sokubuy` 承载，共享预览 `sokubuy-preview` 与正式站均随 `main` 自动发布。v0.3.0 的功能合入基线为 `43b1446f75519e05586e793f705ed51e8f8164ed`（PR #36–#40，覆盖 Stage 8F／8I／8L／8M／8N，连同 v0.2.1 的 PR #18–#34 完成全部 Stage 8 蓝图与现场实战收尾），版本号在 `chore/release-v0.3.0` 收尾，合入后核对两站的部署提交。2026-11-20 切域基线为 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，回退配置见[托管迁移记录](hosting-migration.md)。 |
-| 数据库与函数 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。v0.3.0 在 v0.2.1 之后新增 3 份向后兼容增量迁移（Stage 8F `20261128080000_customer_portal_realtime_and_chat.sql`、Stage 8L `20261128120000_event_customer_rename_merge.sql`、Stage 8M `20261129100000_customer_portal_stage_8m.sql`；Stage 8I 与 8N 为纯前端无新增迁移），均已应用至托管库并通过回滚交易验证，最新已套用迁移为 `20261129100000_customer_portal_stage_8m.sql`（托管版本 `20261129100000`）。Edge Functions `customer-portal-demand-images` 与 `customer-portal-chat-images`（均 `--no-verify-jwt`／`verify_jwt = false`）已部署启用，原 `stallrun-field-push` 保持运行。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 由独立 Cloudflare 正式 Worker `sokubuy` 承载，共享预览 `sokubuy-preview` 与正式站均随 `main` 自动发布。v0.4.0 的功能合入基线为 `39dbdf29d6f74720effd1cb7552a8fbf32b55d9a`（PR #42–#60），版本号在 `chore/release-v0.4.0` 收尾，合入后核对两站的部署提交。2026-11-20 切域基线为 `9e840f8e2b998c16addffa7c3bbcc1bb10fda395`，回退配置见[托管迁移记录](hosting-migration.md)。 |
+| 数据库与函数 | Supabase `stallrun-staging`（`muatxhjhpynhkpogkbog`，东京）。v0.4.0 在 v0.3.0 之后新增 8 份向后兼容增量迁移（Stage 9A `20261130040000_field_completion_deferral_sync.sql`、五档优先级 `20261130150000_five_tier_priority_and_portal_controls.sql`、摊位商品预设与归并 `20261201020000_booth_product_presets_and_merge.sql`、公开招单母链接 `20261201120000_customer_portal_public_intake.sql`、S3 对象存储底座 `20261201180000_media_objects_s3_foundation.sql`、至活动结束有效期 `20261201200000_customer_portal_intake_until_event_end.sql`、推文 AI 填单底座 `20261202020000_tweet_ai_autofill.sql`、地图模板库解耦 `20261202140000_map_library_decouple.sql`），均已应用至托管库并与远端迁移历史一致，最新已套用迁移为 `20261202140000_map_library_decouple.sql`（托管版本 `20261202140000`）。新增 Edge Functions `media-storage-gateway`（v8）与 `tweet-ai-autofill`（v10），并更新 `customer-portal-demand-images`（v10）与 `customer-portal-chat-images`（v9），均以 `--no-verify-jwt`／`verify_jwt = false` 部署启用，原 `stallrun-field-push`（v8）保持运行。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
+
+v0.4.0（PR #42–#60）已合入以下功能。
+
+- **现场完成与对账状态同步、跨端痛点快修与桌面三栏对账（Stage 9A，PR #42–#44）**：修复现场摊位完成、滞后结案与对账结算「待处理」状态脱节及离线重放对齐；补齐任务批量勾选模式切换、活动目录「全部团队」标签、桌面／移动端边缘手势侧划导航（含 iOS 边缘保留与横向滚动让渡）、手机客户端横向溢出与宽屏活动设置排版；桌面对照与结算页升级三栏布局，并抽离共用搜索式下拉组件（`FilterPopoverSelect`）复用至任务管理页指派成员与客户筛选。
+- **五档优先级体系、摊位商品预设归并、动态图片压缩与外部 S3 对象存储底座（PR #45–#48、#50）**：图片上传升级为动态五档自适应压缩并将展厅底图上限提升至 `12,288px`；优先级体系扩展至五档（含活动级优先级模式与客户摊位优先级控权），任务管理与活动设置升级五档色阶胶囊与分段选择器；新增摊位已有商品预设选填与现场同名商品规范化归并（含草稿迁移与客户端隐私边界保护）；落地外部 S3／CloudFront 对象存储底座与 Edge Function `media-storage-gateway`，统一纳管 9 处媒体存储桶与受控签名网关。
+- **公开招单母链接与「至活动结束」有效期（PR #49、#51）**：新增公开招单母链接（`public_intake`）、同名客户短码尾码防撞与 6 位找回码（PIN）自助找回机制；管理端将公开母链接融入新建分享入口并完整复用通用分享设置组件，新增「至活动结束（`until_event_end`）」子链接有效期模式。
+- **Twitter/X 推文与品书 AI 自动填单全端闭环与手机抽屉修复（PR #52–#55、#59、#60）**：启用 Edge Function `tweet-ai-autofill`，支持推文抓取、四模型多模态解析、TokenRouter 多模型网关与可排序通道回退、脱敏诊断日志、配额缓存及客户补空（fill-if-empty）品书图上传；全端落地 AI 填单面板、模型芯片横向滚动、Canvas 暗房单品裁切、默认识图与文本框内嵌图片上传、桌面任务管理顶栏 AI 三合一快捷输入与统一确认弹窗闭环，同时修复全站手机底部抽屉双标题与展开收起布局问题。
+- **地图编辑器安全退出、模板库解耦回存与 1:1 头像裁切同步（PR #56–#58、#60）**：实现活动地图与团队模板库解耦（Copy & Detach）、校验告警下安全退出与未保存首稿清理，并将「回存至地图模板库」重做为宽幅团队模板库保存模式面板；个人档案头像复用底图上传管线，重构为原图自由框选 1:1 缩放裁切器并实现侧栏头像实时同步。
 
 v0.3.0（Stage 8 统一封版：Stage 8F／8I／8L／8M／8N，PR #36–#40）已合入以下功能。
 
@@ -70,7 +78,7 @@ v0.1.107 将显示名称改为「即売会オーダーメイド」（简称「�
 | 事项 | 接续点 |
 | --- | --- |
 | M3aki2026 地图 | 「第一展示場」现场仍使用修订 150，修订 158 已挂到活动。由管理员在「活动地图 → 第一展示場 → 确认套用」操作，套用前核对活动日期与底图不透明度变化。 |
-| 真机验收 | iPhone Safari 及主屏幕应用的四种主题色与深浅模式、任务侧划方向锁与单动作直触、跨低档拖动与重新接手、X App 深度链接跳转、对照高清长图系统分享、设置子抽屉、云端路线手势、客户自主管理与任务管理手机触屏壳层、客户端聊天发图，以及路线实跑跳站／双按钮组四角布局／低中档备注摘要条与待办三态复合筛选弹窗。另待验证搜索键盘、系统截图拖放、横竖屏图片手势，以及双账号双手机的键盘、相机和锁屏通知。音量键处理已接入浏览器事件。 |
+| 真机验收 | iPhone Safari 及主屏幕应用的四种主题色与深浅模式、任务侧划方向锁与单动作直触、跨低档拖动与重新接手、X App 深度链接跳转、对照高清长图系统分享、设置子抽屉、云端路线手势、客户自主管理与任务管理手机触屏壳层、客户端聊天发图、路线实跑跳站／双按钮组四角布局／低中档备注摘要条与待办三态复合筛选弹窗，以及 v0.4.0 新增的 iOS 边缘手势导航、全站手机底部抽屉单标题与 AI 展开布局、公开招单母链接与 6 位找回码、推文与品书 AI 填单及 Canvas 触控裁切、S3／CloudFront 媒体签名上传与预览、1:1 原图自由框选头像裁切与侧栏同步。另待验证搜索键盘、系统截图拖放、横竖屏图片手势，以及双账号双手机的键盘、相机和锁屏通知。音量键处理已接入浏览器事件。 |
 | 离线和部署 | 完整离线启动、其他写入类型的离线恢复，以及独立生产环境和备份监控。 |
 | 更名收尾 | 推送标题迁移已应用（托管版本 `20261120131120`）。Google OAuth 同意屏幕的应用名称、Supabase 邮件模板与项目显示名仍在各自后台按需修改。导出文件名保留 `stallrun-*`。 |
 
