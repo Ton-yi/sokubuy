@@ -69,7 +69,7 @@ import TeamEventAccessPanel, { ActivityCreationPassphraseField, ActivityPassphra
 import { createAccessSettingsDraftCache, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
 import { EventDayAccessDenied, loadMyEventDayScope } from '../lib/event-day-access.ts';
 import { loadTeamMembers, type TeamMember } from '../lib/team-members.ts';
-import { accountDisplayName } from '../lib/account-profile.ts';
+import { accountAvatarPath, accountDisplayName, loadAccountAvatar } from '../lib/account-profile.ts';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, {
   type WorkspaceShellBreadcrumbItem,
@@ -583,6 +583,63 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       subscription.unsubscribe();
     };
   }, [client, reload]);
+
+  const userAvatarPath = user ? accountAvatarPath(user) : undefined;
+  const userAvatarKey = user && userAvatarPath ? `${user.id}:${userAvatarPath}` : undefined;
+  const [userAvatar, setUserAvatar] = useState<{ key: string; url: string } | undefined>(undefined);
+  const userAvatarRef = useRef<{ key: string; url: string } | undefined>(undefined);
+  const expectedAvatarKeyRef = useRef<string | undefined>(userAvatarKey);
+  expectedAvatarKeyRef.current = userAvatarKey;
+
+  const replaceUserAvatar = useCallback((next: { key: string; url: string } | undefined) => {
+    const previous = userAvatarRef.current;
+    if (previous && previous.url !== next?.url) {
+      URL.revokeObjectURL(previous.url);
+    }
+    userAvatarRef.current = next;
+    setUserAvatar(next);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (userAvatarRef.current) {
+        URL.revokeObjectURL(userAvatarRef.current.url);
+        userAvatarRef.current = undefined;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!client || !user || !userAvatarKey) {
+      replaceUserAvatar(undefined);
+      return;
+    }
+    if (userAvatarRef.current?.key === userAvatarKey) {
+      return;
+    }
+    replaceUserAvatar(undefined);
+    const controller = new AbortController();
+    void loadAccountAvatar(client, user, controller.signal)
+      .then(blob => {
+        if (!blob || controller.signal.aborted || verifiedUserId.current !== user.id || expectedAvatarKeyRef.current !== userAvatarKey) {
+          return;
+        }
+        if (userAvatarRef.current?.key === userAvatarKey) return;
+        if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+        const url = URL.createObjectURL(blob);
+        replaceUserAvatar({ key: userAvatarKey, url });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && expectedAvatarKeyRef.current === userAvatarKey) {
+          replaceUserAvatar(undefined);
+        }
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [client, user, userAvatarKey, replaceUserAvatar]);
+
+  const userAvatarUrl = userAvatarKey && userAvatar?.key === userAvatarKey ? userAvatar.url : undefined;
 
   async function signOut() {
     if (!client || busy || mutation.current) return;
@@ -1737,6 +1794,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           name: userDisplayName,
           subtitle: userSubtitle,
           initial: userInitial,
+          avatarUrl: userAvatarUrl,
           onClick: () => {
             setPersonalSection('home');
             onProfile();
@@ -1917,9 +1975,28 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           ) : <>
             <div className="ws-profile-grid">
               <div className="ws-profile-main">
-                <PersonalProfile key={user.id} client={client} user={user} onUpdated={updated => {
-                  if (updated.id === verifiedUserId.current) setUser(updated);
-                }} onBusyChange={onProfileBusy} onEditChange={onProfileFormOpen} />
+                <PersonalProfile
+                  key={user.id}
+                  client={client}
+                  user={user}
+                  onUpdated={updated => {
+                    if (updated.id === verifiedUserId.current) setUser(updated);
+                  }}
+                  onAvatarUpdated={(updatedUserId, avatarPath, blob) => {
+                    if (updatedUserId !== verifiedUserId.current) return;
+                    const nextKey = avatarPath ? `${updatedUserId}:${avatarPath}` : undefined;
+                    expectedAvatarKeyRef.current = nextKey;
+                    if (!nextKey) {
+                      replaceUserAvatar(undefined);
+                      return;
+                    }
+                    if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                      replaceUserAvatar({ key: nextKey, url: URL.createObjectURL(blob) });
+                    }
+                  }}
+                  onBusyChange={onProfileBusy}
+                  onEditChange={onProfileFormOpen}
+                />
                 <div className="ws-profile-actions-bar">
                   <Button variant="ghost" size="sm" scene="crisp" disabled={busy || accessDraft} onClick={refreshWorkspace}>
                     <RefreshCw size={14} aria-hidden="true" />刷新

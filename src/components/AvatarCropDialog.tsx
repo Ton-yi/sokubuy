@@ -5,25 +5,26 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Crop, Trash2 } from 'lucide-react';
 import {
-  AVATAR_CROP_BUTTON_ZOOM_STEP,
-  AVATAR_CROP_MAX_ZOOM,
-  AVATAR_CROP_MIN_ZOOM,
-  AVATAR_CROP_ZOOM_STEP,
-  avatarCropImageStyle,
+  avatarCropBoxStyle,
+  avatarCropCornerPoint,
   clampAvatarCropState,
-  computeWheelZoomMultiplier,
-  createInitialAvatarCropState,
-  panAvatarCrop,
+  createAvatarCropFromDrag,
+  createCenteredAvatarCrop,
+  isValidAvatarCropState,
+  moveAvatarCrop,
   renderCroppedAvatarFile,
-  zoomAvatarCropAtPoint,
-  zoomAvatarCropCentered,
+  resizeAvatarCropFromCorner,
+  scaleAvatarCropCentered,
+  type AvatarCropCorner,
   type AvatarCropPoint,
   type AvatarCropState,
+  type AvatarImageSize,
   type DecodedAvatarSource,
 } from '../lib/avatar-crop.ts';
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/index.ts';
@@ -42,10 +43,45 @@ export type AvatarCropPanelProps = {
   description?: string;
 };
 
-function isInitialCropState(state: AvatarCropState): boolean {
-  return Math.abs(state.zoom - AVATAR_CROP_MIN_ZOOM) < 1e-4
-    && Math.abs(state.offsetX) < 1e-4
-    && Math.abs(state.offsetY) < 1e-4;
+const CORNERS: readonly AvatarCropCorner[] = ['nw', 'ne', 'sw', 'se'] as const;
+const CORNER_LABELS: Record<AvatarCropCorner, string> = {
+  nw: '调整左上角',
+  ne: '调整右上角',
+  sw: '调整左下角',
+  se: '调整右下角',
+};
+
+const DRAW_THRESHOLD_CSS = 4;
+
+type GestureKind = 'draw' | 'move' | 'resize';
+type GestureState = {
+  pointerId: number;
+  kind: GestureKind;
+  startCss: AvatarCropPoint;
+  startImage: AvatarCropPoint;
+  started: boolean;
+  corner?: AvatarCropCorner;
+  moveBase?: AvatarCropState;
+};
+
+function cssToImagePoint(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  imageSize: AvatarImageSize,
+): AvatarCropPoint {
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { x: 0, y: 0 };
+  }
+  return {
+    x: ((clientX - rect.left) / rect.width) * imageSize.width,
+    y: ((clientY - rect.top) / rect.height) * imageSize.height,
+  };
+}
+
+function formatSizePx(size: number): string {
+  const rounded = Math.round(size);
+  return `${rounded} × ${rounded} px`;
 }
 
 export function AvatarCropPanel({
@@ -58,195 +94,219 @@ export function AvatarCropPanel({
   confirmLabel = '确认裁切',
   cancelLabel = '取消',
   title = '裁切头像',
-  description = '拖动图片调整位置，滚轮或双指缩放。最终输出 1:1 正方形头像。',
+  description = '在原图上拖动框选 1:1 正方形头像区域，拖动选框移动或拉动四角调整大小。',
 }: AvatarCropPanelProps) {
   const headingId = useId();
   const descriptionId = useId();
-  const imageSize = useMemo(
+  const imageSize = useMemo<AvatarImageSize>(
     () => ({ width: source.width, height: source.height }),
     [source.width, source.height],
   );
 
-  const [state, setState] = useState<AvatarCropState>(() =>
-    initialState ? clampAvatarCropState(imageSize, initialState) : createInitialAvatarCropState());
-  const [viewportSize, setViewportSize] = useState(0);
+  const [selection, setSelection] = useState<AvatarCropState | null>(() => {
+    if (!isValidAvatarCropState(imageSize, initialState)) return null;
+    return clampAvatarCropState(imageSize, initialState);
+  });
   const [interacting, setInteracting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const pointers = useRef(new Map<number, AvatarCropPoint>());
-  const gesture = useRef<{ lastSingle: AvatarCropPoint | null; lastDistance: number; lastMid: AvatarCropPoint | null }>({
-    lastSingle: null,
-    lastDistance: 0,
-    lastMid: null,
-  });
+  const imageRef = useRef<HTMLImageElement>(null);
+  const gestureRef = useRef<GestureState | null>(null);
+  const selectionRef = useRef<AvatarCropState | null>(selection);
+  selectionRef.current = selection;
   const abortRef = useRef<AbortController | undefined>(undefined);
   const busyCallbackRef = useRef(onBusyChange);
   busyCallbackRef.current = onBusyChange;
-  const stateRef = useRef(state);
-  stateRef.current = state;
 
   useEffect(() => {
-    setState(initialState ? clampAvatarCropState(imageSize, initialState) : createInitialAvatarCropState());
+    if (!isValidAvatarCropState(imageSize, initialState)) {
+      setSelection(null);
+    } else {
+      setSelection(clampAvatarCropState(imageSize, initialState));
+    }
     setError('');
     setInteracting(false);
-    pointers.current.clear();
-    gesture.current = { lastSingle: null, lastDistance: 0, lastMid: null };
+    gestureRef.current = null;
   }, [source.url, imageSize, initialState]);
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-      busyCallbackRef.current?.(false);
-    };
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    busyCallbackRef.current?.(false);
   }, []);
 
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const syncSize = () => {
-      const width = el.getBoundingClientRect().width || el.clientWidth;
-      if (Number.isFinite(width) && width > 0) setViewportSize(width);
-    };
-    syncSize();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(entries => {
-      for (const entry of entries) {
-        const size = entry.contentRect.width;
-        if (Number.isFinite(size) && size > 0) setViewportSize(size);
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
+  const getImageRect = useCallback((): DOMRect | null => {
+    const img = imageRef.current;
+    if (img) {
+      const rect = img.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return rect;
+    }
+    const stage = stageRef.current;
+    if (stage) {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return rect;
+    }
+    return null;
   }, []);
 
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const onWheel = (event: WheelEvent) => {
+  const endGesture = useCallback((event?: ReactPointerEvent<HTMLElement>) => {
+    const gesture = gestureRef.current;
+    if (gesture && event) {
+      try { event.currentTarget.releasePointerCapture(gesture.pointerId); } catch { /* already released */ }
+    }
+    gestureRef.current = null;
+    setInteracting(false);
+  }, []);
+
+  function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (busy) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const rect = getImageRect();
+    if (!rect) return;
+    const target = event.target as HTMLElement | null;
+    const handleEl = target?.closest<HTMLElement>('[data-crop-handle]');
+    const boxEl = target?.closest<HTMLElement>('[data-crop-box]');
+
+    const startCss: AvatarCropPoint = { x: event.clientX, y: event.clientY };
+    const startImage = cssToImagePoint(event.clientX, event.clientY, rect, imageSize);
+
+    if (handleEl) {
+      const corner = handleEl.dataset.cropHandle as AvatarCropCorner | undefined;
+      const current = selectionRef.current;
+      if (!corner || !current) return;
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
+      gestureRef.current = {
+        pointerId: event.pointerId,
+        kind: 'resize',
+        startCss,
+        startImage,
+        started: true,
+        corner,
+        moveBase: current,
+      };
+      setInteracting(true);
       event.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const px = event.clientX - rect.left;
-      const py = event.clientY - rect.top;
-      const multiplier = computeWheelZoomMultiplier(event.deltaY, event.deltaMode, event.ctrlKey);
-      if (multiplier === 1 || rect.width <= 0) return;
-      setState(previous => zoomAvatarCropAtPoint(imageSize, previous, previous.zoom * multiplier, { x: px, y: py }, { x: px, y: py }, rect.width));
+      event.stopPropagation();
+      return;
+    }
+
+    if (boxEl && selectionRef.current) {
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
+      gestureRef.current = {
+        pointerId: event.pointerId,
+        kind: 'move',
+        startCss,
+        startImage,
+        started: true,
+        moveBase: selectionRef.current,
+      };
+      setInteracting(true);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
+    gestureRef.current = {
+      pointerId: event.pointerId,
+      kind: 'draw',
+      startCss,
+      startImage,
+      started: false,
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [imageSize]);
-
-  const stageCoords = useCallback((event: ReactPointerEvent<HTMLDivElement>): AvatarCropPoint => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
-  }, []);
-
-  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (busy || (event.pointerType === 'mouse' && event.button !== 0)) return;
-    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* synthetic or unsupported capture */ }
-    const point = stageCoords(event);
-    pointers.current.set(event.pointerId, point);
-    const active = [...pointers.current.values()];
-    if (active.length >= 2) {
-      const [a, b] = active;
-      gesture.current.lastDistance = Math.hypot(a.x - b.x, a.y - b.y);
-      gesture.current.lastMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      gesture.current.lastSingle = null;
-    } else {
-      gesture.current.lastSingle = point;
-      gesture.current.lastDistance = 0;
-      gesture.current.lastMid = null;
-    }
-    setInteracting(true);
+    event.preventDefault();
   }
 
-  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!pointers.current.has(event.pointerId)) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const point: AvatarCropPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    pointers.current.set(event.pointerId, point);
-    const active = [...pointers.current.values()];
-    const vp = rect.width > 0 ? rect.width : viewportSize;
-    if (active.length >= 2) {
-      const [a, b] = active;
-      const distance = Math.hypot(a.x - b.x, a.y - b.y);
-      const mid: AvatarCropPoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const prevDistance = gesture.current.lastDistance;
-      const prevMid = gesture.current.lastMid ?? mid;
-      if (prevDistance > 0 && vp > 0) {
-        const ratio = distance / prevDistance;
-        setState(previous => zoomAvatarCropAtPoint(imageSize, previous, previous.zoom * ratio, prevMid, mid, vp));
+  function handleStagePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const rect = getImageRect();
+    if (!rect) return;
+    const currentImage = cssToImagePoint(event.clientX, event.clientY, rect, imageSize);
+
+    if (gesture.kind === 'draw') {
+      const dx = event.clientX - gesture.startCss.x;
+      const dy = event.clientY - gesture.startCss.y;
+      if (!gesture.started) {
+        if (Math.hypot(dx, dy) < DRAW_THRESHOLD_CSS) return;
+        gesture.started = true;
+        setInteracting(true);
       }
-      gesture.current.lastDistance = distance;
-      gesture.current.lastMid = mid;
-      gesture.current.lastSingle = null;
-    } else {
-      const prev = gesture.current.lastSingle;
-      if (prev && vp > 0) {
-        const dx = point.x - prev.x;
-        const dy = point.y - prev.y;
-        if (dx !== 0 || dy !== 0) {
-          setState(previous => panAvatarCrop(imageSize, previous, { x: dx, y: dy }, vp));
-        }
-      }
-      gesture.current.lastSingle = point;
-      gesture.current.lastDistance = 0;
-      gesture.current.lastMid = null;
+      const next = createAvatarCropFromDrag(imageSize, gesture.startImage, currentImage);
+      if (next) setSelection(next);
+      event.preventDefault();
+      return;
+    }
+
+    if (gesture.kind === 'move' && gesture.moveBase) {
+      const delta: AvatarCropPoint = {
+        x: currentImage.x - gesture.startImage.x,
+        y: currentImage.y - gesture.startImage.y,
+      };
+      setSelection(moveAvatarCrop(imageSize, gesture.moveBase, delta));
+      event.preventDefault();
+      return;
+    }
+
+    if (gesture.kind === 'resize' && gesture.corner && gesture.moveBase) {
+      const origCorner = avatarCropCornerPoint(gesture.moveBase, gesture.corner);
+      const displacedCorner: AvatarCropPoint = {
+        x: origCorner.x + (currentImage.x - gesture.startImage.x),
+        y: origCorner.y + (currentImage.y - gesture.startImage.y),
+      };
+      const next = resizeAvatarCropFromCorner(imageSize, gesture.moveBase, gesture.corner, displacedCorner);
+      setSelection(next);
+      event.preventDefault();
     }
   }
 
-  function releasePointer(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!pointers.current.has(event.pointerId)) return;
-    pointers.current.delete(event.pointerId);
-    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
-    const remaining = [...pointers.current.values()];
-    if (remaining.length === 1) {
-      gesture.current.lastSingle = remaining[0];
-      gesture.current.lastDistance = 0;
-      gesture.current.lastMid = null;
-    } else if (remaining.length >= 2) {
-      const [a, b] = remaining;
-      gesture.current.lastDistance = Math.hypot(a.x - b.x, a.y - b.y);
-      gesture.current.lastMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      gesture.current.lastSingle = null;
-    } else {
-      gesture.current.lastSingle = null;
-      gesture.current.lastDistance = 0;
-      gesture.current.lastMid = null;
-      setInteracting(false);
-    }
+  function handleStagePointerEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    endGesture(event);
   }
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (busy) return;
-    const rect = stageRef.current?.getBoundingClientRect();
-    const vp = rect && rect.width > 0 ? rect.width : viewportSize;
-    const step = event.shiftKey ? 24 : 8;
+    const current = selectionRef.current;
+    const shortEdge = Math.min(imageSize.width, imageSize.height);
+    const step = Math.max(1, Math.round(shortEdge * (event.shiftKey ? 0.05 : 0.015)));
+    const scaleStep = Math.max(1, Math.round(shortEdge * (event.shiftKey ? 0.08 : 0.03)));
     let handled = true;
     switch (event.key) {
+      case 'Enter':
+      case ' ':
+        if (!current) {
+          setSelection(createCenteredAvatarCrop(imageSize));
+          setError('');
+        } else {
+          handled = false;
+        }
+        break;
       case 'ArrowLeft':
-        setState(previous => panAvatarCrop(imageSize, previous, { x: -step, y: 0 }, vp || 1));
+        if (current) setSelection(moveAvatarCrop(imageSize, current, { x: -step, y: 0 }));
         break;
       case 'ArrowRight':
-        setState(previous => panAvatarCrop(imageSize, previous, { x: step, y: 0 }, vp || 1));
+        if (current) setSelection(moveAvatarCrop(imageSize, current, { x: step, y: 0 }));
         break;
       case 'ArrowUp':
-        setState(previous => panAvatarCrop(imageSize, previous, { x: 0, y: -step }, vp || 1));
+        if (current) setSelection(moveAvatarCrop(imageSize, current, { x: 0, y: -step }));
         break;
       case 'ArrowDown':
-        setState(previous => panAvatarCrop(imageSize, previous, { x: 0, y: step }, vp || 1));
+        if (current) setSelection(moveAvatarCrop(imageSize, current, { x: 0, y: step }));
         break;
       case '+':
       case '=':
-        setState(previous => zoomAvatarCropCentered(imageSize, previous, previous.zoom + AVATAR_CROP_BUTTON_ZOOM_STEP));
+        if (current) setSelection(scaleAvatarCropCentered(imageSize, current, scaleStep));
         break;
       case '-':
       case '_':
-        setState(previous => zoomAvatarCropCentered(imageSize, previous, previous.zoom - AVATAR_CROP_BUTTON_ZOOM_STEP));
+        if (current) setSelection(scaleAvatarCropCentered(imageSize, current, -scaleStep));
         break;
-      case '0':
-        setState(createInitialAvatarCropState());
+      case 'Delete':
+      case 'Backspace':
+        setSelection(null);
         break;
       default:
         handled = false;
@@ -254,30 +314,29 @@ export function AvatarCropPanel({
     if (handled) event.preventDefault();
   }
 
-  function zoomByButton(delta: number) {
-    setState(previous => zoomAvatarCropCentered(imageSize, previous, previous.zoom + delta));
+  function clearSelection() {
+    setSelection(null);
+    setError('');
   }
 
-  function setZoom(nextZoom: number) {
-    setState(previous => zoomAvatarCropCentered(imageSize, previous, nextZoom));
-  }
-
-  function resetCrop() {
-    setState(createInitialAvatarCropState());
-  }
+  const hasValidSelection = selection !== null && isValidAvatarCropState(imageSize, selection);
 
   async function handleConfirm() {
     if (busy) return;
+    if (!hasValidSelection || !selection) {
+      setError('请在原图上框选 1:1 头像区域后再确认。');
+      return;
+    }
     setBusy(true);
     busyCallbackRef.current?.(true);
     setError('');
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const clampedState = clampAvatarCropState(imageSize, stateRef.current);
-      const file = await renderCroppedAvatarFile(source, clampedState, controller.signal);
+      const clamped = clampAvatarCropState(imageSize, selection);
+      const file = await renderCroppedAvatarFile(source, clamped, controller.signal);
       if (controller.signal.aborted) return;
-      onConfirm(file, clampedState);
+      onConfirm(file, clamped);
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError(cause instanceof Error ? cause.message : '裁切失败，请重试。');
@@ -291,10 +350,12 @@ export function AvatarCropPanel({
     }
   }
 
-  const style = avatarCropImageStyle(imageSize, state, viewportSize);
-  const zoomPercent = Math.round(state.zoom * 100);
-  const atInitial = isInitialCropState(state);
-
+  const boxStyle: CSSProperties | undefined = selection
+    ? avatarCropBoxStyle(imageSize, selection) as CSSProperties
+    : undefined;
+  const statusText = hasValidSelection && selection
+    ? `已框选 ${formatSizePx(selection.size)}`
+    : '在原图上拖动框选 1:1 正方形头像区域';
   return (
     <section
       className="avatar-crop-panel"
@@ -308,86 +369,99 @@ export function AvatarCropPanel({
           <p id={descriptionId} className="avatar-crop-panel-description">{description}</p>
         </header>
       )}
-      <div
-        ref={stageRef}
-        className="avatar-crop-stage"
-        data-interacting={interacting || undefined}
-        role="application"
-        aria-label="头像裁切区域，方向键调整位置，加减键缩放，0 键重置。"
-        tabIndex={0}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={releasePointer}
-        onPointerCancel={releasePointer}
-        onLostPointerCapture={releasePointer}
-        onKeyDown={handleKeyDown}
-      >
-        <div className="avatar-crop-stage-canvas">
+
+      <div className="avatar-crop-stage-wrap">
+        <div
+          ref={stageRef}
+          className="avatar-crop-stage"
+          data-interacting={interacting || undefined}
+          data-has-selection={hasValidSelection || undefined}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerEnd}
+          onPointerCancel={handleStagePointerEnd}
+          onLostPointerCapture={handleStagePointerEnd}
+          onKeyDown={handleKeyDown}
+          tabIndex={0}
+          role="group"
+          aria-label="头像裁切舞台，拖动或按 Enter 创建 1:1 选区"
+        >
           <img
+            ref={imageRef}
             className="avatar-crop-image"
             src={source.url}
+            width={source.width}
+            height={source.height}
             alt=""
             draggable={false}
-            style={style}
           />
+
+          {selection && boxStyle && (
+            <>
+              <div className="avatar-crop-scrim" aria-hidden="true">
+                <div className="avatar-crop-scrim-cutout" style={boxStyle} />
+              </div>
+              <div
+                className="avatar-crop-box"
+                data-crop-box=""
+                data-interacting={interacting || undefined}
+                style={boxStyle}
+                role="application"
+                tabIndex={0}
+                aria-label="1:1 头像选区，方向键移动，加减键缩放，Delete 清除选区"
+              >
+                <div className="avatar-crop-circle-guide" aria-hidden="true" />
+                <div className="avatar-crop-grid" data-interacting={interacting || undefined} aria-hidden="true">
+                  <span /><span /><span /><span />
+                </div>
+                {CORNERS.map(corner => (
+                  <button
+                    key={corner}
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={CORNER_LABELS[corner]}
+                    className={`avatar-crop-handle avatar-crop-handle--${corner}`}
+                    data-crop-handle={corner}
+                  />
+                ))}
+              </div>
+            </>
+          )}
         </div>
-        <div className="avatar-crop-overlay" aria-hidden="true">
-          <div className="avatar-crop-overlay-circle" />
-          <div className="avatar-crop-overlay-grid" data-visible={interacting || undefined}>
-            <span /><span /><span /><span />
+        {!selection && (
+          <div className="avatar-crop-hint" aria-hidden="true">
+            <Crop size={14} aria-hidden="true" />
+            <span>在原图上拖动框选 1:1 正方形头像区域</span>
           </div>
-          <div className="avatar-crop-overlay-frame" />
+        )}
+      </div>
+
+      <div className="avatar-crop-toolbar" role="toolbar" aria-label="裁切工具列">
+        <div className="avatar-crop-status" aria-live="polite">
+          {hasValidSelection && selection ? (
+            <>
+              <span className="avatar-crop-size-badge ui-num">{formatSizePx(selection.size)}</span>
+              <span className="avatar-crop-status-hint">拖动选框移动，拉动四角调整大小</span>
+            </>
+          ) : (
+            <span className="avatar-crop-status-hint">{statusText}</span>
+          )}
         </div>
-      </div>
-      <div className="avatar-crop-controls">
         <Button
           type="button"
           variant="ghost"
           size="sm"
           scene="crisp"
-          aria-label="缩小"
-          disabled={busy || state.zoom <= AVATAR_CROP_MIN_ZOOM + 1e-4}
-          onClick={() => zoomByButton(-AVATAR_CROP_BUTTON_ZOOM_STEP)}
+          disabled={busy || !selection}
+          onClick={clearSelection}
+          aria-label="清除选区"
         >
-          <ZoomOut size={14} aria-hidden="true" />
-        </Button>
-        <input
-          type="range"
-          className="avatar-crop-range"
-          min={AVATAR_CROP_MIN_ZOOM}
-          max={AVATAR_CROP_MAX_ZOOM}
-          step={AVATAR_CROP_ZOOM_STEP}
-          value={state.zoom}
-          aria-label="缩放比例"
-          disabled={busy}
-          onChange={event => setZoom(Number(event.currentTarget.value))}
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          scene="crisp"
-          aria-label="放大"
-          disabled={busy || state.zoom >= AVATAR_CROP_MAX_ZOOM - 1e-4}
-          onClick={() => zoomByButton(AVATAR_CROP_BUTTON_ZOOM_STEP)}
-        >
-          <ZoomIn size={14} aria-hidden="true" />
-        </Button>
-        <span className="avatar-crop-zoom-value" aria-live="polite">{zoomPercent}%</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          scene="crisp"
-          className="avatar-crop-reset"
-          aria-label="重置裁切"
-          disabled={busy || atInitial}
-          onClick={resetCrop}
-        >
-          <RotateCcw size={14} aria-hidden="true" />重置
+          <Trash2 size={14} aria-hidden="true" />清除选区
         </Button>
       </div>
+
       {error && <p className="avatar-crop-error" role="alert">{error}</p>}
+
       <div className="avatar-crop-actions">
         <Button
           type="button"
@@ -405,11 +479,13 @@ export function AvatarCropPanel({
           size="sm"
           scene="crisp"
           loading={busy}
+          disabled={busy || !hasValidSelection}
           onClick={() => void handleConfirm()}
         >
           {busy ? '正在裁切…' : confirmLabel}
         </Button>
       </div>
+
     </section>
   );
 }
@@ -437,12 +513,14 @@ export default function AvatarCropDialog({ open, source, initialState, onOpenCha
 
   return (
     <Dialog open={open && !!source} onOpenChange={handleOpenChange} disablePointerDismissal>
-      <DialogContent size="sm" scene="crisp" showClose={!exporting} closeLabel="取消裁切" className="avatar-crop-dialog">
+      <DialogContent size="md" scene="crisp" showClose={!exporting} closeLabel="取消裁切" className="avatar-crop-dialog">
         {source && (
           <>
             <DialogHeader>
               <DialogTitle>裁切头像</DialogTitle>
-              <DialogDescription>拖动图片调整位置，滚轮或双指缩放。最终输出 1:1 正方形头像。</DialogDescription>
+              <DialogDescription>
+                在原图上拖动框选 1:1 正方形头像区域，拖动选框移动或拉动四角调整大小。
+              </DialogDescription>
             </DialogHeader>
             <DialogBody>
               <AvatarCropPanel

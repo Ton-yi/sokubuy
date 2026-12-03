@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, CalendarDays, Check, CheckCheck, ChevronRight, ClipboardCheck,
-  ExternalLink, FilterX, Link2, Plus, ReceiptText, RotateCw, Search, UserRound, X,
+  ExternalLink, FilterX, Link2, Plus, ReceiptText, RotateCw, Search, Sparkles, UserRound, X,
 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, createBoothManagementWriter, type BoothManagementDraft } from '../lib/booth-management.ts';
@@ -44,8 +44,17 @@ import { useFieldCommentImages } from './useFieldCommentImages.ts';
 import FieldTaskLocationEditor, { FieldDemandGallery } from './FieldTaskLocationEditor.tsx';
 import FilterPopoverSelect, { type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 import ManagedTaskEditor from './ManagedTaskEditor.tsx';
+import TaskAiQuickBar from './TaskAiQuickBar.tsx';
 import TaskEntryPanel from './TaskEntryPanel.tsx';
-import type { TweetAiApplyPayload } from './TweetAiAutofillPanel.tsx';
+import TweetAiAutofillPanel, { type TweetAiApplyPayload, type TweetAiBoothContext } from './TweetAiAutofillPanel.tsx';
+import TweetAiConfirmModal from './TweetAiConfirmModal.tsx';
+import {
+  resolveQuickConfirmCommitPlan,
+  type QuickBarScrapeHandoffSeed,
+  type TweetAiConfirmSeed,
+} from '../lib/task-ai-quick-bar.ts';
+import type { TweetAiAuthScope, TweetAiCapabilities, TweetAiParseResult } from '../lib/tweet-ai-autofill.ts';
+import { resolveCatalogBoothStateForAi } from '../lib/tweet-ai-entry-adapters.ts';
 import TaskManagementGroups, { taskEntryHallFilter, visibleTaskEntryHalls } from './TaskManagementGroups.tsx';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import { cleanEditors, countSecondaryFilters, editorDirty, mobileSheetTitle, planEditorTransition, resolveTaskManagementViewport, type DirtyFlags,
@@ -334,6 +343,36 @@ function ManagementWorkspace({
   const handleEntryDirtyChange = useCallback((value: boolean) => reportDirty('entry', value), [reportDirty]);
   const handleCommentDirtyChange = useCallback((value: boolean) => reportDirty('comment', value), [reportDirty]);
   const handleBatchDirtyChange = useCallback((value: boolean) => reportDirty('batch', value), [reportDirty]);
+  const handleAiDirtyChange = useCallback((value: boolean) => reportDirty('ai', value), [reportDirty]);
+  const [quickBarClearSignal, setQuickBarClearSignal] = useState(0);
+  const [quickConfirmSeed, setQuickConfirmSeed] = useState<TweetAiConfirmSeed | null>(null);
+  const [quickConfirmOpen, setQuickConfirmOpen] = useState(false);
+  const [quickCapabilities, setQuickCapabilities] = useState<TweetAiCapabilities | null>(null);
+  const [aiHandoffSeed, setAiHandoffSeed] = useState<QuickBarScrapeHandoffSeed | null>(null);
+  const [aiPanelKey, setAiPanelKey] = useState(0);
+  const nextQuickSeedIdRef = useRef(1);
+  const nextHandoffSeedIdRef = useRef(1);
+  const clearQuickBarAndDraft = useCallback(() => {
+    setQuickConfirmOpen(false);
+    setQuickConfirmSeed(null);
+    setQuickBarClearSignal(value => value + 1);
+  }, []);
+  const desktopAiScope = useMemo<TweetAiAuthScope>(() => ({ kind: 'member', teamId, eventId }), [teamId, eventId]);
+  const desktopAiBoothContext = useMemo<TweetAiBoothContext | undefined>(() => (
+    catalog
+      ? {
+          days: catalog.days,
+          halls: catalog.halls.map(item => ({
+            id: item.id,
+            day: item.day,
+            name: item.name,
+            venueName: item.venueName,
+            canAdd: item.canAdd,
+          })),
+          resolveBoothState: query => resolveCatalogBoothStateForAi(catalog.halls, query),
+        }
+      : undefined
+  ), [catalog]);
   const callbacks = useRef({ onPageChange, onDayChange, onDaysLoaded });
   callbacks.current = { onPageChange, onDayChange, onDaysLoaded };
 
@@ -838,12 +877,23 @@ function ManagementWorkspace({
   </div>;
 
   const renderedEditor: Editor = editor === 'add' && catalog ? 'add'
-    : editor === 'booth' && data ? 'booth'
-      : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
+    : editor === 'ai' && catalog ? 'ai'
+      : editor === 'booth' && data ? 'booth'
+        : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
+  const renderedEditorRef = useRef<Editor>(renderedEditor);
+  renderedEditorRef.current = renderedEditor;
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   const activeEditorDirty = editorDirty(renderedEditor, dirty);
   const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
+
+  useEffect(() => {
+    if (!denied && (authorized || loading)) return;
+    setQuickConfirmOpen(false);
+    setQuickConfirmSeed(null);
+    setQuickCapabilities(null);
+    setAiHandoffSeed(null);
+  }, [denied, authorized, loading]);
 
   // 直接编辑预选的首项任务（尚未点选左侧行）时立即钉住 activeId，避免改筛选让 displayed[0] 换人而卸载编辑器丢稿。
   const currentTaskId = current?.row.taskId;
@@ -859,6 +909,7 @@ function ManagementWorkspace({
     if (page === 'tasks') return;
     dirtyRef.current = cleanEditors;
     setDirty(cleanEditors);
+    setQuickConfirmOpen(false);
   }, [page]);
 
   useEffect(() => {
@@ -877,7 +928,7 @@ function ManagementWorkspace({
   /** 所有右侧编辑切换的统一入口：同一目标直接忽略；当前编辑有未保存修改时先在右侧顶部确认。 */
   function guardSwitch(label: string, isSameTarget: boolean, target: (() => void) | 'close') {
     const intent = target === 'close' ? 'close' : isSameTarget ? 'same' : 'switch';
-    const transition = planEditorTransition(editorDirty(renderedEditor, dirtyRef.current), intent);
+    const transition = planEditorTransition(editorDirty(renderedEditorRef.current, dirtyRef.current), intent);
     if (transition.intent === 'same') {
       setPendingSwitch(undefined);
       return;
@@ -937,6 +988,93 @@ function ManagementWorkspace({
       setEditor('batch');
       setNotice('');
     });
+  }
+
+  function requestToggleAiPanel() {
+    if (renderedEditorRef.current === 'ai') {
+      guardSwitch('任务详情', false, () => {
+        setEditor('task');
+        setAiHandoffSeed(null);
+      });
+      return;
+    }
+    showDetail();
+    guardSwitch('AI 追加功能', false, () => {
+      setAiHandoffSeed(null);
+      setAiPanelKey(value => value + 1);
+      setEditor('ai');
+      setNotice('');
+      void catalogReader.refresh();
+    });
+  }
+
+  function handleQuickParseSuccess(payload: {
+    result: Extract<TweetAiParseResult, { status: 'ok' }>;
+    manualFiles: File[];
+    fallbackBoothInfoUrl: string | null;
+    hasPersonalPurchaseNote: boolean;
+    capabilities: TweetAiCapabilities;
+  }) {
+    setQuickCapabilities(payload.capabilities);
+    setQuickConfirmSeed({
+      id: nextQuickSeedIdRef.current++,
+      result: payload.result,
+      manualFiles: payload.manualFiles,
+      fallbackBoothInfoUrl: payload.fallbackBoothInfoUrl,
+      hasPersonalPurchaseNote: payload.hasPersonalPurchaseNote,
+    });
+    setQuickConfirmOpen(true);
+  }
+
+  function handleQuickScrapeFallback(payload: {
+    tweetUrl: string;
+    userPurchaseNote: string;
+    manualImageFile: File | null;
+    scrapeMessage: string;
+  }) {
+    const seed: QuickBarScrapeHandoffSeed = {
+      id: nextHandoffSeedIdRef.current++,
+      ...payload,
+    };
+    showDetail();
+    guardSwitch('AI 追加功能', false, () => {
+      setAiHandoffSeed(seed);
+      setAiPanelKey(value => value + 1);
+      setEditor('ai');
+      setNotice('');
+      void catalogReader.refresh();
+    });
+  }
+
+  function handleQuickConfirmApply(payload: TweetAiApplyPayload): boolean {
+    const isDirty = editorDirty(renderedEditorRef.current, dirtyRef.current);
+    const plan = resolveQuickConfirmCommitPlan({ activeEditorDirty: isDirty });
+    const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
+    if (plan.shouldGuard) {
+      setQuickConfirmOpen(false);
+      guardSwitch('添加任务（AI 识别填入）', false, () => {
+        openEntry(target);
+        setAiHandoffSeed(null);
+        clearQuickBarAndDraft();
+      });
+      return false;
+    }
+    commitSwitch(() => {
+      openEntry(target);
+      setAiHandoffSeed(null);
+      clearQuickBarAndDraft();
+    });
+    return true;
+  }
+
+  function handleDedicatedAiApply(payload: TweetAiApplyPayload): boolean {
+    const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
+    commitSwitch(() => {
+      openEntry(target);
+      setAiHandoffSeed(null);
+      clearQuickBarAndDraft();
+    });
+    return true;
   }
 
   function requestCloseMobileSheet() {
@@ -999,7 +1137,7 @@ function ManagementWorkspace({
   }, [controlledPage]);
 
   let detail: ReactNode = <p className="task-management-empty">选择一项任务查看详情。</p>;
-  if (editor === 'add' && catalog) {
+  if (renderedEditor === 'add' && catalog) {
     detail = <TaskEntryPanel priorityMode={priorityMode} key={entryContext.key} catalog={catalog} scope={scope} customerTaskCounts={customerTaskCounts}
       getExtraBoothProducts={getExtraBoothProducts}
       initialDay={entryContext.day} initialHallId={entryContext.hallId} initialBoothId={entryContext.boothId}
@@ -1007,8 +1145,43 @@ function ManagementWorkspace({
       initialAiPrefill={entryContext.aiPrefill}
       lockedDays={lockedDates} onSave={saveEntry} onClose={requestCloseEditor} onDirtyChange={handleEntryDirtyChange}
       onTargetChange={handleEntryTargetChange}
+      onAiApplied={clearQuickBarAndDraft}
       renderCatalogImages={images => <FieldDemandGallery {...scope} images={images} label="品书图" />} />;
-  } else if (editor === 'booth' && data) {
+  } else if (renderedEditor === 'ai' && catalog) {
+    detail = <div className="task-management-ai-panel">
+      {!isMobile && <header className="task-management-ai-header">
+        <div className="task-management-ai-header-lead">
+          <span className="task-management-ai-header-icon" aria-hidden="true">
+            <Sparkles size={15} />
+          </span>
+          <div>
+            <h2>AI 追加功能</h2>
+            <p className="task-management-muted">粘贴推文链接、正文或品书截图，识别后在确认弹窗核对并填入表单。</p>
+          </div>
+        </div>
+        <Button variant="ghost" size="icon" scene="crisp" className="size-8" aria-label="关闭 AI 追加功能" title="关闭" onClick={requestCloseEditor}>
+          <X size={15} aria-hidden="true" />
+        </Button>
+      </header>}
+      <TweetAiAutofillPanel
+        key={aiPanelKey}
+        client={client}
+        scope={desktopAiScope}
+        boothContext={desktopAiBoothContext}
+        allowCatalogImageUpload={canAdd}
+        confirmInModal
+        hideHeader
+        defaultExpanded
+        confirmLabel="确认并填入表单"
+        handoffSeed={aiHandoffSeed}
+        scene="crisp"
+        compact
+        disabled={!canAdd}
+        onDirtyChange={handleAiDirtyChange}
+        onApply={handleDedicatedAiApply}
+      />
+    </div>;
+  } else if (renderedEditor === 'booth' && data) {
     const row = editingBoothTasks[0]?.row;
     const mapped = !!row && row.boothIsMapped !== false;
     const boothWritable = mapped && writable && !lockedDates?.includes(row.eventDay ?? null);
@@ -1025,9 +1198,10 @@ function ManagementWorkspace({
       onAddDemand={canAdd && boothWritable && location && booth
         ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined}
       onAiAddDemands={canAdd && boothWritable && location && booth
-        ? payload => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined, payload) : undefined} />
+        ? payload => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined, payload) : undefined}
+      onAiApplied={clearQuickBarAndDraft} />
       : <p className="task-management-empty">此摊位没有可编辑的任务。</p>;
-  } else if (editor === 'batch' && selectedTasks.length && canMoveSelection) {
+  } else if (renderedEditor === 'batch' && selectedTasks.length && canMoveSelection) {
     const sourceDays = new Set(selectedTasks.map(task => task.row.eventDay ?? null));
     detail = <div className="task-management-batch-panel">
       <header className="task-management-batch-header">
@@ -1174,6 +1348,18 @@ function ManagementWorkspace({
             <ClipboardCheck size={15} aria-hidden="true" />
             {isMobile ? '核对' : '逐项核对'}
           </Button>
+          {!isMobile && canAdd && <TaskAiQuickBar
+            client={client}
+            scope={desktopAiScope}
+            disabled={!canAdd}
+            aiPanelOpen={renderedEditor === 'ai'}
+            hasPreservedDraft={Boolean(quickConfirmSeed && !quickConfirmOpen)}
+            clearSignal={quickBarClearSignal}
+            onToggleAiPanel={requestToggleAiPanel}
+            onParseSuccess={handleQuickParseSuccess}
+            onScrapeFallback={handleQuickScrapeFallback}
+            onReopenDraft={() => setQuickConfirmOpen(true)}
+          />}
           {!isMobile && <Button variant="primary" size="sm" scene="crisp" disabled={!canAdd || editor === 'add'} onClick={() => requestOpenEntry()}>
             <Plus size={15} aria-hidden="true" />添加任务
           </Button>}
@@ -1406,6 +1592,23 @@ function ManagementWorkspace({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {authorized && !isMobile && (
+      <TweetAiConfirmModal
+        open={quickConfirmOpen && quickConfirmSeed !== null}
+        onOpenChange={setQuickConfirmOpen}
+        seed={quickConfirmSeed}
+        boothContext={desktopAiBoothContext}
+        allowCatalogImageUpload={canAdd && (quickCapabilities?.allowCatalogImageUpload ?? true)}
+        confirmLabel="确认并填入表单"
+        scene="crisp"
+        disabled={!canAdd}
+        onDiscard={() => {
+          setQuickConfirmOpen(false);
+          setQuickConfirmSeed(null);
+        }}
+        onConfirm={handleQuickConfirmApply}
+      />
+    )}
   </section>;
 }
 

@@ -1,0 +1,257 @@
+import { extractBoothInfoUrlFromPaste, normalizeBoothInfoUrl } from './booth-info-url.ts';
+import {
+  TweetAiAutofillError,
+  type TweetAiCapabilities,
+  type TweetAiManualImageInput,
+  type TweetAiParseInput,
+  type TweetAiParseResult,
+} from './tweet-ai-autofill.ts';
+import { detectTweetUrlInText } from './tweet-ai-cropper.ts';
+
+export type QuickBarDraftInput = {
+  link: string | null | undefined;
+  prompt: string;
+  hasImage: boolean;
+};
+
+export type QuickBarActionMode = 'cancel' | 'parse' | 'toggle_panel';
+
+export type QuickBarPasteResult = {
+  nextPrompt: string;
+  extractedUrl: string | null;
+  didExtractUrl: boolean;
+};
+
+export type QuickBarScrapeHandoffSeed = {
+  id: number;
+  tweetUrl: string;
+  userPurchaseNote: string;
+  manualImageFile: File | null;
+  scrapeMessage: string;
+};
+
+export type TweetAiConfirmSeed = {
+  id: number;
+  result: Extract<TweetAiParseResult, { status: 'ok' }>;
+  manualFiles: readonly File[];
+  fallbackBoothInfoUrl?: string | null;
+  hasPersonalPurchaseNote: boolean;
+};
+
+const SCRAPE_FALLBACK_ERROR_CODES = new Set([
+  'scrape_unavailable',
+  'tweet_scrape_unavailable',
+  'tweet_protected',
+  'tweet_unavailable',
+  'tweet_fetch_blocked',
+]);
+
+export const DEFAULT_SCRAPE_FALLBACK_MESSAGE =
+  '未能自动抓取该推文（可能为锁推、已删除或接口暂不可用）。原推文链接与已填内容已自动带入，请直接粘贴推文文字或补充品书截图后重新解析。';
+
+export function hasQuickBarContent(input: QuickBarDraftInput): boolean {
+  return Boolean(input.link?.trim() || input.prompt.trim() || input.hasImage);
+}
+
+export function resolveQuickBarActionMode(
+  input: QuickBarDraftInput & { parsing: boolean },
+): QuickBarActionMode {
+  if (input.parsing) return 'cancel';
+  return hasQuickBarContent(input) ? 'parse' : 'toggle_panel';
+}
+
+export function applyQuickBarTextPaste(options: {
+  currentPrompt: string;
+  selectionStart: number;
+  selectionEnd: number;
+  pastedText: string;
+}): QuickBarPasteResult {
+  const start = Math.max(0, Math.min(options.selectionStart, options.currentPrompt.length));
+  const end = Math.max(start, Math.min(options.selectionEnd, options.currentPrompt.length));
+  const extracted = extractBoothInfoUrlFromPaste(options.pastedText);
+  if (!extracted) {
+    return {
+      nextPrompt: options.currentPrompt.slice(0, start) + options.pastedText + options.currentPrompt.slice(end),
+      extractedUrl: null,
+      didExtractUrl: false,
+    };
+  }
+  const nextPrompt = extracted.remainingText
+    ? options.currentPrompt.slice(0, start) + extracted.remainingText + options.currentPrompt.slice(end)
+    : options.currentPrompt;
+  return {
+    nextPrompt,
+    extractedUrl: extracted.url,
+    didExtractUrl: true,
+  };
+}
+
+export function pickSingleQuickBarImageFile(
+  files: Iterable<File> | ArrayLike<File> | null | undefined,
+): File | null {
+  if (!files) return null;
+  const list = Array.from(files);
+  for (const file of list) {
+    if (file && file.size > 0 && (!file.type || file.type.startsWith('image/'))) {
+      return file;
+    }
+  }
+  return null;
+}
+
+export function mapQuickBarDenyReason(reason: string | null): string {
+  switch (reason) {
+    case 'no_models_configured':
+      return '当前尚未配置可用的 AI 解析模型，请联系团队管理员。';
+    case 'event_closed':
+      return '活动已结束或已归档，无法使用 AI 解析填单。';
+    case 'read_only':
+      return '当前为只读状态，无法使用 AI 解析填单。';
+    case 'locked':
+    case 'cutoff_locked':
+      return '当前活动已锁定，暂不可使用 AI 解析填单。';
+    case 'policy_disabled':
+    case 'ai_disabled':
+    case 'team_ai_disabled':
+    case 'allow_add_disabled':
+      return '当前活动未开放 AI 解析填单功能。';
+    default:
+      return '当前暂不可使用 AI 解析填单功能。';
+  }
+}
+
+export function buildQuickBarParseRequest(options: {
+  link: string | null | undefined;
+  prompt: string;
+  encodedImage?: TweetAiManualImageInput | null;
+  hasRawImage: boolean;
+  capabilities: TweetAiCapabilities;
+}):
+  | {
+      ok: true;
+      input: TweetAiParseInput;
+      fallbackBoothInfoUrl: string | null;
+      hasPersonalPurchaseNote: boolean;
+      sentImage: boolean;
+    }
+  | { ok: false; error: string } {
+  const { capabilities } = options;
+  if (!capabilities.enabled) {
+    return { ok: false, error: mapQuickBarDenyReason(capabilities.denyReason) };
+  }
+  const activeModel = capabilities.models[0];
+  if (!activeModel) {
+    return { ok: false, error: '当前没有可用的 AI 解析模型。' };
+  }
+
+  const trimmedLink = (options.link ?? '').trim();
+  const trimmedPrompt = options.prompt.trim();
+  let effectivePrompt = trimmedPrompt;
+  let detectedTweet = detectTweetUrlInText(trimmedLink);
+  let normalizedLink = trimmedLink ? normalizeBoothInfoUrl(trimmedLink) : null;
+
+  if (!trimmedLink && trimmedPrompt) {
+    const extracted = extractBoothInfoUrlFromPaste(trimmedPrompt);
+    const extractedTweet = extracted ? detectTweetUrlInText(extracted.url) : null;
+    if (extracted && extractedTweet) {
+      detectedTweet = extractedTweet;
+      normalizedLink = extractedTweet.canonicalUrl;
+      effectivePrompt = extracted.remainingText.trim();
+    }
+  }
+
+  const effectiveVision = Boolean(capabilities.allowVision && activeModel.supportsVision);
+
+  if (detectedTweet) {
+    const manualImages = effectiveVision && options.encodedImage ? [options.encodedImage] : undefined;
+    return {
+      ok: true,
+      input: {
+        modelId: activeModel.id,
+        includeVision: effectiveVision,
+        tweetUrl: detectedTweet.canonicalUrl,
+        ...(effectivePrompt ? { userPurchaseNote: effectivePrompt } : {}),
+        ...(manualImages ? { manualImages } : {}),
+      },
+      fallbackBoothInfoUrl: detectedTweet.canonicalUrl,
+      hasPersonalPurchaseNote: Boolean(effectivePrompt),
+      sentImage: Boolean(manualImages?.length),
+    };
+  }
+
+  if (options.hasRawImage) {
+    if (!effectiveVision) {
+      if (!trimmedPrompt && !trimmedLink) {
+        return {
+          ok: false,
+          error: !capabilities.allowVision
+            ? '当前权限仅支持文字识别，请输入推文链接或粘贴文字说明。'
+            : '当前默认模型仅支持文字识别，请点击空框「AI 添加」切换支持识图的模型或输入文字说明。',
+        };
+      }
+      const manualText = [trimmedLink, trimmedPrompt].filter(Boolean).join('\n');
+      return {
+        ok: true,
+        input: {
+          modelId: activeModel.id,
+          includeVision: false,
+          manualText,
+        },
+        fallbackBoothInfoUrl: normalizedLink,
+        hasPersonalPurchaseNote: false,
+        sentImage: false,
+      };
+    }
+
+    if (!options.encodedImage) {
+      return { ok: false, error: '无法处理所选图片，请重新选择或粘贴品书图。' };
+    }
+
+    return {
+      ok: true,
+      input: {
+        modelId: activeModel.id,
+        includeVision: true,
+        manualImages: [options.encodedImage],
+        ...(trimmedPrompt ? { userPurchaseNote: trimmedPrompt } : {}),
+        ...(trimmedLink ? { manualText: trimmedLink } : {}),
+      },
+      fallbackBoothInfoUrl: normalizedLink,
+      hasPersonalPurchaseNote: Boolean(trimmedPrompt),
+      sentImage: true,
+    };
+  }
+
+  const manualText = [trimmedLink, trimmedPrompt].filter(Boolean).join('\n');
+  if (!manualText) {
+    return { ok: false, error: '请输入推文链接、提示词或上传品书图片后再识别。' };
+  }
+
+  return {
+    ok: true,
+    input: {
+      modelId: activeModel.id,
+      includeVision: effectiveVision,
+      manualText,
+    },
+    fallbackBoothInfoUrl: normalizedLink,
+    hasPersonalPurchaseNote: false,
+    sentImage: false,
+  };
+}
+
+export function isQuickBarScrapeFallbackError(error: unknown): boolean {
+  if (error instanceof TweetAiAutofillError) {
+    return SCRAPE_FALLBACK_ERROR_CODES.has(error.code);
+  }
+  return false;
+}
+
+export function resolveQuickConfirmCommitPlan(options: {
+  activeEditorDirty: boolean;
+}): { shouldGuard: boolean; clearQuickBarImmediately: boolean } {
+  if (options.activeEditorDirty) {
+    return { shouldGuard: true, clearQuickBarImmediately: false };
+  }
+  return { shouldGuard: false, clearQuickBarImmediately: true };
+}

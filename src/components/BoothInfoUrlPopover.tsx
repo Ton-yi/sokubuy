@@ -18,6 +18,12 @@ export type BoothInfoUrlPopoverProps = {
   align?: 'start' | 'center' | 'end';
   side?: 'top' | 'bottom' | 'left' | 'right';
   className?: string;
+  title?: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  boundAriaLabelPrefix?: string;
+  toastText?: string;
+  inputSrLabel?: string;
 };
 
 function isXSource(parsed: ParsedBoothInfoUrl | null): boolean {
@@ -34,6 +40,12 @@ export default function BoothInfoUrlPopover({
   align = 'end',
   side = 'bottom',
   className,
+  title = '摊位资讯链接',
+  placeholder = 'https://x.com/… 或任意网页链接',
+  ariaLabel = '绑定摊位资讯链接',
+  boundAriaLabelPrefix = '摊位资讯链接',
+  toastText = '已收纳链接',
+  inputSrLabel = '摊位资讯链接 URL',
 }: BoothInfoUrlPopoverProps) {
   const inputId = useId();
   const errorId = useId();
@@ -98,7 +110,7 @@ export default function BoothInfoUrlPopover({
 
   return (
     <span className={cn('booth-url-control', className)}>
-      {announcement && <span className="booth-url-toast" aria-hidden="true">已收纳链接</span>}
+      {announcement && <span className="booth-url-toast" aria-hidden="true">{toastText}</span>}
       <span className="booth-url-sr" role="status" aria-live="polite">{announcement ?? ''}</span>
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
@@ -110,8 +122,8 @@ export default function BoothInfoUrlPopover({
               data-bound={bound ? 'true' : undefined}
               data-pulse={pulsing ? 'true' : undefined}
               disabled={triggerDisabled}
-              aria-label={bound ? `摊位资讯链接：${parsed!.host}` : '绑定摊位资讯链接'}
-              title={bound ? parsed!.host : '绑定摊位资讯链接'}
+              aria-label={bound ? `${boundAriaLabelPrefix}：${parsed!.host}` : ariaLabel}
+              title={bound ? parsed!.host : ariaLabel}
             >
               <Link2 size={13} aria-hidden="true" />
               {bound && <span className="booth-url-dot" aria-hidden="true" />}
@@ -121,7 +133,7 @@ export default function BoothInfoUrlPopover({
         <PopoverContent scene="crisp" side={side} align={align} className="booth-url-popover">
           <header className="booth-url-popover-head">
             <div className="booth-url-popover-title-wrap">
-              <PopoverTitle>摊位资讯链接</PopoverTitle>
+              <PopoverTitle>{title}</PopoverTitle>
               {previewParsed && (
                 <span
                   className="booth-url-source-badge"
@@ -175,12 +187,12 @@ export default function BoothInfoUrlPopover({
           ) : (
             <>
               <label className="booth-url-input" htmlFor={inputId}>
-                <span className="booth-url-sr">摊位资讯链接 URL</span>
+                <span className="booth-url-sr">{inputSrLabel}</span>
                 <input
                   id={inputId}
                   type="url"
                   inputMode="url"
-                  placeholder="https://x.com/… 或任意网页链接"
+                  placeholder={placeholder}
                   value={draft}
                   autoComplete="off"
                   spellCheck={false}

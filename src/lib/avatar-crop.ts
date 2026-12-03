@@ -1,11 +1,8 @@
 import { accountAvatarMaxBytes } from './account-profile.ts';
 import { validateUploadImageInput } from './upload-image.ts';
 
-export const AVATAR_CROP_MIN_ZOOM = 1;
-export const AVATAR_CROP_MAX_ZOOM = 5;
-export const AVATAR_CROP_ZOOM_STEP = 0.01;
-export const AVATAR_CROP_BUTTON_ZOOM_STEP = 0.25;
 export const AVATAR_CROP_EXPORT_MAX_EDGE = 640;
+export const AVATAR_CROP_MIN_RATIO = 0.04;
 
 export type AvatarImageSize = {
   width: number;
@@ -17,12 +14,15 @@ export type AvatarCropPoint = {
   y: number;
 };
 
+export type AvatarCropCorner = 'nw' | 'ne' | 'sw' | 'se';
+
 export type AvatarCropState = {
-  zoom: number;
-  /** Horizontal image-center offset in crop-viewport side units (1.0 = full crop side). */
-  offsetX: number;
-  /** Vertical image-center offset in crop-viewport side units (1.0 = full crop side). */
-  offsetY: number;
+  /** Selection top-left X in source-image pixels (0 <= x <= image.width - size). */
+  x: number;
+  /** Selection top-left Y in source-image pixels (0 <= y <= image.height - size). */
+  y: number;
+  /** Square side length in source-image pixels (minSize <= size <= min(image.width, image.height)). */
+  size: number;
 };
 
 export type AvatarSourceCropRect = {
@@ -39,6 +39,8 @@ export type DecodedAvatarSource = {
   image: HTMLImageElement;
 };
 
+const EPS = 1e-6;
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -53,142 +55,227 @@ export function assertValidAvatarImageSize(image: AvatarImageSize): void {
   }
 }
 
-export function createInitialAvatarCropState(): AvatarCropState {
-  return { zoom: AVATAR_CROP_MIN_ZOOM, offsetX: 0, offsetY: 0 };
-}
-
 /**
- * Relative image dimensions at zoom = 1 so the shorter side exactly fills the 1:1 crop box.
+ * Minimum allowed square side (in source-image pixels) for a crop selection.
+ * Guarantees `0 < minSize <= shortEdge` and keeps tiny images usable.
  */
-export function avatarCropBaseDimensions(image: AvatarImageSize): AvatarImageSize {
+export function minAvatarCropSize(image: AvatarImageSize): number {
   assertValidAvatarImageSize(image);
   const shortEdge = Math.min(image.width, image.height);
-  return {
-    width: image.width / shortEdge,
-    height: image.height / shortEdge,
-  };
+  const raw = Math.max(Math.min(16, shortEdge * 0.25), shortEdge * AVATAR_CROP_MIN_RATIO);
+  const floored = Math.min(shortEdge, raw);
+  return Math.max(floored, Math.min(shortEdge, 1));
 }
 
-export function avatarCropPanLimits(image: AvatarImageSize, zoom: number): { maxOffsetX: number; maxOffsetY: number } {
-  const base = avatarCropBaseDimensions(image);
-  const safeZoom = clamp(Number.isFinite(zoom) ? zoom : AVATAR_CROP_MIN_ZOOM, AVATAR_CROP_MIN_ZOOM, AVATAR_CROP_MAX_ZOOM);
-  return {
-    maxOffsetX: Math.max(0, (base.width * safeZoom - 1) / 2),
-    maxOffsetY: Math.max(0, (base.height * safeZoom - 1) / 2),
-  };
+export function isValidAvatarCropState(
+  image: AvatarImageSize,
+  state: AvatarCropState | null | undefined,
+): state is AvatarCropState {
+  if (!state) return false;
+  const { x, y, size } = state;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(size)) return false;
+  const shortEdge = Math.min(image.width, image.height);
+  const minSize = minAvatarCropSize(image);
+  if (size < minSize - EPS || size > shortEdge + EPS) return false;
+  if (x < -EPS || y < -EPS) return false;
+  if (x + size > image.width + EPS) return false;
+  if (y + size > image.height + EPS) return false;
+  return true;
 }
 
 export function clampAvatarCropState(image: AvatarImageSize, state: AvatarCropState): AvatarCropState {
   assertValidAvatarImageSize(image);
-  const zoom = clamp(
-    Number.isFinite(state.zoom) ? state.zoom : AVATAR_CROP_MIN_ZOOM,
-    AVATAR_CROP_MIN_ZOOM,
-    AVATAR_CROP_MAX_ZOOM,
-  );
-  const { maxOffsetX, maxOffsetY } = avatarCropPanLimits(image, zoom);
-  const offsetX = normalizeZero(clamp(Number.isFinite(state.offsetX) ? state.offsetX : 0, -maxOffsetX, maxOffsetX));
-  const offsetY = normalizeZero(clamp(Number.isFinite(state.offsetY) ? state.offsetY : 0, -maxOffsetY, maxOffsetY));
-  return { zoom, offsetX, offsetY };
+  const shortEdge = Math.min(image.width, image.height);
+  const minSize = minAvatarCropSize(image);
+  const rawSize = Number.isFinite(state.size) ? state.size : minSize;
+  const size = clamp(rawSize, minSize, shortEdge);
+  const rawX = Number.isFinite(state.x) ? state.x : 0;
+  const rawY = Number.isFinite(state.y) ? state.y : 0;
+  const x = normalizeZero(clamp(rawX, 0, Math.max(0, image.width - size)));
+  const y = normalizeZero(clamp(rawY, 0, Math.max(0, image.height - size)));
+  return { x, y, size };
 }
 
-export function panAvatarCrop(
-  image: AvatarImageSize,
-  state: AvatarCropState,
-  deltaPx: AvatarCropPoint,
-  viewportSize: number,
-): AvatarCropState {
-  const current = clampAvatarCropState(image, state);
-  if (!Number.isFinite(viewportSize) || viewportSize <= 0) return current;
-  const dx = Number.isFinite(deltaPx.x) ? deltaPx.x / viewportSize : 0;
-  const dy = Number.isFinite(deltaPx.y) ? deltaPx.y / viewportSize : 0;
-  return clampAvatarCropState(image, {
-    zoom: current.zoom,
-    offsetX: current.offsetX + dx,
-    offsetY: current.offsetY + dy,
-  });
-}
-
-export function zoomAvatarCropCentered(
-  image: AvatarImageSize,
-  state: AvatarCropState,
-  nextZoom: number,
-): AvatarCropState {
-  const current = clampAvatarCropState(image, state);
-  const zoom = clamp(
-    Number.isFinite(nextZoom) ? nextZoom : current.zoom,
-    AVATAR_CROP_MIN_ZOOM,
-    AVATAR_CROP_MAX_ZOOM,
-  );
-  const ratio = zoom / current.zoom;
-  return clampAvatarCropState(image, {
-    zoom,
-    offsetX: current.offsetX * ratio,
-    offsetY: current.offsetY * ratio,
-  });
+function clampImagePoint(image: AvatarImageSize, point: AvatarCropPoint): AvatarCropPoint {
+  return {
+    x: clamp(Number.isFinite(point.x) ? point.x : 0, 0, image.width),
+    y: clamp(Number.isFinite(point.y) ? point.y : 0, 0, image.height),
+  };
 }
 
 /**
- * Zoom while keeping the pixel under `fromAnchorPx` mapped to `toAnchorPx`.
- * Both anchor points are in CSS pixels relative to the square crop viewport's top-left corner.
+ * Build a strict 1:1 crop from a drag in source-image pixel coordinates.
+ * Supports all four quadrants. Returns `null` when the pulled square is smaller than the minimum size.
  */
-export function zoomAvatarCropAtPoint(
+export function createAvatarCropFromDrag(
   image: AvatarImageSize,
-  state: AvatarCropState,
-  nextZoom: number,
-  fromAnchorPx: AvatarCropPoint,
-  toAnchorPx: AvatarCropPoint,
-  viewportSize: number,
-): AvatarCropState {
-  const current = clampAvatarCropState(image, state);
-  if (!Number.isFinite(viewportSize) || viewportSize <= 0) {
-    return zoomAvatarCropCentered(image, current, nextZoom);
-  }
-  const zoom = clamp(
-    Number.isFinite(nextZoom) ? nextZoom : current.zoom,
-    AVATAR_CROP_MIN_ZOOM,
-    AVATAR_CROP_MAX_ZOOM,
-  );
-  const ratio = zoom / current.zoom;
-  const fromNormX = (Number.isFinite(fromAnchorPx.x) ? fromAnchorPx.x : viewportSize / 2) / viewportSize - 0.5;
-  const fromNormY = (Number.isFinite(fromAnchorPx.y) ? fromAnchorPx.y : viewportSize / 2) / viewportSize - 0.5;
-  const toNormX = (Number.isFinite(toAnchorPx.x) ? toAnchorPx.x : viewportSize / 2) / viewportSize - 0.5;
-  const toNormY = (Number.isFinite(toAnchorPx.y) ? toAnchorPx.y : viewportSize / 2) / viewportSize - 0.5;
-  return clampAvatarCropState(image, {
-    zoom,
-    offsetX: toNormX - (fromNormX - current.offsetX) * ratio,
-    offsetY: toNormY - (fromNormY - current.offsetY) * ratio,
-  });
+  start: AvatarCropPoint,
+  current: AvatarCropPoint,
+): AvatarCropState | null {
+  assertValidAvatarImageSize(image);
+  const s = clampImagePoint(image, start);
+  const c = clampImagePoint(image, current);
+  const dirX = c.x < s.x ? -1 : 1;
+  const dirY = c.y < s.y ? -1 : 1;
+  const rawSize = Math.max(Math.abs(c.x - s.x), Math.abs(c.y - s.y));
+  const maxX = dirX > 0 ? image.width - s.x : s.x;
+  const maxY = dirY > 0 ? image.height - s.y : s.y;
+  const size = Math.min(rawSize, maxX, maxY);
+  if (size < minAvatarCropSize(image)) return null;
+  const x = normalizeZero(dirX > 0 ? s.x : s.x - size);
+  const y = normalizeZero(dirY > 0 ? s.y : s.y - size);
+  return { x, y, size };
 }
 
-export function computeWheelZoomMultiplier(deltaY: number, deltaMode = 0, ctrlKey = false): number {
-  if (!Number.isFinite(deltaY) || deltaY === 0) return 1;
-  const unitScale = deltaMode === 1 ? 16 : deltaMode === 2 ? 240 : 1;
-  const pixels = clamp(deltaY * unitScale, -240, 240);
-  const sensitivity = ctrlKey ? 0.008 : 0.0022;
-  return Math.exp(-pixels * sensitivity);
+export function createCenteredAvatarCrop(
+  image: AvatarImageSize,
+  ratio = 0.75,
+): AvatarCropState {
+  assertValidAvatarImageSize(image);
+  const shortEdge = Math.min(image.width, image.height);
+  const minSize = minAvatarCropSize(image);
+  const safeRatio = Number.isFinite(ratio) ? clamp(ratio, 0.05, 1) : 0.75;
+  const size = clamp(Math.round(shortEdge * safeRatio), minSize, shortEdge);
+  return {
+    x: normalizeZero((image.width - size) / 2),
+    y: normalizeZero((image.height - size) / 2),
+    size,
+  };
+}
+
+export function avatarCropCornerPoint(
+  state: AvatarCropState,
+  corner: AvatarCropCorner,
+): AvatarCropPoint {
+  switch (corner) {
+    case 'nw':
+      return { x: state.x, y: state.y };
+    case 'ne':
+      return { x: state.x + state.size, y: state.y };
+    case 'sw':
+      return { x: state.x, y: state.y + state.size };
+    case 'se':
+      return { x: state.x + state.size, y: state.y + state.size };
+  }
+}
+
+export function moveAvatarCrop(
+  image: AvatarImageSize,
+  state: AvatarCropState,
+  delta: AvatarCropPoint,
+): AvatarCropState {
+  assertValidAvatarImageSize(image);
+  const shortEdge = Math.min(image.width, image.height);
+  const minSize = minAvatarCropSize(image);
+  const size = clamp(Number.isFinite(state.size) ? state.size : minSize, minSize, shortEdge);
+  const dx = Number.isFinite(delta.x) ? delta.x : 0;
+  const dy = Number.isFinite(delta.y) ? delta.y : 0;
+  const x = normalizeZero(clamp((Number.isFinite(state.x) ? state.x : 0) + dx, 0, Math.max(0, image.width - size)));
+  const y = normalizeZero(clamp((Number.isFinite(state.y) ? state.y : 0) + dy, 0, Math.max(0, image.height - size)));
+  return { x, y, size };
+}
+
+type CornerGeometry = {
+  anchorX: number;
+  anchorY: number;
+  dirX: 1 | -1;
+  dirY: 1 | -1;
+};
+
+function cornerGeometry(state: AvatarCropState, corner: AvatarCropCorner): CornerGeometry {
+  const left = state.x;
+  const top = state.y;
+  const right = state.x + state.size;
+  const bottom = state.y + state.size;
+  switch (corner) {
+    case 'se':
+      return { anchorX: left, anchorY: top, dirX: 1, dirY: 1 };
+    case 'nw':
+      return { anchorX: right, anchorY: bottom, dirX: -1, dirY: -1 };
+    case 'ne':
+      return { anchorX: left, anchorY: bottom, dirX: 1, dirY: -1 };
+    case 'sw':
+      return { anchorX: right, anchorY: top, dirX: -1, dirY: 1 };
+  }
 }
 
 /**
- * Maps the current 1:1 crop state to an exact in-bounds square rectangle in source image pixels.
+ * Keep the diagonal anchor pinned while 1:1 resizing from the dragged corner.
+ * The drag target projects onto a single scalar delta so inward/outward motion stays continuous.
+ */
+export function resizeAvatarCropFromCorner(
+  image: AvatarImageSize,
+  state: AvatarCropState,
+  corner: AvatarCropCorner,
+  target: AvatarCropPoint,
+): AvatarCropState {
+  assertValidAvatarImageSize(image);
+  const base = clampAvatarCropState(image, state);
+  const { anchorX, anchorY, dirX, dirY } = cornerGeometry(base, corner);
+  const movingX = dirX > 0 ? anchorX + base.size : anchorX - base.size;
+  const movingY = dirY > 0 ? anchorY + base.size : anchorY - base.size;
+  const tx = Number.isFinite(target.x) ? target.x : movingX;
+  const ty = Number.isFinite(target.y) ? target.y : movingY;
+  const deltaX = (tx - movingX) * dirX;
+  const deltaY = (ty - movingY) * dirY;
+  const delta = (deltaX + deltaY) / 2;
+  const availableX = dirX > 0 ? image.width - anchorX : anchorX;
+  const availableY = dirY > 0 ? image.height - anchorY : anchorY;
+  const maxSize = Math.max(0, Math.min(availableX, availableY));
+  const minSize = minAvatarCropSize(image);
+  const nextSize = clamp(base.size + delta, Math.min(minSize, maxSize), maxSize);
+  const x = normalizeZero(dirX > 0 ? anchorX : anchorX - nextSize);
+  const y = normalizeZero(dirY > 0 ? anchorY : anchorY - nextSize);
+  return { x, y, size: nextSize };
+}
+
+export function scaleAvatarCropCentered(
+  image: AvatarImageSize,
+  state: AvatarCropState,
+  deltaSize: number,
+): AvatarCropState {
+  assertValidAvatarImageSize(image);
+  const base = clampAvatarCropState(image, state);
+  const shortEdge = Math.min(image.width, image.height);
+  const minSize = minAvatarCropSize(image);
+  const cx = base.x + base.size / 2;
+  const cy = base.y + base.size / 2;
+  const delta = Number.isFinite(deltaSize) ? deltaSize : 0;
+  const nextSize = clamp(base.size + delta, minSize, shortEdge);
+  const x = normalizeZero(clamp(cx - nextSize / 2, 0, Math.max(0, image.width - nextSize)));
+  const y = normalizeZero(clamp(cy - nextSize / 2, 0, Math.max(0, image.height - nextSize)));
+  return { x, y, size: nextSize };
+}
+
+export function avatarCropBoxStyle(
+  image: AvatarImageSize,
+  state: AvatarCropState,
+): { left: string; top: string; width: string; height: string } {
+  const clamped = clampAvatarCropState(image, state);
+  return {
+    left: `${(clamped.x / image.width) * 100}%`,
+    top: `${(clamped.y / image.height) * 100}%`,
+    width: `${(clamped.size / image.width) * 100}%`,
+    height: `${(clamped.size / image.height) * 100}%`,
+  };
+}
+
+/**
+ * Validates the selection and emits strictly in-bounds source-pixel rectangle for canvas drawing.
  */
 export function computeAvatarSourceCropRect(
   image: AvatarImageSize,
   state: AvatarCropState,
 ): AvatarSourceCropRect {
-  const clamped = clampAvatarCropState(image, state);
+  assertValidAvatarImageSize(image);
+  if (!isValidAvatarCropState(image, state)) {
+    throw new RangeError('头像裁切选区无效。');
+  }
   const shortEdge = Math.min(image.width, image.height);
-  const size = clamp(shortEdge / clamped.zoom, 1, shortEdge);
-  const scaledWidth = (image.width / shortEdge) * clamped.zoom;
-  const scaledHeight = (image.height / shortEdge) * clamped.zoom;
-  const normLeft = 0.5 - (0.5 + clamped.offsetX) / scaledWidth;
-  const normTop = 0.5 - (0.5 + clamped.offsetY) / scaledHeight;
-  const maxSx = Math.max(0, image.width - size);
-  const maxSy = Math.max(0, image.height - size);
-  return {
-    sx: normalizeZero(clamp(normLeft * image.width, 0, maxSx)),
-    sy: normalizeZero(clamp(normTop * image.height, 0, maxSy)),
-    size,
-  };
+  const size = clamp(state.size, 0, shortEdge);
+  const sx = normalizeZero(clamp(state.x, 0, Math.max(0, image.width - size)));
+  const sy = normalizeZero(clamp(state.y, 0, Math.max(0, image.height - size)));
+  return { sx, sy, size };
 }
 
 export function computeAvatarExportSize(
@@ -204,28 +291,13 @@ export function computeAvatarExportSize(
   return Math.max(1, Math.min(Math.floor(maxEdge), Math.round(sourceCropSize)));
 }
 
-export function avatarCropImageStyle(
-  image: AvatarImageSize,
-  state: AvatarCropState,
-  viewportSize: number,
-): { width: string; height: string; transform: string } {
-  const base = avatarCropBaseDimensions(image);
-  const clamped = clampAvatarCropState(image, state);
-  const safeViewport = Number.isFinite(viewportSize) && viewportSize > 0 ? viewportSize : 0;
-  const tx = normalizeZero(clamped.offsetX * safeViewport);
-  const ty = normalizeZero(clamped.offsetY * safeViewport);
-  return {
-    width: `${base.width * 100}%`,
-    height: `${base.height * 100}%`,
-    transform: `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0) scale(${clamped.zoom})`,
-  };
-}
+const SANITIZE_STEM_UNSAFE_CHARS = /[\\/:*?"<>|\x00-\x1F\x7F]/g;
 
 function sanitizeAvatarFileStem(name: string): string {
   const stem = name
     .trim()
     .replace(/\.[^./\\]+$/, '')
-    .replace(/[\\/:*?"<>|\u0000-\u001F\u007F]/g, '-')
+    .replace(SANITIZE_STEM_UNSAFE_CHARS, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
@@ -272,7 +344,6 @@ async function fileMayBeAnimated(file: File, signal?: AbortSignal): Promise<bool
   const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
   signal?.throwIfAborted();
   if (isAnimatedImageHeader(head)) return true;
-  // For PNG files, acTL may appear after large metadata chunks (e.g. iCCP/eXIf) before IDAT.
   if (head.length >= 8 && PNG_SIGNATURE.every((b, idx) => head[idx] === b)) {
     for (let offset = 8, chunks = 0; offset + 12 <= file.size && chunks < 256; chunks++) {
       signal?.throwIfAborted();
@@ -354,7 +425,6 @@ export async function decodeAvatarSourceImage(file: File, signal?: AbortSignal):
   try {
     const image = await loadImageFromUrl(url, signal);
     if (animated) {
-      // Freeze animated GIF/WebP/APNG to a single still frame so preview and exported crop match exactly.
       const frozen = await freezeToStillFrame(image, signal);
       if (frozen) {
         URL.revokeObjectURL(url);
@@ -407,6 +477,9 @@ export async function renderCroppedAvatarFile(
     width: source.image.naturalWidth,
     height: source.image.naturalHeight,
   };
+  if (!isValidAvatarCropState(imageSize, state)) {
+    throw new RangeError('头像裁切选区无效，请重新框选 1:1 头像区域。');
+  }
   const rect = computeAvatarSourceCropRect(imageSize, state);
   const exportSize = computeAvatarExportSize(rect.size);
   const canvas = document.createElement('canvas');
@@ -419,8 +492,6 @@ export async function renderCroppedAvatarFile(
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(source.image, rect.sx, rect.sy, rect.size, rect.size, 0, 0, exportSize, exportSize);
 
-    // Export lossless PNG first to avoid double lossy compression before `prepareAccountAvatar`
-    // downsamples and encodes to the final 320px WebP avatar.
     let blob = await encodeCanvasBlob(canvas, 'image/png', undefined, signal);
     if (!blob || blob.size > accountAvatarMaxBytes) {
       blob = await encodeCanvasBlob(canvas, 'image/webp', 0.92, signal)

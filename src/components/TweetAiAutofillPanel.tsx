@@ -50,7 +50,9 @@ import {
   fileToManualTweetImageInput,
   resolveCatalogUploadCheckboxState,
 } from '../lib/tweet-ai-cropper.ts';
+import type { QuickBarScrapeHandoffSeed, TweetAiConfirmSeed } from '../lib/task-ai-quick-bar.ts';
 import { Button } from '../ui/index.ts';
+import { TweetAiConfirmModal } from './TweetAiConfirmModal.tsx';
 import { TweetAiCropModal, type TweetAiSourceImage } from './TweetAiCropModal.tsx';
 import { TweetAiModelChips } from './TweetAiModelChips.tsx';
 import './tweet-ai-autofill.css';
@@ -128,7 +130,11 @@ export type TweetAiAutofillPanelProps = {
   onExpandedChange?: (expanded: boolean) => void;
   hideCollapsedBar?: boolean;
   onDraftStateChange?: (hasDraft: boolean) => void;
-  onApply: (payload: TweetAiApplyPayload) => void | Promise<void>;
+  confirmInModal?: boolean;
+  hideHeader?: boolean;
+  handoffSeed?: QuickBarScrapeHandoffSeed | null;
+  onDirtyChange?: (dirty: boolean) => void;
+  onApply: (payload: TweetAiApplyPayload) => void | boolean | Promise<void | boolean>;
   onClose?: () => void;
 };
 
@@ -395,6 +401,10 @@ export function TweetAiAutofillPanel({
   onExpandedChange,
   hideCollapsedBar = false,
   onDraftStateChange,
+  confirmInModal = false,
+  hideHeader = false,
+  handoffSeed = null,
+  onDirtyChange,
   onApply,
   onClose,
 }: TweetAiAutofillPanelProps): ReactElement | null {
@@ -411,7 +421,9 @@ export function TweetAiAutofillPanel({
 
   const nextImageIdRef = useRef(1);
   const nextProductIdRef = useRef(1);
+  const nextConfirmSeedIdRef = useRef(1);
   const lastAutoOpenKeyRef = useRef<number | undefined>(autoOpenKey);
+  const lastHandoffSeedIdRef = useRef<number | null>(null);
   const activeParseAbortRef = useRef<AbortController | null>(null);
   const activeCropAbortRef = useRef<AbortController | null>(null);
   const trackedUrlsRef = useRef<Set<string>>(new Set());
@@ -544,6 +556,10 @@ export function TweetAiAutofillPanel({
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
 
+  // Confirmation modal mode (confirmInModal === true)
+  const [confirmModalSeed, setConfirmModalSeed] = useState<TweetAiConfirmSeed | null>(null);
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+
   const sourceImagesRef = useRef<SourceCatalogImage[]>(sourceImages);
   sourceImagesRef.current = sourceImages;
   const draftProductsRef = useRef<EditableProductRow[]>(draftProducts);
@@ -580,7 +596,7 @@ export function TweetAiAutofillPanel({
     setLatestQuota(null);
   }, [scopeKey]);
 
-  const hasDraft = Boolean(parseMeta);
+  const hasDraft = Boolean(parseMeta || confirmModalSeed);
   const lastDraftStateRef = useRef<boolean>(hasDraft);
   useEffect(() => {
     if (lastDraftStateRef.current !== hasDraft) {
@@ -589,9 +605,34 @@ export function TweetAiAutofillPanel({
     }
   }, [hasDraft, onDraftStateChange]);
 
-  // Fetch capabilities lazily when expanded
+  // onDirtyChange: notify parent whenever panel dirty state flips.
+  const isPanelDirty = Boolean(
+    tweetUrlInput.trim()
+    || userPurchaseNote.trim()
+    || manualText.trim()
+    || manualImages.length > 0
+    || hasDraft
+    || parsing,
+  );
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const lastDirtyRef = useRef<boolean>(false);
   useEffect(() => {
-    if (!expanded || hasOverrideCap || !canRunCloud || !client || !scopeKey) return;
+    if (lastDirtyRef.current !== isPanelDirty) {
+      lastDirtyRef.current = isPanelDirty;
+      onDirtyChangeRef.current?.(isPanelDirty);
+    }
+  }, [isPanelDirty]);
+  useEffect(() => () => {
+    if (lastDirtyRef.current) {
+      lastDirtyRef.current = false;
+      onDirtyChangeRef.current?.(false);
+    }
+  }, []);
+
+  // Fetch capabilities lazily when expanded (or always, in frameless/hide-header mode)
+  useEffect(() => {
+    if ((!expanded && !hideHeader) || hasOverrideCap || !canRunCloud || !client || !scopeKey) return;
     if (fetchedCapabilities && fetchedCapabilities.scopeKey === scopeKey) return;
 
     const controller = new AbortController();
@@ -623,7 +664,7 @@ export function TweetAiAutofillPanel({
       active = false;
       controller.abort();
     };
-  }, [expanded, hasOverrideCap, canRunCloud, client, scopeKey, fetchedCapabilities, capabilitiesRetryCount]);
+  }, [expanded, hideHeader, hasOverrideCap, canRunCloud, client, scopeKey, fetchedCapabilities, capabilitiesRetryCount]);
 
   const effectiveCapabilities: TweetAiCapabilities | null = useMemo(() => {
     if (capabilitiesOverride) return capabilitiesOverride;
@@ -673,6 +714,38 @@ export function TweetAiAutofillPanel({
     setApplyError(null);
     setCatalogUploadPref(null);
   }, [revokeTrackedUrl]);
+
+  // handoffSeed: adopt scrape-fallback context handed off from the quick-add bar.
+  useEffect(() => {
+    if (!handoffSeed) return;
+    if (handoffSeed.id === lastHandoffSeedIdRef.current) return;
+    lastHandoffSeedIdRef.current = handoffSeed.id;
+    activeParseAbortRef.current?.abort();
+    activeParseAbortRef.current = null;
+    setParsing(false);
+    clearDraftResources();
+    setConfirmModalOpen(false);
+    setConfirmModalSeed(null);
+    setExpandedState(true);
+    setTweetUrlInput(handoffSeed.tweetUrl);
+    setUserPurchaseNote(handoffSeed.userPurchaseNote);
+    setPreservedTweetUrl(handoffSeed.tweetUrl || null);
+    setScrapeFallbackActive(true);
+    setScrapeFallbackMessage(handoffSeed.scrapeMessage);
+    setManualSectionOpen(true);
+    setManualText('');
+    setParseError(null);
+    setManualImages(prev => {
+      for (const item of prev) revokeTrackedUrl(item.previewUrl);
+      if (!handoffSeed.manualImageFile) return [];
+      const file = handoffSeed.manualImageFile;
+      return [{
+        id: nextImageIdRef.current++,
+        file,
+        previewUrl: trackObjectUrl(file),
+      }];
+    });
+  }, [handoffSeed, setExpandedState, clearDraftResources, revokeTrackedUrl, trackObjectUrl]);
 
   const addManualImageFiles = useCallback((files: File[]) => {
     const valid = files.filter(file => file.size > 0 && (!file.type || file.type.startsWith('image/')));
@@ -901,6 +974,22 @@ export function TweetAiAutofillPanel({
       setScrapeFallbackActive(false);
       setScrapeFallbackMessage(null);
       setPreservedTweetUrl(null);
+
+      if (confirmInModal) {
+        const nextBoothInfoUrl = result.tweet?.url
+          ?? retainedFallbackUrl
+          ?? detectedTweetUrl?.canonicalUrl
+          ?? '';
+        setConfirmModalSeed({
+          id: nextConfirmSeedIdRef.current++,
+          result,
+          manualFiles: sentManualFiles,
+          fallbackBoothInfoUrl: nextBoothInfoUrl || null,
+          hasPersonalPurchaseNote: Boolean(trimmedPurchaseNote),
+        });
+        setConfirmModalOpen(true);
+        return;
+      }
 
       const mergedSourceImages: SourceCatalogImage[] = [];
       for (let i = 0; i < sentManualFiles.length; i += 1) {
@@ -1411,7 +1500,41 @@ export function TweetAiAutofillPanel({
     return null;
   }
 
-  if (hideCollapsedBar && !expanded) {
+  const confirmModalElement = confirmInModal ? (
+    <TweetAiConfirmModal
+      open={confirmModalOpen && confirmModalSeed !== null}
+      onOpenChange={next => setConfirmModalOpen(next)}
+      seed={confirmModalSeed}
+      boothContext={boothContext}
+      mode={mode}
+      allowCatalogImageUpload={effectiveAllowCatalogUpload}
+      catalogUploadDisabledReason={catalogUploadDisabledReason}
+      fillIfEmptyHint={fillIfEmptyHint}
+      hideReferencePrice={hideReferencePrice}
+      hideBoothNotice={hideBoothNotice}
+      confirmLabel={confirmLabel}
+      scene={scene}
+      disabled={disabled}
+      onDiscard={() => {
+        setConfirmModalOpen(false);
+        setConfirmModalSeed(null);
+      }}
+      onConfirm={async payload => {
+        const outcome = await onApply(payload);
+        if (outcome === false) {
+          setConfirmModalOpen(false);
+          return false;
+        }
+        setConfirmModalOpen(false);
+        setConfirmModalSeed(null);
+        setExpandedState(false);
+        return true;
+      }}
+    />
+  ) : null;
+
+  const panelHidden = hideCollapsedBar && !expanded && !hideHeader;
+  if (panelHidden && !confirmInModal) {
     return null;
   }
 
@@ -1427,16 +1550,19 @@ export function TweetAiAutofillPanel({
 
   const pasteHandlers = imageInputEvents(addManualImageFiles, disabled || parsing);
 
-  return (
+  const bodyVisible = expanded || hideHeader;
+
+  const panelSection = panelHidden ? null : (
     <section
       ref={panelRef}
-      className={`tweet-ai-panel${expanded ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}`}
+      className={`tweet-ai-panel${bodyVisible ? ' tweet-ai-panel--expanded' : ' tweet-ai-panel--collapsed'}${hideHeader ? ' tweet-ai-panel--frameless' : ''}`}
       aria-label="AI 推文与品书识别填单"
       data-ui-root=""
       data-ui-scene={scene}
       data-compact={compact ? '' : undefined}
       onPaste={pasteHandlers.onPaste}
     >
+      {!hideHeader && (
       <div className="tweet-ai-panel-header">
         <button
           type="button"
@@ -1454,7 +1580,7 @@ export function TweetAiAutofillPanel({
               {quotaText && expanded && (
                 <span className="tweet-ai-quota-pill ui-num">{quotaText}</span>
               )}
-              {parseMeta && !expanded && (
+              {hasDraft && !expanded && (
                 <span className="tweet-ai-ready-pill">已有识别草稿</span>
               )}
             </span>
@@ -1484,8 +1610,9 @@ export function TweetAiAutofillPanel({
           </button>
         )}
       </div>
+      )}
 
-      {expanded && (
+      {bodyVisible && (
         <div className="tweet-ai-panel-body">
           {loadingCapabilities && !effectiveCapabilities && (
             <div className="tweet-ai-status-banner tweet-ai-status-banner--info" role="status">
@@ -1797,13 +1924,13 @@ export function TweetAiAutofillPanel({
                       disabled={disabled || loadingCapabilities || !effectiveCapabilities}
                       onClick={() => { void handleParse(); }}
                     >
-                      {!parsing && (parseMeta ? <RefreshCw size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />)}
+                      {!parsing && ((parseMeta || confirmModalSeed) ? <RefreshCw size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />)}
                       <span>
                         {parsing
                           ? '正在识别…'
                           : scrapeFallbackActive
                             ? '用粘贴内容重新解析'
-                            : parseMeta
+                            : (parseMeta || confirmModalSeed)
                               ? '重新识别'
                               : '开始识别'}
                       </span>
@@ -1819,8 +1946,41 @@ export function TweetAiAutofillPanel({
                 )}
               </div>
 
+              {confirmInModal && confirmModalSeed && (
+                <div className="tweet-ai-draft-reopen-bar" role="status">
+                  <span className="tweet-ai-draft-reopen-icon" aria-hidden="true">
+                    <CheckCircle2 size={14} />
+                  </span>
+                  <span className="tweet-ai-draft-reopen-text">
+                    已识别完成 · 草稿已保留，重新打开无需再次消耗额度
+                  </span>
+                  <div className="tweet-ai-draft-reopen-actions">
+                    <Button
+                      variant="tonal"
+                      size="sm"
+                      scene={scene}
+                      disabled={disabled}
+                      onClick={() => setConfirmModalOpen(true)}
+                    >
+                      查看识别草稿
+                    </Button>
+                    <button
+                      type="button"
+                      className="tweet-ai-inline-link tweet-ai-draft-reopen-clear"
+                      disabled={disabled}
+                      onClick={() => {
+                        setConfirmModalOpen(false);
+                        setConfirmModalSeed(null);
+                      }}
+                    >
+                      清空草稿
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Step 2: Editable Confirmation Card */}
-              {parseMeta && (
+              {!confirmInModal && parseMeta && (
                 <div className="tweet-ai-confirm-card">
                   <div className="tweet-ai-confirm-header">
                     <div className="tweet-ai-confirm-title-group">
@@ -1981,16 +2141,35 @@ export function TweetAiAutofillPanel({
                     <div className="tweet-ai-confirm-section">
                       <div className="tweet-ai-section-head">
                         <h4>品书原图（确认时才上传）</h4>
-                        {removedCatalogCount > 0 && (
-                          <button
-                            type="button"
-                            className="tweet-ai-inline-link"
-                            disabled={disabled || applying}
-                            onClick={restoreAllCatalogSourceImages}
+                        <div className="tweet-ai-section-tools">
+                          {removedCatalogCount > 0 && (
+                            <button
+                              type="button"
+                              className="tweet-ai-inline-link"
+                              disabled={disabled || applying}
+                              onClick={restoreAllCatalogSourceImages}
+                            >
+                              恢复已剔除的 {removedCatalogCount} 张
+                            </button>
+                          )}
+                          <label
+                            className="tweet-ai-checkbox-line"
+                            data-disabled={catalogCheckboxState.disabled ? '' : undefined}
                           >
-                            恢复已剔除的 {removedCatalogCount} 张
-                          </button>
-                        )}
+                            <input
+                              type="checkbox"
+                              checked={catalogCheckboxState.checked}
+                              disabled={disabled || applying || catalogCheckboxState.disabled}
+                              onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
+                            />
+                            <span>
+                              将该图上传至品书图栏位
+                              {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
+                                ? `（${activeCatalogImages.length} 张）`
+                                : ''}
+                            </span>
+                          </label>
+                        </div>
                       </div>
 
                       {activeCatalogImages.length > 0 && (
@@ -2014,35 +2193,16 @@ export function TweetAiAutofillPanel({
                         </ul>
                       )}
 
-                      <div className="tweet-ai-catalog-upload-row">
-                        <label
-                          className="tweet-ai-checkbox-line"
-                          data-disabled={catalogCheckboxState.disabled ? '' : undefined}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={catalogCheckboxState.checked}
-                            disabled={disabled || applying || catalogCheckboxState.disabled}
-                            onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
-                          />
-                          <span>
-                            将该图上传至品书图栏位
-                            {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
-                              ? `（${activeCatalogImages.length} 张）`
-                              : ''}
-                          </span>
-                        </label>
-                        {catalogDisabledHint ? (
-                          <p className="tweet-ai-catalog-reason" role="status">
-                            <Info size={13} aria-hidden="true" />
-                            <span>{catalogDisabledHint}</span>
-                          </p>
-                        ) : fillIfEmptyHint ? (
-                          <p className="tweet-ai-fill-hint">
-                            仅当目标摊位尚无品书图时补录，已有品书图时自动跳过
-                          </p>
-                        ) : null}
-                      </div>
+                      {catalogDisabledHint ? (
+                        <p className="tweet-ai-catalog-reason" role="status">
+                          <Info size={13} aria-hidden="true" />
+                          <span>{catalogDisabledHint}</span>
+                        </p>
+                      ) : fillIfEmptyHint ? (
+                        <p className="tweet-ai-fill-hint">
+                          仅当目标摊位尚无品书图时补录，已有品书图时自动跳过
+                        </p>
+                      ) : null}
                     </div>
                   )}
 
@@ -2298,6 +2458,17 @@ export function TweetAiAutofillPanel({
         onClose={() => setCropModalProductId(null)}
       />
     </section>
+  );
+
+  if (!confirmInModal) {
+    return panelSection;
+  }
+
+  return (
+    <>
+      {panelSection}
+      {confirmModalElement}
+    </>
   );
 }
 

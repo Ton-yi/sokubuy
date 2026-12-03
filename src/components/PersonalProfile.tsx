@@ -16,6 +16,7 @@ export type PersonalProfileProps = {
   client: SupabaseClient;
   user: User;
   onUpdated: (user: User) => void;
+  onAvatarUpdated?: (userId: string, avatarPath: string | undefined, avatarBlob?: Blob) => void;
   onBusyChange?: (busy: boolean) => void;
   onEditChange?: (editing: boolean) => void;
 };
@@ -24,7 +25,7 @@ export default function PersonalProfile(props: PersonalProfileProps) {
   return <ProfileContent key={props.user.id} {...props} />;
 }
 
-function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }: PersonalProfileProps) {
+function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange, onEditChange }: PersonalProfileProps) {
   const name = accountDisplayName(user);
   const path = accountAvatarPath(user);
   const [editing, setEditing] = useState(false);
@@ -45,8 +46,8 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
   const decodeActive = useRef<AbortController | undefined>(undefined);
   const editingRef = useRef(editing);
   editingRef.current = editing;
-  const callbacks = useRef({ onBusyChange, onEditChange });
-  callbacks.current = { onBusyChange, onEditChange };
+  const callbacks = useRef({ onAvatarUpdated, onBusyChange, onEditChange });
+  callbacks.current = { onAvatarUpdated, onBusyChange, onEditChange };
   const [pendingCropSource, setPendingCropSource] = useState<DecodedAvatarSource | undefined>(undefined);
   const pendingCropSourceRef = useRef<DecodedAvatarSource | undefined>(undefined);
   pendingCropSourceRef.current = pendingCropSource;
@@ -231,6 +232,7 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
     try {
       const displayName = normalizeAccessDisplayName(draftName);
       let avatarPath: string | undefined;
+      let uploadedAvatarBlob: Blob | undefined;
       if (file) {
         if (attempt.current?.source !== file) {
           const prepared = await prepareAccountAvatar(file, controller.signal);
@@ -242,9 +244,14 @@ function ProfileContent({ client, user, onUpdated, onBusyChange, onEditChange }:
           pending.uploaded = true;
         }
         avatarPath = pending.path;
+        uploadedAvatarBlob = pending.prepared;
       }
       const saved = await saveAccountProfile(client, cloudConfig, user.id, { displayName, avatarPath }, controller.signal);
       if (controller.signal.aborted) return;
+      const savedAvatarPath = accountAvatarPath(saved);
+      if (uploadedAvatarBlob || !savedAvatarPath) {
+        callbacks.current.onAvatarUpdated?.(saved.id, savedAvatarPath, uploadedAvatarBlob);
+      }
       onUpdated(saved);
       changeEditing(false); setFile(undefined); attempt.current = undefined;
       clearAllCropSources();
