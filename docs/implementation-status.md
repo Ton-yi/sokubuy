@@ -1,6 +1,16 @@
 # 基础版本交付状态
 
-2026-11-29（日本时间） · 应用版本 0.3.0
+2026-12-03（日本时间） · 应用版本 0.4.0
+
+## v0.4.0 · 现场对账同步、五档优先级、公开招单母链接、S3 媒体底座与推文 AI 填单闭环
+
+- **Stage 9A 现场完成／滞后结案同步、跨端痛点快修与桌面三栏对账（PR #42–#44）**：修复现场摊位完成、滞后结案与对账结算「待处理」状态脱节及离线队列重放对齐；合入跨端日常痛点 5 合 1 快修（任务批量勾选模式切换、活动目录「全部团队」标签、桌面／移动端边缘手势侧划导航及 iOS 边缘保护、手机客户端横向溢出与宽屏活动设置面板排版）；桌面对照与结算页 `DesktopReconciliation` 升级三栏布局与交互，并抽离共用搜索式下拉组件 `FilterPopoverSelect` 复用至任务管理页指派成员与客户筛选。
+- **五档优先级、摊位商品预设归并、动态图片压缩与外部 S3 对象存储底座（PR #45–#48、#50）**：图片管线升级动态五档自适应压缩并将展厅底图上限提升至 `12,288px`；优先级体系扩展至五档（含活动级优先级模式与客户摊位优先级控权），任务管理与活动设置升级五档色阶胶囊与分段选择器；新增摊位已有商品预设下拉选填与现场同名商品规范化归并（含草稿键迁移与客户端隐私保护）；建立统一外部 S3／CloudFront 对象存储底座与 Edge Function `media-storage-gateway`（v8，`verify_jwt = false`），纳管 9 处媒体存储桶与受控签名网关。
+- **公开招单母链接与「至活动结束」有效期（PR #49、#51）**：落地公开招单母链接（`public_intake`）、同名客户短码尾码防撞、6 位找回码（PIN）自助找回及审计合并；管理端将公开母链接融入新建分享入口并完整复用通用分享设置组件，新增「至活动结束（`until_event_end`）」子链接有效期模式。
+- **Twitter/X 推文与品书 AI 自动填单全端闭环与全站手机抽屉修复（PR #52–#55、#59、#60）**：启用 Edge Function `tweet-ai-autofill`（v10，`verify_jwt = false`），接入推文抓取、四模型多模态解析、TokenRouter 统一多模型网关与可排序通道回退、脱敏结构化诊断日志、配额缓存及客户补空（fill-if-empty）品书图上传；全端落地 AI 填单面板、横向滚动模型芯片、Canvas 暗房单品裁切、默认多模态识图与文本框内嵌图片上传、桌面任务管理顶栏 AI 三合一快捷输入与统一确认弹窗 `TweetAiConfirmModal` 闭环；同步修复全站手机底部抽屉双标题与 AI 展开收起布局问题。
+- **地图模板库解耦反向回存与原图自由框选 1:1 头像裁切同步（PR #56–#58、#60，最新功能合入提交 `39dbdf2`）**：实现活动地图与团队模板库解耦（Copy & Detach）、校验告警下安全退出与未保存首稿清理，并将「回存至地图模板库」重做为宽幅 `TeamLibrarySaveModePanel` 团队模板库保存模式；个人档案头像复用底图上传管线，重构为原图自由框选 1:1 缩放裁切器并实现侧栏头像实时同步。
+- **托管数据库迁移与边缘函数**：v0.4.0 在 v0.3.0 之后共新增 8 份向后兼容增量迁移，均已应用至托管库 `stallrun-staging`（`muatxhjhpynhkpogkbog`）并与远端迁移记录一致，依次为 `20261130040000`（`field_completion_deferral_sync`）、`20261130150000`（`five_tier_priority_and_portal_controls`）、`20261201020000`（`booth_product_presets_and_merge`）、`20261201120000`（`customer_portal_public_intake`）、`20261201180000`（`media_objects_s3_foundation`）、`20261201200000`（`customer_portal_intake_until_event_end`）、`20261202020000`（`tweet_ai_autofill`）与 `20261202140000`（`map_library_decouple`）；新增 Edge Functions `media-storage-gateway`（v8）与 `tweet-ai-autofill`（v10），并更新 `customer-portal-demand-images`（v10）与 `customer-portal-chat-images`（v9），均以 `--no-verify-jwt`／`verify_jwt = false` 运行，原 `stallrun-field-push`（v8）保持运行。
+- **自动验证与范围边界**：本机 Node 24.22.3 运行 `npm run check` 与 `npm run build`，1,160 项领域测试全部通过，TypeScript 类型检查、本地 PGlite 全量迁移集成检查与生产构建（`vite build --mode staging`）全部通过。本次发版收尾分支 `chore/release-v0.4.0` 仅更动版本文件与交接／发版文档，不夹带业务代码或数据库迁移改动；iOS 边缘手势导航、手机底部抽屉单标题、公开母链接与找回码、推文 AI 填单与 Canvas 触控裁切、S3／CloudFront 媒体签名上传与 1:1 自由框选头像裁切等交互归入真机验收清单。
 
 ## v0.3.0 · Stage 8 统一封版：客户实时直通与现场聊天、手机触屏壳层、任务管理与现场实战收尾
 
