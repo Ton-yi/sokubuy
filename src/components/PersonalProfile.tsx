@@ -84,6 +84,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   const [draftBioItems, setDraftBioItems] = useState<BioImageDraft[]>([]);
   const draftBioItemsRef = useRef<BioImageDraft[]>(draftBioItems);
   draftBioItemsRef.current = draftBioItems;
+  const bioDirtyRef = useRef(false);
   const [bioDragging, setBioDragging] = useState(false);
   const bioDragDepth = useRef(0);
 
@@ -176,7 +177,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       .then(profile => {
         if (controller.signal.aborted) return;
         setSavedProfile(profile);
-        if (!editingRef.current) {
+        if (!editingRef.current || !bioDirtyRef.current) {
           setDraftBio(profile.bio);
           setDraftBioItems(prev => {
             revokeLocalBioDrafts(prev);
@@ -273,10 +274,12 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   }
 
   function startEditing() {
+    if (profileLoading) return;
     setNotice('');
     setError('');
     setAvatarError('');
     setRemoveAvatar(false);
+    bioDirtyRef.current = false;
     setDraftName(name);
     setDraftBio(savedProfile?.bio ?? '');
     setDraftBioItems(prev => {
@@ -291,6 +294,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
     changeEditing(false);
     setFile(undefined);
     setRemoveAvatar(false);
+    bioDirtyRef.current = false;
     setError('');
     setAvatarError('');
     setDraftName(name);
@@ -548,6 +552,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       }
     }
     if (nextItems.length) {
+      bioDirtyRef.current = true;
       setDraftBioItems(prev => [...prev, ...nextItems]);
     }
     if (files.length > remaining) {
@@ -561,6 +566,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
 
   function handleRemoveBioImage(id: string) {
     if (busy) return;
+    bioDirtyRef.current = true;
     setDraftBioItems(prev => {
       const target = prev.find(item => item.id === id);
       if (target?.kind === 'local') URL.revokeObjectURL(target.previewUrl);
@@ -671,18 +677,33 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       }
 
       // 3. Persist bio & avatar source state in private.account_profiles when changed or supported.
-      const prevBio = savedProfile?.bio ?? '';
-      const prevBioImages = savedProfile?.bioImages ?? [];
-      const bioChanged = normalizedBio !== prevBio
-        || finalBioPaths.length !== prevBioImages.length
-        || finalBioPaths.some((p, idx) => p !== prevBioImages[idx]);
-      if (bioChanged || (updateAvatarSource && !savedProfile?.migrationPending)) {
+      let baselineProfile = savedProfile;
+      if (!baselineProfile && (bioDirtyRef.current || updateAvatarSource)) {
+        try {
+          baselineProfile = await loadMyAccountProfile(client, user.id, controller.signal);
+          if (controller.signal.aborted) return;
+          setSavedProfile(baselineProfile);
+        } catch {
+          if (controller.signal.aborted) return;
+          throw new Error('暂时无法核对原有个人简介，请稍后重试。');
+        }
+      }
+      const effectiveBio = bioDirtyRef.current ? normalizedBio : (baselineProfile?.bio ?? '');
+      const effectiveBioPaths = bioDirtyRef.current ? finalBioPaths : (baselineProfile?.bioImages ?? []);
+      const prevBio = baselineProfile?.bio ?? '';
+      const prevBioImages = baselineProfile?.bioImages ?? [];
+      const bioChanged = bioDirtyRef.current && (
+        effectiveBio !== prevBio
+        || effectiveBioPaths.length !== prevBioImages.length
+        || effectiveBioPaths.some((p, idx) => p !== prevBioImages[idx])
+      );
+      if (bioChanged || (updateAvatarSource && !baselineProfile?.migrationPending)) {
         const nextProfile = await saveMyAccountProfile(
           client,
           user.id,
           {
-            bio: normalizedBio,
-            bioImages: finalBioPaths,
+            bio: effectiveBio,
+            bioImages: effectiveBioPaths,
             avatarSourcePath: nextSourcePath,
             avatarCropState: nextCropState,
             updateAvatarSource,
@@ -690,6 +711,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        bioDirtyRef.current = false;
         setSavedProfile(nextProfile);
         setDraftBio(nextProfile.bio);
         setDraftBioItems(prev => {
@@ -821,7 +843,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         {user.email && <p>{user.email}</p>}
       </div>
       {!editing && (
-        <Button variant="secondary" size="sm" scene="crisp" className="personal-profile-edit" onClick={startEditing}>
+        <Button variant="secondary" size="sm" scene="crisp" className="personal-profile-edit" disabled={profileLoading} onClick={startEditing}>
           <Pencil size={14} aria-hidden="true" />编辑资料
         </Button>
       )}
@@ -1025,7 +1047,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
               value={draftBio}
               disabled={busy}
               placeholder="可填写跑摊习惯、常驻区域或联系说明（支持拖拽或粘贴图片）"
-              onChange={event => setDraftBio(event.currentTarget.value)}
+              onChange={event => {
+                bioDirtyRef.current = true;
+                setDraftBio(event.currentTarget.value);
+              }}
             />
             <button
               type="button"
