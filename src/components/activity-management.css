@@ -1,0 +1,535 @@
+/* ==========================================================================
+   Activity Create + Management — Crisp Glass (scene="crisp")
+   ========================================================================== */
+.activity-panel {
+  color: var(--ui-ink);
+  min-width: 0;
+}
+
+.activity-panel-section + .activity-panel-section {
+  margin-top: 18px;
+}
+
+.activity-panel-section {
+  padding: 16px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.activity-panel-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.activity-panel-section-heading h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ui-ink);
+}
+
+.activity-panel-section-heading small {
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+}
+
+.activity-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.activity-panel-header-info {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.activity-panel-header-info h2 {
+  margin: 0;
+  font-size: clamp(1.1rem, 2vw, 1.3rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+}
+
+.activity-panel-header-info p {
+  margin: 4px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+/* Inputs & labels inside sections */
+.activity-panel-field {
+  display: grid;
+  gap: 6px;
+}
+
+.activity-panel-field > label,
+.activity-panel-label {
+  display: block;
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.activity-panel-field input[type='text'],
+.activity-panel-field input[type='number'],
+.activity-panel-input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  padding: 0 11px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.88rem;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-panel-field input:focus,
+.activity-panel-input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.activity-panel-help {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+/* Lifecycle preview strip */
+.activity-lifecycle-preview {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-info-border);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  border-radius: var(--ui-r-md);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.activity-lifecycle-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+
+.activity-lifecycle-row strong {
+  font-weight: 600;
+  color: inherit;
+}
+
+.activity-lifecycle-row span {
+  color: inherit;
+  font-weight: 500;
+}
+
+.activity-lifecycle-note {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+/* Portal defaults sub-card */
+.activity-portal-defaults {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+
+.activity-portal-row {
+  display: grid;
+  gap: 6px;
+}
+
+.activity-toggle-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+}
+
+.activity-toggle-field input[type='checkbox'] {
+  flex: none;
+  margin-top: 2px;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ui-accent);
+}
+
+.activity-toggle-field > span {
+  display: grid;
+  gap: 2px;
+}
+
+.activity-toggle-field strong {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.activity-toggle-field small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+/* Field-policy collapsible */
+.activity-field-policy {
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  padding: 0 12px;
+}
+
+.activity-field-policy[open] {
+  padding-bottom: 12px;
+}
+
+.activity-field-policy > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  padding: 10px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.activity-field-policy > summary::-webkit-details-marker { display: none; }
+
+.activity-field-policy > summary small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.activity-field-policy-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ui-border-hairline);
+}
+
+.activity-field-policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.activity-priority-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-priority-pill {
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-priority-pill[aria-pressed='true'] {
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-priority-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Member list */
+.activity-member-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.activity-member-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-lowest);
+}
+
+.activity-member-item input,
+.activity-member-item input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--ui-accent);
+  flex: none;
+}
+
+.activity-member-item strong {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.activity-member-item small {
+  margin-left: auto;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.activity-member-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* Footer */
+.activity-panel-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: var(--ui-card-border-width) solid var(--ui-card-border-color);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.activity-panel-alert {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-sm);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  background-color: var(--ui-danger-bg);
+  border: 1px solid var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+}
+
+.activity-panel-recovery {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-sm);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  background-color: var(--ui-warn-bg);
+  border: 1px solid var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+}
+
+/* Status / tone pills (shared) */
+.activity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.activity-pill[data-tone='ok'] {
+  background-color: var(--ui-ok-bg);
+  border-color: var(--ui-ok-border);
+  color: var(--ui-ok-fg);
+}
+
+.activity-pill[data-tone='info'] {
+  background-color: var(--ui-info-bg);
+  border-color: var(--ui-info-border);
+  color: var(--ui-info-fg);
+}
+
+.activity-pill[data-tone='warn'] {
+  background-color: var(--ui-warn-bg);
+  border-color: var(--ui-warn-border);
+  color: var(--ui-warn-fg);
+}
+
+.activity-pill[data-tone='danger'] {
+  background-color: var(--ui-danger-bg);
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger-fg);
+}
+
+/* Six-state status selector */
+.activity-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-status-grid button {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.activity-status-grid button[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.activity-status-grid strong {
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.activity-status-grid small {
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.activity-status-grid button[aria-pressed='true'] small {
+  color: inherit;
+}
+
+/* Delete dialog */
+.activity-delete-callout {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.activity-delete-callout strong {
+  font-weight: 700;
+}
+
+.activity-delete-input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  padding: 0 11px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.activity-delete-input:focus {
+  outline: none;
+  border-color: var(--ui-danger-border);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ui-danger-fg) 18%, transparent);
+}
+
+.activity-dialog-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.activity-dialog-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  font-size: 0.82rem;
+  color: var(--ui-ink);
+}
+
+.activity-dialog-list li small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+@media (max-width: 560px) {
+  .activity-panel-section { padding: 14px; }
+  .activity-panel-header { padding: 14px; }
+  .activity-panel-footer { padding: 12px 14px; justify-content: stretch; }
+  .activity-panel-footer > .activity-footer-primary { flex: 1 1 100%; justify-content: center; }
+  .activity-panel-field input,
+  .activity-panel-input,
+  .activity-delete-input { font-size: 16px; }
+  .activity-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

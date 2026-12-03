@@ -1004,6 +1004,23 @@ try {
   await verify('verify-account-profiles.sql', decoder.decode(accountProfileFixture));
   await verify('verify-media-objects-s3-foundation.sql');
 
+  stage = 'activity lifecycle and batch ops';
+  const [lifecycleMigration, lifecycleFixture] = await Promise.all([
+    'supabase/migrations/20261204050000_activity_lifecycle_and_batch_ops.sql',
+    'database/verify-activity-lifecycle.sql',
+  ].map(path => readFile(new URL('../' + path, import.meta.url))));
+  for (const bytes of [lifecycleMigration, lifecycleFixture]) {
+    assert.ok(!bytes.includes(13), 'Activity lifecycle SQL requires LF line endings.');
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'Activity lifecycle SQL must omit the BOM.');
+  }
+  await db.exec(decoder.decode(lifecycleMigration));
+  await verify('verify-activity-lifecycle.sql', decoder.decode(lifecycleFixture));
+  for (const file of ['verify-team-admin-activity-role-sync.sql', 'verify-field-booth-completion.sql',
+    'verify-field-reconciliation.sql', 'verify-field-formal-settlement.sql',
+    'verify-customer-portal-intake-until-event-end.sql']) {
+    await verify(file);
+  }
+
   // The pre-8M fixture seeds explicit room grants directly. Run the same 8M
   // backfill on its two seed links before exercising the original RPCs and assertions.
   const renameFixture = await read('database/verify-event-customer-rename-merge.sql');
@@ -1013,7 +1030,7 @@ try {
     '  update private.customer_portal_links set chat_permissions_override=true where id in (source_link,dest_link);\n' + seedGrants));
 
   assert.equal((await db.query('select count(*)::int as count from private.customer_portal_secret')).rows[0].count, 1);
-  for (const table of ['private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
+  for (const table of ['private.team_creation_receipts', 'private.event_purge_locks', 'private.account_profiles', 'private.team_ai_quotas', 'private.tweet_ai_scrape_cache', 'private.tweet_ai_parse_cache',
     'private.tweet_ai_usage_events', 'private.media_objects', 'private.event_priority_mode_inits', 'private.customer_portal_links', 'private.customer_portal_events', 'private.customer_portal_receipts',
     'private.customer_portal_intake_links', 'private.customer_portal_intake_visits', 'private.customer_portal_intake_auth_failures',
     'private.event_customer_identities', 'private.customer_portal_profiles', 'private.customer_portal_event_settings', 'private.customer_portal_demand_uploads',

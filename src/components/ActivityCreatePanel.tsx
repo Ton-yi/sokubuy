@@ -1,0 +1,417 @@
+import { useMemo } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { CalendarClock, Check, KeyRound, MapPin, Settings2, Users, X } from 'lucide-react';
+import {
+  EVENT_PRIORITY_MODE_DESCRIPTIONS,
+  PRIORITY_SHORT_LABELS,
+  allowedPrioritiesForEventMode,
+  type DemandPriority,
+  type EventPriorityMode,
+} from '../domain/priority.ts';
+import {
+  computeEffectiveEventStatus,
+  computeScheduleBounds,
+  formatTokyoDateTime,
+  type ActivityInitialPortalDefaults,
+} from '../lib/activity-lifecycle.ts';
+import {
+  expiryDaysToState,
+  summarizePortalPriority,
+  tryResolveExpiryDays,
+  type ExpiryDaysChoice,
+} from '../lib/customer-portal-settings.ts';
+import type { CustomerPortalFieldMode, CustomerPortalFieldPolicy } from '../lib/customer-portal.ts';
+import type { ActivityLocationsInput } from '../lib/activity-locations.ts';
+import type { DayHours } from '../lib/event-calendar.ts';
+import type { EventAttempt, InitialEventStatus } from '../lib/event-attempt.ts';
+import type { TeamMember } from '../lib/team-members.ts';
+import { eventRoleLabels, initialEventRole, type TeamRole } from '../lib/workspace-selection.ts';
+import ActivityDateFields from './ActivityDateFields.tsx';
+import ActivityLocationFields from './ActivityLocationFields.tsx';
+import { ActivityCreationPassphraseField } from './AccessPassphrases.tsx';
+import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import './activity-management.css';
+
+export interface ActivityCreatePanelProps {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  teamRole: TeamRole;
+  busy: boolean;
+  creating: boolean;
+  pendingEvent: EventAttempt | null;
+  eventName: string;
+  onEventNameChange: (value: string) => void;
+  initialStatus: InitialEventStatus;
+  onInitialStatusChange: (value: InitialEventStatus) => void;
+  priorityMode: EventPriorityMode;
+  onPriorityModeChange: (value: EventPriorityMode) => void;
+  portalDefaults: ActivityInitialPortalDefaults;
+  onPortalDefaultsChange: (value: ActivityInitialPortalDefaults) => void;
+  passphrase: string;
+  onPassphraseChange: (value: string) => void;
+  dates: string[];
+  onDatesChange: (dates: string[]) => void;
+  hours: (DayHours | undefined)[];
+  onHoursChange: (hours: (DayHours | undefined)[]) => void;
+  locations: ActivityLocationsInput;
+  onLocationsChange: (value: ActivityLocationsInput) => void;
+  memberIds: string[];
+  onMemberIdsChange: (ids: string[]) => void;
+  roster?: { members?: TeamMember[]; error?: string };
+  onReloadRoster: () => void;
+  error: string;
+  onSubmit: () => void;
+  onCancel: () => void;
+}
+
+const FIELD_MODES: readonly CustomerPortalFieldMode[] = ['hidden', 'optional', 'required'];
+const FIELD_MODE_LABELS: Record<CustomerPortalFieldMode, string> = {
+  hidden: '隐藏',
+  optional: '选填',
+  required: '必填',
+};
+const CONFIG_FIELD_LABELS: Record<'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'note' | 'priority', string> = {
+  referenceUnitPriceMinor: '参考单价',
+  maxUnitPriceMinor: '单价上限',
+  note: '订单备注',
+  priority: '优先级',
+};
+
+function LifecyclePreview({ dates, hours, initialStatus }: {
+  dates: readonly string[]; hours: readonly (DayHours | undefined)[]; initialStatus: InitialEventStatus;
+}) {
+  const bounds = useMemo(() => {
+    const normalized = hours.map(h => h ?? null);
+    return computeScheduleBounds(dates, normalized);
+  }, [dates, hours]);
+  const effective = computeEffectiveEventStatus(initialStatus, bounds.startsAt, bounds.endsAt);
+  return (
+    <div className="activity-lifecycle-preview" role="status" aria-label="自动流转预览">
+      <div className="activity-lifecycle-row">
+        <strong>开始时间</strong>
+        <span className="ui-num">{formatTokyoDateTime(bounds.startsAt)} → 自动转为「活动进行中」</span>
+      </div>
+      <div className="activity-lifecycle-row">
+        <strong>结束时间</strong>
+        <span className="ui-num">{formatTokyoDateTime(bounds.endsAt)} → 自动转为「活动已结束」</span>
+      </div>
+      <div className="activity-lifecycle-row">
+        <strong>当前有效状态</strong>
+        <span>{effective === initialStatus ? '按计划执行' : `将变为「${effective}」`}</span>
+      </div>
+      <p className="activity-lifecycle-note">到达设定时间后自动流转；手动设为「结算中」或「已归档」时不会被覆盖。</p>
+    </div>
+  );
+}
+
+function PortalDefaultsEditor({ priorityMode, value, onChange, disabled }: {
+  priorityMode: EventPriorityMode;
+  value: ActivityInitialPortalDefaults;
+  onChange: (v: ActivityInitialPortalDefaults) => void;
+  disabled: boolean;
+}) {
+  const expiryState = expiryDaysToState(value.defaultExpiryDays);
+  const setChoice = (choice: ExpiryDaysChoice, customDays?: string) => {
+    const nextCustom = customDays ?? expiryState.customDays;
+    const resolved = tryResolveExpiryDays(choice, nextCustom);
+    if (resolved === 'invalid') return;
+    onChange({ ...value, defaultExpiryDays: resolved });
+  };
+  const allowedTiers = allowedPrioritiesForEventMode(priorityMode);
+  const policy = value.fieldPolicy;
+  const currentAllowed = policy.allowedPriorities ?? [...allowedTiers];
+  const setPolicy = (patch: Partial<CustomerPortalFieldPolicy>) => {
+    onChange({ ...value, fieldPolicy: { ...policy, ...patch } });
+  };
+  const togglePriorityTier = (tier: DemandPriority) => {
+    const base = currentAllowed.filter(t => allowedTiers.includes(t));
+    const nextSet = base.includes(tier) ? base.filter(t => t !== tier) : [...base, tier];
+    if (nextSet.length === 0) return;
+    const ordered = allowedTiers.filter(t => nextSet.includes(t));
+    setPolicy({ allowedPriorities: ordered });
+  };
+  const configurableFields = ['referenceUnitPriceMinor', 'maxUnitPriceMinor', 'note', 'priority'] as const;
+  return (
+    <fieldset disabled={disabled} className="activity-portal-defaults">
+      <legend className="sr-only">默认客户分享与活动期实时直通规则</legend>
+
+      <div className="activity-portal-row">
+        <span className="activity-panel-label">默认访问权限</span>
+        <SegmentedControl<'editable' | 'read_only'> scene="crisp" size="sm" value={value.defaultAccessMode}
+          onValueChange={mode => onChange({ ...value, defaultAccessMode: mode })} disabled={disabled}>
+          <SegmentedControlItem value="editable">允许客户自助编辑</SegmentedControlItem>
+          <SegmentedControlItem value="read_only">仅查看清单</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+
+      <div className="activity-portal-row">
+        <span className="activity-panel-label">默认链接有效期</span>
+        <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryState.choice}
+          onValueChange={choice => setChoice(choice)} disabled={disabled}>
+          <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
+          <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
+          <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
+          <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
+        </SegmentedControl>
+        {expiryState.choice === 'custom' && (
+          <input type="number" min={1} max={365} inputMode="numeric" className="activity-panel-input ui-num"
+            style={{ maxWidth: 140 }}
+            value={expiryState.customDays} disabled={disabled} aria-label="自定义有效期天数"
+            onChange={event => setChoice('custom', event.currentTarget.value)} />
+        )}
+      </div>
+
+      <label className="activity-toggle-field">
+        <input type="checkbox" checked={value.allowRealtimeImport} disabled={disabled}
+          onChange={event => onChange({ ...value, allowRealtimeImport: event.currentTarget.checked })} />
+        <span>
+          <strong>活动期实时直通</strong>
+          <small>开启后，客户在活动进行中提交的修改会实时同步至现场摊位清单。</small>
+        </span>
+      </label>
+
+      <label className="activity-toggle-field">
+        <input type="checkbox" checked={value.cutoffLocked} disabled={disabled}
+          onChange={event => onChange({ ...value, cutoffLocked: event.currentTarget.checked })} />
+        <span>
+          <strong>整场截单锁定</strong>
+          <small>开启后立即锁定全部客户分享链接，禁止客户新增或修改需求。</small>
+        </span>
+      </label>
+
+      <details className="activity-field-policy">
+        <summary>
+          <span>客户端表单字段与优先级控权</span>
+          <small>{summarizePortalPriority(priorityMode, policy)}</small>
+        </summary>
+        <div className="activity-field-policy-body">
+          <div className="activity-field-policy-row">
+            <label className="activity-toggle-field" style={{ padding: '6px 10px' }}>
+              <input type="checkbox" checked={policy.allowAdd} disabled={disabled}
+                onChange={event => setPolicy({ allowAdd: event.currentTarget.checked })} />
+              <span><strong>允许客户新增需求</strong></span>
+            </label>
+            <label className="activity-toggle-field" style={{ padding: '6px 10px' }}>
+              <input type="checkbox" checked={policy.allowRemove} disabled={disabled}
+                onChange={event => setPolicy({ allowRemove: event.currentTarget.checked })} />
+              <span><strong>允许客户移除需求</strong></span>
+            </label>
+          </div>
+          {configurableFields.map(field => (
+            <div className="activity-field-policy-row" key={field}>
+              <span className="activity-panel-label">{CONFIG_FIELD_LABELS[field]}</span>
+              <SegmentedControl<CustomerPortalFieldMode> scene="crisp" size="sm" value={policy[field]}
+                onValueChange={mode => setPolicy({ [field]: mode } as Partial<CustomerPortalFieldPolicy>)}
+                disabled={disabled}>
+                {FIELD_MODES.map(mode => (
+                  <SegmentedControlItem key={mode} value={mode}>{FIELD_MODE_LABELS[mode]}</SegmentedControlItem>
+                ))}
+              </SegmentedControl>
+            </div>
+          ))}
+          {priorityMode !== 'off' && policy.priority !== 'hidden' && allowedTiers.length > 0 && (
+            <div className="activity-field-policy-row">
+              <span className="activity-panel-label">可选优先级（至少保留 1 档）</span>
+              <div className="activity-priority-pills">
+                {allowedTiers.map(tier => {
+                  const active = currentAllowed.includes(tier);
+                  return (
+                    <button type="button" key={tier} className="activity-priority-pill"
+                      aria-pressed={active} disabled={disabled}
+                      onClick={() => togglePriorityTier(tier)}>
+                      {PRIORITY_SHORT_LABELS[tier]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </details>
+    </fieldset>
+  );
+}
+
+export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
+  const {
+    client, userId, teamId, teamRole,
+    busy, creating, pendingEvent,
+    eventName, onEventNameChange,
+    initialStatus, onInitialStatusChange,
+    priorityMode, onPriorityModeChange,
+    portalDefaults, onPortalDefaultsChange,
+    passphrase, onPassphraseChange,
+    dates, onDatesChange, hours, onHoursChange,
+    locations, onLocationsChange,
+    memberIds, onMemberIdsChange,
+    roster, onReloadRoster,
+    error, onSubmit, onCancel,
+  } = props;
+
+  const settingsDisabled = busy || Boolean(pendingEvent);
+  const members = roster?.members ?? [];
+  const showMembers = !pendingEvent;
+  const showLocations = !pendingEvent;
+  const configurePassphrase = !pendingEvent || pendingEvent.input.configurePassphrase === true;
+
+  const allMembersChecked = members.length > 0 && members.every(member => memberIds.includes(member.userId));
+  const toggleMember = (id: string, checked: boolean) => {
+    if (checked) {
+      if (!memberIds.includes(id)) onMemberIdsChange([...memberIds, id]);
+    } else {
+      onMemberIdsChange(memberIds.filter(value => value !== id));
+    }
+  };
+
+  return (
+    <div className="activity-panel" aria-label="新建活动">
+      <header className="activity-panel-header">
+        <div className="activity-panel-header-info">
+          <h2>新建活动</h2>
+          <p>一次配齐举办日程、优先级分档与默认客户分享规则。</p>
+        </div>
+        {!pendingEvent && (
+          <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating} onClick={onCancel}>
+            <X size={14} aria-hidden="true" />取消
+          </Button>
+        )}
+      </header>
+
+      {/* Section 1 */}
+      <section className="activity-panel-section" aria-labelledby="activity-create-s1">
+        <div className="activity-panel-section-heading">
+          <h3 id="activity-create-s1"><CalendarClock size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />基本信息与举办日程</h3>
+        </div>
+        <div className="activity-panel-field" style={{ marginBottom: 14 }}>
+          <label htmlFor="activity-create-name">活动名称</label>
+          <input id="activity-create-name" type="text" required maxLength={200}
+            placeholder="例如：冬季同人即卖会 2026"
+            value={eventName} disabled={busy || creating}
+            onChange={event => onEventNameChange(event.currentTarget.value)} />
+        </div>
+
+        <div className="activity-panel-field" style={{ marginBottom: 14 }}>
+          <span className="activity-panel-label">初始状态</span>
+          <SegmentedControl<InitialEventStatus> scene="crisp" size="sm" value={initialStatus}
+            onValueChange={onInitialStatusChange} disabled={settingsDisabled}>
+            <SegmentedControlItem value="draft">草稿</SegmentedControlItem>
+            <SegmentedControlItem value="prepared">准备中</SegmentedControlItem>
+          </SegmentedControl>
+          <p className="activity-panel-help">到达下方的开始时间后，草稿或准备中的活动会自动转为「活动进行中」。</p>
+        </div>
+
+        <ActivityDateFields dates={dates} hours={hours} disabled={busy || creating || Boolean(pendingEvent)}
+          onChange={onDatesChange} onHoursChange={onHoursChange} />
+
+        <LifecyclePreview dates={dates} hours={hours} initialStatus={initialStatus} />
+      </section>
+
+      {/* Section 2 */}
+      {showLocations && (
+        <section className="activity-panel-section" aria-labelledby="activity-create-s2">
+          <div className="activity-panel-section-heading">
+            <h3 id="activity-create-s2"><MapPin size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />会场与展厅</h3>
+          </div>
+          <ActivityLocationFields client={client} userId={userId} teamId={teamId}
+            dates={dates} value={locations} disabled={busy || creating}
+            onChange={onLocationsChange} />
+        </section>
+      )}
+
+      {/* Section 3 */}
+      <section className="activity-panel-section" aria-labelledby="activity-create-s3">
+        <div className="activity-panel-section-heading">
+          <h3 id="activity-create-s3"><Settings2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />活动级首选项</h3>
+          <small>收纳 v0.3.0–v0.4.0 的优先级、客户分享与截单规则</small>
+        </div>
+
+        <div className="activity-panel-field" style={{ marginBottom: 14 }}>
+          <span className="activity-panel-label">优先级分档模式</span>
+          <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
+            onValueChange={onPriorityModeChange} disabled={settingsDisabled}>
+            <SegmentedControlItem value="five_tier">5 档</SegmentedControlItem>
+            <SegmentedControlItem value="three_tier">3 档</SegmentedControlItem>
+            <SegmentedControlItem value="off">关闭优先级</SegmentedControlItem>
+          </SegmentedControl>
+          <p className="activity-panel-help">{EVENT_PRIORITY_MODE_DESCRIPTIONS[priorityMode]}</p>
+        </div>
+
+        <PortalDefaultsEditor priorityMode={priorityMode} value={portalDefaults}
+          onChange={onPortalDefaultsChange} disabled={settingsDisabled} />
+      </section>
+
+      {/* Section 4 */}
+      <section className="activity-panel-section" aria-labelledby="activity-create-s4">
+        <div className="activity-panel-section-heading">
+          <h3 id="activity-create-s4"><KeyRound size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />参会成员与合言葉</h3>
+        </div>
+
+        {configurePassphrase && (
+          <div style={{ marginBottom: 12 }}>
+            <ActivityCreationPassphraseField value={passphrase} pending={Boolean(pendingEvent)}
+              disabled={busy || creating} onChange={onPassphraseChange} />
+          </div>
+        )}
+
+        {showMembers && (
+          <>
+            <div className="activity-member-toolbar">
+              <Users size={14} aria-hidden="true" />
+              <span className="activity-panel-label" style={{ margin: 0 }}>团队成员（{members.length}）</span>
+              {members.length > 1 && (
+                <>
+                  <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating || allMembersChecked}
+                    onClick={() => onMemberIdsChange(members.map(m => m.userId))}>
+                    <Check size={13} aria-hidden="true" />全选
+                  </Button>
+                  <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating || memberIds.length === 0}
+                    onClick={() => onMemberIdsChange([])}>
+                    <X size={13} aria-hidden="true" />清空
+                  </Button>
+                </>
+              )}
+              <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating}
+                onClick={onReloadRoster}>刷新名单</Button>
+            </div>
+            {roster?.error && <p className="activity-panel-alert" role="alert">{roster.error}</p>}
+            {members.length === 0 ? (
+              <p className="activity-panel-help">当前团队暂无其他成员。活动创建后可再通过合言葉邀请加入。</p>
+            ) : (
+              <ul className="activity-member-list">
+                {members.map(member => (
+                  <li key={member.userId} className="activity-member-item">
+                    <input type="checkbox" checked={memberIds.includes(member.userId)}
+                      disabled={busy || creating}
+                      onChange={event => toggleMember(member.userId, event.currentTarget.checked)} />
+                    <strong>{member.displayName}</strong>
+                    <small>活动{eventRoleLabels[initialEventRole(member.role)]}</small>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </section>
+
+      <footer className="activity-panel-footer">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {error && <p className="activity-panel-alert" role="alert">{error}</p>}
+          {pendingEvent && !error && (
+            <p className="activity-panel-recovery" role="status">
+              上次活动创建未确认完成。请核对内容后重试，系统会比对同一次创建。
+            </p>
+          )}
+        </div>
+        <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating} onClick={onCancel}>
+          取消
+        </Button>
+        <Button className="activity-footer-primary" variant="primary" size="md" scene="crisp"
+          loading={creating} disabled={busy || creating || !eventName.trim()}
+          onClick={onSubmit}>
+          {creating ? '正在创建…' : pendingEvent ? '核对上次创建' : '建立活动'}
+        </Button>
+      </footer>
+    </div>
+  );
+}
