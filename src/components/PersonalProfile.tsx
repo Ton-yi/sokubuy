@@ -9,6 +9,7 @@ import {
   ImagePlus,
   KeyRound,
   Pencil,
+  Plus,
   RotateCcw,
   Trash2,
   UserRound,
@@ -89,6 +90,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   const bioDragDepth = useRef(0);
   const [avatarDragging, setAvatarDragging] = useState(false);
   const avatarDragDepth = useRef(0);
+  const [avatarCircleDragging, setAvatarCircleDragging] = useState(false);
+  const avatarCircleDragDepth = useRef(0);
 
   const [savedProfile, setSavedProfile] = useState<AccountProfileDetails | null>(null);
   const [savedBioUrls, setSavedBioUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -296,6 +299,10 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
     changeEditing(false);
     setFile(undefined);
     setRemoveAvatar(false);
+    setAvatarDragging(false);
+    avatarDragDepth.current = 0;
+    setAvatarCircleDragging(false);
+    avatarCircleDragDepth.current = 0;
     bioDirtyRef.current = false;
     setError('');
     setAvatarError('');
@@ -817,15 +824,41 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
 
   return <section className="personal-profile" aria-label="个人档案" aria-busy={busy || decodingAvatar}>
     <div className="personal-profile-identity">
-      <div className="personal-profile-avatar" data-interactive={editing || undefined}>
+      <div
+        className="personal-profile-avatar"
+        data-interactive={editing || undefined}
+        data-dragging={editing && avatarCircleDragging || undefined}
+      >
         {editing ? (
           <button
             type="button"
             className="personal-profile-avatar-trigger"
+            data-dragging={avatarCircleDragging || undefined}
             disabled={busy || decodingAvatar}
-            aria-label={hasExistingOrStagedAvatar ? '点击重新裁切现有头像' : '点击选择头像图片'}
-            title={hasExistingOrStagedAvatar ? '点击重新裁切头像' : '选择头像图片'}
+            aria-label={hasExistingOrStagedAvatar ? '点击重新裁切现有头像，或拖入图片更换头像' : '点击选择或拖入头像图片'}
+            title={hasExistingOrStagedAvatar ? '点击重新裁切头像，或拖入新图片上传' : '选择或拖入头像图片'}
             onClick={() => void handleClickExistingAvatar()}
+            onDragEnter={event => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              avatarCircleDragDepth.current += 1;
+              if (!busy && !decodingAvatar) setAvatarCircleDragging(true);
+            }}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = busy || decodingAvatar ? 'none' : 'copy';
+            }}
+            onDragLeave={() => {
+              avatarCircleDragDepth.current = Math.max(0, avatarCircleDragDepth.current - 1);
+              if (avatarCircleDragDepth.current === 0) setAvatarCircleDragging(false);
+            }}
+            onDrop={event => {
+              avatarCircleDragDepth.current = 0;
+              setAvatarCircleDragging(false);
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              handleAvatarDropOrPasteFiles(Array.from(event.dataTransfer.files));
+            }}
           >
             {displayedAvatar ? (
               <img
@@ -840,7 +873,13 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
               <UserRound size={28} aria-hidden="true" />
             )}
             <span className="personal-profile-avatar-scrim" aria-hidden="true">
-              {hasExistingOrStagedAvatar ? <Crop size={16} /> : <Camera size={16} />}
+              {avatarCircleDragging ? (
+                <Plus size={26} strokeWidth={2.4} />
+              ) : hasExistingOrStagedAvatar ? (
+                <Crop size={16} />
+              ) : (
+                <Camera size={16} />
+              )}
             </span>
           </button>
         ) : displayedAvatar ? (
@@ -1044,8 +1083,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           ) : (
             <p className="personal-profile-avatar-hint">
               {hasExistingOrStagedAvatar
-                ? '点击上方头像本身即可直接重新裁切 1:1 选框，或选择新图片上传。'
-                : '选择图片后经 1:1 裁切确认，保存时自动压缩至最长边 320 像素。'}
+                ? '点击上方头像可直接重新裁切 1:1 选框；可点击此处粘贴（Ctrl/⌘+V）或拖入新图片上传。'
+                : '可点击此处粘贴（Ctrl/⌘+V）、拖入或选择图片，经 1:1 裁切后自动压缩至 320 像素。'}
             </p>
           )}
         </div>

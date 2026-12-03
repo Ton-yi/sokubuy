@@ -88,6 +88,24 @@
 }
 
 /* 行動裝置預設顯示一條底部淡暗示條，暗示頭像可點裁切；桌面則維持純淨並於 hover 時顯示遮罩。*/
+.personal-profile-avatar[data-dragging] {
+  border: 2px dashed var(--ui-accent);
+  background-color: var(--ui-accent-soft);
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+  transform: scale(1.04);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.personal-profile-avatar-trigger[data-dragging] .personal-profile-avatar-scrim {
+  opacity: 1;
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 92%, var(--ui-surface-lowest));
+  color: var(--ui-accent);
+  align-items: center;
+  padding-bottom: 0;
+}
+
 .personal-profile-avatar-trigger:hover:not(:disabled) .personal-profile-avatar-scrim,
 .personal-profile-avatar-trigger:focus-visible .personal-profile-avatar-scrim {
   opacity: 1;
@@ -105,7 +123,7 @@
 
 @media (hover: none) {
   /* 觸控裝置：永遠保留極輕的底部漸層暗示可點裁切。*/
-  .personal-profile-avatar-trigger:not(:disabled) .personal-profile-avatar-scrim {
+  .personal-profile-avatar-trigger:not(:disabled):not([data-dragging]) .personal-profile-avatar-scrim {
     opacity: 1;
     background: linear-gradient(to top, oklch(0 0 0 / 0.42) 0%, oklch(0 0 0 / 0) 55%);
     align-items: end;
