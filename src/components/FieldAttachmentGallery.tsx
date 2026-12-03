@@ -61,7 +61,7 @@ function AttachmentThumbnail({ id, label, loadImage, onOpen }: {
     aria-label={`${failed ? '重试' : '查看'}${label}`} aria-haspopup="dialog" onClick={event => {
       onOpen({ id, url, readThumbnail: url ? undefined : readThumbnail, opener: event.currentTarget });
     }}>
-    {url ? <img src={url} alt={label} draggable={false} /> : failed ? '重试图片' : current?.loading ? '正在读取图片…' : '查看图片'}
+    {url ? <img src={url} alt={label} draggable={false} decoding="async" /> : failed ? '重试图片' : <span className="field-chat-image-placeholder" aria-hidden="true" />}
   </button>;
 }
 

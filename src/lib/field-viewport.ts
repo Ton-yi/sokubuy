@@ -49,6 +49,13 @@ export function fieldKeyboardVisible(metrics: FieldKeyboardMetrics): boolean {
   return layoutHeight - height * scale >= Math.max(96, layoutHeight * .15);
 }
 
+/** Compact chat chrome uses hysteresis around 480px so height jitter during
+ * keyboard animation does not flap the top bar and padding mid-transition. */
+export function fieldCompactViewport(height: number, wasCompact = false): boolean {
+  if (!Number.isFinite(height) || height <= 0) return false;
+  return wasCompact ? height < 500 : height < 460;
+}
+
 /** Keep ordinary scrolling out of the fixed shell's position. Only a keyboard
  * or browser zoom may pan its visible viewport inside the layout viewport. */
 export function fieldViewportBounds(metrics: FieldViewportMetrics): FieldViewportBounds {

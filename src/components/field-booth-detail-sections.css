@@ -82,3 +82,20 @@
 .booth-product-original { display:block; color:var(--ui-ink-muted); font-size:.68rem; font-weight:400; line-height:1.25; }
 
 .booth-product-saving { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+.booth-detail-image-strip .booth-detail-image-placeholder {
+  display:block; width:100%; height:100%; padding:0; border-radius:inherit;
+  background:linear-gradient(100deg,
+    var(--ui-surface-base) 0%,
+    color-mix(in oklch, var(--ui-ink) 6%, transparent) 50%,
+    var(--ui-surface-base) 100%);
+  background-size:200% 100%;
+  animation:booth-image-shimmer 1400ms linear infinite;
+}
+@keyframes booth-image-shimmer {
+  from { background-position:200% 0; }
+  to { background-position:-200% 0; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .booth-detail-image-strip .booth-detail-image-placeholder { animation:none; background:var(--ui-surface-base); }
+}

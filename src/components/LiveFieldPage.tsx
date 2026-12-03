@@ -381,8 +381,9 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [focusedComparisonBooth, setFocusedComparisonBooth] = useState<FieldChatBooth>();
   const [boothMentions, setBoothMentions] = useState<Map<string, { eventId: string; taskId: string | null; body: string; eventDay?: string | null }>>(() => new Map());
   const [chatCatalog, setChatCatalog] = useState<{ scope: string; entries: readonly FieldChatBoothCatalogEntry[] }>();
+  const root = useRef<HTMLDivElement>(null);
   const imagePreload = useFieldImagePreload({ client, teamId, eventId, userId }, !accessLost);
-  const viewportBounds = useFieldViewport(!accessLost);
+  const viewportBounds = useFieldViewport(!accessLost, root);
   const commentImages = useFieldCommentImages(client, { teamId, eventId, userId }, !accessLost);
   const commentImageFailure = commentImages.find(item => item.failure);
   const [chatImageFailure, setChatImageFailure] = useState<FieldChatImageFailure | null>(null);
@@ -407,7 +408,6 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeScroll = useRef<FieldChromeScroll>({ top: 0, distance: 0 });
   const previousSheetKind = useRef<string | undefined>(undefined);
-  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const scope = { client, teamId, eventId, userId };
     if (accessLost) void clearFieldMediaCache(scope);
@@ -3024,7 +3024,7 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
           }} /> : <p className="field-notice" role="status">所选任务暂时无法读取。请刷新后重试。</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        {routeOwnsEntrySheet && !hiddenDetailSections.includes('notes') && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
+        {entryMapDetail && !hiddenDetailSections.includes('notes') && (mapSheetLevel === 'low' || mapSheetLevel === 'middle') && (
           <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
         )}
         <FieldDetailSections order={sectionOrder} sections={{
@@ -3154,10 +3154,8 @@ export default function LiveFieldPage({ client, userId, location, activity, mapE
     data-sheet-navigation={sheet && !baseMapDetailOpen && !hideNavigation || undefined}
     data-chat-keyboard={chatKeyboardVisible || undefined} data-sheet-keyboard={sheet && (viewportBounds?.keyboardVisible || coveredNavigation) || undefined}
     data-map-keyboard={mapKeyboardVisible || undefined} data-nav-keyboard={coveredNavigation || undefined}
-    data-compact-viewport={tab === 'chat' && viewportBounds && viewportBounds.height < 480 || undefined}
-    style={{ '--live-field-map-middle-height': preferences.map.mapSheetMiddlePercent + '%',
-      ...(viewportBounds && { '--live-field-viewport': viewportBounds.height + 'px', '--live-field-viewport-top': viewportBounds.top + 'px',
-        '--live-field-nav-offset': viewportBounds.navigationOffset + 'px' }) } as CSSProperties}>
+    data-compact-viewport={tab === 'chat' && viewportBounds?.compactViewport || undefined}
+    style={{ '--live-field-map-middle-height': preferences.map.mapSheetMiddlePercent + '%' } as CSSProperties}>
     <div className="field-frame" data-chrome-hidden={!sheet && !routeEditingTasks && tab !== 'chat' && tab !== 'map' && !eventMenuOpen && chromeHidden}>
       <div className="live-field-workspace" inert={Boolean(sheet && !mapAvailable) || navDialogs.length > 0}>
       {tab === 'chat' && topbar}

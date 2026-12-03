@@ -1,8 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
-import { fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument,
-  type FieldNavigationViewport, type FieldViewportBounds } from '../lib/field-viewport.ts';
+import { fieldCompactViewport, fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument,
+  type FieldNavigationViewport } from '../lib/field-viewport.ts';
 
-export type FieldViewportState = FieldViewportBounds & { keyboardVisible: boolean; navigationCovered: boolean; navigationOffset: number };
+export type FieldViewportState = { keyboardVisible: boolean; navigationCovered: boolean; compactViewport: boolean };
 
 function editingField(active: Element | null = document.activeElement): active is HTMLElement {
   if (!(active instanceof HTMLElement)) return false;
@@ -64,7 +64,7 @@ export function useFieldSheetEditorVisibility(panel: RefObject<HTMLElement | nul
   }, [panel, enabled]);
 }
 
-export function useFieldViewport(active: boolean): FieldViewportState | undefined {
+export function useFieldViewport(active: boolean, target?: RefObject<HTMLElement | null>): FieldViewportState | undefined {
   const [bounds, setBounds] = useState<FieldViewportState>();
   useLayoutEffect(() => {
     if (!active) { setBounds(undefined); return; }
@@ -73,7 +73,29 @@ export function useFieldViewport(active: boolean): FieldViewportState | undefine
     let frame: number | undefined;
     let resting: FieldNavigationViewport | undefined;
     let parkNavigation = false;
+    let compactViewport = false;
     let chromeSettled: number | undefined;
+    let resizeSettled: number | undefined;
+    let lastHeight: number | undefined;
+    let lastTop: number | undefined;
+    let lastOffset: number | undefined;
+    let resizingAttr = false;
+
+    const clearResizing = () => {
+      if (!resizingAttr) return;
+      resizingAttr = false;
+      target?.current?.removeAttribute('data-viewport-resizing');
+    };
+    const markResizing = (node: HTMLElement | null) => {
+      if (!node) return;
+      if (!resizingAttr) {
+        resizingAttr = true;
+        node.setAttribute('data-viewport-resizing', '');
+      }
+      window.clearTimeout(resizeSettled);
+      resizeSettled = window.setTimeout(clearResizing, 180);
+    };
+
     const update = () => {
       frame = undefined;
       window.clearTimeout(chromeSettled);
@@ -106,13 +128,34 @@ export function useFieldViewport(active: boolean): FieldViewportState | undefine
       if (parkNavigation && occlusion && !occlusion.covered && occlusion.offset && Math.abs(layoutHeight - metrics.height * metrics.scale) <= 2) {
         chromeSettled = window.setTimeout(() => { resting = visible; schedule(); }, 200);
       }
-      const next = {
-        ...size, keyboardVisible,
+      const navigationOffset = parkNavigation ? occlusion?.offset ?? 0 : 0;
+      const node = target?.current ?? null;
+      if (node) {
+        const geometryChanged = (lastHeight !== undefined && lastHeight !== size.height) ||
+          (lastOffset !== undefined && lastOffset !== navigationOffset);
+        if (geometryChanged && (editing || parkNavigation)) markResizing(node);
+        if (lastHeight !== size.height) {
+          lastHeight = size.height;
+          node.style.setProperty('--live-field-viewport', `${size.height}px`);
+        }
+        if (lastTop !== size.top) {
+          lastTop = size.top;
+          node.style.setProperty('--live-field-viewport-top', `${size.top}px`);
+        }
+        if (lastOffset !== navigationOffset) {
+          lastOffset = navigationOffset;
+          node.style.setProperty('--live-field-nav-offset', `${navigationOffset}px`);
+        }
+      }
+      compactViewport = fieldCompactViewport(size.height, compactViewport);
+      const next: FieldViewportState = {
+        keyboardVisible,
         navigationCovered: parkNavigation && (keyboardVisible || Boolean(occlusion?.covered)),
-        navigationOffset: parkNavigation ? occlusion?.offset ?? 0 : 0,
+        compactViewport,
       };
-      setBounds(previous => previous?.height === next.height && previous.top === next.top && previous.keyboardVisible === next.keyboardVisible &&
-        previous.navigationCovered === next.navigationCovered && previous.navigationOffset === next.navigationOffset ? previous : next);
+      setBounds(previous => previous?.keyboardVisible === next.keyboardVisible &&
+        previous.navigationCovered === next.navigationCovered &&
+        previous.compactViewport === next.compactViewport ? previous : next);
     };
     const schedule = () => { frame ??= window.requestAnimationFrame(update); };
     update();
@@ -128,9 +171,17 @@ export function useFieldViewport(active: boolean): FieldViewportState | undefine
       document.removeEventListener('focusin', schedule);
       document.removeEventListener('focusout', schedule);
       window.clearTimeout(chromeSettled);
+      window.clearTimeout(resizeSettled);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
+      const node = target?.current;
+      if (node) {
+        node.style.removeProperty('--live-field-viewport');
+        node.style.removeProperty('--live-field-viewport-top');
+        node.style.removeProperty('--live-field-nav-offset');
+        node.removeAttribute('data-viewport-resizing');
+      }
       unlock();
     };
-  }, [active]);
+  }, [active, target]);
   return bounds;
 }
