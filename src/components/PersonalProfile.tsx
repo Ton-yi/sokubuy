@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
   Camera,
@@ -47,7 +47,7 @@ import { operationId } from '../lib/id.ts';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { normalizeAccessDisplayName } from '../lib/access-passphrases.ts';
-import { validateUploadImageInput } from '../lib/upload-image.ts';
+import { acceptsUploadImageType, validateUploadImageInput } from '../lib/upload-image.ts';
 import { Button } from '../ui/index.ts';
 import AvatarCropDialog from './AvatarCropDialog.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
@@ -87,6 +87,8 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
   const bioDirtyRef = useRef(false);
   const [bioDragging, setBioDragging] = useState(false);
   const bioDragDepth = useRef(0);
+  const [avatarDragging, setAvatarDragging] = useState(false);
+  const avatarDragDepth = useRef(0);
 
   const [savedProfile, setSavedProfile] = useState<AccountProfileDetails | null>(null);
   const [savedBioUrls, setSavedBioUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -354,6 +356,35 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
     await openCropForFile(chosen, 'new');
   }
 
+  function handleAvatarDropOrPasteFiles(files: File[]) {
+    if (busy || decodingAvatar) return;
+    if (files.length > 1) {
+      setError('请一次添加一张头像图片。');
+      return;
+    }
+    const [chosen] = files;
+    if (!chosen || !acceptsUploadImageType(chosen.type)) {
+      setError('请选择、拖入或粘贴图片。');
+      return;
+    }
+    void handleChosenFile(chosen);
+  }
+
+  function handleAvatarPaste(event: ClipboardEvent<HTMLElement>) {
+    event.preventDefault();
+    if (busy || decodingAvatar) return;
+    const clipboard = event.clipboardData;
+    const files = Array.from(clipboard.files).filter(candidate => acceptsUploadImageType(candidate.type));
+    if (!files.length) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind !== 'file' || !acceptsUploadImageType(item.type)) continue;
+        const pasted = item.getAsFile();
+        if (pasted) files.push(pasted);
+      }
+    }
+    handleAvatarDropOrPasteFiles(files);
+  }
+
   async function handleClickExistingAvatar() {
     if (!editingRef.current || active.current || decodingAvatar) return;
     if (removeAvatar || (!hasExistingOrStagedAvatar && Boolean(avatarError))) {
@@ -477,7 +508,7 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         setCropOpen(true);
       } catch {
         if (!controller.signal.aborted) {
-          setError('当前外部头像受跨域限制无法直接裁切，请点击右下角相机图标选择本地图片。');
+          setError('当前外部头像受跨域限制无法直接裁切，请点击「选择新图片」或拖入、粘贴本地图片。');
         }
       } finally {
         if (decodeActive.current === controller) {
@@ -824,18 +855,6 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
         ) : (
           <UserRound size={28} aria-hidden="true" />
         )}
-        {editing && (
-          <button
-            type="button"
-            className="personal-profile-avatar-edit"
-            aria-label="更换头像图片"
-            title="选择新图片"
-            disabled={busy || decodingAvatar}
-            onClick={() => pickFile.current?.click()}
-          >
-            <Camera size={14} aria-hidden="true" />
-          </button>
-        )}
       </div>
       <div className="personal-profile-heading">
         <span className="personal-profile-eyebrow">个人档案</span>
@@ -917,7 +936,42 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
           }}
         />
 
-        <div className="personal-profile-avatar-controls">
+        <div
+          className="personal-profile-avatar-controls"
+          data-dragging={avatarDragging || undefined}
+          onPaste={handleAvatarPaste}
+          onDragEnter={event => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            avatarDragDepth.current += 1;
+            if (!busy && !decodingAvatar) setAvatarDragging(true);
+          }}
+          onDragOver={event => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = busy || decodingAvatar ? 'none' : 'copy';
+          }}
+          onDragLeave={() => {
+            avatarDragDepth.current = Math.max(0, avatarDragDepth.current - 1);
+            if (avatarDragDepth.current === 0) setAvatarDragging(false);
+          }}
+          onDrop={event => {
+            avatarDragDepth.current = 0;
+            setAvatarDragging(false);
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            handleAvatarDropOrPasteFiles(Array.from(event.dataTransfer.files));
+          }}
+        >
+          <input
+            type="text"
+            value=""
+            onChange={() => {}}
+            disabled={busy || decodingAvatar}
+            autoComplete="off"
+            inputMode="none"
+            className="personal-profile-avatar-paste-input"
+            aria-label="头像上传区：支持拖拽或粘贴剪贴板图片"
+          />
           <div className="personal-profile-avatar-controls-head">
             <span className="personal-profile-field-label">头像</span>
             <div className="personal-profile-avatar-toolbar">
