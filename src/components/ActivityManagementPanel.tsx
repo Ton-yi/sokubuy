@@ -410,6 +410,8 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
 }) {
   const [loaded, setLoaded] = useState<PortalSettingsLoaded>();
   const [draft, setDraft] = useState<ActivityInitialPortalDefaults>(defaultActivityInitialPortalDefaults);
+  const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>('30d');
+  const [customDaysText, setCustomDaysText] = useState<string>('14');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -442,6 +444,9 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
           sourceProfileId: settings.sourceProfileId,
         };
         setLoaded(next);
+        const expiryState = expiryDaysToState(next.defaultExpiryDays);
+        setExpiryChoice(expiryState.choice);
+        setCustomDaysText(expiryState.customDays);
         setDraft({
           defaultAccessMode: next.defaultAccessMode,
           defaultExpiryDays: next.defaultExpiryDays,
@@ -461,6 +466,11 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
 
   async function save() {
     if (!loaded || saving || disabled) return;
+    const resolvedExpiry = tryResolveExpiryDays(expiryChoice, customDaysText);
+    if (resolvedExpiry === 'invalid') {
+      setError('自定义有效期请填写 1–365 之间的整数天数。');
+      return;
+    }
     setSaving(true); setError(''); setNotice(''); onBusy(true);
     try {
       await updateCustomerPortalEventSettings(
@@ -468,7 +478,7 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
         {
           expectedRevision: loaded.revision,
           defaultAccessMode: draft.defaultAccessMode,
-          defaultExpiryDays: draft.defaultExpiryDays,
+          defaultExpiryDays: resolvedExpiry,
           allowRealtimeImport: draft.allowRealtimeImport,
           cutoffLocked: draft.cutoffLocked,
           fieldPolicy: draft.fieldPolicy,
@@ -495,12 +505,20 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
   }
 
   const priorityMode = event.priorityMode ?? 'three_tier';
-  const expiryState = expiryDaysToState(draft.defaultExpiryDays);
-  const setChoice = (choice: ExpiryDaysChoice, customDays?: string) => {
-    const nextCustom = customDays ?? expiryState.customDays;
-    const resolved = tryResolveExpiryDays(choice, nextCustom);
-    if (resolved === 'invalid') return;
-    setDraft({ ...draft, defaultExpiryDays: resolved });
+  const handleChoiceChange = (choice: ExpiryDaysChoice) => {
+    setExpiryChoice(choice);
+    const resolved = tryResolveExpiryDays(choice, customDaysText);
+    if (resolved !== 'invalid') {
+      setDraft(prev => ({ ...prev, defaultExpiryDays: resolved }));
+    }
+  };
+  const handleCustomDaysChange = (raw: string) => {
+    setExpiryChoice('custom');
+    setCustomDaysText(raw);
+    const resolved = tryResolveExpiryDays('custom', raw);
+    if (resolved !== 'invalid') {
+      setDraft(prev => ({ ...prev, defaultExpiryDays: resolved }));
+    }
   };
   const allowedTiers = allowedPrioritiesForEventMode(priorityMode);
   const policy = draft.fieldPolicy;
@@ -548,17 +566,18 @@ function PortalDefaultsSection({ client, userId, teamId, event, disabled, onOpen
           </div>
           <div className="activity-portal-row">
             <span className="activity-panel-label">默认链接有效期</span>
-            <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryState.choice}
-              onValueChange={choice => setChoice(choice)}>
+            <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
+              onValueChange={handleChoiceChange}>
               <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
               <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
               <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
               <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
             </SegmentedControl>
-            {expiryState.choice === 'custom' && (
-              <input type="number" min={1} max={365} inputMode="numeric" className="activity-panel-input ui-num"
-                style={{ maxWidth: 140 }} value={expiryState.customDays}
-                onChange={ev => setChoice('custom', ev.currentTarget.value)} />
+            {expiryChoice === 'custom' && (
+              <input type="text" inputMode="numeric" className="activity-panel-input ui-num"
+                style={{ maxWidth: 140 }} value={customDaysText} aria-label="自定义有效期天数"
+                placeholder="1–365 天"
+                onChange={ev => handleCustomDaysChange(ev.currentTarget.value)} />
             )}
           </div>
           <label className="activity-toggle-field">

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CalendarClock, Check, KeyRound, MapPin, Settings2, Users, X } from 'lucide-react';
 import {
@@ -115,13 +115,38 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled }: {
   onChange: (v: ActivityInitialPortalDefaults) => void;
   disabled: boolean;
 }) {
-  const expiryState = expiryDaysToState(value.defaultExpiryDays);
-  const setChoice = (choice: ExpiryDaysChoice, customDays?: string) => {
-    const nextCustom = customDays ?? expiryState.customDays;
-    const resolved = tryResolveExpiryDays(choice, nextCustom);
-    if (resolved === 'invalid') return;
-    onChange({ ...value, defaultExpiryDays: resolved });
+  const initialExpiry = expiryDaysToState(value.defaultExpiryDays);
+  const [expiryChoice, setExpiryChoice] = useState<ExpiryDaysChoice>(initialExpiry.choice);
+  const [customDaysText, setCustomDaysText] = useState<string>(initialExpiry.customDays);
+  const lastEmittedExpiry = useRef<number | null>(value.defaultExpiryDays);
+
+  useEffect(() => {
+    if (value.defaultExpiryDays !== lastEmittedExpiry.current) {
+      const next = expiryDaysToState(value.defaultExpiryDays);
+      setExpiryChoice(next.choice);
+      setCustomDaysText(next.customDays);
+      lastEmittedExpiry.current = value.defaultExpiryDays;
+    }
+  }, [value.defaultExpiryDays]);
+
+  const handleChoiceChange = (choice: ExpiryDaysChoice) => {
+    setExpiryChoice(choice);
+    const resolved = tryResolveExpiryDays(choice, customDaysText);
+    if (resolved !== 'invalid') {
+      lastEmittedExpiry.current = resolved;
+      onChange({ ...value, defaultExpiryDays: resolved });
+    }
   };
+  const handleCustomDaysChange = (raw: string) => {
+    setExpiryChoice('custom');
+    setCustomDaysText(raw);
+    const resolved = tryResolveExpiryDays('custom', raw);
+    if (resolved !== 'invalid') {
+      lastEmittedExpiry.current = resolved;
+      onChange({ ...value, defaultExpiryDays: resolved });
+    }
+  };
+  const customDaysInvalid = expiryChoice === 'custom' && tryResolveExpiryDays('custom', customDaysText) === 'invalid';
   const allowedTiers = allowedPrioritiesForEventMode(priorityMode);
   const policy = value.fieldPolicy;
   const currentAllowed = policy.allowedPriorities ?? [...allowedTiers];
@@ -151,18 +176,22 @@ function PortalDefaultsEditor({ priorityMode, value, onChange, disabled }: {
 
       <div className="activity-portal-row">
         <span className="activity-panel-label">默认链接有效期</span>
-        <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryState.choice}
-          onValueChange={choice => setChoice(choice)} disabled={disabled}>
+        <SegmentedControl<ExpiryDaysChoice> scene="crisp" size="sm" value={expiryChoice}
+          onValueChange={handleChoiceChange} disabled={disabled}>
           <SegmentedControlItem value="7d">7 天</SegmentedControlItem>
           <SegmentedControlItem value="30d">30 天</SegmentedControlItem>
           <SegmentedControlItem value="none">永不过期</SegmentedControlItem>
           <SegmentedControlItem value="custom">自定义</SegmentedControlItem>
         </SegmentedControl>
-        {expiryState.choice === 'custom' && (
-          <input type="number" min={1} max={365} inputMode="numeric" className="activity-panel-input ui-num"
+        {expiryChoice === 'custom' && (
+          <input type="text" inputMode="numeric" className="activity-panel-input ui-num"
             style={{ maxWidth: 140 }}
-            value={expiryState.customDays} disabled={disabled} aria-label="自定义有效期天数"
-            onChange={event => setChoice('custom', event.currentTarget.value)} />
+            value={customDaysText} disabled={disabled} aria-label="自定义有效期天数"
+            placeholder="1–365 天"
+            onChange={event => handleCustomDaysChange(event.currentTarget.value)} />
+        )}
+        {customDaysInvalid && (
+          <small className="activity-panel-help" role="alert">请输入 1–365 之间的整数天数（未生效前沿用上一个有效值）。</small>
         )}
       </div>
 
