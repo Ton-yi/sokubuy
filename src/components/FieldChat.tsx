@@ -543,6 +543,7 @@ function ChatRoom({
   const ignoreImeBreakUntil = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
+  const lastTranscriptHeight = useRef(0);
   const restoreScroll = useRef<number | null>(null);
   const followEnd = useRef(true);
   const touchingTranscript = useRef(false);
@@ -834,8 +835,15 @@ function ChatRoom({
   useLayoutEffect(() => {
     const log = transcript.current;
     if (!active || !log || typeof ResizeObserver === 'undefined') return;
+    lastTranscriptHeight.current = log.clientHeight;
     const observer = new ResizeObserver(() => {
-      if (log.clientHeight > 0 && followEnd.current && !touchingTranscript.current && restoreScroll.current === null) log.scrollTop = log.scrollHeight;
+      const height = log.clientHeight;
+      if (height <= 0 || height === lastTranscriptHeight.current) return;
+      lastTranscriptHeight.current = height;
+      if (followEnd.current && !touchingTranscript.current && restoreScroll.current === null) {
+        const target = Math.max(0, log.scrollHeight - height);
+        if (Math.abs(log.scrollTop - target) > 1) log.scrollTop = target;
+      }
     });
     observer.observe(log);
     return () => observer.disconnect();
@@ -1206,8 +1214,93 @@ function ChatRoom({
   const matching = search === undefined ? [] : options.filter(item => item.label.toLowerCase().includes(search) ||
     item.venueName?.toLowerCase().includes(search) || (item.kind === 'all' && 'all'.startsWith(search)));
   const canSend = Boolean(pending || body.trim() || task || mark || files.length) && status !== 'denied';
+  const mentionAuthorRef = useRef(mentionAuthor);
+  mentionAuthorRef.current = mentionAuthor;
+  const resolveBoothRef = useRef(resolveBoothReference);
+  resolveBoothRef.current = resolveBoothReference;
+  const onMarkOpenRef = useRef(onMarkOpen);
+  onMarkOpenRef.current = onMarkOpen;
+  const onBoothOpenRef = useRef(onBoothOpen);
+  onBoothOpenRef.current = onBoothOpen;
+  const onTaskOpenRef = useRef(onTaskOpen);
+  onTaskOpenRef.current = onTaskOpen;
+  const taskHrefRef = useRef(taskHref);
+  taskHrefRef.current = taskHref;
+  const hasMarkOpen = Boolean(onMarkOpen);
+  const hasBoothOpen = Boolean(onBoothOpen);
+  const jumpId = jump?.id;
 
-  return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-no-swipe
+  const renderedMessages = useMemo(() => visibleMessages.map((message, index) => {
+    const showAvatar = endsAuthorGroup(visibleMessages, index);
+    const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothRef.current?.(message.taskId) : undefined;
+    const marks = message.marks ?? (message.mark ? [message.mark] : []);
+    const messageHalls = fieldChatHallContent(message, venueByHall);
+    const bodyPieces = messageHalls.pieces.flatMap<FieldChatBoothToken | typeof messageHalls.pieces[number]>(piece =>
+      piece.kind === 'hall' ? [piece] : splitFieldChatBoothText(piece.text, boothLookup, { eventDay: boothRoomDay }));
+    const shownInline = new Set<FieldMarkTarget>();
+    const markOpenHandler = hasMarkOpen ? (target: FieldMarkTarget) => onMarkOpenRef.current?.(target) : undefined;
+    const boothOpenHandler = hasBoothOpen ? (booth: FieldChatBooth, gesture: FieldGesture, target?: HTMLElement) => onBoothOpenRef.current?.(booth, gesture, target) : undefined;
+    const bodyContent = bodyPieces.map((piece, part) => {
+      if (piece.kind === 'hall') return <ChatHallLink key={part} {...piece.reference} onOpen={markOpenHandler} />;
+      if (piece.kind !== 'booth') return piece.text;
+      const target = piece.booth.boothId && marks.find(mark => mark.mapId === piece.booth.mapId && mark.boothId === piece.booth.boothId);
+      if (boothOpenHandler) {
+        const openMarkedBooth = target && markOpenHandler ? () => markOpenHandler(target) : undefined;
+        if (target && openMarkedBooth) shownInline.add(target);
+        return <ChatBoothLink key={part} booth={piece.booth} text={piece.text} onOpen={boothOpenHandler} onMarkOpen={openMarkedBooth} />;
+      }
+      if (target && markOpenHandler) {
+        shownInline.add(target);
+        return <button key={part} type="button" className="field-chat-booth-link" data-status={piece.booth.status}
+          onClick={() => markOpenHandler(target)}>{piece.text}</button>;
+      }
+      return piece.text;
+    });
+    const isCustomer = message.authorKind === 'customer_portal';
+    const isOwn = !isCustomer && message.authorId === userId;
+    const previousMessage = visibleMessages[index - 1];
+    const isContinuation = Boolean(previousMessage && fieldChatAuthorGroupKey(previousMessage) === fieldChatAuthorGroupKey(message));
+    return <article key={message.id}
+      className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
+      data-author-kind={isCustomer ? 'customer_portal' : undefined}
+      data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
+      tabIndex={highlightedMessage === message.id || jumpId === message.id ? -1 : undefined}
+      data-continuation={isContinuation || undefined}>
+      {showAvatar ? <FieldChatAvatar url={!isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined} authorName={message.authorName}
+        onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthorRef.current(message, focus) : undefined}
+        onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
+        : <span className="field-chat-avatar-space" aria-hidden="true" />}
+      <FieldMessageBubble author={message.authorName}
+        authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
+        dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
+        {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
+        {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
+          const key = `${mark.mapId}/${mark.boothId ?? ''}`;
+          const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
+          return markOpenHandler
+            ? <button key={key} type="button" className="field-chat-task field-chat-mark"
+              onClick={() => markOpenHandler(mark)}>{label}</button>
+            : <span key={key} className="field-chat-task">{label}</span>;
+        })}
+        {messageHalls.tags.length > 0 && <div className="field-chat-tags">{messageHalls.tags.map((label, tagIndex) => <span key={`${tagIndex}:${label}`}>@{label}</span>)}</div>}
+        {(message.body || messageHalls.leading.length > 0) && <p>{messageHalls.leading.map((ref, refIndex) => <span key={ref.target?.mapId ?? ref.label}>
+          <ChatHallLink {...ref} onOpen={markOpenHandler} />{(refIndex + 1 < messageHalls.leading.length || message.body) && ' '}
+        </span>)}{bodyContent}</p>}
+        {attachmentBooth && boothOpenHandler && <ChatBoothLink attachment booth={attachmentBooth}
+          text={message.taskLabel ?? attachmentBooth.code} onOpen={boothOpenHandler} />}
+        {message.taskId && !(attachmentBooth && boothOpenHandler) && <a href={taskHrefRef.current?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          onTaskOpenRef.current(message.taskId!, message.referenceKind);
+        }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
+        {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
+        {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label="聊天图片"
+          active={active} loadImage={loadAttachment} />}
+      </FieldMessageBubble>
+    </article>;
+  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment]);
+
+  return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-field-park-nav="" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
     {active && draggingImage && !editorDisabled && <div className="field-chat-image-drop" aria-hidden="true"><span>松手发送图片</span></div>}
     <header className="field-chat-heading">
@@ -1233,8 +1326,19 @@ function ChatRoom({
       }}
       onWheel={event => { if (event.deltaY < 0) followEnd.current = false; }}
       onScroll={event => {
-        // Hidden tabs report zero-sized logs; that is not a return to the end.
-        if (active && event.currentTarget.clientHeight > 0) followEnd.current = fieldChatAtEnd(event.currentTarget);
+        const log = event.currentTarget;
+        // Hidden tabs report zero-sized logs; resize-induced scroll events before
+        // ResizeObserver adjusts scrollTop must not falsely cancel followEnd.
+        if (!active || log.clientHeight <= 0) return;
+        if (log.clientHeight !== lastTranscriptHeight.current) {
+          lastTranscriptHeight.current = log.clientHeight;
+          if (followEnd.current && !touchingTranscript.current && restoreScroll.current === null) {
+            const target = Math.max(0, log.scrollHeight - log.clientHeight);
+            if (Math.abs(log.scrollTop - target) > 1) log.scrollTop = target;
+            return;
+          }
+        }
+        followEnd.current = fieldChatAtEnd(log);
       }}>
       <div className="field-list-motion field-chat-message-list" data-list-content="chat">
       {unavailableMessageRoom && <div role="status">当前日期下无法打开标记所在的聊天室。
@@ -1245,73 +1349,7 @@ function ChatRoom({
       {(archive?.older ?? older) && <button type="button" className="field-chat-older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在读取…' : '读取较早消息'}</button>}
       {!visibleMessages.length && <p className="field-chat-empty">{status === 'loading' ? '正在读取活动消息…' :
         status === 'denied' ? '当前账号无法查看这场活动的聊天。' : status === 'offline' ? '暂时无法读取消息。' : '还没有消息。'}</p>}
-      {visibleMessages.map((message, index) => {
-        const showAvatar = endsAuthorGroup(visibleMessages, index);
-        const attachmentBooth = message.referenceKind === 'booth' && message.taskId ? resolveBoothReference?.(message.taskId) : undefined;
-        const marks = message.marks ?? (message.mark ? [message.mark] : []);
-        const halls = fieldChatHallContent(message, venueByHall);
-        const bodyPieces = halls.pieces.flatMap<FieldChatBoothToken | typeof halls.pieces[number]>(piece =>
-          piece.kind === 'hall' ? [piece] : splitFieldChatBoothText(piece.text, boothLookup, { eventDay: boothRoomDay }));
-        const shownInline = new Set<FieldMarkTarget>();
-        const bodyContent = bodyPieces.map((piece, part) => {
-          if (piece.kind === 'hall') return <ChatHallLink key={part} {...piece.reference} onOpen={onMarkOpen} />;
-          if (piece.kind !== 'booth') return piece.text;
-          const target = piece.booth.boothId && marks.find(mark => mark.mapId === piece.booth.mapId && mark.boothId === piece.booth.boothId);
-          if (onBoothOpen) {
-            const openMarkedBooth = target && onMarkOpen ? () => onMarkOpen(target) : undefined;
-            if (target && openMarkedBooth) shownInline.add(target);
-            return <ChatBoothLink key={part} booth={piece.booth} text={piece.text} onOpen={onBoothOpen} onMarkOpen={openMarkedBooth} />;
-          }
-          if (target && onMarkOpen) {
-            shownInline.add(target);
-            return <button key={part} type="button" className="field-chat-booth-link" data-status={piece.booth.status}
-              onClick={() => onMarkOpen(target)}>{piece.text}</button>;
-          }
-          return piece.text;
-        });
-        const isCustomer = message.authorKind === 'customer_portal';
-        const isOwn = !isCustomer && message.authorId === userId;
-        const previousMessage = visibleMessages[index - 1];
-        const isContinuation = Boolean(previousMessage && fieldChatAuthorGroupKey(previousMessage) === fieldChatAuthorGroupKey(message));
-        return <article key={message.id}
-          className={`field-chat-message${isOwn ? ' own' : ''}${message.kind === 'rescue' ? ' rescue' : ''}`}
-          data-author-kind={isCustomer ? 'customer_portal' : undefined}
-          data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
-          tabIndex={highlightedMessage === message.id || jump?.id === message.id ? -1 : undefined}
-          data-continuation={isContinuation || undefined}>
-          {showAvatar ? <FieldChatAvatar url={!isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined} authorName={message.authorName}
-            onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthor(message, focus) : undefined}
-            onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
-            : <span className="field-chat-avatar-space" aria-hidden="true" />}
-          <FieldMessageBubble author={message.authorName}
-            authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
-            dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
-            {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
-            {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
-              const key = `${mark.mapId}/${mark.boothId ?? ''}`;
-              const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
-              return onMarkOpen
-                ? <button key={key} type="button" className="field-chat-task field-chat-mark"
-                  onClick={() => onMarkOpen(mark)}>{label}</button>
-                : <span key={key} className="field-chat-task">{label}</span>;
-            })}
-            {halls.tags.length > 0 && <div className="field-chat-tags">{halls.tags.map((label, index) => <span key={`${index}:${label}`}>@{label}</span>)}</div>}
-            {(message.body || halls.leading.length > 0) && <p>{halls.leading.map((ref, index) => <span key={ref.target?.mapId ?? ref.label}>
-              <ChatHallLink {...ref} onOpen={onMarkOpen} />{(index + 1 < halls.leading.length || message.body) && ' '}
-            </span>)}{bodyContent}</p>}
-            {attachmentBooth && onBoothOpen && <ChatBoothLink attachment booth={attachmentBooth}
-              text={message.taskLabel ?? attachmentBooth.code} onOpen={onBoothOpen} />}
-            {message.taskId && !(attachmentBooth && onBoothOpen) && <a href={taskHref?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              onTaskOpen(message.taskId!, message.referenceKind);
-            }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? '打开摊位' : '打开任务')}</a>}
-            {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />当前账号无法查看此任务</span>}
-            {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label="聊天图片"
-              active={active} loadImage={loadAttachment} />}
-          </FieldMessageBubble>
-        </article>;
-      })}
+      {renderedMessages}
       {roomJobs.filter(job => job.id !== restoredId && !messages.some(message => message.id === job.id)).map(job => (
         <article key={job.id} className="field-chat-image-queued" aria-label="待发送图片消息">
           <div><ImagePlus size={16} aria-hidden="true" /><span>{job.draft?.composer.text || job.input.body || job.input.files?.map(file => file.name).join('、')}</span></div>

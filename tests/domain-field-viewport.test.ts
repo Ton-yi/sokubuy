@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockFieldEdgeNavigation, fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
+import { blockFieldEdgeNavigation, fieldCompactViewport, fieldEditorScrollDelta, fieldKeyboardVisible, fieldNavigationOcclusion, fieldViewportBounds, lockFieldDocument } from '../src/lib/field-viewport.ts';
 
 const normal = { layoutHeight: 812, height: 812, offsetTop: 0, scale: 1, editing: false };
 
@@ -58,6 +58,16 @@ test('keyboard visibility ignores plain zoom and rotation but still detects a ke
   assert.equal(fieldKeyboardVisible({ ...focused, layoutHeight: 375, layoutWidth: 812, height: 375, width: 812 }), false);
   assert.equal(fieldKeyboardVisible({ ...focused, height: 375, width: 812 }), false);
   assert.equal(fieldKeyboardVisible({ ...focused, height: 240, width: 187.5, scale: 2 }), true);
+});
+
+test('compact chat viewport uses hysteresis to prevent mid-animation flapping', () => {
+  assert.equal(fieldCompactViewport(520, false), false);
+  assert.equal(fieldCompactViewport(470, false), false);
+  assert.equal(fieldCompactViewport(459, false), true);
+  assert.equal(fieldCompactViewport(470, true), true);
+  assert.equal(fieldCompactViewport(499, true), true);
+  assert.equal(fieldCompactViewport(500, true), false);
+  assert.equal(fieldCompactViewport(0, true), false);
 });
 
 function lockFixture() {

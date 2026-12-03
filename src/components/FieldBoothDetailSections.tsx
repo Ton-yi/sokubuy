@@ -287,11 +287,11 @@ function BoothImageCarousel({ entries, onOpen }: { entries: readonly ImageViewer
       {entries.map((entry, index) => <button type="button" key={entry.id} aria-label={'查看' + entry.label}
         onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'start' }); }}
         onClick={event => onOpen({ id: entry.id, trigger: event.currentTarget })}>
-        {entry.url ? <FieldCachedImage resource={entry.resource} src={entry.url} alt={entry.alt || entry.label} draggable={false} loading={index ? 'lazy' : 'eager'}
+        {entry.url ? <FieldCachedImage resource={entry.resource} src={entry.url} alt={entry.alt || entry.label} draggable={false} decoding="async" loading={index ? 'lazy' : 'eager'}
           referrerPolicy="no-referrer" onLoad={index === 0 ? event => {
             const { naturalWidth, naturalHeight } = event.currentTarget;
             if (naturalWidth && naturalHeight) setSize({ id: entry.id, ratio: naturalWidth / naturalHeight });
-          } : undefined} /> : <span>{entry.label}</span>}
+          } : undefined} /> : <span className="booth-detail-image-placeholder" aria-hidden="true" />}
       </button>)}
     </div>
   </div>;
@@ -304,9 +304,8 @@ export function FieldBoothImages({ rows, scope }: Props) {
   const actual = media?.photos && (media.photos.dedicated.length ? media.photos.dedicated : media.photos.notes);
   const entries = [...signed.images, ...photoEntries(actual ?? [], '实拍图')];
   const [opening, setOpening] = useState<Opening>();
-  return entries.length || media?.error || media?.loading ? <section className="booth-detail-images" aria-label="图片">
+  return entries.length > 0 || Boolean(media?.error) ? <section className="booth-detail-images" aria-label="图片">
     {entries.length > 0 && <BoothImageCarousel entries={entries} onOpen={setOpening} />}
-    {media?.loading && !entries.length && <p className="field-shared-empty" role="status">正在读取图片…</p>}
     {media?.error && <p className="field-error" role="status">{media.error} <button type="button" className="text-button" onClick={media.retry}>重试</button></p>}
     {opening && <FieldImageViewer entries={entries} initialImageId={opening.id} restoreTo={opening.trigger}
       onRetry={() => { signed.retry(); media?.retry(); }} onClose={() => setOpening(undefined)} />}
