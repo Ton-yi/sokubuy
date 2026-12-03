@@ -1001,16 +1001,35 @@ export function TweetAiConfirmModal({
             <div className="tweet-ai-confirm-section">
               <div className="tweet-ai-section-head">
                 <h4>品书原图（确认时才上传）</h4>
-                {removedCatalogCount > 0 && (
-                  <button
-                    type="button"
-                    className="tweet-ai-inline-link"
-                    disabled={disabled || applying}
-                    onClick={restoreAllCatalogSourceImages}
+                <div className="tweet-ai-section-tools">
+                  {removedCatalogCount > 0 && (
+                    <button
+                      type="button"
+                      className="tweet-ai-inline-link"
+                      disabled={disabled || applying}
+                      onClick={restoreAllCatalogSourceImages}
+                    >
+                      恢复已剔除的 {removedCatalogCount} 张
+                    </button>
+                  )}
+                  <label
+                    className="tweet-ai-checkbox-line"
+                    data-disabled={catalogCheckboxState.disabled ? '' : undefined}
                   >
-                    恢复已剔除的 {removedCatalogCount} 张
-                  </button>
-                )}
+                    <input
+                      type="checkbox"
+                      checked={catalogCheckboxState.checked}
+                      disabled={disabled || applying || catalogCheckboxState.disabled}
+                      onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
+                    />
+                    <span>
+                      将该图上传至品书图栏位
+                      {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
+                        ? `（${activeCatalogImages.length} 张）`
+                        : ''}
+                    </span>
+                  </label>
+                </div>
               </div>
 
               {activeCatalogImages.length > 0 && (
@@ -1034,35 +1053,16 @@ export function TweetAiConfirmModal({
                 </ul>
               )}
 
-              <div className="tweet-ai-catalog-upload-row">
-                <label
-                  className="tweet-ai-checkbox-line"
-                  data-disabled={catalogCheckboxState.disabled ? '' : undefined}
-                >
-                  <input
-                    type="checkbox"
-                    checked={catalogCheckboxState.checked}
-                    disabled={disabled || applying || catalogCheckboxState.disabled}
-                    onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
-                  />
-                  <span>
-                    将该图上传至品书图栏位
-                    {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
-                      ? `（${activeCatalogImages.length} 张）`
-                      : ''}
-                  </span>
-                </label>
-                {catalogDisabledHint ? (
-                  <p className="tweet-ai-catalog-reason" role="status">
-                    <Info size={13} aria-hidden="true" />
-                    <span>{catalogDisabledHint}</span>
-                  </p>
-                ) : fillIfEmptyHint ? (
-                  <p className="tweet-ai-fill-hint">
-                    仅当目标摊位尚无品书图时补录，已有品书图时自动跳过
-                  </p>
-                ) : null}
-              </div>
+              {catalogDisabledHint ? (
+                <p className="tweet-ai-catalog-reason" role="status">
+                  <Info size={13} aria-hidden="true" />
+                  <span>{catalogDisabledHint}</span>
+                </p>
+              ) : fillIfEmptyHint ? (
+                <p className="tweet-ai-fill-hint">
+                  仅当目标摊位尚无品书图时补录，已有品书图时自动跳过
+                </p>
+              ) : null}
             </div>
           )}
 

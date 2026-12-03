@@ -1194,8 +1194,14 @@
 .tweet-ai-section-title-group,
 .tweet-ai-section-tools {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 10px;
+}
+
+.tweet-ai-section-tools {
+  justify-content: flex-end;
+  margin-left: auto;
 }
 
 .tweet-ai-section-head h4 {
@@ -1251,23 +1257,22 @@
   color: var(--ui-info-fg);
 }
 
-.tweet-ai-catalog-upload-row {
-  display: grid;
-  gap: 5px;
-  padding: 8px 10px;
-  border-radius: var(--ui-r-sm);
-  background-color: var(--ui-surface-low);
-  border: 1px solid var(--ui-border-hairline);
-}
-
 .tweet-ai-checkbox-line {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--ui-ink);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ui-ink-secondary);
   cursor: pointer;
+  user-select: none;
+}
+
+.tweet-ai-checkbox-line:hover:not([data-disabled]) {
+  color: var(--ui-ink);
 }
 
 .tweet-ai-checkbox-line[data-disabled] {
@@ -1276,9 +1281,16 @@
 }
 
 .tweet-ai-checkbox-line input[type='checkbox'] {
-  width: 15px;
-  height: 15px;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   accent-color: var(--ui-accent);
   cursor: inherit;
 }
