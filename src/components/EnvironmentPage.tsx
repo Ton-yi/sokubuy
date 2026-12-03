@@ -69,7 +69,13 @@ import TeamEventAccessPanel, { ActivityCreationPassphraseField, ActivityPassphra
 import { createAccessSettingsDraftCache, normalizeAccessPassphrase } from '../lib/access-passphrases.ts';
 import { EventDayAccessDenied, loadMyEventDayScope } from '../lib/event-day-access.ts';
 import { loadTeamMembers, type TeamMember } from '../lib/team-members.ts';
-import { accountAvatarPath, accountDisplayName, loadAccountAvatar } from '../lib/account-profile.ts';
+import {
+  accountAvatarPath,
+  accountDisplayName,
+  accountGoogleAvatarUrl,
+  loadAccountAvatar,
+  syncGoogleAccountAvatar,
+} from '../lib/account-profile.ts';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, {
   type WorkspaceShellBreadcrumbItem,
@@ -585,6 +591,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }, [client, reload]);
 
   const userAvatarPath = user ? accountAvatarPath(user) : undefined;
+  const userGoogleAvatarUrl = user ? accountGoogleAvatarUrl(user) : undefined;
   const userAvatarKey = user && userAvatarPath ? `${user.id}:${userAvatarPath}` : undefined;
   const [userAvatar, setUserAvatar] = useState<{ key: string; url: string } | undefined>(undefined);
   const userAvatarRef = useRef<{ key: string; url: string } | undefined>(undefined);
@@ -639,7 +646,28 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     };
   }, [client, user, userAvatarKey, replaceUserAvatar]);
 
-  const userAvatarUrl = userAvatarKey && userAvatar?.key === userAvatarKey ? userAvatar.url : undefined;
+  useEffect(() => {
+    if (!client || !user || userAvatarPath || !userGoogleAvatarUrl || cloudConfig.status !== 'configured' || profileFormOpen.current) {
+      return;
+    }
+    const controller = new AbortController();
+    void syncGoogleAccountAvatar(client, cloudConfig, user, controller.signal).then(result => {
+      if (!result || controller.signal.aborted || verifiedUserId.current !== user.id || profileFormOpen.current) {
+        return;
+      }
+      const nextKey = `${result.user.id}:${result.avatarPath}`;
+      expectedAvatarKeyRef.current = nextKey;
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        replaceUserAvatar({ key: nextKey, url: URL.createObjectURL(result.blob) });
+      }
+      setUser(result.user);
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [client, user, userAvatarPath, userGoogleAvatarUrl, replaceUserAvatar]);
+
+  const userAvatarUrl = (userAvatarKey && userAvatar?.key === userAvatarKey ? userAvatar.url : undefined) ?? userGoogleAvatarUrl;
 
   async function signOut() {
     if (!client || busy || mutation.current) return;

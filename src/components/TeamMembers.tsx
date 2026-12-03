@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, RefreshCw, ShieldCheck, UserRound, Users } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { MemberRpcFailure, canClearMemberAttempt } from '../lib/member-operations.ts';
 import { isAccountId, loadTeamMembers, parseTeamMemberAttempt, updateTeamMember, type TeamMemberAttempt, type TeamMemberChange, type TeamMemberRoster } from '../lib/team-members.ts';
 import { teamRoleLabels } from '../lib/workspace-selection.ts';
+import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
+import { useMemberAvatarUrls } from './useMemberAvatars.ts';
 import './event-members.css';
 
 interface Props {
@@ -40,8 +42,11 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
   const [pending, setPending] = useState<TeamMemberAttempt | null>(null);
   const [edit, setEdit] = useState<MemberEdit | null>(null);
   const [transfer, setTransfer] = useState<{ choice: string; accountId: string; displayName: string } | null>(null);
+  const [profileTarget, setProfileTarget] = useState<MemberProfileCardTarget | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const memberIds = useMemo(() => roster?.members.map(member => member.userId) ?? [], [roster]);
+  const avatarUrls = useMemberAvatarUrls(client, userId, memberIds);
   const generation = useRef(0);
   const loadSequence = useRef(0);
   const callbacks = useRef({ onAccessChange, onBusyChange });
@@ -158,15 +163,36 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
         const activeEdit = edit?.userId === member.userId ? edit : null;
         const role = member.role === 'admin' ? 'admin' : 'member';
         const lastManager = role === 'admin' && managerCount === 1 && activeEdit?.role === 'member';
+        const avatarUrl = avatarUrls.get(member.userId);
+        const roleLabel = `${member.formerOwner && member.role !== 'owner' ? '原拥有者 · ' : ''}${teamRoleLabels[member.role]}`;
         return <li key={member.userId}>
           <div className="member-row">
-            <div className="member-identity">
-              <span className="member-avatar"><UserRound size={16} /></span>
+            <button
+              type="button"
+              className="member-identity member-identity-trigger"
+              aria-label={`查看 ${member.displayName} 的成员名片`}
+              onClick={() => setProfileTarget({
+                userId: member.userId,
+                displayName: member.displayName,
+                roleLabel,
+                avatarUrl,
+                teamId,
+              })}
+            >
+              <span className="member-avatar">
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+                ) : member.displayName.trim() ? (
+                  <span aria-hidden="true">{[...member.displayName.trim()][0]}</span>
+                ) : (
+                  <UserRound size={16} aria-hidden="true" />
+                )}
+              </span>
               <div>
                 <strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong>
-                <p>{member.formerOwner && member.role !== 'owner' ? '原拥有者 · ' : ''}{teamRoleLabels[member.role]}</p>
+                <p>{roleLabel}</p>
               </div>
-            </div>
+            </button>
             {roster.canManage && member.role !== 'owner' && <button type="button" className="text-button" disabled={blocked}
               aria-label={`管理 ${member.displayName}`} aria-expanded={Boolean(activeEdit)} onClick={() => {
                 setTransfer(null); setError('');
@@ -247,5 +273,11 @@ export default function TeamMembers({ client, projectRef, userId, teamId, disabl
     </>}
     {error && <p className="environment-error" role="alert">{error}</p>}
     {message && <p className="environment-message" role="status">{message}</p>}
+    <MemberProfileCardDialog
+      client={client}
+      viewerUserId={userId}
+      target={profileTarget}
+      onClose={() => setProfileTarget(null)}
+    />
   </section>;
 }

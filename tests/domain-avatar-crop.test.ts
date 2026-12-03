@@ -20,8 +20,11 @@ import {
   isValidAvatarCropState,
   minAvatarCropSize,
   moveAvatarCrop,
+  parsePersistedAvatarCropState,
   resizeAvatarCropFromCorner,
   scaleAvatarCropCentered,
+  scalePersistedAvatarCropState,
+  toPersistedAvatarCropState,
   type AvatarCropCorner,
   type AvatarCropState,
   type DecodedAvatarSource,
@@ -409,4 +412,21 @@ test('createCenteredAvatarCrop and avatarCropCornerPoint support keyboard start 
   // Relative displacement by (0, 0) from handle edge keeps selection identical without jumping
   const origSe = avatarCropCornerPoint(centered, 'se');
   assert.deepEqual(resizeAvatarCropFromCorner(landscape, centered, 'se', origSe), centered);
+});
+
+test('persisted avatar crop state round-trips, validates bounds, and rescales accurately to compressed source images', () => {
+  const persisted = toPersistedAvatarCropState({ x: 400, y: 200, size: 800 }, { width: 2000, height: 1000 });
+  assert.deepEqual(persisted, { x: 400, y: 200, size: 800, imageWidth: 2000, imageHeight: 1000 });
+  assert.deepEqual(parsePersistedAvatarCropState(persisted), persisted);
+
+  // Rescaling onto a half-size compressed source preserves relative position and 1:1 crop box.
+  const scaled = scalePersistedAvatarCropState(persisted, { width: 1000, height: 500 });
+  assert.deepEqual(scaled, { x: 200, y: 100, size: 400 });
+  assert.equal(isValidAvatarCropState({ width: 1000, height: 500 }, scaled), true);
+
+  // Rejects malformed or out-of-bounds persisted objects.
+  assert.equal(parsePersistedAvatarCropState(null), null);
+  assert.equal(parsePersistedAvatarCropState({ x: -1, y: 0, size: 100, imageWidth: 200, imageHeight: 200 }), null);
+  assert.equal(parsePersistedAvatarCropState({ x: 150, y: 0, size: 100, imageWidth: 200, imageHeight: 200 }), null);
+  assert.equal(parsePersistedAvatarCropState({ x: 0, y: 0, size: 100, imageWidth: 200 }), null);
 });

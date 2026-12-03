@@ -491,3 +491,39 @@ test('disabled S3 cleanup keeps externally stored or unclaimed portal drafts pen
     assert.deepEqual(removes, [['p']]);
   }
 });
+
+test('media gateway routes stallrun-account-avatars source and bio subpaths with null team/event scope', async () => {
+  const registered: Args[] = [];
+  const caller = {
+    auth: { getUser: async () => ({ data: { user: { id: owner } }, error: null }) },
+    ...mockRpc((name, args) => {
+      assert.equal(name, 'media_authorize_upload');
+      assert.equal(args.p_bucket, 'stallrun-account-avatars');
+      return { status: 'authorized', ownerId: owner };
+    }),
+  };
+  const service = mockRpc((name, args) => {
+    assert.equal(name, 'media_register_pending_upload');
+    registered.push(args);
+    return { status: 'pending', id: uploadId };
+  });
+  const handle = gatewayModule.createMediaGatewayHandler({ config, service, caller: () => caller });
+  for (const subpath of [`${owner}/source/${randomUUID()}.webp`, `${owner}/bio/${randomUUID()}.webp`]) {
+    const res = await handle(request({
+      action: 'prepare_upload',
+      bucket: 'stallrun-account-avatars',
+      path: subpath,
+      mimeType: 'image/webp',
+      byteSize: 512,
+    }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.mode, 's3');
+  }
+  assert.equal(registered.length, 2);
+  for (const args of registered) {
+    assert.equal(args.p_team_id, null);
+    assert.equal(args.p_event_id, null);
+    assert.equal(args.p_owner_id, owner);
+  }
+});

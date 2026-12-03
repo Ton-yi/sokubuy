@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, ChevronDown, Copy, Link, Plus, RefreshCw, ShieldCheck, UserRound, Users, X } from 'lucide-react';
 import { operationId } from '../lib/id.ts';
 import { canClearMemberAttempt, clearMemberAttempt, createInvitationToken, formatInvitationLink, invokeMemberOperation, loadEventMembers, readMemberAttempt, saveMemberAttempt, type EventMember, type MemberAttempt, type MemberRole, type MemberRoster, type MemberStatus } from '../lib/member-operations.ts';
 import { eventRoleLabels as roleNames, isEventManager, teamRoleLabels } from '../lib/workspace-selection.ts';
+import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
+import { useMemberAvatarUrls } from './useMemberAvatars.ts';
 import './event-members.css';
 
 interface Props {
@@ -43,6 +45,9 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
   const [createdLink, setCreatedLink] = useState<{ invitationId: string; link: string; expiresAt: string; role: 'runner' | 'viewer'; teamId: string; eventId: string } | null>(null);
   const [edit, setEdit] = useState<MemberEdit | null>(null);
   const [revokeInvitationId, setRevokeInvitationId] = useState<string | null>(null);
+  const [profileTarget, setProfileTarget] = useState<MemberProfileCardTarget | null>(null);
+  const memberIds = useMemo(() => roster?.members.filter(m => m.status === 'active' || Boolean(m.memberTeamRole)).map(m => m.userId) ?? [], [roster]);
+  const avatarUrls = useMemberAvatarUrls(client, userId, memberIds);
   const generation = useRef(0);
   const running = useRef(false);
   const readTicket = useRef(0);
@@ -196,7 +201,42 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
         const teamManagerRole = member.memberTeamRole === 'owner' || member.memberTeamRole === 'admin' ? member.memberTeamRole : undefined;
         const teamManagerAsOrdinary = Boolean(teamManagerRole) && member.status === 'active' && !isEventManager(member.role);
         const upgradeRole: MemberRole = teamManagerRole === 'owner' ? 'owner' : 'lead';
-        return <li key={member.userId}><div className="member-row"><div className="member-identity"><span className="member-avatar"><UserRound size={16} /></span><div><strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong><p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}{teamManagerAsOrdinary && teamManagerRole && <span className="member-role-mismatch-badge">团队{teamRoleLabels[teamManagerRole]}（当前活动为一般者）</span>}</p></div></div><div className="member-row-actions">{canEdit && roster.canManageLeads && teamManagerAsOrdinary && <button type="button" className="secondary member-quick-upgrade" disabled={controlsDisabled} onClick={() => void execute({ id: operationId(), userId, kind: 'update_member', input: { teamId, eventId, targetUserId: member.userId, expectedRole: member.role, expectedStatus: member.status, role: upgradeRole, status: 'active' } })}>升为活动{roleNames[upgradeRole]}</button>}{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div></div>
+        const avatarUrl = avatarUrls.get(member.userId);
+        const canOpenCard = member.status === 'active' || Boolean(member.memberTeamRole);
+        const identityBody = <>
+          <span className="member-avatar">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+            ) : member.displayName.trim() ? (
+              <span aria-hidden="true">{[...member.displayName.trim()][0]}</span>
+            ) : (
+              <UserRound size={16} aria-hidden="true" />
+            )}
+          </span>
+          <div>
+            <strong>{member.displayName}{member.userId === userId && <small>你</small>}</strong>
+            <p>{roleNames[member.role]}{member.status === 'revoked' ? ' · 已撤销' : ''}{teamManagerAsOrdinary && teamManagerRole && <span className="member-role-mismatch-badge">团队{teamRoleLabels[teamManagerRole]}（当前活动为一般者）</span>}</p>
+          </div>
+        </>;
+        return <li key={member.userId}><div className="member-row">{canOpenCard ? (
+          <button
+            type="button"
+            className="member-identity member-identity-trigger"
+            aria-label={`查看 ${member.displayName} 的成员名片`}
+            onClick={() => setProfileTarget({
+              userId: member.userId,
+              displayName: member.displayName,
+              roleLabel: roleNames[member.role],
+              avatarUrl,
+              teamId,
+              eventId,
+            })}
+          >
+            {identityBody}
+          </button>
+        ) : (
+          <div className="member-identity">{identityBody}</div>
+        )}<div className="member-row-actions">{canEdit && roster.canManageLeads && teamManagerAsOrdinary && <button type="button" className="secondary member-quick-upgrade" disabled={controlsDisabled} onClick={() => void execute({ id: operationId(), userId, kind: 'update_member', input: { teamId, eventId, targetUserId: member.userId, expectedRole: member.role, expectedStatus: member.status, role: upgradeRole, status: 'active' } })}>升为活动{roleNames[upgradeRole]}</button>}{canEdit && <button type="button" className="text-button" disabled={controlsDisabled} aria-expanded={edit?.member.userId === member.userId} onClick={() => { setEdit({ member, role: member.role, status: 'active' }); setError(''); }}>{member.status === 'revoked' ? '恢复成员' : '管理'}<ChevronDown size={14} /></button>}</div></div>
           {canEdit && edit?.member.userId === member.userId && <form className="member-edit" onSubmit={updateMember}>
             {roster.canManageLeads && <label>活动角色<select aria-label={`调整 ${member.displayName} 的活动角色`} value={edit.role === 'viewer' ? 'runner' : edit.role} disabled={controlsDisabled || edit.status === 'revoked'} onChange={event => {
               const role = event.target.value === 'owner' || event.target.value === 'lead' ? event.target.value : member.role === 'viewer' ? 'viewer' : 'runner';
@@ -220,5 +260,11 @@ export default function EventMembers({ client, projectRef, userId, teamId, event
     </>}
     {error && <p className="environment-error" role="alert">{error}</p>}
     {message && <p className="environment-message" role="status">{message}</p>}
+    <MemberProfileCardDialog
+      client={client}
+      viewerUserId={userId}
+      target={profileTarget}
+      onClose={() => setProfileTarget(null)}
+    />
   </section>;
 }

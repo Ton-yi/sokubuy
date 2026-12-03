@@ -32,6 +32,7 @@ import FieldChatRoomEditor, { FieldChatVenueRoomForm } from './FieldChatRoomEdit
 import FieldChatRoomPresence from './FieldChatRoomPresence.tsx';
 import FieldMessageBubble from './FieldMessageBubble.tsx';
 import FieldChatAvatar, { useFieldChatAvatarUrls } from './FieldChatAvatar.tsx';
+import MemberProfileCardDialog, { type MemberProfileCardTarget } from './MemberProfileCardDialog.tsx';
 import { useFieldListPull } from './useFieldListPull.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import './field-chat.css';
@@ -528,6 +529,7 @@ function ChatRoom({
   const dragLeaveTimer = useRef<number | undefined>(undefined);
   const [stagingImages, setStagingImages] = useState(false);
   const [restoredId, setRestoredId] = useState<string>();
+  const [profileTarget, setProfileTarget] = useState<MemberProfileCardTarget | null>(null);
   const roomJobs = useMemo(() => imageOutbox.entries.filter(job => job.input.roomId === roomId), [imageOutbox.entries, roomId]);
   const activeMentionRanges = useMemo(() => findFieldChatMentions(body, selected.map(item => item.label)), [body, selected]);
   const hallDraftRanges = activeMentionRanges.filter(range => selected.some(item => item.kind === 'hall' && item.label === range.label));
@@ -1258,6 +1260,16 @@ function ChatRoom({
     });
     const isCustomer = message.authorKind === 'customer_portal';
     const isOwn = !isCustomer && message.authorId === userId;
+    const authorAvatarUrl = !isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined;
+    const openAuthorProfile = !isCustomer && message.authorId
+      ? () => setProfileTarget({
+        userId: message.authorId as string,
+        displayName: message.authorName,
+        avatarUrl: authorAvatarUrl,
+        teamId,
+        eventId,
+      })
+      : undefined;
     const previousMessage = visibleMessages[index - 1];
     const isContinuation = Boolean(previousMessage && fieldChatAuthorGroupKey(previousMessage) === fieldChatAuthorGroupKey(message));
     return <article key={message.id}
@@ -1266,12 +1278,14 @@ function ChatRoom({
       data-chat-message-id={message.id} data-chat-highlighted={highlightedMessage === message.id || undefined}
       tabIndex={highlightedMessage === message.id || jumpId === message.id ? -1 : undefined}
       data-continuation={isContinuation || undefined}>
-      {showAvatar ? <FieldChatAvatar url={!isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined} authorName={message.authorName}
+      {showAvatar ? <FieldChatAvatar url={authorAvatarUrl} authorName={message.authorName}
+        onOpenProfile={openAuthorProfile}
         onMention={!editorDisabled && !isCustomer && !isOwn && message.authorId ? focus => mentionAuthorRef.current(message, focus) : undefined}
         onMentionRelease={() => input.current?.focus({ preventScroll: true })} />
         : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={message.authorName}
         authorBadge={isCustomer ? <span className="field-chat-customer-badge" aria-label="外部客户身份">[客户]</span> : undefined}
+        onAuthorClick={openAuthorProfile}
         dateTime={message.createdAt} timeLabel={clock.format(new Date(message.createdAt))}>
         {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />救援请求</strong>}
         {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
@@ -1298,7 +1312,7 @@ function ChatRoom({
           active={active} loadImage={loadAttachment} />}
       </FieldMessageBubble>
     </article>;
-  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment]);
+  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment]);
 
   return <section ref={chatPanel} className="field-chat" hidden={!active} aria-label="活动聊天" data-field-park-nav="" data-no-swipe
     onDragEnter={dragImage} onDragOver={dragImage} onDrop={dropImage} onDragLeave={leaveImageDrag}>
@@ -1429,5 +1443,12 @@ function ChatRoom({
       </div>
     </form>}
     <ChatDialog open={active && Boolean(error) && errorOpen} title="发送提示" onClose={() => setErrorOpen(false)}><p>{error}</p></ChatDialog>
+    <MemberProfileCardDialog
+      client={client}
+      viewerUserId={userId}
+      target={profileTarget}
+      onClose={() => setProfileTarget(null)}
+      scene="expressive"
+    />
   </section>;
 }

@@ -20,6 +20,14 @@
 .field-chat-message-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; min-width: 0; max-width: 100%; padding-inline: 5px; margin-bottom: 4px; color: var(--field-muted, var(--ui-ink-muted)); font-size: 11px; overflow-wrap: break-word; }
 .field-chat-message.own .field-chat-message-meta { justify-content: flex-end; }
 .field-chat-message-meta strong { min-width: 0; color: var(--field-ink, var(--ui-ink)); }
+.field-chat-author-trigger {
+  min-width: 0; padding: 0; border: 0; background: transparent;
+  color: var(--field-ink, var(--ui-ink)); font: inherit; font-weight: 700;
+  cursor: pointer; text-align: left;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-chat-author-trigger:hover { color: var(--ui-accent); text-decoration: underline; text-underline-offset: 2px; }
+.field-chat-author-trigger:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; border-radius: 3px; }
 .field-chat-message-meta time { white-space: nowrap; }
 .field-chat-customer-badge {
   display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
